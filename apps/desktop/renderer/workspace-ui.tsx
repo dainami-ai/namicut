@@ -90,23 +90,26 @@ export function Waveform({
   const canvas = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<number[]>([]);
   const [width, setWidth] = useState(0);
+  const [failure, setFailure] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     if (!peaksCache.has(assetId))
-      peaksCache.set(
-        assetId,
-        window.nami.call("waveform", { assetId }).catch(() => {
-          peaksCache.delete(assetId);
-          return [];
-        }),
-      );
-    peaksCache.get(assetId)!.then((v) => {
-      if (active) setPeaks(v);
-    });
+      peaksCache.set(assetId, window.nami.call("waveform", { assetId }));
+    setFailure("");
+    peaksCache
+      .get(assetId)!
+      .then((v) => {
+        if (active) setPeaks(v);
+      })
+      .catch((e) => {
+        peaksCache.delete(assetId);
+        if (active) setFailure(String(e));
+      });
     return () => {
       active = false;
     };
-  }, [assetId]);
+  }, [assetId, attempt]);
   useEffect(() => {
     if (!canvas.current) return;
     const o = new ResizeObserver(([v]) => setWidth(v.contentRect.width));
@@ -145,11 +148,32 @@ export function Waveform({
     }
   }, [width, peaks, start, duration, sourceDuration]);
   return (
-    <canvas
-      ref={canvas}
-      className="real-waveform"
-      aria-label={peaks.length ? "Audio waveform" : "Analysing audio"}
-    />
+    <>
+      <canvas
+        ref={canvas}
+        className="real-waveform"
+        aria-label={
+          failure
+            ? "Waveform unavailable"
+            : peaks.length
+              ? "Audio waveform"
+              : "Analysing audio"
+        }
+      />
+      {failure && (
+        <button
+          className="waveform-retry"
+          title={failure}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => setAttempt((v) => v + 1)}
+        >
+          Retry waveform
+        </button>
+      )}
+      {!peaks.length && !failure && (
+        <small className="waveform-status">Reading audio…</small>
+      )}
+    </>
   );
 }
 export function AgentSetup({
@@ -328,6 +352,8 @@ export function CapturePreview({
   const [screen, setScreen] = useState(""),
     [camera, setCamera] = useState(""),
     [level, setLevel] = useState(0),
+    [systemLevel, setSystemLevel] = useState(0),
+    [retry, setRetry] = useState(0),
     [error, setError] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ x: number; y: number } | null>(null);
@@ -338,6 +364,7 @@ export function CapturePreview({
     setCamera("");
     setError("");
     setLevel(0);
+    setSystemLevel(0);
     onReady(false);
     if (!enabled || !config.sourceId) return;
     const unsub = window.nami.subscribe((e) => {
@@ -348,7 +375,10 @@ export function CapturePreview({
           onReady(true);
         } else setCamera(e.image);
       }
-      if (e.event === "level") setLevel(e.level);
+      if (e.event === "level") {
+        if (e.channel === "system") setSystemLevel(e.level);
+        else setLevel(e.level);
+      }
       if (e.event === "error") {
         setError(e.message);
         onReady(false);
@@ -362,7 +392,7 @@ export function CapturePreview({
       unsub();
       void window.nami.call("previewStop");
     };
-  }, [key, enabled]);
+  }, [key, enabled, retry]);
   function coordinate(e: React.PointerEvent) {
     const b = e.currentTarget.getBoundingClientRect();
     return {
@@ -385,6 +415,12 @@ export function CapturePreview({
 
   return (
     <div className="capture-preview-column">
+      {error && (
+        <div className="error">
+          <span>{error}</span>
+          <button onClick={() => setRetry((v) => v + 1)}>Retry preview</button>
+        </div>
+      )}
       <div
         className="capture-live"
         ref={box}
@@ -446,10 +482,27 @@ export function CapturePreview({
           )}
         </div>
       )}
+      {config.systemAudio && (
+        <div className="mic-monitor">
+          <span>System audio</span>
+          <meter
+            aria-label="System audio input level"
+            min="0"
+            max="1"
+            value={systemLevel}
+          />
+          <span>{systemLevel > 0.001 ? "Receiving audio" : "Silent"}</span>
+        </div>
+      )}
       {config.microphone && (
         <div className="mic-monitor">
           <span>Microphone</span>
-          <meter min="0" max="1" value={level} />
+          <meter
+            aria-label="Microphone input level"
+            min="0"
+            max="1"
+            value={level}
+          />
         </div>
       )}
     </div>

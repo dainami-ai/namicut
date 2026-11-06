@@ -1,3 +1,10 @@
+import { ProjectNavigation } from "./project-navigation";
+import { Scenes } from "./scenes-ui";
+import { TranscriptWords } from "./transcript-panel";
+import {
+  activeCaption,
+  captionSVG,
+} from "../../../packages/project-core/captions";
 import { TranscriptionTools } from "./transcription-ui";
 import { CanvasLayer, LayoutTools } from "./canvas-tools";
 import React, { useEffect, useRef, useState } from "react";
@@ -136,6 +143,11 @@ function App() {
   const [state, setState] = useState<State>(empty),
     stateRef = useRef(state);
   stateRef.current = state;
+  const [sceneId, setSceneId] = useState("");
+  const [systemAudioAppPid, setSystemAudioAppPid] = useState("");
+  const [cameraMirrored, setCameraMirrored] = useState(false);
+  const [overlayTrack, setOverlayTrack] = useState("motion");
+  const timelineScroll = useRef<HTMLDivElement>(null);
   const [home, setHome] = useState(true);
   const [intent, setIntent] = useState("edit");
   const [leftWidth, setLeftWidth] = useState(
@@ -198,6 +210,8 @@ function App() {
   }, []);
   const p = state.project;
   const total = p ? duration(p) : 0;
+  const selectedCaption = p?.captions?.find((c) => c.id === selected);
+  const activeScene = sceneId || p?.scenes?.[0]?.id || "";
   const clip = p?.clips.find((c) => c.id === selected);
   const motion = clip?.motionId
     ? p?.motions.find((m) => m.id === clip.motionId)
@@ -245,7 +259,8 @@ function App() {
         setSelected(e.id);
         setTime(e.time);
         setRight("properties");
-        setRecord(false);
+        if (e.sceneId) setSceneId(e.sceneId);
+        setRecord(true);
       }
       if (e.type === "error") {
         setError(e.message);
@@ -268,11 +283,14 @@ function App() {
     setPlaying(false);
     setWords([]);
     setTranscriptAsset("");
+    setSceneId("");
+    setOverlayTrack("motion");
   }, [p?.id]);
   useEffect(() => {
     if (!playing) return;
     clock.current = { time, start: performance.now() };
-    let frame = 0;
+    let frame = 0,
+      lastPaint = 0;
     function step() {
       const next =
         clock.current.time +
@@ -282,12 +300,22 @@ function App() {
         setPlaying(false);
         return;
       }
-      setTime(next);
+      if (performance.now() - lastPaint >= 1000 / 30) {
+        setTime(next);
+        lastPaint = performance.now();
+      }
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
   }, [playing, total]);
+  useEffect(() => {
+    if (!playing || !timelineScroll.current) return;
+    const el = timelineScroll.current,
+      x = 144 + seconds(time) * zoom;
+    if (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144)
+      el.scrollLeft = Math.max(0, x - 200);
+  }, [time, playing, zoom]);
   function seek(t: number) {
     setPlaying(false);
     setTime(Math.max(0, Math.min(total, t)));
@@ -309,7 +337,9 @@ function App() {
       }
       if ((e.key === "Backspace" || e.key === "Delete") && selected) {
         e.preventDefault();
-        void edit({ type: "remove", id: selected });
+        if (p?.captions?.some((c) => c.id === selected))
+          void edit({ type: "removeCaption", id: selected });
+        else void edit({ type: "remove", id: selected });
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
@@ -329,9 +359,9 @@ function App() {
     return () => window.removeEventListener("keydown", key);
   }, [selected, time, home, record, projectPicker]);
   useEffect(() => {
-    if (home && state.workspace)
+    if (state.workspace)
       void send("projects").then((v) => setProjects(v || []));
-  }, [home, state.workspace, p?.id]);
+  }, [home, state.workspace, p?.id, p?.name]);
   async function beginNew(kind: string) {
     setIntent(kind);
     setNewName("Untitled video");
@@ -370,8 +400,15 @@ function App() {
     if (v?.event === "error") setError(v.message);
     else if (v) {
       setSources(v);
-      setSourceKind("display");
-      setSourceId(String(v.displays?.[0]?.id || ""));
+      if (
+        !(sourceKind === "display" ? v.displays : v.windows)?.some(
+          (s: any) => String(s.id) === sourceId,
+        )
+      ) {
+        setSourceKind("display");
+        setSourceId(String(v.displays?.[0]?.id || ""));
+        setRegion(false);
+      }
     }
   }
   async function startRecording() {
@@ -387,6 +424,11 @@ function App() {
       microphone,
       microphoneId,
       systemAudio,
+      systemAudioAppPid: systemAudioAppPid
+        ? Number(systemAudioAppPid)
+        : undefined,
+      cameraMirrored,
+      sceneId: activeScene,
       cameraId: camera,
       ...(region ? { region: regionRect } : {}),
     });
@@ -426,13 +468,20 @@ function App() {
           Projects
         </button>
         {!home && (
-          <button
-            className="project-title"
-            onClick={openPicker}
+          <input
+            className="project-title project-name-input"
+            aria-label="Rename project"
+            key={p?.id + ":" + p?.name}
+            defaultValue={p?.name}
             disabled={busy}
-          >
-            {p?.name} <span>⌄</span>
-          </button>
+            onBlur={(e) => {
+              if (e.target.value.trim() && e.target.value !== p?.name)
+                void edit({ type: "rename", name: e.target.value });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+          />
         )}
         <div
           className="top-actions"
@@ -470,1011 +519,1130 @@ function App() {
           </button>
         </div>
       </header>
-      {error && (
-        <div className="error" role="alert">
-          <span>{error}</span>
-          <button onClick={() => setError("")}>
-            <Icon name="close" />
-          </button>
-        </div>
-      )}
-      {state.capturing && (
-        <div className="capture-banner">
-          <span className="record-dot" />{" "}
-          {captureStatus === "paused"
-            ? "Recording paused"
-            : "Recording selected sources"}
-          <button
-            onClick={() =>
-              send("captureControl", {
-                action: captureStatus === "paused" ? "resume" : "pause",
-              })
-            }
-          >
-            {captureStatus === "paused" ? "Resume" : "Pause"}
-          </button>
-          <button
-            className="primary"
-            onClick={() => send("captureControl", { action: "stop" })}
-          >
-            Stop & save take
-          </button>
-        </div>
-      )}
-      {home && (
-        <main className="projects-home">
-          <div className="home-heading">
-            <div>
-              <h1>Your videos</h1>
-              <p>
-                {state.workspace
-                  ? state.workspace.split("/").at(-1)
-                  : "Choose where your projects live."}
-              </p>
-            </div>
-            <button onClick={chooseWorkspace}>
-              <Icon name="folder" />{" "}
-              {state.workspace ? "Change workspace" : "Choose workspace"}
-            </button>
-          </div>
-          <div className="home-create">
-            <button
-              disabled={!state.workspace}
-              onClick={() => beginNew("record")}
-            >
-              <Icon name="record" size={26} />
-              <strong>Record a video</strong>
-              <span>Screen, camera & audio</span>
-            </button>
-            <button
-              disabled={!state.workspace}
-              onClick={() => beginNew("import")}
-            >
-              <Icon name="plus" size={26} />
-              <strong>Import media</strong>
-              <span>Start with your clips</span>
-            </button>
-            <button
-              disabled={!state.workspace}
-              onClick={() => beginNew("edit")}
-            >
-              <Icon name="motion" size={26} />
-              <strong>Blank project</strong>
-              <span>Build on your timeline</span>
-            </button>
-          </div>
-          <h2>Projects</h2>
-          <div className="project-grid">
-            {projects.map((project) => (
-              <button
-                key={project.id}
-                className="project-tile"
-                onClick={async () => {
-                  if (await send("open", { id: project.id })) setHome(false);
-                }}
-              >
-                <div className="project-cover">
-                  <Icon name="media" size={36} />
-                </div>
-                <strong>{project.name}</strong>
-                <span>Open project →</span>
-              </button>
-            ))}
-          </div>
-          {!projects.length && (
-            <p className="home-empty">Your videos will appear here.</p>
-          )}
-        </main>
-      )}
-      <div
-        className="editor-body"
-        style={{ display: home ? "none" : undefined }}
-      >
-        <nav className="rail">
-          {[
-            ["media", "Media"],
-            ["motion", "Templates"],
-            ["text", "Transcript"],
-            ["agent", "Agents"],
-          ].map(([id, label]) => (
-            <button
-              key={id}
-              className={tab === id ? "active" : ""}
-              onClick={() => setTab(id)}
-              title={label}
-            >
-              <Icon name={id} />
-              <span>{label}</span>
-            </button>
-          ))}
-          <div className="rail-spacer" />
-          <button
-            onClick={chooseWorkspace}
-            disabled={busy}
-            title="Choose workspace"
-          >
-            <Icon name="folder" />
-            <span>Workspace</span>
-          </button>
-        </nav>
-        <aside className="library">
-          <div className="panel-heading">
-            <h2>
-              {tab === "media"
-                ? "Project media"
-                : tab === "motion"
-                  ? "Motion library"
-                  : tab === "text"
-                    ? "Transcript"
-                    : "Your agents"}
-            </h2>
-            <span className="muted">
-              {tab === "media" ? p?.assets.length || 0 : ""}
-            </span>
-          </div>
-          {tab === "media" && (
-            <>
-              <div className="library-actions">
-                <button
-                  className="primary"
-                  disabled={!p || busy}
-                  onClick={() => {
-                    setRecord(true);
-                    setSources(null);
-                  }}
-                >
-                  <Icon name="record" /> Record
-                </button>
-                <button
-                  disabled={!p || busy}
-                  onClick={() => send("import", { revision: p?.revision })}
-                >
-                  <Icon name="plus" /> Import
-                </button>
-              </div>
-              <div className="section-label">
-                ALL SOURCES <span>{p?.takes.length || 0} takes</span>
-              </div>
-              <div className="asset-list">
-                {p?.assets.map((a) => (
-                  <button
-                    className="asset-card"
-                    key={a.id}
-                    onClick={() => {
-                      const c = p.clips.find((c) => c.assetId === a.id);
-                      if (c) {
-                        setSelected(c.id);
-                        seek(c.start);
-                      }
-                    }}
-                    onDoubleClick={() =>
-                      edit({ type: "insert", assetId: a.id })
-                    }
-                  >
-                    <div className={`asset-thumb ${a.kind}`}>
-                      {a.kind === "video" ? (
-                        <video src={mediaURL(a.id)} preload="metadata" muted />
-                      ) : a.kind === "image" ? (
-                        <img src={mediaURL(a.id)} />
-                      ) : (
-                        <Icon name="text" size={26} />
-                      )}
-                      <span className="asset-duration">
-                        {timecode(a.duration)}
-                      </span>
-                    </div>
-                    <strong>{a.name}</strong>
-                    <small>
-                      {a.width ? `${a.width} × ${a.height}` : "Audio source"}
-                      {a.takeId ? " · Take" : ""}
-                    </small>
-                  </button>
-                ))}
-                {!p?.assets.length && (
-                  <div className="empty-library">
-                    <Icon name="media" size={30} />
-                    <p>Your recordings and imports live here.</p>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-          {tab === "motion" && (
-            <>
-              <div className="library-connect">
-                <button
-                  disabled={!state.workspace || busy}
-                  onClick={async () => {
-                    const result = await send("library");
-                    if (result) {
-                      const last = result.libraries?.at(-1);
-                      if (last && !last.templates.length)
-                        setError(
-                          "No motion templates found. Select a folder containing template.json and index.html. Brand guidance files remain available to your agent.",
-                        );
-                    }
-                  }}
-                >
-                  <Icon name="folder" size={14} /> Add folder
-                </button>
-              </div>
-              <div className="template-list">
-                {state.templates.map((t) => (
-                  <TemplateCard
-                    key={t.id}
-                    template={t}
-                    disabled={!p || busy}
-                    onAdd={async () => {
-                      const v = await send("motion", {
-                        templateId: t.id,
-                        start: time,
-                        revision: p?.revision,
-                      });
-                      if (v?.project) {
-                        setSelected(v.project.clips.at(-1).id);
-                        setRight("properties");
-                      }
-                    }}
-                  />
-                ))}
-              </div>
-              <details className="template-help">
-                <summary>Using templates</summary>
-                <p>
-                  Add a motion to the timeline, select it and change its text,
-                  colour or timing in Clip. Save as template keeps a reusable
-                  copy in a folder you choose. Folder templates contain
-                  template.json and index.html.
-                </p>
-              </details>
-              <div className="library-footer">
-                {state.libraries?.map((l) => (
-                  <div key={l.path} title={l.path}>
-                    {l.path.split("/").at(-1)}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          {tab === "text" && (
-            <>
-              <div className="transcript-tools">
-                <select
-                  value={transcriptId}
-                  onChange={(e) => {
-                    setTranscriptAsset(e.target.value);
-                    setWords([]);
-                  }}
-                >
-                  {p?.assets
-                    .filter((a) => a.hasAudio || a.kind === "video")
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                </select>
-                <div>
-                  <TranscriptionTools
-                    assetId={transcriptId}
-                    busy={busy}
-                    send={send}
-                  />
-                  <button
-                    disabled={!transcriptId || busy}
-                    onClick={() =>
-                      send("transcriptImport", {
-                        assetId: transcriptId,
-                        revision: p?.revision,
-                      })
-                    }
-                  >
-                    Import JSON
-                  </button>
-                </div>
-              </div>
-              <div className="transcript">
-                {p?.transcript
-                  .filter((w) => w.assetId === transcriptId)
-                  .map((w) => {
-                    const ranges = wordRanges(p, [w.id]);
-                    return (
-                      <button
-                        key={w.id}
-                        className={`${words.includes(w.id) ? "chosen" : ""} ${!ranges.length ? "cut-word" : ""}`}
-                        onClick={() => {
-                          setWords((v) =>
-                            v.includes(w.id)
-                              ? v.filter((x) => x !== w.id)
-                              : [...v, w.id],
-                          );
-                          if (ranges[0]) seek(ranges[0].start);
-                        }}
-                      >
-                        {w.text}
-                      </button>
-                    );
-                  })}
-                {!p?.transcript.some((w) => w.assetId === transcriptId) && (
-                  <div className="empty-library">
-                    <Icon name="text" size={28} />
-                    <p>Edit your video through its words.</p>
-                    <small>
-                      Use local transcription or import word-timed JSON. Audio
-                      stays on your Mac.
-                    </small>
-                  </div>
-                )}
-              </div>
-              <button
-                className="primary transcript-cut"
-                disabled={!words.length || busy}
-                onClick={async () => {
-                  await edit({ type: "cutWords", ids: words });
-                  setWords([]);
-                }}
-              >
-                <Icon name="cut" /> Cut {words.length || ""} selected words
-              </button>
-            </>
-          )}
-          {tab === "agent" && (
-            <AgentSetup
-              enabled={state.mcpEnabled}
-              workspace={state.workspace}
-              send={send}
-            />
-          )}
-        </aside>
-        <Splitter
-          label="Media panel width"
-          value={leftWidth}
-          min={210}
-          max={Math.min(420, window.innerWidth - rightWidth - 350)}
-          onChange={(v) => {
-            setLeftWidth(v);
-            localStorage.setItem("leftWidth", String(v));
+      <div className="workspace-shell">
+        <ProjectNavigation
+          workspace={state.workspace}
+          projects={projects}
+          current={home ? undefined : p?.id}
+          busy={busy}
+          send={send}
+          onOpen={async (id) => {
+            setPlaying(false);
+            if (await send("open", { id })) setHome(false);
           }}
+          onNew={() => beginNew("edit")}
+          onHome={() => {
+            setHome(true);
+            setPlaying(false);
+          }}
+          onWorkspace={chooseWorkspace}
         />
-        <main className="viewer">
-          <div className="viewer-toolbar">
-            <div>
-              <span className="breadcrumb">PROJECT</span>
-              <span>{p ? "Edit" : "Welcome"}</span>
-            </div>
-            <div>
-              <button
-                className={review ? "selected-tool" : ""}
-                onClick={() => {
-                  setReview((v) => !v);
-                  setRight("review");
-                }}
-                disabled={!p}
-              >
-                <Icon name="comment" /> Review
+        <div className="document-area">
+          {error && (
+            <div className="error" role="alert">
+              <span>{error}</span>
+              <button onClick={() => setError("")}>
+                <Icon name="close" />
               </button>
-              <select
-                aria-label="Canvas preset"
-                disabled={!p || busy}
-                value={p ? `${p.canvas.width}x${p.canvas.height}` : ""}
-                onChange={(e) => {
-                  if (e.target.value === "custom") {
-                    setRight("canvas");
-                    return;
-                  }
-                  const [width, height] = e.target.value.split("x").map(Number);
-                  void edit({ type: "canvas", value: { width, height } });
-                }}
-              >
-                <option value={p ? `${p.canvas.width}x${p.canvas.height}` : ""}>
-                  {p ? `${p.canvas.width} × ${p.canvas.height}` : "Canvas"}
-                </option>
-                {[
-                  "1920x1080",
-                  "1080x1920",
-                  "1080x1080",
-                  "1080x1350",
-                  "2560x1440",
-                ]
-                  .filter((v) => v !== `${p?.canvas.width}x${p?.canvas.height}`)
-                  .map((v) => (
-                    <option key={v} value={v}>
-                      {v.replace("x", " × ")}
-                    </option>
-                  ))}
-                <option value="custom">Custom dimensions…</option>
-              </select>
             </div>
-          </div>
-          <div className="preview-well" ref={well}>
-            {p ? (
-              <div
-                className={`stage ${review ? "reviewing" : ""}`}
-                style={{
-                  width: Math.min(
-                    wellSize.width,
-                    (wellSize.height * p.canvas.width) / p.canvas.height,
-                  ),
-                  height: Math.min(
-                    wellSize.height,
-                    (wellSize.width * p.canvas.height) / p.canvas.width,
-                  ),
-                  background: p.canvas.background,
-                }}
-                onClick={(e) => {
-                  if (!review) return;
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setPoint({
-                    x: (e.clientX - r.left) / r.width,
-                    y: (e.clientY - r.top) / r.height,
-                  });
-                  setRight("review");
-                }}
+          )}
+          {state.capturing && (
+            <div className="capture-banner">
+              <span className="record-dot" />{" "}
+              {captureStatus === "paused"
+                ? "Recording paused"
+                : "Recording selected sources"}
+              <button
+                onClick={() =>
+                  send("captureControl", {
+                    action: captureStatus === "paused" ? "resume" : "pause",
+                  })
+                }
               >
-                <Preview
-                  project={p}
-                  time={time}
-                  playing={playing}
-                  selected={selected}
-                  disabled={review || playing || busy}
-                  patch={(id, value) => edit({ type: "patch", id, value })}
-                  select={(id) => {
-                    if (!review) setSelected(id);
-                  }}
-                />
-                {!p.clips.length && (
-                  <div className="stage-empty">
-                    <img src="./icon.svg" />
-                    <h2>Start with a take.</h2>
-                    <p>Record your screen or bring in a clip.</p>
-                    <div>
+                {captureStatus === "paused" ? "Resume" : "Pause"}
+              </button>
+              <button
+                className="primary"
+                onClick={() => send("captureControl", { action: "stop" })}
+              >
+                Stop & save take
+              </button>
+            </div>
+          )}
+          {home && (
+            <main className="projects-home">
+              <div className="home-heading">
+                <div>
+                  <h1>Your videos</h1>
+                  <p>
+                    {state.workspace
+                      ? state.workspace.split("/").at(-1)
+                      : "Choose where your projects live."}
+                  </p>
+                </div>
+                <button onClick={chooseWorkspace}>
+                  <Icon name="folder" />{" "}
+                  {state.workspace ? "Change workspace" : "Choose workspace"}
+                </button>
+              </div>
+              <div className="home-create">
+                <button
+                  disabled={!state.workspace}
+                  onClick={() => beginNew("record")}
+                >
+                  <Icon name="record" size={26} />
+                  <strong>Record a video</strong>
+                  <span>Screen, camera & audio</span>
+                </button>
+                <button
+                  disabled={!state.workspace}
+                  onClick={() => beginNew("import")}
+                >
+                  <Icon name="plus" size={26} />
+                  <strong>Import media</strong>
+                  <span>Start with your clips</span>
+                </button>
+                <button
+                  disabled={!state.workspace}
+                  onClick={() => beginNew("edit")}
+                >
+                  <Icon name="motion" size={26} />
+                  <strong>Blank project</strong>
+                  <span>Build on your timeline</span>
+                </button>
+              </div>
+              <h2>Projects</h2>
+              <div className="project-grid">
+                {projects.map((project) => (
+                  <button
+                    key={project.id}
+                    className="project-tile"
+                    onClick={async () => {
+                      if (await send("open", { id: project.id }))
+                        setHome(false);
+                    }}
+                  >
+                    <div className="project-cover">
+                      <Icon name="media" size={36} />
+                    </div>
+                    <strong>{project.name}</strong>
+                    <span>Open project →</span>
+                  </button>
+                ))}
+              </div>
+              {!projects.length && (
+                <p className="home-empty">Your videos will appear here.</p>
+              )}
+            </main>
+          )}
+          <div
+            className="editor-body"
+            style={{ display: home ? "none" : undefined }}
+          >
+            <aside className="library">
+              <nav className="library-tabs">
+                {[
+                  ["media", "Media"],
+                  ["motion", "Overlays"],
+                  ["text", "Transcript"],
+                  ["agent", "Agents"],
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    className={tab === id ? "active" : ""}
+                    onClick={() => setTab(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              <div className="panel-heading">
+                <h2>
+                  {tab === "media"
+                    ? "Project media"
+                    : tab === "motion"
+                      ? "Motion library"
+                      : tab === "text"
+                        ? "Transcript"
+                        : "Your agents"}
+                </h2>
+                <span className="muted">
+                  {tab === "media" ? p?.assets.length || 0 : ""}
+                </span>
+              </div>
+              {tab === "media" && (
+                <>
+                  <div className="library-actions">
+                    <button
+                      className="primary"
+                      disabled={!p || busy}
+                      onClick={() => {
+                        setRecord(true);
+                        setSources(null);
+                      }}
+                    >
+                      <Icon name="record" /> Record
+                    </button>
+                    <button
+                      disabled={!p || busy}
+                      onClick={() => send("import", { revision: p?.revision })}
+                    >
+                      <Icon name="plus" /> Import
+                    </button>
+                  </div>
+                  {p && (
+                    <Scenes
+                      compact
+                      project={p}
+                      selected={activeScene}
+                      onSelect={setSceneId}
+                      onRecord={() => {
+                        setRecord(true);
+                        setSources(null);
+                      }}
+                      edit={edit}
+                      busy={busy}
+                    />
+                  )}
+                  <div className="section-label">
+                    ALL SOURCES <span>{p?.takes.length || 0} takes</span>
+                  </div>
+                  <div className="asset-list">
+                    {p?.assets.map((a) => (
                       <button
-                        className="primary"
-                        onClick={() => setRecord(true)}
+                        className="asset-card"
+                        key={a.id}
+                        onClick={() => {
+                          const c = p.clips.find((c) => c.assetId === a.id);
+                          if (c) {
+                            setSelected(c.id);
+                            seek(c.start);
+                          }
+                        }}
+                        onDoubleClick={() =>
+                          edit({ type: "insert", assetId: a.id })
+                        }
                       >
-                        <Icon name="record" /> Record video
+                        <div className={`asset-thumb ${a.kind}`}>
+                          {a.kind === "video" ? (
+                            <video
+                              src={mediaURL(a.id)}
+                              preload="metadata"
+                              muted
+                            />
+                          ) : a.kind === "image" ? (
+                            <img src={mediaURL(a.id)} />
+                          ) : (
+                            <Icon name="text" size={26} />
+                          )}
+                          <span className="asset-duration">
+                            {timecode(a.duration)}
+                          </span>
+                        </div>
+                        <strong>{a.name}</strong>
+                        <small>
+                          {a.width
+                            ? `${a.width} × ${a.height}`
+                            : "Audio source"}
+                          {a.takeId ? " · Take" : ""}
+                        </small>
                       </button>
+                    ))}
+                    {!p?.assets.length && (
+                      <div className="empty-library">
+                        <Icon name="media" size={30} />
+                        <p>Your recordings and imports live here.</p>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+              {tab === "motion" && (
+                <>
+                  <div className="library-connect">
+                    <button
+                      disabled={!state.workspace || busy}
+                      onClick={async () => {
+                        const result = await send("library");
+                        if (result) {
+                          const last = result.libraries?.at(-1);
+                          if (last && !last.templates.length)
+                            setError(
+                              "No motion templates found. Select a folder containing template.json and index.html. Brand guidance files remain available to your agent.",
+                            );
+                        }
+                      }}
+                    >
+                      <Icon name="folder" size={14} /> Add folder
+                    </button>
+                  </div>
+                  <label className="overlay-choice">
+                    Add to
+                    <select
+                      value={overlayTrack}
+                      onChange={(e) => setOverlayTrack(e.target.value)}
+                    >
+                      {p?.tracks
+                        .filter((t) => t.kind === "motion")
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <div className="template-list">
+                    {state.templates.map((t) => (
+                      <TemplateCard
+                        key={t.id}
+                        template={t}
+                        disabled={!p || busy}
+                        onAdd={async () => {
+                          const v = await send("motion", {
+                            templateId: t.id,
+                            trackId: overlayTrack,
+                            start: time,
+                            revision: p?.revision,
+                          });
+                          if (v?.project) {
+                            setSelected(v.project.clips.at(-1).id);
+                            setRight("properties");
+                          }
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <details className="template-help">
+                    <summary>Using templates</summary>
+                    <p>
+                      Add a motion to the timeline, select it and change its
+                      text, colour or timing in Clip. Save as template keeps a
+                      reusable copy in a folder you choose. Folder templates
+                      contain template.json and index.html.
+                    </p>
+                  </details>
+                  <div className="library-footer">
+                    {state.libraries?.map((l) => (
+                      <div key={l.path} title={l.path}>
+                        {l.path.split("/").at(-1)}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              {tab === "text" && (
+                <>
+                  <div className="transcript-tools">
+                    <select
+                      value={transcriptId}
+                      onChange={(e) => {
+                        setTranscriptAsset(e.target.value);
+                        setWords([]);
+                      }}
+                    >
+                      {p?.assets
+                        .filter((a) => a.hasAudio || a.kind === "video")
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                    </select>
+                    <div>
+                      <TranscriptionTools
+                        assetId={transcriptId}
+                        busy={busy}
+                        send={send}
+                      />
                       <button
-                        onClick={() => send("import", { revision: p.revision })}
+                        disabled={!transcriptId || busy}
+                        onClick={() =>
+                          send("transcriptImport", {
+                            assetId: transcriptId,
+                            revision: p?.revision,
+                          })
+                        }
                       >
-                        Import media
+                        Import JSON
                       </button>
                     </div>
                   </div>
-                )}
-                {review && point && (
-                  <span
-                    className="review-pin"
-                    style={{
-                      left: `${point.x * 100}%`,
-                      top: `${point.y * 100}%`,
+                  {p && (
+                    <TranscriptWords
+                      project={p}
+                      assetId={transcriptId}
+                      time={time}
+                      selected={words}
+                      onSelect={setWords}
+                      seek={seek}
+                    />
+                  )}
+                  <button
+                    disabled={
+                      !p?.transcript.some((w) => w.assetId === transcriptId) ||
+                      busy
+                    }
+                    onClick={() =>
+                      edit({ type: "captions", assetId: transcriptId })
+                    }
+                  >
+                    {p?.captions?.length
+                      ? "Replace captions from transcript"
+                      : "Add captions from transcript"}
+                  </button>
+                  <button
+                    className="primary transcript-cut"
+                    disabled={!words.length || busy}
+                    onClick={async () => {
+                      await edit({ type: "cutWords", ids: words });
+                      setWords([]);
                     }}
                   >
-                    +
-                  </span>
-                )}
-                {review &&
-                  p.comments
-                    .filter(
-                      (c) =>
-                        !c.resolved &&
-                        c.point &&
-                        Math.abs(c.time - time) < SECOND,
-                    )
-                    .map((c, i) => (
-                      <button
-                        key={c.id}
+                    <Icon name="cut" /> Cut {words.length || ""} selected words
+                  </button>
+                </>
+              )}
+              {tab === "agent" && (
+                <AgentSetup
+                  enabled={state.mcpEnabled}
+                  workspace={state.workspace}
+                  send={send}
+                />
+              )}
+            </aside>
+            <Splitter
+              label="Media panel width"
+              value={leftWidth}
+              min={210}
+              max={Math.min(420, window.innerWidth - rightWidth - 350)}
+              onChange={(v) => {
+                setLeftWidth(v);
+                localStorage.setItem("leftWidth", String(v));
+              }}
+            />
+            <main className="viewer">
+              <div className="viewer-toolbar">
+                <div>
+                  <span className="breadcrumb">PROJECT</span>
+                  <span>{p ? "Edit" : "Welcome"}</span>
+                </div>
+                <div>
+                  <button
+                    className={review ? "selected-tool" : ""}
+                    onClick={() => {
+                      setReview((v) => !v);
+                      setRight("review");
+                    }}
+                    disabled={!p}
+                  >
+                    <Icon name="comment" /> Review
+                  </button>
+                  <select
+                    aria-label="Canvas preset"
+                    disabled={!p || busy}
+                    value={p ? `${p.canvas.width}x${p.canvas.height}` : ""}
+                    onChange={(e) => {
+                      if (e.target.value === "custom") {
+                        setRight("canvas");
+                        return;
+                      }
+                      const [width, height] = e.target.value
+                        .split("x")
+                        .map(Number);
+                      void edit({ type: "canvas", value: { width, height } });
+                    }}
+                  >
+                    <option
+                      value={p ? `${p.canvas.width}x${p.canvas.height}` : ""}
+                    >
+                      {p ? `${p.canvas.width} × ${p.canvas.height}` : "Canvas"}
+                    </option>
+                    {[
+                      "1920x1080",
+                      "1080x1920",
+                      "1080x1080",
+                      "1080x1350",
+                      "2560x1440",
+                    ]
+                      .filter(
+                        (v) => v !== `${p?.canvas.width}x${p?.canvas.height}`,
+                      )
+                      .map((v) => (
+                        <option key={v} value={v}>
+                          {v.replace("x", " × ")}
+                        </option>
+                      ))}
+                    <option value="custom">Custom dimensions…</option>
+                  </select>
+                </div>
+              </div>
+              <div className="preview-well" ref={well}>
+                {p ? (
+                  <div
+                    className={`stage ${review ? "reviewing" : ""}`}
+                    style={{
+                      width: Math.min(
+                        wellSize.width,
+                        (wellSize.height * p.canvas.width) / p.canvas.height,
+                      ),
+                      height: Math.min(
+                        wellSize.height,
+                        (wellSize.width * p.canvas.height) / p.canvas.width,
+                      ),
+                      background: p.canvas.background,
+                    }}
+                    onClick={(e) => {
+                      if (!review) return;
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setPoint({
+                        x: (e.clientX - r.left) / r.width,
+                        y: (e.clientY - r.top) / r.height,
+                      });
+                      setRight("review");
+                    }}
+                  >
+                    <Preview
+                      project={p}
+                      time={time}
+                      playing={playing}
+                      selected={selected}
+                      disabled={review || playing || busy}
+                      patch={(id, value) => edit({ type: "patch", id, value })}
+                      select={(id) => {
+                        if (!review) setSelected(id);
+                      }}
+                    />
+                    {!p.clips.length && (
+                      <div className="stage-empty">
+                        <img src="./icon.svg" />
+                        <h2>Start with a take.</h2>
+                        <p>Record your screen or bring in a clip.</p>
+                        <div>
+                          <button
+                            className="primary"
+                            onClick={() => setRecord(true)}
+                          >
+                            <Icon name="record" /> Record video
+                          </button>
+                          <button
+                            onClick={() =>
+                              send("import", { revision: p.revision })
+                            }
+                          >
+                            Import media
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {review && point && (
+                      <span
                         className="review-pin"
                         style={{
-                          left: `${c.point!.x * 100}%`,
-                          top: `${c.point!.y * 100}%`,
+                          left: `${point.x * 100}%`,
+                          top: `${point.y * 100}%`,
                         }}
-                        title={c.text}
                       >
-                        {i + 1}
-                      </button>
-                    ))}
-              </div>
-            ) : (
-              <div className="welcome">
-                <img src="./icon.svg" />
-                <span className="eyebrow">NAMI EDITOR</span>
-                <h1>
-                  From first take
-                  <br />
-                  to final thought.
-                </h1>
-                <p>A home for your recordings, edits and motion.</p>
-                <button
-                  className="primary"
-                  onClick={state.workspace ? openPicker : chooseWorkspace}
-                >
-                  <Icon name="folder" />
-                  {state.workspace
-                    ? "Create or open a project"
-                    : "Choose a workspace"}
-                </button>
-                <small>Your files stay in a folder you choose.</small>
-              </div>
-            )}
-          </div>
-          <div className="transport">
-            <span className="transport-hint">
-              {review
-                ? "Click the frame to place feedback"
-                : "Space to play · S to split"}
-            </span>
-            <div className="playback">
-              <button
-                onClick={() => seek(0)}
-                disabled={!total}
-                title="Back to start"
-              >
-                |◀
-              </button>
-              <button
-                className="play"
-                disabled={!total}
-                onClick={() => {
-                  if (time >= total) setTime(0);
-                  setPlaying((v) => !v);
-                }}
-                aria-label={playing ? "Pause" : "Play"}
-              >
-                <Icon name={playing ? "pause" : "play"} />
-              </button>
-              <span>
-                {timecode(time)} <i>/ {timecode(total)}</i>
-              </span>
-            </div>
-            <span className="fps">{p?.canvas.fps || 30} fps</span>
-          </div>
-        </main>
-        <Splitter
-          label="Inspector width"
-          value={rightWidth}
-          min={230}
-          max={Math.min(400, window.innerWidth - leftWidth - 350)}
-          reverse
-          onChange={(v) => {
-            setRightWidth(v);
-            localStorage.setItem("rightWidth", String(v));
-          }}
-        />
-        <aside className="inspector">
-          <div className="inspector-tabs">
-            {["properties", "canvas", "review"].map((t) => (
-              <button
-                className={right === t ? "active" : ""}
-                key={t}
-                onClick={() => setRight(t)}
-              >
-                {t === "properties"
-                  ? "Clip"
-                  : t === "canvas"
-                    ? "Canvas"
-                    : "Review"}
-                {t === "review" && p?.comments.length ? (
-                  <span>{p.comments.length}</span>
-                ) : null}
-              </button>
-            ))}
-          </div>
-          {right === "properties" &&
-            (clip ? (
-              <div className="inspector-content" key={clip.id}>
-                <span className="section-label">
-                  {motion ? "EDITABLE COMPOSITION" : "SELECTED CLIP"}
-                </span>
-                <h3>{clip.name}</h3>
-                <label className="form-label">
-                  Speed
-                  <select
-                    value={clip.speed ?? 1}
-                    onChange={(e) =>
-                      edit({
-                        type: "speed",
-                        id: clip.id,
-                        speed: Number(e.target.value),
-                        wholeTake: wholeTakeSpeed,
-                      })
-                    }
-                  >
-                    {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => (
-                      <option key={v} value={v}>
-                        {v}×
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {p?.assets.find((a) => a.id === clip.assetId)?.takeId && (
-                  <label className="checkbox">
-                    <input
-                      type="checkbox"
-                      checked={wholeTakeSpeed}
-                      onChange={(e) => setWholeTakeSpeed(e.target.checked)}
-                    />
-                    Apply speed to whole take
-                  </label>
+                        +
+                      </span>
+                    )}
+                    {review &&
+                      p.comments
+                        .filter(
+                          (c) =>
+                            !c.resolved &&
+                            c.point &&
+                            Math.abs(c.time - time) < SECOND,
+                        )
+                        .map((c, i) => (
+                          <button
+                            key={c.id}
+                            className="review-pin"
+                            style={{
+                              left: `${c.point!.x * 100}%`,
+                              top: `${c.point!.y * 100}%`,
+                            }}
+                            title={c.text}
+                          >
+                            {i + 1}
+                          </button>
+                        ))}
+                  </div>
+                ) : (
+                  <div className="welcome">
+                    <img src="./icon.svg" />
+                    <span className="eyebrow">NAMI EDITOR</span>
+                    <h1>
+                      From first take
+                      <br />
+                      to final thought.
+                    </h1>
+                    <p>A home for your recordings, edits and motion.</p>
+                    <button
+                      className="primary"
+                      onClick={state.workspace ? openPicker : chooseWorkspace}
+                    >
+                      <Icon name="folder" />
+                      {state.workspace
+                        ? "Create or open a project"
+                        : "Choose a workspace"}
+                    </button>
+                    <small>Your files stay in a folder you choose.</small>
+                  </div>
                 )}
-                <button
-                  onClick={() => edit({ type: "duplicate", id: clip.id })}
-                >
-                  Duplicate clip
-                </button>
-                <div className="field-grid">
-                  <Field
-                    label="Start (s)"
-                    value={seconds(clip.start)}
-                    onSave={(v) =>
-                      edit({
-                        type: "patch",
-                        id: clip.id,
-                        value: { start: ticks(v) },
-                      })
-                    }
-                  />
-                  <Field
-                    label="Duration (s)"
-                    value={seconds(clip.duration)}
-                    onSave={(v) =>
-                      edit({
-                        type: "patch",
-                        id: clip.id,
-                        value: { duration: ticks(v) },
-                      })
-                    }
-                  />
-                  <Field
-                    label="Source in (s)"
-                    value={seconds(clip.in)}
-                    onSave={(v) =>
-                      edit({
-                        type: "patch",
-                        id: clip.id,
-                        value: { in: ticks(v) },
-                      })
-                    }
-                  />
-                  <Field
-                    label="Volume"
-                    value={clip.volume}
-                    onSave={(v) =>
-                      edit({ type: "patch", id: clip.id, value: { volume: v } })
-                    }
-                  />
+              </div>
+              <div className="transport">
+                <span className="transport-hint">
+                  {review
+                    ? "Click the frame to place feedback"
+                    : "Space to play · S to split"}
+                </span>
+                <div className="playback">
+                  <button
+                    onClick={() => seek(0)}
+                    disabled={!total}
+                    title="Back to start"
+                  >
+                    |◀
+                  </button>
+                  <button
+                    className="play"
+                    disabled={!total}
+                    onClick={() => {
+                      if (time >= total) setTime(0);
+                      setPlaying((v) => !v);
+                    }}
+                    aria-label={playing ? "Pause" : "Play"}
+                  >
+                    <Icon name={playing ? "pause" : "play"} />
+                  </button>
+                  <span>
+                    {timecode(time)} <i>/ {timecode(total)}</i>
+                  </span>
                 </div>
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    checked={clip.muted}
-                    onChange={(e) =>
-                      edit({
-                        type: "patch",
-                        id: clip.id,
-                        value: { muted: e.target.checked },
-                      })
-                    }
-                  />{" "}
-                  Mute clip
-                </label>
-                <div className="divider" />
-                <span className="section-label">POSITION & SIZE (%)</span>
-                <div className="field-grid">
-                  {(["x", "y", "width", "height"] as const).map((key) => (
+                <span className="fps">{p?.canvas.fps || 30} fps</span>
+              </div>
+            </main>
+            <Splitter
+              label="Inspector width"
+              value={rightWidth}
+              min={230}
+              max={Math.min(400, window.innerWidth - leftWidth - 350)}
+              reverse
+              onChange={(v) => {
+                setRightWidth(v);
+                localStorage.setItem("rightWidth", String(v));
+              }}
+            />
+            <aside className="inspector">
+              <div className="inspector-tabs">
+                {["properties", "canvas", "review"].map((t) => (
+                  <button
+                    className={right === t ? "active" : ""}
+                    key={t}
+                    onClick={() => setRight(t)}
+                  >
+                    {t === "properties"
+                      ? "Clip"
+                      : t === "canvas"
+                        ? "Canvas"
+                        : "Review"}
+                    {t === "review" && p?.comments.length ? (
+                      <span>{p.comments.length}</span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+              {right === "properties" &&
+                (selectedCaption ? (
+                  <div className="inspector-content" key={selectedCaption.id}>
+                    <h3>Caption</h3>
+                    <textarea
+                      aria-label="Caption text"
+                      defaultValue={selectedCaption.text}
+                      onBlur={(e) => {
+                        if (e.target.value !== selectedCaption.text)
+                          void edit({
+                            type: "caption",
+                            id: selectedCaption.id,
+                            value: { text: e.target.value },
+                          });
+                      }}
+                    />
                     <Field
-                      key={key}
-                      label={key}
-                      value={Math.round(clip.rect[key] * 1000) / 10}
+                      label="Start (s)"
+                      value={seconds(selectedCaption.start)}
                       onSave={(v) =>
                         edit({
-                          type: "patch",
-                          id: clip.id,
-                          value: { rect: { ...clip.rect, [key]: v / 100 } },
+                          type: "caption",
+                          id: selectedCaption.id,
+                          value: { start: ticks(v) },
                         })
                       }
                     />
-                  ))}
-                </div>
-                <label className="form-label">
-                  Fit
-                  <select
-                    value={clip.fit}
-                    onChange={(e) =>
-                      edit({
-                        type: "patch",
-                        id: clip.id,
-                        value: { fit: e.target.value as "contain" | "cover" },
-                      })
-                    }
-                  >
-                    <option value="contain">Fit inside</option>
-                    <option value="cover">Fill & crop</option>
-                  </select>
-                </label>
-                {motion && (
-                  <>
-                    <div className="divider" />
-                    <span className="section-label">MOTION PARAMETERS</span>
-                    {Object.entries(motion.parameters).map(([key, value]) => (
-                      <label className="form-label" key={key}>
-                        {key}
-                        <input
-                          key={motion.id + key + motion.revision}
-                          defaultValue={String(value)}
-                          onBlur={(e) => {
-                            if (e.target.value !== String(value))
-                              void edit({
-                                type: "motionUpdate",
-                                id: motion.id,
-                                parameters: { [key]: e.target.value },
-                              });
-                          }}
-                        />
-                      </label>
-                    ))}
+                    <Field
+                      label="Duration (s)"
+                      value={seconds(selectedCaption.duration)}
+                      onSave={(v) =>
+                        edit({
+                          type: "caption",
+                          id: selectedCaption.id,
+                          value: { duration: ticks(v) },
+                        })
+                      }
+                    />
                     <button
-                      onClick={() => send("saveTemplate", { id: motion.id })}
+                      onClick={() =>
+                        edit({ type: "removeCaption", id: selectedCaption.id })
+                      }
                     >
-                      Save as template…
+                      Remove caption
                     </button>
-                  </>
-                )}
-                <div className="divider" />
-                <button
-                  className="danger"
-                  onClick={() => edit({ type: "remove", id: clip.id })}
-                >
-                  <Icon name="trash" /> Remove from timeline
-                </button>
-              </div>
-            ) : (
-              <div className="empty-inspector">
-                <Icon name="media" size={28} />
-                <p>Select a clip to adjust it.</p>
-              </div>
-            ))}
-          {right === "canvas" && p && (
-            <div className="inspector-content">
-              <span className="section-label">OUTPUT CANVAS</span>
+                  </div>
+                ) : clip ? (
+                  <div className="inspector-content" key={clip.id}>
+                    <span className="section-label">
+                      {motion ? "EDITABLE COMPOSITION" : "SELECTED CLIP"}
+                    </span>
+                    <h3>{clip.name}</h3>
+                    {(clip.motionId ||
+                      p?.assets.find((a) => a.id === clip.assetId)?.kind !==
+                        "audio") && (
+                      <label className="form-label">
+                        Track
+                        <select
+                          value={clip.trackId}
+                          onChange={(e) =>
+                            edit({
+                              type: "patch",
+                              id: clip.id,
+                              value: { trackId: e.target.value },
+                            })
+                          }
+                        >
+                          {p?.tracks
+                            .filter((t) =>
+                              clip.motionId
+                                ? t.kind === "motion"
+                                : t.kind !== "audio",
+                            )
+                            .map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.name}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
+                    <label className="form-label">
+                      Speed
+                      <select
+                        value={clip.speed ?? 1}
+                        onChange={(e) =>
+                          edit({
+                            type: "speed",
+                            id: clip.id,
+                            speed: Number(e.target.value),
+                            wholeTake: wholeTakeSpeed,
+                          })
+                        }
+                      >
+                        {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => (
+                          <option key={v} value={v}>
+                            {v}×
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {p?.assets.find((a) => a.id === clip.assetId)?.takeId && (
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={wholeTakeSpeed}
+                          onChange={(e) => setWholeTakeSpeed(e.target.checked)}
+                        />
+                        Apply speed to whole take
+                      </label>
+                    )}
+                    <button
+                      onClick={() => edit({ type: "duplicate", id: clip.id })}
+                    >
+                      Duplicate clip
+                    </button>
+                    <div className="field-grid">
+                      <Field
+                        label="Start (s)"
+                        value={seconds(clip.start)}
+                        onSave={(v) =>
+                          edit({
+                            type: "patch",
+                            id: clip.id,
+                            value: { start: ticks(v) },
+                          })
+                        }
+                      />
+                      <Field
+                        label="Duration (s)"
+                        value={seconds(clip.duration)}
+                        onSave={(v) =>
+                          edit({
+                            type: "patch",
+                            id: clip.id,
+                            value: { duration: ticks(v) },
+                          })
+                        }
+                      />
+                      <Field
+                        label="Source in (s)"
+                        value={seconds(clip.in)}
+                        onSave={(v) =>
+                          edit({
+                            type: "patch",
+                            id: clip.id,
+                            value: { in: ticks(v) },
+                          })
+                        }
+                      />
+                      <Field
+                        label="Volume"
+                        value={clip.volume}
+                        onSave={(v) =>
+                          edit({
+                            type: "patch",
+                            id: clip.id,
+                            value: { volume: v },
+                          })
+                        }
+                      />
+                    </div>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={clip.muted}
+                        onChange={(e) =>
+                          edit({
+                            type: "patch",
+                            id: clip.id,
+                            value: { muted: e.target.checked },
+                          })
+                        }
+                      />{" "}
+                      Mute clip
+                    </label>
+                    <div className="divider" />
+                    <span className="section-label">POSITION & SIZE (%)</span>
+                    <div className="field-grid">
+                      {(["x", "y", "width", "height"] as const).map((key) => (
+                        <Field
+                          key={key}
+                          label={key}
+                          value={Math.round(clip.rect[key] * 1000) / 10}
+                          onSave={(v) =>
+                            edit({
+                              type: "patch",
+                              id: clip.id,
+                              value: { rect: { ...clip.rect, [key]: v / 100 } },
+                            })
+                          }
+                        />
+                      ))}
+                    </div>
+                    <label className="form-label">
+                      Fit
+                      <select
+                        value={clip.fit}
+                        onChange={(e) =>
+                          edit({
+                            type: "patch",
+                            id: clip.id,
+                            value: {
+                              fit: e.target.value as "contain" | "cover",
+                            },
+                          })
+                        }
+                      >
+                        <option value="contain">Fit inside</option>
+                        <option value="cover">Fill & crop</option>
+                      </select>
+                    </label>
+                    {motion && (
+                      <>
+                        <div className="divider" />
+                        <span className="section-label">MOTION PARAMETERS</span>
+                        {Object.entries(motion.parameters).map(
+                          ([key, value]) => (
+                            <label className="form-label" key={key}>
+                              {key}
+                              <input
+                                key={motion.id + key + motion.revision}
+                                defaultValue={String(value)}
+                                onBlur={(e) => {
+                                  if (e.target.value !== String(value))
+                                    void edit({
+                                      type: "motionUpdate",
+                                      id: motion.id,
+                                      parameters: { [key]: e.target.value },
+                                    });
+                                }}
+                              />
+                            </label>
+                          ),
+                        )}
+                        <button
+                          onClick={() =>
+                            send("saveTemplate", { id: motion.id })
+                          }
+                        >
+                          Save as template…
+                        </button>
+                      </>
+                    )}
+                    <div className="divider" />
+                    <button
+                      className="danger"
+                      onClick={() => edit({ type: "remove", id: clip.id })}
+                    >
+                      <Icon name="trash" /> Remove from timeline
+                    </button>
+                  </div>
+                ) : (
+                  <div className="empty-inspector">
+                    <Icon name="media" size={28} />
+                    <p>Select a clip to adjust it.</p>
+                  </div>
+                ))}
+              {right === "canvas" && p && (
+                <div className="inspector-content">
+                  <span className="section-label">OUTPUT CANVAS</span>
 
-              <div className="field-grid">
-                <Field
-                  label="Width (px)"
-                  value={p.canvas.width}
-                  onSave={(v) => edit({ type: "canvas", value: { width: v } })}
-                />
-                <Field
-                  label="Height (px)"
-                  value={p.canvas.height}
-                  onSave={(v) => edit({ type: "canvas", value: { height: v } })}
-                />
-                <Field
-                  label="Frames / second"
-                  value={p.canvas.fps}
-                  onSave={(v) => edit({ type: "canvas", value: { fps: v } })}
-                />
-              </div>
-              <label className="form-label">
-                Background
-                <input
-                  type="color"
-                  value={p.canvas.background}
-                  onChange={(e) =>
+                  <div className="field-grid">
+                    <Field
+                      label="Width (px)"
+                      value={p.canvas.width}
+                      onSave={(v) =>
+                        edit({ type: "canvas", value: { width: v } })
+                      }
+                    />
+                    <Field
+                      label="Height (px)"
+                      value={p.canvas.height}
+                      onSave={(v) =>
+                        edit({ type: "canvas", value: { height: v } })
+                      }
+                    />
+                    <Field
+                      label="Frames / second"
+                      value={p.canvas.fps}
+                      onSave={(v) =>
+                        edit({ type: "canvas", value: { fps: v } })
+                      }
+                    />
+                  </div>
+                  <label className="form-label">
+                    Background
+                    <input
+                      type="color"
+                      value={p.canvas.background}
+                      onChange={(e) =>
+                        edit({
+                          type: "canvas",
+                          value: { background: e.target.value },
+                        })
+                      }
+                    />
+                  </label>
+                  <p className="panel-copy">
+                    Changing the canvas never changes the original recording
+                    dimensions.
+                  </p>
+                  <div className="divider" />
+                  <span className="section-label">SOURCE LAYOUT</span>
+                  <LayoutTools
+                    project={p}
+                    edit={edit}
+                    send={send}
+                    workspace={state.workspace}
+                  />
+                </div>
+              )}
+              {right === "review" && (
+                <div className="review-panel">
+                  <div className="review-compose">
+                    <span className="section-label">
+                      FEEDBACK AT {timecode(time)}
+                    </span>
+                    <p>
+                      {point
+                        ? "Position pinned on the frame."
+                        : "Enable Review and click the frame to pin a position."}
+                    </p>
+                    <textarea
+                      placeholder="What should change here?"
+                      value={comment}
+                      onChange={(e) => setComment(e.target.value)}
+                      rows={3}
+                    />
+                    <button
+                      className="primary"
+                      disabled={!p || !comment.trim() || busy}
+                      onClick={async () => {
+                        await edit({
+                          type: "comment",
+                          comment: {
+                            text: comment.trim(),
+                            time,
+                            itemId: clip?.id,
+                            sourceTime: clip
+                              ? clip.in +
+                                Math.round(
+                                  Math.max(0, time - clip.start) *
+                                    (clip.speed ?? 1),
+                                )
+                              : undefined,
+                            point,
+                          },
+                        });
+                        setComment("");
+                        setPoint(undefined);
+                      }}
+                    >
+                      Add feedback
+                    </button>
+                  </div>
+                  <div className="comments">
+                    {p?.comments.map((c) => (
+                      <article
+                        key={c.id}
+                        className={c.resolved ? "resolved" : ""}
+                      >
+                        <div>
+                          <button onClick={() => seek(c.time)}>
+                            {timecode(c.time)}
+                            {c.point ? " · Pinned" : ""}
+                          </button>
+                          <button
+                            title={c.resolved ? "Reopen" : "Resolve"}
+                            onClick={() => edit({ type: "resolve", id: c.id })}
+                          >
+                            <Icon name="check" size={14} />
+                          </button>
+                        </div>
+                        <p>{c.text}</p>
+                        <small>
+                          {c.resolved ? "Resolved" : "Ready for your agent"} · r
+                          {c.revision}
+                        </small>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </aside>
+          </div>
+          {!home && (
+            <Splitter
+              label="Timeline height"
+              value={timelineHeight}
+              min={160}
+              max={Math.min(500, window.innerHeight - 370)}
+              vertical
+              reverse
+              onChange={(v) => {
+                setTimelineHeight(v);
+                localStorage.setItem("timelineHeight", String(v));
+              }}
+            />
+          )}
+          <section
+            className="timeline"
+            style={{ display: home ? "none" : undefined }}
+          >
+            <div className="timeline-toolbar">
+              <div>
+                <strong>Timeline</strong>
+                <button
+                  disabled={!p || busy}
+                  onClick={() => edit({ type: "overlayTrack" })}
+                >
+                  ＋ Overlay
+                </button>
+                <button
+                  disabled={!p?.captions?.length || busy}
+                  className={p?.captionsEnabled !== false ? "cc-enabled" : ""}
+                  onClick={() =>
                     edit({
-                      type: "canvas",
-                      value: { background: e.target.value },
+                      type: "captionsEnabled",
+                      enabled: p?.captionsEnabled === false,
                     })
                   }
-                />
-              </label>
-              <p className="panel-copy">
-                Changing the canvas never changes the original recording
-                dimensions.
-              </p>
-              <div className="divider" />
-              <span className="section-label">SOURCE LAYOUT</span>
-              <LayoutTools
-                project={p}
-                edit={edit}
-                send={send}
-                workspace={state.workspace}
-              />
-            </div>
-          )}
-          {right === "review" && (
-            <div className="review-panel">
-              <div className="review-compose">
-                <span className="section-label">
-                  FEEDBACK AT {timecode(time)}
-                </span>
-                <p>
-                  {point
-                    ? "Position pinned on the frame."
-                    : "Enable Review and click the frame to pin a position."}
-                </p>
-                <textarea
-                  placeholder="What should change here?"
-                  value={comment}
-                  onChange={(e) => setComment(e.target.value)}
-                  rows={3}
-                />
-                <button
-                  className="primary"
-                  disabled={!p || !comment.trim() || busy}
-                  onClick={async () => {
-                    await edit({
-                      type: "comment",
-                      comment: {
-                        text: comment.trim(),
-                        time,
-                        itemId: clip?.id,
-                        sourceTime: clip
-                          ? clip.in +
-                            Math.round(
-                              Math.max(0, time - clip.start) *
-                                (clip.speed ?? 1),
-                            )
-                          : undefined,
-                        point,
-                      },
-                    });
-                    setComment("");
-                    setPoint(undefined);
-                  }}
                 >
-                  Add feedback
+                  CC {p?.captionsEnabled === false ? "Off" : "On"}
+                </button>
+                <span className="muted">{p?.clips.length || 0} clips</span>
+                <button
+                  disabled={!clip || busy}
+                  onClick={() =>
+                    edit({ type: "split", id: selected, at: time })
+                  }
+                >
+                  <Icon name="cut" size={15} /> Split
+                </button>
+                <button
+                  disabled={!clip || busy}
+                  onClick={() => edit({ type: "remove", id: selected })}
+                >
+                  <Icon name="trash" size={15} />
                 </button>
               </div>
-              <div className="comments">
-                {p?.comments.map((c) => (
-                  <article key={c.id} className={c.resolved ? "resolved" : ""}>
-                    <div>
-                      <button onClick={() => seek(c.time)}>
-                        {timecode(c.time)}
-                        {c.point ? " · Pinned" : ""}
-                      </button>
-                      <button
-                        title={c.resolved ? "Reopen" : "Resolve"}
-                        onClick={() => edit({ type: "resolve", id: c.id })}
-                      >
-                        <Icon name="check" size={14} />
-                      </button>
-                    </div>
-                    <p>{c.text}</p>
-                    <small>
-                      {c.resolved ? "Resolved" : "Ready for your agent"} · r
-                      {c.revision}
-                    </small>
-                  </article>
-                ))}
+              <div>
+                <span className="muted">Zoom</span>
+                <input
+                  type="range"
+                  aria-label="Timeline zoom"
+                  min="15"
+                  max="150"
+                  value={zoom}
+                  onChange={(e) => setZoom(Number(e.target.value))}
+                />
+                <button
+                  disabled={!p || busy}
+                  className={rangeIn !== null ? "active" : ""}
+                  onClick={() => setRangeIn(time)}
+                >
+                  Mark in
+                </button>
+                <button
+                  disabled={rangeIn === null || time <= rangeIn || busy}
+                  onClick={() => {
+                    if (rangeIn !== null)
+                      void edit({
+                        type: "cutRange",
+                        start: rangeIn,
+                        end: time,
+                        ripple: true,
+                      });
+                    setRangeIn(null);
+                  }}
+                >
+                  Cut to playhead
+                </button>
+                {rangeIn !== null && (
+                  <button title="Clear range" onClick={() => setRangeIn(null)}>
+                    ×
+                  </button>
+                )}
+                <span className="revision">
+                  {p ? `r${p.revision}` : "No project"}
+                </span>
               </div>
             </div>
-          )}
-        </aside>
-      </div>
-      {!home && (
-        <Splitter
-          label="Timeline height"
-          value={timelineHeight}
-          min={160}
-          max={Math.min(500, window.innerHeight - 370)}
-          vertical
-          reverse
-          onChange={(v) => {
-            setTimelineHeight(v);
-            localStorage.setItem("timelineHeight", String(v));
-          }}
-        />
-      )}
-      <section
-        className="timeline"
-        style={{ display: home ? "none" : undefined }}
-      >
-        <div className="timeline-toolbar">
-          <div>
-            <strong>Timeline</strong>
-            <span className="muted">{p?.clips.length || 0} clips</span>
-            <button
-              disabled={!clip || busy}
-              onClick={() => edit({ type: "split", id: selected, at: time })}
-            >
-              <Icon name="cut" size={15} /> Split
-            </button>
-            <button
-              disabled={!clip || busy}
-              onClick={() => edit({ type: "remove", id: selected })}
-            >
-              <Icon name="trash" size={15} />
-            </button>
-          </div>
-          <div>
-            <span className="muted">Zoom</span>
-            <input
-              type="range"
-              aria-label="Timeline zoom"
-              min="15"
-              max="150"
-              value={zoom}
-              onChange={(e) => setZoom(Number(e.target.value))}
-            />
-            <button
-              disabled={!p || busy}
-              className={rangeIn !== null ? "active" : ""}
-              onClick={() => setRangeIn(time)}
-            >
-              Mark in
-            </button>
-            <button
-              disabled={rangeIn === null || time <= rangeIn || busy}
-              onClick={() => {
-                if (rangeIn !== null)
-                  void edit({
-                    type: "cutRange",
-                    start: rangeIn,
-                    end: time,
-                    ripple: true,
-                  });
-                setRangeIn(null);
-              }}
-            >
-              Cut to playhead
-            </button>
-            {rangeIn !== null && (
-              <button title="Clear range" onClick={() => setRangeIn(null)}>
-                ×
-              </button>
-            )}
-            <span className="revision">
-              {p ? `r${p.revision}` : "No project"}
-            </span>
-          </div>
-        </div>
-        <div className="timeline-scroll">
-          <div
-            className="timeline-content"
-            style={{ width: Math.max(900, seconds(total) * zoom + 220) }}
-          >
-            <div
-              className="ruler"
-              onClick={(e) =>
-                seek(
-                  ticks(
-                    (e.clientX -
-                      e.currentTarget.getBoundingClientRect().left -
-                      144) /
-                      zoom,
-                  ),
-                )
-              }
-            >
-              <span className="track-label">TRACKS</span>
-              {Array.from(
-                { length: Math.ceil(Math.max(seconds(total), 12) / 2) + 1 },
-                (_, i) => (
-                  <span
-                    className="tick"
-                    key={i}
-                    style={{ left: 144 + i * 2 * zoom }}
-                  >
-                    {timecode(ticks(i * 2)).slice(0, 5)}
-                  </span>
-                ),
-              )}
-            </div>
-            {(
-              p?.tracks || [
-                { id: "video", name: "Screen / video", kind: "video" },
-                { id: "camera", name: "Camera", kind: "video" },
-                { id: "motion", name: "Motion", kind: "motion" },
-                { id: "audio", name: "Audio", kind: "audio" },
-              ]
-            ).map((track) => (
+            <div className="timeline-scroll" ref={timelineScroll}>
               <div
-                className={`track track-${track.kind}`}
-                key={track.id}
-                onClick={(e) => {
-                  if (e.target === e.currentTarget)
+                className="timeline-content"
+                style={{ width: Math.max(900, seconds(total) * zoom + 220) }}
+              >
+                <div
+                  className="ruler"
+                  onClick={(e) =>
                     seek(
                       ticks(
                         (e.clientX -
@@ -1482,87 +1650,172 @@ function App() {
                           144) /
                           zoom,
                       ),
-                    );
-                }}
-              >
-                <div className="track-label">
-                  <Icon
-                    name={
-                      track.kind === "motion"
-                        ? "motion"
-                        : track.kind === "audio"
-                          ? "text"
-                          : "media"
-                    }
-                    size={14}
-                  />
-                  <span>{track.name}</span>
+                    )
+                  }
+                >
+                  <span className="track-label">TRACKS</span>
+                  {Array.from(
+                    { length: Math.ceil(Math.max(seconds(total), 12) / 2) + 1 },
+                    (_, i) => (
+                      <span
+                        className="tick"
+                        key={i}
+                        style={{ left: 144 + i * 2 * zoom }}
+                      >
+                        {timecode(ticks(i * 2)).slice(0, 5)}
+                      </span>
+                    ),
+                  )}
                 </div>
-                {p?.clips
-                  .filter((c) => c.trackId === track.id)
-                  .map((c) => (
-                    <TimelineClip
-                      key={c.id}
-                      clip={c}
-                      asset={p.assets.find((a) => a.id === c.assetId)}
-                      sourceDuration={
-                        c.motionId
-                          ? p.motions.find((m) => m.id === c.motionId)?.duration
-                          : p.assets.find((a) => a.id === c.assetId)?.kind ===
-                              "image"
-                            ? Infinity
-                            : p.assets.find((a) => a.id === c.assetId)?.duration
-                      }
-                      zoom={zoom}
-                      selected={c.id === selected}
-                      disabled={busy}
-                      onSelect={() => {
-                        setSelected(c.id);
-                        setRight("properties");
-                      }}
-                      onSeek={() => seek(c.start)}
-                      onPatch={(value) =>
-                        edit({ type: "patch", id: c.id, value })
-                      }
-                    />
-                  ))}
+                {!!p?.captions?.length && (
+                  <div className="track track-captions">
+                    <div className="track-label">CC Captions</div>
+                    {p.captions.map((c) => (
+                      <TimelineClip
+                        key={c.id}
+                        clip={{
+                          id: c.id,
+                          name: c.text,
+                          start: c.start,
+                          duration: c.duration,
+                          in: 0,
+                          trackId: "captions",
+                          rect: { x: 0, y: 0, width: 1, height: 1 },
+                          fit: "contain",
+                          volume: 0,
+                          muted: true,
+                        }}
+                        zoom={zoom}
+                        selected={selected === c.id}
+                        disabled={busy}
+                        onSelect={() => {
+                          setSelected(c.id);
+                          setRight("properties");
+                        }}
+                        onSeek={seek}
+                        onPatch={(v) =>
+                          edit({
+                            type: "caption",
+                            id: c.id,
+                            value: {
+                              ...(v.start !== undefined
+                                ? { start: v.start }
+                                : {}),
+                              ...(v.duration !== undefined
+                                ? { duration: v.duration }
+                                : {}),
+                            },
+                          })
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+                {(
+                  p?.tracks || [
+                    { id: "video", name: "Screen", kind: "video" },
+                    { id: "camera", name: "Camera", kind: "video" },
+                    { id: "motion", name: "Overlay 1", kind: "motion" },
+                    { id: "audio", name: "Audio", kind: "audio" },
+                  ]
+                ).map((track) => (
+                  <div
+                    className={`track track-${track.kind}`}
+                    key={track.id}
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget)
+                        seek(
+                          ticks(
+                            (e.clientX -
+                              e.currentTarget.getBoundingClientRect().left -
+                              144) /
+                              zoom,
+                          ),
+                        );
+                    }}
+                  >
+                    <div className="track-label">
+                      <Icon
+                        name={
+                          track.kind === "motion"
+                            ? "motion"
+                            : track.kind === "audio"
+                              ? "text"
+                              : "media"
+                        }
+                        size={14}
+                      />
+                      <span>{track.name}</span>
+                    </div>
+                    {p?.clips
+                      .filter((c) => c.trackId === track.id)
+                      .map((c) => (
+                        <TimelineClip
+                          key={c.id}
+                          clip={c}
+                          asset={p.assets.find((a) => a.id === c.assetId)}
+                          sourceDuration={
+                            c.motionId
+                              ? p.motions.find((m) => m.id === c.motionId)
+                                  ?.duration
+                              : p.assets.find((a) => a.id === c.assetId)
+                                    ?.kind === "image"
+                                ? Infinity
+                                : p.assets.find((a) => a.id === c.assetId)
+                                    ?.duration
+                          }
+                          zoom={zoom}
+                          selected={c.id === selected}
+                          disabled={busy}
+                          onSelect={() => {
+                            setSelected(c.id);
+                            setRight("properties");
+                          }}
+                          onSeek={seek}
+                          onPatch={(value) =>
+                            edit({ type: "patch", id: c.id, value })
+                          }
+                        />
+                      ))}
+                  </div>
+                ))}
+                {rangeIn !== null && (
+                  <div
+                    className="timeline-range"
+                    style={{
+                      left: 144 + seconds(Math.min(rangeIn, time)) * zoom,
+                      width: seconds(Math.abs(time - rangeIn)) * zoom,
+                    }}
+                  />
+                )}
+                <div
+                  className="playhead"
+                  style={{ left: 144 + seconds(time) * zoom }}
+                >
+                  <span />
+                </div>
               </div>
-            ))}
-            {rangeIn !== null && (
-              <div
-                className="timeline-range"
-                style={{
-                  left: 144 + seconds(Math.min(rangeIn, time)) * zoom,
-                  width: seconds(Math.abs(time - rangeIn)) * zoom,
-                }}
-              />
-            )}
-            <div
-              className="playhead"
-              style={{ left: 144 + seconds(time) * zoom }}
-            >
-              <span />
             </div>
-          </div>
+          </section>
+          <footer
+            className="statusbar"
+            style={{ display: home ? "none" : undefined }}
+          >
+            <span>
+              <span className="status-dot" />
+              {state.workspace
+                ? state.workspace.split("/").at(-1)
+                : "No workspace selected"}
+            </span>
+            <button onClick={() => send("reveal")} disabled={!p}>
+              Show project folder ↗
+            </button>
+            <span>
+              {state.mcpEnabled ? "Agent access enabled" : "Agent access off"}
+            </span>
+          </footer>
         </div>
-      </section>
-      <footer
-        className="statusbar"
-        style={{ display: home ? "none" : undefined }}
-      >
-        <span>
-          <span className="status-dot" />
-          {state.workspace
-            ? state.workspace.split("/").at(-1)
-            : "No workspace selected"}
-        </span>
-        <button onClick={() => send("reveal")} disabled={!p}>
-          Show project folder ↗
-        </button>
-        <span>
-          {state.mcpEnabled ? "Agent access enabled" : "Agent access off"}
-        </span>
-      </footer>
+      </div>
       {projectPicker && (
         <div className="modal-backdrop">
           <section className="modal projects-modal">
@@ -1616,14 +1869,32 @@ function App() {
           <section className="modal record-modal">
             <div className="modal-heading">
               <div>
-                <h2>Record a take</h2>
+                <h2>Recording studio</h2>
                 <span className="record-project">{p?.name}</span>
               </div>
               <button disabled={!!countdown} onClick={() => setRecord(false)}>
                 <Icon name="close" />
               </button>
             </div>
-
+            <button
+              className="continue-editing"
+              disabled={!!countdown || busy}
+              onClick={() => setRecord(false)}
+            >
+              Continue to editing →
+            </button>
+            {p && (
+              <Scenes
+                project={p}
+                selected={activeScene}
+                onSelect={setSceneId}
+                onRecord={() => {
+                  if (!sources) void loadSources();
+                }}
+                edit={edit}
+                busy={busy || !!countdown}
+              />
+            )}
             {!sources ? (
               <button className="primary" onClick={loadSources}>
                 Choose screen & devices
@@ -1667,6 +1938,10 @@ function App() {
                       microphone,
                       microphoneId,
                       systemAudio,
+                      systemAudioAppPid: systemAudioAppPid
+                        ? Number(systemAudioAppPid)
+                        : undefined,
+                      cameraMirrored,
                       cameraId: camera,
                     }}
                     onReady={setPreviewReady}
@@ -1779,6 +2054,16 @@ function App() {
                         ))}
                       </select>
                     </label>
+                    {camera && (
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={cameraMirrored}
+                          onChange={(e) => setCameraMirrored(e.target.checked)}
+                        />
+                        Mirror camera recording
+                      </label>
+                    )}
                     <div className="audio-options">
                       <label className="checkbox">
                         <input
@@ -1797,6 +2082,22 @@ function App() {
                         System audio
                       </label>
                     </div>
+                    {systemAudio && (
+                      <label className="form-label">
+                        System audio source
+                        <select
+                          value={systemAudioAppPid}
+                          onChange={(e) => setSystemAudioAppPid(e.target.value)}
+                        >
+                          <option value="">All apps</option>
+                          {sources.applications?.map((a: any) => (
+                            <option key={a.pid} value={a.pid}>
+                              {a.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     {microphone && (
                       <label className="form-label">
                         Microphone device
@@ -1821,7 +2122,9 @@ function App() {
                   onClick={startRecording}
                 >
                   <Icon name="record" />
-                  {countdown ? `Starting in ${countdown}…` : "Start recording"}
+                  {countdown
+                    ? `Starting in ${countdown}…`
+                    : `Record ${p?.scenes?.find((s) => s.id === activeScene)?.name || "take"}`}
                 </button>
               </>
             )}
@@ -1911,6 +2214,18 @@ function Preview({
           </CanvasLayer>
         );
       })}
+      {activeCaption(project, time) && (
+        <div
+          className="caption-preview"
+          dangerouslySetInnerHTML={{
+            __html: captionSVG(
+              activeCaption(project, time)!.text,
+              project.canvas.width,
+              project.canvas.height,
+            ),
+          }}
+        />
+      )}
     </>
   );
 }
@@ -1928,6 +2243,7 @@ function Media({
   clip: Clip;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
+  const lastCorrection = useRef(0);
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
@@ -1936,11 +2252,15 @@ function Media({
     v.volume = Math.min(1, clip.volume);
     if (
       Number.isFinite(time) &&
-      Math.abs(v.currentTime - time) > (playing ? 0.12 : 0.015)
+      Math.abs(v.currentTime - time) > (playing ? 0.1 : 0.015) &&
+      (!playing || performance.now() - lastCorrection.current > 250)
     )
-      v.currentTime = time;
-    if (playing) void v.play().catch(() => {});
-    else v.pause();
+      if (!v.seeking) {
+        v.currentTime = time;
+        lastCorrection.current = performance.now();
+      }
+    if (playing && v.paused) void v.play().catch(() => {});
+    else if (!playing && !v.paused) v.pause();
   }, [time, playing, clip.muted, clip.volume, clip.speed]);
   return (
     <video
@@ -2001,7 +2321,7 @@ function TimelineClip({
   selected: boolean;
   disabled: boolean;
   onSelect: () => void;
-  onSeek: () => void;
+  onSeek: (time: number) => void;
   onPatch: (value: Partial<Clip>) => unknown;
 }) {
   const [delta, setDelta] = useState(0),
@@ -2015,6 +2335,10 @@ function TimelineClip({
     cleanup.current?.();
     onSelect();
     const origin = e.clientX;
+    const element = (e.currentTarget as HTMLElement).closest(".timeline-clip")!;
+    const clickTime =
+      clip.start +
+      ticks((e.clientX - element.getBoundingClientRect().left) / zoom);
     setMode(kind);
     setDelta(0);
     function move(event: MouseEvent) {
@@ -2038,7 +2362,13 @@ function TimelineClip({
       clear();
       setDelta(0);
       if (Math.abs(event.clientX - origin) < 3) {
-        onSeek();
+        if (kind === "move")
+          onSeek(
+            Math.max(
+              clip.start,
+              Math.min(clip.start + clip.duration, clickTime),
+            ),
+          );
         return;
       }
       onPatch(
@@ -2064,7 +2394,7 @@ function TimelineClip({
     len = preview.duration;
   return (
     <div
-      className={`timeline-clip ${selected ? "selected" : ""} ${clip.motionId ? "motion-clip" : clip.trackId === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
+      className={`timeline-clip ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
       style={{
         left: 144 + seconds(startTime) * zoom,
         width: Math.max(8, seconds(len) * zoom),
@@ -2081,7 +2411,7 @@ function TimelineClip({
         />
       )}
       <span className="clip-icon">
-        {clip.motionId ? "✧" : clip.trackId === "audio" ? "∿" : "▣"}
+        {clip.motionId ? "✧" : asset?.kind === "audio" ? "∿" : "▣"}
       </span>
       <span>
         {clip.name}

@@ -1,3 +1,4 @@
+import { renderCaptions } from "./caption-export";
 import { BrowserWindow } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -167,6 +168,14 @@ export async function exportProject(
         );
         audio.push(`[a${v}]`);
       }
+    }
+    if (p.captionsEnabled !== false && p.captions?.length) {
+      onProgress("Rendering captions…");
+      args.push("-i", await renderCaptions(p, cache));
+      filters.push(
+        `[${layer}][${input++}:v]overlay=eof_action=pass:repeatlast=0[captioned]`,
+      );
+      layer = "captioned";
     }
     filters.push(
       `[${layer}]pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p[outv]`,

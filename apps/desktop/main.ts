@@ -1,3 +1,8 @@
+import {
+  readCatalog,
+  updateCatalog,
+  saveCatalog,
+} from "../../packages/project-core/catalog";
 import { mediaResponse } from "../../packages/project-core/media-response";
 import {
   modelStatus,
@@ -61,15 +66,23 @@ app.setName("Nami Editor");
 const templatePreviews = new Map<string, Motion>();
 let preview: ChildProcessWithoutNullStreams | null = null;
 let previewGeneration = 0;
-function stopPreview() {
+let previewRequest = 0;
+let previewStopping: Promise<void> = Promise.resolve();
+function stopPreview(): Promise<void> {
   previewGeneration++;
   const child = preview;
   preview = null;
-  child?.stdin.end(JSON.stringify({ action: "stop" }) + "\n");
-  if (child) {
+  if (!child || child.exitCode !== null) return previewStopping;
+  previewStopping = new Promise((resolve) => {
     const timer = setTimeout(() => child.kill(), 2000);
-    child.once("close", () => clearTimeout(timer));
-  }
+    child.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(JSON.stringify({ action: "stop" }) + "\n");
+  });
+  return previewStopping;
 }
 protocol.registerSchemesAsPrivileged([
   {
@@ -125,6 +138,14 @@ function state() {
       layout: "atomic screen/camera rectangles",
       recording: "human-controlled desktop selection",
       transcription: "local word timestamps",
+      scenes:
+        "scene {name,id?}; useTake {takeId} replaces the selected scene take, retaining originals",
+      captions:
+        "captions {assetId,wordsPerCaption?}; caption {id,value:{text?,start?,duration?}}; removeCaption {id}; captionsEnabled {enabled}. Caption times are timeline microseconds.",
+      overlayTracks:
+        "overlayTrack {name?}; editor_add_motion accepts trackId; patch accepts trackId",
+      audioTracks:
+        "microphone and system audio are separate synchronized lanes",
     },
   };
 }
@@ -171,7 +192,7 @@ async function addMotion(a: any) {
         }
       : template(a.templateId || "clear-title");
   return store.commit(
-    { type: "motion", motion, start: a.start || 0 },
+    { type: "motion", motion, start: a.start || 0, trackId: a.trackId },
     a.revision,
   );
 }
@@ -232,7 +253,8 @@ async function dispatch(
     case "pickDesktop": {
       if (agent) throw new Error("Select recording sources in the editor");
       ensureIdle();
-      stopPreview();
+      previewRequest++;
+      await stopPreview();
       const sources = JSON.parse(await run(helper(), ["sources"]));
       return pickDesktop(
         win,
@@ -252,12 +274,15 @@ async function dispatch(
     }
     case "previewStop":
       if (agent) throw new Error("Preview is controlled in the app");
-      stopPreview();
+      previewRequest++;
+      await stopPreview();
       return true;
     case "preview": {
       if (agent) throw new Error("Preview is controlled in the app");
       ensureIdle();
-      stopPreview();
+      const request = ++previewRequest;
+      await stopPreview();
+      if (request !== previewRequest) return false;
       const generation = previewGeneration;
       const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
       preview = child;
@@ -270,9 +295,10 @@ async function dispatch(
           emit({ type: "preview", ...event });
         } catch {}
       });
-      child.on("error", (e) =>
-        emit({ type: "preview", event: "error", message: e.message }),
-      );
+      child.on("error", (e) => {
+        if (generation === previewGeneration)
+          emit({ type: "preview", event: "error", message: e.message });
+      });
       child.on("close", (code) => {
         if (generation === previewGeneration && code)
           emit({
@@ -350,6 +376,23 @@ async function dispatch(
     }
     case "state":
       return state();
+    case "catalog":
+      return store.root
+        ? readCatalog(store.root)
+        : { folders: [], projects: {} };
+    case "organize": {
+      ensureIdle();
+      if (!store.root) throw new Error("Choose a workspace first");
+      return store.exclusive(async () => {
+        const catalog = updateCatalog(
+          await readCatalog(store.root),
+          a,
+          (await store.list()).map((p) => p.id),
+        );
+        await saveCatalog(store.root, catalog);
+        return catalog;
+      });
+    }
     case "projects":
       return store.list();
     case "workspace": {
@@ -463,7 +506,8 @@ async function dispatch(
       if (agent) throw new Error("Start recording in the app");
       ensureIdle();
       if (!store.project) throw new Error("Create a project first");
-      stopPreview();
+      previewRequest++;
+      await stopPreview();
       captureDirectory = path.join(store.directory, "recordings", uid());
       await fs.mkdir(captureDirectory, { recursive: true });
       captureProject = store.project.id;
@@ -508,15 +552,25 @@ async function dispatch(
                   store.importFiles(
                     files.map((f: any) => path.join(captureDirectory, f.name)),
                     captureRevision,
-                    { takeId: uid(), offsets, trusted: true },
+                    {
+                      takeId: uid(),
+                      sceneId: a.sceneId,
+                      offsets,
+                      trusted: true,
+                    },
                   ),
                 );
               store.onChange();
+              const take = store.project?.takes.at(-1);
               const last = store.project?.clips
                 .filter((c) => files.some((f: any) => c.name === f.name))
                 .at(-1);
-              if (last)
-                emit({ type: "takeReady", id: last.id, time: last.start });
+              emit({
+                type: "takeReady",
+                id: last?.id || "",
+                time: last?.start || 0,
+                sceneId: take?.sceneId,
+              });
             }
           } catch (e) {
             emit({ type: "error", message: String(e) });

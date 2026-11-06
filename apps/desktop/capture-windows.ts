@@ -43,9 +43,9 @@ export function showRecorderBar(control: (action: string) => void) {
   ).workArea;
   const w = new BrowserWindow({
     ...options(),
-    width: 380,
-    height: 70,
-    x: Math.round(b.x + (b.width - 380) / 2),
+    width: 350,
+    height: 62,
+    x: Math.round(b.x + (b.width - 350) / 2),
     y: b.y + b.height - 90,
   });
   hud = w;
@@ -65,8 +65,8 @@ export function showRecorderBar(control: (action: string) => void) {
   w.on("closed", () => ipcMain.removeListener("capture:control", handler));
   void w.loadURL(
     page(
-      `<div class="bar"><span class="drag">⠿ Nami</span><span style="color:#ef6461">●</span><b id="time">00:00</b><button id="pause">Pause</button><button class="coral" id="stop">Finish</button></div>`,
-      `let paused=false,started=false,elapsed=0,last=Date.now();setInterval(()=>{let now=Date.now();if(started&&!paused)elapsed+=now-last;last=now;let s=Math.floor(elapsed/1000);document.getElementById('time').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},200);document.getElementById('pause').onclick=()=>window.captureUI.control(paused?'resume':'pause');document.getElementById('stop').onclick=()=>{document.getElementById('stop').disabled=true;document.getElementById('stop').textContent='Saving…';window.captureUI.control('stop')};window.captureUI.status(e=>{if(e.event==='recording'){started=true;paused=false}if(e.event==='paused')paused=true;document.getElementById('pause').textContent=paused?'Resume':'Pause'});`,
+      `<style>.bar{width:350px;height:58px;padding:8px;gap:8px}.drag{padding:4px}#time{font-variant-numeric:tabular-nums;min-width:43px}#pause{width:78px;margin-left:auto}#stop{width:76px}button{padding:9px 8px}button:disabled{opacity:.55}</style><div class="bar"><span class="drag">⠿ Nami</span><span style="color:#ef6461">●</span><b id="time">00:00</b><button id="pause" disabled>Pause</button><button class="coral" id="stop">Finish</button></div>`,
+      `let paused=false,started=false,elapsed=0,last=Date.now();setInterval(()=>{let now=Date.now();if(started&&!paused)elapsed+=now-last;last=now;let s=Math.floor(elapsed/1000);document.getElementById('time').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},200);document.getElementById('pause').onclick=()=>{document.getElementById('pause').disabled=true;window.captureUI.control(paused?'resume':'pause')};document.getElementById('stop').onclick=()=>{document.getElementById('pause').disabled=true;document.getElementById('stop').disabled=true;document.getElementById('stop').textContent='Saving…';window.captureUI.control('stop')};window.captureUI.status(e=>{if(e.event==='recording'){started=true;paused=false}if(e.event==='paused')paused=true;if(e.event==='recording'||e.event==='paused'){document.getElementById('pause').disabled=false;document.getElementById('pause').textContent=paused?'Resume':'Pause'}});`,
     ),
   );
 }

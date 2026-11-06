@@ -11,6 +11,7 @@ import {
   ticks,
   uid,
   validate,
+  upgradeProject,
 } from "./index";
 export async function atomic(file: string, data: unknown) {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -167,10 +168,11 @@ export class ProjectStore {
           "utf8",
         ),
       );
-      validate(p);
+      const upgraded = upgradeProject(p);
+      validate(upgraded);
       for (const a of p.assets) await confined(d, path.resolve(d, a.path));
       this.directory = d;
-      this.project = p;
+      this.project = upgraded;
       this.past = [];
       this.future = [];
       this.onChange();
@@ -241,6 +243,7 @@ export class ProjectStore {
     revision: number,
     options: {
       takeId?: string;
+      sceneId?: string;
       offsets?: Record<string, number>;
       trusted?: boolean;
     } = {},
@@ -296,7 +299,12 @@ export class ProjectStore {
         "Project changed during import. Copied files were retained.",
       );
     return this.commit(
-      { type: "import", assets, takeId: options.takeId },
+      {
+        type: "import",
+        assets,
+        takeId: options.takeId,
+        sceneId: options.sceneId,
+      },
       revision,
     );
   }

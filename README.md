@@ -180,3 +180,37 @@ independent of capture and prevent model/provider choices from becoming project-
 - [HyperFrames public composition contract](https://github.com/heygen-com/hyperframes)
 - [Electron security](https://www.electronjs.org/docs/latest/tutorial/security)
 - [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk)
+
+
+## Recording and timeline update (0.1.3)
+
+The resizable project sidebar supports folders and subfolders. Folder placement is metadata
+in `.nami-editor/catalog.json`; project media stays in its original project directory.
+Rename the open project directly in the title bar.
+
+Recording studio groups takes under named scenes. The first take in a scene goes onto the
+timeline. Further takes remain available until **Use take** replaces that scene's current
+material; originals remain on disk and replacement is undoable. Use **Add scene** for the
+next section. Camera mirroring applies to preview and the recorded camera file. System audio
+can capture all applications or one selected application independently of the screen source.
+The preview shows real microphone and system-audio levels. It does not route system audio
+back to speakers.
+
+Microphone and system audio use separate lanes. Existing projects are upgraded in memory
+on open and persisted on their next edit, without changing media or source timing. Add as
+many overlay lanes as needed; editable motion is a clip on a lane. Visual clips can change
+tracks in the inspector. Clicking a clip seeks to the clicked time; dragging moves it, and
+edge handles trim it. Playback follows the transcript and scrolls the timeline when needed.
+
+Use **Add captions from transcript** to create a separate caption track from the edited,
+speed-adjusted source. Select a caption to edit its text and timing, or use CC to hide it.
+Captions render with the same SVG layout in preview and export. Replacing captions from the
+transcript replaces the current caption edits and can be undone. Caption timing follows
+ripple cuts and speed changes for cues contained in the affected interval. Agent commands
+are described in `editor_state` and `editor_edit`.
+
+Capture uses a shared host clock and timestamp-based pause intervals. JPEG preview encoding
+runs off the recording queue. Each recording's `capture.json` contains initial offsets,
+dropped buffers, append failures and callback-delay diagnostics. The local acceptance run
+exercised a short four-source capture with pause/resume and no writer drops. Long-duration
+endurance and perceptual lip-sync checks remain release work.

@@ -478,3 +478,210 @@ test("whole-take speed retimes camera and microphone offsets together", () => {
   assert(p.clips.every((c) => c.start + c.duration === ticks(5)));
   validate(p);
 });
+
+test("legacy recording audio lanes migrate without moving source timing", async () => {
+  const { upgradeProject } = await import("../packages/project-core/index");
+  let p = createProject();
+  p = apply(
+    p,
+    {
+      type: "import",
+      takeId: "take",
+      assets: [
+        {
+          ...asset,
+          id: "mic",
+          name: "microphone.m4a",
+          kind: "audio",
+          hasAudio: true,
+          takeId: "take",
+        },
+        {
+          ...asset,
+          id: "system",
+          name: "system-audio.m4a",
+          kind: "audio",
+          hasAudio: true,
+          takeId: "take",
+          offset: 21000,
+        },
+      ],
+    },
+    p.revision,
+  );
+  for (const c of p.clips) c.trackId = "audio";
+  const migrated = upgradeProject(p);
+  assert.deepEqual(
+    migrated.clips.map((c) => c.trackId),
+    ["microphone", "system-audio"],
+  );
+  assert.deepEqual(
+    migrated.clips.map((c) => [c.start, c.in, c.duration]),
+    p.clips.map((c) => [c.start, c.in, c.duration]),
+  );
+  assert.equal(p.clips[0].trackId, "audio");
+  validate(migrated);
+});
+test("scene retakes stay in media until selected, replace as a synced group", () => {
+  let p = createProject();
+  const scene = p.scenes![0].id;
+  p = apply(
+    p,
+    {
+      type: "import",
+      takeId: "one",
+      sceneId: scene,
+      assets: [{ ...asset, id: "one-video", takeId: "one" }],
+    },
+    p.revision,
+  );
+  p = apply(
+    p,
+    {
+      type: "import",
+      takeId: "two",
+      sceneId: scene,
+      assets: [
+        { ...asset, id: "two-video", takeId: "two", duration: ticks(6) },
+        {
+          ...asset,
+          id: "two-mic",
+          takeId: "two",
+          kind: "audio",
+          name: "microphone.m4a",
+          hasAudio: true,
+          offset: 20000,
+          duration: ticks(5.98),
+        },
+      ],
+    },
+    p.revision,
+  );
+  assert.equal(p.clips.length, 1);
+  assert.equal(p.takes.length, 2);
+  p = apply(p, { type: "scene", name: "Scene 2" }, p.revision);
+  p = apply(
+    p,
+    {
+      type: "import",
+      takeId: "three",
+      sceneId: p.scenes![1].id,
+      assets: [{ ...asset, id: "three-video", takeId: "three" }],
+    },
+    p.revision,
+  );
+  p = apply(p, { type: "useTake", takeId: "two" }, p.revision);
+  assert.equal(p.clips.find((c) => c.assetId === "two-mic")!.start, 20000);
+  assert.equal(
+    p.clips.find((c) => c.assetId === "three-video")!.start,
+    ticks(6),
+  );
+  assert.ok(p.assets.some((a) => a.id === "one-video"));
+  validate(p);
+});
+test("captions map trimmed sped-up transcript and follow ripple cuts", () => {
+  let p = project();
+  const c = p.clips[0];
+  p = apply(
+    p,
+    { type: "patch", id: c.id, value: { in: ticks(2), duration: ticks(8) } },
+    p.revision,
+  );
+  p = apply(p, { type: "speed", id: c.id, speed: 2 }, p.revision);
+  p = apply(
+    p,
+    {
+      type: "transcript",
+      assetId: asset.id,
+      words: [
+        {
+          id: "w1",
+          assetId: asset.id,
+          text: "Hello",
+          start: ticks(2),
+          end: ticks(3),
+        },
+        {
+          id: "w2",
+          assetId: asset.id,
+          text: "world.",
+          start: ticks(3),
+          end: ticks(4),
+        },
+        {
+          id: "w3",
+          assetId: asset.id,
+          text: "Again",
+          start: ticks(6),
+          end: ticks(7),
+        },
+      ],
+    },
+    p.revision,
+  );
+  p = apply(p, { type: "captions", assetId: asset.id }, p.revision);
+  assert.equal(p.captions![0].text, "Hello world.");
+  assert.equal(p.captions![0].duration, ticks(1));
+  assert.equal(p.captions![1].start, ticks(2));
+  p = apply(
+    p,
+    { type: "cutRange", start: 0, end: ticks(1), ripple: true },
+    p.revision,
+  );
+  assert.equal(p.captions!.length, 1);
+  assert.equal(p.captions![0].start, ticks(1));
+  p = apply(
+    p,
+    { type: "caption", id: p.captions![0].id, value: { text: "Edited" } },
+    p.revision,
+  );
+  assert.equal(p.captions![0].text, "Edited");
+});
+test("overlay tracks stay ordered and accept editable motions", () => {
+  let p = project();
+  p = apply(p, { type: "overlayTrack" }, p.revision);
+  const track = p.tracks.find((t) => t.name === "Overlay 2")!;
+  p = apply(
+    p,
+    {
+      type: "motion",
+      motion: template("lower-third"),
+      start: 0,
+      trackId: track.id,
+    },
+    p.revision,
+  );
+  assert.equal(p.clips.at(-1)!.trackId, track.id);
+  validate(p);
+});
+test("workspace folders persist mapping and reject recursive hierarchy", async () => {
+  const { updateCatalog } = await import("../packages/project-core/catalog");
+  let c = updateCatalog(
+    { folders: [], projects: {} },
+    { type: "folder", name: "YouTube" },
+    ["p"],
+  );
+  const root = c.folders[0].id;
+  c = updateCatalog(c, { type: "folder", name: "Series", parentId: root }, [
+    "p",
+  ]);
+  const sub = c.folders[1].id;
+  c = updateCatalog(c, { type: "moveProject", id: "p", parentId: sub }, ["p"]);
+  assert.equal(c.projects.p, sub);
+  assert.throws(
+    () =>
+      updateCatalog(
+        c,
+        { type: "folder", id: root, name: "Oops", parentId: sub },
+        ["p"],
+      ),
+    /itself/,
+  );
+  assert.throws(
+    () =>
+      updateCatalog(c, { type: "moveProject", id: "outside", parentId: sub }, [
+        "p",
+      ]),
+    /not found/,
+  );
+});

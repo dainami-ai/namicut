@@ -74,7 +74,7 @@ export function TranscriptionTools({
         >
           {ready ? "Transcribe" : "Download model"}
         </button>
-        {(working || progress || busy) && (
+        {(working || progress) && (
           <button onClick={() => send("transcriptionCancel")}>Cancel</button>
         )}
       </div>

@@ -56,6 +56,13 @@ export type Comment = {
   revision: number;
   resolved: boolean;
 };
+export type Caption = {
+  id: string;
+  text: string;
+  start: number;
+  duration: number;
+};
+export type Scene = { id: string; name: string; selectedTakeId?: string };
 export type Project = {
   schemaVersion: 1;
   id: string;
@@ -64,7 +71,10 @@ export type Project = {
   canvas: { width: number; height: number; fps: number; background: string };
   tracks: { id: string; name: string; kind: "video" | "audio" | "motion" }[];
   assets: Asset[];
-  takes: { id: string; name: string; assetIds: string[] }[];
+  takes: { id: string; name: string; assetIds: string[]; sceneId?: string }[];
+  scenes?: Scene[];
+  captions?: Caption[];
+  captionsEnabled?: boolean;
   clips: Clip[];
   motions: Motion[];
   transcript: Word[];
@@ -73,12 +83,29 @@ export type Project = {
   updatedAt: string;
 };
 export type Command =
+  | { type: "scene"; id?: string; name: string }
+  | { type: "useTake"; takeId: string }
+  | { type: "overlayTrack"; name?: string }
+  | { type: "captions"; assetId: string; wordsPerCaption?: number }
+  | {
+      type: "caption";
+      id: string;
+      value: Partial<Pick<Caption, "text" | "start" | "duration">>;
+    }
+  | { type: "removeCaption"; id: string }
+  | { type: "captionsEnabled"; enabled: boolean }
   | { type: "canvas"; value: Partial<Project["canvas"]> }
   | { type: "layout"; screen: Rect; camera: Rect; background?: string }
   | { type: "speed"; id: string; speed: number; wholeTake?: boolean }
   | { type: "duplicate"; id: string }
   | { type: "rename"; name: string }
-  | { type: "import"; assets: Asset[]; takeId?: string; takeName?: string }
+  | {
+      type: "import";
+      assets: Asset[];
+      takeId?: string;
+      takeName?: string;
+      sceneId?: string;
+    }
   | { type: "insert"; assetId: string; start?: number }
   | { type: "split"; id: string; at: number }
   | {
@@ -96,6 +123,7 @@ export type Command =
           | "volume"
           | "muted"
           | "name"
+          | "trackId"
         >
       >;
     }
@@ -103,7 +131,7 @@ export type Command =
   | { type: "cutRange"; start: number; end: number; ripple: boolean }
   | { type: "cutWords"; ids: string[] }
   | { type: "transcript"; words: Word[]; assetId: string }
-  | { type: "motion"; motion: Motion; start: number }
+  | { type: "motion"; motion: Motion; start: number; trackId?: string }
   | {
       type: "motionUpdate";
       id: string;
@@ -129,13 +157,16 @@ export function createProject(name = "Untitled video"): Project {
     revision: 0,
     canvas: { width: 1920, height: 1080, fps: 30, background: "#15181d" },
     tracks: [
-      { id: "video", name: "Screen / video", kind: "video" },
+      { id: "video", name: "Screen", kind: "video" },
       { id: "camera", name: "Camera", kind: "video" },
-      { id: "motion", name: "Motion", kind: "motion" },
+      { id: "motion", name: "Overlay 1", kind: "motion" },
       { id: "audio", name: "Audio", kind: "audio" },
     ],
     assets: [],
     takes: [],
+    scenes: [{ id: uid(), name: "Scene 1" }],
+    captions: [],
+    captionsEnabled: true,
     clips: [],
     motions: [],
     transcript: [],
@@ -143,6 +174,65 @@ export function createProject(name = "Untitled video"): Project {
     createdAt: now,
     updatedAt: now,
   };
+}
+export function upgradeProject(project: Project): Project {
+  const p = copy(project);
+  p.scenes ??= [{ id: "scene-1", name: "Scene 1" }];
+  p.captions ??= [];
+  p.captionsEnabled ??= true;
+  for (const take of p.takes) take.sceneId ??= p.scenes[0]?.id;
+  for (const t of p.tracks) {
+    if (t.id === "motion" && t.name === "Motion") t.name = "Overlay 1";
+    if (t.id === "video" && t.name === "Screen / video") t.name = "Screen";
+  }
+  for (const c of p.clips) {
+    const a = p.assets.find((a) => a.id === c.assetId);
+    if (c.trackId === "audio" && a?.takeId) c.trackId = audioTrack(p, a);
+  }
+  return p;
+}
+function audioTrack(p: Project, a: Asset) {
+  const id = /microphone/i.test(a.name)
+    ? "microphone"
+    : /system-audio/i.test(a.name)
+      ? "system-audio"
+      : "audio";
+  if (!p.tracks.some((t) => t.id === id))
+    p.tracks.push({
+      id,
+      name:
+        id === "microphone"
+          ? "Microphone"
+          : id === "system-audio"
+            ? "System audio"
+            : "Audio",
+      kind: "audio",
+    });
+  return id;
+}
+export function timelineWords(p: Project, assetId: string) {
+  return p.clips
+    .filter((c) => c.assetId === assetId)
+    .flatMap((c) =>
+      p.transcript
+        .filter((w) => w.assetId === assetId)
+        .flatMap((w) => {
+          const rate = c.speed ?? 1,
+            start = Math.max(w.start, c.in),
+            end = Math.min(w.end, c.in + c.duration * rate);
+          return end > start
+            ? [
+                {
+                  ...w,
+                  key: `${c.id}-${w.id}`,
+                  start: c.start + Math.round((start - c.in) / rate),
+                  end: c.start + Math.round((end - c.in) / rate),
+                },
+              ]
+            : [];
+        }),
+    )
+    .sort((a, b) => a.start - b.start);
 }
 function assert(v: unknown, message: string): asserts v {
   if (!v) throw new Error(message);
@@ -183,11 +273,27 @@ export function validate(p: Project): void {
     p.transcript,
     p.comments,
     p.takes,
+    p.scenes || [],
+    p.captions || [],
   ]) {
     assert(unique(rows), "Duplicate object ID");
     for (const row of rows)
       assert(/^[a-zA-Z0-9_-]{1,128}$/.test(row.id), "Invalid object ID");
   }
+  for (const c of p.captions || [])
+    assert(
+      time(c.start) &&
+        time(c.duration) &&
+        c.duration > 0 &&
+        typeof c.text === "string" &&
+        c.text.length <= 2000,
+      "Invalid caption",
+    );
+  for (const scene of p.scenes || [])
+    assert(
+      typeof scene.name === "string" && scene.name.trim().length > 0,
+      "Invalid scene",
+    );
   for (const a of p.assets) {
     assert(
       time(a.duration) &&
@@ -291,7 +397,8 @@ function assetClip(p: Project, assetId: string, start: number): Clip {
   const camera = a.name.toLowerCase().includes("camera");
   return {
     id: uid(),
-    trackId: a.kind === "audio" ? "audio" : camera ? "camera" : "video",
+    trackId:
+      a.kind === "audio" ? audioTrack(p, a) : camera ? "camera" : "video",
     assetId,
     name: a.name,
     start,
@@ -321,6 +428,24 @@ function cut(p: Project, start: number, end: number, ripple: boolean) {
         duration: ce - end,
       });
     return result;
+  });
+  p.captions = (p.captions || []).flatMap((c) => {
+    const ce = c.start + c.duration;
+    if (ce <= start) return [c];
+    if (c.start >= end)
+      return [{ ...c, start: c.start - (ripple ? end - start : 0) }];
+    const before = Math.max(0, start - c.start),
+      after = Math.max(0, ce - end);
+    if (ripple)
+      return before + after
+        ? [{ ...c, start: Math.min(c.start, start), duration: before + after }]
+        : [];
+    return [
+      ...(before ? [{ ...c, duration: before }] : []),
+      ...(after
+        ? [{ ...c, id: before ? uid() : c.id, start: end, duration: after }]
+        : []),
+    ];
   });
   if (ripple)
     p.comments = p.comments.map((c) => ({
@@ -362,8 +487,108 @@ export function apply(
     project.revision === expectedRevision,
     `Project changed: expected revision ${expectedRevision}, current ${project.revision}. Read it again before editing.`,
   );
-  const p = copy(project);
+  const p = upgradeProject(project);
   switch (command.type) {
+    case "scene": {
+      assert(command.name.trim().length > 0, "Scene name cannot be empty");
+      const scene = p.scenes!.find((s) => s.id === command.id);
+      if (command.id) {
+        assert(scene, "Scene not found");
+        scene.name = command.name.trim();
+      } else p.scenes!.push({ id: uid(), name: command.name.trim() });
+      break;
+    }
+    case "useTake": {
+      const take = p.takes.find((t) => t.id === command.takeId);
+      assert(take, "Take not found");
+      const scene = p.scenes!.find((s) => s.id === take.sceneId);
+      assert(scene, "Scene not found");
+      const assetIds = new Set(
+        p.takes
+          .filter((t) => t.sceneId === scene.id)
+          .flatMap((t) => t.assetIds),
+      );
+      const old = p.clips.filter((c) => c.assetId && assetIds.has(c.assetId));
+      const at = old.length
+        ? Math.min(...old.map((c) => c.start))
+        : duration(p);
+      const end = old.length
+        ? Math.max(...old.map((c) => c.start + c.duration))
+        : at;
+      p.clips = p.clips.filter((c) => !old.includes(c));
+      const fresh = take.assetIds.map((id) => {
+        const a = p.assets.find((a) => a.id === id)!;
+        return assetClip(p, id, at + (a.offset || 0));
+      });
+      const newEnd = Math.max(at, ...fresh.map((c) => c.start + c.duration));
+      for (const c of p.clips) if (c.start >= end) c.start += newEnd - end;
+      p.captions = p
+        .captions!.filter((c) => c.start + c.duration <= at || c.start >= end)
+        .map((c) =>
+          c.start >= end ? { ...c, start: c.start + newEnd - end } : c,
+        );
+      p.clips.push(...fresh);
+      scene.selectedTakeId = take.id;
+      break;
+    }
+    case "overlayTrack": {
+      const id = uid();
+      const at = p.tracks.findLastIndex((t) => t.kind === "motion");
+      p.tracks.splice(at + 1, 0, {
+        id,
+        name:
+          command.name?.trim() ||
+          `Overlay ${p.tracks.filter((t) => t.kind === "motion").length + 1}`,
+        kind: "motion",
+      });
+      break;
+    }
+    case "captions": {
+      const words = timelineWords(p, command.assetId);
+      assert(words.length, "Transcribe a source on the timeline first");
+      const size = command.wordsPerCaption ?? 5;
+      assert(
+        Number.isInteger(size) && size >= 1 && size <= 12,
+        "Use 1 to 12 words per caption",
+      );
+      const captions: Caption[] = [];
+      for (let i = 0; i < words.length; ) {
+        const chunk = [words[i++]];
+        while (
+          i < words.length &&
+          chunk.length < size &&
+          words[i].start - chunk.at(-1)!.end < 500000 &&
+          !/[.!?]$/.test(chunk.at(-1)!.text)
+        )
+          chunk.push(words[i++]);
+        captions.push({
+          id: uid(),
+          text: chunk.map((w) => w.text).join(" "),
+          start: chunk[0].start,
+          duration: Math.max(1, chunk.at(-1)!.end - chunk[0].start),
+        });
+      }
+      p.captions = captions;
+      p.captionsEnabled = true;
+      break;
+    }
+    case "caption": {
+      const c = p.captions!.find((c) => c.id === command.id);
+      assert(c, "Caption not found");
+      for (const k of Object.keys(command.value))
+        assert(
+          ["text", "start", "duration"].includes(k),
+          "Unsupported caption property",
+        );
+      Object.assign(c, command.value);
+      break;
+    }
+    case "removeCaption":
+      p.captions = p.captions!.filter((c) => c.id !== command.id);
+      break;
+    case "captionsEnabled":
+      p.captionsEnabled = !!command.enabled;
+      break;
     case "canvas":
       p.canvas = { ...p.canvas, ...command.value };
       break;
@@ -396,6 +621,16 @@ export function apply(
         : [c];
       const anchor = Math.min(...clips.map((v) => v.start));
       const factor = command.speed / (c.speed ?? 1);
+      const end = Math.max(...clips.map((v) => v.start + v.duration));
+      for (const caption of p.captions || [])
+        if (
+          caption.start >= anchor &&
+          caption.start + caption.duration <= end
+        ) {
+          caption.start =
+            anchor + Math.round((caption.start - anchor) / factor);
+          caption.duration = Math.max(1, Math.floor(caption.duration / factor));
+        }
       for (const v of clips) {
         v.start = anchor + Math.round((v.start - anchor) / factor);
         v.duration = Math.max(1, Math.floor(v.duration / factor));
@@ -416,13 +651,25 @@ export function apply(
     case "import": {
       const at = duration(p);
       p.assets.push(...command.assets);
+      const scene = command.sceneId
+        ? p.scenes!.find((s) => s.id === command.sceneId)
+        : p.scenes![0];
+      if (command.sceneId) assert(scene, "Scene not found");
+      const insertTake =
+        !command.takeId || !p.takes.some((t) => t.sceneId === scene?.id);
       if (command.takeId)
         p.takes.push({
           id: command.takeId,
-          name: command.takeName || `Take ${p.takes.length + 1}`,
+          name:
+            command.takeName ||
+            `Take ${p.takes.filter((t) => t.sceneId === scene?.id).length + 1}`,
+          sceneId: scene?.id,
           assetIds: command.assets.map((a) => a.id),
         });
+      if (command.takeId && insertTake && scene)
+        scene.selectedTakeId = command.takeId;
       for (const a of command.assets) {
+        if (!insertTake) continue;
         const clip = assetClip(p, a.id, at + (a.offset || 0));
         p.clips.push(clip);
       }
@@ -465,6 +712,7 @@ export function apply(
         "volume",
         "muted",
         "name",
+        "trackId",
       ];
       for (const k of Object.keys(command.value))
         assert(allowed.includes(k), "Unsupported clip property");
@@ -497,7 +745,7 @@ export function apply(
       p.motions.push(copy(command.motion));
       p.clips.push({
         id: uid(),
-        trackId: "motion",
+        trackId: command.trackId || "motion",
         motionId: command.motion.id,
         name: command.motion.name,
         start: command.start,

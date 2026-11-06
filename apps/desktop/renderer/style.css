@@ -2014,3 +2014,379 @@ progress {
 .transcript-tools > div > button {
   align-self: flex-start;
 }
+
+/* Workspace navigation, scene recording and semantic timeline lanes. */
+.workspace-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.document-area {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.project-navigation {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: #171717;
+  padding: 10px 8px;
+  gap: 7px;
+  border-right: 1px solid #ffffff0d;
+  min-height: 0;
+}
+.project-navigation-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.project-navigation button {
+  background: transparent;
+  border: 0;
+  justify-content: flex-start;
+}
+.project-navigation button:hover {
+  background: #292929;
+}
+.project-navigation.collapsed {
+  padding: 10px 4px;
+}
+.project-navigation-header button {
+  padding: 7px;
+}
+.folder-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  color: #919191;
+  padding-left: 8px;
+  min-height: 30px;
+}
+.folder-tools span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-tree {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.project-nav-row {
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+  margin-bottom: 3px;
+}
+.project-nav-row.current {
+  background: #303030;
+}
+.project-nav-row > button {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 8px;
+}
+.project-nav-row > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-nav-row > select {
+  width: 23px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  opacity: 0.35;
+  font-size: 10px;
+}
+.project-nav-row:hover > select {
+  opacity: 1;
+}
+.folder-row > button {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: #c8c8c8;
+}
+.folder-row .folder-selected {
+  color: #ef8985;
+}
+.project-navigation .workspace-switch {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  white-space: nowrap;
+  color: #999;
+  border-top: 1px solid #333;
+  border-radius: 0;
+}
+.project-navigation form {
+  display: flex;
+  gap: 4px;
+}
+.project-name-input {
+  -webkit-app-region: no-drag;
+  width: 230px;
+  background: transparent;
+  border: 1px solid transparent;
+  font-weight: 550;
+  padding: 7px;
+}
+.project-name-input:hover,
+.project-name-input:focus {
+  border-color: #444;
+  background: #242424;
+}
+.topbar {
+  gap: 14px;
+}
+.library-tabs {
+  display: flex;
+  padding: 8px 6px;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.library-tabs > button {
+  padding: 7px 5px;
+  font-size: 10px;
+  background: transparent;
+  border: 0;
+  flex: 1;
+  color: #999;
+}
+.library-tabs > button.active {
+  background: #333;
+  color: #eee;
+}
+.library .panel-heading {
+  height: 40px;
+}
+.library {
+  min-width: 210px;
+}
+.scenes {
+  display: flex;
+  gap: 10px;
+  overflow: auto;
+  padding: 8px 0;
+  flex-shrink: 0;
+  max-height: 230px;
+}
+.scene {
+  min-width: 250px;
+  max-width: 360px;
+  background: #202020;
+  border: 1px solid #383838;
+  border-radius: 9px;
+  padding: 10px;
+}
+.scene.selected {
+  border-color: #b86c68;
+}
+.scene-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.scene-heading input {
+  border: 0;
+  background: transparent;
+  padding: 4px;
+  font-weight: 600;
+}
+.scene-heading button {
+  font-size: 11px;
+  padding: 6px 8px;
+}
+.take-list {
+  display: flex;
+  gap: 8px;
+  overflow: auto;
+  align-items: center;
+}
+.take-card {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 5px;
+  width: 115px;
+  background: #292929;
+  padding: 5px;
+  border: 1px solid #383838;
+  border-radius: 6px;
+  font-size: 10px;
+}
+.take-card.used {
+  border-color: #6b927b;
+}
+.take-card video {
+  width: 100%;
+  height: 55px;
+  object-fit: contain;
+  background: #111;
+}
+.take-card button {
+  padding: 5px;
+  font-size: 10px;
+}
+.add-scene {
+  flex-shrink: 0;
+  align-self: center;
+}
+.scenes.compact {
+  display: block;
+  margin: 0 10px;
+  max-height: 260px;
+  overflow: auto;
+}
+.scenes.compact .scene {
+  min-width: 0;
+  margin-bottom: 8px;
+  padding: 7px;
+}
+.scenes.compact .take-card {
+  width: 100px;
+}
+.scenes.compact .add-scene {
+  width: 100%;
+  background: transparent;
+}
+.record-modal {
+  width: min(1100px, 95vw);
+  max-height: 94vh;
+  overflow: auto;
+}
+.continue-editing {
+  position: absolute;
+  right: 65px;
+  top: 20px;
+}
+.record-modal {
+  position: relative;
+}
+.overlay-choice {
+  padding: 8px 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #aaa;
+}
+.caption-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.caption-preview svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.current-word {
+  background: #a85e3c !important;
+  color: #fff !important;
+  box-shadow: 0 2px #efb06e;
+}
+.transcript button.chosen.current-word {
+  background: #c46a50 !important;
+}
+.timeline-clip {
+  background: #3e6074;
+  border-color: #638ba5;
+}
+.timeline-clip.camera-clip {
+  background: #655c86;
+  border-color: #8c7fb4;
+}
+.timeline-clip.audio-clip {
+  background: #285b43;
+  border-color: #508c68;
+}
+.timeline-clip.motion-clip {
+  background: #765440;
+  border-color: #a87d60;
+}
+.timeline-clip.caption-clip {
+  background: #805c4b;
+  border-color: #aa7f68;
+}
+.timeline-clip.selected {
+  outline: 2px solid #f0cfb9;
+  outline-offset: -2px;
+}
+.track-label {
+  background: #1b1b1b;
+  z-index: 5;
+}
+.track-captions {
+  height: 46px;
+}
+.track-captions .timeline-clip {
+  height: 32px;
+  top: 7px;
+}
+.track-captions .track-label {
+  height: 46px;
+}
+.cc-enabled {
+  color: #edc2a4;
+}
+.real-waveform {
+  height: 38px;
+  bottom: 3px;
+  opacity: 1;
+}
+.waveform-retry,
+.waveform-status {
+  position: absolute;
+  bottom: 3px;
+  left: 8px;
+  font-size: 9px;
+  z-index: 2;
+}
+.timeline-toolbar > div {
+  gap: 6px;
+}
+.timeline-toolbar {
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.mic-monitor meter {
+  accent-color: #8bd6a5;
+}
+.mic-monitor > span:last-child {
+  font-size: 10px;
+  min-width: 70px;
+  color: #a6b1a8;
+}
+@media (max-width: 1250px) {
+  .saved {
+    display: none;
+  }
+  .topbar {
+    gap: 8px;
+  }
+  .project-name-input {
+    width: 180px;
+  }
+  .project-navigation {
+    max-width: 190px;
+  }
+  .library-tabs > button {
+    font-size: 9px;
+  }
+  .timeline-toolbar .muted,
+  .timeline-toolbar .revision {
+    display: none;
+  }
+}
