@@ -13,6 +13,14 @@ import {
   wordRanges,
 } from "../../../packages/project-core/index";
 import "./style.css";
+import { trimGesture } from "../../../packages/project-core/gestures";
+import {
+  Splitter,
+  Waveform,
+  AgentSetup,
+  TemplateCard,
+  CapturePreview,
+} from "./workspace-ui";
 declare global {
   interface Window {
     nami: {
@@ -126,6 +134,18 @@ function App() {
   const [state, setState] = useState<State>(empty),
     stateRef = useRef(state);
   stateRef.current = state;
+  const [home, setHome] = useState(true);
+  const [intent, setIntent] = useState("edit");
+  const [leftWidth, setLeftWidth] = useState(
+    Number(localStorage.getItem("leftWidth")) || 260,
+  );
+  const [rightWidth, setRightWidth] = useState(
+    Number(localStorage.getItem("rightWidth")) || 270,
+  );
+  const [timelineHeight, setTimelineHeight] = useState(
+    Number(localStorage.getItem("timelineHeight")) || 280,
+  );
+  const [previewReady, setPreviewReady] = useState(false);
   const well = useRef<HTMLDivElement>(null);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
   const [tab, setTab] = useState("media"),
@@ -140,7 +160,7 @@ function App() {
     [sources, setSources] = useState<any>(null),
     [sourceKind, setSourceKind] = useState("display"),
     [sourceId, setSourceId] = useState(""),
-    [microphone, setMicrophone] = useState(true),
+    [microphone, setMicrophone] = useState(false),
     [systemAudio, setSystemAudio] = useState(false),
     [camera, setCamera] = useState(""),
     [microphoneId, setMicrophoneId] = useState(""),
@@ -256,6 +276,7 @@ function App() {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (home || record || projectPicker) return;
       if ((e.target as HTMLElement).matches("input,textarea,select")) return;
       if (e.code === "Space") {
         e.preventDefault();
@@ -273,7 +294,16 @@ function App() {
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [selected, time]);
+  }, [selected, time, home, record, projectPicker]);
+  useEffect(() => {
+    if (home && state.workspace)
+      void send("projects").then((v) => setProjects(v || []));
+  }, [home, state.workspace, p?.id]);
+  async function beginNew(kind: string) {
+    setIntent(kind);
+    setNewName("Untitled video");
+    await openPicker();
+  }
   async function chooseWorkspace() {
     const s = await send("workspace");
     if (s?.workspace) {
@@ -287,23 +317,37 @@ function App() {
   }
   async function create() {
     const v = await send("create", { name: newName });
-    if (v) setProjectPicker(false);
+    if (v) {
+      setProjectPicker(false);
+      setHome(false);
+      if (intent === "record") {
+        setRecord(true);
+        setSources(null);
+      }
+      if (intent === "import")
+        await send("import", { revision: v.project.revision });
+      setIntent("edit");
+    }
   }
+  useEffect(() => {
+    if (record) setPlaying(false);
+  }, [record]);
   async function loadSources() {
     const v = await send("sources");
     if (v?.event === "error") setError(v.message);
     else if (v) {
       setSources(v);
+      setSourceKind("display");
       setSourceId(String(v.displays?.[0]?.id || ""));
     }
   }
   async function startRecording() {
+    await send("previewStop");
     setCountdown(3);
     for (let i = 3; i > 0; i--) {
       setCountdown(i);
       await new Promise((r) => setTimeout(r, 1000));
     }
-    setCountdown(0);
     await send("capture", {
       kind: sourceKind,
       sourceId: Number(sourceId),
@@ -313,6 +357,7 @@ function App() {
       cameraId: camera,
       ...(region ? { region: regionRect } : {}),
     });
+    setCountdown(0);
   }
   async function layout(type: string) {
     if (!p) return;
@@ -342,19 +387,46 @@ function App() {
     p?.assets.find((a) => a.kind === "video")?.id ||
     "";
   return (
-    <div className="app">
+    <div
+      className="app"
+      style={
+        {
+          "--left-width": `${leftWidth}px`,
+          "--right-width": `${rightWidth}px`,
+          "--timeline-height": `${timelineHeight}px`,
+        } as React.CSSProperties
+      }
+    >
       <header className="topbar">
         <div className="brand">
           <img src="./icon.svg" />
           <span>
             Nami <b>Editor</b>
           </span>
-          <span className="alpha">DEV 0.1</span>
         </div>
-        <button className="project-title" onClick={openPicker} disabled={busy}>
-          {p?.name || "Your next idea"} <span>⌄</span>
+        <button
+          className="home-button"
+          disabled={busy}
+          onClick={() => {
+            setHome(true);
+            setPlaying(false);
+          }}
+        >
+          Projects
         </button>
-        <div className="top-actions">
+        {!home && (
+          <button
+            className="project-title"
+            onClick={openPicker}
+            disabled={busy}
+          >
+            {p?.name} <span>⌄</span>
+          </button>
+        )}
+        <div
+          className="top-actions"
+          style={{ visibility: home ? "hidden" : undefined }}
+        >
           <span className="saved">
             {state.busy || (p ? "Saved locally" : "Local workspace")}
           </span>
@@ -418,7 +490,75 @@ function App() {
           </button>
         </div>
       )}
-      <div className="editor-body">
+      {home && (
+        <main className="projects-home">
+          <div className="home-heading">
+            <div>
+              <h1>Your videos</h1>
+              <p>
+                {state.workspace
+                  ? state.workspace.split("/").at(-1)
+                  : "Choose where your projects live."}
+              </p>
+            </div>
+            <button onClick={chooseWorkspace}>
+              <Icon name="folder" />{" "}
+              {state.workspace ? "Change workspace" : "Choose workspace"}
+            </button>
+          </div>
+          <div className="home-create">
+            <button
+              disabled={!state.workspace}
+              onClick={() => beginNew("record")}
+            >
+              <Icon name="record" size={26} />
+              <strong>Record a video</strong>
+              <span>Screen, camera & audio</span>
+            </button>
+            <button
+              disabled={!state.workspace}
+              onClick={() => beginNew("import")}
+            >
+              <Icon name="plus" size={26} />
+              <strong>Import media</strong>
+              <span>Start with your clips</span>
+            </button>
+            <button
+              disabled={!state.workspace}
+              onClick={() => beginNew("edit")}
+            >
+              <Icon name="motion" size={26} />
+              <strong>Blank project</strong>
+              <span>Build on your timeline</span>
+            </button>
+          </div>
+          <h2>Projects</h2>
+          <div className="project-grid">
+            {projects.map((project) => (
+              <button
+                key={project.id}
+                className="project-tile"
+                onClick={async () => {
+                  if (await send("open", { id: project.id })) setHome(false);
+                }}
+              >
+                <div className="project-cover">
+                  <Icon name="media" size={36} />
+                </div>
+                <strong>{project.name}</strong>
+                <span>Open project →</span>
+              </button>
+            ))}
+          </div>
+          {!projects.length && (
+            <p className="home-empty">Your videos will appear here.</p>
+          )}
+        </main>
+      )}
+      <div
+        className="editor-body"
+        style={{ display: home ? "none" : undefined }}
+      >
         <nav className="rail">
           {[
             ["media", "Media"],
@@ -506,7 +646,7 @@ function App() {
                       ) : a.kind === "image" ? (
                         <img src={mediaURL(a.id)} />
                       ) : (
-                        <span>▂ ▅ ▃ ▆ ▄ ▂ ▅</span>
+                        <Icon name="text" size={26} />
                       )}
                       <span className="asset-duration">
                         {timecode(a.duration)}
@@ -523,37 +663,37 @@ function App() {
                   <div className="empty-library">
                     <Icon name="media" size={30} />
                     <p>Your recordings and imports live here.</p>
-                    <small>Sources stay untouched when you edit.</small>
                   </div>
                 )}
-              </div>
-              <div className="library-footer">
-                <span className="status-dot" /> Original media preserved
               </div>
             </>
           )}
           {tab === "motion" && (
             <>
-              <p className="panel-copy">
-                Editable compositions. Change the words, colour and timing
-                without exporting a new clip.
-              </p>
               <div className="library-connect">
                 <button
                   disabled={!state.workspace || busy}
-                  onClick={() => send("library")}
+                  onClick={async () => {
+                    const result = await send("library");
+                    if (result) {
+                      const last = result.libraries?.at(-1);
+                      if (last && !last.templates.length)
+                        setError(
+                          "No motion templates found. Select a folder containing template.json and index.html. Brand guidance files remain available to your agent.",
+                        );
+                    }
+                  }}
                 >
-                  <Icon name="folder" size={14} /> Connect template folder
+                  <Icon name="folder" size={14} /> Add folder
                 </button>
-                <small>{state.libraries?.length || 0} connected folders</small>
               </div>
               <div className="template-list">
-                {state.templates.map((t, i) => (
-                  <button
-                    className="template-card"
+                {state.templates.map((t) => (
+                  <TemplateCard
                     key={t.id}
+                    template={t}
                     disabled={!p || busy}
-                    onClick={async () => {
+                    onAdd={async () => {
                       const v = await send("motion", {
                         templateId: t.id,
                         start: time,
@@ -564,31 +704,24 @@ function App() {
                         setRight("properties");
                       }
                     }}
-                  >
-                    <div className={`template-preview template-${i}`}>
-                      <span>
-                        {i === 1
-                          ? "10×"
-                          : i === 2
-                            ? "● Your name"
-                            : "Make room\nfor ideas."}
-                      </span>
-                      <i />
-                    </div>
-                    <strong>{t.name}</strong>
-                    <small>{t.description}</small>
-                    <span className="template-tag">EDITABLE · V1</span>
-                  </button>
+                  />
                 ))}
               </div>
+              <details className="template-help">
+                <summary>Using templates</summary>
+                <p>
+                  Add a motion to the timeline, select it and change its text,
+                  colour or timing in Clip. Save as template keeps a reusable
+                  copy in a folder you choose. Folder templates contain
+                  template.json and index.html.
+                </p>
+              </details>
               <div className="library-footer">
                 {state.libraries?.map((l) => (
                   <div key={l.path} title={l.path}>
-                    {l.path.split("/").at(-1)} · {l.guides.length} guidance
-                    files
+                    {l.path.split("/").at(-1)}
                   </div>
                 ))}
-                Custom compositions can also be added through MCP.
               </div>
             </>
           )}
@@ -685,44 +818,23 @@ function App() {
             </>
           )}
           {tab === "agent" && (
-            <div className="agent-panel">
-              <div className="agent-symbol">
-                <Icon name="agent" size={32} />
-              </div>
-              <h3>Your agent. Your editor.</h3>
-              <p>
-                Connect an MCP-capable local agent to this workspace. It can
-                create projects, import media, cut the timeline, add motion and
-                read your review comments.
-              </p>
-              <button
-                className={state.mcpEnabled ? "" : "primary"}
-                disabled={!state.workspace || busy}
-                onClick={() => send("mcp", { enabled: !state.mcpEnabled })}
-              >
-                {state.mcpEnabled ? "Disconnect agents" : "Enable local MCP"}
-              </button>
-              {state.mcpEnabled && (
-                <>
-                  <label>MCP stdio command</label>
-                  <textarea readOnly value={state.mcpCommand} rows={5} />
-                  <small>
-                    Add this command in your agent's MCP settings. Access is
-                    limited to the selected workspace. No settings are changed
-                    automatically.
-                  </small>
-                </>
-              )}
-              <div className="agent-note">
-                <Icon name="check" />
-                <span>
-                  Agent edits share your undo history and must match the current
-                  project revision.
-                </span>
-              </div>
-            </div>
+            <AgentSetup
+              enabled={state.mcpEnabled}
+              workspace={state.workspace}
+              send={send}
+            />
           )}
         </aside>
+        <Splitter
+          label="Media panel width"
+          value={leftWidth}
+          min={210}
+          max={Math.min(420, window.innerWidth - rightWidth - 350)}
+          onChange={(v) => {
+            setLeftWidth(v);
+            localStorage.setItem("leftWidth", String(v));
+          }}
+        />
         <main className="viewer">
           <div className="viewer-toolbar">
             <div>
@@ -915,6 +1027,17 @@ function App() {
             <span className="fps">{p?.canvas.fps || 30} fps</span>
           </div>
         </main>
+        <Splitter
+          label="Inspector width"
+          value={rightWidth}
+          min={230}
+          max={Math.min(400, window.innerWidth - leftWidth - 350)}
+          reverse
+          onChange={(v) => {
+            setRightWidth(v);
+            localStorage.setItem("rightWidth", String(v));
+          }}
+        />
         <aside className="inspector">
           <div className="inspector-tabs">
             {["properties", "canvas", "review"].map((t) => (
@@ -1052,12 +1175,11 @@ function App() {
                         />
                       </label>
                     ))}
-                    <small className="muted">
-                      {motion.templateId || "Custom"} · revision{" "}
-                      {motion.revision}
-                      <br />
-                      Live preview. No video bake required.
-                    </small>
+                    <button
+                      onClick={() => send("saveTemplate", { id: motion.id })}
+                    >
+                      Save as template…
+                    </button>
                   </>
                 )}
                 <div className="divider" />
@@ -1072,13 +1194,12 @@ function App() {
               <div className="empty-inspector">
                 <Icon name="media" size={28} />
                 <p>Select a clip to adjust it.</p>
-                <small>Original media stays untouched.</small>
               </div>
             ))}
           {right === "canvas" && p && (
             <div className="inspector-content">
               <span className="section-label">OUTPUT CANVAS</span>
-              <h3>Every format starts here.</h3>
+
               <div className="field-grid">
                 <Field
                   label="Width (px)"
@@ -1124,9 +1245,6 @@ function App() {
               <button className="layout-button" onClick={() => layout("side")}>
                 <span className="layout-icon side" /> Side by side
               </button>
-              <small className="muted">
-                Fine-tune individual clips in the Clip panel.
-              </small>
             </div>
           )}
           {right === "review" && (
@@ -1196,7 +1314,24 @@ function App() {
           )}
         </aside>
       </div>
-      <section className="timeline">
+      {!home && (
+        <Splitter
+          label="Timeline height"
+          value={timelineHeight}
+          min={160}
+          max={Math.min(500, window.innerHeight - 370)}
+          vertical
+          reverse
+          onChange={(v) => {
+            setTimelineHeight(v);
+            localStorage.setItem("timelineHeight", String(v));
+          }}
+        />
+      )}
+      <section
+        className="timeline"
+        style={{ display: home ? "none" : undefined }}
+      >
         <div className="timeline-toolbar">
           <div>
             <strong>Timeline</strong>
@@ -1303,6 +1438,15 @@ function App() {
                     <TimelineClip
                       key={c.id}
                       clip={c}
+                      asset={p.assets.find((a) => a.id === c.assetId)}
+                      sourceDuration={
+                        c.motionId
+                          ? p.motions.find((m) => m.id === c.motionId)?.duration
+                          : p.assets.find((a) => a.id === c.assetId)?.kind ===
+                              "image"
+                            ? Infinity
+                            : p.assets.find((a) => a.id === c.assetId)?.duration
+                      }
                       zoom={zoom}
                       selected={c.id === selected}
                       disabled={busy}
@@ -1327,7 +1471,10 @@ function App() {
           </div>
         </div>
       </section>
-      <footer className="statusbar">
+      <footer
+        className="statusbar"
+        style={{ display: home ? "none" : undefined }}
+      >
         <span>
           <span className="status-dot" />
           {state.workspace
@@ -1338,8 +1485,7 @@ function App() {
           Show project folder ↗
         </button>
         <span>
-          {state.mcpEnabled ? "MCP connected" : "Agents disconnected"} · Local
-          first
+          {state.mcpEnabled ? "Agent access enabled" : "Agent access off"}
         </span>
       </footer>
       {projectPicker && (
@@ -1373,8 +1519,10 @@ function App() {
                     <button
                       key={p.id}
                       onClick={async () => {
-                        await send("open", { id: p.id });
-                        setProjectPicker(false);
+                        if (await send("open", { id: p.id })) {
+                          setProjectPicker(false);
+                          setHome(false);
+                        }
                       }}
                     >
                       <Icon name="media" />
@@ -1393,138 +1541,180 @@ function App() {
           <section className="modal record-modal">
             <div className="modal-heading">
               <div>
-                <span className="eyebrow">NEW TAKE</span>
-                <h2>What are we recording?</h2>
+                <h2>Record a take</h2>
+                <span className="record-project">{p?.name}</span>
               </div>
               <button disabled={!!countdown} onClick={() => setRecord(false)}>
                 <Icon name="close" />
               </button>
             </div>
-            <p className="panel-copy">
-              Capture sources at their own dimensions. Choose your final canvas
-              when you edit.
-            </p>
+
             {!sources ? (
               <button className="primary" onClick={loadSources}>
                 Choose screen & devices
               </button>
             ) : (
               <>
-                <div className="record-sources">
-                  <label className="form-label">
-                    Capture
-                    <select
-                      value={sourceKind}
-                      onChange={(e) => {
-                        setSourceKind(e.target.value);
-                        setSourceId(
-                          String(
-                            (e.target.value === "display"
-                              ? sources.displays
-                              : sources.windows)?.[0]?.id || "",
-                          ),
-                        );
-                        setRegion(false);
-                      }}
-                    >
-                      <option value="display">Display</option>
-                      <option value="window">Window</option>
-                    </select>
-                  </label>
-                  <label className="form-label">
-                    Source
-                    <select
-                      value={sourceId}
-                      onChange={(e) => setSourceId(e.target.value)}
-                    >
-                      {(sourceKind === "display"
-                        ? sources.displays
-                        : sources.windows
-                      )?.map((s: any) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} · {s.width} × {s.height}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="checkbox">
-                    <input
-                      type="checkbox"
-                      checked={region}
-                      onChange={(e) => setRegion(e.target.checked)}
-                    />{" "}
-                    Capture a custom region
-                  </label>
-                  {region && (
-                    <div className="field-grid">
-                      {Object.entries(regionRect).map(([k, v]) => (
-                        <Field
-                          key={k}
-                          label={k + " (points)"}
-                          value={v}
-                          onSave={(n) =>
-                            setRegionRect((r) => ({ ...r, [k]: n }))
-                          }
-                        />
-                      ))}
-                    </div>
-                  )}
-                  <div className="divider" />
-                  <label className="form-label">
-                    Camera
-                    <select
-                      value={camera}
-                      onChange={(e) => setCamera(e.target.value)}
-                    >
-                      <option value="">No camera</option>
-                      {sources.cameras?.map((c: any) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="audio-options">
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={microphone}
-                        onChange={(e) => setMicrophone(e.target.checked)}
-                      />{" "}
-                      Microphone
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={systemAudio}
-                        onChange={(e) => setSystemAudio(e.target.checked)}
-                      />{" "}
-                      System audio
-                    </label>
-                  </div>
-                  {microphone && (
+                <div className="capture-setup">
+                  <CapturePreview
+                    enabled={record && !countdown && !state.capturing}
+                    config={{
+                      kind: sourceKind,
+                      sourceId: Number(sourceId),
+                      microphone,
+                      microphoneId,
+                      systemAudio,
+                      cameraId: camera,
+                    }}
+                    onReady={setPreviewReady}
+                    region={region}
+                    regionRect={regionRect}
+                    setRegion={setRegionRect}
+                    dimensions={(() => {
+                      const src = (
+                        sourceKind === "display"
+                          ? sources.displays
+                          : sources.windows
+                      ).find((x: any) => String(x.id) === sourceId);
+                      return {
+                        width: src?.logicalWidth || src?.width || 1280,
+                        height: src?.logicalHeight || src?.height || 720,
+                      };
+                    })()}
+                  />
+                  <fieldset className="record-sources" disabled={!!countdown}>
                     <label className="form-label">
-                      Microphone device
+                      Capture
                       <select
-                        value={microphoneId}
-                        onChange={(e) => setMicrophoneId(e.target.value)}
+                        value={sourceKind}
+                        onChange={(e) => {
+                          setSourceKind(e.target.value);
+                          setSourceId(
+                            String(
+                              (e.target.value === "display"
+                                ? sources.displays
+                                : sources.windows)?.[0]?.id || "",
+                            ),
+                          );
+                          setRegion(false);
+                        }}
                       >
-                        <option value="">System default</option>
-                        {sources.microphones?.map((c: any) => (
+                        <option value="display">Display</option>
+                        <option value="window">Window</option>
+                      </select>
+                    </label>
+                    <label className="form-label">
+                      Source
+                      <select
+                        value={sourceId}
+                        onChange={(e) => {
+                          setSourceId(e.target.value);
+                          setRegion(false);
+                        }}
+                      >
+                        {(sourceKind === "display"
+                          ? sources.displays
+                          : sources.windows
+                        )?.map((s: any) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} · {s.width} × {s.height}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={region}
+                        onChange={(e) => {
+                          setRegion(e.target.checked);
+                          const src = (
+                            sourceKind === "display"
+                              ? sources.displays
+                              : sources.windows
+                          ).find((x: any) => String(x.id) === sourceId);
+                          setRegionRect({
+                            x: 0,
+                            y: 0,
+                            width: Math.round(
+                              src?.logicalWidth || src?.width || 1280,
+                            ),
+                            height: Math.round(
+                              src?.logicalHeight || src?.height || 720,
+                            ),
+                          });
+                        }}
+                      />{" "}
+                      Capture a custom region
+                    </label>
+                    {region && (
+                      <div className="field-grid">
+                        {Object.entries(regionRect).map(([k, v]) => (
+                          <Field
+                            key={k}
+                            label={k + " (points)"}
+                            value={v}
+                            onSave={(n) =>
+                              setRegionRect((r) => ({ ...r, [k]: n }))
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <div className="divider" />
+                    <label className="form-label">
+                      Camera
+                      <select
+                        value={camera}
+                        onChange={(e) => setCamera(e.target.value)}
+                      >
+                        <option value="">No camera</option>
+                        {sources.cameras?.map((c: any) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
                           </option>
                         ))}
                       </select>
                     </label>
-                  )}
-                </div>
-                <div className="record-note">
-                  Separate editable tracks · Native capture · 30 fps
+                    <div className="audio-options">
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={microphone}
+                          onChange={(e) => setMicrophone(e.target.checked)}
+                        />{" "}
+                        Microphone
+                      </label>
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={systemAudio}
+                          onChange={(e) => setSystemAudio(e.target.checked)}
+                        />{" "}
+                        System audio
+                      </label>
+                    </div>
+                    {microphone && (
+                      <label className="form-label">
+                        Microphone device
+                        <select
+                          value={microphoneId}
+                          onChange={(e) => setMicrophoneId(e.target.value)}
+                        >
+                          <option value="">System default</option>
+                          {sources.microphones?.map((c: any) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </fieldset>
                 </div>
                 <button
                   className="primary record-start"
-                  disabled={!sourceId || !!countdown || busy}
+                  disabled={!sourceId || !previewReady || !!countdown || busy}
                   onClick={startRecording}
                 >
                   <Icon name="record" />
@@ -1674,6 +1864,8 @@ function MotionFrame({ motion, time }: { motion: Motion; time: number }) {
 }
 function TimelineClip({
   clip,
+  sourceDuration = Infinity,
+  asset,
   zoom,
   selected,
   disabled,
@@ -1682,6 +1874,8 @@ function TimelineClip({
   onPatch,
 }: {
   clip: Clip;
+  sourceDuration?: number;
+  asset?: Project["assets"][number];
   zoom: number;
   selected: boolean;
   disabled: boolean;
@@ -1691,48 +1885,62 @@ function TimelineClip({
 }) {
   const [delta, setDelta] = useState(0),
     [mode, setMode] = useState("move");
-  const origin = useRef(0),
-    dragging = useRef(false);
-  function start(e: React.PointerEvent, kind: string) {
-    if (disabled) return;
+  const cleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => cleanup.current?.(), []);
+  function start(e: React.MouseEvent, kind: string) {
+    if (disabled || e.button !== 0) return;
+    e.preventDefault();
     e.stopPropagation();
+    cleanup.current?.();
     onSelect();
-    origin.current = e.clientX;
-    dragging.current = true;
+    const origin = e.clientX;
     setMode(kind);
-    e.currentTarget.setPointerCapture(e.pointerId);
-  }
-  function move(e: React.PointerEvent) {
-    if (dragging.current) setDelta(ticks((e.clientX - origin.current) / zoom));
-  }
-  function end(e: React.PointerEvent) {
-    if (!dragging.current) return;
-    dragging.current = false;
-    const d = ticks((e.clientX - origin.current) / zoom);
     setDelta(0);
-    if (Math.abs(e.clientX - origin.current) < 3) {
-      onSeek();
-      return;
+    function move(event: MouseEvent) {
+      setDelta(ticks((event.clientX - origin) / zoom));
     }
-    if (mode === "left") {
-      const n = Math.max(
-        -clip.in,
-        -clip.start,
-        Math.min(clip.duration - 10000, d),
+    function clear() {
+      window.removeEventListener("mousemove", move, true);
+      window.removeEventListener("mouseup", finish, true);
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("keydown", escape);
+      cleanup.current = null;
+    }
+    function cancel() {
+      clear();
+      setDelta(0);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") cancel();
+    }
+    function finish(event: MouseEvent) {
+      clear();
+      setDelta(0);
+      if (Math.abs(event.clientX - origin) < 3) {
+        onSeek();
+        return;
+      }
+      onPatch(
+        trimGesture(
+          clip,
+          kind,
+          ticks((event.clientX - origin) / zoom),
+          sourceDuration,
+        ),
       );
-      onPatch({
-        start: Math.max(0, clip.start + n),
-        in: clip.in + n,
-        duration: clip.duration - n,
-      });
-    } else if (mode === "right")
-      onPatch({ duration: Math.max(10000, clip.duration + d) });
-    else onPatch({ start: Math.max(0, clip.start + d) });
+    }
+    cleanup.current = cancel;
+    window.addEventListener("mousemove", move, true);
+    window.addEventListener("mouseup", finish, true);
+    window.addEventListener("blur", cancel);
+    window.addEventListener("keydown", escape);
   }
-  const startTime =
-      clip.start + (mode === "move" || mode === "left" ? delta : 0),
-    len =
-      clip.duration + (mode === "right" ? delta : mode === "left" ? -delta : 0);
+  const preview = {
+    ...clip,
+    ...trimGesture(clip, mode, delta, sourceDuration),
+  };
+  const startTime = preview.start,
+    len = preview.duration;
   return (
     <div
       className={`timeline-clip ${selected ? "selected" : ""} ${clip.motionId ? "motion-clip" : clip.trackId === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
@@ -1740,20 +1948,22 @@ function TimelineClip({
         left: 144 + seconds(startTime) * zoom,
         width: Math.max(8, seconds(len) * zoom),
       }}
-      onPointerDown={(e) => start(e, "move")}
-      onPointerMove={move}
-      onPointerUp={end}
-      onPointerCancel={() => {
-        dragging.current = false;
-        setDelta(0);
-      }}
+      onMouseDown={(e) => start(e, "move")}
     >
-      <span className="trim left" onPointerDown={(e) => start(e, "left")} />
+      <span className="trim left" onMouseDown={(e) => start(e, "left")} />
+      {asset?.hasAudio && (
+        <Waveform
+          assetId={asset.id}
+          sourceDuration={asset.duration}
+          start={preview.in}
+          duration={len}
+        />
+      )}
       <span className="clip-icon">
         {clip.motionId ? "✧" : clip.trackId === "audio" ? "∿" : "▣"}
       </span>
       <span>{clip.name}</span>
-      <span className="trim right" onPointerDown={(e) => start(e, "right")} />
+      <span className="trim right" onMouseDown={(e) => start(e, "right")} />
     </div>
   );
 }

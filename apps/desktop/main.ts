@@ -6,6 +6,7 @@ import {
   net,
   protocol,
   shell,
+  clipboard,
 } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -44,7 +45,21 @@ import { verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
 import { exportProject } from "../../packages/motion/export";
 
+import { waveform } from "../../packages/project-core/waveform";
 app.setName("Nami Editor");
+const templatePreviews = new Map<string, Motion>();
+let preview: ChildProcessWithoutNullStreams | null = null;
+let previewGeneration = 0;
+function stopPreview() {
+  previewGeneration++;
+  const child = preview;
+  preview = null;
+  child?.stdin.end(JSON.stringify({ action: "stop" }) + "\n");
+  if (child) {
+    const timer = setTimeout(() => child.kill(), 2000);
+    child.once("close", () => clearTimeout(timer));
+  }
+}
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "nami-media",
@@ -142,6 +157,113 @@ async function dispatch(
   agent = false,
 ): Promise<any> {
   switch (method) {
+    case "waveform": {
+      const asset = store.project?.assets.find((v) => v.id === a.assetId);
+      if (!asset?.hasAudio) return [];
+      const directory = store.directory;
+      return waveform(
+        await store.assetPath(asset.id),
+        directory,
+        asset.duration,
+      );
+    }
+    case "previewStop":
+      if (agent) throw new Error("Preview is controlled in the app");
+      stopPreview();
+      return true;
+    case "preview": {
+      if (agent) throw new Error("Preview is controlled in the app");
+      ensureIdle();
+      stopPreview();
+      const generation = previewGeneration;
+      const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+      preview = child;
+      let errors = "";
+      child.stderr.on("data", (d) => (errors = (errors + d).slice(-1000)));
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        if (generation !== previewGeneration) return;
+        try {
+          const event = JSON.parse(line);
+          emit({ type: "preview", ...event });
+        } catch {}
+      });
+      child.on("error", (e) =>
+        emit({ type: "preview", event: "error", message: e.message }),
+      );
+      child.on("close", (code) => {
+        if (generation === previewGeneration && code)
+          emit({
+            type: "preview",
+            event: "error",
+            message: errors || "Preview stopped. Select the source again.",
+          });
+      });
+      child.stdin.write(
+        JSON.stringify({
+          ...a,
+          action: "start",
+          preview: true,
+          directory: "/tmp",
+        }) + "\n",
+      );
+      return true;
+    }
+    case "templatePreview": {
+      const linked = libraries
+        .flatMap((l) => l.templates)
+        .find((t) => t.id === a.id);
+      const motion = linked ? await loadTemplate(linked) : template(a.id);
+      templatePreviews.set(motion.id, motion);
+      if (templatePreviews.size > 100)
+        templatePreviews.delete(templatePreviews.keys().next().value!);
+      return motion;
+    }
+    case "saveTemplate": {
+      if (agent) throw new Error("Save a template in the app");
+      const motion = store.project?.motions.find((m) => m.id === a.id);
+      if (!motion) throw new Error("Select a motion clip first");
+      const result = await dialog.showOpenDialog(win, {
+        title: "Save reusable template in folder",
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (result.canceled) return state();
+      const parent = result.filePaths[0];
+      const folder = path.join(
+        parent,
+        `${motion.name.replace(/[^a-z0-9-]/gi, "-")}-${uid().slice(0, 8)}`,
+      );
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(path.join(folder, "index.html"), motion.source);
+      await atomic(path.join(folder, "template.json"), {
+        name: motion.name,
+        engine: motion.engine,
+        version: "1.0.0",
+        entry: "index.html",
+        parameters: motion.parameters,
+        durationSeconds: motion.duration / 1e6,
+      });
+      await connectLibrary(store.root, parent);
+      libraries = await readLibraries(store.root);
+      return state();
+    }
+    case "agentConfig": {
+      if (agent) throw new Error("Connection settings are local UI only");
+      if (!mcp) throw new Error("Enable agent access first");
+      const args = [mcpScript(), "--connection", mcpFile];
+      const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+      const value =
+        a.client === "claude"
+          ? `claude mcp add --scope user --transport stdio nami-editor -- node ${args.map(quote).join(" ")}`
+          : a.client === "codex"
+            ? `codex mcp add nami-editor -- node ${args.map(quote).join(" ")}`
+            : JSON.stringify(
+                { mcpServers: { "nami-editor": { command: "node", args } } },
+                null,
+                2,
+              );
+      if (a.copy) clipboard.writeText(value);
+      return value;
+    }
     case "state":
       return state();
     case "projects":
@@ -257,6 +379,7 @@ async function dispatch(
       if (agent) throw new Error("Start recording in the app");
       ensureIdle();
       if (!store.project) throw new Error("Create a project first");
+      stopPreview();
       captureDirectory = path.join(store.directory, "recordings", uid());
       await fs.mkdir(captureDirectory, { recursive: true });
       captureProject = store.project.id;
@@ -496,10 +619,13 @@ async function disableMcp() {
   mcp = null;
   if (mcpFile) await fs.rm(mcpFile, { force: true });
 }
+app.on("before-quit", () => stopPreview());
 app.whenReady().then(async () => {
   protocol.handle("nami-motion", (request) => {
     const u = new URL(request.url);
-    const m = store.project?.motions.find((m) => m.id === u.pathname.slice(1));
+    const m =
+      store.project?.motions.find((m) => m.id === u.pathname.slice(1)) ||
+      templatePreviews.get(u.pathname.slice(1));
     if (u.hostname !== "composition" || !m)
       return new Response("", { status: 404 });
     return new Response(frameDocument(m), {
@@ -528,7 +654,7 @@ app.whenReady().then(async () => {
     minWidth: 1080,
     minHeight: 700,
     title: "Nami Editor",
-    backgroundColor: "#101113",
+    backgroundColor: "#202020",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 18, y: 20 },
     icon: path.join(app.getAppPath(), "build/icon.png"),

@@ -1,6 +1,6 @@
 # Nami Editor
 
-A local macOS recording and editing workspace. Development version 0.1.0.
+A local macOS recording and editing workspace. Development version 0.1.1.
 
 ## Run
 
@@ -28,6 +28,14 @@ consumer release. FFmpeg and the Python transcription environment are developmen
 not bundled redistributable runtimes yet.
 
 ## Implemented
+
+- Projects home with record, import and blank-project entry points; each video has its own folder.
+- Native live screen/window and optional camera preview before capture, microphone level display,
+  and drag-to-select regions in the preview. Preview streams do not write recording files.
+- Resizable media, inspector and timeline panels with retained sizes and neutral charcoal styling.
+- Measured source-audio waveforms cached locally; visible waveforms follow each clip's source range.
+- Trim gestures clamp at source limits before preview and commit. Core validation remains strict.
+- Real sandboxed template previews, editable instances and Save as template into a selected folder.
 
 - Native ScreenCaptureKit display/window/region capture, separate screen/system-audio/microphone
   files, optional AVFoundation camera file, cursor metadata, countdown and pause/resume.
@@ -102,7 +110,10 @@ Whisper `segments[].words`, with text/word and start/end in seconds.
 
 ## Agent connection
 
-Enable local MCP in Agents and copy the displayed stdio command into an MCP-capable agent.
+Choose Claude Code, Codex or a generic local MCP client in Agents. Enable access, then use Copy
+setup command (CLI clients) or Copy configuration (JSON clients). Run the command yourself or add
+the JSON to the client settings. Keep this app open. Hosted chat clients cannot directly use this
+local stdio connection. An enabled bridge is not labelled as a connected agent.
 The app never edits agent settings. The connector is a standalone bundled Node script, even in
 the packaged app. A private connection file contains the random loopback token. Never share it.
 Disabling the connection removes it; each app run generates a new token.
@@ -121,8 +132,10 @@ fails, reread the project and adapt the intended edit.
 ## Boundaries of this development version
 
 - Native camera plus multiple audio devices still needs physical-device synchronization testing.
-- Region entry uses coordinates, not a drag-to-select screen overlay. Camera/audio preview meters,
-  automatic cursor smoothing/zoom and linked-take trim controls are not complete.
+- Region selection is inside the live preview, not a desktop-wide overlay. The preview refreshes
+  at up to roughly 8 fps; recording remains 30 fps. Camera/microphone preview paths are implemented
+  but need physical-device acceptance testing. Automatic cursor smoothing/zoom and linked-take
+  trim controls are not complete.
 - Undo/redo is session-local. The saved project persists; undo history does not survive app restart.
 - There is no general keyframe UI, motion nesting, transitions, multi-output project variants,
   publishing, thumbnail generation or analytics yet. These fit the project/provider boundaries.

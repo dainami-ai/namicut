@@ -268,3 +268,53 @@ test("workspace confinement rejects traversal and symlink escapes", async () => 
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+test("trim gestures clamp both edges and retain valid source bounds", async () => {
+  const { trimGesture } = await import("../packages/project-core/gestures");
+  const p = project(),
+    c = p.clips[0];
+  c.in = ticks(2);
+  c.start = ticks(3);
+  c.duration = ticks(4);
+  assert.deepEqual(trimGesture(c, "right", ticks(100), ticks(10)), {
+    duration: ticks(8),
+  });
+  assert.deepEqual(trimGesture(c, "left", -ticks(100), ticks(10)), {
+    start: ticks(1),
+    in: 0,
+    duration: ticks(6),
+  });
+  assert.equal(trimGesture(c, "move", -ticks(100)).start, 0);
+  assert.equal(
+    trimGesture(c, "right", ticks(100), Infinity).duration,
+    ticks(104),
+  );
+  assert.equal(trimGesture(c, "left", ticks(100), ticks(10)).duration, 10000);
+});
+
+test("audio envelopes measure source samples and cache without changing media", async () => {
+  const { waveform } = await import("../packages/project-core/waveform");
+  const { run, binary } = await import("../packages/project-core/store");
+  const folder = await mkdtemp(path.join(os.tmpdir(), "nami-waveform-"));
+  try {
+    const file = path.join(folder, "test.wav");
+    await run(binary("ffmpeg"), [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc=if(lt(t\\,1)\\,0\\,0.5*sin(440*2*PI*t)):s=8000:d=2",
+      file,
+    ]);
+    const before = await readFile(file),
+      peaks = await waveform(file, folder, ticks(2));
+    assert.equal(peaks.length, 160);
+    assert.ok(peaks.slice(0, 75).every((v) => v === 0));
+    assert.ok(peaks.slice(85).some((v) => v > 0.4));
+    assert.deepEqual(await waveform(file, folder, ticks(2)), peaks);
+    assert.deepEqual(await readFile(file), before);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
