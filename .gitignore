@@ -5,3 +5,5 @@ native/capture-macos/bin/
 .DS_Store
 *.log
 .env*
+
+native/transcription/bin/

@@ -118,11 +118,12 @@ export function Waveform({
     if (!c || !width) return;
     const ratio = devicePixelRatio || 1;
     c.width = Math.ceil(width * ratio);
-    c.height = 24 * ratio;
+    c.height = 38 * ratio;
     const ctx = c.getContext("2d")!;
     ctx.scale(ratio, ratio);
-    ctx.clearRect(0, 0, width, 24);
-    ctx.fillStyle = "#ddd7d0";
+    ctx.clearRect(0, 0, width, 38);
+    ctx.fillStyle = "#f0e4d7";
+    const maximum = peaks.reduce((m, p) => Math.max(m, p), 0.001);
     for (let x = 0; x < width; x += 2) {
       const from = Math.max(
         0,
@@ -139,8 +140,8 @@ export function Waveform({
       );
       let peak = 0;
       for (let i = from; i < to; i++) peak = Math.max(peak, peaks[i]);
-      const h = peak * 23;
-      ctx.fillRect(x, 12 - h / 2, 1, Math.max(peaks.length ? 0.6 : 0, h));
+      const h = Math.pow(peak / maximum, 0.65) * 35;
+      ctx.fillRect(x, 19 - h / 2, 1.4, Math.max(peaks.length ? 0.5 : 0, h));
     }
   }, [width, peaks, start, duration, sourceDuration]);
   return (

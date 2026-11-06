@@ -34,6 +34,8 @@ export type Clip = {
   motionId?: string;
   rect: Rect;
   fit: "contain" | "cover";
+  speed?: number;
+  crop?: Rect;
   volume: number;
   muted: boolean;
 };
@@ -72,6 +74,9 @@ export type Project = {
 };
 export type Command =
   | { type: "canvas"; value: Partial<Project["canvas"]> }
+  | { type: "layout"; screen: Rect; camera: Rect; background?: string }
+  | { type: "speed"; id: string; speed: number; wholeTake?: boolean }
+  | { type: "duplicate"; id: string }
   | { type: "rename"; name: string }
   | { type: "import"; assets: Asset[]; takeId?: string; takeName?: string }
   | { type: "insert"; assetId: string; start?: number }
@@ -87,6 +92,7 @@ export type Command =
           | "duration"
           | "rect"
           | "fit"
+          | "crop"
           | "volume"
           | "muted"
           | "name"
@@ -220,7 +226,7 @@ export function validate(p: Project): void {
     assert(source, "Missing clip source");
     assert(
       ("kind" in source && source.kind === "image") ||
-        c.in + c.duration <= source.duration,
+        c.in + Math.round(c.duration * (c.speed ?? 1)) <= source.duration + 1,
       "Clip extends past its source",
     );
     assert(
@@ -233,6 +239,23 @@ export function validate(p: Project): void {
         Math.abs(c.rect.y) <= 4,
       "Invalid layout",
     );
+    assert(
+      Number.isFinite(c.speed ?? 1) &&
+        (c.speed ?? 1) >= 0.25 &&
+        (c.speed ?? 1) <= 4,
+      "Speed must be 0.25× to 4×",
+    );
+    if (c.crop)
+      assert(
+        Object.values(c.crop).every(Number.isFinite) &&
+          c.crop.x >= 0 &&
+          c.crop.y >= 0 &&
+          c.crop.width >= 0.02 &&
+          c.crop.height >= 0.02 &&
+          c.crop.x + c.crop.width <= 1.000001 &&
+          c.crop.y + c.crop.height <= 1.000001,
+        "Invalid source crop",
+      );
     assert(
       Number.isFinite(c.volume) && c.volume >= 0 && c.volume <= 4,
       "Invalid volume",
@@ -294,7 +317,7 @@ function cut(p: Project, start: number, end: number, ripple: boolean) {
         ...c,
         id: result.length ? uid() : c.id,
         start: ripple ? start : end,
-        in: c.in + end - c.start,
+        in: c.in + Math.round((end - c.start) * (c.speed ?? 1)),
         duration: ce - end,
       });
     return result;
@@ -314,9 +337,12 @@ export function wordRanges(
   for (const w of p.transcript.filter((w) => selected.has(w.id)))
     for (const c of p.clips.filter((c) => c.assetId === w.assetId)) {
       const s = Math.max(w.start, c.in),
-        e = Math.min(w.end, c.in + c.duration);
+        e = Math.min(w.end, c.in + c.duration * (c.speed ?? 1));
       if (e > s)
-        ranges.push({ start: c.start + s - c.in, end: c.start + e - c.in });
+        ranges.push({
+          start: c.start + Math.round((s - c.in) / (c.speed ?? 1)),
+          end: c.start + Math.round((e - c.in) / (c.speed ?? 1)),
+        });
     }
   ranges.sort((a, b) => a.start - b.start);
   const merged: typeof ranges = [];
@@ -341,6 +367,48 @@ export function apply(
     case "canvas":
       p.canvas = { ...p.canvas, ...command.value };
       break;
+    case "layout":
+      if (command.background) p.canvas.background = command.background;
+      for (const c of p.clips)
+        if (c.trackId === "video" || c.trackId === "camera") {
+          c.rect = copy(
+            c.trackId === "camera" ? command.camera : command.screen,
+          );
+          c.fit = c.trackId === "camera" ? "cover" : "contain";
+        }
+      break;
+    case "speed": {
+      const c = p.clips.find((c) => c.id === command.id);
+      assert(c, "Clip not found");
+      assert(
+        Number.isFinite(command.speed) &&
+          command.speed >= 0.25 &&
+          command.speed <= 4,
+        "Speed must be 0.25× to 4×",
+      );
+      const take = command.wholeTake
+        ? p.assets.find((a) => a.id === c.assetId)?.takeId
+        : undefined;
+      const clips = take
+        ? p.clips.filter(
+            (v) => p.assets.find((a) => a.id === v.assetId)?.takeId === take,
+          )
+        : [c];
+      const anchor = Math.min(...clips.map((v) => v.start));
+      const factor = command.speed / (c.speed ?? 1);
+      for (const v of clips) {
+        v.start = anchor + Math.round((v.start - anchor) / factor);
+        v.duration = Math.max(1, Math.floor(v.duration / factor));
+        v.speed = (v.speed ?? 1) * factor;
+      }
+      break;
+    }
+    case "duplicate": {
+      const c = p.clips.find((c) => c.id === command.id);
+      assert(c, "Clip not found");
+      p.clips.push({ ...copy(c), id: uid(), start: c.start + c.duration });
+      break;
+    }
     case "rename":
       assert(command.name.trim().length > 0, "Name cannot be empty");
       p.name = command.name.trim();
@@ -378,7 +446,7 @@ export function apply(
         ...c,
         id: uid(),
         start: command.at,
-        in: c.in + left,
+        in: c.in + Math.round(left * (c.speed ?? 1)),
         duration: c.duration - left,
       });
       c.duration = left;
@@ -393,6 +461,7 @@ export function apply(
         "duration",
         "rect",
         "fit",
+        "crop",
         "volume",
         "muted",
         "name",

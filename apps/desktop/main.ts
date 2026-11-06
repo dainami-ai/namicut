@@ -1,16 +1,27 @@
+import { mediaResponse } from "../../packages/project-core/media-response";
+import {
+  modelStatus,
+  downloadModel,
+  cancelTranscription,
+  transcribeLocal,
+} from "./transcription";
+import {
+  pickDesktop,
+  showRecorderBar,
+  closeRecorderBar,
+  recorderEvent,
+} from "./capture-windows";
 import {
   app,
   BrowserWindow,
   dialog,
   ipcMain,
-  net,
   protocol,
   shell,
   clipboard,
 } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -102,6 +113,19 @@ function state() {
     templates: [...TEMPLATES, ...libraries.flatMap((l) => l.templates)],
     libraries,
     pythonPath,
+    capabilities: {
+      timeUnit: "microseconds",
+      speed: {
+        min: 0.25,
+        max: 4,
+        command: "speed",
+        preserves: "source interval; timeline length changes",
+      },
+      crop: "normalized source rectangle",
+      layout: "atomic screen/camera rectangles",
+      recording: "human-controlled desktop selection",
+      transcription: "local word timestamps",
+    },
   };
 }
 function mcpScript() {
@@ -157,6 +181,65 @@ async function dispatch(
   agent = false,
 ): Promise<any> {
   switch (method) {
+    case "models":
+      if (agent) throw new Error("Manage models in the app");
+      return modelStatus();
+    case "modelDownload":
+      if (agent) throw new Error("Download models in the app");
+      return downloadModel(a.id, emit);
+    case "transcriptionCancel":
+      if (agent) throw new Error("Cancel in the app");
+      cancelTranscription();
+      return true;
+    case "layouts":
+      try {
+        return JSON.parse(
+          await fs.readFile(
+            path.join(store.root, ".nami-editor/layouts.json"),
+            "utf8",
+          ),
+        );
+      } catch {
+        return [];
+      }
+    case "saveLayout": {
+      if (agent || !store.project)
+        throw new Error("Save layouts in the editor");
+      const screen = store.project.clips.find(
+        (c) => c.trackId === "video",
+      )?.rect;
+      if (!screen) throw new Error("Add a video before saving a layout");
+      const camera = store.project.clips.find((c) => c.trackId === "camera")
+        ?.rect || { x: 0.73, y: 0.66, width: 0.24, height: 0.3 };
+      let rows: any[] = [];
+      const file = path.join(store.root, ".nami-editor/layouts.json");
+      try {
+        rows = JSON.parse(await fs.readFile(file, "utf8"));
+      } catch {}
+      const name = String(a.name || "My layout")
+        .trim()
+        .slice(0, 80);
+      rows = rows.filter((v) => v.name !== name);
+      rows.push({
+        name,
+        screen,
+        camera,
+        background: store.project.canvas.background,
+      });
+      await atomic(file, rows);
+      return rows;
+    }
+    case "pickDesktop": {
+      if (agent) throw new Error("Select recording sources in the editor");
+      ensureIdle();
+      stopPreview();
+      const sources = JSON.parse(await run(helper(), ["sources"]));
+      return pickDesktop(
+        win,
+        sources,
+        ["area", "window", "display"].includes(a.mode) ? a.mode : "area",
+      );
+    }
     case "waveform": {
       const asset = store.project?.assets.find((v) => v.id === a.assetId);
       if (!asset?.hasAudio) return [];
@@ -203,6 +286,7 @@ async function dispatch(
           ...a,
           action: "start",
           preview: true,
+          excludePid: process.pid,
           directory: "/tmp",
         }) + "\n",
       );
@@ -388,6 +472,10 @@ async function dispatch(
       capturing = true;
       store.onChange();
       const child = capture;
+      showRecorderBar((action) => {
+        if (capture === child)
+          child.stdin.write(JSON.stringify({ action }) + "\n");
+      });
       let errors = "";
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
       const lines = createInterface({ input: child.stdout });
@@ -397,8 +485,14 @@ async function dispatch(
           try {
             const e = JSON.parse(line);
             emit({ type: "capture", ...e });
+            recorderEvent(e);
+            if (e.event === "recording") win.minimize();
             if (e.event === "stopped") {
               stopped = true;
+              closeRecorderBar();
+              win.restore();
+              win.show();
+              win.focus();
               capturing = false;
               capture = null;
               const files = e.files.filter((f: any) => f.frames > 0);
@@ -418,6 +512,11 @@ async function dispatch(
                   ),
                 );
               store.onChange();
+              const last = store.project?.clips
+                .filter((c) => files.some((f: any) => c.name === f.name))
+                .at(-1);
+              if (last)
+                emit({ type: "takeReady", id: last.id, time: last.start });
             }
           } catch (e) {
             emit({ type: "error", message: String(e) });
@@ -425,6 +524,9 @@ async function dispatch(
         })();
       });
       child.on("error", (e) => {
+        closeRecorderBar();
+        win.restore();
+        win.show();
         capturing = false;
         capture = null;
         store.onChange();
@@ -432,6 +534,9 @@ async function dispatch(
       });
       child.on("exit", (code) => {
         if (capture === child) {
+          closeRecorderBar();
+          win.restore();
+          win.show();
           capturing = false;
           capture = null;
           store.onChange();
@@ -443,8 +548,12 @@ async function dispatch(
         }
       });
       child.stdin.write(
-        JSON.stringify({ ...a, action: "start", directory: captureDirectory }) +
-          "\n",
+        JSON.stringify({
+          ...a,
+          excludePid: process.pid,
+          action: "start",
+          directory: captureDirectory,
+        }) + "\n",
       );
       return state();
     }
@@ -503,18 +612,15 @@ async function dispatch(
       const file = await store.assetPath(a.assetId),
         revision = store.project.revision;
       await job("Transcribing locally…", async () => {
-        const script = app.isPackaged
-          ? path.join(process.resourcesPath, "transcribe.py")
-          : path.join(app.getAppPath(), "dist/transcribe.py");
-        let output: string;
-        try {
-          output = await run(pythonPath, [script, file]);
-        } catch (e) {
-          throw new Error(
-            `Local transcription needs faster-whisper and a downloaded model. Set NAMI_PYTHON to that Python environment, or import word-timed JSON. ${String(e).slice(-400)}`,
-          );
-        }
-        const entries = JSON.parse(output);
+        const entries = await transcribeLocal(
+          file,
+          a.modelId || "small.en",
+          path.join(store.directory, ".cache"),
+          (message) => {
+            busy = message;
+            store.onChange();
+          },
+        );
         if (store.project?.id !== id) throw new Error("Project changed");
         await store.commit(
           {
@@ -643,7 +749,7 @@ app.whenReady().then(async () => {
       const file = await store.assetPath(
         decodeURIComponent(u.pathname.slice(1)),
       );
-      return net.fetch(pathToFileURL(file).href, { headers: request.headers });
+      return mediaResponse(file, request);
     } catch {
       return new Response("", { status: 404 });
     }
@@ -664,6 +770,10 @@ app.whenReady().then(async () => {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+  win.webContents.on("console-message", (event) => {
+    if (event.message?.includes("NAMI_MEDIA_ERROR"))
+      console.error(event.message);
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());

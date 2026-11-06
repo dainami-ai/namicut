@@ -45,7 +45,7 @@ export async function renderMotion(
     const frames = Math.ceil(seconds(c.duration) * p.canvas.fps);
     for (let i = 0; i < frames; i++) {
       await win.webContents.executeJavaScript(
-        `window.seek(${seconds(c.in) + i / p.canvas.fps})`,
+        `window.seek(${seconds(c.in) + (i / p.canvas.fps) * (c.speed ?? 1)})`,
       );
       await fs.writeFile(
         path.join(dir, String(i).padStart(6, "0") + ".png"),
@@ -136,12 +136,16 @@ export async function exportProject(
             "-ss",
             String(seconds(c.in)),
             "-t",
-            String(seconds(c.duration)),
+            String(seconds(c.duration) * (c.speed ?? 1)),
             "-i",
             file,
           );
       }
       const v = input++;
+      const rate = c.motionId || a?.kind === "image" ? 1 : (c.speed ?? 1);
+      const crop = c.crop
+        ? `crop=iw*${c.crop.width}:ih*${c.crop.height}:iw*${c.crop.x}:ih*${c.crop.y},`
+        : "";
       if (c.motionId || a?.kind !== "audio") {
         const rw = Math.max(2, Math.round(c.rect.width * w)),
           rh = Math.max(2, Math.round(c.rect.height * h));
@@ -150,7 +154,7 @@ export async function exportProject(
             ? `scale=${rw}:${rh}:force_original_aspect_ratio=increase,crop=${rw}:${rh}`
             : `scale=${rw}:${rh}:force_original_aspect_ratio=decrease,pad=${rw}:${rh}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
         filters.push(
-          `[${v}:v]format=rgba,${fit},setsar=1,setpts=PTS-STARTPTS+${seconds(c.start)}/TB[v${v}]`,
+          `[${v}:v]format=rgba,${crop}${fit},setsar=1,setpts=(PTS-STARTPTS)/${rate}+${seconds(c.start)}/TB[v${v}]`,
         );
         filters.push(
           `[${layer}][v${v}]overlay=x=${Math.round(c.rect.x * w)}:y=${Math.round(c.rect.y * h)}:eof_action=pass:repeatlast=0:enable='gte(t,${seconds(c.start)})*lt(t,${seconds(c.start + c.duration)})'[layer${v}]`,
@@ -159,7 +163,7 @@ export async function exportProject(
       }
       if (hasAudio && !c.muted && c.volume > 0) {
         filters.push(
-          `[${v}:a]atrim=duration=${seconds(c.duration)},asetpts=PTS-STARTPTS,volume=${c.volume},adelay=${Math.round(c.start / 1000)}:all=1[a${v}]`,
+          `[${v}:a]atrim=duration=${seconds(c.duration) * rate},asetpts=PTS-STARTPTS,${rate < 0.5 ? `atempo=0.5,atempo=${rate * 2}` : rate > 2 ? `atempo=2,atempo=${rate / 2}` : `atempo=${rate}`},volume=${c.volume},adelay=${Math.round(c.start / 1000)}:all=1[a${v}]`,
         );
         audio.push(`[a${v}]`);
       }

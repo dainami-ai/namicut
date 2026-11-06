@@ -1,3 +1,5 @@
+import { TranscriptionTools } from "./transcription-ui";
+import { CanvasLayer, LayoutTools } from "./canvas-tools";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -145,6 +147,9 @@ function App() {
   const [timelineHeight, setTimelineHeight] = useState(
     Number(localStorage.getItem("timelineHeight")) || 280,
   );
+  const [wholeTakeSpeed, setWholeTakeSpeed] = useState(true);
+  const [picking, setPicking] = useState(false);
+  const [rangeIn, setRangeIn] = useState<number | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
   const well = useRef<HTMLDivElement>(null);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
@@ -211,6 +216,12 @@ function App() {
       }
       return value;
     } catch (e) {
+      if (
+        /AbortError|operation was aborted|Transcription cancelled/i.test(
+          String(e),
+        )
+      )
+        return null;
       setError(
         String(e).replace(
           /^Error: Error invoking remote method 'nami:call': Error: /,
@@ -228,6 +239,13 @@ function App() {
       if (e.type === "state") {
         stateRef.current = e.state;
         setState(e.state);
+      }
+      if (e.type === "takeReady") {
+        setHome(false);
+        setSelected(e.id);
+        setTime(e.time);
+        setRight("properties");
+        setRecord(false);
       }
       if (e.type === "error") {
         setError(e.message);
@@ -288,6 +306,21 @@ function App() {
           direction: e.shiftKey ? "redo" : "undo",
           revision: stateRef.current.project?.revision,
         });
+      }
+      if ((e.key === "Backspace" || e.key === "Delete") && selected) {
+        e.preventDefault();
+        void edit({ type: "remove", id: selected });
+      }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        seek(
+          time +
+            ticks((e.key === "ArrowLeft" ? -1 : 1) / (p?.canvas.fps || 30)),
+        );
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "d" && selected) {
+        e.preventDefault();
+        void edit({ type: "duplicate", id: selected });
       }
       if (e.key === "s" && selected)
         void edit({ type: "split", id: selected, at: time });
@@ -358,28 +391,6 @@ function App() {
       ...(region ? { region: regionRect } : {}),
     });
     setCountdown(0);
-  }
-  async function layout(type: string) {
-    if (!p) return;
-    for (const c of p.clips.filter(
-      (c) => c.trackId === "video" || c.trackId === "camera",
-    )) {
-      const cam = c.trackId === "camera";
-      const rect =
-        type === "side"
-          ? { x: cam ? 0.5 : 0, y: 0, width: 0.5, height: 1 }
-          : cam
-            ? { x: 0.73, y: 0.68, width: 0.24, height: 0.28 }
-            : { x: 0, y: 0, width: 1, height: 1 };
-      await edit({
-        type: "patch",
-        id: c.id,
-        value: {
-          rect,
-          fit: type === "side" ? "cover" : cam ? "cover" : "contain",
-        },
-      });
-    }
   }
   const transcriptId =
     transcriptAsset ||
@@ -744,14 +755,11 @@ function App() {
                     ))}
                 </select>
                 <div>
-                  <button
-                    disabled={!transcriptId || busy}
-                    onClick={() =>
-                      send("transcribe", { assetId: transcriptId })
-                    }
-                  >
-                    Transcribe locally
-                  </button>
+                  <TranscriptionTools
+                    assetId={transcriptId}
+                    busy={busy}
+                    send={send}
+                  />
                   <button
                     disabled={!transcriptId || busy}
                     onClick={() =>
@@ -764,13 +772,6 @@ function App() {
                     Import JSON
                   </button>
                 </div>
-                <button
-                  className="configure-python"
-                  onClick={() => send("python")}
-                  title={state.pythonPath}
-                >
-                  Configure local Python…
-                </button>
               </div>
               <div className="transcript">
                 {p?.transcript
@@ -915,6 +916,8 @@ function App() {
                   time={time}
                   playing={playing}
                   selected={selected}
+                  disabled={review || playing || busy}
+                  patch={(id, value) => edit({ type: "patch", id, value })}
                   select={(id) => {
                     if (!review) setSelected(id);
                   }}
@@ -1064,6 +1067,41 @@ function App() {
                   {motion ? "EDITABLE COMPOSITION" : "SELECTED CLIP"}
                 </span>
                 <h3>{clip.name}</h3>
+                <label className="form-label">
+                  Speed
+                  <select
+                    value={clip.speed ?? 1}
+                    onChange={(e) =>
+                      edit({
+                        type: "speed",
+                        id: clip.id,
+                        speed: Number(e.target.value),
+                        wholeTake: wholeTakeSpeed,
+                      })
+                    }
+                  >
+                    {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => (
+                      <option key={v} value={v}>
+                        {v}×
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {p?.assets.find((a) => a.id === clip.assetId)?.takeId && (
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={wholeTakeSpeed}
+                      onChange={(e) => setWholeTakeSpeed(e.target.checked)}
+                    />
+                    Apply speed to whole take
+                  </label>
+                )}
+                <button
+                  onClick={() => edit({ type: "duplicate", id: clip.id })}
+                >
+                  Duplicate clip
+                </button>
                 <div className="field-grid">
                   <Field
                     label="Start (s)"
@@ -1236,15 +1274,12 @@ function App() {
               </p>
               <div className="divider" />
               <span className="section-label">SOURCE LAYOUT</span>
-              <button
-                className="layout-button"
-                onClick={() => layout("corner")}
-              >
-                <span className="layout-icon corner" /> Screen + camera corner
-              </button>
-              <button className="layout-button" onClick={() => layout("side")}>
-                <span className="layout-icon side" /> Side by side
-              </button>
+              <LayoutTools
+                project={p}
+                edit={edit}
+                send={send}
+                workspace={state.workspace}
+              />
             </div>
           )}
           {right === "review" && (
@@ -1275,7 +1310,11 @@ function App() {
                         time,
                         itemId: clip?.id,
                         sourceTime: clip
-                          ? clip.in + Math.max(0, time - clip.start)
+                          ? clip.in +
+                            Math.round(
+                              Math.max(0, time - clip.start) *
+                                (clip.speed ?? 1),
+                            )
                           : undefined,
                         point,
                       },
@@ -1359,6 +1398,33 @@ function App() {
               value={zoom}
               onChange={(e) => setZoom(Number(e.target.value))}
             />
+            <button
+              disabled={!p || busy}
+              className={rangeIn !== null ? "active" : ""}
+              onClick={() => setRangeIn(time)}
+            >
+              Mark in
+            </button>
+            <button
+              disabled={rangeIn === null || time <= rangeIn || busy}
+              onClick={() => {
+                if (rangeIn !== null)
+                  void edit({
+                    type: "cutRange",
+                    start: rangeIn,
+                    end: time,
+                    ripple: true,
+                  });
+                setRangeIn(null);
+              }}
+            >
+              Cut to playhead
+            </button>
+            {rangeIn !== null && (
+              <button title="Clear range" onClick={() => setRangeIn(null)}>
+                ×
+              </button>
+            )}
             <span className="revision">
               {p ? `r${p.revision}` : "No project"}
             </span>
@@ -1462,6 +1528,15 @@ function App() {
                   ))}
               </div>
             ))}
+            {rangeIn !== null && (
+              <div
+                className="timeline-range"
+                style={{
+                  left: 144 + seconds(Math.min(rangeIn, time)) * zoom,
+                  width: seconds(Math.abs(time - rangeIn)) * zoom,
+                }}
+              />
+            )}
             <div
               className="playhead"
               style={{ left: 144 + seconds(time) * zoom }}
@@ -1555,9 +1630,37 @@ function App() {
               </button>
             ) : (
               <>
+                <div className="desktop-pick-buttons">
+                  {["display", "window", "area"].map((mode) => (
+                    <button
+                      key={mode}
+                      disabled={picking || !!countdown}
+                      onClick={async () => {
+                        setPicking(true);
+                        setPreviewReady(false);
+                        const result = await send("pickDesktop", { mode });
+                        if (result) {
+                          setSourceKind(result.kind);
+                          setSourceId(String(result.sourceId));
+                          setRegion(!!result.region);
+                          if (result.region) setRegionRect(result.region);
+                        }
+                        setPicking(false);
+                      }}
+                    >
+                      {mode === "display"
+                        ? "Select display"
+                        : mode === "window"
+                          ? "Select window"
+                          : "Draw recording area"}
+                    </button>
+                  ))}
+                </div>
                 <div className="capture-setup">
                   <CapturePreview
-                    enabled={record && !countdown && !state.capturing}
+                    enabled={
+                      record && !picking && !countdown && !state.capturing
+                    }
                     config={{
                       kind: sourceKind,
                       sourceId: Number(sourceId),
@@ -1762,7 +1865,11 @@ function Preview({
   playing,
   selected,
   select,
+  disabled,
+  patch,
 }: {
+  disabled: boolean;
+  patch: (id: string, value: Partial<Clip>) => unknown;
   project: Project;
   time: number;
   playing: boolean;
@@ -1775,32 +1882,33 @@ function Preview({
         const a = project.assets.find((a) => a.id === c.assetId),
           m = project.motions.find((m) => m.id === c.motionId);
         return (
-          <div
+          <CanvasLayer
             key={c.id}
-            className={`preview-layer ${selected === c.id ? "selected-layer" : ""}`}
-            style={{
-              left: `${c.rect.x * 100}%`,
-              top: `${c.rect.y * 100}%`,
-              width: `${c.rect.width * 100}%`,
-              height: `${c.rect.height * 100}%`,
-              pointerEvents: a?.kind === "audio" ? "none" : undefined,
-            }}
-            onClick={() => select(c.id)}
+            clip={c}
+            asset={a}
+            canvas={project.canvas}
+            selected={selected === c.id}
+            disabled={disabled}
+            select={() => select(c.id)}
+            patch={(v) => patch(c.id, v)}
           >
             {m ? (
-              <MotionFrame motion={m} time={seconds(time - c.start + c.in)} />
+              <MotionFrame
+                motion={m}
+                time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
+              />
             ) : a?.kind === "image" ? (
               <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
             ) : a ? (
               <Media
                 assetId={a.id}
                 audio={a.kind === "audio"}
-                time={seconds(time - c.start + c.in)}
+                time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
                 playing={playing}
                 clip={c}
               />
             ) : null}
-          </div>
+          </CanvasLayer>
         );
       })}
     </>
@@ -1824,6 +1932,7 @@ function Media({
     const v = ref.current;
     if (!v) return;
     v.muted = clip.muted;
+    v.playbackRate = clip.speed ?? 1;
     v.volume = Math.min(1, clip.volume);
     if (
       Number.isFinite(time) &&
@@ -1832,12 +1941,24 @@ function Media({
       v.currentTime = time;
     if (playing) void v.play().catch(() => {});
     else v.pause();
-  }, [time, playing, clip.muted, clip.volume]);
+  }, [time, playing, clip.muted, clip.volume, clip.speed]);
   return (
     <video
       ref={ref}
       src={mediaURL(assetId)}
       style={{ objectFit: clip.fit, display: audio ? "none" : undefined }}
+      onLoadedMetadata={(e) => {
+        e.currentTarget.currentTime = time;
+        e.currentTarget.playbackRate = clip.speed ?? 1;
+      }}
+      onError={(e) =>
+        console.error(
+          "NAMI_MEDIA_ERROR",
+          assetId,
+          e.currentTarget.error?.code,
+          e.currentTarget.error?.message,
+        )
+      }
       playsInline
       preload="auto"
     />
@@ -1956,13 +2077,16 @@ function TimelineClip({
           assetId={asset.id}
           sourceDuration={asset.duration}
           start={preview.in}
-          duration={len}
+          duration={Math.round(len * (clip.speed ?? 1))}
         />
       )}
       <span className="clip-icon">
         {clip.motionId ? "✧" : clip.trackId === "audio" ? "∿" : "▣"}
       </span>
-      <span>{clip.name}</span>
+      <span>
+        {clip.name}
+        {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
+      </span>
       <span className="trim right" onMouseDown={(e) => start(e, "right")} />
     </div>
   );

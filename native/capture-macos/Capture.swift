@@ -112,7 +112,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             w = Int(window.frame.width * 2); h = Int(window.frame.height * 2)
         } else {
             guard let display = content.displays.first(where: { Int($0.displayID) == identifier }) else { throw CaptureError(message: "Selected display is no longer available") }
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { Int($0.owningApplication?.processID ?? -1) == (c["excludePid"] as? Int ?? -2) })
             origin = display.frame; w = display.width; h = display.height
         }
         let config = SCStreamConfiguration()
@@ -197,8 +197,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     if CommandLine.arguments.contains("sources") {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let displays = content.displays.map { ["id": Int($0.displayID), "name": "Display \($0.displayID)", "width": $0.width, "height": $0.height, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height] as [String: Any] }
-            let windows = content.windows.filter { $0.windowLayer == 0 && $0.owningApplication != nil && !($0.title ?? "").isEmpty && $0.frame.width > 50 && $0.frame.height > 50 }.map { ["id": Int($0.windowID), "name": "\($0.owningApplication?.applicationName ?? "") · \($0.title ?? "Window")", "width": $0.frame.width, "height": $0.frame.height] as [String: Any] }
+            let displays = content.displays.map { ["id": Int($0.displayID), "name": "Display \($0.displayID)", "width": $0.width, "height": $0.height, "x": $0.frame.minX, "y": $0.frame.minY, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height] as [String: Any] }
+            let windows = content.windows.filter { $0.windowLayer == 0 && $0.owningApplication != nil && !($0.title ?? "").isEmpty && $0.frame.width > 50 && $0.frame.height > 50 }.map { ["id": Int($0.windowID), "name": "\($0.owningApplication?.applicationName ?? "") · \($0.title ?? "Window")", "x": $0.frame.minX, "y": $0.frame.minY, "pid": Int($0.owningApplication?.processID ?? -1), "width": $0.frame.width, "height": $0.frame.height] as [String: Any] }
             let cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
             let microphones = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
             emit(["displays": displays, "windows": windows, "cameras": cameras, "microphones": microphones])

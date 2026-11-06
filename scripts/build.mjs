@@ -3,6 +3,14 @@ import { mkdir, copyFile } from "node:fs/promises";
 await mkdir("dist", { recursive: true });
 await Promise.all([
   build({
+    entryPoints: ["apps/desktop/capture-preload.ts"],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile: "dist/capture-preload.cjs",
+    external: ["electron"],
+  }),
+  build({
     entryPoints: ["apps/desktop/main.ts"],
     bundle: true,
     platform: "node",

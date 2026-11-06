@@ -1,7 +1,7 @@
 {
   "name": "nami-editor",
   "productName": "Nami Editor",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
@@ -13,8 +13,9 @@
     "start": "npm run build && electron .",
     "check": "tsc --noEmit",
     "test": "node scripts/test.mjs",
-    "pack": "npm run build:icons && npm run build:native && npm run build && electron-builder --dir --mac --arm64 --publish never",
-    "build:icons": "node scripts/build-icons.mjs"
+    "pack": "npm run build:transcription && npm run build:icons && npm run build:native && npm run build && electron-builder --dir --mac --arm64 --publish never",
+    "build:icons": "node scripts/build-icons.mjs",
+    "build:transcription": "node scripts/bundle-whisper.mjs"
   },
   "dependencies": {
     "react": "19.3.0",
@@ -54,6 +55,10 @@
       {
         "from": "scripts/transcribe.py",
         "to": "transcribe.py"
+      },
+      {
+        "from": "native/transcription/bin",
+        "to": "transcription"
       }
     ],
     "mac": {

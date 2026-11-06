@@ -1,6 +1,6 @@
 # Nami Editor
 
-A local macOS recording and editing workspace. Development version 0.1.1.
+A local macOS recording and editing workspace. Development version 0.1.2.
 
 ## Run
 
@@ -10,6 +10,7 @@ The development media tools default to `/opt/homebrew/bin`; override with `NAMI_
 ```sh
 npm ci
 npm run build:native
+npm run build:transcription
 npm start
 ```
 
@@ -24,11 +25,19 @@ npm run pack
 ```
 
 `pack` creates an unsigned local development app in `release/mac-arm64/`. It is not a notarized
-consumer release. FFmpeg and the Python transcription environment are development prerequisites,
-not bundled redistributable runtimes yet.
+consumer release. FFmpeg remains a development prerequisite. Local whisper.cpp transcription is bundled; the build
+script currently packages the developer machine’s Homebrew whisper-cpp and ggml runtimes with their
+license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). A clean-machine distribution check and production signing are still required.
 
 ## Implemented
 
+- Desktop display/window click selection and free-aspect area selection, followed by a live preview.
+- Floating recording bar with elapsed time, pause/resume and Finish; editor/control windows are
+  excluded from display recordings. Completed takes return to their project timeline.
+- Direct canvas move, corner resize (Shift preserves aspect) and drag-to-crop, with reset.
+- Six layout presets, eight solid background themes, custom colour and saved workspace layouts.
+- 0.25×–4× clip speed with pitch-preserving audio export, speed-aware source trims and transcript cuts.
+- Duplicate clips, frame stepping, range ripple cuts and clearer normalized audio waveforms.
 - Projects home with record, import and blank-project entry points; each video has its own folder.
 - Native live screen/window and optional camera preview before capture, microphone level display,
   and drag-to-select regions in the preview. Preview streams do not write recording files.
@@ -41,7 +50,7 @@ not bundled redistributable runtimes yet.
   files, optional AVFoundation camera file, cursor metadata, countdown and pause/resume.
 - Takes with source offsets, imported media, editable custom canvases, fit/crop and clip placement.
 - Drag clips, trim handles or exact source-in/duration fields, split, remove, volume and mute.
-- Word-timed transcription import and local faster-whisper transcription. Transcript cuts ripple
+- Word-timed transcription import and bundled local whisper.cpp transcription. Transcript cuts ripple
   every track while preserving source media. Individual clip edits affect the selected clip.
 - Shared revision-checked command reducer, atomic project saves and session undo/redo.
 - Editable motion compositions using the public HyperFrames paused-timeline seek contract.
@@ -59,6 +68,7 @@ The app repository is separate from user content. A user-selected workspace cont
 
 ```text
 .nami-editor/workspace.json       Connected library paths
+.nami-editor/layouts.json         User-saved layout presets
 Nami Editor Projects/<id>/
   project.nami.json               Authoritative editable project
   media/                         Managed imported sources
@@ -102,11 +112,20 @@ network calls, randomness or autonomous animation. Source and parameters are pin
 
 ## Transcription
 
-Use an isolated Python environment with `faster-whisper` and a locally downloaded model. Select
-its Python executable in Transcript > Configure local Python, or set `NAMI_PYTHON` when launching.
-The default cached model is `base.en`; override with `NAMI_WHISPER_MODEL`. The app does not silently
-download models or send audio to an external service. Imported JSON accepts a `words` array or
-Whisper `segments[].words`, with text/word and start/end in seconds.
+In Transcript, select Fast, Balanced or Accurate. Download a model once, then transcribe offline.
+English and multilingual Whisper options are separate choices. Downloads show progress, support
+cancellation and verify pinned size/SHA-256 before becoming ready. Audio never goes to a transcription
+service. Models live in macOS Application Support/Nami Editor/models/whisper, shared by all projects.
+Existing compatible models in the local HyperFrames cache are discovered without copying or deleting
+them. The app invokes its own bundled whisper.cpp runtime; installing HyperFrames is not required.
+Word timestamps are model estimates and may need manual cleanup. Imported JSON accepts a `words`
+array or Whisper `segments[].words`, with text/word and start/end in seconds.
+
+Speed changes preserve a clip's selected source interval and alter its timeline duration. For recordings, Apply speed to whole take is enabled by default and retimes the screen, camera
+and audio together, including source offsets. It does not move unrelated later clips. Use range
+cuts to remove time from synchronized tracks; individual split/trim/delete gestures affect one clip. Layout presets affect screen
+and camera clips across the project. Saved layouts retain rectangles and background colour; individual
+source crops remain on each clip. Background themes are solid colours in this version.
 
 ## Agent connection
 
@@ -132,10 +151,11 @@ fails, reread the project and adapt the intended edit.
 ## Boundaries of this development version
 
 - Native camera plus multiple audio devices still needs physical-device synchronization testing.
-- Region selection is inside the live preview, not a desktop-wide overlay. The preview refreshes
+- Region selection works on desktop overlays and in the live preview. The preview refreshes
   at up to roughly 8 fps; recording remains 30 fps. Camera/microphone preview paths are implemented
   but need physical-device acceptance testing. Automatic cursor smoothing/zoom and linked-take
-  trim controls are not complete.
+  trim controls are not complete. Rounded camera masks, decorative shadows and animated background
+  themes are not implemented. Multi-monitor selection needs broader mixed-DPI/negative-origin testing.
 - Undo/redo is session-local. The saved project persists; undo history does not survive app restart.
 - There is no general keyframe UI, motion nesting, transitions, multi-output project variants,
   publishing, thumbnail generation or analytics yet. These fit the project/provider boundaries.

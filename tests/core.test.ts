@@ -1,3 +1,4 @@
+import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -317,4 +318,163 @@ test("audio envelopes measure source samples and cache without changing media", 
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("speed preserves the source interval through split, trim and transcript cuts", () => {
+  let p = project();
+  const id = p.clips[0].id;
+  p = apply(p, { type: "speed", id, speed: 2 }, p.revision);
+  assert.equal(p.clips[0].duration, ticks(5));
+  p = apply(
+    p,
+    {
+      type: "transcript",
+      assetId: "screen",
+      words: [
+        {
+          id: "fast-word",
+          assetId: "screen",
+          text: "example",
+          start: ticks(6),
+          end: ticks(8),
+        },
+      ],
+    },
+    p.revision,
+  );
+  assert.deepEqual(wordRanges(p, ["fast-word"]), [
+    { start: ticks(3), end: ticks(4) },
+  ]);
+  p = apply(p, { type: "split", id, at: ticks(2) }, p.revision);
+  const right = p.clips.find((c) => c.assetId === "screen" && c.id !== id)!;
+  assert.equal(right.in, ticks(4));
+  assert.deepEqual(trimGesture(right, "right", ticks(30), ticks(10)), {
+    duration: ticks(3),
+  });
+  assert.deepEqual(trimGesture(right, "left", -ticks(9), ticks(10)), {
+    start: 0,
+    in: 0,
+    duration: ticks(5),
+  });
+  p = apply(p, { type: "cutWords", ids: ["fast-word"] }, p.revision);
+  assert.equal(wordRanges(p, ["fast-word"]).length, 0);
+  assert.equal(
+    p.clips.filter((c) => c.assetId === "screen").at(-1)!.in,
+    ticks(8),
+  );
+  validate(p);
+});
+test("layout is one undoable revision and invalid crops or speed cannot persist", () => {
+  let p = project();
+  const before = structuredClone(p);
+  const rect = { x: 0.1, y: 0.1, width: 0.8, height: 0.8 };
+  p = apply(
+    p,
+    { type: "layout", screen: rect, camera: rect, background: "#e8e0d4" },
+    p.revision,
+  );
+  assert.equal(p.revision, before.revision + 1);
+  assert.deepEqual(p.clips[0].rect, rect);
+  assert.equal(p.canvas.background, "#e8e0d4");
+  assert.throws(
+    () =>
+      apply(
+        p,
+        {
+          type: "patch",
+          id: p.clips[0].id,
+          value: { crop: { x: 0.8, y: 0, width: 0.5, height: 1 } },
+        },
+        p.revision,
+      ),
+    /crop/,
+  );
+  assert.throws(
+    () => apply(p, { type: "speed", id: p.clips[0].id, speed: 0 }, p.revision),
+    /Speed/,
+  );
+  const d = apply(p, { type: "duplicate", id: p.clips[0].id }, p.revision);
+  assert.equal(d.clips.at(-1)!.start, ticks(10));
+  assert.equal(d.assets.length, p.assets.length);
+});
+
+test("media range responses support repeated previews, suffixes and invalid seeks", async () => {
+  const { mediaResponse } = await import(
+    "../packages/project-core/media-response"
+  );
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nami-ranges-"));
+  const file = path.join(dir, "sample.mp4");
+  await writeFile(file, Buffer.from("0123456789"));
+  try {
+    for (let i = 0; i < 2; i++) {
+      const r = await mediaResponse(
+        file,
+        new Request("https://media.test/file", {
+          headers: { Range: "bytes=2-5" },
+        }),
+      );
+      assert.equal(r.status, 206);
+      assert.equal(r.headers.get("content-range"), "bytes 2-5/10");
+      assert.equal(await r.text(), "2345");
+    }
+    const tail = await mediaResponse(
+      file,
+      new Request("https://media.test/file", {
+        headers: { Range: "bytes=-3" },
+      }),
+    );
+    assert.equal(await tail.text(), "789");
+    const invalid = await mediaResponse(
+      file,
+      new Request("https://media.test/file", {
+        headers: { Range: "bytes=20-" },
+      }),
+    );
+    assert.equal(invalid.status, 416);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("whole-take speed retimes camera and microphone offsets together", () => {
+  let p = apply(
+    createProject(),
+    {
+      type: "import",
+      takeId: "take",
+      assets: [
+        { ...asset, takeId: "take" },
+        {
+          ...asset,
+          id: "camera",
+          name: "camera.mov",
+          takeId: "take",
+          offset: ticks(0.1),
+          duration: ticks(9.9),
+        },
+        {
+          ...asset,
+          id: "mic",
+          name: "mic.m4a",
+          kind: "audio",
+          takeId: "take",
+          offset: ticks(0.05),
+          duration: ticks(9.95),
+        },
+      ],
+    },
+    0,
+  );
+  p = apply(
+    p,
+    { type: "speed", id: p.clips[0].id, speed: 2, wholeTake: true },
+    p.revision,
+  );
+  assert.deepEqual(
+    p.clips.map((c) => c.start),
+    [0, ticks(0.05), ticks(0.025)],
+  );
+  assert(p.clips.every((c) => c.speed === 2));
+  assert(p.clips.every((c) => c.start + c.duration === ticks(5)));
+  validate(p);
 });

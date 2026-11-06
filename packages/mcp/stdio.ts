@@ -62,7 +62,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "editor_edit",
       description:
-        "Apply one atomic revision-checked command. Commands: canvas, rename, insert, split, patch (start/in/duration in microseconds, rect normalized), remove, cutRange, cutWords, motionUpdate, comment, resolve. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
+        "Apply one atomic revision-checked command. Commands: canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, motionUpdate, comment, resolve. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
       inputSchema: schema({ revision: number, command: { type: "object" } }, [
         "revision",
         "command",
