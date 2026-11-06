@@ -1,0 +1,133 @@
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import { readFile } from "node:fs/promises";
+const index = process.argv.indexOf("--connection");
+if (index < 0 || !process.argv[index + 1])
+  throw new Error(
+    "Pass --connection with the path shown in Nami Editor > Agents.",
+  );
+const connectionFile = process.argv[index + 1];
+const server = new Server(
+  { name: "nami-editor", version: "0.1.0" },
+  { capabilities: { tools: {} } },
+);
+const schema = (
+  properties: Record<string, unknown>,
+  required: string[] = [],
+) => ({
+  type: "object" as const,
+  properties,
+  required,
+  additionalProperties: false,
+});
+const string = { type: "string" },
+  number = { type: "integer" };
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: [
+    {
+      name: "editor_state",
+      description:
+        "Read the selected workspace, current project, revision and capabilities before editing.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "editor_projects",
+      description: "List projects in the user-selected workspace.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "editor_create",
+      description:
+        "Create and select a new video project in the selected workspace.",
+      inputSchema: schema({ name: string }, ["name"]),
+    },
+    {
+      name: "editor_open",
+      description: "Open a project from editor_projects.",
+      inputSchema: schema({ id: string }, ["id"]),
+    },
+    {
+      name: "editor_import",
+      description:
+        "Copy media from inside the selected workspace into the current project. Requires current revision.",
+      inputSchema: schema(
+        { files: { type: "array", items: string }, revision: number },
+        ["files", "revision"],
+      ),
+    },
+    {
+      name: "editor_edit",
+      description:
+        "Apply one atomic revision-checked command. Commands: canvas, rename, insert, split, patch (start/in/duration in microseconds, rect normalized), remove, cutRange, cutWords, motionUpdate, comment, resolve. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
+      inputSchema: schema({ revision: number, command: { type: "object" } }, [
+        "revision",
+        "command",
+      ]),
+    },
+    {
+      name: "editor_add_motion",
+      description:
+        "Add an editable built-in or custom HyperFrames-compatible HTML composition. duration and start are microseconds. Custom source must have window.__timelines with seek(seconds).",
+      inputSchema: schema(
+        {
+          revision: number,
+          start: number,
+          templateId: string,
+          name: string,
+          source: string,
+          duration: number,
+          parameters: { type: "object" },
+        },
+        ["revision", "start"],
+      ),
+    },
+    {
+      name: "editor_history",
+      description: "Undo or redo using the same history as the human editor.",
+      inputSchema: schema(
+        { revision: number, direction: { enum: ["undo", "redo"] } },
+        ["revision", "direction"],
+      ),
+    },
+    {
+      name: "editor_export",
+      description:
+        "Export the current project including motion into its exports folder. May take time.",
+      inputSchema: schema({ revision: number }, ["revision"]),
+    },
+  ],
+}));
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  try {
+    const c = JSON.parse(await readFile(connectionFile, "utf8"));
+    const u = new URL(c.url);
+    if (u.hostname !== "127.0.0.1") throw new Error("Connection must be local");
+    const response = await fetch(c.url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${c.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        name: request.params.name,
+        args: request.params.arguments || {},
+      }),
+    });
+    const value = await response.json();
+    if (!response.ok)
+      throw new Error(value.error || "Editor rejected the request");
+    return { content: [{ type: "text", text: JSON.stringify(value) }] };
+  } catch (e) {
+    return {
+      isError: true,
+      content: [
+        { type: "text", text: e instanceof Error ? e.message : String(e) },
+      ],
+    };
+  }
+});
+void server.connect(new StdioServerTransport());

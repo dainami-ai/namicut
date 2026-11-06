@@ -1,0 +1,71 @@
+{
+  "name": "nami-editor",
+  "productName": "Nami Editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "description": "A local recording and editing workspace for people and their agents.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:native": "node scripts/build-native.mjs",
+    "start": "npm run build && electron .",
+    "check": "tsc --noEmit",
+    "test": "node scripts/test.mjs",
+    "pack": "npm run build:icons && npm run build:native && npm run build && electron-builder --dir --mac --arm64 --publish never",
+    "build:icons": "node scripts/build-icons.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "@modelcontextprotocol/sdk": "1.32.0"
+  },
+  "devDependencies": {
+    "electron": "44.9.3",
+    "electron-builder": "26.15.3",
+    "typescript": "7.0.2",
+    "esbuild": "0.25.12",
+    "sharp": "0.35.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/node": "24.19.1"
+  },
+  "build": {
+    "appId": "ai.nami.editor",
+    "productName": "Nami Editor",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "native/capture-macos/bin/nami-capture",
+        "to": "nami-capture"
+      },
+      {
+        "from": "dist/mcp.cjs",
+        "to": "mcp.cjs"
+      },
+      {
+        "from": "scripts/transcribe.py",
+        "to": "transcribe.py"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "icon": "build/icon.icns",
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Record your microphone as an editable audio track.",
+        "NSCameraUsageDescription": "Record your camera as a separate editable video track.",
+        "NSScreenCaptureUsageDescription": "Record a selected screen, window or region."
+      }
+    }
+  },
+  "author": "Nami"
+}

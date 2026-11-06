@@ -1,0 +1,195 @@
+import Foundation
+import AppKit
+import ScreenCaptureKit
+import AVFoundation
+import CoreMedia
+
+func emit(_ value: [String: Any]) { if let data = try? JSONSerialization.data(withJSONObject: value), let s = String(data: data, encoding: .utf8) { print(s); fflush(stdout) } }
+struct CaptureError: LocalizedError { let message: String; var errorDescription: String? { message } }
+
+final class Sink {
+    let writer: AVAssetWriter
+    let input: AVAssetWriterInput
+    var first: CMTime?
+    var frames = 0
+    var lastVideo: CMSampleBuffer?
+    init(url: URL, video: Bool, width: Int = 0, height: Int = 0) throws {
+        writer = try AVAssetWriter(outputURL: url, fileType: video ? .mov : .m4a)
+        let settings: [String: Any] = video ? [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: max(4_000_000, width * height * 5)]] : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192000]
+        input = AVAssetWriterInput(mediaType: video ? .video : .audio, outputSettings: settings)
+        input.expectsMediaDataInRealTime = true
+        guard writer.canAdd(input) else { throw CaptureError(message: "Cannot configure media writer") }
+        writer.add(input)
+        if video { writer.movieFragmentInterval = CMTime(seconds: 1, preferredTimescale: 600) }
+    }
+    func append(_ buffer: CMSampleBuffer, offset: Double) {
+        var sample = buffer
+        if offset > 0 {
+            var count = 0
+            CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)
+            var timings = Array(repeating: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .invalid, decodeTimeStamp: .invalid), count: count)
+            CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: count, arrayToFill: &timings, entriesNeededOut: &count)
+            let delta = CMTime(seconds: offset, preferredTimescale: 1_000_000_000)
+            for i in timings.indices { timings[i].presentationTimeStamp = timings[i].presentationTimeStamp - delta; if timings[i].decodeTimeStamp.isValid { timings[i].decodeTimeStamp = timings[i].decodeTimeStamp - delta } }
+            var adjusted: CMSampleBuffer?
+            CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: buffer, sampleTimingEntryCount: count, sampleTimingArray: &timings, sampleBufferOut: &adjusted)
+            if let adjusted { sample = adjusted }
+        }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+        if first == nil { first = pts; writer.startWriting(); writer.startSession(atSourceTime: pts) }
+        if input.isReadyForMoreMediaData { if input.append(sample) { frames += 1; if input.mediaType == .video { lastVideo = sample } } }
+    }
+    func holdUntil(_ seconds: Double) {
+        guard let last = lastVideo, first != nil, input.isReadyForMoreMediaData else { return }
+        let target = CMTime(seconds: seconds, preferredTimescale: 1_000_000_000)
+        guard target > CMSampleBufferGetPresentationTimeStamp(last) else { return }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: target, decodeTimeStamp: .invalid)
+        var copy: CMSampleBuffer?
+        CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: last, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
+        if let copy { _ = input.append(copy) }
+    }
+    func finish() async throws {
+        guard first != nil else { writer.cancelWriting(); return }
+        input.markAsFinished()
+        await writer.finishWriting()
+        if writer.status == .failed { throw writer.error ?? CaptureError(message: "Failed to save recording") }
+    }
+}
+
+@available(macOS 15.0, *)
+final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
+    let queue = DispatchQueue(label: "ai.nami.editor.capture")
+    var stream: SCStream?
+    var camera: AVCaptureSession?
+    var sinks: [String: Sink] = [:]
+    var directory = URL(fileURLWithPath: "/tmp")
+    var pausedAt: Double?
+    var pausedTotal = 0.0
+    var stopping = false
+    var timer: DispatchSourceTimer?
+    var cursor: [[String: Double]] = []
+    var origin: CGRect = .zero
+    var startedHost = 0.0
+    func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+    func start(_ c: [String: Any]) async throws {
+        guard stream == nil else { throw CaptureError(message: "Already recording") }
+        guard let out = c["directory"] as? String else { throw CaptureError(message: "Missing capture directory") }
+        emit(["event": "preparing", "stage": "Opening selected source"])
+        directory = URL(fileURLWithPath: out)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let identifier = c["sourceId"] as? Int ?? 0
+        let kind = c["kind"] as? String ?? "display"
+        emit(["event": "preparing", "stage": "Configuring capture streams"])
+        let filter: SCContentFilter
+        var w = 0, h = 0
+        if kind == "window" {
+            guard let window = content.windows.first(where: { Int($0.windowID) == identifier }) else { throw CaptureError(message: "Selected window is no longer available") }
+            filter = SCContentFilter(desktopIndependentWindow: window); origin = window.frame
+            w = Int(window.frame.width * 2); h = Int(window.frame.height * 2)
+        } else {
+            guard let display = content.displays.first(where: { Int($0.displayID) == identifier }) else { throw CaptureError(message: "Selected display is no longer available") }
+            filter = SCContentFilter(display: display, excludingWindows: [])
+            origin = display.frame; w = display.width; h = display.height
+        }
+        let config = SCStreamConfiguration()
+        if let region = c["region"] as? [String: Double] {
+            let r = CGRect(x: region["x"] ?? 0, y: region["y"] ?? 0, width: region["width"] ?? 0, height: region["height"] ?? 0)
+            guard r.width >= 16, r.height >= 16, r.minX >= 0, r.minY >= 0, r.maxX <= origin.width, r.maxY <= origin.height else { throw CaptureError(message: "Capture region is outside the selected source") }
+            let scale = Double(w) / origin.width
+            config.sourceRect = r; origin = CGRect(x: origin.minX + r.minX, y: origin.minY + r.minY, width: r.width, height: r.height)
+            w = Int(r.width * scale); h = Int(r.height * scale)
+        }
+        w = max(16, min(7680, w / 2 * 2)); h = max(16, min(7680, h / 2 * 2))
+        config.width = w; config.height = h
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        config.queueDepth = 6; config.showsCursor = true
+        config.capturesAudio = c["systemAudio"] as? Bool ?? false
+        config.excludesCurrentProcessAudio = true
+        config.sampleRate = 48000; config.channelCount = 2
+        config.captureMicrophone = c["microphone"] as? Bool ?? false
+        if let id = c["microphoneId"] as? String, !id.isEmpty { config.microphoneCaptureDeviceID = id }
+        if config.captureMicrophone { guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CaptureError(message: "Microphone permission was denied") } }
+        sinks["screen.mov"] = try Sink(url: directory.appendingPathComponent("screen.mov"), video: true, width: w, height: h)
+        if config.capturesAudio { sinks["system-audio.m4a"] = try Sink(url: directory.appendingPathComponent("system-audio.m4a"), video: false) }
+        if config.captureMicrophone { sinks["microphone.m4a"] = try Sink(url: directory.appendingPathComponent("microphone.m4a"), video: false) }
+        if let cameraId = c["cameraId"] as? String, !cameraId.isEmpty {
+            guard await AVCaptureDevice.requestAccess(for: .video) else { throw CaptureError(message: "Camera permission was denied") }
+            guard let device = AVCaptureDevice(uniqueID: cameraId) else { throw CaptureError(message: "Camera unavailable") }
+            let session = AVCaptureSession(); session.beginConfiguration(); session.sessionPreset = .hd1280x720
+            let input = try AVCaptureDeviceInput(device: device)
+            guard session.canAddInput(input) else { throw CaptureError(message: "Cannot open camera") }; session.addInput(input)
+            let output = AVCaptureVideoDataOutput(); output.alwaysDiscardsLateVideoFrames = true
+            output.setSampleBufferDelegate(self, queue: queue)
+            guard session.canAddOutput(output) else { throw CaptureError(message: "Cannot configure camera output") }; session.addOutput(output); session.commitConfiguration()
+            sinks["camera.mov"] = try Sink(url: directory.appendingPathComponent("camera.mov"), video: true, width: 1280, height: 720)
+            camera = session; session.startRunning()
+        }
+        let s = SCStream(filter: filter, configuration: config, delegate: self)
+        try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        if config.capturesAudio { try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue) }
+        if config.captureMicrophone { try s.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue) }
+        stream = s; startedHost = now(); emit(["event": "preparing", "stage": "Starting native stream"]); try await s.startCapture()
+        let t = DispatchSource.makeTimerSource(queue: queue); t.schedule(deadline: .now(), repeating: 1.0 / 30)
+        t.setEventHandler { [weak self] in guard let self, self.pausedAt == nil, !self.stopping else { return }; if let p = CGEvent(source: nil)?.location { self.cursor.append(["time": self.now() - self.startedHost - self.pausedTotal, "x": (p.x - self.origin.minX) / self.origin.width, "y": (p.y - self.origin.minY) / self.origin.height]) } }
+        timer = t; t.resume(); emit(["event": "recording", "width": w, "height": h])
+    }
+    func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard buffer.isValid, pausedAt == nil, !stopping else { return }
+        if type == .screen {
+            if let a = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]], let status = a.first?[.status] as? Int, status != SCFrameStatus.complete.rawValue { return }
+            sinks["screen.mov"]?.append(buffer, offset: pausedTotal)
+        } else if type == .audio { sinks["system-audio.m4a"]?.append(buffer, offset: pausedTotal) }
+        else if type == .microphone { sinks["microphone.m4a"]?.append(buffer, offset: pausedTotal) }
+    }
+    func captureOutput(_ output: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from connection: AVCaptureConnection) { guard pausedAt == nil, !stopping else { return }; sinks["camera.mov"]?.append(buffer, offset: pausedTotal) }
+    func stream(_ stream: SCStream, didStopWithError error: Error) { emit(["event": "error", "message": error.localizedDescription]); Task { try? await stop() } }
+    func pause() { queue.sync { if pausedAt == nil { pausedAt = now() } }; emit(["event": "paused"]) }
+    func resume() { queue.sync { if let p = pausedAt { pausedTotal += now() - p; pausedAt = nil } }; emit(["event": "recording"]) }
+    func stop() async throws {
+        guard !stopping, stream != nil || !sinks.isEmpty else { return }; queue.sync { stopping = true; timer?.cancel(); let end = (pausedAt ?? now()) - pausedTotal; for sink in sinks.values { sink.holdUntil(end) } }
+        try? await stream?.stopCapture(); camera?.stopRunning()
+        let valid = sinks.filter { $0.value.first != nil }
+        let first = valid.values.compactMap { $0.first?.seconds }.min() ?? startedHost
+        var files: [[String: Any]] = []
+        for (name, sink) in sinks { try await sink.finish(); if let time = sink.first?.seconds { files.append(["name": name, "offset": Int((time - first) * 1_000_000), "frames": sink.frames]) } }
+        let cursorData = try JSONSerialization.data(withJSONObject: cursor); try cursorData.write(to: directory.appendingPathComponent("cursor.json"), options: .atomic)
+        let manifest: [String: Any] = ["files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first]
+        try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted).write(to: directory.appendingPathComponent("capture.json"), options: .atomic)
+        emit(["event": "stopped", "files": files, "directory": directory.path]); stream = nil
+    }
+}
+
+@main struct Main {
+ @MainActor static func main() async {
+    let application = NSApplication.shared
+    application.setActivationPolicy(.prohibited)
+    guard #available(macOS 15.0, *) else { emit(["event": "error", "message": "Nami Editor capture requires macOS 15 or newer"]); return }
+    if CommandLine.arguments.contains("permissions") { emit(["screen": CGPreflightScreenCaptureAccess(), "camera": AVCaptureDevice.authorizationStatus(for: .video).rawValue, "microphone": AVCaptureDevice.authorizationStatus(for: .audio).rawValue]); return }
+    if CommandLine.arguments.contains("sources") {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let displays = content.displays.map { ["id": Int($0.displayID), "name": "Display \($0.displayID)", "width": $0.width, "height": $0.height, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height] as [String: Any] }
+            let windows = content.windows.filter { !($0.title ?? "").isEmpty && $0.frame.width > 50 && $0.frame.height > 50 }.map { ["id": Int($0.windowID), "name": "\($0.owningApplication?.applicationName ?? "") · \($0.title ?? "Window")", "width": $0.frame.width, "height": $0.frame.height] as [String: Any] }
+            let cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
+            let microphones = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
+            emit(["displays": displays, "windows": windows, "cameras": cameras, "microphones": microphones])
+        } catch { emit(["event": "error", "message": error.localizedDescription]) }
+        return
+    }
+    let recorder = Recorder()
+    while let line = readLine() {
+        do {
+            guard let data = line.data(using: .utf8), let c = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            switch c["action"] as? String {
+            case "start": try await recorder.start(c)
+            case "pause": recorder.pause()
+            case "resume": recorder.resume()
+            case "stop": try await recorder.stop(); return
+            default: emit(["event": "error", "message": "Unknown capture command"])
+            }
+        } catch { emit(["event": "error", "message": error.localizedDescription]); try? await recorder.stop(); return }
+    }
+    try? await recorder.stop()
+ }
+}
