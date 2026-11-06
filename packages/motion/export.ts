@@ -1,3 +1,11 @@
+import {
+  backdropFile,
+  chromeFile,
+  alphaFilter,
+  transitionFilter,
+  overlayPosition,
+} from "./export-visuals";
+import { frameHeightPx } from "../project-core/visuals";
 import { renderCaptions } from "./caption-export";
 import { BrowserWindow } from "electron";
 import { promises as fs } from "node:fs";
@@ -92,16 +100,26 @@ export async function exportProject(
     `export-r${p.revision}-${Date.now()}.mp4`,
   );
   const { width: w, height: h, fps, background } = p.canvas;
-  const args = [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-y",
-    "-f",
-    "lavfi",
-    "-i",
-    `color=c=${background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${total}`,
-  ];
+  const backdrop = await backdropFile(p.canvas, cache);
+  const args = ["-hide_banner", "-loglevel", "error", "-y"];
+  if (backdrop)
+    args.push(
+      "-loop",
+      "1",
+      "-framerate",
+      String(fps),
+      "-t",
+      String(total),
+      "-i",
+      backdrop,
+    );
+  else
+    args.push(
+      "-f",
+      "lavfi",
+      "-i",
+      `color=c=${background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${total}`,
+    );
   const filters: string[] = [],
     audio: string[] = [];
   let layer = "0:v",
@@ -114,6 +132,12 @@ export async function exportProject(
   try {
     for (const c of clips) {
       const a = p.assets.find((a) => a.id === c.assetId);
+      const track = p.tracks.find((t) => t.id === c.trackId);
+      if (
+        track?.hidden &&
+        (c.motionId || !a?.hasAudio || c.muted || track.muted || c.volume <= 0)
+      )
+        continue;
       let file: string,
         hasAudio = false;
       if (c.motionId) {
@@ -147,22 +171,47 @@ export async function exportProject(
       const crop = c.crop
         ? `crop=iw*${c.crop.width}:ih*${c.crop.height}:iw*${c.crop.x}:ih*${c.crop.y},`
         : "";
-      if (c.motionId || a?.kind !== "audio") {
+      if (!track?.hidden && (c.motionId || a?.kind !== "audio")) {
         const rw = Math.max(2, Math.round(c.rect.width * w)),
           rh = Math.max(2, Math.round(c.rect.height * h));
+        const bar = frameHeightPx(c, rw, rh),
+          bodyHeight = Math.max(1, rh - bar);
         const fit =
           c.fit === "cover"
-            ? `scale=${rw}:${rh}:force_original_aspect_ratio=increase,crop=${rw}:${rh}`
-            : `scale=${rw}:${rh}:force_original_aspect_ratio=decrease,pad=${rw}:${rh}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
+            ? `scale=${rw}:${bodyHeight}:force_original_aspect_ratio=increase,crop=${rw}:${bodyHeight}`
+            : `scale=${rw}:${bodyHeight}:force_original_aspect_ratio=decrease,pad=${rw}:${bodyHeight}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
         filters.push(
-          `[${v}:v]format=rgba,${crop}${fit},setsar=1,setpts=(PTS-STARTPTS)/${rate}+${seconds(c.start)}/TB[v${v}]`,
+          `[${v}:v]format=rgba,${crop}${fit},setsar=1,setpts=(PTS-STARTPTS)/${rate}${bar ? `,pad=${rw}:${rh}:0:${bar}:color=black@0` : ""}[fit${v}]`,
         );
+        let visual = `fit${v}`;
+        const chrome = await chromeFile(c, rw, rh, cache);
+        if (chrome) {
+          const chromeInput = input++;
+          args.push(
+            "-loop",
+            "1",
+            "-framerate",
+            String(fps),
+            "-t",
+            String(seconds(c.duration)),
+            "-i",
+            chrome,
+          );
+          filters.push(
+            `[${visual}][${chromeInput}:v]overlay=shortest=1:format=auto[chrome${v}]`,
+          );
+          visual = `chrome${v}`;
+        }
         filters.push(
-          `[${layer}][v${v}]overlay=x=${Math.round(c.rect.x * w)}:y=${Math.round(c.rect.y * h)}:eof_action=pass:repeatlast=0:enable='gte(t,${seconds(c.start)})*lt(t,${seconds(c.start + c.duration)})'[layer${v}]`,
+          `[${visual}]format=rgba${alphaFilter(c, rw, rh)}${transitionFilter(c)},setpts=PTS+${seconds(c.start)}/TB[v${v}]`,
+        );
+        const position = overlayPosition(c, w, h, rw, rh);
+        filters.push(
+          `[${layer}][v${v}]overlay=x='${position.x}':y='${position.y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(c.start)})*lt(t,${seconds(c.start + c.duration)})'[layer${v}]`,
         );
         layer = `layer${v}`;
       }
-      if (hasAudio && !c.muted && c.volume > 0) {
+      if (hasAudio && !c.muted && !track?.muted && c.volume > 0) {
         filters.push(
           `[${v}:a]atrim=duration=${seconds(c.duration) * rate},asetpts=PTS-STARTPTS,${rate < 0.5 ? `atempo=0.5,atempo=${rate * 2}` : rate > 2 ? `atempo=2,atempo=${rate / 2}` : `atempo=${rate}`},volume=${c.volume},adelay=${Math.round(c.start / 1000)}:all=1[a${v}]`,
         );

@@ -414,7 +414,7 @@ export function CapturePreview({
   }
 
   return (
-    <div className="capture-preview-column">
+    <div className={`capture-preview-column ${config.cameraId ? "has-camera" : ""}`}>
       {error && (
         <div className="error">
           <span>{error}</span>
@@ -424,7 +424,7 @@ export function CapturePreview({
       <div
         className="capture-live"
         ref={box}
-        style={{ aspectRatio: `${dimensions.width}/${dimensions.height}` }}
+        style={{ aspectRatio: `${dimensions.width}/${dimensions.height}`, width:`min(100%, calc(38vh * ${dimensions.width/dimensions.height}))` }}
         onPointerDown={(e) => {
           if (!region) return;
           anchor.current = coordinate(e);

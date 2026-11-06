@@ -35,6 +35,23 @@ export type Clip = {
   rect: Rect;
   fit: "contain" | "cover";
   speed?: number;
+  linkId?: string | null;
+  instanceId?: string;
+  appearance?: {
+    shape?: "rectangle" | "circle" | "rounded";
+    frame?: "none" | "window";
+  };
+  transition?: {
+    kind:
+      | "fade"
+      | "slide-left"
+      | "slide-right"
+      | "slide-up"
+      | "slide-down"
+      | "wipe-left"
+      | "wipe-right";
+    duration: number;
+  };
   crop?: Rect;
   volume: number;
   muted: boolean;
@@ -58,6 +75,9 @@ export type Comment = {
 };
 export type Caption = {
   id: string;
+  clipId?: string;
+  assetId?: string;
+  instanceId?: string;
   text: string;
   start: number;
   duration: number;
@@ -68,8 +88,20 @@ export type Project = {
   id: string;
   name: string;
   revision: number;
-  canvas: { width: number; height: number; fps: number; background: string };
-  tracks: { id: string; name: string; kind: "video" | "audio" | "motion" }[];
+  canvas: {
+    width: number;
+    height: number;
+    fps: number;
+    background: string;
+    backdrop?: "solid" | "dusk" | "sand" | "forest" | "graphite";
+  };
+  tracks: {
+    id: string;
+    name: string;
+    kind: "video" | "audio" | "motion";
+    muted?: boolean;
+    hidden?: boolean;
+  }[];
   assets: Asset[];
   takes: { id: string; name: string; assetIds: string[]; sceneId?: string }[];
   scenes?: Scene[];
@@ -84,9 +116,24 @@ export type Project = {
 };
 export type Command =
   | { type: "scene"; id?: string; name: string }
-  | { type: "useTake"; takeId: string }
+  | { type: "useTake"; takeId: string; start?: number }
+  | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
+  | { type: "link"; ids: string[]; linked: boolean }
+  | {
+      type: "track";
+      id: string;
+      value: { name?: string; muted?: boolean; hidden?: boolean };
+      index?: number;
+    }
+  | { type: "removeTrack"; id: string }
+  | { type: "wordText"; id: string; text: string }
   | { type: "overlayTrack"; name?: string }
-  | { type: "captions"; assetId: string; wordsPerCaption?: number }
+  | {
+      type: "captions";
+      assetId?: string;
+      assetIds?: string[];
+      wordsPerCaption?: number;
+    }
   | {
       type: "caption";
       id: string;
@@ -95,7 +142,15 @@ export type Command =
   | { type: "removeCaption"; id: string }
   | { type: "captionsEnabled"; enabled: boolean }
   | { type: "canvas"; value: Partial<Project["canvas"]> }
-  | { type: "layout"; screen: Rect; camera: Rect; background?: string }
+  | {
+      type: "layout";
+      screen: Rect;
+      camera: Rect;
+      background?: string;
+      backdrop?: Project["canvas"]["backdrop"];
+      screenAppearance?: Clip["appearance"];
+      cameraAppearance?: Clip["appearance"];
+    }
   | { type: "speed"; id: string; speed: number; wholeTake?: boolean }
   | { type: "duplicate"; id: string }
   | { type: "rename"; name: string }
@@ -124,6 +179,8 @@ export type Command =
           | "muted"
           | "name"
           | "trackId"
+          | "appearance"
+          | "transition"
         >
       >;
     }
@@ -185,10 +242,74 @@ export function upgradeProject(project: Project): Project {
     if (t.id === "motion" && t.name === "Motion") t.name = "Overlay 1";
     if (t.id === "video" && t.name === "Screen / video") t.name = "Screen";
   }
+  // Only infer links for an intact, aligned legacy recording. Reusing its source
+  // files after splits or copies does not make every occurrence one edit group.
+  const legacyTakeLinks = new Map<string, boolean>();
+  for (const takeId of new Set(
+    p.assets.map((a) => a.takeId).filter((id): id is string => !!id),
+  )) {
+    const clips = p.clips.filter(
+      (c) => p.assets.find((a) => a.id === c.assetId)?.takeId === takeId,
+    );
+    const sourceIds = clips.map((c) => c.assetId);
+    const rates = clips.map((c) => c.speed ?? 1);
+    const anchors = clips.map((c) => {
+      const a = p.assets.find((a) => a.id === c.assetId)!;
+      return c.start - (c.in + (a.offset || 0)) / (c.speed ?? 1);
+    });
+    legacyTakeLinks.set(
+      takeId,
+      clips.length > 0 &&
+        new Set(sourceIds).size === clips.length &&
+        clips.every(
+          (c) =>
+            c.linkId === undefined &&
+            (!c.instanceId || c.instanceId === takeId),
+        ) &&
+        rates.every((rate) => rate === rates[0]) &&
+        Math.max(...anchors) - Math.min(...anchors) <= 2,
+    );
+  }
   for (const c of p.clips) {
     const a = p.assets.find((a) => a.id === c.assetId);
     if (c.trackId === "audio" && a?.takeId) c.trackId = audioTrack(p, a);
+    if (a?.takeId) {
+      const inferLink = legacyTakeLinks.get(a.takeId) === true;
+      c.instanceId ??= inferLink ? a.takeId : c.id;
+      if (c.linkId === undefined) c.linkId = inferLink ? a.takeId : null;
+    }
   }
+  for (const caption of p.captions) {
+    if (caption.assetId) continue;
+    const candidates = p.clips.filter(
+      (c) =>
+        c.assetId &&
+        p.transcript.some((w) => w.assetId === c.assetId) &&
+        c.start <= caption.start &&
+        c.start + c.duration >= caption.start + caption.duration,
+    );
+    const assets = [...new Set(candidates.map((c) => c.assetId))];
+    if (assets.length === 1) {
+      caption.assetId = assets[0];
+      if (candidates.length === 1)
+        caption.instanceId = candidates[0].instanceId;
+    }
+  }
+  for (const caption of p.captions) {
+    if (caption.clipId || !caption.assetId) continue;
+    const candidates = p.clips.filter(
+      (c) =>
+        c.assetId === caption.assetId &&
+        (!caption.instanceId || c.instanceId === caption.instanceId) &&
+        c.start <= caption.start &&
+        c.start + c.duration >= caption.start + caption.duration,
+    );
+    if (candidates.length === 1) {
+      caption.clipId = candidates[0].id;
+      caption.instanceId = candidates[0].instanceId;
+    }
+  }
+
   return p;
 }
 function audioTrack(p: Project, a: Asset) {
@@ -225,6 +346,8 @@ export function timelineWords(p: Project, assetId: string) {
                 {
                   ...w,
                   key: `${c.id}-${w.id}`,
+                  clipId: c.id,
+                  instanceId: c.instanceId,
                   start: c.start + Math.round((start - c.in) / rate),
                   end: c.start + Math.round((end - c.in) / rate),
                 },
@@ -233,6 +356,21 @@ export function timelineWords(p: Project, assetId: string) {
         }),
     )
     .sort((a, b) => a.start - b.start);
+}
+/** The transcript follows audible timeline occurrences, across recording sources. */
+export function timelineTranscript(p: Project, assetIds?: string[]) {
+  const ids = assetIds || p.assets.filter((a) => a.hasAudio).map((a) => a.id);
+  const audible = new Set(
+    p.clips
+      .filter(
+        (c) => !c.muted && !p.tracks.find((t) => t.id === c.trackId)?.muted,
+      )
+      .map((c) => c.id),
+  );
+  return ids
+    .flatMap((id) => timelineWords(p, id))
+    .filter((w) => audible.has(w.clipId))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
 }
 function assert(v: unknown, message: string): asserts v {
   if (!v) throw new Error(message);
@@ -265,6 +403,26 @@ export function validate(p: Project): void {
     "Frame rate must be 1 to 60",
   );
   assert(/^#[0-9a-f]{6}$/i.test(background), "Invalid canvas colour");
+  assert(
+    [undefined, "solid", "dusk", "sand", "forest", "graphite"].includes(
+      p.canvas.backdrop,
+    ),
+    "Invalid backdrop",
+  );
+  for (const track of p.tracks) {
+    assert(
+      ["video", "audio", "motion"].includes(track.kind),
+      "Invalid track kind",
+    );
+    assert(
+      track.muted === undefined || typeof track.muted === "boolean",
+      "Invalid track mute",
+    );
+    assert(
+      track.hidden === undefined || typeof track.hidden === "boolean",
+      "Invalid track visibility",
+    );
+  }
   for (const rows of [
     p.assets,
     p.clips,
@@ -351,6 +509,34 @@ export function validate(p: Project): void {
         (c.speed ?? 1) <= 4,
       "Speed must be 0.25× to 4×",
     );
+    if (c.appearance) {
+      assert(
+        [undefined, "rectangle", "circle", "rounded"].includes(
+          c.appearance.shape,
+        ),
+        "Invalid clip shape",
+      );
+      assert(
+        [undefined, "none", "window"].includes(c.appearance.frame),
+        "Invalid frame",
+      );
+    }
+    if (c.transition)
+      assert(
+        [
+          "fade",
+          "slide-left",
+          "slide-right",
+          "slide-up",
+          "slide-down",
+          "wipe-left",
+          "wipe-right",
+        ].includes(c.transition.kind) &&
+          time(c.transition.duration) &&
+          c.transition.duration > 0 &&
+          c.transition.duration <= ticks(5),
+        "Invalid transition",
+      );
     if (c.crop)
       assert(
         Object.values(c.crop).every(Number.isFinite) &&
@@ -391,12 +577,17 @@ export function validate(p: Project): void {
       );
   }
 }
+export function linkedClips(p: Project, c: Clip): Clip[] {
+  return c.linkId ? p.clips.filter((v) => v.linkId === c.linkId) : [c];
+}
 function assetClip(p: Project, assetId: string, start: number): Clip {
   const a = p.assets.find((x) => x.id === assetId);
   assert(a, "Asset not found");
   const camera = a.name.toLowerCase().includes("camera");
   return {
     id: uid(),
+    linkId: null,
+    instanceId: uid(),
     trackId:
       a.kind === "audio" ? audioTrack(p, a) : camera ? "camera" : "video",
     assetId,
@@ -410,23 +601,116 @@ function assetClip(p: Project, assetId: string, start: number): Clip {
     muted: false,
   };
 }
+/** Keep caption timing attached to the source interval of its exact clip occurrence. */
+function remapSourceCaptions(
+  p: Project,
+  before: Clip[],
+  lineage: Map<string, string[]>,
+) {
+  p.captions = (p.captions || []).flatMap((caption) => {
+    const old = before.find((c) => c.id === caption.clipId);
+    if (!old || old.assetId !== caption.assetId) return [caption];
+    const ids = lineage.get(old.id) || [old.id];
+    const next = ids.flatMap((id) => p.clips.filter((c) => c.id === id));
+    if (
+      next.length === 1 &&
+      next[0].id === old.id &&
+      next[0].start === old.start &&
+      next[0].in === old.in &&
+      next[0].duration === old.duration &&
+      (next[0].speed ?? 1) === (old.speed ?? 1)
+    )
+      return [caption];
+    const sourceStart = old.in + (caption.start - old.start) * (old.speed ?? 1);
+    const sourceEnd =
+      old.in +
+      (caption.start + caption.duration - old.start) * (old.speed ?? 1);
+    const result: Caption[] = [];
+    for (const clip of next) {
+      const rate = clip.speed ?? 1;
+      const start = Math.max(sourceStart, clip.in),
+        end = Math.min(sourceEnd, clip.in + clip.duration * rate);
+      if (end <= start) continue;
+      const mappedStart = clip.start + Math.round((start - clip.in) / rate);
+      const mappedEnd = Math.min(
+        clip.start + clip.duration,
+        clip.start + Math.round((end - clip.in) / rate),
+      );
+      if (mappedEnd <= mappedStart) continue;
+      result.push({
+        ...caption,
+        id: result.length ? uid() : caption.id,
+        clipId: clip.id,
+        instanceId: clip.instanceId,
+        start: mappedStart,
+        duration: mappedEnd - mappedStart,
+      });
+    }
+    return result;
+  });
+}
+/** Ripple edits already changed timeline time; only bind/split cues at new clip edges. */
+function bindCutCaptions(p: Project, lineage: Map<string, string[]>) {
+  p.captions = (p.captions || []).flatMap((caption) => {
+    if (!caption.clipId || !lineage.has(caption.clipId)) return [caption];
+    const clips = lineage
+      .get(caption.clipId)!
+      .flatMap((id) => p.clips.filter((c) => c.id === id));
+    const result: Caption[] = [];
+    for (const clip of clips) {
+      const start = Math.max(caption.start, clip.start);
+      const end = Math.min(
+        caption.start + caption.duration,
+        clip.start + clip.duration,
+      );
+      if (end > start)
+        result.push({
+          ...caption,
+          id: result.length ? uid() : caption.id,
+          clipId: clip.id,
+          instanceId: clip.instanceId,
+          start,
+          duration: end - start,
+        });
+    }
+    return result;
+  });
+}
 function cut(p: Project, start: number, end: number, ripple: boolean) {
   assert(time(start) && time(end) && end > start, "Invalid cut range");
+  const rightLinks = new Map<string, string>();
+  const lineage = new Map<string, string[]>();
+  const rightLink = (c: Clip) => {
+    if (!c.linkId) return c.linkId;
+    if (!rightLinks.has(c.linkId)) rightLinks.set(c.linkId, uid());
+    return rightLinks.get(c.linkId);
+  };
   p.clips = p.clips.flatMap((c) => {
     const ce = c.start + c.duration;
     if (ce <= start) return [c];
     if (c.start >= end)
-      return [{ ...c, start: c.start - (ripple ? end - start : 0) }];
+      return [
+        {
+          ...c,
+          linkId: rightLink(c),
+          start: c.start - (ripple ? end - start : 0),
+        },
+      ];
     const result: Clip[] = [];
     if (c.start < start) result.push({ ...c, duration: start - c.start });
     if (ce > end)
       result.push({
         ...c,
         id: result.length ? uid() : c.id,
+        linkId: rightLink(c),
         start: ripple ? start : end,
         in: c.in + Math.round((end - c.start) * (c.speed ?? 1)),
         duration: ce - end,
       });
+    lineage.set(
+      c.id,
+      result.map((clip) => clip.id),
+    );
     return result;
   });
   p.captions = (p.captions || []).flatMap((c) => {
@@ -447,6 +731,7 @@ function cut(p: Project, start: number, end: number, ripple: boolean) {
         : []),
     ];
   });
+  bindCutCaptions(p, lineage);
   if (ripple)
     p.comments = p.comments.map((c) => ({
       ...c,
@@ -459,16 +744,30 @@ export function wordRanges(
 ): { start: number; end: number }[] {
   const selected = new Set(ids),
     ranges: { start: number; end: number }[] = [];
-  for (const w of p.transcript.filter((w) => selected.has(w.id)))
-    for (const c of p.clips.filter((c) => c.assetId === w.assetId)) {
-      const s = Math.max(w.start, c.in),
-        e = Math.min(w.end, c.in + c.duration * (c.speed ?? 1));
-      if (e > s)
-        ranges.push({
-          start: c.start + Math.round((s - c.in) / (c.speed ?? 1)),
-          end: c.start + Math.round((e - c.in) / (c.speed ?? 1)),
-        });
+  for (const c of p.clips) {
+    let run: { start: number; end: number } | undefined;
+    const words = p.transcript
+      .filter((w) => w.assetId === c.assetId)
+      .sort((a, b) => a.start - b.start);
+    for (const w of words) {
+      const start = Math.max(w.start, c.in),
+        end = Math.min(w.end, c.in + c.duration * (c.speed ?? 1));
+      if (end <= start) continue;
+      if (!selected.has(w.id) && !selected.has(`${c.id}-${w.id}`)) {
+        run = undefined;
+        continue;
+      }
+      const mapped = {
+        start: c.start + Math.round((start - c.in) / (c.speed ?? 1)),
+        end: c.start + Math.round((end - c.in) / (c.speed ?? 1)),
+      };
+      if (run) run.end = Math.max(run.end, mapped.end);
+      else {
+        run = mapped;
+        ranges.push(run);
+      }
     }
+  }
   ranges.sort((a, b) => a.start - b.start);
   const merged: typeof ranges = [];
   for (const r of ranges) {
@@ -488,6 +787,8 @@ export function apply(
     `Project changed: expected revision ${expectedRevision}, current ${project.revision}. Read it again before editing.`,
   );
   const p = upgradeProject(project);
+  const beforeClips = copy(p.clips);
+  const captionLineage = new Map<string, string[]>();
   switch (command.type) {
     case "scene": {
       assert(command.name.trim().length > 0, "Scene name cannot be empty");
@@ -503,32 +804,111 @@ export function apply(
       assert(take, "Take not found");
       const scene = p.scenes!.find((s) => s.id === take.sceneId);
       assert(scene, "Scene not found");
-      const assetIds = new Set(
-        p.takes
-          .filter((t) => t.sceneId === scene.id)
-          .flatMap((t) => t.assetIds),
+      const at = command.start ?? duration(p);
+      assert(time(at), "Invalid insertion time");
+      const instanceId = uid();
+      p.clips.push(
+        ...take.assetIds.map((id) => {
+          const a = p.assets.find((a) => a.id === id)!;
+          return {
+            ...assetClip(p, id, at + (a.offset || 0)),
+            instanceId,
+            linkId: instanceId,
+          };
+        }),
       );
-      const old = p.clips.filter((c) => c.assetId && assetIds.has(c.assetId));
-      const at = old.length
-        ? Math.min(...old.map((c) => c.start))
-        : duration(p);
-      const end = old.length
-        ? Math.max(...old.map((c) => c.start + c.duration))
-        : at;
-      p.clips = p.clips.filter((c) => !old.includes(c));
-      const fresh = take.assetIds.map((id) => {
-        const a = p.assets.find((a) => a.id === id)!;
-        return assetClip(p, id, at + (a.offset || 0));
-      });
-      const newEnd = Math.max(at, ...fresh.map((c) => c.start + c.duration));
-      for (const c of p.clips) if (c.start >= end) c.start += newEnd - end;
-      p.captions = p
-        .captions!.filter((c) => c.start + c.duration <= at || c.start >= end)
-        .map((c) =>
-          c.start >= end ? { ...c, start: c.start + newEnd - end } : c,
+      break;
+    }
+    case "moveTake": {
+      const take = p.takes.find((t) => t.id === command.takeId);
+      assert(take, "Take not found");
+      const first = p.clips
+        .filter((c) => c.assetId && take.assetIds.includes(c.assetId))
+        .sort((a, b) => a.start - b.start)[0];
+      assert(first?.instanceId, "Add the take to the timeline first");
+      const blocks = [
+        ...new Set(p.clips.map((c) => c.instanceId).filter(Boolean)),
+      ]
+        .map((id) => {
+          const clips = p.clips.filter((c) => c.instanceId === id);
+          return {
+            id,
+            start: Math.min(...clips.map((c) => c.start)),
+            end: Math.max(...clips.map((c) => c.start + c.duration)),
+          };
+        })
+        .sort((a, b) => a.start - b.start);
+      const i = blocks.findIndex((b) => b.id === first.instanceId),
+        j = i + (command.direction === "earlier" ? -1 : 1);
+      assert(blocks[j], "No adjacent take in that direction");
+      const left = blocks[Math.min(i, j)],
+        right = blocks[Math.max(i, j)];
+      assert(
+        left.end <= right.start,
+        "Overlapping takes must be moved on the timeline",
+      );
+      const leftShift = right.end - left.end,
+        rightShift = left.start - right.start;
+      for (const c of p.clips) {
+        if (c.instanceId === left.id) c.start += leftShift;
+        else if (c.instanceId === right.id) c.start += rightShift;
+      }
+      break;
+    }
+    case "link": {
+      const clips = p.clips.filter((c) => command.ids.includes(c.id));
+      assert(clips.length > 0, "Select clips first");
+      const all = new Set(clips.flatMap((c) => linkedClips(p, c)));
+      const id = command.linked ? uid() : null;
+      for (const c of all) c.linkId = id;
+      break;
+    }
+    case "track": {
+      const track = p.tracks.find((t) => t.id === command.id);
+      assert(track, "Track not found");
+      for (const key of Object.keys(command.value))
+        assert(
+          ["name", "muted", "hidden"].includes(key),
+          "Invalid track property",
         );
-      p.clips.push(...fresh);
-      scene.selectedTakeId = take.id;
+      if (command.value.name !== undefined)
+        assert(command.value.name.trim().length > 0, "Enter a track name");
+      Object.assign(track, command.value);
+      if (command.index !== undefined) {
+        assert(
+          Number.isInteger(command.index) &&
+            command.index >= 0 &&
+            command.index < p.tracks.length,
+          "Invalid track order",
+        );
+        p.tracks = p.tracks.filter((t) => t !== track);
+        p.tracks.splice(command.index, 0, track);
+      }
+      break;
+    }
+    case "removeTrack": {
+      const track = p.tracks.find((t) => t.id === command.id);
+      assert(track, "Track not found");
+      assert(
+        !["video", "camera", "audio", "microphone", "system-audio"].includes(
+          track.id,
+        ),
+        "Source tracks can be hidden, but not deleted",
+      );
+      p.clips = p.clips.filter((c) => c.trackId !== track.id);
+      p.tracks = p.tracks.filter((t) => t !== track);
+      break;
+    }
+    case "wordText": {
+      const word = p.transcript.find((w) => w.id === command.id);
+      assert(word, "Word not found");
+      assert(
+        typeof command.text === "string" &&
+          command.text.trim().length > 0 &&
+          command.text.length <= 500,
+        "Enter transcript text",
+      );
+      word.text = command.text.trim();
       break;
     }
     case "overlayTrack": {
@@ -544,7 +924,10 @@ export function apply(
       break;
     }
     case "captions": {
-      const words = timelineWords(p, command.assetId);
+      const words = timelineTranscript(
+        p,
+        command.assetIds || (command.assetId ? [command.assetId] : undefined),
+      );
       assert(words.length, "Transcribe a source on the timeline first");
       const size = command.wordsPerCaption ?? 5;
       assert(
@@ -558,11 +941,17 @@ export function apply(
           i < words.length &&
           chunk.length < size &&
           words[i].start - chunk.at(-1)!.end < 500000 &&
+          words[i].clipId === chunk[0].clipId &&
+          words[i].instanceId === chunk[0].instanceId &&
+          words[i].assetId === chunk[0].assetId &&
           !/[.!?]$/.test(chunk.at(-1)!.text)
         )
           chunk.push(words[i++]);
         captions.push({
           id: uid(),
+          clipId: chunk[0].clipId,
+          assetId: chunk[0].assetId,
+          instanceId: chunk[0].instanceId,
           text: chunk.map((w) => w.text).join(" "),
           start: chunk[0].start,
           duration: Math.max(1, chunk.at(-1)!.end - chunk[0].start),
@@ -594,12 +983,18 @@ export function apply(
       break;
     case "layout":
       if (command.background) p.canvas.background = command.background;
+      if (command.backdrop) p.canvas.backdrop = command.backdrop;
       for (const c of p.clips)
         if (c.trackId === "video" || c.trackId === "camera") {
           c.rect = copy(
             c.trackId === "camera" ? command.camera : command.screen,
           );
           c.fit = c.trackId === "camera" ? "cover" : "contain";
+          const appearance =
+            c.trackId === "camera"
+              ? command.cameraAppearance
+              : command.screenAppearance;
+          if (appearance) c.appearance = copy(appearance);
         }
       break;
     case "speed": {
@@ -611,26 +1006,9 @@ export function apply(
           command.speed <= 4,
         "Speed must be 0.25× to 4×",
       );
-      const take = command.wholeTake
-        ? p.assets.find((a) => a.id === c.assetId)?.takeId
-        : undefined;
-      const clips = take
-        ? p.clips.filter(
-            (v) => p.assets.find((a) => a.id === v.assetId)?.takeId === take,
-          )
-        : [c];
+      const clips = command.wholeTake === false ? [c] : linkedClips(p, c);
       const anchor = Math.min(...clips.map((v) => v.start));
       const factor = command.speed / (c.speed ?? 1);
-      const end = Math.max(...clips.map((v) => v.start + v.duration));
-      for (const caption of p.captions || [])
-        if (
-          caption.start >= anchor &&
-          caption.start + caption.duration <= end
-        ) {
-          caption.start =
-            anchor + Math.round((caption.start - anchor) / factor);
-          caption.duration = Math.max(1, Math.floor(caption.duration / factor));
-        }
       for (const v of clips) {
         v.start = anchor + Math.round((v.start - anchor) / factor);
         v.duration = Math.max(1, Math.floor(v.duration / factor));
@@ -641,7 +1019,23 @@ export function apply(
     case "duplicate": {
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");
-      p.clips.push({ ...copy(c), id: uid(), start: c.start + c.duration });
+      const clips = linkedClips(p, c),
+        linkId = clips.length > 1 ? uid() : null,
+        instanceId = uid();
+      const span =
+        Math.max(...clips.map((v) => v.start + v.duration)) -
+        Math.min(...clips.map((v) => v.start));
+      for (const v of clips) {
+        const duplicate = {
+          ...copy(v),
+          id: uid(),
+          start: v.start + span,
+          linkId,
+          instanceId,
+        };
+        p.clips.push(duplicate);
+        captionLineage.set(v.id, [v.id, duplicate.id]);
+      }
       break;
     }
     case "rename":
@@ -671,6 +1065,10 @@ export function apply(
       for (const a of command.assets) {
         if (!insertTake) continue;
         const clip = assetClip(p, a.id, at + (a.offset || 0));
+        if (command.takeId) {
+          clip.instanceId = command.takeId;
+          clip.linkId = command.takeId;
+        }
         p.clips.push(clip);
       }
       if (project.assets.length === 0) {
@@ -687,16 +1085,31 @@ export function apply(
     case "split": {
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");
-      const left = command.at - c.start;
-      assert(left > 0 && left < c.duration, "Playhead must be inside the clip");
-      p.clips.push({
-        ...c,
-        id: uid(),
-        start: command.at,
-        in: c.in + Math.round(left * (c.speed ?? 1)),
-        duration: c.duration - left,
-      });
-      c.duration = left;
+      assert(
+        command.at > c.start && command.at < c.start + c.duration,
+        "Playhead must be inside the clip",
+      );
+      const clips = linkedClips(p, c),
+        rightLink = c.linkId ? uid() : null;
+      for (const v of clips) {
+        const left = command.at - v.start;
+        if (left <= 0) {
+          v.linkId = rightLink;
+          continue;
+        }
+        if (left >= v.duration) continue;
+        const right = {
+          ...v,
+          id: uid(),
+          linkId: rightLink,
+          start: command.at,
+          in: v.in + Math.round(left * (v.speed ?? 1)),
+          duration: v.duration - left,
+        };
+        p.clips.push(right);
+        captionLineage.set(v.id, [v.id, right.id]);
+        v.duration = left;
+      }
       break;
     }
     case "patch": {
@@ -713,10 +1126,68 @@ export function apply(
         "muted",
         "name",
         "trackId",
+        "appearance",
+        "transition",
       ];
       for (const k of Object.keys(command.value))
         assert(allowed.includes(k), "Unsupported clip property");
-      Object.assign(c, command.value);
+      const group = linkedClips(p, c),
+        value = { ...command.value };
+      const moving =
+        value.start !== undefined &&
+        value.in === undefined &&
+        value.duration === undefined;
+      if (moving) {
+        const delta = Math.max(
+          value.start! - c.start,
+          -Math.min(...group.map((v) => v.start)),
+        );
+        for (const v of group) v.start += delta;
+        delete value.start;
+      } else if (
+        value.start !== undefined &&
+        value.in !== undefined &&
+        value.duration !== undefined
+      ) {
+        // A left-edge trim uses the common available source handle.
+        const requested = value.start - c.start;
+        const lower = Math.max(
+          ...group.map((v) =>
+            Math.max(-v.start, -Math.floor(v.in / (v.speed ?? 1))),
+          ),
+        );
+        const upper = Math.min(...group.map((v) => v.duration - 1));
+        const delta = Math.max(lower, Math.min(upper, requested));
+        for (const v of group) {
+          v.start += delta;
+          v.in += Math.round(delta * (v.speed ?? 1));
+          v.duration -= delta;
+        }
+        delete value.start;
+        delete value.in;
+        delete value.duration;
+      } else if (
+        value.duration !== undefined &&
+        value.in === undefined &&
+        value.start === undefined
+      ) {
+        const requested = value.duration - c.duration;
+        const lower = Math.max(...group.map((v) => 1 - v.duration));
+        const upper = Math.min(
+          ...group.map((v) => {
+            const a =
+              p.assets.find((a) => a.id === v.assetId) ||
+              p.motions.find((m) => m.id === v.motionId);
+            return a && !("kind" in a && a.kind === "image")
+              ? Math.floor((a.duration - v.in) / (v.speed ?? 1)) - v.duration
+              : Infinity;
+          }),
+        );
+        const delta = Math.max(lower, Math.min(upper, requested));
+        for (const v of group) v.duration += delta;
+        delete value.duration;
+      }
+      Object.assign(c, value);
       break;
     }
     case "remove":
@@ -724,7 +1195,11 @@ export function apply(
         p.clips.some((c) => c.id === command.id),
         "Clip not found",
       );
-      p.clips = p.clips.filter((c) => c.id !== command.id);
+      {
+        const c = p.clips.find((c) => c.id === command.id)!;
+        const ids = new Set(linkedClips(p, c).map((c) => c.id));
+        p.clips = p.clips.filter((c) => !ids.has(c.id));
+      }
       break;
     case "cutRange":
       cut(p, command.start, command.end, command.ripple);
@@ -784,6 +1259,18 @@ export function apply(
     default:
       throw new Error("Unknown command");
   }
+  if (
+    [
+      "patch",
+      "remove",
+      "removeTrack",
+      "speed",
+      "split",
+      "moveTake",
+      "duplicate",
+    ].includes(command.type)
+  )
+    remapSourceCaptions(p, beforeClips, captionLineage);
   p.revision++;
   p.updatedAt = new Date().toISOString();
   validate(p);

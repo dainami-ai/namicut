@@ -245,6 +245,7 @@ export class ProjectStore {
       takeId?: string;
       sceneId?: string;
       offsets?: Record<string, number>;
+      durations?: Record<string, number>;
       trusted?: boolean;
     } = {},
   ) {
@@ -286,7 +287,8 @@ export class ProjectStore {
         kind: image ? "image" : video ? "video" : "audio",
         duration: image
           ? ticks(5)
-          : ticks(Number(probe.format.duration || video?.duration || 0)),
+          : (options.durations?.[name] ??
+            ticks(Number(probe.format.duration || video?.duration || 0))),
         width: video?.width,
         height: video?.height,
         hasAudio: audio,

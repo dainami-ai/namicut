@@ -74,7 +74,7 @@ function stopPreview(): Promise<void> {
   preview = null;
   if (!child || child.exitCode !== null) return previewStopping;
   previewStopping = new Promise((resolve) => {
-    const timer = setTimeout(() => child.kill(), 2000);
+    const timer = setTimeout(() => child.kill(), 7500);
     child.once("close", () => {
       clearTimeout(timer);
       resolve();
@@ -139,11 +139,17 @@ function state() {
       recording: "human-controlled desktop selection",
       transcription: "local word timestamps",
       scenes:
-        "scene {name,id?}; useTake {takeId} replaces the selected scene take, retaining originals",
+        "scene {name,id?}; useTake {takeId,start?} adds another independent linked take without replacing existing clips; moveTake {takeId,direction:earlier|later} reorders adjacent non-overlapping takes",
       captions:
-        "captions {assetId,wordsPerCaption?}; caption {id,value:{text?,start?,duration?}}; removeCaption {id}; captionsEnabled {enabled}. Caption times are timeline microseconds.",
+        "captions {assetId?,assetIds?,wordsPerCaption?}; caption {id,value:{text?,start?,duration?}}; removeCaption {id}; captionsEnabled {enabled}. Caption times are timeline microseconds.",
       overlayTracks:
         "overlayTrack {name?}; editor_add_motion accepts trackId; patch accepts trackId",
+      linkedEditing:
+        "Recordings link sources by instance. Split, timing trims, moves, duplicate, speed and delete expand linked clips. link {ids,linked} groups or unlinks. wordText {id,text} corrects words without changing timing. cutWords accepts source word IDs or clipId-wordId occurrence keys.",
+      trackControls:
+        "track {id,value:{name?,muted?,hidden?},index?}; removeTrack {id} removes an overlay lane and clips, preserving original sources.",
+      appearance:
+        "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
       audioTracks:
         "microphone and system audio are separate synchronized lanes",
     },
@@ -246,6 +252,12 @@ async function dispatch(
         screen,
         camera,
         background: store.project.canvas.background,
+        backdrop: store.project.canvas.backdrop || "solid",
+        screenAppearance: store.project.clips.find((c) => c.trackId === "video")
+          ?.appearance || { shape: "rectangle", frame: "none" },
+        cameraAppearance: store.project.clips.find(
+          (c) => c.trackId === "camera",
+        )?.appearance || { shape: "rectangle", frame: "none" },
       });
       await atomic(file, rows);
       return rows;
@@ -392,6 +404,55 @@ async function dispatch(
         await saveCatalog(store.root, catalog);
         return catalog;
       });
+    }
+    case "projectAction": {
+      ensureIdle();
+      if (agent) throw new Error("Manage project files in the app");
+      if (!store.root) throw new Error("Choose a workspace first");
+      if (a.folderId && a.type === "reveal") {
+        await shell.openPath(
+          await confined(
+            store.root,
+            path.join(store.root, "Nami Editor Projects"),
+          ),
+        );
+        return state();
+      }
+      if (!(await store.list()).some((p) => p.id === a.id))
+        throw new Error("Project not found");
+      const dir = await confined(
+        store.root,
+        path.join(store.root, "Nami Editor Projects", a.id),
+      );
+      if (a.type === "reveal") {
+        await shell.openPath(dir);
+        return state();
+      }
+      if (a.type !== "rename") throw new Error("Unknown project action");
+      if (store.project?.id === a.id)
+        await store.commit(
+          { type: "rename", name: String(a.name || "") },
+          store.project!.revision,
+        );
+      else
+        await store.exclusive(async () => {
+          const file = await confined(
+            store.root,
+            path.join(dir, "project.nami.json"),
+          );
+          const project = JSON.parse(await fs.readFile(file, "utf8"));
+          const { apply } = await import("../../packages/project-core/index");
+          await atomic(
+            file,
+            apply(
+              project,
+              { type: "rename", name: String(a.name || "") },
+              project.revision,
+            ),
+          );
+        });
+      store.onChange();
+      return state();
     }
     case "projects":
       return store.list();
@@ -556,6 +617,16 @@ async function dispatch(
                       takeId: uid(),
                       sceneId: a.sceneId,
                       offsets,
+                      durations: Object.fromEntries(
+                        files
+                          .filter(
+                            (f: any) => f.audioRate > 0 && f.audioSamples > 0,
+                          )
+                          .map((f: any) => [
+                            f.name,
+                            ticks(f.audioSamples / f.audioRate),
+                          ]),
+                      ),
                       trusted: true,
                     },
                   ),

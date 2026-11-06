@@ -1,3 +1,6 @@
+import "./transcript-sources.test";
+import "./caption-linkage.test";
+import "./visuals.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -522,7 +525,7 @@ test("legacy recording audio lanes migrate without moving source timing", async 
   assert.equal(p.clips[0].trackId, "audio");
   validate(migrated);
 });
-test("scene retakes stay in media until selected, replace as a synced group", () => {
+test("scene takes append independently and can be reordered without replacing originals", () => {
   let p = createProject();
   const scene = p.scenes![0].id;
   p = apply(
@@ -571,11 +574,28 @@ test("scene retakes stay in media until selected, replace as a synced group", ()
     p.revision,
   );
   p = apply(p, { type: "useTake", takeId: "two" }, p.revision);
-  assert.equal(p.clips.find((c) => c.assetId === "two-mic")!.start, 20000);
+  assert.equal(
+    p.clips.find((c) => c.assetId === "two-mic")!.start,
+    ticks(20) + 20000,
+  );
   assert.equal(
     p.clips.find((c) => c.assetId === "three-video")!.start,
-    ticks(6),
+    ticks(10),
   );
+  p = apply(
+    p,
+    { type: "moveTake", takeId: "two", direction: "earlier" },
+    p.revision,
+  );
+  assert.equal(
+    p.clips.find((c) => c.assetId === "two-video")!.start,
+    ticks(10),
+  );
+  assert.equal(
+    p.clips.find((c) => c.assetId === "three-video")!.start,
+    ticks(16),
+  );
+  assert.ok(p.clips.some((c) => c.assetId === "one-video"));
   assert.ok(p.assets.some((a) => a.id === "one-video"));
   validate(p);
 });
@@ -684,4 +704,222 @@ test("workspace folders persist mapping and reject recursive hierarchy", async (
       ]),
     /not found/,
   );
+});
+
+function recording() {
+  let p = createProject();
+  return apply(
+    p,
+    {
+      type: "import",
+      takeId: "take",
+      assets: [
+        { ...asset, id: "s", takeId: "take" },
+        {
+          ...asset,
+          id: "m",
+          takeId: "take",
+          kind: "audio",
+          name: "microphone.m4a",
+          hasAudio: true,
+          offset: 20000,
+          duration: ticks(9.98),
+        },
+      ],
+    },
+    p.revision,
+  );
+}
+test("linked recording split, move, trim, speed and unlink preserve source offsets", () => {
+  let p = recording(),
+    id = p.clips[0].id;
+  p = apply(p, { type: "split", id, at: ticks(4) }, p.revision);
+  assert.equal(p.clips.length, 4);
+  const left = p.clips.filter((c) => c.start < ticks(4)),
+    right = p.clips.filter((c) => c.start === ticks(4));
+  assert.equal(left[0].linkId, left[1].linkId);
+  assert.equal(right[0].linkId, right[1].linkId);
+  assert.notEqual(left[0].linkId, right[0].linkId);
+  p = apply(p, { type: "patch", id, value: { start: ticks(1) } }, p.revision);
+  assert.equal(
+    p.clips.find((c) => c.assetId === "m" && c.start < ticks(4))!.start,
+    ticks(1.02),
+  );
+  p = apply(
+    p,
+    { type: "patch", id, value: { duration: ticks(2) } },
+    p.revision,
+  );
+  assert.equal(p.clips.find((c) => c.id === id)!.duration, ticks(2));
+  assert.equal(
+    p.clips.find((c) => c.assetId === "m" && c.start < ticks(4))!.duration,
+    ticks(1.98),
+  );
+  p = apply(p, { type: "link", ids: [id], linked: false }, p.revision);
+  p = apply(p, { type: "remove", id }, p.revision);
+  assert.equal(p.clips.length, 3);
+  assert.ok(p.clips.some((c) => c.assetId === "m" && c.start < ticks(4)));
+  validate(p);
+});
+test("repeated take instances have independent link groups and transcript cuts", () => {
+  let p = recording();
+  p = apply(p, { type: "useTake", takeId: "take" }, p.revision);
+  const second = p.clips.find(
+    (c) => c.assetId === "s" && c.start === ticks(10),
+  )!;
+  p = apply(p, { type: "speed", id: second.id, speed: 2 }, p.revision);
+  assert.equal(p.clips[0].duration, ticks(10));
+  assert.equal(p.clips.find((c) => c.id === second.id)!.duration, ticks(5));
+  p = apply(
+    p,
+    {
+      type: "transcript",
+      assetId: "s",
+      words: [
+        {
+          id: "word",
+          assetId: "s",
+          start: ticks(1),
+          end: ticks(2),
+          text: "hello",
+        },
+      ],
+    },
+    p.revision,
+  );
+  p = apply(p, { type: "cutWords", ids: [`${second.id}-word`] }, p.revision);
+  assert.equal(p.clips[0].duration, ticks(10));
+  assert.equal(duration(p), ticks(14.5));
+  validate(p);
+});
+test("linked untrim clamps to the shortest available source handle", () => {
+  let p = recording(),
+    c = p.clips[0];
+  p = apply(
+    p,
+    { type: "patch", id: c.id, value: { duration: ticks(8) } },
+    p.revision,
+  );
+  p = apply(
+    p,
+    { type: "patch", id: c.id, value: { duration: ticks(30) } },
+    p.revision,
+  );
+  assert.equal(p.clips[0].duration, ticks(10));
+  assert.equal(p.clips[1].duration, ticks(9.98));
+  validate(p);
+});
+test("track removal preserves sources and transcript corrections preserve timing", () => {
+  let p = recording();
+  p = apply(p, { type: "overlayTrack" }, p.revision);
+  const track = p.tracks.find((t) => t.name === "Overlay 2")!;
+  p = apply(
+    p,
+    {
+      type: "track",
+      id: track.id,
+      value: { muted: true, hidden: true },
+      index: 0,
+    },
+    p.revision,
+  );
+  assert.equal(p.tracks[0].id, track.id);
+  p = apply(p, { type: "removeTrack", id: track.id }, p.revision);
+  assert.equal(p.assets.length, 2);
+  assert.throws(
+    () => apply(p, { type: "removeTrack", id: "video" }, p.revision),
+    /Source tracks/,
+  );
+  p = apply(
+    p,
+    {
+      type: "transcript",
+      assetId: "s",
+      words: [
+        { id: "w", assetId: "s", text: "wrong", start: 0, end: ticks(1) },
+      ],
+    },
+    p.revision,
+  );
+  p = apply(p, { type: "wordText", id: "w", text: "right" }, p.revision);
+  assert.deepEqual(p.transcript[0], {
+    id: "w",
+    assetId: "s",
+    text: "right",
+    start: 0,
+    end: ticks(1),
+  });
+});
+
+test("deleting consecutive transcript words removes pauses between them", () => {
+  let p = project();
+  p = apply(
+    p,
+    {
+      type: "transcript",
+      assetId: "screen",
+      words: [
+        {
+          id: "a",
+          assetId: "screen",
+          text: "one",
+          start: ticks(1),
+          end: ticks(1.3),
+        },
+        {
+          id: "b",
+          assetId: "screen",
+          text: "two",
+          start: ticks(1.5),
+          end: ticks(2),
+        },
+      ],
+    },
+    p.revision,
+  );
+  assert.deepEqual(wordRanges(p, ["a", "b"]), [
+    { start: ticks(1), end: ticks(2) },
+  ]);
+});
+
+test("manually inserting a recording source cannot relink or delete its original take", () => {
+  let p = recording();
+  p = apply(p, { type: "insert", assetId: "s" }, p.revision);
+  const id = p.clips.at(-1)!.id;
+  p = apply(p, { type: "patch", id, value: { start: ticks(12) } }, p.revision);
+  assert.equal(p.clips[0].start, 0);
+  p = apply(p, { type: "remove", id }, p.revision);
+  assert.equal(p.clips.length, 2);
+});
+
+test("speeding unrelated overlays cannot retime speech captions", () => {
+  let p = recording();
+  p = apply(
+    p,
+    {
+      type: "transcript",
+      assetId: "m",
+      words: [
+        {
+          id: "caption-word",
+          assetId: "m",
+          text: "speech",
+          start: ticks(2),
+          end: ticks(4),
+        },
+      ],
+    },
+    p.revision,
+  );
+  p = apply(p, { type: "captions", assetId: "m" }, p.revision);
+  const original = structuredClone(p.captions);
+  p = apply(
+    p,
+    { type: "import", assets: [{ ...asset, id: "broll" }] },
+    p.revision,
+  );
+  const c = p.clips.at(-1)!;
+  p = apply(p, { type: "patch", id: c.id, value: { start: 0 } }, p.revision);
+  p = apply(p, { type: "speed", id: c.id, speed: 2 }, p.revision);
+  assert.deepEqual(p.captions, original);
 });

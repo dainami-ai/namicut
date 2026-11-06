@@ -1,13 +1,33 @@
 import Foundation
 import AppKit
 import ScreenCaptureKit
-import AVFoundation
+@preconcurrency import AVFoundation
 import CoreMedia
 import CoreImage
 
 let outputLock = NSLock()
 func emit(_ value: [String: Any]) { outputLock.lock(); defer { outputLock.unlock() }; if let data = try? JSONSerialization.data(withJSONObject: value), let s = String(data: data, encoding: .utf8) { print(s); fflush(stdout) } }
 struct CaptureError: LocalizedError { let message: String; var errorDescription: String? { message } }
+
+// Device services occasionally fail to invoke their stop completion handler.
+// A bounded cleanup must not prevent already recorded media being finalized.
+final class CompletionGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completed = false
+    func once(_ action: () -> Void) {
+        lock.lock(); let run = !completed; completed = true; lock.unlock()
+        if run { action() }
+    }
+}
+func cleanupWithinTwoSeconds(_ operation: (@escaping () -> Void) -> Void) async -> Bool {
+    await withCheckedContinuation { continuation in
+        let gate = CompletionGate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            gate.once { continuation.resume(returning: false) }
+        }
+        operation { gate.once { continuation.resume(returning: true) } }
+    }
+}
 
 final class Sink {
     let writer: AVAssetWriter
@@ -20,6 +40,10 @@ final class Sink {
     var maxGap = 0.0
     var maxDeliveryDelay = 0.0
     var lastVideo: CMSampleBuffer?
+    var audioSamples: Int64 = 0
+    var audioRate = 0.0
+    var insertedSilenceSamples: Int64 = 0
+    var trimmedOverlapSamples: Int64 = 0
     init(url: URL, video: Bool, width: Int = 0, height: Int = 0) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: video ? .mov : .m4a)
         let settings: [String: Any] = video ? [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: max(4_000_000, width * height * 5), AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: 30]] : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192000]
@@ -27,7 +51,7 @@ final class Sink {
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw CaptureError(message: "Cannot configure media writer") }
         writer.add(input)
-        if video { writer.movieFragmentInterval = CMTime(seconds: 1, preferredTimescale: 600) }
+        if video { writer.movieTimeScale = 60000; input.mediaTimeScale = 60000; writer.movieFragmentInterval = CMTime(seconds: 1, preferredTimescale: 600) }
     }
     func append(_ buffer: CMSampleBuffer, offset: Double) {
         var sample = buffer
@@ -42,18 +66,69 @@ final class Sink {
             CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: buffer, sampleTimingEntryCount: count, sampleTimingArray: &timings, sampleBufferOut: &adjusted)
             guard let adjusted else { appendFailures += 1; return }; sample = adjusted
         }
+        if input.mediaType == .audio { appendAudio(sample) } else { _ = write(sample) }
+    }
+    private func write(_ sample: CMSampleBuffer) -> Bool {
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-        if writer.status == .unknown && !writer.startWriting() { appendFailures += 1; return }
-        guard writer.status == .writing else { appendFailures += 1; return }
-        guard input.isReadyForMoreMediaData else { dropped += 1; return }
-        if let lastPTS, pts.seconds < lastPTS { dropped += 1; return }
+        if writer.status == .unknown && !writer.startWriting() { appendFailures += 1; return false }
+        guard writer.status == .writing else { appendFailures += 1; return false }
+        guard input.isReadyForMoreMediaData else { dropped += 1; return false }
+        if let lastPTS, pts.seconds < lastPTS { dropped += 1; return false }
         if first == nil { writer.startSession(atSourceTime: pts) }
         if input.append(sample) {
             if first == nil { first = pts }
             if let lastPTS { maxGap = max(maxGap, pts.seconds - lastPTS) }
             lastPTS = pts.seconds; frames += 1
             if input.mediaType == .video { lastVideo = sample }
-        } else { appendFailures += 1; if first == nil { writer.cancelWriting() } }
+            return true
+        }
+        appendFailures += 1
+        if first == nil { writer.cancelWriting() }
+        return false
+    }
+    private func silence(format: CMAudioFormatDescription, count: Int, at time: Double) -> CMSampleBuffer? {
+        let audioFormat = AVAudioFormat(cmAudioFormatDescription: format)
+        guard let pcm = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: AVAudioFrameCount(count)) else { return nil }
+        pcm.frameLength = AVAudioFrameCount(count)
+        for buffer in UnsafeMutableAudioBufferListPointer(pcm.mutableAudioBufferList) {
+            if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+        }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(audioRate)), presentationTimeStamp: CMTime(seconds: time, preferredTimescale: 1_000_000_000), decodeTimeStamp: .invalid)
+        var result: CMSampleBuffer?
+        guard CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: format, sampleCount: count, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &result) == noErr, let result else { return nil }
+        guard CMSampleBufferSetDataBufferFromAudioBufferList(result, blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault, flags: 0, bufferList: pcm.audioBufferList) == noErr else { return nil }
+        CMSampleBufferSetDataReady(result)
+        return result
+    }
+    private func appendAudio(_ original: CMSampleBuffer) {
+        guard let format = CMSampleBufferGetFormatDescription(original), let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format), asbd.pointee.mSampleRate > 0 else { appendFailures += 1; return }
+        let rate = asbd.pointee.mSampleRate
+        if audioRate == 0 { audioRate = rate }
+        guard rate == audioRate else { appendFailures += 1; return }
+        var sample = original
+        var count = CMSampleBufferGetNumSamples(sample)
+        guard count > 0 else { return }
+        if let first {
+            // AAC encoders concatenate PCM input even when timestamps contain a
+            // gap. Preserve the host-clock timeline explicitly at sample precision.
+            let expected = first.seconds + Double(audioSamples) / rate
+            var gap = Int64(round((CMSampleBufferGetPresentationTimeStamp(sample).seconds - expected) * rate))
+            if gap < 0 {
+                let skip = min(Int(-gap), count)
+                trimmedOverlapSamples += Int64(skip)
+                guard skip < count else { return }
+                var trimmed: CMSampleBuffer?
+                guard CMSampleBufferCopySampleBufferForRange(allocator: kCFAllocatorDefault, sampleBuffer: sample, sampleRange: CFRange(location: skip, length: count - skip), sampleBufferOut: &trimmed) == noErr, let trimmed else { appendFailures += 1; return }
+                sample = trimmed; count -= skip
+            }
+            while gap > 0 {
+                let fill = Int(min(gap, Int64(rate / 10)))
+                guard let zeros = silence(format: format, count: fill, at: first.seconds + Double(audioSamples) / rate) else { appendFailures += 1; return }
+                guard write(zeros) else { return }
+                audioSamples += Int64(fill); insertedSilenceSamples += Int64(fill); gap -= Int64(fill)
+            }
+        }
+        if write(sample) { audioSamples += Int64(count) }
     }
     func holdUntil(_ seconds: Double) {
         guard let last = lastVideo, first != nil, input.isReadyForMoreMediaData else { return }
@@ -64,8 +139,9 @@ final class Sink {
         CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: last, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
         if let copy { _ = input.append(copy) }
     }
-    func finish() async throws {
-        guard first != nil else { writer.cancelWriting(); return }
+    func finish(end: Double? = nil) async throws {
+        guard let first else { writer.cancelWriting(); return }
+        if input.mediaType == .video, let end, end > first.seconds { writer.endSession(atSourceTime: CMTime(seconds: end, preferredTimescale: 1_000_000_000)) }
         input.markAsFinished()
         await writer.finishWriting()
         if writer.status == .failed { throw writer.error ?? CaptureError(message: "Failed to save recording") }
@@ -141,6 +217,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         guard !stopping, armed, let sink = sinks[name] else { return }
         let timestamp = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
         guard timestamp.isFinite, timestamp >= startedHost else { return }
+        if let stopBoundary, timestamp >= stopBoundary { return }
         if let pausedAt, timestamp >= pausedAt { return }
         var offset = 0.0
         for interval in pauses {
@@ -151,7 +228,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         var sample = buffer
         // A microphone/audio packet can straddle the pause boundary. Keep only
         // samples before it so encoder packets cannot overlap after retiming.
-        let boundary = ([pausedAt].compactMap { $0 } + pauses.map { $0.start }).filter { $0 > timestamp }.min()
+        let boundary = ([pausedAt, stopBoundary].compactMap { $0 } + pauses.map { $0.start }).filter { $0 > timestamp }.min()
         if sink.input.mediaType == .audio, let boundary,
            let format = CMSampleBufferGetFormatDescription(buffer),
            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format) {
@@ -176,23 +253,32 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     var pausedAt: Double?
     var pausedTotal = 0.0
     var stopping = false
+    var stopRequested = false
+    var stopBoundary: Double?
     var armed = false
     var timer: DispatchSourceTimer?
     var cursor: [[String: Double]] = []
     var origin: CGRect = .zero
     var startedHost = 0.0
+    var startupHost = 0.0
+    var startupMarks: [[String: Any]] = []
+    func stage(_ label: String) {
+        let mark: [String: Any] = ["stage": label, "elapsedMs": Int((now() - startupHost) * 1000)]
+        startupMarks.append(mark)
+        emit(mark.merging(["event": "preparing"]) { _, new in new })
+    }
     func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
     func start(_ c: [String: Any]) async throws {
         guard stream == nil else { throw CaptureError(message: "Already recording") }
         guard let out = c["directory"] as? String else { throw CaptureError(message: "Missing capture directory") }
-        emit(["event": "preparing", "stage": "Opening selected source"])
+        startupHost = now(); stage("Opening selected source")
         previewing = c["preview"] as? Bool ?? false
         directory = URL(fileURLWithPath: out)
         if !previewing { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let identifier = c["sourceId"] as? Int ?? 0
         let kind = c["kind"] as? String ?? "display"
-        emit(["event": "preparing", "stage": "Configuring capture streams"])
+        stage("Configuring capture streams")
         let filter: SCContentFilter
         var w = 0, h = 0
         if kind == "window" {
@@ -230,6 +316,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         if config.captureMicrophone { sinks["microphone.m4a"] = try Sink(url: directory.appendingPathComponent("microphone.m4a"), video: false) }
         }
         if let cameraId = c["cameraId"] as? String, !cameraId.isEmpty {
+            stage("Opening camera")
             guard await AVCaptureDevice.requestAccess(for: .video) else { throw CaptureError(message: "Camera permission was denied") }
             guard let device = AVCaptureDevice(uniqueID: cameraId) else { throw CaptureError(message: "Camera unavailable") }
             let session = AVCaptureSession(); session.beginConfiguration(); session.sessionPreset = .hd1280x720
@@ -244,7 +331,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             }
             session.commitConfiguration()
             if !previewing { sinks["camera.mov"] = try Sink(url: directory.appendingPathComponent("camera.mov"), video: true, width: 1280, height: 720) }
-            camera = session; cameraClock = session.synchronizationClock; session.startRunning(); cameraClock = session.synchronizationClock
+            camera = session; cameraClock = session.synchronizationClock; stage("Starting camera"); session.startRunning(); cameraClock = session.synchronizationClock; stage("Camera ready")
         }
         let s = SCStream(filter: filter, configuration: config, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -264,15 +351,34 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             let audio = SCStream(filter: audioFilter, configuration: audioConfig, delegate: self)
             try audio.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
             audioStream = audio
-            try await audio.startCapture()
+            stage("Starting system audio"); try await audio.startCapture(); stage("System audio ready")
         }
         if config.captureMicrophone { try s.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue) }
-        stream = s; emit(["event": "preparing", "stage": "Starting native stream"]); try await s.startCapture()
-        queue.sync { startedHost = now(); armed = true }
+        stream = s; stage("Starting capture streams")
+        try await s.startCapture()
+        stage("Sources ready")
+        let setupMs = Int((now() - startupHost) * 1000)
+        if !previewing {
+            let delay = min(10, max(0, c["countdownSeconds"] as? Double ?? 0))
+            let deadline = startupHost + delay
+            var previous = -1
+            while now() < deadline {
+                let remaining = Int(ceil(deadline - now()))
+                if remaining != previous { emit(["event": "countdown", "remaining": remaining, "setupMs": setupMs]); previous = remaining }
+                let wait = min(deadline - now(), max(0.01, deadline - now() - Double(remaining - 1)))
+                if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            }
+        }
+        let canArm = queue.sync { () -> Bool in
+            guard !stopping, !stopRequested else { return false }
+            startedHost = now(); armed = true
+            return true
+        }
+        guard canArm else { throw CaptureError(message: "Capture stopped before recording started") }
         if previewing { emit(["event":"preview-ready", "width":w,"height":h]); return }
         let t = DispatchSource.makeTimerSource(queue: queue); t.schedule(deadline: .now(), repeating: 1.0 / 30)
         t.setEventHandler { [weak self] in guard let self, self.pausedAt == nil, !self.stopping else { return }; if let p = CGEvent(source: nil)?.location { self.cursor.append(["time": self.now() - self.startedHost - self.pausedTotal, "x": (p.x - self.origin.minX) / self.origin.width, "y": (p.y - self.origin.minY) / self.origin.height]) } }
-        timer = t; t.resume(); emit(["event": "recording", "width": w, "height": h])
+        timer = t; t.resume(); emit(["event": "recording", "width": w, "height": h, "startupMs": Int((now() - startupHost) * 1000), "setupMs": setupMs])
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard buffer.isValid, !stopping else { return }
@@ -294,17 +400,49 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     func pause() { let boundary = now(); queue.sync { if pausedAt == nil { pausedAt = boundary } }; emit(["event": "paused"]) }
     func resume() { let boundary = now(); queue.sync { if let p = pausedAt { pauses.append((p, boundary)); pausedTotal += boundary - p; pausedAt = nil } }; emit(["event": "recording"]) }
     func stop() async throws {
-        guard !stopping, stream != nil || !sinks.isEmpty else { return }; queue.sync { stopping = true; timer?.cancel(); let end = (pausedAt ?? now()) - pausedTotal; for sink in sinks.values { sink.holdUntil(end) } }
-        try? await stream?.stopCapture(); try? await audioStream?.stopCapture(); audioStream = nil; camera?.stopRunning()
-        if previewing { stream = nil; emit(["event":"preview-stopped"]); return }
-        let valid = sinks.filter { $0.value.first != nil }
-        let first = valid.values.compactMap { $0.first?.seconds }.min() ?? startedHost
+        let shouldStop = queue.sync { () -> Bool in
+            guard !stopRequested, stream != nil || audioStream != nil || !sinks.isEmpty else { return false }
+            stopRequested = true; stopBoundary = pausedAt ?? now(); timer?.cancel()
+            return true
+        }
+        guard shouldStop else { return }
+        let stopHost = now()
+        if !previewing && armed {
+            // Audio arrives later than the screen. Drain in-flight packets but
+            // discard/trim everything timestamped beyond the user's stop click.
+            let delay = queue.sync { min(0.75, max(0.2, (sinks.values.map { $0.maxDeliveryDelay }.max() ?? 0) + 0.05)) }
+            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        }
+        let end = queue.sync { () -> Double in
+            stopping = true
+            let end = (stopBoundary ?? now()) - pausedTotal
+            for sink in sinks.values { sink.holdUntil(end) }
+            return end
+        }
         var files: [[String: Any]] = []
-        for (name, sink) in sinks { try await sink.finish(); if let time = sink.first?.seconds { files.append(["name": name, "offset": Int((time - first) * 1_000_000), "frames": sink.frames, "dropped": sink.dropped, "appendFailures": sink.appendFailures, "maxGapSeconds": sink.maxGap, "maxDeliveryDelaySeconds": sink.maxDeliveryDelay]) } }
+        let first = sinks.values.compactMap { $0.first?.seconds }.min() ?? startedHost
+        // All callbacks now discard their buffers. Close the media writers before
+        // waiting for external capture services, so device cleanup cannot strand it.
+        if !previewing {
+            for (name, sink) in sinks {
+                emit(["event":"saving", "source":name])
+                try await sink.finish(end: end)
+                if let time = sink.first?.seconds { files.append(["name": name, "offset": Int((time - first) * 1_000_000), "frames": sink.frames, "dropped": sink.dropped, "appendFailures": sink.appendFailures, "maxGapSeconds": sink.maxGap, "maxDeliveryDelaySeconds": sink.maxDeliveryDelay, "audioRate":sink.audioRate, "audioSamples":sink.audioSamples, "insertedSilenceSamples":sink.insertedSilenceSamples, "trimmedOverlapSamples":sink.trimmedOverlapSamples]) }
+            }
+        }
+        var cleanup: [String: Bool] = [:]
+        if let stream { cleanup["screen"] = await cleanupWithinTwoSeconds { done in stream.stopCapture { _ in done() } } }
+        if let audioStream { cleanup["systemAudio"] = await cleanupWithinTwoSeconds { done in audioStream.stopCapture { _ in done() } } }
+        if let camera {
+            cleanup["camera"] = await cleanupWithinTwoSeconds { done in
+                DispatchQueue.global(qos: .userInitiated).async { camera.stopRunning(); done() }
+            }
+        }
+        if previewing { stream = nil; audioStream = nil; emit(["event":"preview-stopped", "cleanup":cleanup]); return }
         let cursorData = try JSONSerialization.data(withJSONObject: cursor); try cursorData.write(to: directory.appendingPathComponent("cursor.json"), options: .atomic)
-        let manifest: [String: Any] = ["files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false]
+        let manifest: [String: Any] = ["files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
         try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted).write(to: directory.appendingPathComponent("capture.json"), options: .atomic)
-        emit(["event": "stopped", "files": files, "directory": directory.path]); stream = nil
+        emit(["event": "stopped", "files": files, "directory": directory.path, "cleanup":cleanup]); stream = nil; audioStream = nil
     }
 }
 

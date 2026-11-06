@@ -9,31 +9,31 @@ const revision = "5359861c739e955e79d9a303bcbc70fb988958b1";
 const catalog = [
   {
     id: "tiny.en",
-    name: "Fast · English",
+    name: "Whisper tiny.en",
     bytes: 77704715,
     sha: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
   },
   {
     id: "base.en",
-    name: "Balanced · English",
+    name: "Whisper base.en",
     bytes: 147964211,
     sha: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
   },
   {
     id: "small.en",
-    name: "Accurate · English",
+    name: "Whisper small.en",
     bytes: 487614201,
     sha: "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
   },
   {
     id: "base",
-    name: "Balanced · Multilingual",
+    name: "Whisper base",
     bytes: 147951465,
     sha: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
   },
   {
     id: "small",
-    name: "Accurate · Multilingual",
+    name: "Whisper small",
     bytes: 487601967,
     sha: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
   },

@@ -1,6 +1,6 @@
 # Nami Editor
 
-A local macOS recording and editing workspace. Development version 0.1.2.
+A local macOS recording and editing workspace. Development version 0.1.4.
 
 ## Run
 
@@ -35,7 +35,7 @@ license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). 
 - Floating recording bar with elapsed time, pause/resume and Finish; editor/control windows are
   excluded from display recordings. Completed takes return to their project timeline.
 - Direct canvas move, corner resize (Shift preserves aspect) and drag-to-crop, with reset.
-- Six layout presets, eight solid background themes, custom colour and saved workspace layouts.
+- Fourteen layout presets, solid and gradient backgrounds, window frames, circular camera masks, and saved workspace layouts.
 - 0.25×–4× clip speed with pitch-preserving audio export, speed-aware source trims and transcript cuts.
 - Duplicate clips, frame stepping, range ripple cuts and clearer normalized audio waveforms.
 - Projects home with record, import and blank-project entry points; each video has its own folder.
@@ -51,7 +51,7 @@ license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). 
 - Takes with source offsets, imported media, editable custom canvases, fit/crop and clip placement.
 - Drag clips, trim handles or exact source-in/duration fields, split, remove, volume and mute.
 - Word-timed transcription import and bundled local whisper.cpp transcription. Transcript cuts ripple
-  every track while preserving source media. Individual clip edits affect the selected clip.
+  every track while preserving source media. Timing edits follow linked recording sources unless explicitly unlinked.
 - Shared revision-checked command reducer, atomic project saves and session undo/redo.
 - Editable motion compositions using the public HyperFrames paused-timeline seek contract.
   Live sandboxed previews, parameter editing, pinned template versions and transparent export.
@@ -112,7 +112,7 @@ network calls, randomness or autonomous animation. Source and parameters are pin
 
 ## Transcription
 
-In Transcript, select Fast, Balanced or Accurate. Download a model once, then transcribe offline.
+In Transcript, open Transcribe and select a Whisper model by name. Download it once, then transcribe offline. Multilingual Whisper small is the initial default; a saved choice is retained.
 English and multilingual Whisper options are separate choices. Downloads show progress, support
 cancellation and verify pinned size/SHA-256 before becoming ready. Audio never goes to a transcription
 service. Models live in macOS Application Support/Nami Editor/models/whisper, shared by all projects.
@@ -121,11 +121,11 @@ them. The app invokes its own bundled whisper.cpp runtime; installing HyperFrame
 Word timestamps are model estimates and may need manual cleanup. Imported JSON accepts a `words`
 array or Whisper `segments[].words`, with text/word and start/end in seconds.
 
-Speed changes preserve a clip's selected source interval and alter its timeline duration. For recordings, Apply speed to whole take is enabled by default and retimes the screen, camera
-and audio together, including source offsets. It does not move unrelated later clips. Use range
-cuts to remove time from synchronized tracks; individual split/trim/delete gestures affect one clip. Layout presets affect screen
-and camera clips across the project. Saved layouts retain rectangles and background colour; individual
-source crops remain on each clip. Background themes are solid colours in this version.
+The default paragraph transcript combines audible microphone, system audio and imported clips in timeline order. A source filter narrows the view. Click a word to seek, drag or Shift-click to select a passage, and use Delete or Cut selection to ripple-cut every track. Double-click to correct wording without changing timing. Paragraph/word views and an expanded editing view are available. Playback highlights and follows the current word. Transcribe all processes selected sources sequentially; cancellation stops the queue.
+
+Speed changes preserve the selected source interval. Linked sources move, split, trim, duplicate, delete and retime together, preserving recorded offsets. Right-click to unlink or group selected clips. Intact legacy recordings gain links on migration; older takes already split, copied or independently moved remain unlinked to preserve those edits. Transcript words follow edited occurrences, so cutting one repeated take does not cut every copy. Generated captions belong to exact source occurrences and follow moves, splits, trims, speed changes and deletion. Partially cutting a caption preserves its manually edited text; Update captions rebuilds wording from the remaining transcript.
+
+Layout presets affect screen and camera clips across the project. Saved layouts retain rectangles, frame/mask choices and background theme; individual crops remain on each clip. Seven entrance presets (fade, four slide directions, two wipes) share preview/export timing. These are clip entrances, not a full between-clip transition editor.
 
 ## Agent connection
 
@@ -150,20 +150,15 @@ fails, reread the project and adapt the intended edit.
 
 ## Boundaries of this development version
 
-- Native camera plus multiple audio devices still needs physical-device synchronization testing.
-- Region selection works on desktop overlays and in the live preview. The preview refreshes
-  at up to roughly 8 fps; recording remains 30 fps. Camera/microphone preview paths are implemented
-  but need physical-device acceptance testing. Automatic cursor smoothing/zoom and linked-take
-  trim controls are not complete. Rounded camera masks, decorative shadows and animated background
-  themes are not implemented. Multi-monitor selection needs broader mixed-DPI/negative-origin testing.
-- Undo/redo is session-local. The saved project persists; undo history does not survive app restart.
-- There is no general keyframe UI, motion nesting, transitions, multi-output project variants,
-  publishing, thumbnail generation or analytics yet. These fit the project/provider boundaries.
-- Motion renders only at export; preview remains live. Export currently renders motion frames
-  sequentially and does not retain cross-export caches. Large/long compositions need performance work.
+- A five-minute four-source capture with five pauses, including rapid pauses, passed on the development Mac: zero writer drops, append failures or backward timestamps. Camera/screen ends differed by 10 microseconds, microphone by 25 microseconds, and system audio ended 16.68 milliseconds earlier. Audio decoded sample counts matched the native clock exactly. This is not an hour-long or perceptual lip-sync certification.
+- The live preview runs at up to roughly 8 fps to reduce overhead; capture targets 30 fps. Startup warms devices inside the three-second countdown. Automatic cursor smoothing/zoom is not implemented. Multi-monitor mixed-DPI layouts need broader testing.
+- Undo/redo is session-local. The saved project persists; undo history does not survive restart.
+- No general keyframe UI, nested motion editor, handle-aware between-clip transitions, multi-output variants, publishing, thumbnail generation or analytics yet. Entrance effects are available, not every ChatCut transition.
+- Local profile/settings are implemented; cloud accounts and sign-in are not.
+- Motion renders at export; preview remains live. Export renders motion frames sequentially and does not retain cross-export caches. Large/long compositions need performance work.
 - Compositions must use the documented seek contract. No arbitrary editor HTML or remote assets.
 - Export uses H.264/AAC; odd canvas dimensions are padded by one pixel for encoder compatibility.
-- Development recorder fragments are retained on failure, but crash-recovery UX is not yet verified.
+- Recorder fragments are retained on failure, but crash-recovery UX is not yet verified.
 - No production signing, notarization, installer, update service or Windows capture implementation.
 
 ## Code map
@@ -182,35 +177,12 @@ independent of capture and prevent model/provider choices from becoming project-
 - [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk)
 
 
-## Recording and timeline update (0.1.3)
+## Recording and timeline update (0.1.4)
 
-The resizable project sidebar supports folders and subfolders. Folder placement is metadata
-in `.nami-editor/catalog.json`; project media stays in its original project directory.
-Rename the open project directly in the title bar.
+The resizable sidebar has nested folders, project drag-and-drop, inline rename and contextual project/folder actions. Folder placement is metadata in `.nami-editor/catalog.json`; media stays in its original project directory. The profile footer opens local settings, workspace selection, model management and agent connection setup.
 
-Recording studio groups takes under named scenes. The first take in a scene goes onto the
-timeline. Further takes remain available until **Use take** replaces that scene's current
-material; originals remain on disk and replacement is undoable. Use **Add scene** for the
-next section. Camera mirroring applies to preview and the recorded camera file. System audio
-can capture all applications or one selected application independently of the screen source.
-The preview shows real microphone and system-audio levels. It does not route system audio
-back to speakers.
+Recording studio groups takes under named, collapsible scenes. The first take in a scene is inserted automatically. Further takes remain in the library until Add to edit appends them. Add again inserts an independent copy, and earlier/later controls reorder used takes. No take replaces or deletes another recording. Camera mirroring applies to preview and recording. System audio can capture all applications or one selected application independently of the screen source. Preview meters show real microphone and system levels without feeding sound back into speakers.
 
-Microphone and system audio use separate lanes. Existing projects are upgraded in memory
-on open and persisted on their next edit, without changing media or source timing. Add as
-many overlay lanes as needed; editable motion is a clip on a lane. Visual clips can change
-tracks in the inspector. Clicking a clip seeks to the clicked time; dragging moves it, and
-edge handles trim it. Playback follows the transcript and scrolls the timeline when needed.
+Screen, camera, system audio and microphone remain separate editable sources, linked by recording occurrence. Multiple overlay lanes accept motion and imported media. Right-click tracks to reorder, mute, hide or remove an overlay lane; fixed source lanes can be muted/hidden but not deleted. Right-click clips for speed, entrance effects, grouping, duplication and removal. Clips select without moving the playhead; the ruler and transcript seek. Preview speed is independent of export speed.
 
-Use **Add captions from transcript** to create a separate caption track from the edited,
-speed-adjusted source. Select a caption to edit its text and timing, or use CC to hide it.
-Captions render with the same SVG layout in preview and export. Replacing captions from the
-transcript replaces the current caption edits and can be undone. Caption timing follows
-ripple cuts and speed changes for cues contained in the affected interval. Agent commands
-are described in `editor_state` and `editor_edit`.
-
-Capture uses a shared host clock and timestamp-based pause intervals. JPEG preview encoding
-runs off the recording queue. Each recording's `capture.json` contains initial offsets,
-dropped buffers, append failures and callback-delay diagnostics. The local acceptance run
-exercised a short four-source capture with pause/resume and no writer drops. Long-duration
-endurance and perceptual lip-sync checks remain release work.
+Capture uses one host clock and timestamp-based pause intervals. Audio fills sample gaps with silence and trims overlap; stopping drains delayed samples before closing writers. Source lengths use measured sample counts rather than AAC padding. Device cleanup is bounded after files finalize. Each take's capture.json includes startup, offsets, sample/gap corrections, dropped buffers, append failures and cleanup diagnostics.

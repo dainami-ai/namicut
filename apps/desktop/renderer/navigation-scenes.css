@@ -1,0 +1,503 @@
+/* Scoped workspace tree and recording scene surfaces. */
+.project-navigation.clean-navigation {
+  background: #191919;
+  padding: 10px 8px;
+  gap: 3px;
+}
+.clean-navigation .project-navigation-header {
+  gap: 7px;
+  margin: 0 0 10px;
+  min-height: 30px;
+}
+.clean-navigation .nav-workspace-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #d7d5d2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clean-navigation button {
+  font-size: 12px;
+  color: #c4c2bf;
+  border-radius: 7px;
+  min-height: 0;
+}
+.clean-navigation button:disabled {
+  opacity: 0.4;
+}
+.clean-navigation .nav-icon-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  flex: none;
+}
+.clean-navigation .nav-primary-action {
+  padding: 9px 8px;
+  gap: 10px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+.clean-navigation.collapsed .nav-primary-action {
+  justify-content: center;
+  padding: 9px 4px;
+}
+.clean-navigation.collapsed .project-navigation-header {
+  justify-content: center;
+}
+.clean-navigation .nav-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #858380;
+  padding: 17px 6px 6px 8px;
+}
+.clean-navigation .project-tree {
+  padding: 0 1px 14px;
+}
+.clean-navigation .nav-tree-row {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  border-radius: 7px;
+  margin-bottom: 2px;
+  gap: 2px;
+}
+.clean-navigation .nav-tree-row:hover {
+  background: #242424;
+}
+.clean-navigation .nav-tree-row.is-current {
+  background: #30302f;
+}
+.clean-navigation .nav-tree-row.is-selected .nav-item-label {
+  color: #ede9e4;
+}
+.clean-navigation .nav-tree-row button:hover {
+  background: transparent;
+}
+.clean-navigation .nav-tree-row .nav-item-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 2px;
+  line-height: 18px;
+  text-align: left;
+}
+.clean-navigation .nav-item-label svg {
+  flex: none;
+  color: #8e8b86;
+}
+.clean-navigation .nav-item-label > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clean-navigation .nav-project-dot {
+  height: 5px;
+  width: 5px;
+  flex: none;
+  margin: 0 3px;
+  border: 1px solid #88857f;
+  border-radius: 50%;
+}
+.clean-navigation .is-current .nav-project-dot {
+  border-color: #e6b7ab;
+  background: #e6b7ab;
+}
+.clean-navigation .nav-chevron {
+  display: flex;
+  flex: none;
+  padding: 4px 1px;
+}
+.clean-navigation .nav-chevron svg {
+  transition: transform 0.12s;
+}
+.clean-navigation .nav-chevron.is-open svg {
+  transform: rotate(90deg);
+}
+.clean-navigation .nav-row-more {
+  flex: none;
+  padding: 5px;
+  margin-right: 3px;
+  opacity: 0;
+}
+.clean-navigation .nav-tree-row:hover .nav-row-more,
+.clean-navigation .nav-row-more:focus-visible {
+  opacity: 1;
+}
+.clean-navigation .nav-row-more:hover {
+  background: #393938 !important;
+}
+.clean-navigation .nav-rename-input {
+  width: 0;
+  min-width: 0;
+  flex: 1;
+  border: 1px solid #77716b;
+  border-radius: 5px;
+  background: #252525;
+  padding: 5px;
+  font-size: 12px;
+}
+.clean-navigation .nav-new-folder {
+  display: flex;
+  gap: 3px;
+  margin: 0 3px 6px;
+}
+.clean-navigation .nav-new-folder input {
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  padding: 7px;
+  font-size: 12px;
+}
+.clean-navigation .nav-new-folder button {
+  padding: 5px;
+}
+.clean-navigation .nav-empty-folder {
+  font-size: 11px;
+  padding: 6px 5px;
+  color: #8e8b86;
+}
+.clean-navigation .nav-empty {
+  font-size: 12px;
+  color: #77746f;
+  padding: 8px;
+}
+.clean-navigation .drop-target {
+  box-shadow: inset 0 0 0 1px #b89285;
+  background: #40332e !important;
+}
+.clean-navigation .workspace-switch {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  margin-top: auto;
+  padding: 12px 8px 5px;
+  font-size: 11px;
+  border-color: #ffffff0b;
+}
+.nami-nav-menu {
+  position: fixed;
+  z-index: 10000;
+  width: 232px;
+  max-height: min(420px, 80vh);
+  overflow: auto;
+  padding: 5px;
+  background: #292929;
+  border: 1px solid #ffffff20;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px #0008;
+}
+.nami-nav-menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font-size: 12px;
+  color: #ddd9d4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.nami-nav-menu button:hover,
+.nami-nav-menu button:focus-visible {
+  background: #40403e;
+  outline: 0;
+}
+.nami-nav-menu button:disabled {
+  opacity: 0.4;
+}
+.nami-nav-menu hr {
+  border: 0;
+  border-top: 1px solid #ffffff12;
+  margin: 5px;
+}
+.nami-nav-menu .nav-menu-label {
+  color: #938f89;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 6px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nami-scenes-panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.nami-scenes-panel.is-compact {
+  max-height: 43%;
+  flex: 0 1 auto;
+  margin: 0 8px;
+  border-bottom: 1px solid #ffffff0b;
+}
+.nami-scenes-panel.is-compact.is-collapsed {
+  min-height: 35px;
+  flex-shrink: 0;
+}
+.nami-scenes-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  min-height: 35px;
+}
+.nami-scenes-heading button {
+  background: transparent;
+  border: 0;
+  padding: 6px;
+  color: #bbb6af;
+  font-size: 11px;
+}
+.nami-scenes-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+.nami-scenes-panel svg.is-open {
+  transform: rotate(90deg);
+}
+.nami-scenes-panel .scene-count {
+  color: #77736e;
+  font-size: 10px;
+  font-weight: 400;
+}
+.nami-scenes-heading .nami-scene-add {
+  font-size: 17px;
+  padding: 3px 7px;
+}
+.nami-scene-collection {
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+.is-compact .nami-scene-collection {
+  flex-direction: column;
+}
+.nami-scene-card {
+  background: #202020;
+  border: 1px solid #ffffff0c;
+  border-radius: 8px;
+  padding: 6px;
+  min-width: 245px;
+  flex: none;
+  max-width: 470px;
+}
+.nami-scene-card.is-selected {
+  border-color: #8c6d625e;
+}
+.is-compact .nami-scene-card {
+  min-width: 0;
+  max-width: none;
+  padding: 4px;
+}
+.nami-scene-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 29px;
+}
+.nami-scene-header button {
+  border: 0;
+  background: transparent;
+  padding: 5px;
+  font-size: 10px;
+  flex: none;
+}
+.nami-scene-header .scene-disclosure {
+  color: #89847e;
+  padding: 4px 1px;
+}
+.nami-scene-header input {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  padding: 4px;
+  font-size: 11px;
+  font-weight: 550;
+}
+.nami-scene-header input:focus {
+  border-color: #69635c;
+  background: #292929;
+}
+.nami-scene-header .nami-scene-record {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 7px;
+  color: #d1cbc4;
+}
+.nami-scene-header .nami-scene-record:hover {
+  background: #32302e;
+}
+.scene-record-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d18d7f;
+}
+.nami-takes {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  overflow: auto;
+  padding: 5px 2px 3px;
+}
+.nami-take {
+  width: 152px;
+  flex: none;
+  border: 1px solid #ffffff0b;
+  border-radius: 6px;
+  background: #262626;
+  overflow: hidden;
+}
+.nami-take-preview {
+  height: 70px;
+  background: #141414;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #777;
+  font-size: 11px;
+}
+.nami-take-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.nami-take-duration {
+  position: absolute;
+  bottom: 3px;
+  right: 4px;
+  background: #000a;
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 9px;
+  color: #ddd;
+  font-variant-numeric: tabular-nums;
+}
+.nami-take-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 6px 3px;
+  font-size: 10px;
+}
+.nami-take-title > span:first-child {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nami-take-title .take-on-timeline {
+  color: #c4b5a6;
+  font-size: 10px;
+}
+.nami-take-actions {
+  display: flex;
+  gap: 2px;
+  padding: 3px 4px 5px;
+  align-items: center;
+}
+.nami-take-actions button {
+  padding: 5px 4px;
+  font-size: 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #b9b3ab;
+}
+.nami-take-actions button:hover {
+  background: #3c3935;
+}
+.nami-take-actions button:disabled {
+  opacity: 0.3;
+}
+.nami-take-actions .take-add {
+  flex: 1;
+  justify-content: flex-start;
+}
+.nami-empty-take {
+  width: 100%;
+  padding: 16px 10px;
+  background: transparent;
+  border: 1px dashed #ffffff1d;
+  border-radius: 5px;
+  font-size: 11px;
+  color: #98918a;
+}
+.is-studio .nami-scene-collection {
+  max-height: 235px;
+}
+.is-studio .nami-scenes-heading {
+  min-height: 28px;
+}
+/* Footer remains a horizontal profile row, including against legacy sidebar rules. */
+.project-navigation.clean-navigation button.nav-profile-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  flex-shrink: 0;
+  margin-top: auto;
+  padding: 12px 7px 6px;
+  border: 0;
+  border-top: 1px solid #ffffff0e;
+  border-radius: 0;
+  text-align: left;
+  background: transparent;
+}
+.project-navigation.clean-navigation button.nav-profile-footer:hover {
+  background: #252423;
+  border-radius: 7px;
+}
+.project-navigation.clean-navigation .nav-profile-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.project-navigation.clean-navigation .nav-profile-copy strong {
+  font-size: 12px;
+  font-weight: 500;
+  color: #d0c9c1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-navigation.clean-navigation .nav-profile-copy > span {
+  font-size: 10px;
+  color: #827a71;
+}
+.project-navigation.clean-navigation .nav-profile-footer > svg {
+  flex: none;
+  color: #898177;
+}
+.project-navigation.clean-navigation.collapsed button.nav-profile-footer {
+  justify-content: center;
+  padding: 10px 0 4px;
+}

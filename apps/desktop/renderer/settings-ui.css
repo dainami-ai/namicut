@@ -1,0 +1,212 @@
+.nami-profile-avatar {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ecd4c9;
+  background: #57453d;
+  font-size: 13px;
+  font-weight: 600;
+}
+.nami-profile-avatar.is-large {
+  width: 48px;
+  height: 48px;
+  font-size: 20px;
+}
+.nami-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  background: #0008;
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.nami-settings-dialog {
+  width: 530px;
+  max-width: 100%;
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: #222221;
+  border: 1px solid #ffffff20;
+  border-radius: 14px;
+  box-shadow: 0 20px 80px #0009;
+  color: #ddd8d2;
+}
+.nami-settings-dialog .nami-settings-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px 19px;
+  flex: none;
+  border-bottom: 1px solid #ffffff0d;
+  background: transparent;
+}
+.nami-settings-dialog h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0 0 5px;
+}
+.nami-settings-dialog h3 {
+  font-size: 13px;
+  font-weight: 550;
+  margin: 0 0 5px;
+}
+.nami-settings-dialog p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #938d85;
+  margin: 0;
+}
+.nami-settings-dialog button {
+  font-size: 12px;
+  border: 1px solid #ffffff15;
+  color: #d7d0c8;
+  background: #31302e;
+  border-radius: 7px;
+  padding: 8px 12px;
+}
+.nami-settings-dialog button:hover {
+  background: #403c37;
+}
+.nami-settings-dialog button:disabled {
+  opacity: 0.45;
+}
+.nami-settings-dialog .nami-settings-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+  border: 0;
+  background: transparent;
+  flex: none;
+}
+.nami-settings-body {
+  padding: 22px 24px 24px;
+  min-height: 0;
+  overflow: auto;
+}
+.nami-profile-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.nami-profile-summary > div {
+  min-width: 0;
+}
+.nami-profile-summary h3 {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.nami-settings-profile label {
+  display: block;
+  font-size: 11px;
+  color: #bbb3a9;
+  margin-bottom: 7px;
+}
+.nami-profile-name-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.nami-profile-name-row input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid #ffffff20;
+  border-radius: 7px;
+  font-size: 13px;
+  padding: 9px 10px;
+  background: #1c1c1b;
+  color: #e5dfd6;
+}
+.nami-profile-name-row button {
+  flex: none;
+}
+.nami-settings-dialog .nami-settings-note {
+  font-size: 11px;
+  margin-top: 9px;
+  color: #827b73;
+}
+.nami-settings-dialog .nami-settings-error {
+  color: #e6a294;
+  margin-top: 8px;
+}
+.nami-settings-section {
+  border-top: 1px solid #ffffff10;
+  margin-top: 22px;
+  padding-top: 18px;
+}
+.nami-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.nami-settings-row > div {
+  min-width: 0;
+  flex: 1;
+}
+.nami-settings-row button {
+  flex: none;
+}
+.nami-settings-dialog .nami-settings-path {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.nami-settings-dialog .nami-settings-link {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 11px 8px;
+  margin: 0;
+}
+.nami-settings-link > span:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.nami-settings-link strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+.nami-settings-link span span {
+  font-size: 11px;
+  color: #938d85;
+}
+.nami-settings-link > span:last-child {
+  font-size: 23px;
+  font-weight: 300;
+  color: #777067;
+}
+@media (max-width: 540px) {
+  .nami-settings-backdrop {
+    padding: 12px;
+  }
+  .nami-settings-dialog {
+    max-height: calc(100dvh - 24px);
+  }
+  .nami-settings-dialog .nami-settings-header,
+  .nami-settings-body {
+    padding: 18px;
+  }
+  .nami-settings-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+}

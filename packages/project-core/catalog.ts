@@ -50,6 +50,14 @@ export function updateCatalog(
   } else if (command.type === "moveProject") {
     if (!projectIds.includes(command.id)) throw new Error("Project not found");
     c.projects[command.id] = parent;
+  } else if (command.type === "deleteFolder") {
+    const f = c.folders.find((f) => f.id === command.id);
+    if (!f) throw new Error("Folder not found");
+    for (const child of c.folders)
+      if (child.parentId === f.id) child.parentId = f.parentId;
+    for (const id of Object.keys(c.projects))
+      if (c.projects[id] === f.id) c.projects[id] = f.parentId;
+    c.folders = c.folders.filter((v) => v !== f);
   } else throw new Error("Unknown folder command");
   return c;
 }
