@@ -2390,3 +2390,13 @@ progress {
     display: none;
   }
 }
+
+.asset-list {
+  grid-auto-rows: max-content;
+  min-height: 0;
+}
+.asset-thumb,
+.asset-card strong,
+.asset-card small {
+  flex-shrink: 0;
+}

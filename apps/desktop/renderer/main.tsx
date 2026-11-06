@@ -1718,67 +1718,73 @@ function App() {
                     { id: "motion", name: "Overlay 1", kind: "motion" },
                     { id: "audio", name: "Audio", kind: "audio" },
                   ]
-                ).map((track) => (
-                  <div
-                    className={`track track-${track.kind}`}
-                    key={track.id}
-                    onClick={(e) => {
-                      if (e.target === e.currentTarget)
-                        seek(
-                          ticks(
-                            (e.clientX -
-                              e.currentTarget.getBoundingClientRect().left -
-                              144) /
-                              zoom,
-                          ),
-                        );
-                    }}
-                  >
-                    <div className="track-label">
-                      <Icon
-                        name={
-                          track.kind === "motion"
-                            ? "motion"
-                            : track.kind === "audio"
-                              ? "text"
-                              : "media"
-                        }
-                        size={14}
-                      />
-                      <span>{track.name}</span>
-                    </div>
-                    {p?.clips
-                      .filter((c) => c.trackId === track.id)
-                      .map((c) => (
-                        <TimelineClip
-                          key={c.id}
-                          clip={c}
-                          asset={p.assets.find((a) => a.id === c.assetId)}
-                          sourceDuration={
-                            c.motionId
-                              ? p.motions.find((m) => m.id === c.motionId)
-                                  ?.duration
-                              : p.assets.find((a) => a.id === c.assetId)
-                                    ?.kind === "image"
-                                ? Infinity
-                                : p.assets.find((a) => a.id === c.assetId)
-                                    ?.duration
+                )
+                  .filter(
+                    (track) =>
+                      track.id !== "audio" ||
+                      p?.clips.some((c) => c.trackId === "audio"),
+                  )
+                  .map((track) => (
+                    <div
+                      className={`track track-${track.kind}`}
+                      key={track.id}
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget)
+                          seek(
+                            ticks(
+                              (e.clientX -
+                                e.currentTarget.getBoundingClientRect().left -
+                                144) /
+                                zoom,
+                            ),
+                          );
+                      }}
+                    >
+                      <div className="track-label">
+                        <Icon
+                          name={
+                            track.kind === "motion"
+                              ? "motion"
+                              : track.kind === "audio"
+                                ? "text"
+                                : "media"
                           }
-                          zoom={zoom}
-                          selected={c.id === selected}
-                          disabled={busy}
-                          onSelect={() => {
-                            setSelected(c.id);
-                            setRight("properties");
-                          }}
-                          onSeek={seek}
-                          onPatch={(value) =>
-                            edit({ type: "patch", id: c.id, value })
-                          }
+                          size={14}
                         />
-                      ))}
-                  </div>
-                ))}
+                        <span>{track.name}</span>
+                      </div>
+                      {p?.clips
+                        .filter((c) => c.trackId === track.id)
+                        .map((c) => (
+                          <TimelineClip
+                            key={c.id}
+                            clip={c}
+                            asset={p.assets.find((a) => a.id === c.assetId)}
+                            sourceDuration={
+                              c.motionId
+                                ? p.motions.find((m) => m.id === c.motionId)
+                                    ?.duration
+                                : p.assets.find((a) => a.id === c.assetId)
+                                      ?.kind === "image"
+                                  ? Infinity
+                                  : p.assets.find((a) => a.id === c.assetId)
+                                      ?.duration
+                            }
+                            zoom={zoom}
+                            selected={c.id === selected}
+                            disabled={busy}
+                            onSelect={() => {
+                              setSelected(c.id);
+                              setRight("properties");
+                            }}
+                            onSeek={seek}
+                            onPatch={(value) =>
+                              edit({ type: "patch", id: c.id, value })
+                            }
+                          />
+                        ))}
+                    </div>
+                  ))}
                 {rangeIn !== null && (
                   <div
                     className="timeline-range"
