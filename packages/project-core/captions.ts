@@ -1,4 +1,5 @@
 import { Caption, Project } from "./index";
+import { clipQuiet, merged, subtractQuiet, transcriptPlayback } from "./speech";
 const escape = (s: string) =>
   s.replace(
     /[&<>"']/g,
@@ -31,9 +32,38 @@ export function captionSVG(text: string, width: number, height: number) {
   const y = height * 0.86 - (lines.length - 1) * size * 1.25;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><g font-family="Arial, sans-serif" font-size="${size}" font-weight="700" text-anchor="middle" fill="white" stroke="#121212" stroke-width="${Math.max(2, size * 0.08)}" paint-order="stroke" stroke-linejoin="round">${lines.map((line, i) => `<text x="${width / 2}" y="${y + i * size * 1.25}">${escape(line)}</text>`).join("")}</g></svg>`;
 }
-export function activeCaption(p: Project, time: number): Caption | undefined {
+/** Preview and export consume exactly the same resolved intervals. */
+export function captionSegments(p: Project): Caption[] {
+  const words = transcriptPlayback(p);
+  const byWord = new Map(words.map(w => [`${w.clipId}\0${w.id}`, w]));
+  const clips = new Map(p.clips.map(c => [c.id, c]));
+  return (p.captions || []).flatMap(c => {
+    const clip = c.clipId ? clips.get(c.clipId) : undefined;
+    if (clip && (clip.muted || clip.volume === 0 || p.tracks.find(t => t.id === clip.trackId)?.muted)) return [];
+    const range = {
+      start: Math.max(c.start, clip?.start ?? c.start),
+      end: Math.min(c.start + c.duration, clip ? clip.start + clip.duration : Infinity),
+    };
+    const pieces = subtractQuiet(range, clip ? clipQuiet(p, clip) : []);
+    if (!c.wordIds) return pieces.map(r => ({ ...c, start: r.start, duration: r.end - r.start }));
+    const linked = c.wordIds.flatMap(id => {
+      const word = byWord.get(`${c.clipId}\0${id}`);
+      return word ? [word] : [];
+    }).sort((a, b) => a.start - b.start);
+    return pieces.flatMap(piece => {
+      const present = linked.filter(w => w.intervals.some(r => r.start < piece.end && r.end > piece.start));
+      // Resolve wording on each side of quiet separately, including repaired old groups.
+      const text = present.map(w => w.text).join(" ");
+      return merged(present.flatMap(w => w.intervals.map(r => ({
+        start: Math.max(piece.start, r.start), end: Math.min(piece.end, r.end),
+      })).filter(r => r.end > r.start)))
+        .map(r => ({ ...c, text, start: r.start, duration: r.end - r.start }));
+    });
+  });
+}
+export function activeCaption(p: Project, time: number, segments = captionSegments(p)): Caption | undefined {
   if (p.captionsEnabled === false) return undefined;
-  const active = (p.captions || []).filter(
+  const active = segments.filter(
     (c) => time >= c.start && time < c.start + c.duration,
   );
   if (!active.length) return undefined;

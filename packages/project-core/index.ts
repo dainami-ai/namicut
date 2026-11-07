@@ -1,7 +1,6 @@
 import {
   type SpeechAnalysis,
-  timelineQuiet,
-  splitCaptionAtQuiet,
+  clipQuiet,
 } from "./speech";
 import { cutLayouts, validateLayouts } from "./layouts";
 export const SECOND = 1_000_000;
@@ -98,6 +97,8 @@ export type Caption = {
   text: string;
   start: number;
   duration: number;
+  /** Present only while the cue still follows generated transcript wording. */
+  wordIds?: string[];
 };
 export type Scene = { id: string; name: string; selectedTakeId?: string };
 export type LayoutSource = {
@@ -417,7 +418,7 @@ export function timelineTranscript(p: Project, assetIds?: string[]) {
   const audible = new Set(
     p.clips
       .filter(
-        (c) => !c.muted && !p.tracks.find((t) => t.id === c.trackId)?.muted,
+        (c) => !c.muted && c.volume !== 0 && !p.tracks.find((t) => t.id === c.trackId)?.muted,
       )
       .map((c) => c.id),
   );
@@ -500,7 +501,9 @@ export function validate(p: Project): void {
         time(c.duration) &&
         c.duration > 0 &&
         typeof c.text === "string" &&
-        c.text.length <= 2000,
+        c.text.length <= 2000 &&
+        (c.wordIds === undefined || (Array.isArray(c.wordIds) && c.wordIds.length > 0 && c.wordIds.length <= 12 &&
+          c.wordIds.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id)))),
       "Invalid caption",
     );
   for (const scene of p.scenes || [])
@@ -995,6 +998,10 @@ export function apply(
         "Enter transcript text",
       );
       word.text = command.text.trim();
+      for (const caption of p.captions || []) {
+        if (caption.wordIds?.includes(word.id))
+          caption.text = caption.wordIds.map(id => p.transcript.find(w => w.id === id)?.text || "").join(" ").trim();
+      }
       break;
     }
     case "overlayTrack": {
@@ -1015,22 +1022,21 @@ export function apply(
         command.assetIds || (command.assetId ? [command.assetId] : undefined),
       );
       assert(words.length, "Transcribe a source on the timeline first");
-      const size = command.wordsPerCaption ?? 5;
+      const size = command.wordsPerCaption ?? 1;
       assert(
         Number.isInteger(size) && size >= 1 && size <= 12,
         "Use 1 to 12 words per caption",
       );
       const captions: Caption[] = [];
-      const quietBySource = new Map([...new Set(words.map(w => w.assetId))]
-        .map(id => [id, timelineQuiet(p, [id])]));
+      const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
       for (let i = 0; i < words.length; ) {
         const chunk = [words[i++]];
         while (
           i < words.length &&
           chunk.length < size &&
-          words[i].start - chunk.at(-1)!.end < 500000 &&
-          !quietBySource.get(words[i].assetId)?.some(q =>
-            q.start < words[i].start && q.end > chunk.at(-1)!.end) &&
+          words[i].start - chunk.at(-1)!.end < 450000 &&
+          !quietByClip.get(words[i].clipId)?.some(q =>
+            q.start < words[i].start && q.end > chunk.at(-1)!.start) &&
           words[i].clipId === chunk[0].clipId &&
           words[i].instanceId === chunk[0].instanceId &&
           words[i].assetId === chunk[0].assetId &&
@@ -1043,16 +1049,12 @@ export function apply(
           assetId: chunk[0].assetId,
           instanceId: chunk[0].instanceId,
           text: chunk.map((w) => w.text).join(" "),
+          wordIds: chunk.map(w => w.id),
           start: chunk[0].start,
           duration: Math.max(1, chunk.at(-1)!.end - chunk[0].start),
         });
       }
-      p.captions = captions.flatMap((c) =>
-        splitCaptionAtQuiet(
-          c,
-          timelineQuiet(p, c.assetId ? [c.assetId] : undefined),
-        ).map((part, i) => ({ ...part, id: i ? uid() : part.id })),
-      );
+      p.captions = captions;
       p.captionsEnabled = true;
       break;
     }
@@ -1065,6 +1067,7 @@ export function apply(
           "Unsupported caption property",
         );
       Object.assign(c, command.value);
+      delete c.wordIds;
       break;
     }
     case "removeCaption":
@@ -1374,9 +1377,6 @@ export function apply(
         const asset = p.assets.find((a) => a.id === command.assetId);
         assert(asset, "Asset not found");
         asset.speech = copy(command.analysis);
-        const quiet = timelineQuiet(p, [asset.id]);
-        p.captions = (p.captions || []).flatMap(c => c.assetId !== asset.id ? [c] :
-          splitCaptionAtQuiet(c, quiet).map((part, i) => ({...part,id:i ? uid() : part.id})));
       }
       p.transcript = [
         ...p.transcript.filter((w) => w.assetId !== command.assetId),

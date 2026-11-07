@@ -2,16 +2,17 @@ import { rasterSVG } from "./export-visuals";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { Project, duration, seconds } from "../project-core/index";
-import { activeCaption, captionSVG } from "../project-core/captions";
+import { activeCaption, captionSVG, captionSegments } from "../project-core/captions";
 import { run, binary } from "../project-core/store";
 export async function renderCaptions(p: Project, cache: string) {
   const { width, height, fps } = p.canvas,
     end = duration(p);
+  const segments = captionSegments(p);
   const times = [
     ...new Set([
       0,
       end,
-      ...(p.captions || [])
+      ...segments
         .flatMap((c) => [c.start, c.start + c.duration])
         .filter((t) => t > 0 && t < end),
     ]),
@@ -20,7 +21,7 @@ export async function renderCaptions(p: Project, cache: string) {
   const entries: string[] = [];
   try {
     for (let i = 0; i < times.length - 1; i++) {
-      const text = activeCaption(p, times[i])?.text || "";
+      const text = activeCaption(p, times[i], segments)?.text || "";
       let file = images.get(text);
       if (!file) {
         file = `caption-${images.size}.png`;
@@ -34,10 +35,11 @@ export async function renderCaptions(p: Project, cache: string) {
         images.set(text, file);
       }
       entries.push(
-        `file '${file}'\nduration ${seconds(times[i + 1] - times[i])}`,
+        // PNG's default 25 Hz time base otherwise shifts word boundaries at 30/60 fps.
+        `file '${file}'\noption framerate 1000000\nduration ${seconds(times[i + 1] - times[i])}`,
       );
     }
-    entries.push(entries.at(-1)!.split("\n")[0]);
+    entries.push(entries.at(-1)!.split("\n")[0] + "\noption framerate 1000000");
     const list = path.join(cache, "captions.ffconcat");
     await fs.writeFile(list, "ffconcat version 1.0\n" + entries.join("\n"));
     const out = path.join(cache, "captions.mov");
@@ -52,7 +54,7 @@ export async function renderCaptions(p: Project, cache: string) {
       "-i",
       list,
       "-vf",
-      `scale=${width}:${height},fps=${fps}`,
+      `scale=${width}:${height},fps=${fps}:round=up`,
       "-t",
       String(seconds(end)),
       "-c:v",

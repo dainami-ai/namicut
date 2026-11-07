@@ -14,11 +14,13 @@ import { Scenes } from "./scenes-ui";
 import { TranscriptWords } from "./transcript-panel";
 import {
   activeCaption,
+  captionSegments,
   captionSVG,
 } from "../../../packages/project-core/captions";
-import { TranscriptionTools } from "./transcription-ui";
+import { CaptionTools } from "./caption-tools";
+import { SpeechTimingCheck, TranscriptionTools } from "./transcription-ui";
 import { CanvasLayer, LayoutTools } from "./canvas-tools";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Project,
@@ -1196,6 +1198,10 @@ function App() {
                       </div>
                     </details>
                   </div>
+                  {p && p.transcript.length > 0 && <SpeechTimingCheck
+                    assetIds={transcriptIds} busy={busy} send={send}
+                    missing={p.assets.some(a => transcriptIds.includes(a.id) && !a.speech)}
+                  />}
                   {p && (
                     <TranscriptWords
                       project={p}
@@ -1210,18 +1216,7 @@ function App() {
                     />
                   )}
                   <div className="transcript-footer">
-                    <button
-                      disabled={
-                        !p?.transcript.some((w) =>
-                          transcriptIds.includes(w.assetId),
-                        ) || busy
-                      }
-                      onClick={() =>
-                        edit({ type: "captions", assetIds: transcriptIds })
-                      }
-                    >
-                      {p?.captions?.length ? "Update captions" : "Add captions"}
-                    </button>
+                    {p && <CaptionTools project={p} assetIds={transcriptIds} busy={busy} edit={edit} />}
                     <button
                       className="primary transcript-cut"
                       disabled={!words.length || busy}
@@ -2731,6 +2726,8 @@ function Preview({
   selected: string;
   select: (id: string) => void;
 }) {
+  const segments = useMemo(() => captionSegments(project), [project]);
+  const caption = activeCaption(project, time, segments);
   return (
     <>
       {activeClips(project, time).map((original) => {
@@ -2772,12 +2769,12 @@ function Preview({
           </CanvasLayer>
         );
       })}
-      {activeCaption(project, time) && (
+      {caption && (
         <div
           className="caption-preview"
           dangerouslySetInnerHTML={{
             __html: captionSVG(
-              activeCaption(project, time)!.text,
+              caption.text,
               project.canvas.width,
               project.canvas.height,
             ),

@@ -1,4 +1,4 @@
-import type { Project } from "./index";
+import { timelineTranscript, type Project, type Clip } from "./index";
 
 const SECOND = 1_000_000;
 export type SpeechRange = { start: number; end: number };
@@ -85,7 +85,7 @@ export function splitCaptionAtQuiet<T extends {start:number;duration:number}>(cu
     .filter(r => r.end-r.start >= 20000)
     .map(r => ({...cue,start:r.start,duration:r.end-r.start}));
 }
-function merged(ranges:SpeechRange[]) {
+export function merged(ranges:SpeechRange[]) {
   const result:SpeechRange[]=[];
   for(const range of [...ranges].sort((a,b)=>a.start-b.start)) {
     const last=result.at(-1);
@@ -93,6 +93,50 @@ function merged(ranges:SpeechRange[]) {
     else result.push({...range});
   }
   return result;
+}
+/** Quiet belongs to an occurrence, not every simultaneous copy of its asset. */
+export function clipQuiet(project: Project, clip: Clip): SpeechRange[] {
+  const rate = clip.speed ?? 1;
+  return (project.assets.find(a => a.id === clip.assetId)?.speech?.quiet ?? [])
+    .map(r => ({
+      start: Math.max(clip.start, clip.start + Math.round((r.start - clip.in) / rate)),
+      end: Math.min(clip.start + clip.duration, clip.start + Math.round((r.end - clip.in) / rate)),
+    })).filter(r => r.end > r.start);
+}
+
+/** Shared playback intervals; original recognizer text and timestamps remain editable. */
+export function transcriptPlayback(project: Project, assetIds?: string[]) {
+  const quiet = new Map(project.clips.map(c => [c.id, clipQuiet(project, c)]));
+  return timelineTranscript(project, assetIds).map(w => {
+    const intervals = subtractQuiet(w, quiet.get(w.clipId) ?? []);
+    return { ...w, intervals, uncertain: intervals.length !== 1 };
+  });
+}
+
+export type TranscriptGap = SpeechRange & { kind: "quiet" | "untranscribed" };
+export function transcriptGaps(project: Project, assetIds?: string[]): TranscriptGap[] {
+  const words = transcriptPlayback(project, assetIds);
+  const transcribed = new Set(words.map(w => w.clipId));
+  const clips = project.clips.filter(c =>
+    (!assetIds || (c.assetId && assetIds.includes(c.assetId))) &&
+    project.assets.some(a => a.id === c.assetId && a.hasAudio) &&
+    !c.muted && c.volume !== 0 && !project.tracks.find(t => t.id === c.trackId)?.muted);
+  const occupied = merged([
+    ...words.flatMap(w => w.intervals),
+    // Untranscribed audio is unknown, not evidence of silence.
+    ...clips.filter(c => !transcribed.has(c.id)).flatMap(c =>
+      subtractQuiet({ start: c.start, end: c.start + c.duration }, clipQuiet(project, c))),
+  ]);
+  const quiet = timelineQuiet(project, assetIds);
+  const uncovered = merged(clips.filter(c => transcribed.has(c.id))
+    .map(c => ({ start: c.start, end: c.start + c.duration })))
+    .flatMap(r => subtractQuiet(r, occupied));
+  return [
+    ...quiet.map(r => ({ ...r, kind: "quiet" as const })),
+    ...uncovered.flatMap(r => subtractQuiet(r, quiet))
+      .filter(r => r.end - r.start >= 450000)
+      .map(r => ({ ...r, kind: "untranscribed" as const })),
+  ].sort((a, b) => a.start - b.start);
 }
 /** Map source quiet intervals through trims, repeats, speed and audible overlapping sources. */
 export function timelineQuiet(project:Project, assetIds?:string[]):SpeechRange[] {

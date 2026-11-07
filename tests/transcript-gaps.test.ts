@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { apply, createProject, ticks, type Command, type Project, upgradeProject } from "../packages/project-core/index";
+import { activeCaption, captionSegments } from "../packages/project-core/captions";
+import { transcriptGaps, transcriptPlayback, type SpeechAnalysis } from "../packages/project-core/speech";
+
+const edit = (p: Project, c: Command) => apply(p, c, p.revision);
+function fixture() {
+  let p = edit(createProject("Word gaps"), { type: "import", assets: [{
+    id: "voice", name: "voice.wav", path: "voice.wav", kind: "audio", hasAudio: true, duration: ticks(4),
+  }] });
+  p = edit(p, { type: "transcript", assetId: "voice", words: [
+    { id: "hello", assetId: "voice", text: "Hello", start: ticks(.5), end: ticks(.9) },
+    { id: "there", assetId: "voice", text: "there", start: ticks(2.5), end: ticks(2.85) },
+  ] });
+  return p;
+}
+const analysis: SpeechAnalysis = {
+  version: 1, method: "conservative-energy", duration: ticks(4),
+  quiet: [{ start: ticks(.9), end: ticks(2.5) }],
+  activity: [{ start: 0, end: ticks(.9) }, { start: ticks(2.5), end: ticks(4) }],
+};
+test("legacy timestamps show leading, interior and trailing gaps with exact word boundaries", () => {
+  const p = fixture();
+  assert.deepEqual(transcriptGaps(p), [
+    { start: 0, end: ticks(.5), kind: "untranscribed" },
+    { start: ticks(.9), end: ticks(2.5), kind: "untranscribed" },
+    { start: ticks(2.85), end: ticks(4), kind: "untranscribed" },
+  ]);
+  const active = (time: number) => transcriptPlayback(p).filter(w => w.intervals.some(r => time >= r.start && time < r.end)).map(w => w.text);
+  assert.deepEqual(active(ticks(.5)), ["Hello"]);
+  assert.deepEqual(active(ticks(.9)), []);
+  assert.deepEqual(active(ticks(2)), []);
+  assert.deepEqual(active(ticks(2.5)), ["there"]);
+  assert.deepEqual(active(ticks(2.85)), []);
+});
+test("default captions reveal one word, blank gaps, and survive save/reopen", () => {
+  const p = edit(fixture(), { type: "captions" });
+  assert.deepEqual(p.captions!.map(c => c.text), ["Hello", "there"]);
+  for (const q of [p, upgradeProject(JSON.parse(JSON.stringify(p)))]) {
+    assert.equal(activeCaption(q, ticks(.5))?.text, "Hello");
+    assert.equal(activeCaption(q, ticks(.9)), undefined);
+    assert.equal(activeCaption(q, ticks(2.49)), undefined);
+    assert.equal(activeCaption(q, ticks(2.5))?.text, "there");
+    assert.equal(activeCaption(q, ticks(2.85)), undefined);
+  }
+});
+test("short uncovered gaps blank captions without an ellipsis and grouped captions remain opt-in", () => {
+  let p = fixture();
+  p.transcript[1].start = ticks(1.1);
+  p.transcript[1].end = ticks(1.4);
+  p = edit(p, { type: "captions", wordsPerCaption: 5 });
+  assert.equal(p.captions!.length, 1);
+  assert.equal(activeCaption(p, ticks(.7))?.text, "Hello there");
+  assert.equal(activeCaption(p, ticks(1)), undefined);
+  assert.ok(!transcriptGaps(p).some(g => g.start === ticks(.9)));
+});
+test("word corrections update generated cue labels while manual captions keep their wording", () => {
+  let p = edit(fixture(), { type: "captions" });
+  p = edit(p, { type: "caption", id: p.captions![1].id, value: { text: "Manually edited" } });
+  p = edit(p, { type: "wordText", id: "hello", text: "Hi" });
+  p = edit(p, { type: "wordText", id: "there", text: "everyone" });
+  assert.deepEqual(p.captions!.map(c => c.text), ["Hi", "Manually edited"]);
+  assert.equal(activeCaption(p, ticks(.7))?.text, "Hi");
+  assert.equal(activeCaption(p, ticks(2.6))?.text, "Manually edited");
+});
+test("repair resolves phrase text on either side of silence without copying the whole phrase", () => {
+  let p = fixture();
+  p.transcript[0].end = ticks(2.4);
+  p = edit(p, { type: "captions", wordsPerCaption: 5 });
+  assert.equal(p.captions!.length, 1);
+  p = edit(p, { type: "transcript", assetId: "voice", words: p.transcript, analysis });
+  assert.equal(activeCaption(p, ticks(.7))?.text, "Hello");
+  assert.equal(activeCaption(p, ticks(2)), undefined);
+  assert.equal(activeCaption(p, ticks(2.6))?.text, "there");
+  assert.deepEqual(captionSegments(p).map(c => [c.start, c.duration]), [[ticks(.5), ticks(.4)], [ticks(2.5), ticks(.35)]]);
+});
+test("manual and legacy wording survives timing repair and explicit rebuild returns word timing", () => {
+  let p = fixture();
+  p.transcript[0].end = ticks(2.4);
+  p = edit(p, { type: "captions", wordsPerCaption: 5 });
+  p = edit(p, { type: "caption", id: p.captions![0].id, value: { text: "My edited phrase" } });
+  assert.equal(p.captions![0].wordIds, undefined);
+  p = edit(p, { type: "transcript", assetId: "voice", words: p.transcript, analysis });
+  assert.equal(p.captions![0].text, "My edited phrase");
+  assert.equal(activeCaption(p, ticks(2)), undefined);
+  assert.equal(activeCaption(p, ticks(2.6))?.text, "My edited phrase");
+  p = edit(p, { type: "captions" });
+  assert.equal(activeCaption(p, ticks(2.6))?.text, "there");
+});
+test("quiet in one repeated source occurrence does not suppress another occurrence", () => {
+  let p = fixture();
+  p.transcript[0].end = ticks(2.4);
+  p = edit(p, { type: "transcript", assetId: "voice", words: p.transcript, analysis });
+  const first = p.clips[0];
+  p = edit(p, { type: "duplicate", id: first.id });
+  const second = p.clips.find(c => c.id !== first.id)!;
+  p = edit(p, { type: "patch", id: second.id, value: { start: ticks(1) } });
+  p = edit(p, { type: "captions" });
+  assert.equal(activeCaption(p, ticks(1.7))?.text, "Hello");
+  assert.ok(!transcriptGaps(p).some(g => ticks(1.7) >= g.start && ticks(1.7) < g.end));
+  p = edit(p, { type: "patch", id: second.id, value: { muted: true } });
+  assert.equal(activeCaption(p, ticks(1.7)), undefined);
+});
+test("uncertain bridging and silent tokens stay editable but measured silence is never active", () => {
+  let p = fixture();
+  p.transcript[0].end = ticks(2.6);
+  p.transcript.push({ id: "uncertain", assetId: "voice", text: "hmm", start: ticks(1), end: ticks(2) });
+  p = edit(p, { type: "transcript", assetId: "voice", words: p.transcript, analysis });
+  assert.deepEqual(transcriptPlayback(p).filter(w => w.uncertain).map(w => w.id), ["hello", "uncertain"]);
+  p = edit(p, { type: "captions" });
+  assert.equal(activeCaption(p, ticks(1.5)), undefined);
+  assert.equal(p.transcript.length, 3);
+});
+test("trims and speed map quiet and words together; zero-volume sources are omitted", () => {
+  let p = fixture();
+  p = edit(p, { type: "transcript", assetId: "voice", words: p.transcript, analysis });
+  const id = p.clips[0].id;
+  p = edit(p, { type: "patch", id, value: { in: ticks(.5), duration: ticks(3) } });
+  p = edit(p, { type: "patch", id, value: { start: ticks(3) } });
+  p = edit(p, { type: "speed", id, speed: 2 });
+  p = edit(p, { type: "captions" });
+  assert.equal(activeCaption(p, ticks(3.1))?.text, "Hello");
+  assert.equal(activeCaption(p, ticks(3.2)), undefined);
+  assert.equal(activeCaption(p, ticks(4))?.text, "there");
+  p = edit(p, { type: "patch", id, value: { volume: 0 } });
+  assert.deepEqual(transcriptPlayback(p), []);
+  assert.equal(activeCaption(p, ticks(4)), undefined);
+});
