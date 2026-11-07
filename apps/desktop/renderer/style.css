@@ -2493,29 +2493,29 @@ progress {
   color: #f1d4c5;
 }
 .timeline-clip {
-  background: #3e4b50 !important;
-  border-color: #63757b !important;
-  color: #ebefef !important;
-  border-radius: 4px !important;
+  background: #3e4b50;
+  border-color: #63757b;
+  color: #ebefef;
+  border-radius: 4px;
 }
 .timeline-clip.camera-clip {
-  background: #4c484d !important;
-  border-color: #776c7a !important;
+  background: #4c484d;
+  border-color: #776c7a;
 }
 .timeline-clip.audio-clip {
-  background: #354941 !important;
-  border-color: #5e7d6b !important;
+  background: #354941;
+  border-color: #5e7d6b;
 }
 .timeline-clip.motion-clip {
-  background: #514b3e !important;
-  border-color: #82745a !important;
+  background: #514b3e;
+  border-color: #82745a;
 }
 .timeline-clip.caption-clip {
-  background: #514641 !important;
-  border-color: #8a7063 !important;
+  background: #514641;
+  border-color: #8a7063;
 }
 .timeline-clip.selected {
-  outline: 1px solid #e7ddd2 !important;
+  outline: 1px solid #e7ddd2;
   outline-offset: -1px;
   filter: brightness(1.12);
 }

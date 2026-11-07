@@ -70,7 +70,12 @@ export async function installedWallpapers() {
     } catch {}
     entries.sort((a, b) => a.name.localeCompare(b.name));
   }
-  return entries.map(({ id, name, file }) => ({ id, name, download: !file }));
+  return entries.map(({ id, name, file, thumbnail }) => ({
+    id,
+    name,
+    download: !file,
+    thumbnailAvailable: !!(file || thumbnail),
+  }));
 }
 const pending = new Map<string, Promise<string>>();
 async function download(entry: Entry, cache: string) {

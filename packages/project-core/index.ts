@@ -159,11 +159,13 @@ export type Command =
   | {
       type: "layoutUpdate";
       id: string;
+      resetBackground?: boolean;
       value: Partial<Omit<LayoutSegment, "id">>;
     }
   | { type: "layoutSplit"; id: string; at: number }
   | { type: "layoutDuplicate"; id: string; start?: number }
   | { type: "layoutRemove"; id: string }
+  | { type: "layoutBackgroundReset"; id: string }
   | { type: "scene"; id?: string; name: string }
   | { type: "useTake"; takeId: string; start?: number }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
@@ -1076,6 +1078,15 @@ export function apply(
     case "captionsEnabled":
       p.captionsEnabled = !!command.enabled;
       break;
+    case "layoutBackgroundReset": {
+      const layout = p.layouts?.find((l) => l.id === command.id);
+      assert(layout, "Layout not found");
+      delete layout.background;
+      delete layout.backdrop;
+      delete layout.backgroundAssetId;
+      delete layout.wallpaperId;
+      break;
+    }
     case "layoutAdd": {
       const layout = {
         ...copy(command.layout),
@@ -1102,6 +1113,12 @@ export function apply(
           ].includes(key),
           "Unsupported layout property",
         );
+      if (command.resetBackground) {
+        delete layout.background;
+        delete layout.backdrop;
+        delete layout.backgroundAssetId;
+        delete layout.wallpaperId;
+      }
       Object.assign(layout, copy(command.value));
       break;
     }
