@@ -639,7 +639,7 @@ test("captions map trimmed sped-up transcript and follow ripple cuts", () => {
     },
     p.revision,
   );
-  p = apply(p, { type: "captions", assetId: asset.id }, p.revision);
+  p = apply(p, { type: "captions", assetId: asset.id, wordsPerCaption: 5 }, p.revision);
   assert.equal(p.captions![0].text, "Hello world.");
   assert.equal(p.captions![0].duration, ticks(1));
   assert.equal(p.captions![1].start, ticks(2));
@@ -926,6 +926,8 @@ test("speeding unrelated overlays cannot retime speech captions", () => {
 
 import "./delivery.test";
 import "./speech.test";
+import "./transcript-gaps.test";
+import "./caption-export-timing.test";
 
 import "./layouts.test";
 

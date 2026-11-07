@@ -1,5 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
 type LocalModel = { id: string; name: string; ready: boolean; mb: number };
+export function SpeechTimingCheck({ assetIds, missing, busy, send }: {
+  assetIds: string[]; missing: boolean; busy: boolean;
+  send: (method: string, args?: any) => Promise<any>;
+}) {
+  const [working, setWorking] = useState(false);
+  return <div className="transcript-timing-note">
+    {missing && <span>Silence has not been checked for every source. Gaps show where there are no transcribed words.</span>}
+    <button disabled={busy || working || !assetIds.length} onClick={async () => {
+      setWorking(true);
+      try { for (const assetId of assetIds) if (await send("repairTranscript", { assetId }) === null) break; }
+      finally { setWorking(false); }
+    }}>{working ? "Checking speech timing…" : "Check speech timing"}</button>
+  </div>;
+}
 export function TranscriptionTools({
   assetIds,
   busy,
@@ -129,23 +143,6 @@ export function TranscriptionTools({
         </div>
       )}
       <div>
-        <button
-          disabled={busy || working || !ids.length}
-          title="Detect quiet gaps and repair existing word timing"
-          onClick={async () => {
-            setWorking(true);
-            try {
-              for (const assetId of ids) {
-                const v = await send("repairTranscript", { assetId });
-                if (v === null) break;
-              }
-            } finally {
-              setWorking(false);
-            }
-          }}
-        >
-          Check speech timing
-        </button>
         <button
           className="primary"
           disabled={
