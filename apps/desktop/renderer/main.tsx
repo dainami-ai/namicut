@@ -19,7 +19,13 @@ import {
 } from "../../../packages/project-core/captions";
 import { CaptionTools } from "./caption-tools";
 import { SpeechTimingCheck, TranscriptionTools } from "./transcription-ui";
-import { CanvasLayer, LayoutTools } from "./canvas-tools";
+import { CanvasLayer } from "./canvas-tools";
+import { LayoutPanel, CanvasPanel } from "./layout-panel";
+import {
+  layoutGaps,
+  bladeTime,
+  timelineToolShortcut,
+} from "../../../packages/project-core/layout-presets";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -38,6 +44,7 @@ import {
   LayoutSegment,
 } from "../../../packages/project-core/index";
 import "./style.css";
+import "./layout-panel.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import {
   Splitter,
@@ -94,6 +101,19 @@ function canvasBackground(canvas: Project["canvas"]) {
 const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
+    pointer: <path d="m5 3 14 10-7 1-3 7Z" />,
+    layout: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <rect x="14" y="12" width="6" height="7" rx="1" />
+      </>
+    ),
+    canvas: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="m3 16 6-6 5 5 3-3 4 4" />
+      </>
+    ),
     play: <path d="m8 5 11 7-11 7Z" />,
     pause: (
       <>
@@ -189,6 +209,13 @@ function App() {
   const [cameraMirrored, setCameraMirrored] = useState(false);
   const [overlayTrack, setOverlayTrack] = useState("motion");
   const timelineScroll = useRef<HTMLDivElement>(null);
+  const layoutScroll = useRef<HTMLDivElement>(null);
+  const timelineRef = useRef<HTMLElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const [timelineTool, setTimelineTool] = useState<"select" | "blade">(
+    "select",
+  );
+  const [layoutCursor, setLayoutCursor] = useState(0);
   const [home, setHome] = useState(true);
   const [overview, setOverview] = useState(false);
   const [delivery, setDelivery] = useState<DeliveryManifest>({
@@ -212,8 +239,8 @@ function App() {
   const [previewReady, setPreviewReady] = useState(false);
   const well = useRef<HTMLDivElement>(null);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
-  const [tab, setTab] = useState("media"),
-    [right, setRight] = useState("properties"),
+  const [tab, setTab] = useState("text"),
+    [right, setRight] = useState("layout"),
     [selected, setSelected] = useState(""),
     [time, setTime] = useState(0),
     [playing, setPlaying] = useState(false),
@@ -257,28 +284,80 @@ function App() {
   }, []);
   const p = state.project;
   const total = p ? duration(p) : 0;
+  const timelineWidth = Math.max(
+    900,
+    Math.ceil(Math.max(seconds(total), 12) / 2) * 2 * zoom + 220,
+  );
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
   const activeLayout = p ? evaluateLayout(p, time) : undefined;
-  const layoutTarget = selectedLayout || activeLayout;
+  const layoutTarget = selectedLayout;
   const canvas = p ? evaluatedCanvas(p, time) : undefined;
-  async function changeLayout(value: any, override?: LayoutSegment | null) {
+  const gap = p
+    ? layoutGaps(p, Math.max(total, SECOND)).find(
+        (g) => layoutCursor >= g.start && layoutCursor < g.start + g.duration,
+      )
+    : undefined;
+  const layoutStart = selectedLayout?.start ?? gap?.start ?? layoutCursor;
+  const layoutEnd = selectedLayout
+    ? selectedLayout.start + selectedLayout.duration
+    : gap
+      ? gap.start + gap.duration
+      : layoutStart;
+  useEffect(() => {
+    if (inspectorRef.current) inspectorRef.current.scrollTop = 0;
+  }, [right, selectedLayout?.id, layoutCursor]);
+  useEffect(() => {
+    setSelected("");
+    setLayoutCursor(0);
+    setTimelineTool("select");
+  }, [p?.id]);
+  function openLayout(l?: LayoutSegment, at = time) {
+    setRight("layout");
+    setSelected(l?.id || "");
+    setMulti([]);
+    setLayoutCursor(at);
+    setPlaying(false);
+    if (l && (time < l.start || time >= l.start + l.duration)) seek(l.start);
+    else if (!l) seek(at);
+    if (inspectorRef.current) inspectorRef.current.scrollTop = 0;
+  }
+  async function changeLayout(
+    value: Partial<LayoutSegment>,
+    override?: LayoutSegment | null,
+    resetBackground = false,
+  ) {
     if (!p) return;
-    if (layoutTarget)
-      return edit({ type: "layoutUpdate", id: layoutTarget.id, value });
-    const previous = (p.layouts || [])
-      .filter((l) => l.start + l.duration <= time)
-      .sort((a, b) => b.start - a.start)[0];
-    const next = (p.layouts || [])
-      .filter((l) => l.start > time)
-      .sort((a, b) => a.start - b.start)[0];
-    const start = previous ? previous.start + previous.duration : 0;
-    const end = next?.start ?? Math.max(total, start + SECOND);
+    const target = override === undefined ? selectedLayout : override;
+    if (target) {
+      if (time < target.start || time >= target.start + target.duration)
+        seek(target.start);
+      return edit({
+        type: "layoutUpdate", id: target.id, value, resetBackground,
+      });
+    }
+    const at = override === null ? time : layoutCursor;
+    const range = layoutGaps(p, Math.max(total, SECOND)).find(
+      (g) => at >= g.start && at < g.start + g.duration,
+    );
+    if (!range) {
+      setError("Select a layout section or an empty layout range first.");
+      return;
+    }
     const id = uid();
-    await edit({
+    const result = await edit({
       type: "layoutAdd",
-      layout: { id, name: "Layout", start, duration: end - start, ...value },
+      layout: { id, name: "Layout", ...range, ...value },
     });
-    setSelected(id);
+    if (result?.project) setSelected(id);
+    return result;
+  }
+  async function splitLayout(l: LayoutSegment, at: number) {
+    const result = await edit({ type: "layoutSplit", id: l.id, at });
+    if (result?.project) {
+      const next = evaluateLayout(result.project, at);
+      openLayout(next, at);
+      seek(at);
+    }
   }
   function patchVisual(id: string, value: Partial<Clip>) {
     const c = p?.clips.find((c) => c.id === id);
@@ -461,10 +540,26 @@ function App() {
         return;
       if (
         (e.target as HTMLElement).matches(
-          "input,textarea,select,[role=separator]",
+          "input,textarea,select,[role=separator],[contenteditable=true]",
         )
       )
         return;
+      if (
+        (e.target as HTMLElement).closest(
+          "[contenteditable=true],.transcript,.transcript-words,.modal,[role=dialog]",
+        )
+      )
+        return;
+      const tool = timelineToolShortcut(
+        e,
+        !!timelineRef.current?.contains(document.activeElement),
+      );
+      if (tool) {
+        e.preventDefault();
+        setTimelineTool(tool);
+        return;
+      }
+      if (busy && e.key !== " ") return;
       if (e.code === "Space") {
         e.preventDefault();
         setPlaying((v) => !v);
@@ -510,6 +605,7 @@ function App() {
   }, [
     selected,
     selectedLayout,
+    busy,
     time,
     home,
     overview,
@@ -771,27 +867,29 @@ function App() {
         </div>
       </header>
       <div className="workspace-shell">
-        <ProjectNavigation
-          workspace={state.workspace}
-          projects={projects}
-          current={home ? undefined : p?.id}
-          busy={busy}
-          send={send}
-          onOpen={async (id) => {
-            setPlaying(false);
-            if (await send("open", { id })) {
-              setHome(false);
-              setOverview(true);
-            }
-          }}
-          onNew={(folderId) => beginNew("edit", folderId || null)}
-          onHome={() => {
-            setHome(true);
-            setPlaying(false);
-          }}
-          onWorkspace={chooseWorkspace}
-          onSettings={() => setShowSettings(true)}
-        />
+        {(home || overview) && (
+          <ProjectNavigation
+            workspace={state.workspace}
+            projects={projects}
+            current={home ? undefined : p?.id}
+            busy={busy}
+            send={send}
+            onOpen={async (id) => {
+              setPlaying(false);
+              if (await send("open", { id })) {
+                setHome(false);
+                setOverview(true);
+              }
+            }}
+            onNew={(folderId) => beginNew("edit", folderId || null)}
+            onHome={() => {
+              setHome(true);
+              setPlaying(false);
+            }}
+            onWorkspace={chooseWorkspace}
+            onSettings={() => setShowSettings(true)}
+          />
+        )}
         <div className="document-area">
           {error && (
             <div className="error" role="alert">
@@ -920,197 +1018,43 @@ function App() {
             className={`editor-body ${tab === "text" && transcriptFocus ? "transcript-focus" : ""}`}
             style={{ display: home || overview ? "none" : undefined }}
           >
-            <aside className="library">
-              <nav className="library-tabs">
-                {[
-                  ["media", "Media"],
-                  ["motion", "Overlays"],
-                  ["text", "Transcript"],
-                  ["agent", "Agents"],
-                ].map(([id, label]) => (
-                  <button
-                    key={id}
-                    className={tab === id ? "active" : ""}
-                    onClick={() => setTab(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </nav>
-              <div className="panel-heading" hidden={tab === "text"}>
-                <h2>
-                  {tab === "media"
-                    ? "Project media"
-                    : tab === "motion"
-                      ? "Motion library"
-                      : tab === "text"
-                        ? "Transcript"
-                        : "Your agents"}
-                </h2>
-                <span className="muted">
-                  {tab === "media" ? p?.assets.length || 0 : ""}
-                </span>
+            <nav className="editor-rail" aria-label="Editor panels">
+              {[
+                ["canvas", "Canvas", "canvas"],
+                ["layout", "Layout", "layout"],
+                ["properties", "Clip", "media"],
+                ["media", "Media", "folder"],
+                ["motion", "Overlays", "motion"],
+                ["review", "Review", "comment"],
+                ["agent", "Agents", "agent"],
+              ].map(([id, label, icon]) => (
+                <button
+                  key={id}
+                  aria-pressed={right === id}
+                  onClick={() => {
+                    setTranscriptFocus(false);
+                    if (id === "layout")
+                      openLayout(selectedLayout || activeLayout, time);
+                    else setRight(id);
+                  }}
+                >
+                  <Icon name={icon} />
+                  <span>{label}</span>
+                </button>
+              ))}
+              <button
+                className="rail-settings"
+                aria-label="Settings"
+                title="Settings"
+                onClick={() => setShowSettings(true)}
+              >
+                ⚙
+              </button>
+            </nav>
+            <aside className="library transcript-library">
+              <div className="panel-heading">
+                <h2>TRANSCRIPT</h2>
               </div>
-              {tab === "media" && (
-                <>
-                  <div className="library-actions">
-                    <button
-                      className="primary"
-                      disabled={!p || busy}
-                      onClick={() => {
-                        setRecord(true);
-                        setSources(null);
-                      }}
-                    >
-                      <Icon name="record" /> Record
-                    </button>
-                    <button
-                      disabled={!p || busy}
-                      onClick={() => send("import", { revision: p?.revision })}
-                    >
-                      <Icon name="plus" /> Import
-                    </button>
-                  </div>
-                  {p && (
-                    <Scenes
-                      compact
-                      project={p}
-                      selected={activeScene}
-                      onSelect={setSceneId}
-                      onRecord={() => {
-                        setRecord(true);
-                        setSources(null);
-                      }}
-                      edit={edit}
-                      busy={busy}
-                    />
-                  )}
-                  <div className="section-label">
-                    ALL SOURCES <span>{p?.takes.length || 0} takes</span>
-                  </div>
-                  <div className="asset-list">
-                    {p?.assets.map((a) => (
-                      <button
-                        className="asset-card"
-                        key={a.id}
-                        onClick={() => {
-                          const c = p.clips.find((c) => c.assetId === a.id);
-                          if (c) {
-                            setSelected(c.id);
-                            seek(c.start);
-                          }
-                        }}
-                        onDoubleClick={() =>
-                          edit({ type: "insert", assetId: a.id })
-                        }
-                      >
-                        <div className={`asset-thumb ${a.kind}`}>
-                          {a.kind === "video" ? (
-                            <video
-                              src={mediaURL(a.id)}
-                              preload="metadata"
-                              muted
-                            />
-                          ) : a.kind === "image" ? (
-                            <img src={mediaURL(a.id)} />
-                          ) : (
-                            <Icon name="audio" size={26} />
-                          )}
-                          <span className="asset-duration">
-                            {timecode(a.duration)}
-                          </span>
-                        </div>
-                        <strong>{a.name}</strong>
-                        <small>
-                          {a.width
-                            ? `${a.width} × ${a.height}`
-                            : "Audio source"}
-                          {a.takeId ? " · Take" : ""}
-                        </small>
-                      </button>
-                    ))}
-                    {!p?.assets.length && (
-                      <div className="empty-library">
-                        <Icon name="media" size={30} />
-                        <p>Your recordings and imports live here.</p>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-              {tab === "motion" && (
-                <>
-                  <div className="library-connect">
-                    <button
-                      disabled={!state.workspace || busy}
-                      onClick={async () => {
-                        const result = await send("library");
-                        if (result) {
-                          const last = result.libraries?.at(-1);
-                          if (last && !last.templates.length)
-                            setError(
-                              "No motion templates found. Select a folder containing template.json and index.html. Brand guidance files remain available to your agent.",
-                            );
-                        }
-                      }}
-                    >
-                      <Icon name="folder" size={14} /> Add folder
-                    </button>
-                  </div>
-                  <label className="overlay-choice">
-                    Add to
-                    <select
-                      value={overlayTrack}
-                      onChange={(e) => setOverlayTrack(e.target.value)}
-                    >
-                      {p?.tracks
-                        .filter((t) => t.kind === "motion")
-                        .map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <div className="template-list">
-                    {state.templates.map((t) => (
-                      <TemplateCard
-                        key={t.id}
-                        template={t}
-                        disabled={!p || busy}
-                        onAdd={async () => {
-                          const v = await send("motion", {
-                            templateId: t.id,
-                            trackId: overlayTrack,
-                            start: time,
-                            revision: p?.revision,
-                          });
-                          if (v?.project) {
-                            setSelected(v.project.clips.at(-1).id);
-                            setRight("properties");
-                          }
-                        }}
-                      />
-                    ))}
-                  </div>
-                  <details className="template-help">
-                    <summary>Using templates</summary>
-                    <p>
-                      Add a motion to the timeline, select it and change its
-                      text, colour or timing in Clip. Save as template keeps a
-                      reusable copy in a folder you choose. Folder templates
-                      contain template.json and index.html.
-                    </p>
-                  </details>
-                  <div className="library-footer">
-                    {state.libraries?.map((l) => (
-                      <div key={l.path} title={l.path}>
-                        {l.path.split("/").at(-1)}
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
               {tab === "text" && (
                 <>
                   <div className="transcript-view-toolbar">
@@ -1231,16 +1175,10 @@ function App() {
                   </div>
                 </>
               )}
-              {tab === "agent" && (
-                <AgentSetup
-                  enabled={state.mcpEnabled}
-                  workspace={state.workspace}
-                  send={send}
-                />
-              )}
             </aside>
             <Splitter
-              label="Media panel width"
+              label="Transcript panel width"
+              reverse
               value={leftWidth}
               min={210}
               max={Math.min(420, window.innerWidth - rightWidth - 350)}
@@ -1468,11 +1406,10 @@ function App() {
             </main>
             {!(transcriptFocus && tab === "text") && (
               <Splitter
-                label="Inspector width"
+                label="Layout panel width"
                 value={rightWidth}
                 min={230}
                 max={Math.min(400, window.innerWidth - leftWidth - 350)}
-                reverse
                 onChange={(v) => {
                   setRightWidth(v);
                   localStorage.setItem("rightWidth", String(v));
@@ -1481,28 +1418,26 @@ function App() {
             )}
             <aside
               className="inspector"
+              ref={inspectorRef}
               style={{
                 display: transcriptFocus && tab === "text" ? "none" : undefined,
               }}
             >
-              <div className="inspector-tabs">
-                {["properties", "canvas", "review"].map((t) => (
-                  <button
-                    className={right === t ? "active" : ""}
-                    key={t}
-                    onClick={() => setRight(t)}
-                  >
-                    {t === "properties"
-                      ? "Clip"
-                      : t === "canvas"
-                        ? "Canvas"
-                        : "Review"}
-                    {t === "review" && p?.comments.length ? (
-                      <span>{p.comments.length}</span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
+              {!["layout", "canvas"].includes(right) && (
+                <div className="panel-heading">
+                  <h2>
+                    {
+                      {
+                        properties: "CLIP",
+                        media: "PROJECT MEDIA",
+                        motion: "OVERLAYS",
+                        agent: "AGENTS",
+                        review: "REVIEW",
+                      }[right]
+                    }
+                  </h2>
+                </div>
+              )}
               {right === "properties" &&
                 (selectedCaption ? (
                   <div className="inspector-content" key={selectedCaption.id}>
@@ -1762,90 +1697,201 @@ function App() {
                   </div>
                 ))}
               {right === "canvas" && p && (
-                <div className="inspector-content">
-                  <span className="section-label">OUTPUT CANVAS</span>
-
-                  <div className="field-grid">
-                    <Field
-                      label="Width (px)"
-                      value={p.canvas.width}
-                      onSave={(v) =>
-                        edit({ type: "canvas", value: { width: v } })
-                      }
-                    />
-                    <Field
-                      label="Height (px)"
-                      value={p.canvas.height}
-                      onSave={(v) =>
-                        edit({ type: "canvas", value: { height: v } })
-                      }
-                    />
-                    <Field
-                      label="Frames / second"
-                      value={p.canvas.fps}
-                      onSave={(v) =>
-                        edit({ type: "canvas", value: { fps: v } })
-                      }
-                    />
+                <CanvasPanel
+                  project={p}
+                  time={time}
+                  send={send}
+                  edit={edit}
+                  busy={busy}
+                />
+              )}
+              {right === "layout" && p && (
+                <LayoutPanel
+                  key={p.id + ":" + (selectedLayout?.id || layoutStart)}
+                  project={p}
+                  target={layoutTarget}
+                  start={layoutStart}
+                  end={layoutEnd}
+                  workspace={state.workspace}
+                  send={send}
+                  edit={edit}
+                  busy={busy || layoutEnd <= layoutStart}
+                  change={(value, reset) => changeLayout(value, undefined, reset)}
+                  resetBackground={async () => {
+                    if (selectedLayout)
+                      return edit({
+                        type: "layoutBackgroundReset",
+                        id: selectedLayout.id,
+                      });
+                  }}
+                />
+              )}
+              {right === "media" && (
+                <>
+                  <div className="library-actions">
+                    <button
+                      className="primary"
+                      disabled={!p || busy}
+                      onClick={() => {
+                        setRecord(true);
+                        setSources(null);
+                      }}
+                    >
+                      <Icon name="record" /> Record
+                    </button>
+                    <button
+                      disabled={!p || busy}
+                      onClick={() => send("import", { revision: p?.revision })}
+                    >
+                      <Icon name="plus" /> Import
+                    </button>
                   </div>
-                  <span className="section-label">
-                    {layoutTarget ? "LAYOUT SECTION" : "LAYOUT"}
-                  </span>
-                  {selectedLayout && (
-                    <div className="layout-selection-actions">
-                      <button
-                        disabled={
-                          time <= selectedLayout.start ||
-                          time >=
-                            selectedLayout.start + selectedLayout.duration ||
-                          busy
-                        }
-                        onClick={() =>
-                          edit({
-                            type: "layoutSplit",
-                            id: selectedLayout.id,
-                            at: time,
-                          })
-                        }
-                      >
-                        Split at playhead
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          edit({
-                            type: "layoutDuplicate",
-                            id: selectedLayout.id,
-                            start: Math.max(
-                              ...(p.layouts || []).map(
-                                (l) => l.start + l.duration,
-                              ),
-                            ),
-                          })
-                        }
-                      >
-                        Duplicate
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          edit({ type: "layoutRemove", id: selectedLayout.id })
-                        }
-                      >
-                        Delete section
-                      </button>
-                    </div>
+                  {p && (
+                    <Scenes
+                      compact
+                      project={p}
+                      selected={activeScene}
+                      onSelect={setSceneId}
+                      onRecord={() => {
+                        setRecord(true);
+                        setSources(null);
+                      }}
+                      edit={edit}
+                      busy={busy}
+                    />
                   )}
-                  <LayoutTools
-                    project={p}
-                    edit={edit}
-                    send={send}
-                    workspace={state.workspace}
-                    time={time}
-                    target={layoutTarget}
-                    change={changeLayout}
-                  />
-                </div>
+                  <div className="section-label">
+                    ALL SOURCES <span>{p?.takes.length || 0} takes</span>
+                  </div>
+                  <div className="asset-list">
+                    {p?.assets.map((a) => (
+                      <button
+                        className="asset-card"
+                        key={a.id}
+                        onClick={() => {
+                          const c = p.clips.find((c) => c.assetId === a.id);
+                          if (c) {
+                            setSelected(c.id);
+                            seek(c.start);
+                          }
+                        }}
+                        onDoubleClick={() =>
+                          edit({ type: "insert", assetId: a.id })
+                        }
+                      >
+                        <div className={`asset-thumb ${a.kind}`}>
+                          {a.kind === "video" ? (
+                            <video
+                              src={mediaURL(a.id)}
+                              preload="metadata"
+                              muted
+                            />
+                          ) : a.kind === "image" ? (
+                            <img src={mediaURL(a.id)} />
+                          ) : (
+                            <Icon name="audio" size={26} />
+                          )}
+                          <span className="asset-duration">
+                            {timecode(a.duration)}
+                          </span>
+                        </div>
+                        <strong>{a.name}</strong>
+                        <small>
+                          {a.width
+                            ? `${a.width} × ${a.height}`
+                            : "Audio source"}
+                          {a.takeId ? " · Take" : ""}
+                        </small>
+                      </button>
+                    ))}
+                    {!p?.assets.length && (
+                      <div className="empty-library">
+                        <Icon name="media" size={30} />
+                        <p>Your recordings and imports live here.</p>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+              {right === "motion" && (
+                <>
+                  <div className="library-connect">
+                    <button
+                      disabled={!state.workspace || busy}
+                      onClick={async () => {
+                        const result = await send("library");
+                        if (result) {
+                          const last = result.libraries?.at(-1);
+                          if (last && !last.templates.length)
+                            setError(
+                              "No motion templates found. Select a folder containing template.json and index.html. Brand guidance files remain available to your agent.",
+                            );
+                        }
+                      }}
+                    >
+                      <Icon name="folder" size={14} /> Add folder
+                    </button>
+                  </div>
+                  <label className="overlay-choice">
+                    Add to
+                    <select
+                      value={overlayTrack}
+                      onChange={(e) => setOverlayTrack(e.target.value)}
+                    >
+                      {p?.tracks
+                        .filter((t) => t.kind === "motion")
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <div className="template-list">
+                    {state.templates.map((t) => (
+                      <TemplateCard
+                        key={t.id}
+                        template={t}
+                        disabled={!p || busy}
+                        onAdd={async () => {
+                          const v = await send("motion", {
+                            templateId: t.id,
+                            trackId: overlayTrack,
+                            start: time,
+                            revision: p?.revision,
+                          });
+                          if (v?.project) {
+                            setSelected(v.project.clips.at(-1).id);
+                            setRight("properties");
+                          }
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <details className="template-help">
+                    <summary>Using templates</summary>
+                    <p>
+                      Add a motion to the timeline, select it and change its
+                      text, colour or timing in Clip. Save as template keeps a
+                      reusable copy in a folder you choose. Folder templates
+                      contain template.json and index.html.
+                    </p>
+                  </details>
+                  <div className="library-footer">
+                    {state.libraries?.map((l) => (
+                      <div key={l.path} title={l.path}>
+                        {l.path.split("/").at(-1)}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              {right === "agent" && (
+                <AgentSetup
+                  enabled={state.mcpEnabled}
+                  workspace={state.workspace}
+                  send={send}
+                />
               )}
               {right === "review" && (
                 <div className="review-panel">
@@ -1936,12 +1982,43 @@ function App() {
             />
           )}
           <section
-            className="timeline"
+            className={`timeline tool-${timelineTool}`}
+            ref={timelineRef}
+            tabIndex={0}
+            onMouseDownCapture={(e) => {
+              if (
+                !(e.target as HTMLElement).closest(
+                  "input,select,textarea,button",
+                )
+              )
+                e.currentTarget.focus({ preventScroll: true });
+            }}
             style={{ display: home || overview ? "none" : undefined }}
           >
             <div className="timeline-toolbar">
               <div>
-                <strong>Timeline</strong>
+                <div
+                  className="timeline-tools"
+                  role="group"
+                  aria-label="Timeline tool"
+                >
+                  <button
+                    title="Select (Ctrl+A)"
+                    aria-label="Select tool"
+                    aria-pressed={timelineTool === "select"}
+                    onClick={() => setTimelineTool("select")}
+                  >
+                    <Icon name="pointer" size={16} />
+                  </button>
+                  <button
+                    title="Blade (Ctrl+B or ⌘B)"
+                    aria-label="Blade tool"
+                    aria-pressed={timelineTool === "blade"}
+                    onClick={() => setTimelineTool("blade")}
+                  >
+                    <Icon name="cut" size={16} />
+                  </button>
+                </div>
                 <button
                   disabled={!p || busy}
                   onClick={() => edit({ type: "overlayTrack" })}
@@ -1966,10 +2043,12 @@ function App() {
                 <button
                   disabled={(!clip && !selectedLayout) || busy}
                   onClick={() =>
-                    edit({ type: "split", id: selected, at: time })
+                    selectedLayout
+                      ? splitLayout(selectedLayout, time)
+                      : edit({ type: "split", id: selected, at: time })
                   }
                 >
-                  <Icon name="cut" size={15} /> Split
+                  Split at playhead
                 </button>
                 <button
                   disabled={(!clip && !selectedLayout) || busy}
@@ -2026,10 +2105,17 @@ function App() {
                 </span>
               </div>
             </div>
-            <div className="timeline-scroll" ref={timelineScroll}>
+            <div
+              className="timeline-scroll"
+              ref={timelineScroll}
+              onScroll={(e) => {
+                if (layoutScroll.current)
+                  layoutScroll.current.scrollLeft = e.currentTarget.scrollLeft;
+              }}
+            >
               <div
                 className="timeline-content"
-                style={{ width: Math.max(900, seconds(total) * zoom + 220) }}
+                style={{ width: timelineWidth }}
               >
                 <div
                   className="ruler"
@@ -2058,93 +2144,13 @@ function App() {
                     ),
                   )}
                 </div>
-                {p && (
-                  <div className="track track-layouts">
-                    <div className="track-label">
-                      <span>Layouts</span>
-                      <button
-                        title="Add layout section"
-                        disabled={busy}
-                        onClick={() => {
-                          setRight("canvas");
-                          setSelected("");
-                          if (
-                            activeLayout &&
-                            time > activeLayout.start &&
-                            time < activeLayout.start + activeLayout.duration
-                          ) {
-                            void edit({
-                              type: "layoutSplit",
-                              id: activeLayout.id,
-                              at: time,
-                            }).then((v) => {
-                              if (v?.project)
-                                setSelected(
-                                  evaluateLayout(v.project, time)?.id || "",
-                                );
-                            });
-                          } else if (activeLayout) setSelected(activeLayout.id);
-                          else void changeLayout({ name: "Layout" }, null);
-                        }}
-                      >
-                        +
-                      </button>
-                    </div>
-                    {(p.layouts || []).map((l) => (
-                      <TimelineClip
-                        key={l.id}
-                        clip={{
-                          id: l.id,
-                          name: l.name || "Layout",
-                          start: l.start,
-                          duration: l.duration,
-                          in: l.start,
-                          trackId: "layouts",
-                          rect: fullRect(),
-                          fit: "contain",
-                          volume: 0,
-                          muted: true,
-                        }}
-                        sourceDuration={Math.max(total, l.start + l.duration)}
-                        zoom={zoom}
-                        selected={selected === l.id}
-                        disabled={busy}
-                        onSelect={() => {
-                          setSelected(l.id);
-                          setRight("canvas");
-                          if (time < l.start || time >= l.start + l.duration)
-                            seek(l.start);
-                        }}
-                        onSeek={seek}
-                        onPatch={(v) =>
-                          edit({
-                            type: "layoutUpdate",
-                            id: l.id,
-                            value: {
-                              ...(v.start !== undefined
-                                ? { start: v.start }
-                                : {}),
-                              ...(v.duration !== undefined
-                                ? { duration: v.duration }
-                                : {}),
-                            },
-                          })
-                        }
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          setSelected(l.id);
-                          setRight("canvas");
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
                 {!!p?.captions?.length && (
                   <div className="track track-captions">
                     <div className="track-label">CC Captions</div>
                     {p.captions.map((c) => (
                       <TimelineClip
                         key={c.id}
+                        cutMode={timelineTool === "blade"}
                         clip={{
                           id: c.id,
                           name: c.text,
@@ -2272,6 +2278,11 @@ function App() {
                           <TimelineClip
                             key={c.id}
                             clip={c}
+                            cutMode={timelineTool === "blade"}
+                            fps={p.canvas.fps}
+                            onCut={(at) =>
+                              edit({ type: "split", id: c.id, at })
+                            }
                             asset={p.assets.find((a) => a.id === c.assetId)}
                             sourceDuration={
                               c.motionId
@@ -2338,6 +2349,98 @@ function App() {
                 >
                   <span />
                 </div>
+              </div>
+            </div>
+            <div
+              className="timeline-layout-scroll"
+              ref={layoutScroll}
+              onWheel={(e) => {
+                if (timelineScroll.current)
+                  timelineScroll.current.scrollLeft +=
+                    e.deltaX || (e.shiftKey ? e.deltaY : 0);
+              }}
+            >
+              <div
+                className="track track-layouts"
+                style={{ width: timelineWidth }}
+              >
+                <div className="track-label">
+                  <Icon name="layout" size={14} />
+                  <span>Layout</span>
+                  <button
+                    title={
+                      activeLayout
+                        ? "Select layout at playhead"
+                        : "Add layout in gap"
+                    }
+                    aria-label="Layout at playhead"
+                    disabled={busy}
+                    onClick={() => openLayout(activeLayout, time)}
+                  >
+                    +
+                  </button>
+                </div>
+                {p &&
+                  layoutGaps(p, Math.max(total, SECOND)).map((g) => (
+                    <button
+                      className="layout-gap"
+                      key={g.start}
+                      style={{
+                        left: 144 + seconds(g.start) * zoom,
+                        width: Math.max(8, seconds(g.duration) * zoom),
+                      }}
+                      title="Default layout · click to choose a layout for this range"
+                      onClick={() => openLayout(undefined, g.start)}
+                    >
+                      Default layout
+                    </button>
+                  ))}
+                {(p?.layouts || []).map((l) => (
+                  <TimelineClip
+                    key={l.id}
+                    clip={{
+                      id: l.id,
+                      name: l.name || "Layout",
+                      start: l.start,
+                      duration: l.duration,
+                      in: l.start,
+                      trackId: "layouts",
+                      rect: fullRect(),
+                      fit: "contain",
+                      volume: 0,
+                      muted: true,
+                    }}
+                    zoom={zoom}
+                    selected={selected === l.id}
+                    disabled={busy}
+                    sourceDuration={Math.max(total, l.start + l.duration)}
+                    cutMode={timelineTool === "blade"}
+                    fps={p?.canvas.fps}
+                    onCut={(at) => splitLayout(l, at)}
+                    onSelect={() => openLayout(l)}
+                    onSeek={seek}
+                    onPatch={(v) =>
+                      edit({
+                        type: "layoutUpdate",
+                        id: l.id,
+                        value: {
+                          ...(v.start !== undefined ? { start: v.start } : {}),
+                          ...(v.duration !== undefined
+                            ? { duration: v.duration }
+                            : {}),
+                        },
+                      })
+                    }
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      openLayout(l);
+                    }}
+                  />
+                ))}
+                <div
+                  className="playhead"
+                  style={{ left: 144 + seconds(time) * zoom }}
+                />
               </div>
             </div>
           </section>
@@ -2861,6 +2964,9 @@ function MotionFrame({ motion, time }: { motion: Motion; time: number }) {
   );
 }
 function TimelineClip({
+  cutMode = false,
+  fps = 30,
+  onCut,
   onContextMenu,
   clip,
   sourceDuration = Infinity,
@@ -2872,6 +2978,9 @@ function TimelineClip({
   onSeek,
   onPatch,
 }: {
+  cutMode?: boolean;
+  fps?: number;
+  onCut?: (time: number) => unknown;
   clip: Clip;
   sourceDuration?: number;
   asset?: Project["assets"][number];
@@ -2883,6 +2992,7 @@ function TimelineClip({
   onSeek: (time: number) => void;
   onPatch: (value: Partial<Clip>) => unknown;
 }) {
+  const [hoverCut, setHoverCut] = useState<number | null>(null);
   const [delta, setDelta] = useState(0),
     [mode, setMode] = useState("move");
   const cleanup = useRef<(() => void) | null>(null);
@@ -2892,6 +3002,20 @@ function TimelineClip({
     e.preventDefault();
     e.stopPropagation();
     cleanup.current?.();
+    if (cutMode) {
+      const box = (e.currentTarget as HTMLElement)
+        .closest(".timeline-clip")!
+        .getBoundingClientRect();
+      const at = bladeTime(
+        clip.start,
+        clip.duration,
+        e.clientX - box.left,
+        zoom,
+        fps,
+      );
+      if (at !== null) onCut?.(at);
+      return;
+    }
     onSelect(e.shiftKey || e.metaKey || e.ctrlKey);
     const origin = e.clientX;
     const element = (e.currentTarget as HTMLElement).closest(".timeline-clip")!;
@@ -2957,9 +3081,40 @@ function TimelineClip({
         left: 144 + seconds(startTime) * zoom,
         width: Math.max(8, seconds(len) * zoom),
       }}
+      data-clip-id={clip.id}
+      role="button"
+      tabIndex={0}
+      aria-label={clip.name}
+      aria-pressed={selected}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      onMouseMove={(e) => {
+        if (cutMode && onCut)
+          setHoverCut(
+            bladeTime(
+              clip.start,
+              clip.duration,
+              e.clientX - e.currentTarget.getBoundingClientRect().left,
+              zoom,
+              fps,
+            ),
+          );
+      }}
+      onMouseLeave={() => setHoverCut(null)}
+      data-cuttable={!!onCut}
       onContextMenu={onContextMenu}
       onMouseDown={(e) => start(e, "move")}
     >
+      {cutMode && hoverCut !== null && (
+        <i
+          className="blade-guide"
+          style={{ left: seconds(hoverCut - clip.start) * zoom }}
+        />
+      )}
       <span className="trim left" onMouseDown={(e) => start(e, "left")} />
       {asset?.hasAudio && (
         <Waveform

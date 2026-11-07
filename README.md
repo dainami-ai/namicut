@@ -35,7 +35,7 @@ license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). 
 - Floating recording bar with elapsed time, pause/resume and Finish; editor/control windows are
   excluded from display recordings. Completed takes return to their project timeline.
 - Direct canvas move, corner resize (Shift preserves aspect) and drag-to-crop, with reset.
-- Fourteen layout presets, solid and gradient backgrounds, window frames, circular camera masks, and saved workspace layouts.
+- Visual layout presets for timed sections, a bottom-pinned orange Layout lane, separate Canvas backgrounds, source properties and saved workspace layouts.
 - 0.25×–4× clip speed with pitch-preserving audio export, speed-aware source trims and transcript cuts.
 - Duplicate clips, frame stepping, range ripple cuts and clearer normalized audio waveforms.
 - Projects home with record, import and blank-project entry points; each video has its own folder.
@@ -125,7 +125,7 @@ The default paragraph transcript combines audible microphone, system audio and i
 
 Speed changes preserve the selected source interval. Linked sources move, split, trim, duplicate, delete and retime together, preserving recorded offsets. Right-click to unlink or group selected clips. Intact legacy recordings gain links on migration; older takes already split, copied or independently moved remain unlinked to preserve those edits. Transcript words follow edited occurrences, so cutting one repeated take does not cut every copy. Generated captions belong to exact source occurrences and follow moves, splits, trims, speed changes and deletion. Partially cutting a caption preserves its manually edited text; Update captions rebuilds wording from the remaining transcript.
 
-Layout presets affect screen and camera clips across the project. Saved layouts retain rectangles, frame/mask choices and background theme; individual crops remain on each clip. Seven entrance presets (fade, four slide directions, two wipes) share preview/export timing. These are clip entrances, not a full between-clip transition editor.
+Layout presets affect the selected timeline section. Saved layouts retain screen/camera visibility, placement, crop, fit, decoration and background inheritance or override. Seven entrance presets (fade, four slide directions, two wipes) share preview/export timing. These are clip entrances, not a full between-clip transition editor.
 
 ## Agent connection
 
@@ -191,7 +191,9 @@ Capture uses one host clock and timestamp-based pause intervals. Audio fills sam
 
 Each sidebar video opens an Overview. The Editor tab holds the working timeline; Overview previews completed exports and lets you explicitly select one as the final. `delivery.nami.json` records immutable export paths, source revision, dimensions, duration and final selection. Later edits do not replace the final. Publishing, scheduling and analytics are not implemented yet.
 
-The Layouts lane stores non-overlapping timed sections in `project.nami.json`. Add a section in a gap, or use + inside a section to split it at the playhead. Select, drag, trim, split, duplicate or delete sections; transcript ripple cuts also retime layouts. Screen and camera arrangement, crop, visibility, shape, device frame, shadow, padding and background are evaluated by the same functions in preview and export. Sections switch immediately; smooth layout interpolation is not yet implemented. Regions without a section use the base canvas and clip settings.
+The orange Layout lane stays beneath the vertically scrolling media lanes and stores non-overlapping timed sections in `project.nami.json`. Click a section to open its Layout gallery and Properties. Choose a preset in a Default layout gap to create a section, or use Split at playhead. The compact Select/Blade tools show shortcuts in tooltips: Ctrl+B (also Cmd+B on Mac) enters Blade; clicking splits a section or linked media group. Ctrl+A returns to Select while the timeline has focus; Escape also exits Blade. Text editing and Cmd+A keep their normal behavior. Select, drag, trim, split, duplicate or delete sections; transcript ripple cuts also retime layouts. Screen and camera arrangement, crop, visibility, shape, device frame, shadow, padding and background are evaluated by the same functions in preview and export. Sections switch immediately; smooth layout interpolation is not yet implemented. Regions without a section use the base canvas and clip settings.
+
+Canvas controls the whole-video format and default background; Layout can override the background for just one section or reset to inherit it. Screen fill and Camera cover the output edge to edge with no frame or padding; Inset intentionally reveals the background. Auto chooses a corner camera when both sources exist, otherwise the available source. The gallery has All, Favorites, Project (including saved layouts), and Built-in filters.
 
 Backgrounds include solids, gradients and 19 original vector wallpapers inspired by classic desktop eras: Aqua, aurora, galaxy, alpine, dunes and waves. Apple wallpaper choices come from installed files and the Mac's official Apple desktop-picture catalog; availability depends on macOS. Download-marked choices fetch from Apple's CDN only when selected, then copy a still image into the video project's media folder. Apple's artwork is not bundled in this repository. Your own PNG/JPEG/WebP/HEIC backgrounds are also copied into the project. Dynamic wallpapers are used as stills. Saved layout presets live in `.nami-editor/layouts.json`; their custom images are copied into `.nami-editor/layout-assets/` for reuse across videos in the workspace.
 

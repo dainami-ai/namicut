@@ -145,7 +145,7 @@ function state() {
       },
       crop: "normalized source rectangle",
       layout:
-        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value}; layoutSplit {id,at}; layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Uncovered ranges use base canvas/clip settings. Nullable wallpaperId/backgroundAssetId reset themes.",
+        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id,at}; layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Uncovered ranges use base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
       recording: "human-controlled desktop selection",
       transcription: "local word timestamps",
       scenes:
@@ -338,7 +338,8 @@ async function dispatch(
       const screen = store.project.clips.find(
         (c) => c.trackId === "video",
       )?.rect;
-      if (!screen) throw new Error("Add a video before saving a layout");
+      if (!screen && !store.project.clips.some((c) => c.trackId === "camera"))
+        throw new Error("Add a screen or camera before saving a layout");
       const camera = store.project.clips.find((c) => c.trackId === "camera")
         ?.rect || { x: 0.73, y: 0.66, width: 0.24, height: 0.3 };
       let rows: any[] = [];
@@ -370,11 +371,14 @@ async function dispatch(
         backgroundAssetId: undefined,
         backgroundFile,
         name,
-        screen: a.layout?.screen || screen,
+        screen: a.layout?.screen || screen || { x: 0, y: 0, width: 1, height: 1 },
         camera: a.layout?.camera || camera,
-        background: a.layout?.background || store.project.canvas.background,
-        backdrop:
-          a.layout?.backdrop || store.project.canvas.backdrop || "solid",
+        background: a.layout?.inheritBackground
+          ? undefined
+          : a.layout?.background || store.project.canvas.background,
+        backdrop: a.layout?.inheritBackground
+          ? undefined
+          : a.layout?.backdrop || store.project.canvas.backdrop || "solid",
         screenAppearance: store.project.clips.find((c) => c.trackId === "video")
           ?.appearance || { shape: "rectangle", frame: "none" },
         cameraAppearance: store.project.clips.find(

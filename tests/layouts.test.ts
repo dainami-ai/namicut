@@ -15,6 +15,15 @@ import {
   layoutBoundaries,
 } from "../packages/project-core/layouts";
 import { frameGeometry, frameSVG } from "../packages/project-core/visuals";
+import {
+  makeLayoutPreset,
+  layoutSourceClip,
+  layoutGaps,
+  bladeTime,
+  timelineToolShortcut,
+  hasBackgroundOverride,
+  squareSource,
+} from "../packages/project-core/layout-presets";
 const rect = { x: 0.1, y: 0.1, width: 0.8, height: 0.8 };
 function project() {
   return apply(
@@ -198,4 +207,159 @@ test("all frame geometries retain positive source area and original SVG chrome",
     assert(g.margin > 0);
     assert(frameSVG(c, 400, 240).startsWith("<svg"));
   }
+});
+
+test("fullscreen resets all inherited decoration and hides the other source", () => {
+  const p = project();
+  p.clips[0].appearance = {
+    shape: "circle",
+    frame: "macbook",
+    padding: 0.15,
+    shadow: 0.8,
+    cornerRadius: 0.2,
+  };
+  p.clips.push({ ...p.clips[0], id: "camera", trackId: "camera" });
+  for (const id of ["screen", "camera"] as const) {
+    const preset = makeLayoutPreset(p, id, 0, ticks(12));
+    const q = apply(
+      p,
+      {
+        type: "layoutAdd",
+        layout: { id: "full", start: 0, duration: ticks(12), ...preset },
+      },
+      p.revision,
+    );
+    const c = evaluatedClip(q, q.clips[id === "screen" ? 0 : 1], 0);
+    assert.equal(c.fit, "cover");
+    assert.deepEqual(c.rect, { x: 0, y: 0, width: 1, height: 1 });
+    const g = frameGeometry(c, 640, 360);
+    assert.equal(g.margin, 0);
+    assert.equal(g.radius, 0);
+    assert.equal(c.appearance?.frame, "none");
+    assert.equal(c.appearance?.padding, 0);
+    assert.equal(
+      evaluatedClip(q, q.clips[id === "screen" ? 1 : 0], 0).layoutVisible,
+      false,
+    );
+  }
+});
+test("section presets resolve the active occurrence and retain its source crop", () => {
+  const p = project(),
+    first = p.clips[0];
+  first.duration = ticks(4);
+  const crop = { x: 0.2, y: 0.1, width: 0.6, height: 0.7 };
+  p.clips.push({
+    ...first,
+    id: "later",
+    start: ticks(4),
+    duration: ticks(8),
+    crop,
+  });
+  assert.equal(layoutSourceClip(p, "screen", ticks(6), ticks(10))?.id, "later");
+  assert.deepEqual(
+    makeLayoutPreset(p, "screen", ticks(6), ticks(10)).screen?.crop,
+    crop,
+  );
+  assert.throws(() => makeLayoutPreset(p, "circle", 0, ticks(4)), /needs/);
+  assert.equal(makeLayoutPreset(p, "auto", 0, ticks(4)).camera?.visible, false);
+});
+test("camera circle is physically square for portrait, square and landscape canvases", () => {
+  for (const [width, height] of [
+    [1920, 1080],
+    [1080, 1920],
+    [1080, 1080],
+  ]) {
+    const p = project();
+    p.canvas = { ...p.canvas, width, height };
+    p.clips.push({ ...p.clips[0], id: "cam", trackId: "camera" });
+    const r = makeLayoutPreset(p, "circle", 0, ticks(12)).camera!.rect;
+    assert(Math.abs(r.width * width - r.height * height) < 1e-9);
+    assert(r.x >= 0 && r.y >= 0 && r.x + r.width <= 1 && r.y + r.height <= 1);
+    const sq = squareSource(
+      { rect: { x: 0.2, y: 0.3, width: 0.5, height: 0.4 } },
+      width / height,
+    ).rect;
+    assert(Math.abs(sq.width * width - sq.height * height) < 1e-9);
+    assert(Math.abs(sq.x + sq.width / 2 - 0.45) < 1e-9);
+  }
+});
+test("background reset removes overrides atomically and follows later canvas edits", () => {
+  let p = add(project());
+  assert(hasBackgroundOverride(p.layouts![0]));
+  p = apply(p, { type: "layoutBackgroundReset", id: "layout" }, p.revision);
+  assert(!hasBackgroundOverride(p.layouts![0]));
+  p = apply(
+    p,
+    { type: "canvas", value: { background: "#abcdef", backdrop: "forest" } },
+    p.revision,
+  );
+  assert.equal(evaluatedCanvas(p, ticks(3)).background, "#abcdef");
+  assert.equal(evaluatedCanvas(p, ticks(3)).backdrop, "forest");
+  assert.throws(
+    () =>
+      apply(p, { type: "layoutBackgroundReset", id: "missing" }, p.revision),
+    /not found/,
+  );
+});
+test("layout gaps remain explicit around sections and after appending media", () => {
+  const p = add(project(), 2, 4);
+  assert.deepEqual(layoutGaps(p, ticks(14)), [
+    { start: 0, duration: ticks(2) },
+    { start: ticks(6), duration: ticks(8) },
+  ]);
+  assert.deepEqual(layoutGaps(p, ticks(1)), [{ start: 0, duration: ticks(1) }]);
+});
+test("blade uses clip-local pixels at all zooms, frame boundaries, and rejects edges", () => {
+  for (const zoom of [15, 55, 150]) {
+    assert.equal(bladeTime(ticks(5), ticks(8), zoom * 3, zoom, 30), ticks(8));
+    assert.equal(bladeTime(ticks(5), ticks(8), 0, zoom, 30), null);
+    assert.equal(bladeTime(ticks(5), ticks(8), zoom * 8, zoom, 30), null);
+  }
+  assert.equal(bladeTime(0, ticks(1), 55 * 0.106, 55, 30), 100000);
+  assert.equal(bladeTime(0, ticks(1), 55 * 0.106, 55, 60), 100000);
+  assert.equal(bladeTime(0, ticks(1), NaN, 55, 30), null);
+});
+test("tool shortcuts are timeline-scoped and preserve Cmd+A", () => {
+  const key = {
+    key: "b",
+    ctrlKey: true,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+  };
+  assert.equal(timelineToolShortcut(key, true), "blade");
+  assert.equal(timelineToolShortcut(key, false), null);
+  assert.equal(timelineToolShortcut({ ...key, key: "a" }, true), "select");
+  assert.equal(
+    timelineToolShortcut(
+      { ...key, key: "a", ctrlKey: false, metaKey: true },
+      true,
+    ),
+    null,
+  );
+  assert.equal(timelineToolShortcut({ ...key, shiftKey: true }, true), null);
+});
+
+test("applying a saved style resets background intent in one revision", () => {
+  const before = add(project());
+  const after = apply(
+    before,
+    {
+      type: "layoutUpdate",
+      id: "layout",
+      resetBackground: true,
+      value: {
+        name: "Saved inheriting layout",
+        ...makeLayoutPreset(before, "screen", 0, ticks(12)),
+      },
+    },
+    before.revision,
+  );
+  assert.equal(after.revision, before.revision + 1);
+  assert(!hasBackgroundOverride(after.layouts![0]));
+  assert(hasBackgroundOverride(before.layouts![0]));
+  assert.equal(
+    evaluatedCanvas(after, ticks(3)).background,
+    before.canvas.background,
+  );
 });
