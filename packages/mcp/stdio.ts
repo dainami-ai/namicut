@@ -97,8 +97,27 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "editor_export",
       description:
-        "Export the current project including motion into its exports folder. May take time.",
-      inputSchema: schema({ revision: number }, ["revision"]),
+        "Export the edited project to a new version inside its exports folder. Default is native-size MP4. Optional video quality/size/FPS, WAV/M4A edited audio, SRT captions or TXT transcript. Requires current revision; returns only after completion. Never writes an external delivery copy.",
+      inputSchema: schema(
+        {
+          revision: number,
+          options: schema(
+            {
+              kind: { enum: ["video", "audio", "subtitles", "text"] },
+              preset: { enum: ["fast", "balanced", "best", "custom"] },
+              size: { enum: ["original", "720", "1080", "2160", "custom"] },
+              width: { type: "integer", minimum: 16, maximum: 7680 },
+              fps: { type: "integer", minimum: 1, maximum: 60 },
+              quality: { enum: ["standard", "high", "maximum"] },
+              format: { enum: ["wav", "m4a"] },
+              channels: { enum: [1, 2] },
+              captions: { type: "boolean" },
+            },
+            ["kind"],
+          ),
+        },
+        ["revision"],
+      ),
     },
   ],
 }));

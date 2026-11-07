@@ -1,3 +1,5 @@
+import { pickerDocument } from "./picker-document";
+import { validRegion } from "../../packages/project-core/capture-selection";
 import { BrowserWindow, ipcMain, screen } from "electron";
 import path from "node:path";
 let hud: BrowserWindow | null = null;
@@ -103,9 +105,7 @@ export async function pickDesktop(
       } else if (
         d &&
         (!value.region ||
-          Object.values(value.region).every(
-            (n) => typeof n === "number" && Number.isFinite(n),
-          ))
+          validRegion(value.region, d.logicalWidth, d.logicalHeight))
       )
         finish(value);
     };
@@ -128,12 +128,15 @@ export async function pickDesktop(
       const windows = sources.windows
         .filter((v: any) => v.pid !== process.pid)
         .map((v: any) => ({ ...v, x: v.x - b.x, y: v.y - b.y }));
-      void w.loadURL(
-        page(
-          `<style>body{width:100vw;height:100vh;background:rgba(0,0,0,.12);cursor:crosshair;user-select:none}#box{position:absolute;border:2px solid #ef6461;box-shadow:0 0 0 9999px #0007;pointer-events:none;display:none}#tools{position:absolute;top:20px;left:50%;transform:translateX(-50%);z-index:2;white-space:nowrap}#hint{padding:0 10px}#size{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);padding:10px;background:#242424;border-radius:8px}</style><div id="box"></div><div class="bar" id="tools"><span id="hint">${mode === "area" ? "Drag an area" : mode === "window" ? "Click a window" : "Click this display"}</span><button id="confirm" class="coral" style="display:none">Use selection</button><button id="cancel">Cancel</button></div><div id="size">Escape to cancel</div>`,
-          `const mode=${JSON.stringify(mode)},display=${JSON.stringify(display)},windows=${JSON.stringify(windows).replace(/</g, "\\u003c")};let start=null,rect=null,selected=null;const box=document.getElementById('box'),size=document.getElementById('size'),confirm=document.getElementById('confirm');function show(r){box.style.display='block';Object.assign(box.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px'});size.textContent=Math.round(r.width)+' × '+Math.round(r.height)}function point(e){return{x:Math.max(0,Math.min(innerWidth,e.clientX)),y:Math.max(0,Math.min(innerHeight,e.clientY))}}window.onmousedown=e=>{if(e.target.closest('#tools'))return;if(mode==='area'){start=point(e);confirm.style.display='none'}else if(mode==='display'){window.captureUI.pick({kind:'display',sourceId:display.id})}else if(selected){window.captureUI.pick({kind:'window',sourceId:selected.id})}};window.onmousemove=e=>{const p=point(e);if(mode==='window'){selected=windows.find(w=>p.x>=w.x&&p.x<=w.x+w.width&&p.y>=w.y&&p.y<=w.y+w.height);if(selected){show(selected);size.textContent=selected.name}else box.style.display='none'}if(start){rect={x:Math.min(start.x,p.x),y:Math.min(start.y,p.y),width:Math.abs(p.x-start.x),height:Math.abs(p.y-start.y)};show(rect)}};window.onmouseup=e=>{if(!start)return;const p=point(e);rect={x:Math.round(Math.min(start.x,p.x)),y:Math.round(Math.min(start.y,p.y)),width:Math.round(Math.abs(p.x-start.x)),height:Math.round(Math.abs(p.y-start.y))};start=null;show(rect);confirm.style.display=rect.width>=16&&rect.height>=16?'':'none'};confirm.onclick=()=>window.captureUI.pick({kind:'display',sourceId:display.id,region:rect});document.getElementById('cancel').onclick=()=>window.captureUI.pick(null);window.onkeydown=e=>{if(e.key==='Escape')window.captureUI.pick(null);if(e.key==='Enter'&&rect&&rect.width>=16&&rect.height>=16)confirm.click()};`,
-        ),
-      );
+      const point = screen.getCursorScreenPoint();
+      const doc = pickerDocument(mode, display, windows, {
+        x: point.x - b.x,
+        y: point.y - b.y,
+      });
+      void w.loadURL(page(doc.body, doc.script));
+      w.on("closed", () => {
+        if (!done) finish(null);
+      });
     }
     if (!sources.displays.length) finish(null);
   });

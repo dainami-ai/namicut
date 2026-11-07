@@ -13,9 +13,16 @@ export type ExportRecord = {
   width: number;
   height: number;
   fps: number;
+  kind?: "video" | "audio" | "subtitles" | "text";
+  format?: string;
+  bytes?: number;
+  contentHash?: string;
+  settings?: Record<string, unknown>;
+  copyPath?: string;
+  copyError?: string;
 };
 export type DeliveryManifest = {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   exports: ExportRecord[];
   finalExportId: string | null;
 };
@@ -39,7 +46,10 @@ function validPath(value: unknown): value is string {
   );
 }
 function validate(manifest: DeliveryManifest) {
-  if (manifest?.schemaVersion !== 1 || !Array.isArray(manifest.exports))
+  if (
+    ![1, 2].includes(manifest?.schemaVersion) ||
+    !Array.isArray(manifest.exports)
+  )
     throw new Error("Invalid delivery manifest");
   const ids = new Set<string>(),
     paths = new Set<string>();
@@ -54,15 +64,32 @@ function validate(manifest: DeliveryManifest) {
       item.revision < 0 ||
       !Number.isSafeInteger(item.duration) ||
       item.duration <= 0 ||
-      !Number.isInteger(item.width) ||
-      item.width < 16 ||
-      item.width > 7680 ||
-      !Number.isInteger(item.height) ||
-      item.height < 16 ||
-      item.height > 7680 ||
-      !Number.isInteger(item.fps) ||
-      item.fps < 1 ||
-      item.fps > 60 ||
+      (item.kind !== undefined &&
+        !["video", "audio", "subtitles", "text"].includes(item.kind)) ||
+      ((!item.kind || item.kind === "video") &&
+        (!Number.isInteger(item.width) ||
+          item.width < 16 ||
+          item.width > 7680 ||
+          !Number.isInteger(item.height) ||
+          item.height < 16 ||
+          item.height > 7680 ||
+          !Number.isInteger(item.fps) ||
+          item.fps < 1 ||
+          item.fps > 60)) ||
+      (item.contentHash !== undefined &&
+        (typeof item.contentHash !== "string" ||
+          !/^[a-f0-9]{64}$/.test(item.contentHash))) ||
+      (item.copyPath !== undefined && typeof item.copyPath !== "string") ||
+      (item.copyError !== undefined && typeof item.copyError !== "string") ||
+      (item.kind !== undefined &&
+        item.kind !== "video" &&
+        !(
+          { audio: ["wav", "m4a"], subtitles: ["srt"], text: ["txt"] }[
+            item.kind
+          ] as string[]
+        ).includes(item.format || "")) ||
+      (item.bytes !== undefined &&
+        (!Number.isSafeInteger(item.bytes) || item.bytes < 0)) ||
       typeof item.createdAt !== "string" ||
       !Number.isFinite(Date.parse(item.createdAt))
     )
@@ -75,6 +102,9 @@ function validate(manifest: DeliveryManifest) {
     (!manifest.finalExportId || !ids.has(manifest.finalExportId))
   )
     throw new Error("Final export is not in this project's history");
+  const final = manifest.exports.find((r) => r.id === manifest.finalExportId);
+  if (final?.kind && final.kind !== "video")
+    throw new Error("Only a video export can be selected as final");
 }
 async function directory(projectDirectory: string) {
   const dir = await fs.realpath(projectDirectory);
@@ -136,7 +166,9 @@ export async function recordExport(
     const manifest = await readDelivery(dir);
     if (manifest.exports.some((item) => item.path === relative))
       throw new Error("This export is already recorded; export to a new file");
+    manifest.schemaVersion = 2;
     manifest.exports.push({
+      ...record,
       id: uid(),
       path: relative,
       revision: record.revision,
@@ -161,6 +193,8 @@ export async function setFinalExport(
     if (id !== null) {
       const record = manifest.exports.find((item) => item.id === id);
       if (!record) throw new Error("Export not found in this project");
+      if (record.kind && record.kind !== "video")
+        throw new Error("Only a video export can be selected as final");
       await existingExport(dir, record.path);
     }
     manifest.finalExportId = id;
@@ -178,4 +212,24 @@ export async function resolveExportPath(
   const record = manifest.exports.find((item) => item.id === id);
   if (!record) throw new Error("Export not found in this project");
   return existingExport(dir, record.path);
+}
+
+/** Delivery-copy metadata may change; the canonical artifact and revision never do. */
+export async function recordDeliveryCopy(
+  projectDirectory: string,
+  id: string,
+  copyPath: string,
+) {
+  return serialize(projectDirectory, async (dir) => {
+    const manifest = await readDelivery(dir);
+    const record = manifest.exports.find((r) => r.id === id);
+    if (!record) throw new Error("Export not found");
+    await existingExport(dir, record.path);
+    record.copyPath = copyPath;
+    delete record.copyError;
+    manifest.schemaVersion = 2;
+    validate(manifest);
+    await atomic(path.join(dir, FILE), manifest);
+    return manifest;
+  });
 }

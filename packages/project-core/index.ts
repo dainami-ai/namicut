@@ -9,6 +9,7 @@ export type Asset = {
   id: string;
   name: string;
   path: string;
+  originalPath?: string;
   kind: "video" | "audio" | "image";
   duration: number;
   width?: number;
@@ -521,6 +522,7 @@ export function validate(p: Project): void {
       "Invalid media asset",
     );
     assert(["video", "audio", "image"].includes(a.kind), "Invalid asset kind");
+    assert(a.originalPath === undefined || (typeof a.originalPath === "string" && a.originalPath.length < 32768 && !a.originalPath.includes("\0")), "Invalid source provenance");
     if (a.speech) {
       assert(
         a.speech.version === 1 &&

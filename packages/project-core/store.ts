@@ -1,3 +1,6 @@
+import { readDelivery } from "./delivery";
+import { discoverLocations, registerLocation } from "./project-locations";
+import { readDraft } from "./project-home";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -34,20 +37,39 @@ export async function confined(root: string, file: string) {
 export function run(
   executable: string,
   args: string[],
-  options: { maxBytes?: number } = {},
+  options: {
+    maxBytes?: number;
+    signal?: AbortSignal;
+    onProgress?: (seconds: number) => void;
+  } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error("Export canceled"));
+      return;
+    }
     const child = spawn(executable, args, {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "",
       err = "",
       done = false;
+    let progressBuffer = "";
+    const abort = () => {
+      child.kill("SIGTERM");
+    };
+    options.signal?.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(() => {
       child.kill("SIGTERM");
       reject(new Error("Media operation timed out"));
     }, 600_000);
     child.stdout.on("data", (d) => {
+      progressBuffer += String(d);
+      const lines = progressBuffer.split("\n");
+      progressBuffer = lines.pop() || "";
+      for (const line of lines)
+        if (line.startsWith("out_time_us="))
+          options.onProgress?.(Number(line.slice(12)) / 1e6);
       out += d;
       if (out.length > (options.maxBytes ?? 10_000_000)) {
         child.kill();
@@ -57,12 +79,18 @@ export function run(
     child.stderr.on("data", (d) => (err = (err + d).slice(-6000)));
     child.on("error", (e) => {
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
       reject(e);
     });
     child.on("exit", (code) => {
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
       if (done) return;
       done = true;
+      if (options.signal?.aborted) {
+        reject(new Error("Export canceled"));
+        return;
+      }
       code === 0
         ? resolve(out)
         : reject(new Error(err || `${executable} exited ${code}`));
@@ -99,6 +127,7 @@ export class ProjectStore {
       this.past = [];
       this.future = [];
       await fs.mkdir(path.join(root, ".nami-editor"), { recursive: true });
+      await confined(this.root, path.join(root, ".nami-editor"));
       const config = path.join(root, ".nami-editor", "workspace.json");
       try {
         await fs.access(config);
@@ -115,38 +144,105 @@ export class ProjectStore {
   }
   async list() {
     if (!this.root) return [];
-    const dir = path.join(this.root, "Nami Editor Projects");
-    await fs.mkdir(dir, { recursive: true });
     const rows = [];
-    for (const e of await fs.readdir(dir, { withFileTypes: true })) {
-      if (!e.isDirectory()) continue;
+    for (const [id, relative] of Object.entries(
+      await discoverLocations(this.root),
+    )) {
       try {
-        const f = await confined(
-          this.root,
-          path.join(dir, e.name, "project.nami.json"),
+        const dir = await confined(this.root, path.join(this.root, relative));
+        const p = JSON.parse(
+          await fs.readFile(
+            await confined(dir, path.join(dir, "project.nami.json")),
+            "utf8",
+          ),
         );
-        const p = JSON.parse(await fs.readFile(f, "utf8"));
         validate(p);
-        rows.push({ id: e.name, name: p.name, updatedAt: p.updatedAt });
-      } catch {
-        /* Ignore unrelated folders. */
+        if (p.id !== id)
+          throw new Error("Project identity differs from its registry");
+        const draft = await readDraft(dir);
+        const delivery = await readDelivery(dir);
+        const hasPreview =
+          delivery.exports.some((r) => !r.kind || r.kind === "video") ||
+          p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
+        rows.push({
+          hasPreview,
+          exportCount: delivery.exports.length,
+          hasFinal: !!delivery.finalExportId,
+          id,
+          name: p.name,
+          updatedAt: p.updatedAt,
+          directory: dir,
+          relative,
+          scenes: p.scenes?.length || 0,
+          takes: p.takes.length,
+          sources: p.assets.length,
+          stage: draft.stage,
+        });
+      } catch (e) {
+        rows.push({
+          id,
+          name: path.basename(relative),
+          updatedAt: "",
+          directory: path.join(this.root, relative),
+          relative,
+          unavailable: String(e),
+          stage: "Planning",
+        });
       }
     }
     return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
-  async create(name: string) {
+  async directoryFor(id: string) {
+    if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
+    const locations = await discoverLocations(this.root);
+    if (!locations[id]) throw new Error("Project not found");
+    return confined(this.root, path.join(this.root, locations[id]));
+  }
+  async create(name: string, parent?: string) {
     return this.exclusive(async () => {
       if (!this.root) throw new Error("Choose a workspace folder first");
       await fs.mkdir(path.join(this.root, "Nami Editor Projects"), {
         recursive: true,
       });
       await confined(this.root, path.join(this.root, "Nami Editor Projects"));
+      if (parent) {
+        const selected = await confined(this.root, parent);
+        if (
+          selected === path.join(this.root, ".nami-editor") ||
+          selected.startsWith(
+            path.join(this.root, ".nami-editor") + path.sep,
+          ) ||
+          (await this.list()).some(
+            (p) =>
+              selected === p.directory ||
+              selected.startsWith(p.directory + path.sep),
+          )
+        )
+          throw new Error(
+            "Choose a content folder outside existing Nami projects and workspace metadata",
+          );
+      }
       const p = createProject(name);
-      const d = path.join(this.root, "Nami Editor Projects", p.id);
+      const slug =
+        name
+          .normalize("NFKD")
+          .replace(/[^a-zA-Z0-9_-]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 60) || "video";
+      const base = parent
+        ? await confined(this.root, parent)
+        : path.join(this.root, "Nami Editor Projects");
+      const d = path.join(
+        base,
+        parent ? "Nami Project" : `${slug}--${p.id.slice(0, 8)}`,
+      );
+      await fs.mkdir(d); // Never merge into an existing folder.
+      await confined(this.root, d);
       await fs.mkdir(path.join(d, "media"), { recursive: true });
       await fs.mkdir(path.join(d, "motion"), { recursive: true });
       await fs.mkdir(path.join(d, "exports"), { recursive: true });
       await atomic(path.join(d, "project.nami.json"), p);
+      await registerLocation(this.root, p.id, d);
       this.directory = d;
       this.project = p;
       this.past = [];
@@ -158,10 +254,7 @@ export class ProjectStore {
   async open(id: string) {
     return this.exclusive(async () => {
       if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
-      const d = await confined(
-        this.root,
-        path.join(this.root, "Nami Editor Projects", id),
-      );
+      const d = await this.directoryFor(id);
       const p = JSON.parse(
         await fs.readFile(
           await confined(this.root, path.join(d, "project.nami.json")),
@@ -170,7 +263,29 @@ export class ProjectStore {
       );
       const upgraded = upgradeProject(p);
       validate(upgraded);
-      for (const a of p.assets) await confined(d, path.resolve(d, a.path));
+      if (upgraded.id !== id)
+        throw new Error("Project identity differs from its registry");
+      for (const a of p.assets) {
+        try {
+          await confined(d, path.resolve(d, a.path));
+        } catch (e: any) {
+          if (e.code !== "ENOENT") throw e;
+          const candidate = path.resolve(d, a.path);
+          if (!candidate.startsWith(d + path.sep))
+            throw new Error("Asset path is outside the project");
+          // A missing file remains visible in Files; a symlinked parent must still be confined.
+          let parent = path.dirname(candidate);
+          while (parent !== d) {
+            try {
+              await confined(d, parent);
+              break;
+            } catch (err: any) {
+              if (err.code !== "ENOENT") throw err;
+              parent = path.dirname(parent);
+            }
+          }
+        }
+      }
       this.directory = d;
       this.project = upgraded;
       this.past = [];
@@ -285,6 +400,7 @@ export class ProjectStore {
         id: assetId,
         name,
         path: relative,
+        ...(real.startsWith(d + path.sep) ? {} : { originalPath: real }),
         kind: image ? "image" : video ? "video" : "audio",
         duration: image
           ? ticks(5)

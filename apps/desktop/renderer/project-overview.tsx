@@ -1,51 +1,29 @@
-import React, { useEffect, useState } from "react";
+import { ProjectFiles } from "./project-files";
+import { ProjectPublish } from "./project-publish";
+import React, { useEffect, useState, useRef } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import type {
   DeliveryManifest,
   ExportRecord,
 } from "../../../packages/project-core/delivery";
-import "./project-overview.css";
-export type ProjectOverviewProps = {
-  project: Project;
-  delivery: DeliveryManifest;
-  busy?: boolean;
-  previewURL: (record: ExportRecord) => string;
-  onEdit: () => void;
-  onExport: () => void;
-  onMarkFinal: (id: string) => Promise<void>;
-  onReveal: (record: ExportRecord) => void;
-};
-const duration = (value: number) => {
-  const seconds = Math.floor(value / 1_000_000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-};
-const date = (value: string) =>
-  new Date(value).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-function MovieIcon() {
-  return (
-    <svg
-      width="34"
-      height="34"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="5" width="18" height="15" rx="3" />
-      <path d="m3 10 18-1M7 5l3 4m3-4 3 4m-6 4 5 3-5 3Z" />
-    </svg>
-  );
-}
+import {
+  STAGES,
+  emptyDraft,
+  type PublishDraft,
+} from "../../../packages/project-core/home-types";
+import "./delivery-home.css";
+const bytes = (n: number) =>
+  n > 1e9
+    ? `${(n / 1e9).toFixed(1)} GB`
+    : n > 1e6
+      ? `${(n / 1e6).toFixed(1)} MB`
+      : `${Math.ceil(n / 1000)} KB`;
+const duration = (n: number) =>
+  `${Math.floor(n / 6e7)}:${String(Math.floor(n / 1e6) % 60).padStart(2, "0")}`;
+const video = (r: ExportRecord) => !r.kind || r.kind === "video";
 export function ProjectOverview({
   project,
+  exportRequest,
   delivery,
   busy = false,
   previewURL,
@@ -53,105 +31,352 @@ export function ProjectOverview({
   onExport,
   onMarkFinal,
   onReveal,
-}: ProjectOverviewProps) {
-  const [selected, setSelected] = useState<string | null>(null),
+  onRecord,
+  directory,
+  send,
+}: {
+  project: Project;
+  exportRequest?: string;
+  delivery: DeliveryManifest;
+  busy?: boolean;
+  previewURL: (r: ExportRecord) => string;
+  onEdit: () => void;
+  onExport: () => void;
+  onMarkFinal: (id: string) => Promise<void>;
+  onReveal: (r: ExportRecord) => void;
+  onRecord: () => void;
+  directory: string;
+  send: (m: string, a?: any) => Promise<any>;
+}) {
+  const [tab, setTab] = useState("Overview"),
+    [selected, setSelected] = useState(""),
+    [error, setError] = useState(""),
+    [info, setInfo] = useState<any>(null),
+    [draft, setDraft] = useState<PublishDraft>(emptyDraft()),
+    [dirty, setDirty] = useState(false),
     [saving, setSaving] = useState(false),
-    [error, setError] = useState("");
+    [renaming, setRenaming] = useState(false),
+    [name, setName] = useState(project.name);
+  const dirtyRef = useRef(false);
+  const savedDraft = useRef<PublishDraft | null>(null);
   useEffect(() => {
-    setSelected(null);
-    setError("");
+    dirtyRef.current = false;
+    setDirty(false);
+    setDraft(emptyDraft());
   }, [project.id]);
-  const final = delivery.exports.find(
-    (item) => item.id === delivery.finalExportId,
-  );
-  const preview =
-    delivery.exports.find((item) => item.id === selected) ||
-    final ||
-    delivery.exports.at(-1);
-  const exports = [...delivery.exports].reverse();
-  const changed = final && project.revision > final.revision;
-  async function mark(id: string) {
-    if (saving || busy) return;
-    setSaving(true);
+  useEffect(() => {
+    let active = true;
+    setInfo(null);
+    setError("");
+    void window.nami
+      .call("homeInfo")
+      .then((v) => {
+        if (active) {
+          setInfo(v);
+          if (!dirtyRef.current) {
+            setDraft(v.draft);
+            savedDraft.current = v.draft;
+            setDirty(false);
+          } else {
+            const keys = [
+              "title",
+              "description",
+              "caption",
+              "tags",
+              "stage",
+              "checklist",
+            ] as const;
+            if (
+              savedDraft.current &&
+              keys.every(
+                (key) =>
+                  JSON.stringify(savedDraft.current![key]) ===
+                  JSON.stringify(v.draft[key]),
+              )
+            ) {
+              setDraft((local) => ({
+                ...local,
+                version: v.draft.version,
+                brief: v.draft.brief,
+                copyFolder: v.draft.copyFolder,
+              }));
+              savedDraft.current = v.draft;
+            } else
+              setError(
+                "The saved publishing draft changed elsewhere. Your unsaved text is retained; copy it before reloading.",
+              );
+          }
+        }
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [project.id, project.revision, delivery.exports.length]);
+  useEffect(() => {
+    setSelected("");
+    setTab("Overview");
+    setRenaming(false);
+    setName(project.name);
+  }, [project.id]);
+  useEffect(() => {
+    if (exportRequest?.startsWith(project.id + ":")) setTab("Exports");
+  }, [exportRequest, project.id]);
+  const final = delivery.exports.find((r) => r.id === delivery.finalExportId),
+    preview =
+      delivery.exports.find((r) => r.id === selected) ||
+      final ||
+      [...delivery.exports].reverse().find(video);
+  const stale =
+    final &&
+    (final.contentHash && info
+      ? final.contentHash !== info.contentHash
+      : project.revision > final.revision);
+  async function act(fn: () => Promise<any>) {
     setError("");
     try {
-      await onMarkFinal(id);
-      setSelected(id);
+      return await fn();
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Could not select the final export.",
-      );
+      setError(String(e));
+      return null;
+    }
+  }
+  async function save() {
+    setSaving(true);
+    try {
+      const v = await window.nami.call("saveDraft", {
+        projectId: project.id,
+        version: draft.version,
+        changes: draft,
+      });
+      setDraft(v);
+      savedDraft.current = v;
+      dirtyRef.current = false;
+      setDirty(false);
+      void send("projects");
+      return v;
+    } catch (e) {
+      setError(String(e));
+      return null;
     } finally {
       setSaving(false);
     }
   }
+  function change(v: Partial<PublishDraft>) {
+    setDraft((d) => ({ ...d, ...v }));
+    dirtyRef.current = true;
+    setDirty(true);
+  }
+  async function mark(id: string) {
+    setSaving(true);
+    try {
+      await onMarkFinal(id);
+      setSelected(id);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+  function player(r: ExportRecord) {
+    return video(r) ? (
+      <video
+        key={r.id}
+        controls
+        preload="metadata"
+        src={previewURL(r)}
+        onError={() =>
+          setError(
+            "This export is unavailable. Show it in Finder to check its location.",
+          )
+        }
+      />
+    ) : r.kind === "audio" ? (
+      <div className="project-audio-preview">
+        <span>♫</span>
+        <audio key={r.id} controls preload="metadata" src={previewURL(r)} />
+      </div>
+    ) : (
+      <div className="project-text-preview">
+        <span>≡</span>
+        <h3>
+          {r.kind === "subtitles" ? "Timed subtitles" : "Edited transcript"}
+        </h3>
+        <p>{r.path.split("/").at(-1)}</p>
+        <button onClick={() => onReveal(r)}>Show file</button>
+      </div>
+    );
+  }
   return (
-    <main className="nami-project-overview">
-      <div className="overview-heading">
+    <main className="project-home">
+      <header className="project-home-heading">
         <div>
-          <span className="overview-eyebrow">Project overview</span>
-          <h1>{project.name}</h1>
-          <p>
-            {project.scenes?.length || 0} scenes · {project.assets.length}{" "}
-            source files
-          </p>
+          <span className="home-eyebrow">PROJECT</span>
+          {renaming ? (
+            <div className="project-rename">
+              <input
+                aria-label="Project name"
+                autoFocus
+                maxLength={120}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setRenaming(false);
+                  if (e.key === "Enter")
+                    void act(async () => {
+                      if (
+                        await send("projectAction", {
+                          type: "rename",
+                          id: project.id,
+                          name: name.trim(),
+                        })
+                      )
+                        setRenaming(false);
+                    });
+                }}
+              />
+              <button
+                disabled={!name.trim() || busy}
+                onClick={() =>
+                  void act(async () => {
+                    if (
+                      await send("projectAction", {
+                        type: "rename",
+                        id: project.id,
+                        name: name.trim(),
+                      })
+                    )
+                      setRenaming(false);
+                  })
+                }
+              >
+                Save
+              </button>
+              <button onClick={() => setRenaming(false)}>Cancel</button>
+            </div>
+          ) : (
+            <h1>
+              {project.name}
+              <button
+                aria-label="Rename project"
+                title="Rename project"
+                disabled={busy}
+                onClick={() => {
+                  setName(project.name);
+                  setRenaming(true);
+                }}
+              >
+                ✎
+              </button>
+            </h1>
+          )}
+          <div className="project-location">
+            <span className="file-path" title={directory}>
+              {directory}
+            </span>
+            <button
+              onClick={() =>
+                void act(() =>
+                  window.nami.call("fileAction", { target: "project" }),
+                )
+              }
+            >
+              Show folder ↗
+            </button>
+            <button
+              onClick={() =>
+                void act(() =>
+                  window.nami.call("fileAction", {
+                    target: "project",
+                    action: "copy",
+                  }),
+                )
+              }
+            >
+              Copy path
+            </button>
+          </div>
         </div>
-        <div className="overview-heading-actions">
-          <button onClick={onEdit}>Open editor</button>
+        <div className="home-actions">
+          <button disabled={busy} onClick={onRecord}>
+            ◉ Record
+          </button>
+          <button disabled={busy} onClick={onEdit}>
+            Open editor
+          </button>
           <button
-            className="overview-primary"
+            className="home-primary"
             disabled={busy || !project.clips.length}
             onClick={onExport}
           >
-            Export video
+            Export…
           </button>
         </div>
-      </div>
-      <div className="overview-content">
-        <section className="overview-preview-section">
-          <div className="overview-section-heading">
-            <h2>
-              {preview?.id === final?.id && preview
-                ? "Final video"
-                : preview
-                  ? "Export preview"
-                  : "Final video"}
-            </h2>
-            {final && (
-              <button
-                className="overview-final-link"
-                onClick={() => setSelected(final.id)}
-              >
-                {preview?.id === final.id ? "Selected final" : "View final"}
-              </button>
+      </header>
+      <nav className="project-home-tabs" aria-label="Project sections">
+        {["Overview", "Exports", "Files", "Publish"].map((t) => (
+          <button
+            className={tab === t ? "active" : ""}
+            key={t}
+            onClick={() => setTab(t)}
+          >
+            {t}
+            {t === "Exports" && <span>{delivery.exports.length}</span>}
+            {t === "Files" && (
+              <span>{info?.files?.length ?? project.assets.length}</span>
             )}
-          </div>
-          {preview ? (
-            <>
-              <div className="overview-video-frame">
-                <video
-                  key={preview.id}
-                  controls
-                  preload="metadata"
-                  src={previewURL(preview)}
-                  onError={() =>
-                    setError(
-                      "This export could not be played. Use Show file to check whether it was moved or removed.",
-                    )
-                  }
-                />
-              </div>
-              <div className="overview-preview-details">
+          </button>
+        ))}
+      </nav>
+      {error && (
+        <div role="alert" className="home-error">
+          {error}
+          <button onClick={() => setError("")}>Dismiss</button>
+        </div>
+      )}
+      {tab === "Overview" && (
+        <div className="project-overview-grid">
+          <section className="project-final">
+            <div className="home-section-heading">
+              <h2>
+                {preview?.id === final?.id && preview
+                  ? "Final video"
+                  : preview
+                    ? "Latest export"
+                    : "Your finished video"}
+              </h2>
+              {final && (
+                <span className="home-stage-badge">Final selected</span>
+              )}
+            </div>
+            <div className="project-preview-frame">
+              {preview ? (
+                player(preview)
+              ) : (
+                <div className="home-empty-state">
+                  <span>▣</span>
+                  <h2>Your finished video belongs here</h2>
+                  <p>
+                    Record or import footage, edit your video, then export a
+                    version.
+                  </p>
+                  <button onClick={onEdit}>Continue editing →</button>
+                </div>
+              )}
+            </div>
+            {preview && (
+              <div className="project-preview-meta">
                 <span>
                   {preview.width} × {preview.height} ·{" "}
                   {duration(preview.duration)} · {preview.fps} fps
                 </span>
                 <button disabled={busy} onClick={() => onReveal(preview)}>
-                  Show file
+                  Show file ↗
                 </button>
-                {preview.id !== delivery.finalExportId && (
+                {preview.id !== final?.id && (
                   <button
-                    className="overview-primary"
                     disabled={busy || saving}
                     onClick={() => void mark(preview.id)}
                   >
@@ -159,102 +384,225 @@ export function ProjectOverview({
                   </button>
                 )}
               </div>
-            </>
-          ) : (
-            <div className="overview-empty-preview">
-              <MovieIcon />
-              <h3>Your finished video belongs here</h3>
-              <p>
-                Edit your project, export a version, then choose the final
-                video.
-              </p>
-              <button onClick={onEdit}>Continue editing</button>
-            </div>
-          )}
-          {changed && (
-            <div className="overview-status">
-              <span className="overview-status-dot" />
-              <div>
-                <strong>Newer edits in this project</strong>
+            )}
+            {stale && (
+              <div className="project-stale">
+                <strong>Newer edits are ready to export</strong>
                 <p>
-                  Your final is from revision {final.revision}. Export again
-                  when the latest changes are ready.
+                  Your selected final remains safe. Export again to include the
+                  latest changes.
                 </p>
+              </div>
+            )}
+          </section>
+          <aside className="project-summary">
+            <h2>Working project</h2>
+            <dl>
+              <div>
+                <dt>Scenes</dt>
+                <dd>{project.scenes?.length || 0}</dd>
+              </div>
+              <div>
+                <dt>Takes</dt>
+                <dd>{project.takes.length}</dd>
+              </div>
+              <div>
+                <dt>Source files</dt>
+                <dd>{project.assets.length}</dd>
+              </div>
+              <div>
+                <dt>Canvas</dt>
+                <dd>
+                  {project.canvas.width} × {project.canvas.height}
+                </dd>
+              </div>
+              <div>
+                <dt>Exports</dt>
+                <dd>{delivery.exports.length}</dd>
+              </div>
+            </dl>
+            <label className="home-label">
+              Project stage
+              <select
+                value={draft.stage}
+                disabled={!info || busy || saving}
+                onChange={async (e) => {
+                  const stage = e.target.value;
+                  await act(async () => {
+                    const v = await window.nami.call("saveDraft", {
+                      projectId: project.id,
+                      version: draft.version,
+                      changes: { stage },
+                    });
+                    setDraft((local) =>
+                      dirtyRef.current
+                        ? {
+                            ...local,
+                            stage: v.stage,
+                            version: v.version,
+                            updatedAt: v.updatedAt,
+                          }
+                        : v,
+                    );
+                    savedDraft.current = v;
+                    void send("projects");
+                  });
+                }}
+              >
+                {STAGES.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <p className="home-muted">
+              Stage is your workflow label. Exporting does not mark a video as
+              published.
+            </p>
+            <button onClick={() => setTab("Files")}>
+              Browse project files →
+            </button>
+            <button onClick={() => setTab("Publish")}>
+              Prepare publishing text →
+            </button>
+          </aside>
+        </div>
+      )}
+      {tab === "Exports" && (
+        <div className="project-exports-page">
+          <div className="home-section-heading">
+            <div>
+              <h2>Export history</h2>
+              <p className="home-muted">
+                Completed versions · your original edit stays editable
+              </p>
+            </div>
+            <button
+              className="home-primary"
+              disabled={busy || !project.clips.length}
+              onClick={onExport}
+            >
+              New export…
+            </button>
+          </div>
+          {!delivery.exports.length ? (
+            <div className="home-empty-state">
+              <h2>No exports yet</h2>
+              <p>
+                Your completed video, audio and subtitle files will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="project-exports-grid">
+              <div className="project-export-list">
+                {[...delivery.exports].reverse().map((r) => (
+                  <article
+                    className={selected === r.id ? "active" : ""}
+                    key={r.id}
+                  >
+                    <button onClick={() => setSelected(r.id)}>
+                      <span className="export-kind">
+                        {(r.kind || "video").toUpperCase()}
+                      </span>
+                      <strong>{r.path.split("/").at(-1)}</strong>
+                      <span>
+                        {video(r)
+                          ? `${r.width} × ${r.height} · ${r.fps} fps`
+                          : r.format?.toUpperCase()}{" "}
+                        · {bytes(r.bytes || 0)} · Revision {r.revision}
+                      </span>
+                      <small>
+                        {new Date(r.createdAt).toLocaleString()}
+                        {r.id === final?.id ? " · Final video" : ""}
+                      </small>
+                    </button>
+                    <div className="home-actions">
+                      <button disabled={busy} onClick={() => onReveal(r)}>
+                        Show file
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() =>
+                            window.nami.call("fileAction", {
+                              action: "copy",
+                              path: r.path,
+                            }),
+                          )
+                        }
+                      >
+                        Copy path
+                      </button>
+                      {video(r) && r.id !== final?.id && (
+                        <button
+                          disabled={busy || saving}
+                          onClick={() => void mark(r.id)}
+                        >
+                          Set final
+                        </button>
+                      )}
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() =>
+                            window.nami.call("copyExport", {
+                              id: r.id,
+                              final: r.id === final?.id,
+                            }),
+                          )
+                        }
+                      >
+                        Save copy…
+                      </button>
+                    </div>
+                    {r.copyPath && (
+                      <p className="home-muted">Copy: {r.copyPath}</p>
+                    )}
+                    {r.copyError && (
+                      <p className="home-error">
+                        Delivery copy failed. The completed project export is
+                        safe. Use Save copy to retry.
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+              <div className="project-export-viewer">
+                {(delivery.exports.find((r) => r.id === selected) ||
+                  preview ||
+                  delivery.exports.at(-1)) &&
+                  player(
+                    (delivery.exports.find((r) => r.id === selected) ||
+                      preview ||
+                      delivery.exports.at(-1))!,
+                  )}
               </div>
             </div>
           )}
-          {!final && !!delivery.exports.length && (
-            <p className="overview-final-hint">
-              No final selected. Choose an export below or mark this preview as
-              final.
-            </p>
-          )}
-          {error && (
-            <div className="overview-error" role="alert">
-              {error}
-              <button aria-label="Dismiss error" onClick={() => setError("")}>
-                ×
-              </button>
-            </div>
-          )}
-        </section>
-        <aside className="overview-exports">
-          <div className="overview-section-heading">
-            <h2>Export history</h2>
-            <span>{exports.length}</span>
-          </div>
-          {!exports.length ? (
-            <div className="overview-history-empty">
-              <p>No exports yet</p>
-              <span>Completed exports appear here.</span>
-            </div>
-          ) : (
-            <div className="overview-export-list">
-              {exports.map((record) => (
-                <div
-                  className={`overview-export-row ${preview?.id === record.id ? "is-previewed" : ""}`}
-                  key={record.id}
-                >
-                  <button
-                    className="overview-export-select"
-                    onClick={() => {
-                      setSelected(record.id);
-                      setError("");
-                    }}
-                  >
-                    <span className="overview-export-name">
-                      Revision {record.revision}
-                      {record.id === final?.id && (
-                        <span className="overview-final-badge">Final</span>
-                      )}
-                    </span>
-                    <span className="overview-export-date">
-                      {date(record.createdAt)}
-                    </span>
-                    <span className="overview-export-meta">
-                      {record.width} × {record.height} ·{" "}
-                      {duration(record.duration)}
-                    </span>
-                  </button>
-                  <div className="overview-export-actions">
-                    <button onClick={() => onReveal(record)} disabled={busy}>
-                      Show file
-                    </button>
-                    {record.id !== final?.id && (
-                      <button
-                        onClick={() => void mark(record.id)}
-                        disabled={busy || saving}
-                      >
-                        Set as final
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </aside>
-      </div>
+        </div>
+      )}
+      {tab === "Files" && (
+        <ProjectFiles
+          info={info}
+          busy={busy}
+          act={act}
+          refresh={async () => setInfo(await window.nami.call("homeInfo"))}
+        />
+      )}
+      {tab === "Publish" && (
+        <ProjectPublish
+          draft={draft}
+          dirty={dirty}
+          saving={saving}
+          busy={busy}
+          info={info}
+          change={change}
+          save={save}
+          act={act}
+          final={final}
+          onReveal={onReveal}
+          setDraft={setDraft}
+        />
+      )}
     </main>
   );
 }

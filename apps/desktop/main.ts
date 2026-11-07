@@ -1,4 +1,19 @@
+import { registerLocation } from "../../packages/project-core/project-locations";
 import {
+  resolveOutput,
+  outputName,
+  type OutputOptions,
+} from "../../packages/project-core/output";
+import { exportAudio } from "../../packages/motion/audio-mix";
+import { exportText } from "../../packages/project-core/text-export";
+import {
+  readDraft,
+  saveDraft,
+  renderIdentity,
+  projectFiles,
+} from "../../packages/project-core/project-home";
+import {
+  recordDeliveryCopy,
   readDelivery,
   recordExport,
   setFinalExport,
@@ -76,6 +91,7 @@ const templatePreviews = new Map<string, Motion>();
 let preview: ChildProcessWithoutNullStreams | null = null;
 let previewGeneration = 0;
 let previewRequest = 0;
+let previewSession = "";
 let previewStopping: Promise<void> = Promise.resolve();
 function stopPreview(): Promise<void> {
   previewGeneration++;
@@ -115,6 +131,9 @@ let capturing = false,
   captureProject = "",
   captureRevision = 0;
 let busy = "";
+let exportController: AbortController | null = null;
+let exportStatus: any = null;
+const copyFolders = new Map<string, string>();
 let mcp: Server | null = null;
 let mcpFile = "";
 function emit(event: unknown) {
@@ -130,6 +149,7 @@ function state() {
     canRedo: store.future.length > 0,
     capturing,
     busy,
+    exportStatus,
     mcpEnabled: !!mcp,
     mcpCommand: mcp ? `node "${mcpScript()}" --connection "${mcpFile}"` : "",
     templates: [...TEMPLATES, ...libraries.flatMap((l) => l.templates)],
@@ -147,6 +167,14 @@ function state() {
       layout:
         "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id,at}; layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Uncovered ranges use base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
       recording: "human-controlled desktop selection",
+      exports: {
+        video:
+          "MP4 H.264/AAC; native, 720p, 1080p, 4K or custom width; 1–60 FPS",
+        audio: "WAV PCM24 or M4A AAC; edited mix at 48 kHz",
+        text: "edited transcript TXT or caption SRT",
+        settings:
+          "options {kind,preset?,size?,width?,fps?,quality?,format?,channels?,captions?}; output settings do not change the edit",
+      },
       transcription: "local word timestamps",
       scenes:
         "scene {name,id?}; useTake {takeId,start?} adds another independent linked take without replacing existing clips; moveTake {takeId,direction:earlier|later} reorders adjacent non-overlapping takes",
@@ -212,12 +240,261 @@ async function addMotion(a: any) {
     a.revision,
   );
 }
+async function deliveryDestination(file: string) {
+  const parent = await fs.realpath(path.dirname(file));
+  let target = path.join(parent, path.basename(file));
+  try {
+    target = await fs.realpath(target);
+  } catch (e: any) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  const protectedPaths = [
+    path.join(store.root, ".nami-editor"),
+    ...(await store.list()).map((p) => p.directory),
+    ...(store.project?.assets.flatMap((a) =>
+      a.originalPath ? [a.originalPath] : [],
+    ) || []),
+  ];
+  for (const value of protectedPaths)
+    if (target === value || target.startsWith(value + path.sep))
+      throw new Error(
+        "Delivery cannot overwrite a project, original source or workspace metadata. Choose another destination.",
+      );
+  return target;
+}
 async function dispatch(
   method: string,
   a: any = {},
   agent = false,
 ): Promise<any> {
   switch (method) {
+    case "restoreAsset": {
+      if (agent || !store.project)
+        throw new Error("Restore a missing source in the app");
+      ensureIdle();
+      const p = store.snapshot()!,
+        dir = store.directory;
+      const asset = p.assets.find((v) => v.id === a.id);
+      if (!asset) throw new Error("Source not found");
+      const target = path.resolve(dir, asset.path);
+      if (!target.startsWith(dir + path.sep))
+        throw new Error("Invalid source path");
+      try {
+        await fs.lstat(target);
+        throw new Error(
+          "The source already exists. Original files cannot be replaced.",
+        );
+      } catch (e: any) {
+        if (e.code !== "ENOENT") throw e;
+      }
+      const r = await dialog.showOpenDialog(win, {
+        title: `Locate the original ${asset.name}`,
+        properties: ["openFile"],
+      });
+      if (r.canceled) return null;
+      const source = await fs.realpath(r.filePaths[0]);
+      const probe = JSON.parse(
+        await run(binary("ffprobe"), [
+          "-v",
+          "error",
+          "-show_format",
+          "-show_streams",
+          "-of",
+          "json",
+          source,
+        ]),
+      );
+      const v = probe.streams.find((s: any) => s.codec_type === "video");
+      if (
+        asset.kind !== "audio" &&
+        (!v || v.width !== asset.width || v.height !== asset.height)
+      )
+        throw new Error(
+          "That source has different dimensions. Select the original recording.",
+        );
+      if (
+        asset.hasAudio &&
+        !probe.streams.some((s: any) => s.codec_type === "audio")
+      )
+        throw new Error("That source is missing its audio track");
+      if (
+        asset.kind !== "image" &&
+        Number(probe.format.duration) * 1e6 < asset.duration - 100000
+      )
+        throw new Error("That source is too short for this edit");
+      if (store.project?.id !== p.id || store.project.revision !== p.revision)
+        throw new Error("Project changed. Restore again.");
+      let parent = path.dirname(target);
+      while (parent !== dir) {
+        try {
+          await confined(dir, parent);
+          break;
+        } catch (e: any) {
+          if (e.code !== "ENOENT") throw e;
+          parent = path.dirname(parent);
+        }
+      }
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await confined(dir, path.dirname(target));
+      await fs.copyFile(source, target, fs.constants.COPYFILE_EXCL);
+      store.onChange();
+      return true;
+    }
+    case "copyPublish":
+      if (agent) throw new Error("Copy publishing text in the app");
+      clipboard.writeText(String(a.text || "").slice(0, 400000));
+      return true;
+    case "exportPublish": {
+      if (agent || !store.project)
+        throw new Error("Save publishing text in the app");
+      const r = await dialog.showSaveDialog(win, {
+        title: "Save publishing pack",
+        defaultPath: path.join(store.root, "publishing-pack.txt"),
+        filters: [{ name: "Text", extensions: ["txt"] }],
+      });
+      if (r.canceled || !r.filePath) return null;
+      const target = await deliveryDestination(r.filePath);
+      const tmp = target + "." + uid() + ".partial";
+      try {
+        await fs.writeFile(tmp, String(a.text || "").slice(0, 400000), {
+          flag: "wx",
+        });
+        await fs.rename(tmp, target);
+      } finally {
+        await fs.rm(tmp, { force: true });
+      }
+      return target;
+    }
+    case "homeInfo":
+      if (!store.project) throw new Error("Open a project");
+      return {
+        draft: await readDraft(store.directory),
+        files: await projectFiles(store.directory, store.project),
+        directory: store.directory,
+        contentHash: renderIdentity(store.project),
+      };
+    case "saveDraft": {
+      ensureIdle();
+      if (!store.project || a.projectId !== store.project.id)
+        throw new Error("Project changed");
+      const changes: any = {};
+      for (const k of [
+        "stage",
+        "title",
+        "description",
+        "caption",
+        "tags",
+        "checklist",
+      ])
+        if (a.changes?.[k] !== undefined) changes[k] = a.changes[k];
+      return store.exclusive(() =>
+        saveDraft(store.directory, changes, a.version),
+      );
+    }
+    case "openProjectFolder": {
+      if (agent) throw new Error("Locate a project in the app");
+      ensureIdle();
+      const r = await dialog.showOpenDialog(win, {
+        title: "Open or locate a Nami project folder",
+        defaultPath: store.root,
+        properties: ["openDirectory"],
+      });
+      if (r.canceled) return null;
+      const dir = await confined(store.root, r.filePaths[0]);
+      const p = JSON.parse(
+        await fs.readFile(
+          await confined(dir, path.join(dir, "project.nami.json")),
+          "utf8",
+        ),
+      );
+      validate(p);
+      if (a.id && p.id !== a.id)
+        throw new Error("That folder belongs to a different project");
+      await store.exclusive(() =>
+        registerLocation(store.root, p.id, dir, true),
+      );
+      await store.open(p.id);
+      return state();
+    }
+    case "chooseProjectParent": {
+      if (agent) throw new Error("Choose a folder in the app");
+      ensureIdle();
+      const r = await dialog.showOpenDialog(win, {
+        title: "Create Nami Project inside this folder",
+        defaultPath: store.root,
+        properties: ["openDirectory", "createDirectory"],
+      });
+      return r.canceled ? null : confined(store.root, r.filePaths[0]);
+    }
+    case "chooseBrief": {
+      if (agent || !store.project) throw new Error("Choose a brief in the app");
+      ensureIdle();
+      const r = await dialog.showOpenDialog(win, {
+        title: "Link your existing brief",
+        defaultPath: store.root,
+        properties: ["openFile"],
+        filters: [
+          { name: "Documents", extensions: ["md", "txt", "pdf", "docx"] },
+        ],
+      });
+      if (r.canceled) return null;
+      const brief = path.relative(
+        store.root,
+        await confined(store.root, r.filePaths[0]),
+      );
+      return store.exclusive(async () => {
+        const draft = await readDraft(store.directory);
+        return saveDraft(store.directory, { brief }, draft.version);
+      });
+    }
+    case "chooseCopyFolder": {
+      if (agent || !store.project)
+        throw new Error("Choose a destination in the app");
+      ensureIdle();
+      const r = await dialog.showOpenDialog(win, {
+        title: "Also save exported versions in…",
+        defaultPath:
+          (await readDraft(store.directory)).copyFolder || store.directory,
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (r.canceled) return null;
+      const folder = await fs.realpath(r.filePaths[0]);
+      copyFolders.set(store.project.id, folder);
+      return store.exclusive(async () => {
+        const draft = await readDraft(store.directory);
+        await saveDraft(store.directory, { copyFolder: folder }, draft.version);
+        return folder;
+      });
+    }
+    case "fileAction": {
+      if (agent) throw new Error("Open files in the app");
+      let file: string;
+      if (a.target === "workspace") file = store.root;
+      else if (a.target === "project") file = store.directory;
+      else if (a.target === "brief")
+        file = await confined(
+          store.root,
+          path.join(store.root, (await readDraft(store.directory)).brief),
+        );
+      else
+        file = await confined(
+          store.directory,
+          path.resolve(store.directory, String(a.path || "")),
+        );
+      if (!file) throw new Error("Choose a workspace or project first");
+      if (a.action === "copy") clipboard.writeText(file);
+      else if (a.action === "open" && a.target === "brief") {
+        const error = await shell.openPath(file);
+        if (error) throw new Error(error);
+      } else shell.showItemInFolder(file);
+      return;
+    }
+    case "cancelExport":
+      if (!exportController) return false;
+      exportController.abort();
+      return true;
+    case "exportStatus":
+      return exportStatus;
     case "delivery":
       if (!store.project) throw new Error("Open a project");
       return readDelivery(store.directory);
@@ -371,7 +648,8 @@ async function dispatch(
         backgroundAssetId: undefined,
         backgroundFile,
         name,
-        screen: a.layout?.screen || screen || { x: 0, y: 0, width: 1, height: 1 },
+        screen: a.layout?.screen ||
+          screen || { x: 0, y: 0, width: 1, height: 1 },
         camera: a.layout?.camera || camera,
         background: a.layout?.inheritBackground
           ? undefined
@@ -411,6 +689,7 @@ async function dispatch(
       );
     }
     case "previewStop":
+      if (a.sessionId && a.sessionId !== previewSession) return false;
       if (agent) throw new Error("Preview is controlled in the app");
       previewRequest++;
       await stopPreview();
@@ -419,6 +698,7 @@ async function dispatch(
       if (agent) throw new Error("Preview is controlled in the app");
       ensureIdle();
       const request = ++previewRequest;
+      previewSession = String(a.sessionId || "");
       await stopPreview();
       if (request !== previewRequest) return false;
       const generation = previewGeneration;
@@ -430,18 +710,24 @@ async function dispatch(
         if (generation !== previewGeneration) return;
         try {
           const event = JSON.parse(line);
-          emit({ type: "preview", ...event });
+          emit({ type: "preview", ...event, sessionId: a.sessionId });
         } catch {}
       });
       child.on("error", (e) => {
         if (generation === previewGeneration)
-          emit({ type: "preview", event: "error", message: e.message });
+          emit({
+            type: "preview",
+            event: "error",
+            message: e.message,
+            sessionId: a.sessionId,
+          });
       });
       child.on("close", (code) => {
         if (generation === previewGeneration && code)
           emit({
             type: "preview",
             event: "error",
+            sessionId: a.sessionId,
             message: errors || "Preview stopped. Select the source again.",
           });
       });
@@ -546,10 +832,7 @@ async function dispatch(
       }
       if (!(await store.list()).some((p) => p.id === a.id))
         throw new Error("Project not found");
-      const dir = await confined(
-        store.root,
-        path.join(store.root, "Nami Editor Projects", a.id),
-      );
+      const dir = await store.directoryFor(a.id);
       if (a.type === "reveal") {
         await shell.openPath(dir);
         return state();
@@ -599,7 +882,10 @@ async function dispatch(
     }
     case "create":
       ensureIdle();
-      await store.create(String(a.name || "Untitled video"));
+      await store.create(
+        String(a.name || "Untitled video"),
+        agent ? undefined : a.parent,
+      );
       return state();
     case "open":
       ensureIdle();
@@ -818,23 +1104,177 @@ async function dispatch(
         throw new Error("Project changed. Refresh before exporting");
       const p = store.snapshot()!,
         d = store.directory;
-      const result = await job("Preparing export…", async () => {
-        const file = await exportProject(p, d, (text) => {
-          busy = text;
+      const settings = resolveOutput(
+        p,
+        a.options || { kind: "video", size: "original", fps: p.canvas.fps },
+      );
+      const controller = new AbortController();
+      return job("Preparing export…", async () => {
+        const report = (stage: string, progress?: number, message?: string) => {
+          exportStatus = {
+            projectId: p.id,
+            stage,
+            progress,
+            message: message || stage,
+          };
+          busy = message || stage;
           store.onChange();
-        });
-        const delivery = await recordExport(d, {
-          path: file,
-          revision: p.revision,
-          duration: duration(p),
-          width: p.canvas.width + (p.canvas.width % 2),
-          height: p.canvas.height + (p.canvas.height % 2),
-          fps: p.canvas.fps,
-        });
-        return { file, delivery, projectId: p.id };
+        };
+        const folder = path.join(d, "exports");
+        await fs.mkdir(folder, { recursive: true });
+        await confined(d, folder);
+        const name =
+          !agent && a.filename
+            ? String(a.filename)
+            : outputName(p, settings, Date.now()).replace(
+                `.${settings.format}`,
+                `-${uid().slice(0, 8)}.${settings.format}`,
+              );
+        if (
+          name.length > 180 ||
+          !/^[a-zA-Z0-9_-]+\.(mp4|wav|m4a|srt|txt)$/.test(name) ||
+          path.extname(name) !== `.${settings.format}`
+        )
+          throw new Error("Invalid output filename");
+        const file = path.join(folder, name),
+          partial = path.join(folder, `.${name}.partial`);
+        let canonicalComplete = false;
+        exportController = controller;
+        report("preparing", undefined, "Preparing export…");
+        try {
+          await readDelivery(d);
+          const progress = (time: number) =>
+            report(
+              "rendering",
+              Math.min(0.99, time / (duration(p) / 1e6)),
+              "Encoding edited timeline…",
+            );
+          if (settings.kind === "video")
+            await exportProject(
+              p,
+              d,
+              (text) => report("preparing", undefined, text),
+              {
+                ...settings,
+                output: partial,
+                signal: controller.signal,
+                onPercent: progress,
+              },
+            );
+          else if (settings.kind === "audio")
+            await exportAudio(
+              p,
+              d,
+              partial,
+              settings.format as "wav" | "m4a",
+              settings.channels,
+              controller.signal,
+              progress,
+            );
+          else
+            await fs.writeFile(
+              partial,
+              exportText(p, settings.format as "txt" | "srt"),
+              { flag: "wx" },
+            );
+          if (controller.signal.aborted) throw new Error("Export canceled");
+          report("finalizing", undefined, "Saving completed export…");
+          await fs.link(partial, file);
+          await fs.unlink(partial);
+          canonicalComplete = true;
+          let copyPath: string | undefined, copyError: string | undefined;
+          if (!agent && a.alsoCopy) {
+            const destination =
+              copyFolders.get(p.id) || (await readDraft(d)).copyFolder;
+            if (destination) {
+              try {
+                copyPath = path.join(await fs.realpath(destination), name);
+                const temporary = copyPath + "." + uid() + ".partial";
+                try {
+                  await fs.copyFile(
+                    file,
+                    temporary,
+                    fs.constants.COPYFILE_EXCL,
+                  );
+                  await fs.link(temporary, copyPath);
+                } finally {
+                  await fs.rm(temporary, { force: true });
+                }
+              } catch (e) {
+                copyError = String(e);
+                copyPath = undefined;
+              }
+            }
+          }
+          const delivery = await recordExport(d, {
+            path: file,
+            revision: p.revision,
+            duration: duration(p),
+            width: settings.kind === "video" ? settings.encodedWidth : 0,
+            height: settings.kind === "video" ? settings.encodedHeight : 0,
+            fps: settings.kind === "video" ? settings.fps : 0,
+            kind: settings.kind,
+            format: settings.format,
+            bytes: (await fs.stat(file)).size,
+            settings,
+            contentHash: renderIdentity(p),
+            copyPath,
+            copyError,
+          });
+          report(
+            "completed",
+            1,
+            copyError
+              ? "Export complete; delivery copy failed"
+              : "Export complete",
+          );
+          return { file, delivery, projectId: p.id, state: state() };
+        } catch (e) {
+          report(
+            controller.signal.aborted ? "canceled" : "failed",
+            undefined,
+            `${String(e)}${canonicalComplete ? " — completed file remains in exports." : ""}`,
+          );
+          throw e;
+        } finally {
+          exportController = null;
+          await fs.rm(partial, { force: true });
+        }
       });
-      if (!agent) shell.showItemInFolder(result.file);
-      return { ...result, state: state() };
+    }
+    case "copyExport": {
+      if (agent || !store.project)
+        throw new Error("Save a delivery copy in the app");
+      ensureIdle();
+      const source = await resolveExportPath(store.directory, a.id);
+      const r = await dialog.showSaveDialog(win, {
+        title: "Save a delivery copy",
+        defaultPath: path.join(
+          (await readDraft(store.directory)).copyFolder || store.directory,
+          a.final ? "final.mp4" : path.basename(source),
+        ),
+      });
+      if (r.canceled || !r.filePath) return null;
+      const actual = await deliveryDestination(r.filePath);
+      // A delivery copy must never overwrite project data, sources or version history.
+      if (
+        actual === store.directory ||
+        actual.startsWith(store.directory + path.sep)
+      )
+        throw new Error(
+          "Choose a delivery destination outside the editable project folder",
+        );
+      const tmp = actual + "." + uid() + ".partial";
+      try {
+        await fs.copyFile(source, tmp, fs.constants.COPYFILE_EXCL);
+        await fs.rename(tmp, actual);
+      } finally {
+        await fs.rm(tmp, { force: true });
+      }
+      await recordDeliveryCopy(store.directory, a.id, actual);
+      store.onChange();
+      shell.showItemInFolder(actual);
+      return actual;
     }
     case "transcriptImport": {
       if (agent) throw new Error("Use the editor transcript importer");
@@ -1006,6 +1446,32 @@ app.whenReady().then(async () => {
   protocol.handle("nami-media", async (request) => {
     try {
       const u = new URL(request.url);
+      if (u.hostname === "thumbnail") {
+        const dir = await store.directoryFor(
+          decodeURIComponent(u.pathname.slice(1)),
+        );
+        const p = JSON.parse(
+          await fs.readFile(
+            await confined(dir, path.join(dir, "project.nami.json")),
+            "utf8",
+          ),
+        );
+        validate(p);
+        const delivery = await readDelivery(dir);
+        const r =
+          delivery.exports.find((v) => v.id === delivery.finalExportId) ||
+          [...delivery.exports]
+            .reverse()
+            .find((v) => !v.kind || v.kind === "video");
+        const asset = p.assets.find(
+          (a: any) => a.kind === "video" || a.kind === "image",
+        );
+        if (!r && !asset) return new Response("", { status: 404 });
+        return mediaResponse(
+          await confined(dir, path.resolve(dir, r?.path || asset.path)),
+          request,
+        );
+      }
       if (u.hostname === "export")
         return mediaResponse(
           await resolveExportPath(

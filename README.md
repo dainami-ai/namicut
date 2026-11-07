@@ -1,6 +1,6 @@
 # Nami Editor
 
-A local macOS recording and editing workspace. Development version 0.1.4.
+A local macOS recording and editing workspace. Development version 0.1.5.
 
 ## Run
 
@@ -40,7 +40,7 @@ license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). 
 - Duplicate clips, frame stepping, range ripple cuts and clearer normalized audio waveforms.
 - Projects home with record, import and blank-project entry points; each video has its own folder.
 - Native live screen/window and optional camera preview before capture, microphone level display,
-  and drag-to-select regions in the preview. Preview streams do not write recording files.
+  and drag-to-select regions on the desktop. Preview streams do not write recording files.
 - Resizable media, inspector and timeline panels with retained sizes and neutral charcoal styling.
 - Measured source-audio waveforms cached locally; visible waveforms follow each clip's source range.
 - Trim gestures clamp at source limits before preview and commit. Core validation remains strict.
@@ -68,13 +68,17 @@ The app repository is separate from user content. A user-selected workspace cont
 
 ```text
 .nami-editor/workspace.json       Connected library paths
+.nami-editor/projects.json        Stable project IDs → workspace-relative folders
+.nami-editor/catalog.json         App collections (do not move files)
 .nami-editor/layouts.json         User-saved layout presets
-Nami Editor Projects/<id>/
+Nami Editor Projects/<name>--<short-id>/  Default for new projects
   project.nami.json               Authoritative editable project
-  media/                         Managed imported sources
-  recordings/<take>/             Native recordings and cursor/timing metadata
-  motion/<id>/r<revision>-<hash>/ Editable composition snapshots
-  exports/                       Finished videos
+  publish.nami.json               Local stage, publishing text and optional brief link
+  delivery.nami.json              Versioned export history and explicit final video
+  media/                         Managed copies; original sources preserved
+  recordings/<session>/          Separate native streams and cursor/timing metadata
+  motion/<id>/r<revision>-<hash>/  Pinned editable compositions
+  exports/                       Canonical MP4, WAV, M4A, SRT and TXT versions
   .cache/                        Disposable render work
 ```
 
@@ -157,7 +161,7 @@ fails, reread the project and adapt the intended edit.
 - Local profile/settings are implemented; cloud accounts and sign-in are not.
 - Motion renders at export; preview remains live. Export renders motion frames sequentially and does not retain cross-export caches. Large/long compositions need performance work.
 - Compositions must use the documented seek contract. No arbitrary editor HTML or remote assets.
-- Export uses H.264/AAC; odd canvas dimensions are padded by one pixel for encoder compatibility.
+- Video export uses H.264/AAC; odd output dimensions are padded by one pixel for encoder compatibility. Audio-only WAV/M4A, SRT and TXT outputs are also available.
 - Recorder fragments are retained on failure, but crash-recovery UX is not yet verified.
 - No production signing, notarization, installer, update service or Windows capture implementation.
 
@@ -200,3 +204,18 @@ Backgrounds include solids, gradients and 19 original vector wallpapers inspired
 Transcription now analyzes local PCM audio for conservative quiet boundaries. `Check speech timing` repairs existing transcripts without changing their wording. The transcript shows `…` during meaningful gaps and clears the current word as soon as its interval ends. Measured quiet gaps can be kept, shortened or removed; gaps inferred only from word timestamps are seekable but are not offered as silence cuts. New captions default to one word at a time, with optional groups of three or five. Preview and export share word intervals and omit measured silence and uncovered word gaps. Energy-based detection is not forced word alignment: music/noise can hide a pause, and low-energy speech needs review. Use Rebuild captions to replace older caption blocks with word-timed cues; replacing manual or legacy captions requires an explicit in-app confirmation. Timing checks preserve manual wording. Uncertain words spanning silence are marked for review, and missing silence analysis is shown beside Check speech timing.
 
 Static device artwork, wallpapers and captions use CPU SVG rasterization, avoiding hidden-window compositor failures. Editable HTML motion still uses the isolated Electron seek renderer. Original media remains unchanged.
+
+
+## Recording, delivery and project home
+
+New projects can use the default folder or a user-chosen content folder inside the workspace. The latter creates a new, empty `Nami Project/` folder; it never merges into an existing folder. Legacy `Nami Editor Projects/<id>/` folders reopen without moving. The registry stores relative locations, so a workspace can move as a unit. Open folder can register a nested project or locate a moved project; duplicate IDs at an existing location are rejected. Renaming a project updates its title and future export names, not existing directories or exports. Missing managed sources remain visible in Files and can be restored by selecting the original with matching dimensions, audio and sufficient duration. Existing sources cannot be overwritten.
+
+The recording studio separates compact Display/Window/Area choices, a bounded live source preview, device settings and a fixed recording footer. Area selection supports drag, move, resize and exact logical-point dimensions; preview and recording receive the same crop. Pixel dimensions are shown separately from logical selection coordinates. Window candidates follow native stacking order. Preview events carry session IDs so late events from old selections cannot enable Record. First-frame and stale-source states are actionable. Source and device choices survive returning from a take in the same open project. Camera/microphone are activated only when selected; no audio is monitored through speakers.
+
+Export opens settings from both the editor and project home. MP4 uses independent output size/FPS/compression, with Fast/Balanced/Best/custom choices and optional burned captions. Presets fit inside their 720p/1080p/4K bounding boxes without upscaling; custom width permits proportional upscaling. WAV PCM24 and M4A AAC export the edited mix at 48 kHz in mono or stereo, sharing trim/speed/gain/mute/offset rules with video. SRT uses the edited caption intervals; TXT contains retained transcript words. Missing captions or transcripts produce an explicit error. Current export scope is the whole video; scene/range exports, batch outputs, GIF and other codecs are not implemented.
+
+Each export uses a project snapshot and creates a new canonical file. Completed history records format, settings, byte size, editing revision and render-content identity. Existing v1 video history reads unchanged; new output history writes v2 for typed artifacts. Audio/text cannot be marked as the final video. Rename and publishing-text changes do not by themselves mark a new export's content stale; legacy videos without content identities retain their conservative revision check. Cancellation removes the owned partial output. Preparation is indeterminate; encoding progress comes from FFmpeg. If a delivery copy fails, the canonical completed file remains available. Save copy retries through a native save dialog, including explicit overwrite confirmation for an existing destination. Exports never overwrite canonical versions or original/project files.
+
+Workspace home offers grid/list, search, stage filters, real paths and inline rename. Project home separates Overview, Exports, Files and Publish. Files distinguishes recordings, managed copies, motion and outputs, with Finder/path actions. Publish is a local draft and checklist; linking a brief does not modify it. Copy/save publishing text for existing OS workflows. Stages are manual labels, separate from technical export state. Kanban, publishing connectors, scheduling and analytics are not implemented. Agent access remains opt-in; export options do not grant access to external delivery destinations.
+
+Verification limits: the recording changes were exercised with a short four-source physical capture and one pause, not an endurance or perceptual lip-sync certification. Monitor arrangement changes during selection, all mixed-DPI/negative-origin combinations, device unplugging and denied-permission dialogs need broader target-Mac coverage. Output uses the existing CPU FFmpeg renderer; no new hardware-encoder performance claim is made. Single-project export jobs retain the existing media-operation timeout. Packaging/signing/distribution are separate from a development build.
