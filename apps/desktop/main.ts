@@ -1,4 +1,11 @@
 import {
+  readDelivery,
+  recordExport,
+  setFinalExport,
+  resolveExportPath,
+} from "../../packages/project-core/delivery";
+import { installedWallpapers, wallpaperFile, prepareImage } from "./wallpapers";
+import {
   readCatalog,
   updateCatalog,
   saveCatalog,
@@ -9,6 +16,7 @@ import {
   downloadModel,
   cancelTranscription,
   transcribeLocal,
+  repairTranscriptTiming,
 } from "./transcription";
 import {
   pickDesktop,
@@ -38,6 +46,7 @@ import {
   uid,
   ticks,
   validate,
+  duration,
 } from "../../packages/project-core/index";
 import {
   ProjectStore,
@@ -135,7 +144,8 @@ function state() {
         preserves: "source interval; timeline length changes",
       },
       crop: "normalized source rectangle",
-      layout: "atomic screen/camera rectangles",
+      layout:
+        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value}; layoutSplit {id,at}; layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Uncovered ranges use base canvas/clip settings. Nullable wallpaperId/backgroundAssetId reset themes.",
       recording: "human-controlled desktop selection",
       transcription: "local word timestamps",
       scenes:
@@ -149,7 +159,7 @@ function state() {
       trackControls:
         "track {id,value:{name?,muted?,hidden?},index?}; removeTrack {id} removes an overlay lane and clips, preserving original sources.",
       appearance:
-        "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
+        "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
       audioTracks:
         "microphone and system audio are separate synchronized lanes",
     },
@@ -208,6 +218,84 @@ async function dispatch(
   agent = false,
 ): Promise<any> {
   switch (method) {
+    case "delivery":
+      if (!store.project) throw new Error("Open a project");
+      return readDelivery(store.directory);
+    case "setFinalExport":
+      ensureIdle();
+      if (!store.project || store.project.id !== a.projectId)
+        throw new Error("Project changed");
+      return setFinalExport(store.directory, a.id);
+    case "revealExport":
+      if (agent) throw new Error("Show files in the editor");
+      shell.showItemInFolder(await resolveExportPath(store.directory, a.id));
+      return;
+    case "wallpapers":
+      return installedWallpapers();
+    case "importBackground": {
+      if (agent) throw new Error("Choose background images in the editor");
+      ensureIdle();
+      if (!store.project) throw new Error("Open a project");
+      const id = store.project.id,
+        revision = store.project.revision;
+      const cache = path.join(app.getPath("userData"), "wallpapers");
+      let file: string;
+      if (a.wallpaperId) file = await wallpaperFile(a.wallpaperId, cache);
+      else {
+        const result = await dialog.showOpenDialog(win, {
+          title: "Choose background image",
+          properties: ["openFile"],
+          filters: [
+            {
+              name: "Images",
+              extensions: ["png", "jpg", "jpeg", "webp", "heic"],
+            },
+          ],
+        });
+        if (result.canceled) return null;
+        file = await prepareImage(result.filePaths[0], cache);
+      }
+      if (store.project?.id !== id) throw new Error("Project changed");
+      const previous = new Set(store.project.assets.map((v) => v.id));
+      await store.importFiles([file], revision, {
+        trusted: true,
+        insert: false,
+      });
+      const asset = store.project!.assets.find((v) => !previous.has(v.id));
+      return { assetId: asset?.id, state: state() };
+    }
+    case "repairTranscript": {
+      ensureIdle();
+      if (!store.project) throw new Error("Open a project");
+      const id = store.project.id,
+        revision = store.project.revision;
+      const words = store.project.transcript.filter(
+        (w) => w.assetId === a.assetId,
+      );
+      const file = await store.assetPath(a.assetId);
+      await job("Checking speech timing…", async () => {
+        const result = await repairTranscriptTiming(
+          file,
+          words,
+          path.join(store.directory, ".cache"),
+          (message) => {
+            busy = message;
+            store.onChange();
+          },
+        );
+        if (store.project?.id !== id) throw new Error("Project changed");
+        await store.commit(
+          {
+            type: "transcript",
+            assetId: a.assetId,
+            words: result.words,
+            analysis: result.analysis,
+          },
+          revision,
+        );
+      });
+      return state();
+    }
     case "models":
       if (agent) throw new Error("Manage models in the app");
       return modelStatus();
@@ -218,17 +306,32 @@ async function dispatch(
       if (agent) throw new Error("Cancel in the app");
       cancelTranscription();
       return true;
-    case "layouts":
-      try {
-        return JSON.parse(
-          await fs.readFile(
-            path.join(store.root, ".nami-editor/layouts.json"),
-            "utf8",
-          ),
-        );
-      } catch {
-        return [];
-      }
+    case "layouts": {
+      const file = path.join(store.root, ".nami-editor/layouts.json");
+      if (!(await fs.lstat(file).catch(() => null))) return [];
+      return JSON.parse(
+        await fs.readFile(await confined(store.root, file), "utf8"),
+      );
+    }
+    case "layoutBackground": {
+      if (agent) throw new Error("Choose saved layouts in the editor");
+      ensureIdle();
+      const rows = await dispatch("layouts");
+      const row = rows.find((r: any) => r.name === a.name);
+      if (!row?.backgroundFile) throw new Error("Saved background not found");
+      const file = await confined(
+        store.root,
+        path.resolve(store.root, row.backgroundFile),
+      );
+      const previous = new Set(store.project!.assets.map((v) => v.id));
+      await store.importFiles([file], store.project!.revision, {
+        insert: false,
+      });
+      return {
+        assetId: store.project!.assets.find((v) => !previous.has(v.id))?.id,
+        state: state(),
+      };
+    }
     case "saveLayout": {
       if (agent || !store.project)
         throw new Error("Save layouts in the editor");
@@ -239,7 +342,22 @@ async function dispatch(
       const camera = store.project.clips.find((c) => c.trackId === "camera")
         ?.rect || { x: 0.73, y: 0.66, width: 0.24, height: 0.3 };
       let rows: any[] = [];
-      const file = path.join(store.root, ".nami-editor/layouts.json");
+      const folder = path.join(store.root, ".nami-editor");
+      await fs.mkdir(folder, { recursive: true });
+      await confined(store.root, folder);
+      const file = path.join(folder, "layouts.json");
+      if (await fs.lstat(file).catch(() => null))
+        await confined(store.root, file);
+      let backgroundFile: string | undefined;
+      if (a.layout?.backgroundAssetId) {
+        const source = await store.assetPath(a.layout.backgroundAssetId);
+        const target = path.join(folder, "layout-assets");
+        await fs.mkdir(target, { recursive: true });
+        await confined(store.root, target);
+        const destination = path.join(target, uid() + path.extname(source));
+        await fs.copyFile(source, destination);
+        backgroundFile = path.relative(store.root, destination);
+      }
       try {
         rows = JSON.parse(await fs.readFile(file, "utf8"));
       } catch {}
@@ -248,11 +366,15 @@ async function dispatch(
         .slice(0, 80);
       rows = rows.filter((v) => v.name !== name);
       rows.push({
+        ...(a.layout || {}),
+        backgroundAssetId: undefined,
+        backgroundFile,
         name,
-        screen,
-        camera,
-        background: store.project.canvas.background,
-        backdrop: store.project.canvas.backdrop || "solid",
+        screen: a.layout?.screen || screen,
+        camera: a.layout?.camera || camera,
+        background: a.layout?.background || store.project.canvas.background,
+        backdrop:
+          a.layout?.backdrop || store.project.canvas.backdrop || "solid",
         screenAppearance: store.project.clips.find((c) => c.trackId === "video")
           ?.appearance || { shape: "rectangle", frame: "none" },
         cameraAppearance: store.project.clips.find(
@@ -692,14 +814,23 @@ async function dispatch(
         throw new Error("Project changed. Refresh before exporting");
       const p = store.snapshot()!,
         d = store.directory;
-      const file = await job("Preparing export…", () =>
-        exportProject(p, d, (text) => {
+      const result = await job("Preparing export…", async () => {
+        const file = await exportProject(p, d, (text) => {
           busy = text;
           store.onChange();
-        }),
-      );
-      if (!agent) shell.showItemInFolder(file);
-      return { file, state: state() };
+        });
+        const delivery = await recordExport(d, {
+          path: file,
+          revision: p.revision,
+          duration: duration(p),
+          width: p.canvas.width + (p.canvas.width % 2),
+          height: p.canvas.height + (p.canvas.height % 2),
+          fps: p.canvas.fps,
+        });
+        return { file, delivery, projectId: p.id };
+      });
+      if (!agent) shell.showItemInFolder(result.file);
+      return { ...result, state: state() };
     }
     case "transcriptImport": {
       if (agent) throw new Error("Use the editor transcript importer");
@@ -739,7 +870,7 @@ async function dispatch(
       await job("Transcribing locally…", async () => {
         const entries = await transcribeLocal(
           file,
-          a.modelId || "small.en",
+          a.modelId || "small",
           path.join(store.directory, ".cache"),
           (message) => {
             busy = message;
@@ -751,7 +882,8 @@ async function dispatch(
           {
             type: "transcript",
             assetId: a.assetId,
-            words: entries.map((w: any) => ({
+            analysis: entries.analysis,
+            words: entries.words.map((w: any) => ({
               id: uid(),
               assetId: a.assetId,
               text: w.text,
@@ -870,6 +1002,23 @@ app.whenReady().then(async () => {
   protocol.handle("nami-media", async (request) => {
     try {
       const u = new URL(request.url);
+      if (u.hostname === "export")
+        return mediaResponse(
+          await resolveExportPath(
+            store.directory,
+            decodeURIComponent(u.pathname.slice(1)),
+          ),
+          request,
+        );
+      if (u.hostname === "wallpaper")
+        return mediaResponse(
+          await wallpaperFile(
+            decodeURIComponent(u.pathname.slice(1)),
+            path.join(app.getPath("userData"), "wallpapers"),
+            true,
+          ),
+          request,
+        );
       if (u.hostname !== "asset") return new Response("", { status: 404 });
       const file = await store.assetPath(
         decodeURIComponent(u.pathname.slice(1)),

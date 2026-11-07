@@ -1,0 +1,114 @@
+import type { Project } from "./index";
+
+const SECOND = 1_000_000;
+export type SpeechRange = { start: number; end: number };
+/** Energy boundaries are deliberately conservative, not word-level forced alignment. */
+export type SpeechAnalysis = {
+  version: 1;
+  method: "conservative-energy";
+  duration: number;
+  quiet: SpeechRange[];
+  activity: SpeechRange[];
+};
+export type EnergyFrame = { rms: number; peak: number; samples: number };
+/** Streaming 16 kHz mono PCM accumulator: retains only 20 ms energy bins. */
+export class SpeechEnergy {
+  private sum = 0;
+  private peak = 0;
+  private count = 0;
+  private frames: EnergyFrame[] = [];
+  push(sample: number) {
+    this.sum += sample * sample;
+    this.peak = Math.max(this.peak, Math.abs(sample));
+    if (++this.count === 320) this.flush();
+  }
+  private flush() {
+    if (!this.count) return;
+    this.frames.push({ rms: Math.sqrt(this.sum / this.count), peak: this.peak, samples: this.count });
+    this.sum = this.peak = this.count = 0;
+  }
+  finish(): SpeechAnalysis {
+    this.flush();
+    return analyzeEnergy(this.frames);
+  }
+}
+export function analyzeEnergy(frames: EnergyFrame[]): SpeechAnalysis {
+  const db = (v: number) => 20 * Math.log10(Math.max(1e-6, v));
+  const levels = frames.map(f => db(f.rms)).sort((a,b) => a-b);
+  const percentile = (q: number) => levels[Math.floor((levels.length - 1) * q)] ?? -120;
+  // A noisy or consistently quiet recording should produce fewer cuts, not lose speech.
+  const threshold = Math.max(-80, Math.min(-42, percentile(.15) + 8, percentile(.85) - 18));
+  const duration = Math.round(frames.reduce((n,f) => n + f.samples, 0) / 16000 * SECOND);
+  const quiet: SpeechRange[] = [];
+  let cursor = 0, run: number | null = null;
+  const close = (end: number) => {
+    if (run !== null && end - run >= 450000) {
+      const start = run === 0 ? 0 : run + 80000;
+      const paddedEnd = end === duration ? end : end - 80000;
+      if (paddedEnd > start) quiet.push({start, end: paddedEnd});
+    }
+    run = null;
+  };
+  for (const f of frames) {
+    const low = db(f.rms) < threshold && db(f.peak) < threshold + 8;
+    if (low && run === null) run = cursor;
+    if (!low) close(cursor);
+    cursor += Math.round(f.samples / 16000 * SECOND);
+  }
+  close(duration);
+  return {version: 1, method: "conservative-energy", duration, quiet, activity: subtractQuiet({start:0,end:duration}, quiet)};
+}
+export function subtractQuiet(range: SpeechRange, quiet: SpeechRange[]): SpeechRange[] {
+  let start = range.start;
+  const result: SpeechRange[] = [];
+  for (const gap of quiet) {
+    if (gap.end <= start || gap.start >= range.end) continue;
+    if (gap.start > start) result.push({start, end: Math.min(gap.start,range.end)});
+    start = Math.max(start, gap.end);
+    if (start >= range.end) break;
+  }
+  if (start < range.end) result.push({start,end:range.end});
+  return result;
+}
+/** Trim only measured quiet edges. Preserve text and interior activity of long words. */
+export function repairWordTimings<T extends SpeechRange>(words: T[], analysis: SpeechAnalysis): T[] {
+  return words.map(word => {
+    const pieces = subtractQuiet(word, analysis.quiet);
+    // A token entirely in silence is uncertain: do not invent a new spoken location.
+    if (!pieces.length) return {...word};
+    return {...word, start: pieces[0].start, end: pieces.at(-1)!.end};
+  });
+}
+/** Caption callers can keep text/identity metadata while omitting measured quiet spans. */
+export function splitCaptionAtQuiet<T extends {start:number;duration:number}>(cue:T, quiet:SpeechRange[]):T[] {
+  return subtractQuiet({start:cue.start,end:cue.start+cue.duration},quiet)
+    .filter(r => r.end-r.start >= 20000)
+    .map(r => ({...cue,start:r.start,duration:r.end-r.start}));
+}
+function merged(ranges:SpeechRange[]) {
+  const result:SpeechRange[]=[];
+  for(const range of [...ranges].sort((a,b)=>a.start-b.start)) {
+    const last=result.at(-1);
+    if(last && range.start<=last.end) last.end=Math.max(last.end,range.end);
+    else result.push({...range});
+  }
+  return result;
+}
+/** Map source quiet intervals through trims, repeats, speed and audible overlapping sources. */
+export function timelineQuiet(project:Project, assetIds?:string[]):SpeechRange[] {
+  const quiet:SpeechRange[]=[], activity:SpeechRange[]=[];
+  for(const clip of project.clips) {
+    if(!clip.assetId || (assetIds && !assetIds.includes(clip.assetId)) || clip.muted || clip.volume===0 || project.tracks.find(t=>t.id===clip.trackId)?.muted) continue;
+    const asset=project.assets.find(a=>a.id===clip.assetId);
+    if(!asset?.hasAudio) continue;
+    const analysis=(asset as typeof asset & {speech?:SpeechAnalysis}).speech;
+    const rate=clip.speed??1;
+    const source={start:clip.in,end:clip.in+clip.duration*rate};
+    const map=(r:SpeechRange)=>({start:clip.start+Math.round((Math.max(source.start,r.start)-clip.in)/rate),end:clip.start+Math.round((Math.min(source.end,r.end)-clip.in)/rate)});
+    const gaps=(analysis?.quiet??[]).filter(r=>r.end>source.start&&r.start<source.end);
+    quiet.push(...gaps.map(map));
+    activity.push(...subtractQuiet(source,gaps).map(map));
+  }
+  const busy=merged(activity);
+  return merged(quiet).flatMap(r=>subtractQuiet(r,busy)).filter(r=>r.end-r.start>=20000);
+}

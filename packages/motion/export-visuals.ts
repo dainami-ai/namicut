@@ -1,13 +1,27 @@
+import sharp from "sharp";
+import { createHash } from "node:crypto";
+import { wallpaperSVG } from "../project-core/wallpapers";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { Clip, Project } from "../project-core/index";
 import { seconds } from "../project-core/index";
-import { backdropColors, frameHeightPx } from "../project-core/visuals";
+import {
+  backdropColors,
+  frameGeometry,
+  frameSVG,
+} from "../project-core/visuals";
 import { binary, run } from "../project-core/store";
 export async function backdropFile(
   canvas: Project["canvas"],
   cache: string,
 ): Promise<string | null> {
+  if (canvas.wallpaperId)
+    return rasterSVG(
+      wallpaperSVG(canvas.wallpaperId, canvas.width, canvas.height),
+      canvas.width,
+      canvas.height,
+      cache,
+    );
   const mode = canvas.backdrop || "solid";
   if (mode === "solid") return null;
   const { width: w, height: h } = canvas,
@@ -24,98 +38,84 @@ export async function backdropFile(
     pixels[i + 2] = color[2];
   }
   for (let y = 1; y < h; y++) pixels.copy(pixels, y * w * 3, 0, w * 3);
-  const file = path.join(cache, "backdrop.ppm");
+  const file = path.join(cache, `backdrop-${mode}-${w}-${h}.ppm`);
   await fs.writeFile(
     file,
     Buffer.concat([Buffer.from(`P6\n${w} ${h}\n255\n`), pixels]),
   );
   return file;
 }
+export async function rasterSVG(
+  svg: string,
+  width: number,
+  height: number,
+  cache: string,
+): Promise<string> {
+  const file = path.join(
+    cache,
+    createHash("sha256").update(svg).digest("hex") + ".png",
+  );
+  if (
+    await fs.stat(file).then(
+      (v) => v.size > 0,
+      () => false,
+    )
+  )
+    return file;
+  await sharp(Buffer.from(svg)).resize(width, height).png().toFile(file);
+  return file;
+}
+
 export async function chromeFile(
   clip: Clip,
   w: number,
   h: number,
   cache: string,
 ): Promise<string | null> {
-  const bar = frameHeightPx(clip, w, h);
-  if (!bar) return null;
-  const raw = path.join(cache, `chrome-${w}-${h}.rgba`),
-    file = path.join(cache, `chrome-${w}-${h}.png`);
-  if (
-    await fs.stat(file).then(
-      (s) => s.size > 0,
-      () => false,
-    )
-  )
-    return file;
-  const pixels = Buffer.alloc(w * h * 4),
-    colors = [
-      [232, 123, 112],
-      [217, 187, 115],
-      [129, 179, 138],
-    ];
-  for (let y = 0; y < bar; y++)
-    for (let x = 0; x < w; x++) {
-      let color = [41, 41, 41];
-      for (let k = 0; k < 3; k++)
-        if (
-          Math.hypot(
-            x + 0.5 - (bar * 0.7 + k * bar * 0.65),
-            y + 0.5 - bar * 0.5,
-          ) <=
-          bar * 0.2
-        )
-          color = colors[k];
-      const i = (y * w + x) * 4;
-      pixels[i] = color[0];
-      pixels[i + 1] = color[1];
-      pixels[i + 2] = color[2];
-      pixels[i + 3] = 255;
-    }
-  await fs.writeFile(raw, pixels);
-  await run(binary("ffmpeg"), [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-y",
-    "-f",
-    "rawvideo",
-    "-pixel_format",
-    "rgba",
-    "-video_size",
-    `${w}x${h}`,
-    "-i",
-    raw,
-    "-frames:v",
-    "1",
-    file,
-  ]);
-  return file;
+  const a = clip.appearance;
+  if (!a || ((!a.frame || a.frame === "none") && !a.shadow && !a.padding))
+    return null;
+  const g = frameGeometry(clip, w, h);
+  return rasterSVG(
+    frameSVG(clip, w, h),
+    w + 2 * g.margin,
+    h + 2 * g.margin,
+    cache,
+  );
 }
-export function alphaFilter(c: Clip, w: number, h: number): string {
+export function alphaFilter(
+  c: Clip,
+  w: number,
+  h: number,
+  elapsed = 0,
+  maskShape = true,
+): string {
   const shape = c.appearance?.shape,
-    rounded = shape === "rounded" || c.appearance?.frame === "window";
+    rounded =
+      shape === "rounded" ||
+      !!c.appearance?.cornerRadius ||
+      (!!c.appearance?.frame && c.appearance.frame !== "none");
   let mask = "1";
-  if (shape === "circle")
+  if (maskShape && shape === "circle")
     mask = `lte(pow(X+0.5-W/2,2)+pow(Y+0.5-H/2,2),pow(min(W,H)/2,2))`;
-  else if (rounded) {
-    const r = Math.min(w, h) * 0.08;
+  else if (maskShape && rounded) {
+    const r = frameGeometry(c, w, h).radius;
     mask = `lte(pow(max(abs(X+0.5-W/2)-(W/2-${r}),0),2)+pow(max(abs(Y+0.5-H/2)-(H/2-${r}),0),2),${r * r})`;
   }
   const t = c.transition;
   if (t?.kind.startsWith("wipe")) {
     const d = seconds(Math.min(t.duration, c.duration)),
-      p = `min(1,max(0,T/${d}))`;
+      p = `min(1,max(0,(T+${elapsed})/${d}))`;
     mask += t.kind === "wipe-left" ? `*gte(X,W*(1-${p}))` : `*lt(X,W*${p})`;
   }
   return mask === "1"
     ? ""
     : `,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${mask})'`;
 }
-export function transitionFilter(c: Clip): string {
-  return c.transition?.kind === "fade"
-    ? `,fade=t=in:st=0:d=${seconds(Math.min(c.transition.duration, c.duration))}:alpha=1`
-    : "";
+export function transitionFilter(c: Clip, elapsed = 0): string {
+  if (c.transition?.kind !== "fade") return "";
+  const d = seconds(Math.min(c.transition.duration, c.duration));
+  return `,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*min(1,max(0,(T+${elapsed})/${d}))'`;
 }
 export function overlayPosition(
   c: Clip,

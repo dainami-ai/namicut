@@ -5,6 +5,8 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { binary } from "../../packages/project-core/store";
+import { decodeSpeechBoundaries } from "./speech-audio";
+import { repairWordTimings, type SpeechRange } from "../../packages/project-core/speech";
 const revision = "5359861c739e955e79d9a303bcbc70fb988958b1";
 const catalog = [
   {
@@ -235,7 +237,7 @@ export async function transcribeLocal(
       notify,
     );
     const json = JSON.parse(await fs.readFile(out + ".json", "utf8"));
-    return (json.transcription || [])
+    const words = (json.transcription || [])
       .filter((w: any) => w.text?.trim() && !/^\s*\[.*\]\s*$/.test(w.text))
       .map((w: any) => ({
         text: w.text.trim(),
@@ -243,8 +245,29 @@ export async function transcribeLocal(
         end: w.offsets.to / 1000,
       }))
       .filter((w: any) => w.end > w.start);
+    notify("Checking speech boundaries…");
+    const analysis = await decodeSpeechBoundaries(wav, binary("ffmpeg"), controller.signal);
+    const repaired = repairWordTimings(words.map((w: {text:string;start:number;end:number}) => ({...w,start:Math.round(w.start*1e6),end:Math.round(w.end*1e6)})), analysis);
+    return {words: repaired.map(w=>({...w,start:w.start/1e6,end:w.end/1e6})), analysis};
   } finally {
     task = null;
     await fs.rm(dir, { recursive: true, force: true });
   }
+}
+
+/** Existing transcript repair only changes timing; originals and recognized text remain intact. */
+export async function repairTranscriptTiming<T extends SpeechRange>(
+  file:string, words:T[], cache:string, notify:(message:string)=>void,
+) {
+  const analysis=await analyzeSpeechBoundaries(file,cache,notify);
+  return {words:repairWordTimings(words,analysis),analysis};
+}
+export async function analyzeSpeechBoundaries(file:string, _cache:string, notify:(message:string)=>void) {
+  if(task) throw new Error("Finish or cancel the current transcription task");
+  const controller=new AbortController();
+  task=controller;
+  try {
+    notify("Checking speech boundaries…");
+    return await decodeSpeechBoundaries(file,binary("ffmpeg"),controller.signal);
+  } finally { task=null; }
 }

@@ -243,6 +243,7 @@ export class ProjectStore {
     revision: number,
     options: {
       takeId?: string;
+      insert?: boolean;
       sceneId?: string;
       offsets?: Record<string, number>;
       durations?: Record<string, number>;
@@ -303,6 +304,7 @@ export class ProjectStore {
     return this.commit(
       {
         type: "import",
+        insert: options.insert,
         assets,
         takeId: options.takeId,
         sceneId: options.sceneId,

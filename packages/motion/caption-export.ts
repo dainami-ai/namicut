@@ -1,4 +1,4 @@
-import { BrowserWindow } from "electron";
+import { rasterSVG } from "./export-visuals";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { Project, duration, seconds } from "../project-core/index";
@@ -16,21 +16,6 @@ export async function renderCaptions(p: Project, cache: string) {
         .filter((t) => t > 0 && t < end),
     ]),
   ].sort((a, b) => a - b);
-  const win = new BrowserWindow({
-    show: false,
-    width,
-    height,
-    useContentSize: true,
-    transparent: true,
-    frame: false,
-    webPreferences: {
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-      backgroundThrottling: false,
-    },
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const images = new Map<string, string>();
   const entries: string[] = [];
   try {
@@ -39,16 +24,13 @@ export async function renderCaptions(p: Project, cache: string) {
       let file = images.get(text);
       if (!file) {
         file = `caption-${images.size}.png`;
-        await win.loadURL(
-          "data:text/html;charset=utf-8," +
-            encodeURIComponent(
-              `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;background:transparent;overflow:hidden}</style>${captionSVG(text, width, height)}`,
-            ),
+        const rendered = await rasterSVG(
+          captionSVG(text, width, height),
+          width,
+          height,
+          cache,
         );
-        await fs.writeFile(
-          path.join(cache, file),
-          (await win.webContents.capturePage()).toPNG(),
-        );
+        await fs.copyFile(rendered, path.join(cache, file));
         images.set(text, file);
       }
       entries.push(
@@ -81,6 +63,6 @@ export async function renderCaptions(p: Project, cache: string) {
     ]);
     return out;
   } finally {
-    win.destroy();
+    // Export owns the temporary render directory.
   }
 }

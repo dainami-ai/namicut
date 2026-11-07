@@ -1,3 +1,9 @@
+import {
+  type SpeechAnalysis,
+  timelineQuiet,
+  splitCaptionAtQuiet,
+} from "./speech";
+import { cutLayouts, validateLayouts } from "./layouts";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
@@ -11,6 +17,7 @@ export type Asset = {
   hasAudio: boolean;
   takeId?: string;
   offset?: number;
+  speech?: SpeechAnalysis;
 };
 export type Motion = {
   id: string;
@@ -39,7 +46,17 @@ export type Clip = {
   instanceId?: string;
   appearance?: {
     shape?: "rectangle" | "circle" | "rounded";
-    frame?: "none" | "window";
+    frame?:
+      | "none"
+      | "window"
+      | "browser"
+      | "macbook"
+      | "iphone"
+      | "ipad"
+      | "android";
+    shadow?: number;
+    cornerRadius?: number;
+    padding?: number;
   };
   transition?: {
     kind:
@@ -83,6 +100,25 @@ export type Caption = {
   duration: number;
 };
 export type Scene = { id: string; name: string; selectedTakeId?: string };
+export type LayoutSource = {
+  rect: Rect;
+  crop?: Rect;
+  fit?: Clip["fit"];
+  appearance?: Clip["appearance"];
+  visible?: boolean;
+};
+export type LayoutSegment = {
+  id: string;
+  name?: string;
+  start: number;
+  duration: number;
+  screen?: LayoutSource;
+  camera?: LayoutSource;
+  background?: string;
+  backdrop?: "solid" | "dusk" | "sand" | "forest" | "graphite";
+  backgroundAssetId?: string | null;
+  wallpaperId?: string | null;
+};
 export type Project = {
   schemaVersion: 1;
   id: string;
@@ -94,6 +130,8 @@ export type Project = {
     fps: number;
     background: string;
     backdrop?: "solid" | "dusk" | "sand" | "forest" | "graphite";
+    backgroundAssetId?: string | null;
+    wallpaperId?: string | null;
   };
   tracks: {
     id: string;
@@ -107,6 +145,7 @@ export type Project = {
   scenes?: Scene[];
   captions?: Caption[];
   captionsEnabled?: boolean;
+  layouts?: LayoutSegment[];
   clips: Clip[];
   motions: Motion[];
   transcript: Word[];
@@ -115,6 +154,15 @@ export type Project = {
   updatedAt: string;
 };
 export type Command =
+  | { type: "layoutAdd"; layout: Omit<LayoutSegment, "id"> & { id?: string } }
+  | {
+      type: "layoutUpdate";
+      id: string;
+      value: Partial<Omit<LayoutSegment, "id">>;
+    }
+  | { type: "layoutSplit"; id: string; at: number }
+  | { type: "layoutDuplicate"; id: string; start?: number }
+  | { type: "layoutRemove"; id: string }
   | { type: "scene"; id?: string; name: string }
   | { type: "useTake"; takeId: string; start?: number }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
@@ -160,6 +208,7 @@ export type Command =
       takeId?: string;
       takeName?: string;
       sceneId?: string;
+      insert?: boolean;
     }
   | { type: "insert"; assetId: string; start?: number }
   | { type: "split"; id: string; at: number }
@@ -187,7 +236,12 @@ export type Command =
   | { type: "remove"; id: string }
   | { type: "cutRange"; start: number; end: number; ripple: boolean }
   | { type: "cutWords"; ids: string[] }
-  | { type: "transcript"; words: Word[]; assetId: string }
+  | {
+      type: "transcript";
+      words: Word[];
+      assetId: string;
+      analysis?: SpeechAnalysis;
+    }
   | { type: "motion"; motion: Motion; start: number; trackId?: string }
   | {
       type: "motionUpdate";
@@ -382,6 +436,7 @@ function unique(rows: { id: string }[]) {
   return new Set(rows.map((x) => x.id)).size === rows.length;
 }
 export function validate(p: Project): void {
+  validateLayouts(p);
   assert(p.schemaVersion === 1, "Unsupported project version");
   assert(
     typeof p.id === "string" && typeof p.name === "string",
@@ -433,6 +488,7 @@ export function validate(p: Project): void {
     p.takes,
     p.scenes || [],
     p.captions || [],
+    p.layouts || [],
   ]) {
     assert(unique(rows), "Duplicate object ID");
     for (const row of rows)
@@ -460,6 +516,26 @@ export function validate(p: Project): void {
       "Invalid media asset",
     );
     assert(["video", "audio", "image"].includes(a.kind), "Invalid asset kind");
+    if (a.speech) {
+      assert(
+        a.speech.version === 1 &&
+          a.speech.method === "conservative-energy" &&
+          time(a.speech.duration),
+        "Invalid speech analysis",
+      );
+      for (const ranges of [a.speech.quiet, a.speech.activity]) {
+        assert(Array.isArray(ranges), "Invalid speech ranges");
+        for (const [i, r] of ranges.entries())
+          assert(
+            time(r.start) &&
+              time(r.end) &&
+              r.end > r.start &&
+              r.end <= a.speech.duration &&
+              (i === 0 || r.start >= ranges[i - 1].end),
+            "Invalid speech range",
+          );
+      }
+    }
   }
   for (const m of p.motions) {
     assert(
@@ -517,7 +593,16 @@ export function validate(p: Project): void {
         "Invalid clip shape",
       );
       assert(
-        [undefined, "none", "window"].includes(c.appearance.frame),
+        [
+          undefined,
+          "none",
+          "window",
+          "browser",
+          "macbook",
+          "iphone",
+          "ipad",
+          "android",
+        ].includes(c.appearance.frame),
         "Invalid frame",
       );
     }
@@ -678,6 +763,7 @@ function bindCutCaptions(p: Project, lineage: Map<string, string[]>) {
 }
 function cut(p: Project, start: number, end: number, ripple: boolean) {
   assert(time(start) && time(end) && end > start, "Invalid cut range");
+  cutLayouts(p, start, end, ripple);
   const rightLinks = new Map<string, string>();
   const lineage = new Map<string, string[]>();
   const rightLink = (c: Clip) => {
@@ -935,12 +1021,16 @@ export function apply(
         "Use 1 to 12 words per caption",
       );
       const captions: Caption[] = [];
+      const quietBySource = new Map([...new Set(words.map(w => w.assetId))]
+        .map(id => [id, timelineQuiet(p, [id])]));
       for (let i = 0; i < words.length; ) {
         const chunk = [words[i++]];
         while (
           i < words.length &&
           chunk.length < size &&
           words[i].start - chunk.at(-1)!.end < 500000 &&
+          !quietBySource.get(words[i].assetId)?.some(q =>
+            q.start < words[i].start && q.end > chunk.at(-1)!.end) &&
           words[i].clipId === chunk[0].clipId &&
           words[i].instanceId === chunk[0].instanceId &&
           words[i].assetId === chunk[0].assetId &&
@@ -957,7 +1047,12 @@ export function apply(
           duration: Math.max(1, chunk.at(-1)!.end - chunk[0].start),
         });
       }
-      p.captions = captions;
+      p.captions = captions.flatMap((c) =>
+        splitCaptionAtQuiet(
+          c,
+          timelineQuiet(p, c.assetId ? [c.assetId] : undefined),
+        ).map((part, i) => ({ ...part, id: i ? uid() : part.id })),
+      );
       p.captionsEnabled = true;
       break;
     }
@@ -977,6 +1072,70 @@ export function apply(
       break;
     case "captionsEnabled":
       p.captionsEnabled = !!command.enabled;
+      break;
+    case "layoutAdd": {
+      const layout = {
+        ...copy(command.layout),
+        id: command.layout.id || uid(),
+      };
+      (p.layouts ||= []).push(layout);
+      break;
+    }
+    case "layoutUpdate": {
+      const layout = p.layouts?.find((l) => l.id === command.id);
+      assert(layout, "Layout not found");
+      for (const key of Object.keys(command.value))
+        assert(
+          [
+            "name",
+            "start",
+            "duration",
+            "screen",
+            "camera",
+            "background",
+            "backdrop",
+            "backgroundAssetId",
+            "wallpaperId",
+          ].includes(key),
+          "Unsupported layout property",
+        );
+      Object.assign(layout, copy(command.value));
+      break;
+    }
+    case "layoutSplit": {
+      const layout = p.layouts?.find((l) => l.id === command.id);
+      assert(layout, "Layout not found");
+      assert(
+        time(command.at) &&
+          command.at > layout.start &&
+          command.at < layout.start + layout.duration,
+        "Split must be inside layout",
+      );
+      p.layouts!.push({
+        ...copy(layout),
+        id: uid(),
+        start: command.at,
+        duration: layout.start + layout.duration - command.at,
+      });
+      layout.duration = command.at - layout.start;
+      break;
+    }
+    case "layoutDuplicate": {
+      const layout = p.layouts?.find((l) => l.id === command.id);
+      assert(layout, "Layout not found");
+      p.layouts!.push({
+        ...copy(layout),
+        id: uid(),
+        start: command.start ?? layout.start + layout.duration,
+      });
+      break;
+    }
+    case "layoutRemove":
+      assert(
+        p.layouts?.some((l) => l.id === command.id),
+        "Layout not found",
+      );
+      p.layouts = p.layouts!.filter((l) => l.id !== command.id);
       break;
     case "canvas":
       p.canvas = { ...p.canvas, ...command.value };
@@ -1063,7 +1222,7 @@ export function apply(
       if (command.takeId && insertTake && scene)
         scene.selectedTakeId = command.takeId;
       for (const a of command.assets) {
-        if (!insertTake) continue;
+        if (!insertTake || command.insert === false) continue;
         const clip = assetClip(p, a.id, at + (a.offset || 0));
         if (command.takeId) {
           clip.instanceId = command.takeId;
@@ -1071,7 +1230,7 @@ export function apply(
         }
         p.clips.push(clip);
       }
-      if (project.assets.length === 0) {
+      if (project.assets.length === 0 && command.insert !== false) {
         const a = command.assets.find(
           (a) => a.kind === "video" && a.width && a.height,
         );
@@ -1211,6 +1370,14 @@ export function apply(
       break;
     }
     case "transcript":
+      if (command.analysis) {
+        const asset = p.assets.find((a) => a.id === command.assetId);
+        assert(asset, "Asset not found");
+        asset.speech = copy(command.analysis);
+        const quiet = timelineQuiet(p, [asset.id]);
+        p.captions = (p.captions || []).flatMap(c => c.assetId !== asset.id ? [c] :
+          splitCaptionAtQuiet(c, quiet).map((part, i) => ({...part,id:i ? uid() : part.id})));
+      }
       p.transcript = [
         ...p.transcript.filter((w) => w.assetId !== command.assetId),
         ...command.words,

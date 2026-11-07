@@ -4,6 +4,7 @@ await build({
   entryPoints: ["tests/core.test.ts"],
   bundle: true,
   platform: "node",
+  external: ["sharp"],
   format: "esm",
   outfile: "dist/core.test.mjs",
 });

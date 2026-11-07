@@ -1,0 +1,214 @@
+import { WALLPAPERS } from "./wallpapers";
+import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
+const clone = <T>(v: T): T => structuredClone(v);
+export function evaluateLayout(
+  p: Project,
+  time: number,
+): LayoutSegment | undefined {
+  return p.layouts?.find((l) => time >= l.start && time < l.start + l.duration);
+}
+export function evaluatedCanvas(p: Project, time: number): Project["canvas"] {
+  const layout = evaluateLayout(p, time);
+  if (!layout) return p.canvas;
+  const canvas = { ...p.canvas };
+  for (const k of [
+    "background",
+    "backdrop",
+    "backgroundAssetId",
+    "wallpaperId",
+  ] as const)
+    if (layout[k] !== undefined) (canvas as any)[k] = layout[k];
+  return canvas;
+}
+export function evaluatedClip(
+  p: Project,
+  clip: Clip,
+  time: number,
+): Clip & { layoutVisible?: boolean } {
+  const layout = evaluateLayout(p, time),
+    source =
+      clip.trackId === "camera"
+        ? layout?.camera
+        : clip.trackId === "video"
+          ? layout?.screen
+          : undefined;
+  if (!source) return clip;
+  return {
+    ...clip,
+    rect: source.rect || clip.rect,
+    crop: source.crop === undefined ? clip.crop : source.crop,
+    fit: source.fit || clip.fit,
+    appearance:
+      source.appearance === undefined
+        ? clip.appearance
+        : { ...clip.appearance, ...source.appearance },
+    layoutVisible: source.visible !== false,
+  };
+}
+export function layoutBoundaries(
+  p: Project,
+  start: number,
+  end: number,
+): number[] {
+  return [
+    ...new Set([
+      start,
+      end,
+      ...(p.layouts || [])
+        .flatMap((l) => [l.start, l.start + l.duration])
+        .filter((t) => t > start && t < end),
+    ]),
+  ].sort((a, b) => a - b);
+}
+export function cutLayouts(
+  p: Project,
+  start: number,
+  end: number,
+  ripple: boolean,
+) {
+  const shift = ripple ? end - start : 0,
+    result: LayoutSegment[] = [];
+  for (const l of p.layouts || []) {
+    const stop = l.start + l.duration;
+    if (stop <= start) result.push(l);
+    else if (l.start >= end) result.push({ ...l, start: l.start - shift });
+    else {
+      if (l.start < start)
+        result.push({ ...clone(l), duration: start - l.start });
+      if (stop > end)
+        result.push({
+          ...clone(l),
+          id: l.start < start ? crypto.randomUUID() : l.id,
+          start: end - shift,
+          duration: stop - end,
+        });
+    }
+  }
+  p.layouts = result;
+}
+export function validateLayouts(p: Project) {
+  const ok = (v: unknown, msg: string) => {
+    if (!v) throw new Error(msg);
+  };
+  const time = (v: number) => Number.isSafeInteger(v) && v >= 0;
+  const appearance = (v: Clip["appearance"]) => {
+    if (!v) return;
+    ok(
+      [
+        undefined,
+        "none",
+        "window",
+        "browser",
+        "macbook",
+        "iphone",
+        "ipad",
+        "android",
+      ].includes(v.frame),
+      "Invalid frame",
+    );
+    ok(
+      [undefined, "rectangle", "circle", "rounded"].includes(v.shape),
+      "Invalid clip shape",
+    );
+    for (const [k, max] of [
+      ["shadow", 1],
+      ["cornerRadius", 0.5],
+      ["padding", 0.2],
+    ] as const)
+      ok(
+        v[k] === undefined ||
+          (Number.isFinite(v[k]) && v[k]! >= 0 && v[k]! <= max),
+        `Invalid ${k}`,
+      );
+  };
+  const rect = (r: LayoutSource["rect"]) =>
+    ok(
+      r &&
+        Object.values(r).every(Number.isFinite) &&
+        r.width > 0 &&
+        r.height > 0 &&
+        r.width <= 4 &&
+        r.height <= 4 &&
+        Math.abs(r.x) <= 4 &&
+        Math.abs(r.y) <= 4,
+      "Invalid layout rectangle",
+    );
+  const background = (
+    v:
+      | Pick<
+          Project["canvas"],
+          "background" | "backdrop" | "backgroundAssetId" | "wallpaperId"
+        >
+      | LayoutSegment,
+  ) => {
+    if (v.background !== undefined)
+      ok(/^#[0-9a-f]{6}$/i.test(v.background), "Invalid canvas colour");
+    ok(
+      [undefined, "solid", "dusk", "sand", "forest", "graphite"].includes(
+        v.backdrop,
+      ),
+      "Invalid backdrop",
+    );
+    if (v.backgroundAssetId != null)
+      ok(
+        p.assets.some(
+          (a) => a.id === v.backgroundAssetId && a.kind === "image",
+        ),
+        "Background image not found",
+      );
+    if (v.wallpaperId != null)
+      ok(
+        typeof v.wallpaperId === "string" &&
+          WALLPAPERS.some((w) => w.id === v.wallpaperId),
+        "Invalid wallpaper ID",
+      );
+  };
+  background(p.canvas);
+  for (const c of p.clips) appearance(c.appearance);
+  const layouts = [...(p.layouts || [])].sort((a, b) => a.start - b.start);
+  for (let i = 0; i < layouts.length; i++) {
+    const l = layouts[i];
+    ok(
+      time(l.start) &&
+        time(l.duration) &&
+        l.duration > 0 &&
+        Number.isSafeInteger(l.start + l.duration),
+      "Invalid layout timing",
+    );
+    ok(
+      l.name === undefined ||
+        (typeof l.name === "string" && l.name.length <= 200),
+      "Invalid layout name",
+    );
+    if (i)
+      ok(
+        layouts[i - 1].start + layouts[i - 1].duration <= l.start,
+        "Layout segments cannot overlap",
+      );
+    background(l);
+    for (const s of [l.screen, l.camera])
+      if (s) {
+        rect(s.rect);
+        ok(
+          s.visible === undefined || typeof s.visible === "boolean",
+          "Invalid layout visibility",
+        );
+        ok(
+          s.fit === undefined || ["cover", "contain"].includes(s.fit),
+          "Invalid layout fit",
+        );
+        if (s.crop)
+          ok(
+            Object.values(s.crop).every(Number.isFinite) &&
+              s.crop.x >= 0 &&
+              s.crop.y >= 0 &&
+              s.crop.width >= 0.02 &&
+              s.crop.height >= 0.02 &&
+              s.crop.x + s.crop.width <= 1.000001 &&
+              s.crop.y + s.crop.height <= 1.000001,
+            "Invalid source crop",
+          );
+        appearance(s.appearance);
+      }
+  }
+}

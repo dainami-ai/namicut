@@ -1,3 +1,11 @@
+import { ProjectOverview } from "./project-overview";
+import type { DeliveryManifest } from "../../../packages/project-core/delivery";
+import {
+  evaluateLayout,
+  evaluatedClip,
+  evaluatedCanvas,
+} from "../../../packages/project-core/layouts";
+import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
 import { SettingsDialog } from "./settings-ui";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { TimelineMenu } from "./timeline-menu";
@@ -23,6 +31,9 @@ import {
   duration,
   activeClips,
   wordRanges,
+  uid,
+  fullRect,
+  LayoutSegment,
 } from "../../../packages/project-core/index";
 import "./style.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
@@ -71,6 +82,13 @@ const timecode = (t: number) => {
   const s = seconds(t);
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`;
 };
+function canvasBackground(canvas: Project["canvas"]) {
+  if (canvas.backgroundAssetId)
+    return `url("nami-media://asset/${encodeURIComponent(canvas.backgroundAssetId)}")`;
+  if (canvas.wallpaperId)
+    return `url("${wallpaperDataURL(canvas.wallpaperId)}")`;
+  return backdropStyle(canvas);
+}
 const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
@@ -170,6 +188,12 @@ function App() {
   const [overlayTrack, setOverlayTrack] = useState("motion");
   const timelineScroll = useRef<HTMLDivElement>(null);
   const [home, setHome] = useState(true);
+  const [overview, setOverview] = useState(false);
+  const [delivery, setDelivery] = useState<DeliveryManifest>({
+    schemaVersion: 1,
+    exports: [],
+    finalExportId: null,
+  });
   const [intent, setIntent] = useState("edit");
   const [leftWidth, setLeftWidth] = useState(
     Number(localStorage.getItem("leftWidth")) || 260,
@@ -231,6 +255,76 @@ function App() {
   }, []);
   const p = state.project;
   const total = p ? duration(p) : 0;
+  const selectedLayout = p?.layouts?.find((l) => l.id === selected);
+  const activeLayout = p ? evaluateLayout(p, time) : undefined;
+  const layoutTarget = selectedLayout || activeLayout;
+  const canvas = p ? evaluatedCanvas(p, time) : undefined;
+  async function changeLayout(value: any, override?: LayoutSegment | null) {
+    if (!p) return;
+    if (layoutTarget)
+      return edit({ type: "layoutUpdate", id: layoutTarget.id, value });
+    const previous = (p.layouts || [])
+      .filter((l) => l.start + l.duration <= time)
+      .sort((a, b) => b.start - a.start)[0];
+    const next = (p.layouts || [])
+      .filter((l) => l.start > time)
+      .sort((a, b) => a.start - b.start)[0];
+    const start = previous ? previous.start + previous.duration : 0;
+    const end = next?.start ?? Math.max(total, start + SECOND);
+    const id = uid();
+    await edit({
+      type: "layoutAdd",
+      layout: { id, name: "Layout", start, duration: end - start, ...value },
+    });
+    setSelected(id);
+  }
+  function patchVisual(id: string, value: Partial<Clip>) {
+    const c = p?.clips.find((c) => c.id === id);
+    const source =
+      c?.trackId === "video"
+        ? "screen"
+        : c?.trackId === "camera"
+          ? "camera"
+          : null;
+    if (source && p) {
+      const l = evaluateLayout(p, time);
+      const base = l?.[source] || {
+        rect: c!.rect,
+        crop: c!.crop,
+        appearance: c!.appearance,
+        fit: c!.fit,
+      };
+      if (l)
+        return edit({
+          type: "layoutUpdate",
+          id: l.id,
+          value: { [source]: { ...base, ...value } },
+        });
+      return changeLayout({ [source]: { ...base, ...value } }, null);
+    }
+    return edit({ type: "patch", id, value });
+  }
+  async function exportVideo() {
+    setPlaying(false);
+    const result = await send("export", {
+      revision: stateRef.current.project?.revision,
+    });
+    if (result?.delivery && result.projectId === stateRef.current.project?.id) {
+      setDelivery(result.delivery);
+      setOverview(true);
+    }
+  }
+  useEffect(() => {
+    let alive = true;
+    setDelivery({ schemaVersion: 1, exports: [], finalExportId: null });
+    if (p)
+      void send("delivery").then((v) => {
+        if (alive && v) setDelivery(v);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [p?.id]);
   const selectedCaption = p?.captions?.find((c) => c.id === selected);
   const activeScene = sceneId || p?.scenes?.[0]?.id || "";
   const clip = p?.clips.find((c) => c.id === selected);
@@ -245,6 +339,10 @@ function App() {
     try {
       setError("");
       const value = await window.nami.call(method, args);
+      if (value?.state?.project !== undefined) {
+        stateRef.current = value.state;
+        setState(value.state);
+      }
       if (value?.project !== undefined) {
         stateRef.current = value;
         setState(value);
@@ -279,6 +377,7 @@ function App() {
       }
       if (e.type === "takeReady") {
         setHome(false);
+        setOverview(false);
         setSelected(e.id);
         setTime(e.time);
         setRight("properties");
@@ -337,7 +436,7 @@ function App() {
     return () => cancelAnimationFrame(frame);
   }, [playing, total, previewRate]);
   useEffect(() => {
-    if (!playing || !timelineScroll.current) return;
+    if (!timelineScroll.current) return;
     const el = timelineScroll.current,
       x = 144 + seconds(time) * zoom;
     if (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144)
@@ -349,7 +448,14 @@ function App() {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (home || record || projectPicker || showSettings || settingsPanel)
+      if (
+        home ||
+        overview ||
+        record ||
+        projectPicker ||
+        showSettings ||
+        settingsPanel
+      )
         return;
       if (
         (e.target as HTMLElement).matches(
@@ -370,7 +476,8 @@ function App() {
       }
       if ((e.key === "Backspace" || e.key === "Delete") && selected) {
         e.preventDefault();
-        if (p?.captions?.some((c) => c.id === selected))
+        if (selectedLayout) void edit({ type: "layoutRemove", id: selected });
+        else if (p?.captions?.some((c) => c.id === selected))
           void edit({ type: "removeCaption", id: selected });
         else void edit({ type: "remove", id: selected });
       }
@@ -383,17 +490,27 @@ function App() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "d" && selected) {
         e.preventDefault();
-        void edit({ type: "duplicate", id: selected });
+        void edit(
+          selectedLayout
+            ? { type: "layoutDuplicate", id: selected }
+            : { type: "duplicate", id: selected },
+        );
       }
       if (e.key === "s" && selected)
-        void edit({ type: "split", id: selected, at: time });
+        void edit(
+          selectedLayout
+            ? { type: "layoutSplit", id: selected, at: time }
+            : { type: "split", id: selected, at: time },
+        );
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [
     selected,
+    selectedLayout,
     time,
     home,
+    overview,
     record,
     projectPicker,
     showSettings,
@@ -432,6 +549,7 @@ function App() {
       setProjects((await send("projects")) || []);
       setProjectPicker(false);
       setHome(false);
+      setOverview(intent === "edit");
       if (intent === "record") {
         setRecord(true);
         setSources(null);
@@ -599,6 +717,25 @@ function App() {
           className="top-actions"
           style={{ visibility: home ? "hidden" : undefined }}
         >
+          {p && (
+            <div className="project-view-tabs">
+              <button
+                className={overview ? "active" : ""}
+                onClick={() => {
+                  setOverview(true);
+                  setPlaying(false);
+                }}
+              >
+                Overview
+              </button>
+              <button
+                className={!overview ? "active" : ""}
+                onClick={() => setOverview(false)}
+              >
+                Editor
+              </button>
+            </div>
+          )}
           <span className="saved">
             {state.busy || (p ? "Saved locally" : "Local workspace")}
           </span>
@@ -625,7 +762,7 @@ function App() {
           <button
             className="export"
             disabled={!p?.clips.length || busy}
-            onClick={() => send("export", { revision: p?.revision })}
+            onClick={exportVideo}
           >
             <Icon name="export" /> Export
           </button>
@@ -640,7 +777,10 @@ function App() {
           send={send}
           onOpen={async (id) => {
             setPlaying(false);
-            if (await send("open", { id })) setHome(false);
+            if (await send("open", { id })) {
+              setHome(false);
+              setOverview(true);
+            }
           }}
           onNew={(folderId) => beginNew("edit", folderId || null)}
           onHome={() => {
@@ -738,8 +878,10 @@ function App() {
                     key={project.id}
                     className="project-tile"
                     onClick={async () => {
-                      if (await send("open", { id: project.id }))
+                      if (await send("open", { id: project.id })) {
                         setHome(false);
+                        setOverview(true);
+                      }
                     }}
                   >
                     <div className="project-cover">
@@ -755,9 +897,26 @@ function App() {
               )}
             </main>
           )}
+          {!home && overview && p && (
+            <ProjectOverview
+              project={p}
+              delivery={delivery}
+              busy={busy}
+              previewURL={(r) => `nami-media://export/${r.id}`}
+              onEdit={() => setOverview(false)}
+              onExport={exportVideo}
+              onReveal={(r) => void send("revealExport", { id: r.id })}
+              onMarkFinal={async (id) => {
+                const v = await send("setFinalExport", { projectId: p.id, id });
+                if (v) {
+                  if (stateRef.current.project?.id === p.id) setDelivery(v);
+                } else throw new Error("Final selection was not saved");
+              }}
+            />
+          )}
           <div
             className={`editor-body ${tab === "text" && transcriptFocus ? "transcript-focus" : ""}`}
-            style={{ display: home ? "none" : undefined }}
+            style={{ display: home || overview ? "none" : undefined }}
           >
             <aside className="library">
               <nav className="library-tabs">
@@ -1164,7 +1323,9 @@ function App() {
                         wellSize.height,
                         (wellSize.width * p.canvas.height) / p.canvas.width,
                       ),
-                      background: backdropStyle(p.canvas),
+                      background: canvasBackground(canvas!),
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
                     }}
                     onClick={(e) => {
                       if (!review) return;
@@ -1183,7 +1344,7 @@ function App() {
                       previewRate={previewRate}
                       selected={selected}
                       disabled={review || playing || busy}
-                      patch={(id, value) => edit({ type: "patch", id, value })}
+                      patch={patchVisual}
                       select={(id) => {
                         if (!review) setSelected(id);
                       }}
@@ -1632,33 +1793,62 @@ function App() {
                       }
                     />
                   </div>
-                  <label className="form-label">
-                    Background
-                    <input
-                      type="color"
-                      value={p.canvas.background}
-                      onChange={(e) =>
-                        edit({
-                          type: "canvas",
-                          value: {
-                            background: e.target.value,
-                            backdrop: "solid",
-                          },
-                        })
-                      }
-                    />
-                  </label>
-                  <p className="panel-copy">
-                    Changing the canvas never changes the original recording
-                    dimensions.
-                  </p>
-                  <div className="divider" />
-                  <span className="section-label">SOURCE LAYOUT</span>
+                  <span className="section-label">
+                    {layoutTarget ? "LAYOUT SECTION" : "LAYOUT"}
+                  </span>
+                  {selectedLayout && (
+                    <div className="layout-selection-actions">
+                      <button
+                        disabled={
+                          time <= selectedLayout.start ||
+                          time >=
+                            selectedLayout.start + selectedLayout.duration ||
+                          busy
+                        }
+                        onClick={() =>
+                          edit({
+                            type: "layoutSplit",
+                            id: selectedLayout.id,
+                            at: time,
+                          })
+                        }
+                      >
+                        Split at playhead
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          edit({
+                            type: "layoutDuplicate",
+                            id: selectedLayout.id,
+                            start: Math.max(
+                              ...(p.layouts || []).map(
+                                (l) => l.start + l.duration,
+                              ),
+                            ),
+                          })
+                        }
+                      >
+                        Duplicate
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          edit({ type: "layoutRemove", id: selectedLayout.id })
+                        }
+                      >
+                        Delete section
+                      </button>
+                    </div>
+                  )}
                   <LayoutTools
                     project={p}
                     edit={edit}
                     send={send}
                     workspace={state.workspace}
+                    time={time}
+                    target={layoutTarget}
+                    change={changeLayout}
                   />
                 </div>
               )}
@@ -1736,7 +1926,7 @@ function App() {
               )}
             </aside>
           </div>
-          {!home && (
+          {!home && !overview && (
             <Splitter
               label="Timeline height"
               value={timelineHeight}
@@ -1752,7 +1942,7 @@ function App() {
           )}
           <section
             className="timeline"
-            style={{ display: home ? "none" : undefined }}
+            style={{ display: home || overview ? "none" : undefined }}
           >
             <div className="timeline-toolbar">
               <div>
@@ -1779,7 +1969,7 @@ function App() {
                 </button>
                 <span className="muted">{p?.clips.length || 0} clips</span>
                 <button
-                  disabled={!clip || busy}
+                  disabled={(!clip && !selectedLayout) || busy}
                   onClick={() =>
                     edit({ type: "split", id: selected, at: time })
                   }
@@ -1787,8 +1977,14 @@ function App() {
                   <Icon name="cut" size={15} /> Split
                 </button>
                 <button
-                  disabled={!clip || busy}
-                  onClick={() => edit({ type: "remove", id: selected })}
+                  disabled={(!clip && !selectedLayout) || busy}
+                  onClick={() =>
+                    edit(
+                      selectedLayout
+                        ? { type: "layoutRemove", id: selected }
+                        : { type: "remove", id: selected },
+                    )
+                  }
                 >
                   <Icon name="trash" size={15} />
                 </button>
@@ -1867,6 +2063,87 @@ function App() {
                     ),
                   )}
                 </div>
+                {p && (
+                  <div className="track track-layouts">
+                    <div className="track-label">
+                      <span>Layouts</span>
+                      <button
+                        title="Add layout section"
+                        disabled={busy}
+                        onClick={() => {
+                          setRight("canvas");
+                          setSelected("");
+                          if (
+                            activeLayout &&
+                            time > activeLayout.start &&
+                            time < activeLayout.start + activeLayout.duration
+                          ) {
+                            void edit({
+                              type: "layoutSplit",
+                              id: activeLayout.id,
+                              at: time,
+                            }).then((v) => {
+                              if (v?.project)
+                                setSelected(
+                                  evaluateLayout(v.project, time)?.id || "",
+                                );
+                            });
+                          } else if (activeLayout) setSelected(activeLayout.id);
+                          else void changeLayout({ name: "Layout" }, null);
+                        }}
+                      >
+                        +
+                      </button>
+                    </div>
+                    {(p.layouts || []).map((l) => (
+                      <TimelineClip
+                        key={l.id}
+                        clip={{
+                          id: l.id,
+                          name: l.name || "Layout",
+                          start: l.start,
+                          duration: l.duration,
+                          in: l.start,
+                          trackId: "layouts",
+                          rect: fullRect(),
+                          fit: "contain",
+                          volume: 0,
+                          muted: true,
+                        }}
+                        sourceDuration={Math.max(total, l.start + l.duration)}
+                        zoom={zoom}
+                        selected={selected === l.id}
+                        disabled={busy}
+                        onSelect={() => {
+                          setSelected(l.id);
+                          setRight("canvas");
+                          if (time < l.start || time >= l.start + l.duration)
+                            seek(l.start);
+                        }}
+                        onSeek={seek}
+                        onPatch={(v) =>
+                          edit({
+                            type: "layoutUpdate",
+                            id: l.id,
+                            value: {
+                              ...(v.start !== undefined
+                                ? { start: v.start }
+                                : {}),
+                              ...(v.duration !== undefined
+                                ? { duration: v.duration }
+                                : {}),
+                            },
+                          })
+                        }
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setSelected(l.id);
+                          setRight("canvas");
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
                 {!!p?.captions?.length && (
                   <div className="track track-captions">
                     <div className="track-label">CC Captions</div>
@@ -2071,7 +2348,7 @@ function App() {
           </section>
           <footer
             className="statusbar"
-            style={{ display: home ? "none" : undefined }}
+            style={{ display: home || overview ? "none" : undefined }}
           >
             <span>
               <span className="status-dot" />
@@ -2456,9 +2733,10 @@ function Preview({
 }) {
   return (
     <>
-      {activeClips(project, time).map((c) => {
+      {activeClips(project, time).map((original) => {
+        const c = evaluatedClip(project, original, time);
         const track = project.tracks.find((t) => t.id === c.trackId);
-        const visible = !track?.hidden;
+        const visible = !track?.hidden && c.layoutVisible !== false;
         const a = project.assets.find((a) => a.id === c.assetId),
           m = project.motions.find((m) => m.id === c.motionId);
         return (

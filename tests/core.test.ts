@@ -923,3 +923,10 @@ test("speeding unrelated overlays cannot retime speech captions", () => {
   p = apply(p, { type: "speed", id: c.id, speed: 2 }, p.revision);
   assert.deepEqual(p.captions, original);
 });
+
+import "./delivery.test";
+import "./speech.test";
+
+import "./layouts.test";
+
+import "./static-render.test";

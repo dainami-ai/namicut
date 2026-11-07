@@ -130,6 +130,23 @@ export function TranscriptionTools({
       )}
       <div>
         <button
+          disabled={busy || working || !ids.length}
+          title="Detect quiet gaps and repair existing word timing"
+          onClick={async () => {
+            setWorking(true);
+            try {
+              for (const assetId of ids) {
+                const v = await send("repairTranscript", { assetId });
+                if (v === null) break;
+              }
+            } finally {
+              setWorking(false);
+            }
+          }}
+        >
+          Check speech timing
+        </button>
+        <button
           className="primary"
           disabled={
             !selected || (ready && !ids.length) || busy || working || !!progress

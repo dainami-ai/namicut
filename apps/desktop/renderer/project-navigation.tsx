@@ -91,6 +91,21 @@ export function ProjectNavigation({
     parentId: string | null;
     name: string;
   } | null>(null);
+  const addingForm = useRef<HTMLFormElement>(null);
+  const folderSaving = useRef(false);
+  const [savingFolder, setSavingFolder] = useState(false);
+  useEffect(() => {
+    if (!adding) return;
+    const cancelOutside = (event: PointerEvent) => {
+      if (
+        !folderSaving.current &&
+        !addingForm.current?.contains(event.target as Node)
+      )
+        setAdding(null);
+    };
+    window.addEventListener("pointerdown", cancelOutside, true);
+    return () => window.removeEventListener("pointerdown", cancelOutside, true);
+  }, [!!adding]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [rename, setRename] = useState<Rename | null>(null);
   const [menu, setMenu] = useState<{
@@ -455,23 +470,36 @@ export function ProjectNavigation({
             </div>
             {adding && (
               <form
+                ref={addingForm}
                 className="nav-new-folder"
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!adding.name.trim()) return;
-                  await organize({
-                    type: "folder",
-                    name: adding.name,
-                    parentId: adding.parentId,
-                  });
-                  if (adding.parentId)
-                    setOpen((v) => ({ ...v, [adding.parentId!]: true }));
-                  setAdding(null);
+                  if (!adding.name.trim() || folderSaving.current || busy)
+                    return;
+                  const draft = adding;
+                  folderSaving.current = true;
+                  setSavingFolder(true);
+                  try {
+                    const result = await organize({
+                      type: "folder",
+                      name: draft.name,
+                      parentId: draft.parentId,
+                    });
+                    if (result) {
+                      if (draft.parentId)
+                        setOpen((v) => ({ ...v, [draft.parentId!]: true }));
+                      setAdding(null);
+                    }
+                  } finally {
+                    folderSaving.current = false;
+                    setSavingFolder(false);
+                  }
                 }}
               >
                 <input
                   autoFocus
                   aria-label="New folder name"
+                  disabled={savingFolder}
                   placeholder={
                     adding.parentId
                       ? `Folder in ${folderPath(adding.parentId)}`
@@ -483,12 +511,15 @@ export function ProjectNavigation({
                   }
                   onKeyDown={(e) => {
                     e.stopPropagation();
-                    if (e.key === "Escape") setAdding(null);
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      if (!folderSaving.current) setAdding(null);
+                    }
                   }}
                 />
                 <button
                   type="submit"
-                  disabled={!adding.name.trim() || busy}
+                  disabled={!adding.name.trim() || busy || savingFolder}
                   title="Create folder"
                 >
                   <NavIcon name="plus" />

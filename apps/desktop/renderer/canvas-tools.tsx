@@ -1,15 +1,26 @@
+import {
+  WALLPAPERS,
+  wallpaperDataURL,
+} from "../../../packages/project-core/wallpapers";
+import {
+  evaluatedCanvas,
+  evaluatedClip,
+} from "../../../packages/project-core/layouts";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Clip,
   Project,
   Rect,
   Command,
+  LayoutSegment,
   fullRect,
 } from "../../../packages/project-core/index";
 import {
   backdropColors,
   backdropStyle,
   frameHeightPx,
+  frameGeometry,
+  frameSVG,
   shapeStyle,
   transitionStyle,
 } from "../../../packages/project-core/visuals";
@@ -52,18 +63,23 @@ export function CanvasLayer({
     ah = asset?.height || canvas.height;
   const rw = rect.width * canvas.width,
     rh = rect.height * canvas.height,
-    chromeHeight = cropping ? 0 : frameHeightPx(clip, rw, rh),
-    contentHeight = rh - chromeHeight,
+    geometry = cropping
+      ? { content: { x: 0, y: 0, width: rw, height: rh }, margin: 0, radius: 0 }
+      : frameGeometry(clip, rw, rh),
+    contentWidth = geometry.content.width,
+    contentHeight = geometry.content.height,
     scale = (clip.fit === "cover" ? Math.max : Math.min)(
-      rw / (aw * crop.width),
+      contentWidth / (aw * crop.width),
       contentHeight / (ah * crop.height),
     );
   const imageStyle: React.CSSProperties = {
     position: "absolute",
-    width: ((aw * scale) / rw) * 100 + "%",
+    width: ((aw * scale) / contentWidth) * 100 + "%",
     height: ((ah * scale) / contentHeight) * 100 + "%",
     left:
-      (((rw - aw * crop.width * scale) / 2 - aw * crop.x * scale) / rw) * 100 +
+      (((contentWidth - aw * crop.width * scale) / 2 - aw * crop.x * scale) /
+        contentWidth) *
+        100 +
       "%",
     top:
       (((contentHeight - ah * crop.height * scale) / 2 - ah * crop.y * scale) /
@@ -191,30 +207,16 @@ export function CanvasLayer({
         className="object-frame"
         style={cropping ? {} : shapeStyle(clip, rw, rh)}
       >
-        {chromeHeight > 0 && (
-          <div
-            className="window-chrome"
-            style={{ height: (chromeHeight / rh) * 100 + "%" }}
-          >
-            {["#e87b70", "#d9bb73", "#81b38a"].map((color, i) => (
-              <i
-                key={color}
-                style={{
-                  background: color,
-                  left:
-                    ((chromeHeight * 0.5 + i * chromeHeight * 0.65) / rw) *
-                      100 +
-                    "%",
-                  width: ((chromeHeight * 0.4) / rw) * 100 + "%",
-                  height: "40%",
-                }}
-              />
-            ))}
-          </div>
-        )}
         <div
           className="object-content"
-          style={{ top: (chromeHeight / rh) * 100 + "%" }}
+          style={{
+            left: (geometry.content.x / rw) * 100 + "%",
+            top: (geometry.content.y / rh) * 100 + "%",
+            width: (contentWidth / rw) * 100 + "%",
+            height: (contentHeight / rh) * 100 + "%",
+            right: "auto",
+            bottom: "auto",
+          }}
         >
           <div style={imageStyle}>{children}</div>
           {cropDraft && (
@@ -236,6 +238,27 @@ export function CanvasLayer({
           )}
         </div>
       </div>
+      {!cropping && (
+        <div
+          className="device-frame-art"
+          style={{
+            position: "absolute",
+            pointerEvents: "none",
+            left: (-geometry.margin / rw) * 100 + "%",
+            top: (-geometry.margin / rh) * 100 + "%",
+            width: ((rw + 2 * geometry.margin) / rw) * 100 + "%",
+            height: ((rh + 2 * geometry.margin) / rh) * 100 + "%",
+          }}
+        >
+          <img
+            alt=""
+            style={{ width: "100%", height: "100%" }}
+            src={
+              "data:image/svg+xml," + encodeURIComponent(frameSVG(clip, rw, rh))
+            }
+          />
+        </div>
+      )}
       {selected && !disabled && (
         <>
           <div
@@ -268,26 +291,40 @@ export function CanvasLayer({
                   <option value="rounded">Rounded</option>
                   <option value="circle">Circle</option>
                 </select>
-                <button
-                  aria-pressed={clip.appearance?.frame === "window"}
-                  onClick={() =>
+                <select
+                  aria-label="Device frame"
+                  value={clip.appearance?.frame || "none"}
+                  onChange={(e) =>
                     patch({
                       appearance: {
                         ...clip.appearance,
-                        frame:
-                          clip.appearance?.frame === "window"
-                            ? "none"
-                            : "window",
-                        shape:
-                          clip.appearance?.shape === "circle"
-                            ? "rounded"
-                            : clip.appearance?.shape,
+                        frame: e.target.value as any,
                       },
                     })
                   }
                 >
-                  Window frame
-                </button>
+                  {[
+                    "none",
+                    "window",
+                    "browser",
+                    "macbook",
+                    "iphone",
+                    "ipad",
+                    "android",
+                  ].map((v) => (
+                    <option key={v} value={v}>
+                      {v === "none"
+                        ? "No frame"
+                        : v === "macbook"
+                          ? "MacBook"
+                          : v === "iphone"
+                            ? "iPhone"
+                            : v === "ipad"
+                              ? "iPad"
+                              : v[0].toUpperCase() + v.slice(1)}
+                    </option>
+                  ))}
+                </select>
               </>
             )}
             {clip.crop && (
@@ -311,9 +348,27 @@ export function CanvasLayer({
   );
 }
 const presets = [
-  {name:"Window + bubble",screen:{x:.06,y:.07,width:.88,height:.86},camera:{x:.73,y:.66,width:.23,height:.3},screenAppearance:{shape:"rounded",frame:"window"},cameraAppearance:{shape:"circle",frame:"none"}},
-  {name:"Window + presenter",screen:{x:.04,y:.1,width:.65,height:.8},camera:{x:.73,y:.25,width:.23,height:.5},screenAppearance:{shape:"rounded",frame:"window"},cameraAppearance:{shape:"rounded",frame:"none"}},
-  {name:"Focus screen",screen:{x:.1,y:.12,width:.8,height:.76},camera:{x:.8,y:.73,width:.16,height:.22},screenAppearance:{shape:"rounded",frame:"none"},cameraAppearance:{shape:"circle",frame:"none"}},
+  {
+    name: "Window + bubble",
+    screen: { x: 0.06, y: 0.07, width: 0.88, height: 0.86 },
+    camera: { x: 0.73, y: 0.66, width: 0.23, height: 0.3 },
+    screenAppearance: { shape: "rounded", frame: "window" },
+    cameraAppearance: { shape: "circle", frame: "none" },
+  },
+  {
+    name: "Window + presenter",
+    screen: { x: 0.04, y: 0.1, width: 0.65, height: 0.8 },
+    camera: { x: 0.73, y: 0.25, width: 0.23, height: 0.5 },
+    screenAppearance: { shape: "rounded", frame: "window" },
+    cameraAppearance: { shape: "rounded", frame: "none" },
+  },
+  {
+    name: "Focus screen",
+    screen: { x: 0.1, y: 0.12, width: 0.8, height: 0.76 },
+    camera: { x: 0.8, y: 0.73, width: 0.16, height: 0.22 },
+    screenAppearance: { shape: "rounded", frame: "none" },
+    cameraAppearance: { shape: "circle", frame: "none" },
+  },
   {
     name: "Presenter",
     screen: { x: 0.65, y: 0.65, width: 0.32, height: 0.31 },
@@ -370,130 +425,407 @@ const presets = [
     camera: { x: 0.25, y: 0.65, width: 0.5, height: 0.31 },
   },
 ];
+const frames = [
+  ["none", "None"],
+  ["window", "Window"],
+  ["browser", "Browser"],
+  ["macbook", "MacBook"],
+  ["iphone", "iPhone"],
+  ["ipad", "iPad"],
+  ["android", "Android"],
+] as const;
 export function LayoutTools({
   project,
   edit,
   send,
   workspace,
+  time,
+  target,
+  change,
 }: {
   project: Project;
   edit: (c: Command) => unknown;
   send: (method: string, args?: any) => Promise<any>;
   workspace: string;
+  time: number;
+  target?: LayoutSegment;
+  change: (value: Partial<LayoutSegment>) => unknown;
 }) {
   const [custom, setCustom] = useState<any[]>([]),
-    [name, setName] = useState("My layout");
+    [name, setName] = useState("My layout"),
+    [source, setSource] = useState<"screen" | "camera">("screen"),
+    [installed, setInstalled] = useState<
+      { id: string; name: string; download?: boolean }[]
+    >([]),
+    [family, setFamily] = useState("All"),
+    [loading, setLoading] = useState(false);
   useEffect(() => {
     void send("layouts").then((v) => setCustom(v || []));
+    void send("wallpapers").then((v) => setInstalled(v || []));
   }, [workspace]);
+  const at = target?.start ?? time,
+    canvas = { ...evaluatedCanvas(project, at), ...target };
+  const base = project.clips.find(
+    (c) => c.trackId === (source === "screen" ? "video" : "camera"),
+  );
+  const evaluated = base ? evaluatedClip(project, base, at) : undefined;
+  const current = target?.[source] || {
+    rect: evaluated?.rect || fullRect(),
+    crop: evaluated?.crop,
+    fit: evaluated?.fit,
+    appearance: evaluated?.appearance,
+    visible: evaluated?.layoutVisible !== false,
+  };
+  const appearance = current.appearance || {};
+  const sourceChange = (value: any) =>
+    change({ [source]: { ...current, ...value } });
+  const appearanceChange = (value: any) =>
+    sourceChange({ appearance: { ...appearance, ...value } });
+  const background = (value: any) =>
+    change({ wallpaperId: null, backgroundAssetId: null, ...value });
+  async function image(wallpaperId?: string) {
+    setLoading(true);
+    try {
+      const v = await send("importBackground", { wallpaperId });
+      if (v?.assetId) await background({ backgroundAssetId: v.assetId });
+    } finally {
+      setLoading(false);
+    }
+  }
+  async function apply(l: any) {
+    const src = (k: string) =>
+      l[k]?.rect
+        ? l[k]
+        : {
+            rect: l[k],
+            appearance: l[k + "Appearance"] || {
+              shape: "rectangle",
+              frame: "none",
+            },
+            visible: l[k + "Visible"] !== false,
+          };
+    const imported = l.backgroundFile
+      ? await send("layoutBackground", { name: l.name })
+      : null;
+    void change({
+      name: l.name,
+      ...(imported?.assetId
+        ? { backgroundAssetId: imported.assetId, wallpaperId: null }
+        : {}),
+      screen: src("screen"),
+      camera: src("camera"),
+      ...(l.wallpaperId
+        ? { wallpaperId: l.wallpaperId, backgroundAssetId: null }
+        : {}),
+      ...(l.background
+        ? { background: l.background, backdrop: l.backdrop || "solid" }
+        : {}),
+    });
+  }
   return (
-    <>
-      <div className="theme-grid">
-        {[
-          ["Charcoal", "#202020"],
-          ["Warm paper", "#e8e0d4"],
-          ["Coral", "#d9635b"],
-          ["Sand", "#bba68b"],
-          ["Forest", "#31473e"],
-          ["Plum", "#493547"],
-          ["Slate", "#565b61"],
-          ["Black", "#090909"],
-        ].map(([name, color]) => (
-          <button
-            key={color}
-            title={name}
-            aria-label={name + " background"}
-            onClick={() =>
-              edit({
-                type: "canvas",
-                value: { background: color, backdrop: "solid" },
-              })
-            }
-            style={{ background: color }}
-            className={
-              project.canvas.background === color &&
-              (!project.canvas.backdrop || project.canvas.backdrop === "solid")
-                ? "chosen-theme"
-                : ""
-            }
+    <div className="layout-tools">
+      <p className="layout-scope">
+        {target
+          ? `${target.name || "Layout"} · ${(target.start / 1e6).toFixed(1)}–${((target.start + target.duration) / 1e6).toFixed(1)}s`
+          : "Choose a layout to create a timeline section."}
+      </p>
+      <details open>
+        <summary>Arrangement</summary>
+        <div className="layout-grid">
+          {[...presets, ...custom].map((l: any, i) => (
+            <button key={i} onClick={() => apply(l)}>
+              <span
+                className="layout-mini"
+                style={{ background: l.background || "#343437" }}
+              >
+                {["screen", "camera"].map((k) => {
+                  const r = l[k]?.rect || l[k],
+                    ap = l[k]?.appearance || l[k + "Appearance"];
+                  return (
+                    r &&
+                    l[k]?.visible !== false && (
+                      <i
+                        key={k}
+                        className={k}
+                        style={{
+                          left: r.x * 100 + "%",
+                          top: r.y * 100 + "%",
+                          width: r.width * 100 + "%",
+                          height: r.height * 100 + "%",
+                          borderRadius:
+                            ap?.shape === "circle"
+                              ? "50%"
+                              : ap?.shape === "rounded"
+                                ? 6
+                                : 1,
+                          clipPath:
+                            ap?.shape === "circle"
+                              ? "circle(closest-side at 50% 50%)"
+                              : undefined,
+                          boxShadow:
+                            ap?.frame && ap.frame !== "none"
+                              ? "0 0 0 2px #a0a0a8"
+                              : undefined,
+                        }}
+                      />
+                    )
+                  );
+                })}
+              </span>
+              {l.name}
+            </button>
+          ))}
+        </div>
+        <div className="save-layout">
+          <input
+            aria-label="Layout name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
-        ))}
-      </div>
-      <div className="backdrop-grid">
-        {(Object.keys(backdropColors) as (keyof typeof backdropColors)[]).map(
-          (mode) => (
+          <button
+            onClick={async () => {
+              const screen = target?.screen || {
+                  rect:
+                    project.clips.find((c) => c.trackId === "video")?.rect ||
+                    fullRect(),
+                },
+                camera = target?.camera || {
+                  rect:
+                    project.clips.find((c) => c.trackId === "camera")?.rect ||
+                    fullRect(),
+                };
+              const v = await send("saveLayout", {
+                name,
+                layout: {
+                  screen,
+                  camera,
+                  background: canvas.background,
+                  backdrop: canvas.backdrop,
+                  wallpaperId: canvas.wallpaperId,
+                  backgroundAssetId: canvas.backgroundAssetId,
+                },
+              });
+              if (v) setCustom(v);
+            }}
+          >
+            Save
+          </button>
+        </div>
+      </details>
+      <details open>
+        <summary>Shape & frame</summary>
+        <div className="source-toggle">
+          {(["screen", "camera"] as const).map((k) => (
             <button
-              key={mode}
-              style={{
-                background: backdropStyle({
-                  ...project.canvas,
-                  backdrop: mode,
-                }),
-              }}
-              className={project.canvas.backdrop === mode ? "chosen-theme" : ""}
+              className={source === k ? "active" : ""}
+              key={k}
+              onClick={() => setSource(k)}
+            >
+              {k === "screen" ? "Screen" : "Camera"}
+            </button>
+          ))}
+        </div>
+        <label className="form-label">
+          Visible
+          <input
+            type="checkbox"
+            checked={("visible" in current ? current.visible : true) !== false}
+            onChange={(e) => sourceChange({ visible: e.target.checked })}
+          />
+        </label>
+        <div className="shape-options">
+          {(["rectangle", "rounded", "circle"] as const).map((shape) => (
+            <button
+              key={shape}
+              className={
+                (appearance.shape || "rectangle") === shape ? "active" : ""
+              }
+              onClick={() => appearanceChange({ shape })}
+            >
+              <i
+                style={{
+                  borderRadius:
+                    shape === "circle" ? "50%" : shape === "rounded" ? 7 : 0,
+                }}
+              />
+              {shape[0].toUpperCase() + shape.slice(1)}
+            </button>
+          ))}
+        </div>
+        <div className="frame-options">
+          {frames.map(([frame, label]) => (
+            <button
+              className={(appearance.frame || "none") === frame ? "active" : ""}
+              key={frame}
               onClick={() =>
-                edit({ type: "canvas", value: { backdrop: mode } })
+                appearanceChange({
+                  frame,
+                  shape: frame === "none" ? appearance.shape : "rounded",
+                })
               }
             >
-              {mode[0].toUpperCase() + mode.slice(1)}
-            </button>
-          ),
-        )}
-      </div>
-      <div className="layout-grid">
-        {[...presets, ...custom].map((l, i) => (
-          <button
-            key={i}
-            onClick={() =>
-              edit({
-                type: "layout",
-                screen: l.screen,
-                camera: l.camera,
-                background: l.background,
-                backdrop:l.backdrop,
-                screenAppearance:l.screenAppearance,
-                cameraAppearance:l.cameraAppearance,
-              })
-            }
-          >
-            <span
-              className="layout-mini"
-              style={{
-                background: l.background || backdropStyle(project.canvas),
-              }}
-            >
-              {["screen", "camera"].map((k) => (
-                <i
-                  key={k}
-                  className={k}
-                  style={{
-                    left: l[k].x * 100 + "%",
-                    top: l[k].y * 100 + "%",
-                    width: l[k].width * 100 + "%",
-                    height: l[k].height * 100 + "%",
-                  }}
+              <span>
+                <img
+                  alt=""
+                  style={{ maxWidth: 58, maxHeight: 42 }}
+                  src={
+                    "data:image/svg+xml," +
+                    encodeURIComponent(
+                      frameSVG(
+                        {
+                          ...(base || { rect: fullRect() }),
+                          appearance: { frame, shape: "rounded" },
+                        } as any,
+                        120,
+                        frame === "iphone" || frame === "android" ? 160 : 80,
+                      ),
+                    )
+                  }
                 />
-              ))}
-            </span>
-            {l.name}
-          </button>
+              </span>
+              {label}
+            </button>
+          ))}
+        </div>
+        {[
+          ["padding", "Padding", 0.2],
+          ["shadow", "Shadow", 1],
+          ["cornerRadius", "Corners", 0.5],
+        ].map(([key, label, max]) => (
+          <label className="form-label" key={key}>
+            {label}
+            <input
+              aria-label={String(label)}
+              type="range"
+              min="0"
+              max={max}
+              step="0.01"
+              value={
+                (appearance as any)[key] ??
+                (key === "cornerRadius"
+                  ? frameGeometry({ appearance } as Clip, 100, 100).radius / 100
+                  : 0)
+              }
+              onChange={(e) =>
+                appearanceChange({ [key]: Number(e.target.value) })
+              }
+            />
+          </label>
         ))}
-      </div>
-      <div className="save-layout">
-        <input
-          aria-label="Layout name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
+      </details>
+      <details open>
+        <summary>Background</summary>
+        <div className="theme-grid">
+          {[
+            "#202020",
+            "#e8e0d4",
+            "#d9635b",
+            "#bba68b",
+            "#31473e",
+            "#493547",
+            "#565b61",
+            "#090909",
+          ].map((color) => (
+            <button
+              key={color}
+              aria-label={color + " background"}
+              onClick={() =>
+                background({ background: color, backdrop: "solid" })
+              }
+              style={{ background: color }}
+            />
+          ))}
+          <input
+            aria-label="Custom background color"
+            type="color"
+            value={canvas.background}
+            onChange={(e) =>
+              background({ background: e.target.value, backdrop: "solid" })
+            }
+          />
+        </div>
+        <div className="backdrop-grid">
+          {(Object.keys(backdropColors) as (keyof typeof backdropColors)[]).map(
+            (mode) => (
+              <button
+                key={mode}
+                style={{
+                  background: backdropStyle({
+                    ...project.canvas,
+                    backdrop: mode,
+                  }),
+                }}
+                onClick={() => background({ backdrop: mode })}
+              >
+                {mode[0].toUpperCase() + mode.slice(1)}
+              </button>
+            ),
+          )}
+        </div>
+        <div className="wallpaper-heading">
+          <span>Desktop collection</span>
+          <select
+            aria-label="Wallpaper family"
+            value={family}
+            onChange={(e) => setFamily(e.target.value)}
+          >
+            {["All", ...new Set(WALLPAPERS.map((w) => w.family))].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        </div>
+        <div className="wallpaper-grid">
+          {WALLPAPERS.filter(
+            (w) => family === "All" || w.family === family,
+          ).map((w) => (
+            <button
+              key={w.id}
+              className={canvas.wallpaperId === w.id ? "active" : ""}
+              onClick={() => background({ wallpaperId: w.id })}
+            >
+              <img alt="" src={wallpaperDataURL(w.id)} />
+              <span>{w.name}</span>
+            </button>
+          ))}
+        </div>
+        <details>
+          <summary>Apple wallpaper library · {installed.length}</summary>
+          <div className="wallpaper-grid">
+            {installed.map((w) => (
+              <button
+                key={w.id}
+                disabled={loading}
+                title={
+                  w.download
+                    ? "Download from Apple and copy into this project"
+                    : "Copy installed wallpaper into this project"
+                }
+                onClick={() => void image(w.id)}
+              >
+                <img
+                  alt=""
+                  loading="lazy"
+                  onError={(e) => {
+                    e.currentTarget.style.opacity = "0";
+                  }}
+                  src={"nami-media://wallpaper/" + w.id}
+                />
+                <span>
+                  {w.name}
+                  {w.download ? " ↓" : ""}
+                </span>
+              </button>
+            ))}
+          </div>
+        </details>
         <button
-          onClick={async () => {
-            const v = await send("saveLayout", { name });
-            if (v) setCustom(v);
-          }}
+          className="background-import"
+          disabled={loading}
+          onClick={() => void image()}
         >
-          Save layout
+          {loading ? "Preparing wallpaper…" : "Choose background image…"}
         </button>
-      </div>
-    </>
+      </details>
+    </div>
   );
 }

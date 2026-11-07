@@ -12,7 +12,7 @@ if (index < 0 || !process.argv[index + 1])
   );
 const connectionFile = process.argv[index + 1];
 const server = new Server(
-  { name: "nami-editor", version: "0.1.0" },
+  { name: "nami-editor", version: "0.1.5" },
   { capabilities: { tools: {} } },
 );
 const schema = (
@@ -62,7 +62,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "editor_edit",
       description:
-        "Apply one atomic revision-checked command. Commands: canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, motionUpdate, comment, resolve, scene (name,id? to rename), useTake (takeId,start?; appends independently, never replaces), moveTake (takeId,direction:earlier|later), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
+        "Apply one atomic revision-checked command. Commands: layoutAdd/layoutUpdate/layoutSplit/layoutDuplicate/layoutRemove (timed non-overlapping layout sections; read editor_state capabilities for schema), canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, motionUpdate, comment, resolve, scene (name,id? to rename), useTake (takeId,start?; appends independently, never replaces), moveTake (takeId,direction:earlier|later), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
       inputSchema: schema({ revision: number, command: { type: "object" } }, [
         "revision",
         "command",

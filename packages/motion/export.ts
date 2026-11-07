@@ -1,3 +1,4 @@
+import { captureStill } from "./capture-still";
 import {
   backdropFile,
   chromeFile,
@@ -5,7 +6,12 @@ import {
   transitionFilter,
   overlayPosition,
 } from "./export-visuals";
-import { frameHeightPx } from "../project-core/visuals";
+import { frameGeometry } from "../project-core/visuals";
+import {
+  evaluatedClip,
+  evaluatedCanvas,
+  layoutBoundaries,
+} from "../project-core/layouts";
 import { renderCaptions } from "./caption-export";
 import { BrowserWindow } from "electron";
 import { promises as fs } from "node:fs";
@@ -58,7 +64,7 @@ export async function renderMotion(
       );
       await fs.writeFile(
         path.join(dir, String(i).padStart(6, "0") + ".png"),
-        (await win.webContents.capturePage()).toPNG(),
+        (await captureStill(win)).toPNG(),
       );
       if (i % 30 === 0)
         onProgress(`Rendering ${m.name}: ${Math.round((i / frames) * 100)}%`);
@@ -91,129 +97,202 @@ export async function exportProject(
 ): Promise<string> {
   const total = seconds(duration(p));
   if (total <= 0) throw new Error("Add media or motion before exporting");
-  const cache = path.join(root, ".cache", uid());
+  const cache = path.join(root, ".cache", uid()),
+    outputDir = path.join(root, "exports");
   await fs.mkdir(cache, { recursive: true });
-  const outputDir = path.join(root, "exports");
   await fs.mkdir(outputDir, { recursive: true });
   const output = path.join(
-    outputDir,
-    `export-r${p.revision}-${Date.now()}.mp4`,
-  );
-  const { width: w, height: h, fps, background } = p.canvas;
-  const backdrop = await backdropFile(p.canvas, cache);
-  const args = ["-hide_banner", "-loglevel", "error", "-y"];
-  if (backdrop)
-    args.push(
-      "-loop",
-      "1",
-      "-framerate",
-      String(fps),
-      "-t",
-      String(total),
-      "-i",
-      backdrop,
-    );
-  else
-    args.push(
+      outputDir,
+      `export-r${p.revision}-${Date.now()}.mp4`,
+    ),
+    { width: w, height: h, fps, background } = p.canvas;
+  const args = [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-y",
       "-f",
       "lavfi",
       "-i",
       `color=c=${background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${total}`,
-    );
-  const filters: string[] = [],
+    ],
+    filters: string[] = [],
     audio: string[] = [];
   let layer = "0:v",
-    input = 1;
-  const clips = [...p.clips].sort(
-    (a, b) =>
-      p.tracks.findIndex((t) => t.id === a.trackId) -
-      p.tracks.findIndex((t) => t.id === b.trackId),
-  );
+    input = 1,
+    serial = 0;
+  const overlay = (
+    visual: string,
+    start: number,
+    end: number,
+    x = "0",
+    y = "0",
+  ) => {
+    const next = `layer${serial++}`;
+    filters.push(
+      `[${layer}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start)})*lt(t,${seconds(end)})'[${next}]`,
+    );
+    layer = next;
+  };
   try {
-    for (const c of clips) {
-      const a = p.assets.find((a) => a.id === c.assetId);
-      const track = p.tracks.find((t) => t.id === c.trackId);
-      if (
-        track?.hidden &&
-        (c.motionId || !a?.hasAudio || c.muted || track.muted || c.volume <= 0)
-      )
-        continue;
-      let file: string,
-        hasAudio = false;
-      if (c.motionId) {
-        file = await renderMotion(p, c, cache, onProgress);
+    const boundaries = layoutBoundaries(p, 0, duration(p));
+    for (let i = 0; i < boundaries.length - 1; i++) {
+      const start = boundaries[i],
+        end = boundaries[i + 1],
+        canvas = evaluatedCanvas(p, start),
+        v = input++;
+      let file: string | null = null;
+      if (canvas.backgroundAssetId) {
+        const asset = p.assets.find(
+          (a) => a.id === canvas.backgroundAssetId && a.kind === "image",
+        );
+        if (!asset) throw new Error("Background image not found");
+        file = await confined(root, path.resolve(root, asset.path));
+      } else file = await backdropFile(canvas, cache);
+      if (file)
+        args.push(
+          "-loop",
+          "1",
+          "-framerate",
+          String(fps),
+          "-t",
+          String(seconds(end - start)),
+          "-i",
+          file,
+        );
+      else
+        args.push(
+          "-f",
+          "lavfi",
+          "-i",
+          `color=c=${canvas.background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${seconds(end - start)}`,
+        );
+      filters.push(
+        `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,setpts=PTS-STARTPTS+${seconds(start)}/TB[bg${v}]`,
+      );
+      overlay(`bg${v}`, start, end);
+    }
+    const clips = [...p.clips].sort(
+      (a, b) =>
+        p.tracks.findIndex((t) => t.id === a.trackId) -
+        p.tracks.findIndex((t) => t.id === b.trackId),
+    );
+    for (const original of clips) {
+      const asset = p.assets.find((a) => a.id === original.assetId),
+        track = p.tracks.find((t) => t.id === original.trackId);
+      const cuts = layoutBoundaries(
+        p,
+        original.start,
+        original.start + original.duration,
+      );
+      const pieces = cuts
+        .slice(0, -1)
+        .map((start, i) => ({
+          start,
+          end: cuts[i + 1],
+          clip: evaluatedClip(p, original, start),
+        }))
+        .filter((part) => part.clip.layoutVisible !== false);
+      const hasAudio = !!asset?.hasAudio,
+        audible =
+          hasAudio && !original.muted && !track?.muted && original.volume > 0;
+      const visible =
+        !track?.hidden && asset?.kind !== "audio" && pieces.length > 0;
+      if (!audible && !visible) continue;
+      const v = input++;
+      let file: string;
+      if (original.motionId) {
+        file = await renderMotion(p, original, cache, onProgress);
         args.push("-i", file);
       } else {
-        if (!a) throw new Error("Missing asset");
-        file = await confined(root, path.resolve(root, a.path));
-        hasAudio = a.hasAudio;
-        if (a.kind === "image")
-          args.push(
-            "-loop",
-            "1",
-            "-t",
-            String(seconds(c.duration)),
-            "-i",
-            file,
-          );
-        else
-          args.push(
-            "-ss",
-            String(seconds(c.in)),
-            "-t",
-            String(seconds(c.duration) * (c.speed ?? 1)),
-            "-i",
-            file,
-          );
-      }
-      const v = input++;
-      const rate = c.motionId || a?.kind === "image" ? 1 : (c.speed ?? 1);
-      const crop = c.crop
-        ? `crop=iw*${c.crop.width}:ih*${c.crop.height}:iw*${c.crop.x}:ih*${c.crop.y},`
-        : "";
-      if (!track?.hidden && (c.motionId || a?.kind !== "audio")) {
-        const rw = Math.max(2, Math.round(c.rect.width * w)),
-          rh = Math.max(2, Math.round(c.rect.height * h));
-        const bar = frameHeightPx(c, rw, rh),
-          bodyHeight = Math.max(1, rh - bar);
-        const fit =
-          c.fit === "cover"
-            ? `scale=${rw}:${bodyHeight}:force_original_aspect_ratio=increase,crop=${rw}:${bodyHeight}`
-            : `scale=${rw}:${bodyHeight}:force_original_aspect_ratio=decrease,pad=${rw}:${bodyHeight}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
-        filters.push(
-          `[${v}:v]format=rgba,${crop}${fit},setsar=1,setpts=(PTS-STARTPTS)/${rate}${bar ? `,pad=${rw}:${rh}:0:${bar}:color=black@0` : ""}[fit${v}]`,
-        );
-        let visual = `fit${v}`;
-        const chrome = await chromeFile(c, rw, rh, cache);
-        if (chrome) {
-          const chromeInput = input++;
+        if (!asset) throw new Error("Missing asset");
+        file = await confined(root, path.resolve(root, asset.path));
+        if (asset.kind === "image")
           args.push(
             "-loop",
             "1",
             "-framerate",
             String(fps),
             "-t",
-            String(seconds(c.duration)),
+            String(seconds(original.duration)),
             "-i",
-            chrome,
+            file,
           );
-          filters.push(
-            `[${visual}][${chromeInput}:v]overlay=shortest=1:format=auto[chrome${v}]`,
+        else
+          args.push(
+            "-ss",
+            String(seconds(original.in)),
+            "-t",
+            String(seconds(original.duration) * (original.speed ?? 1)),
+            "-i",
+            file,
           );
-          visual = `chrome${v}`;
-        }
-        filters.push(
-          `[${visual}]format=rgba${alphaFilter(c, rw, rh)}${transitionFilter(c)},setpts=PTS+${seconds(c.start)}/TB[v${v}]`,
-        );
-        const position = overlayPosition(c, w, h, rw, rh);
-        filters.push(
-          `[${layer}][v${v}]overlay=x='${position.x}':y='${position.y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(c.start)})*lt(t,${seconds(c.start + c.duration)})'[layer${v}]`,
-        );
-        layer = `layer${v}`;
       }
-      if (hasAudio && !c.muted && !track?.muted && c.volume > 0) {
+      const rate =
+        original.motionId || asset?.kind === "image"
+          ? 1
+          : (original.speed ?? 1);
+      if (visible) {
+        if (pieces.length > 1)
+          filters.push(
+            `[${v}:v]split=${pieces.length}${pieces.map((_, i) => `[source${v}_${i}]`).join("")}`,
+          );
+        for (let i = 0; i < pieces.length; i++) {
+          const { start, end, clip: c } = pieces[i],
+            tag = `${v}_${i}`,
+            elapsed = seconds(start - original.start),
+            rw = Math.max(2, Math.round(c.rect.width * w)),
+            rh = Math.max(2, Math.round(c.rect.height * h)),
+            geometry = frameGeometry(c, rw, rh),
+            g = geometry.content,
+            m = geometry.margin;
+          const crop = c.crop
+            ? `crop=iw*${c.crop.width}:ih*${c.crop.height}:iw*${c.crop.x}:ih*${c.crop.y},`
+            : "";
+          const fit =
+            c.fit === "cover"
+              ? `scale=${g.width}:${g.height}:force_original_aspect_ratio=increase,crop=${g.width}:${g.height}`
+              : `scale=${g.width}:${g.height}:force_original_aspect_ratio=decrease,pad=${g.width}:${g.height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
+          const inputLabel = pieces.length > 1 ? `source${v}_${i}` : `${v}:v`;
+          const noTransition = { ...c, transition: undefined };
+          filters.push(
+            `[${inputLabel}]trim=start=${elapsed * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate},format=rgba,${crop}${fit},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
+          );
+          let visual = `fit${tag}`;
+          const chrome = await chromeFile(c, rw, rh, cache);
+          if (chrome) {
+            const cv = input++;
+            args.push(
+              "-loop",
+              "1",
+              "-framerate",
+              String(fps),
+              "-t",
+              String(seconds(end - start)),
+              "-i",
+              chrome,
+            );
+            filters.push(
+              `[${visual}][${cv}:v]overlay=shortest=1:format=auto[chrome${tag}]`,
+            );
+            visual = `chrome${tag}`;
+          }
+          filters.push(
+            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed, false)}${transitionFilter(c, elapsed)},setpts=PTS+${seconds(start)}/TB[visual${tag}]`,
+          );
+          const position = overlayPosition(c, w, h, rw, rh);
+          overlay(
+            `visual${tag}`,
+            start,
+            end,
+            `(${position.x})-${m}`,
+            `(${position.y})-${m}`,
+          );
+        }
+      }
+      if (audible) {
         filters.push(
-          `[${v}:a]atrim=duration=${seconds(c.duration) * rate},asetpts=PTS-STARTPTS,${rate < 0.5 ? `atempo=0.5,atempo=${rate * 2}` : rate > 2 ? `atempo=2,atempo=${rate / 2}` : `atempo=${rate}`},volume=${c.volume},adelay=${Math.round(c.start / 1000)}:all=1[a${v}]`,
+          `[${v}:a]atrim=duration=${seconds(original.duration) * rate},asetpts=PTS-STARTPTS,${rate < 0.5 ? `atempo=.5,atempo=${rate * 2}` : rate > 2 ? `atempo=2,atempo=${rate / 2}` : `atempo=${rate}`},volume=${original.volume},adelay=${Math.round(original.start / 1000)}:all=1[a${v}]`,
         );
         audio.push(`[a${v}]`);
       }
@@ -255,9 +334,9 @@ export async function exportProject(
     await run(binary("ffmpeg"), args);
     onProgress("Export complete");
     return output;
-  } catch (e) {
+  } catch (error) {
     await fs.rm(output, { force: true });
-    throw e;
+    throw error;
   } finally {
     await fs.rm(cache, { recursive: true, force: true });
   }

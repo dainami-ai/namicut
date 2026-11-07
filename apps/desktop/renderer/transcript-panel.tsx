@@ -4,6 +4,7 @@ import {
   Command,
   timelineTranscript,
 } from "../../../packages/project-core/index";
+import { timelineQuiet, type SpeechRange } from "../../../packages/project-core/speech";
 export function TranscriptWords({
   mode = "paragraph",
   project,
@@ -29,7 +30,28 @@ export function TranscriptWords({
     () => timelineTranscript(project, assetIds),
     [project, assetIds.join(",")],
   );
-  const active = list.findLast((w) => time >= w.start && time < w.end)?.key;
+  const pauses = useMemo(() => timelineQuiet(project,assetIds),[project,assetIds.join(",")]);
+  const sourcePauses = useMemo(() => new Map(project.clips.map(clip=>{
+    const rate=clip.speed??1;
+    const quiet=project.assets.find(a=>a.id===clip.assetId)?.speech?.quiet??[];
+    return [clip.id,quiet.map(r=>({start:clip.start+Math.round((r.start-clip.in)/rate),end:clip.start+Math.round((r.end-clip.in)/rate)}))];
+  })),[project]);
+  const active = list.findLast((w) => time >= w.start && time < w.end &&
+    !sourcePauses.get(w.clipId)?.some(p=>time>=p.start&&time<p.end))?.key;
+  const [chosenPause,setChosenPause] = useState<SpeechRange|null>(null);
+  const [keepSeconds,setKeepSeconds] = useState("0.2");
+  const entries = [
+    ...list.map((w,i)=>({kind:"word" as const,w,i,start:w.start})),
+    ...pauses.map(p=>({kind:"pause" as const,p,start:p.start})),
+  ].sort((a,b)=>a.start-b.start);
+  useEffect(()=>{setChosenPause(null);},[project.revision]);
+  async function cutPause(keep:number) {
+    if(disabled || !chosenPause || !Number.isFinite(keep)) return;
+    const length=chosenPause.end-chosenPause.start;
+    const retained=Math.max(0,Math.min(length,Math.round(keep*1e6)));
+    if(retained<length) await edit({type:"cutRange",start:chosenPause.start+Math.floor(retained/2),end:chosenPause.end-Math.ceil(retained/2),ripple:true});
+    setChosenPause(null);
+  }
   const root = useRef<HTMLDivElement>(null),
     lastManual = useRef(0),
     anchor = useRef(0),
@@ -60,6 +82,7 @@ export function TranscriptWords({
     return () => window.removeEventListener("pointerup", finish);
   }, []);
   async function remove() {
+    if(chosenPause) return cutPause(0);
     if (disabled || !selected.length) return;
     await edit({ type: "cutWords", ids: selected });
     onSelect([]);
@@ -85,7 +108,27 @@ export function TranscriptWords({
         }
       }}
     >
-      {list.map((w, i) => (
+      {entries.map(entry => {
+        if(entry.kind === "pause") {
+          const p=entry.p, chosen=chosenPause?.start===p.start&&chosenPause?.end===p.end;
+          return <span key={`pause-${p.start}-${p.end}`} className="transcript-pause" style={{display:"inline-block",margin:"4px 3px"}}>
+            <button disabled={disabled} aria-pressed={chosen} className={chosen?"chosen":""}
+              style={{fontSize:11,opacity:chosen?1:.7,border:"1px dashed var(--border)",borderRadius:5,padding:"3px 7px"}}
+              title="Measured quiet audio · Click to keep, shorten or remove"
+              onClick={()=>{setChosenPause(chosen?null:p);onSelect([]);seek(p.start);}}>
+              Pause · {((p.end-p.start)/1e6).toFixed(1)}s
+            </button>
+            {chosen && <span role="group" aria-label="Edit pause" style={{display:"inline-flex",gap:4,alignItems:"center",padding:4}}>
+              <button onClick={()=>setChosenPause(null)}>Keep</button>
+              <input aria-label="Keep pause seconds" type="number" min="0" max={(p.end-p.start)/1e6} step="0.1" value={keepSeconds} onChange={e=>setKeepSeconds(e.target.value)} style={{width:55}}/>
+              <span style={{fontSize:11}}>s</span>
+              <button disabled={disabled||!keepSeconds.trim()||!Number.isFinite(Number(keepSeconds))} onClick={()=>void cutPause(Number(keepSeconds))}>Shorten</button>
+              <button disabled={disabled} onClick={()=>void cutPause(0)}>Remove</button>
+            </span>}
+          </span>;
+        }
+        const {w,i}=entry;
+        return (
         <React.Fragment key={w.key}>
           {(!i || list[i - 1].assetId !== w.assetId) && (
             <span className="transcript-source">
@@ -144,6 +187,7 @@ export function TranscriptWords({
               }}
               onDoubleClick={() => setEditing(w.key)}
               onClick={(e) => {
+                setChosenPause(null);
                 if (drag.current?.moved) {
                   drag.current = null;
                   return;
@@ -171,7 +215,7 @@ export function TranscriptWords({
             </button>
           )}
         </React.Fragment>
-      ))}
+      );})}
       {!list.length && (
         <div className="empty-library">
           Transcribe a source on your timeline to edit through its words.
