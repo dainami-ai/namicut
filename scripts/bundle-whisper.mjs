@@ -16,7 +16,8 @@ const roots = [
   "/opt/homebrew/opt/ggml",
   "/opt/homebrew/opt/libomp",
 ];
-const inputs = [["/opt/homebrew/bin/whisper-cli", "whisper-cli"]];
+const inputs = [["/opt/homebrew/bin/whisper-cli", "whisper-cli"],
+  ["/opt/homebrew/bin/whisper-vad-speech-segments", "whisper-vad-speech-segments"]];
 for (const root of roots)
   for (const sub of ["lib", "libexec"]) {
     let files = [];
@@ -62,4 +63,10 @@ for (const root of roots)
       "utf8",
     ));
 await writeFile(path.join(out, "LICENSES.txt"), notices);
+const model = await readFile("native/transcription/models/ggml-silero-v6.2.0.bin");
+const { createHash } = await import("node:crypto");
+if (createHash("sha256").update(model).digest("hex") !== "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
+  throw new Error("Silero model verification failed");
+await writeFile(path.join(out,"ggml-silero-v6.2.0.bin"),model);
+await copyFile("native/transcription/models/LICENSE","native/transcription/bin/SILERO-LICENSE.txt");
 console.log("Bundled whisper.cpp runtime and local backend libraries");

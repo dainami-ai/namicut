@@ -5,7 +5,7 @@ export type SpeechRange = { start: number; end: number };
 /** Energy boundaries are deliberately conservative, not word-level forced alignment. */
 export type SpeechAnalysis = {
   version: 1;
-  method: "conservative-energy";
+  method: "conservative-energy" | "silero-vad";
   duration: number;
   quiet: SpeechRange[];
   activity: SpeechRange[];
@@ -108,14 +108,16 @@ export function clipQuiet(project: Project, clip: Clip): SpeechRange[] {
 export function transcriptPlayback(project: Project, assetIds?: string[]) {
   const quiet = new Map(project.clips.map(c => [c.id, clipQuiet(project, c)]));
   return timelineTranscript(project, assetIds).map(w => {
-    const intervals = subtractQuiet(w, quiet.get(w.clipId) ?? []);
-    return { ...w, intervals, uncertain: intervals.length !== 1 };
+    const intervals = w.timingUncertain ? [] : subtractQuiet(w, quiet.get(w.clipId) ?? []);
+    return { ...w, intervals, uncertain: intervals.length !== 1 || w.timingUncertain === true };
   });
 }
 
 export type TranscriptGap = SpeechRange & { kind: "quiet" | "untranscribed" };
 export function transcriptGaps(project: Project, assetIds?: string[]): TranscriptGap[] {
   const words = transcriptPlayback(project, assetIds);
+  // A silent source alone has no transcript to punctuate with pause markers.
+  if (!words.length) return [];
   const transcribed = new Set(words.map(w => w.clipId));
   const clips = project.clips.filter(c =>
     (!assetIds || (c.assetId && assetIds.includes(c.assetId))) &&
@@ -132,7 +134,7 @@ export function transcriptGaps(project: Project, assetIds?: string[]): Transcrip
     .map(c => ({ start: c.start, end: c.start + c.duration })))
     .flatMap(r => subtractQuiet(r, occupied));
   return [
-    ...quiet.map(r => ({ ...r, kind: "quiet" as const })),
+    ...quiet.filter(r=>r.end-r.start>=450000).map(r => ({ ...r, kind: "quiet" as const })),
     ...uncovered.flatMap(r => subtractQuiet(r, quiet))
       .filter(r => r.end - r.start >= 450000)
       .map(r => ({ ...r, kind: "untranscribed" as const })),

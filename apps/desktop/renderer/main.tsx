@@ -15,14 +15,14 @@ import { backdropStyle } from "../../../packages/project-core/visuals";
 import { TimelineMenu } from "./timeline-menu";
 import { ProjectNavigation } from "./project-navigation";
 import { Scenes } from "./scenes-ui";
-import { TranscriptWords } from "./transcript-panel";
+import { TranscriptSidebar } from "./transcript-sidebar";
+import type { TranscriptRange } from "./transcript-panel";
 import {
   activeCaption,
   captionSegments,
   captionSVG,
 } from "../../../packages/project-core/captions";
-import { CaptionTools } from "./caption-tools";
-import { SpeechTimingCheck, TranscriptionTools } from "./transcription-ui";
+import { TranscriptionTools } from "./transcription-ui";
 import { CanvasLayer } from "./canvas-tools";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import {
@@ -49,6 +49,7 @@ import {
 } from "../../../packages/project-core/index";
 import "./style.css";
 import "./layout-panel.css";
+import "./transcript.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { Splitter, Waveform, AgentSetup, TemplateCard } from "./workspace-ui";
 declare global {
@@ -189,10 +190,8 @@ function App() {
   const [settingsPanel, setSettingsPanel] = useState<
     "models" | "agents" | null
   >(null);
-  const [transcriptFocus, setTranscriptFocus] = useState(false);
-  const [transcriptMode, setTranscriptMode] = useState<"paragraph" | "words">(
-    "paragraph",
-  );
+  const [transcriptCollapsed,setTranscriptCollapsed]=useState(localStorage.getItem("transcriptCollapsed")==="true");
+  const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
   const [previewRate, setPreviewRate] = useState(1);
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [multi, setMulti] = useState<string[]>([]);
@@ -201,6 +200,7 @@ function App() {
     y: number;
     clipId?: string;
     trackId?: string;
+    cutId?: string;
   } | null>(null);
   const [sceneId, setSceneId] = useState("");
   const [overlayTrack, setOverlayTrack] = useState("motion");
@@ -224,7 +224,7 @@ function App() {
   const [exportRequest, setExportRequest] = useState("");
   const [projectParent, setProjectParent] = useState("");
   const [leftWidth, setLeftWidth] = useState(
-    Number(localStorage.getItem("leftWidth")) || 260,
+    Number(localStorage.getItem("leftWidth")) || 332,
   );
   const [rightWidth, setRightWidth] = useState(
     Number(localStorage.getItem("rightWidth")) || 270,
@@ -251,7 +251,6 @@ function App() {
     [point, setPoint] = useState<{ x: number; y: number } | undefined>(),
     [comment, setComment] = useState(""),
     [words, setWords] = useState<string[]>([]),
-    [transcriptAsset, setTranscriptAsset] = useState(""),
     [zoom, setZoom] = useState(55),
     [newName, setNewName] = useState("Untitled video");
   useEffect(() => {
@@ -478,7 +477,7 @@ function App() {
     setTime(0);
     setPlaying(false);
     setWords([]);
-    setTranscriptAsset("");
+    setTranscriptRange(null);
     setSceneId("");
     setOverlayTrack("motion");
   }, [p?.id]);
@@ -535,7 +534,7 @@ function App() {
         return;
       if (
         (e.target as HTMLElement).closest(
-          "[contenteditable=true],.transcript,.transcript-words,.modal,[role=dialog]",
+          "[contenteditable=true],.modal,[role=dialog]",
         )
       )
         return;
@@ -551,7 +550,7 @@ function App() {
       if (busy && e.key !== " ") return;
       if (e.code === "Space") {
         e.preventDefault();
-        setPlaying((v) => !v);
+        if (!e.repeat) setPlaying((v) => !v);
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "z") {
         e.preventDefault();
@@ -651,22 +650,12 @@ function App() {
   useEffect(() => {
     if (record) setPlaying(false);
   }, [record]);
-  const transcriptIds =
-    p?.assets
-      .filter(
-        (a) =>
-          a.hasAudio &&
-          p.clips.some((c) => c.assetId === a.id) &&
-          (!transcriptAsset || a.id === transcriptAsset),
-      )
-      .map((a) => a.id) || [];
-  const transcriptId = transcriptAsset;
   return (
     <div
       className="app"
       style={
         {
-          "--left-width": `${tab === "text" && transcriptFocus ? Math.max(380, leftWidth) : leftWidth}px`,
+          "--left-width": leftWidth + "px",
           "--right-width": `${rightWidth}px`,
           "--timeline-height": `${timelineHeight}px`,
         } as React.CSSProperties
@@ -935,7 +924,7 @@ function App() {
             />
           )}
           <div
-            className={`editor-body ${tab === "text" && transcriptFocus ? "transcript-focus" : ""}`}
+            className={"editor-body"+(transcriptCollapsed?" transcript-collapsed":"")}
             style={{ display: home || overview ? "none" : undefined }}
           >
             <nav className="editor-rail" aria-label="Editor panels">
@@ -952,7 +941,6 @@ function App() {
                   key={id}
                   aria-pressed={right === id}
                   onClick={() => {
-                    setTranscriptFocus(false);
                     if (id === "layout")
                       openLayout(selectedLayout || activeLayout, time);
                     else setRight(id);
@@ -971,145 +959,13 @@ function App() {
                 ⚙
               </button>
             </nav>
-            <aside className="library transcript-library">
-              <div className="panel-heading">
-                <h2>TRANSCRIPT</h2>
-              </div>
-              {tab === "text" && (
-                <>
-                  <div className="transcript-view-toolbar">
-                    <select
-                      aria-label="Transcript view"
-                      value={transcriptMode}
-                      onChange={(e) => setTranscriptMode(e.target.value as any)}
-                    >
-                      <option value="paragraph">Paragraph view</option>
-                      <option value="words">Word view</option>
-                    </select>
-                    <button
-                      aria-label={
-                        transcriptFocus
-                          ? "Restore editor panels"
-                          : "Expand transcript"
-                      }
-                      title={
-                        transcriptFocus
-                          ? "Restore editor panels"
-                          : "Expand transcript"
-                      }
-                      onClick={() => setTranscriptFocus((v) => !v)}
-                    >
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                      >
-                        <rect x="3" y="4" width="18" height="16" rx="2" />
-                        <path d="M10 4v16" />
-                        {transcriptFocus ? (
-                          <path d="m16 9-3 3 3 3" />
-                        ) : (
-                          <path d="m14 9 3 3-3 3" />
-                        )}
-                      </svg>
-                    </button>
-                  </div>
-                  <div className="transcript-source-tools">
-                    <select
-                      aria-label="Transcript sources"
-                      value={transcriptAsset}
-                      onChange={(e) => {
-                        setTranscriptAsset(e.target.value);
-                        setWords([]);
-                      }}
-                    >
-                      <option value="">All timeline audio</option>
-                      {p?.assets
-                        .filter(
-                          (a) =>
-                            a.hasAudio &&
-                            p.clips.some((c) => c.assetId === a.id),
-                        )
-                        .map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
-                    </select>
-                    <details className="transcript-model-disclosure">
-                      <summary>Transcribe</summary>
-                      <div className="transcript-tools">
-                        <TranscriptionTools
-                          assetIds={transcriptIds}
-                          busy={busy}
-                          send={send}
-                        />
-                        <button
-                          title="Select a source above to import its transcript"
-                          disabled={!transcriptId || busy}
-                          onClick={() =>
-                            send("transcriptImport", {
-                              assetId: transcriptId,
-                              revision: p?.revision,
-                            })
-                          }
-                        >
-                          Import transcript JSON
-                        </button>
-                      </div>
-                    </details>
-                  </div>
-                  {p && p.transcript.length > 0 && (
-                    <SpeechTimingCheck
-                      assetIds={transcriptIds}
-                      busy={busy}
-                      send={send}
-                      missing={p.assets.some(
-                        (a) => transcriptIds.includes(a.id) && !a.speech,
-                      )}
-                    />
-                  )}
-                  {p && (
-                    <TranscriptWords
-                      project={p}
-                      assetIds={transcriptIds}
-                      mode={transcriptMode}
-                      time={time}
-                      selected={words}
-                      onSelect={setWords}
-                      seek={seek}
-                      edit={edit}
-                      disabled={busy}
-                    />
-                  )}
-                  <div className="transcript-footer">
-                    {p && (
-                      <CaptionTools
-                        project={p}
-                        assetIds={transcriptIds}
-                        busy={busy}
-                        edit={edit}
-                      />
-                    )}
-                    <button
-                      className="primary transcript-cut"
-                      disabled={!words.length || busy}
-                      onClick={async () => {
-                        await edit({ type: "cutWords", ids: words });
-                        setWords([]);
-                      }}
-                    >
-                      <Icon name="cut" /> Cut{" "}
-                      {words.length ? `${words.length} words` : "selection"}
-                    </button>
-                  </div>
-                </>
-              )}
-            </aside>
-            <Splitter
+            <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
+              seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptCollapsed}
+              onCollapse={value=>{setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
+              onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
+              onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
+              timelineRange={rangeIn!==null?{start:Math.min(rangeIn,time),end:Math.max(rangeIn,time)}:null}/>
+            {!transcriptCollapsed && <Splitter
               label="Transcript panel width"
               reverse
               value={leftWidth}
@@ -1119,7 +975,7 @@ function App() {
                 setLeftWidth(v);
                 localStorage.setItem("leftWidth", String(v));
               }}
-            />
+            />}
             <main className="viewer">
               <div className="viewer-toolbar">
                 <div>
@@ -1337,7 +1193,6 @@ function App() {
                 </select>
               </div>
             </main>
-            {!(transcriptFocus && tab === "text") && (
               <Splitter
                 label="Layout panel width"
                 value={rightWidth}
@@ -1348,13 +1203,9 @@ function App() {
                   localStorage.setItem("rightWidth", String(v));
                 }}
               />
-            )}
             <aside
               className="inspector"
               ref={inspectorRef}
-              style={{
-                display: transcriptFocus && tab === "text" ? "none" : undefined,
-              }}
             >
               {!["layout", "canvas"].includes(right) && (
                 <div className="panel-heading">
@@ -2267,6 +2118,14 @@ function App() {
                         ))}
                     </div>
                   ))}
+                {transcriptRange && rangeIn===null && <div className="timeline-range transcript-timeline-range"
+                  style={{left:144+seconds(transcriptRange.start)*zoom,width:seconds(transcriptRange.end-transcriptRange.start)*zoom}}/>}
+                {p?.removedMedia?.filter(c=>!c.parentId).map(c=><button key={c.id} className="timeline-cut-marker"
+                  style={{left:144+seconds(c.at)*zoom}} aria-label="Deleted media. Right-click to restore"
+                  title="Deleted media · Right-click to restore"
+                  onClick={()=>seek(c.at)} onContextMenu={e=>{e.preventDefault();setContext({x:e.clientX,y:e.clientY,cutId:c.id});}}>
+                  <span className="join-dots" aria-hidden="true"><i/><i/><i/></span>
+                </button>)}
                 {rangeIn !== null && (
                   <div
                     className="timeline-range"
