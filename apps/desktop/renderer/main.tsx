@@ -1,3 +1,7 @@
+import { RecordingStudio } from "./recording-studio";
+import { ExportDialog } from "./export-dialog";
+import { WorkspaceHome, type ProjectRow } from "./workspace-home";
+import "./delivery-home.css";
 import { ProjectOverview } from "./project-overview";
 import type { DeliveryManifest } from "../../../packages/project-core/delivery";
 import {
@@ -46,13 +50,7 @@ import {
 import "./style.css";
 import "./layout-panel.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
-import {
-  Splitter,
-  Waveform,
-  AgentSetup,
-  TemplateCard,
-  CapturePreview,
-} from "./workspace-ui";
+import { Splitter, Waveform, AgentSetup, TemplateCard } from "./workspace-ui";
 declare global {
   interface Window {
     nami: {
@@ -205,8 +203,6 @@ function App() {
     trackId?: string;
   } | null>(null);
   const [sceneId, setSceneId] = useState("");
-  const [systemAudioAppPid, setSystemAudioAppPid] = useState("");
-  const [cameraMirrored, setCameraMirrored] = useState(false);
   const [overlayTrack, setOverlayTrack] = useState("motion");
   const timelineScroll = useRef<HTMLDivElement>(null);
   const layoutScroll = useRef<HTMLDivElement>(null);
@@ -224,6 +220,9 @@ function App() {
     finalExportId: null,
   });
   const [intent, setIntent] = useState("edit");
+  const [showExport, setShowExport] = useState(false);
+  const [exportRequest, setExportRequest] = useState("");
+  const [projectParent, setProjectParent] = useState("");
   const [leftWidth, setLeftWidth] = useState(
     Number(localStorage.getItem("leftWidth")) || 260,
   );
@@ -234,9 +233,7 @@ function App() {
     Number(localStorage.getItem("timelineHeight")) || 280,
   );
   const [wholeTakeSpeed, setWholeTakeSpeed] = useState(true);
-  const [picking, setPicking] = useState(false);
   const [rangeIn, setRangeIn] = useState<number | null>(null);
-  const [previewReady, setPreviewReady] = useState(false);
   const well = useRef<HTMLDivElement>(null);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
   const [tab, setTab] = useState("text"),
@@ -245,23 +242,9 @@ function App() {
     [time, setTime] = useState(0),
     [playing, setPlaying] = useState(false),
     [error, setError] = useState(""),
-    [projects, setProjects] = useState<{ id: string; name: string }[]>([]),
+    [projects, setProjects] = useState<ProjectRow[]>([]),
     [projectPicker, setProjectPicker] = useState(false),
     [record, setRecord] = useState(false),
-    [sources, setSources] = useState<any>(null),
-    [sourceKind, setSourceKind] = useState("display"),
-    [sourceId, setSourceId] = useState(""),
-    [microphone, setMicrophone] = useState(false),
-    [systemAudio, setSystemAudio] = useState(false),
-    [camera, setCamera] = useState(""),
-    [microphoneId, setMicrophoneId] = useState(""),
-    [region, setRegion] = useState(false),
-    [regionRect, setRegionRect] = useState({
-      x: 0,
-      y: 0,
-      width: 1280,
-      height: 720,
-    }),
     [captureStatus, setCaptureStatus] = useState(""),
     [countdown, setCountdown] = useState(0),
     [review, setReview] = useState(false),
@@ -332,7 +315,10 @@ function App() {
       if (time < target.start || time >= target.start + target.duration)
         seek(target.start);
       return edit({
-        type: "layoutUpdate", id: target.id, value, resetBackground,
+        type: "layoutUpdate",
+        id: target.id,
+        value,
+        resetBackground,
       });
     }
     const at = override === null ? time : layoutCursor;
@@ -385,15 +371,9 @@ function App() {
     }
     return edit({ type: "patch", id, value });
   }
-  async function exportVideo() {
+  function exportVideo() {
     setPlaying(false);
-    const result = await send("export", {
-      revision: stateRef.current.project?.revision,
-    });
-    if (result?.delivery && result.projectId === stateRef.current.project?.id) {
-      setDelivery(result.delivery);
-      setOverview(true);
-    }
+    setShowExport(true);
   }
   useEffect(() => {
     let alive = true;
@@ -428,6 +408,7 @@ function App() {
         stateRef.current = value;
         setState(value);
       }
+      if (method === "projects") setProjects(value || []);
       if (method === "projectAction")
         setProjects((await window.nami.call("projects")) || []);
       return value;
@@ -453,6 +434,14 @@ function App() {
     void send("state");
     return window.nami.subscribe((e) => {
       if (e.type === "state") {
+        if (
+          e.state.exportStatus?.stage === "completed" &&
+          e.state.exportStatus.projectId === e.state.project?.id
+        )
+          void window.nami
+            .call("delivery")
+            .then(setDelivery)
+            .catch((err) => setError(String(err)));
         stateRef.current = e.state;
         setState(e.state);
       }
@@ -636,7 +625,10 @@ function App() {
     setProjectPicker(true);
   }
   async function create() {
-    const v = await send("create", { name: newName });
+    const v = await send("create", {
+      name: newName,
+      parent: projectParent || undefined,
+    });
     if (v) {
       if (newFolder)
         await send("organize", {
@@ -650,7 +642,6 @@ function App() {
       setOverview(intent === "edit");
       if (intent === "record") {
         setRecord(true);
-        setSources(null);
       }
       if (intent === "import")
         await send("import", { revision: v.project.revision });
@@ -660,41 +651,6 @@ function App() {
   useEffect(() => {
     if (record) setPlaying(false);
   }, [record]);
-  async function loadSources() {
-    const v = await send("sources");
-    if (v?.event === "error") setError(v.message);
-    else if (v) {
-      setSources(v);
-      if (
-        !(sourceKind === "display" ? v.displays : v.windows)?.some(
-          (s: any) => String(s.id) === sourceId,
-        )
-      ) {
-        setSourceKind("display");
-        setSourceId(String(v.displays?.[0]?.id || ""));
-        setRegion(false);
-      }
-    }
-  }
-  async function startRecording() {
-    setCountdown(3);
-    setCaptureStatus("preparing");
-    await send("capture", {
-      countdownSeconds: 3,
-      kind: sourceKind,
-      sourceId: Number(sourceId),
-      microphone,
-      microphoneId,
-      systemAudio,
-      systemAudioAppPid: systemAudioAppPid
-        ? Number(systemAudioAppPid)
-        : undefined,
-      cameraMirrored,
-      sceneId: activeScene,
-      cameraId: camera,
-      ...(region ? { region: regionRect } : {}),
-    });
-  }
   const transcriptIds =
     p?.assets
       .filter(
@@ -930,76 +886,40 @@ function App() {
             </div>
           )}
           {home && (
-            <main className="projects-home">
-              <div className="home-heading">
-                <div>
-                  <h1>Your videos</h1>
-                  <p>
-                    {state.workspace
-                      ? state.workspace.split("/").at(-1)
-                      : "Choose where your projects live."}
-                  </p>
-                </div>
-                <button onClick={chooseWorkspace}>
-                  <Icon name="folder" />{" "}
-                  {state.workspace ? "Change workspace" : "Choose workspace"}
-                </button>
-              </div>
-              <div className="home-create">
-                <button
-                  disabled={!state.workspace}
-                  onClick={() => beginNew("record")}
-                >
-                  <Icon name="record" size={26} />
-                  <strong>Record a video</strong>
-                  <span>Screen, camera & audio</span>
-                </button>
-                <button
-                  disabled={!state.workspace}
-                  onClick={() => beginNew("import")}
-                >
-                  <Icon name="plus" size={26} />
-                  <strong>Import media</strong>
-                  <span>Start with your clips</span>
-                </button>
-                <button
-                  disabled={!state.workspace}
-                  onClick={() => beginNew("edit")}
-                >
-                  <Icon name="motion" size={26} />
-                  <strong>Blank project</strong>
-                  <span>Build on your timeline</span>
-                </button>
-              </div>
-              <h2>Projects</h2>
-              <div className="project-grid">
-                {projects.map((project) => (
-                  <button
-                    key={project.id}
-                    className="project-tile"
-                    onClick={async () => {
-                      if (await send("open", { id: project.id })) {
-                        setHome(false);
-                        setOverview(true);
-                      }
-                    }}
-                  >
-                    <div className="project-cover">
-                      <Icon name="media" size={36} />
-                    </div>
-                    <strong>{project.name}</strong>
-                    <span>Open project →</span>
-                  </button>
-                ))}
-              </div>
-              {!projects.length && (
-                <p className="home-empty">Your videos will appear here.</p>
-              )}
-            </main>
+            <WorkspaceHome
+              openFolder={async (id) => {
+                if (await send("openProjectFolder", { id })) {
+                  setProjects((await send("projects")) || []);
+                  setHome(false);
+                  setOverview(true);
+                }
+              }}
+              workspace={state.workspace}
+              projects={projects}
+              busy={busy}
+              chooseWorkspace={chooseWorkspace}
+              create={beginNew}
+              open={async (id) => {
+                if (await send("open", { id })) {
+                  setHome(false);
+                  setOverview(true);
+                }
+              }}
+              rename={(id, name) =>
+                send("projectAction", { type: "rename", id, name })
+              }
+            />
           )}
           {!home && overview && p && (
             <ProjectOverview
               project={p}
+              exportRequest={exportRequest}
+              directory={state.projectDirectory}
+              send={send}
+              onRecord={() => {
+                setPlaying(false);
+                setRecord(true);
+              }}
               delivery={delivery}
               busy={busy}
               previewURL={(r) => `nami-media://export/${r.id}`}
@@ -1142,10 +1062,16 @@ function App() {
                       </div>
                     </details>
                   </div>
-                  {p && p.transcript.length > 0 && <SpeechTimingCheck
-                    assetIds={transcriptIds} busy={busy} send={send}
-                    missing={p.assets.some(a => transcriptIds.includes(a.id) && !a.speech)}
-                  />}
+                  {p && p.transcript.length > 0 && (
+                    <SpeechTimingCheck
+                      assetIds={transcriptIds}
+                      busy={busy}
+                      send={send}
+                      missing={p.assets.some(
+                        (a) => transcriptIds.includes(a.id) && !a.speech,
+                      )}
+                    />
+                  )}
                   {p && (
                     <TranscriptWords
                       project={p}
@@ -1160,7 +1086,14 @@ function App() {
                     />
                   )}
                   <div className="transcript-footer">
-                    {p && <CaptionTools project={p} assetIds={transcriptIds} busy={busy} edit={edit} />}
+                    {p && (
+                      <CaptionTools
+                        project={p}
+                        assetIds={transcriptIds}
+                        busy={busy}
+                        edit={edit}
+                      />
+                    )}
                     <button
                       className="primary transcript-cut"
                       disabled={!words.length || busy}
@@ -1716,7 +1649,9 @@ function App() {
                   send={send}
                   edit={edit}
                   busy={busy || layoutEnd <= layoutStart}
-                  change={(value, reset) => changeLayout(value, undefined, reset)}
+                  change={(value, reset) =>
+                    changeLayout(value, undefined, reset)
+                  }
                   resetBackground={async () => {
                     if (selectedLayout)
                       return edit({
@@ -1734,7 +1669,6 @@ function App() {
                       disabled={!p || busy}
                       onClick={() => {
                         setRecord(true);
-                        setSources(null);
                       }}
                     >
                       <Icon name="record" /> Record
@@ -1754,7 +1688,6 @@ function App() {
                       onSelect={setSceneId}
                       onRecord={() => {
                         setRecord(true);
-                        setSources(null);
                       }}
                       edit={edit}
                       busy={busy}
@@ -2489,6 +2422,26 @@ function App() {
                     <Icon name="plus" /> New project
                   </button>
                 </div>
+                <div className="new-project-location">
+                  <span className="file-path">
+                    {projectParent
+                      ? `${projectParent}/Nami Project`
+                      : `${state.workspace}/Nami Editor Projects/`}
+                  </span>
+                  <button
+                    onClick={async () => {
+                      const value = await send("chooseProjectParent");
+                      if (value) setProjectParent(value);
+                    }}
+                  >
+                    Choose project location…
+                  </button>
+                  {projectParent && (
+                    <button onClick={() => setProjectParent("")}>
+                      Use default
+                    </button>
+                  )}
+                </div>
                 <div className="project-list">
                   {projects.map((p) => (
                     <button
@@ -2511,273 +2464,50 @@ function App() {
           </section>
         </div>
       )}
-      {record && (
-        <div className="modal-backdrop">
-          <section className="modal record-modal">
-            <div className="modal-heading">
-              <div>
-                <h2>Recording studio</h2>
-                <span className="record-project">{p?.name}</span>
-              </div>
-              <button disabled={!!countdown} onClick={() => setRecord(false)}>
-                <Icon name="close" />
-              </button>
-            </div>
-            <button
-              className="continue-editing"
-              disabled={!!countdown || busy}
-              onClick={() => setRecord(false)}
-            >
-              Continue to editing →
-            </button>
-            {p && (
-              <Scenes
-                project={p}
-                selected={activeScene}
-                onSelect={setSceneId}
-                onRecord={() => {
-                  if (!sources) void loadSources();
-                }}
-                edit={edit}
-                busy={busy || !!countdown}
-                captureSetup={!!sources}
-              />
-            )}
-            {!sources ? (
-              <button className="primary" onClick={loadSources}>
-                Choose screen & devices
-              </button>
-            ) : (
-              <>
-                <div className="desktop-pick-buttons">
-                  {["display", "window", "area"].map((mode) => (
-                    <button
-                      key={mode}
-                      disabled={picking || !!countdown}
-                      onClick={async () => {
-                        setPicking(true);
-                        setPreviewReady(false);
-                        const result = await send("pickDesktop", { mode });
-                        if (result) {
-                          setSourceKind(result.kind);
-                          setSourceId(String(result.sourceId));
-                          setRegion(!!result.region);
-                          if (result.region) setRegionRect(result.region);
-                        }
-                        setPicking(false);
-                      }}
-                    >
-                      {mode === "display"
-                        ? "Select display"
-                        : mode === "window"
-                          ? "Select window"
-                          : "Draw recording area"}
-                    </button>
-                  ))}
-                </div>
-                <div className="capture-setup">
-                  <CapturePreview
-                    enabled={
-                      record && !picking && !countdown && !state.capturing
-                    }
-                    config={{
-                      kind: sourceKind,
-                      sourceId: Number(sourceId),
-                      microphone,
-                      microphoneId,
-                      systemAudio,
-                      systemAudioAppPid: systemAudioAppPid
-                        ? Number(systemAudioAppPid)
-                        : undefined,
-                      cameraMirrored,
-                      cameraId: camera,
-                    }}
-                    onReady={setPreviewReady}
-                    region={region}
-                    regionRect={regionRect}
-                    setRegion={setRegionRect}
-                    dimensions={(() => {
-                      const src = (
-                        sourceKind === "display"
-                          ? sources.displays
-                          : sources.windows
-                      ).find((x: any) => String(x.id) === sourceId);
-                      return {
-                        width: src?.logicalWidth || src?.width || 1280,
-                        height: src?.logicalHeight || src?.height || 720,
-                      };
-                    })()}
-                  />
-                  <fieldset className="record-sources" disabled={!!countdown}>
-                    <label className="form-label">
-                      Capture
-                      <select
-                        value={sourceKind}
-                        onChange={(e) => {
-                          setSourceKind(e.target.value);
-                          setSourceId(
-                            String(
-                              (e.target.value === "display"
-                                ? sources.displays
-                                : sources.windows)?.[0]?.id || "",
-                            ),
-                          );
-                          setRegion(false);
-                        }}
-                      >
-                        <option value="display">Display</option>
-                        <option value="window">Window</option>
-                      </select>
-                    </label>
-                    <label className="form-label">
-                      Source
-                      <select
-                        value={sourceId}
-                        onChange={(e) => {
-                          setSourceId(e.target.value);
-                          setRegion(false);
-                        }}
-                      >
-                        {(sourceKind === "display"
-                          ? sources.displays
-                          : sources.windows
-                        )?.map((s: any) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} · {s.width} × {s.height}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={region}
-                        onChange={(e) => {
-                          setRegion(e.target.checked);
-                          const src = (
-                            sourceKind === "display"
-                              ? sources.displays
-                              : sources.windows
-                          ).find((x: any) => String(x.id) === sourceId);
-                          setRegionRect({
-                            x: 0,
-                            y: 0,
-                            width: Math.round(
-                              src?.logicalWidth || src?.width || 1280,
-                            ),
-                            height: Math.round(
-                              src?.logicalHeight || src?.height || 720,
-                            ),
-                          });
-                        }}
-                      />{" "}
-                      Capture a custom region
-                    </label>
-                    {region && (
-                      <div className="field-grid">
-                        {Object.entries(regionRect).map(([k, v]) => (
-                          <Field
-                            key={k}
-                            label={k + " (points)"}
-                            value={v}
-                            onSave={(n) =>
-                              setRegionRect((r) => ({ ...r, [k]: n }))
-                            }
-                          />
-                        ))}
-                      </div>
-                    )}
-                    <div className="divider" />
-                    <label className="form-label">
-                      Camera
-                      <select
-                        value={camera}
-                        onChange={(e) => setCamera(e.target.value)}
-                      >
-                        <option value="">No camera</option>
-                        {sources.cameras?.map((c: any) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {camera && (
-                      <label className="checkbox">
-                        <input
-                          type="checkbox"
-                          checked={cameraMirrored}
-                          onChange={(e) => setCameraMirrored(e.target.checked)}
-                        />
-                        Mirror camera recording
-                      </label>
-                    )}
-                    <div className="audio-options">
-                      <label className="checkbox">
-                        <input
-                          type="checkbox"
-                          checked={microphone}
-                          onChange={(e) => setMicrophone(e.target.checked)}
-                        />{" "}
-                        Microphone
-                      </label>
-                      <label className="checkbox">
-                        <input
-                          type="checkbox"
-                          checked={systemAudio}
-                          onChange={(e) => setSystemAudio(e.target.checked)}
-                        />{" "}
-                        System audio
-                      </label>
-                    </div>
-                    {systemAudio && (
-                      <label className="form-label">
-                        System audio source
-                        <select
-                          value={systemAudioAppPid}
-                          onChange={(e) => setSystemAudioAppPid(e.target.value)}
-                        >
-                          <option value="">All apps</option>
-                          {sources.applications?.map((a: any) => (
-                            <option key={a.pid} value={a.pid}>
-                              {a.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                    {microphone && (
-                      <label className="form-label">
-                        Microphone device
-                        <select
-                          value={microphoneId}
-                          onChange={(e) => setMicrophoneId(e.target.value)}
-                        >
-                          <option value="">System default</option>
-                          {sources.microphones?.map((c: any) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                  </fieldset>
-                </div>
-                <button
-                  className="primary record-start"
-                  disabled={!sourceId || !previewReady || !!countdown || busy}
-                  onClick={startRecording}
-                >
-                  <Icon name="record" />
-                  {countdown
-                    ? `Starting in ${countdown}…`
-                    : `Record ${p?.scenes?.find((s) => s.id === activeScene)?.name || "take"}`}
-                </button>
-              </>
-            )}
-          </section>
-        </div>
+      {p && (
+        <RecordingStudio
+          key={p.id}
+          open={record}
+          continueEditing={() => {
+            setRecord(false);
+            setHome(false);
+            setOverview(false);
+          }}
+          project={p}
+          directory={state.projectDirectory}
+          busy={!!state.busy}
+          countdown={countdown}
+          capturing={state.capturing}
+          sceneId={activeScene}
+          onScene={setSceneId}
+          close={() => setRecord(false)}
+          send={send}
+          edit={edit}
+          start={async (config) => {
+            setCountdown(3);
+            setCaptureStatus("preparing");
+            const v = await send("capture", config);
+            if (!v) setCountdown(0);
+          }}
+        />
+      )}
+      {showExport && p && (
+        <ExportDialog
+          project={p}
+          directory={state.projectDirectory}
+          close={() => setShowExport(false)}
+          complete={(result) => {
+            if (
+              result?.delivery &&
+              result.projectId === stateRef.current.project?.id
+            ) {
+              setDelivery(result.delivery);
+              setExportRequest(`${result.projectId}:${uid()}`);
+              setOverview(true);
+              setHome(false);
+            }
+          }}
+        />
       )}
     </div>
   );

@@ -1,0 +1,240 @@
+import React, { useState } from "react";
+import { STAGES } from "../../../packages/project-core/home-types";
+export type ProjectRow = {
+  id: string;
+  name: string;
+  updatedAt?: string;
+  directory?: string;
+  stage?: string;
+  scenes?: number;
+  takes?: number;
+  sources?: number;
+  unavailable?: string;
+  hasPreview?: boolean;
+  exportCount?: number;
+  hasFinal?: boolean;
+};
+export function WorkspaceHome({
+  workspace,
+  projects,
+  busy,
+  create,
+  open,
+  chooseWorkspace,
+  rename,
+  openFolder,
+}: {
+  workspace: string;
+  projects: ProjectRow[];
+  busy: boolean;
+  create: (intent: string) => void;
+  open: (id: string) => void;
+  chooseWorkspace: () => void;
+  rename: (id: string, name: string) => Promise<any>;
+  openFolder: (id?: string) => void;
+}) {
+  const [search, setSearch] = useState(""),
+    [stage, setStage] = useState("All stages"),
+    [view, setView] = useState("grid"),
+    [sort, setSort] = useState("recent"),
+    [editing, setEditing] = useState(""),
+    [name, setName] = useState("");
+  const rows = projects
+    .filter(
+      (p) =>
+        p.name.toLowerCase().includes(search.toLowerCase()) &&
+        (stage === "All stages" || p.stage === stage),
+    )
+    .sort((a, b) =>
+      sort === "name"
+        ? a.name.localeCompare(b.name)
+        : (b.updatedAt || "").localeCompare(a.updatedAt || ""),
+    );
+  return (
+    <main className="workspace-home">
+      <div className="workspace-home-heading">
+        <div>
+          <span className="home-eyebrow">YOUR WORKSPACE</span>
+          <h1>Your videos</h1>
+          <p className="file-path" title={workspace}>
+            {workspace || "Choose where your projects live."}
+          </p>
+        </div>
+        <button disabled={busy} onClick={chooseWorkspace}>
+          {workspace ? "Change workspace" : "Choose workspace"}
+        </button>
+      </div>
+      <div className="home-start-actions">
+        <button disabled={!workspace || busy} onClick={() => create("record")}>
+          <span>◉</span>
+          <div>
+            <strong>New recording</strong>
+            <small>Screen, camera & audio</small>
+          </div>
+        </button>
+        <button disabled={!workspace || busy} onClick={() => create("import")}>
+          <span>＋</span>
+          <div>
+            <strong>Import media</strong>
+            <small>Start with your own files</small>
+          </div>
+        </button>
+        <button disabled={!workspace || busy} onClick={() => create("edit")}>
+          <span>▤</span>
+          <div>
+            <strong>New project</strong>
+            <small>An empty editing canvas</small>
+          </div>
+        </button>
+      </div>
+      <div className="home-library-toolbar">
+        <h2>
+          Projects <span>{projects.length}</span>
+        </h2>
+        <button disabled={!workspace || busy} onClick={() => openFolder()}>
+          Open folder…
+        </button>
+        <input
+          aria-label="Search projects"
+          placeholder="Search projects…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select
+          aria-label="Filter stage"
+          value={stage}
+          onChange={(e) => setStage(e.target.value)}
+        >
+          <option>All stages</option>
+          {STAGES.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Sort projects"
+          value={sort}
+          onChange={(e) => setSort(e.target.value)}
+        >
+          <option value="recent">Recently edited</option>
+          <option value="name">Name</option>
+        </select>
+        <button
+          aria-label="Grid view"
+          className={view === "grid" ? "active" : ""}
+          onClick={() => setView("grid")}
+        >
+          ▦
+        </button>
+        <button
+          aria-label="List view"
+          className={view === "list" ? "active" : ""}
+          onClick={() => setView("list")}
+        >
+          ☰
+        </button>
+      </div>
+      <div className={`home-projects ${view}`}>
+        {rows.map((p) => (
+          <article className="home-project-card" key={p.id}>
+            <button
+              className="home-project-cover"
+              disabled={busy || !!p.unavailable}
+              aria-label={`Open ${p.name}`}
+              onClick={() => open(p.id)}
+            >
+              {p.hasPreview ? (
+                <video
+                  muted
+                  preload="metadata"
+                  src={`nami-media://thumbnail/${p.id}#t=0.1`}
+                />
+              ) : (
+                <span>▣</span>
+              )}
+              <span className="home-stage-badge">
+                {p.unavailable ? "Unavailable" : p.stage || "Planning"}
+              </span>
+            </button>
+            <div className="home-project-detail">
+              {editing === p.id ? (
+                <input
+                  aria-label="Rename project"
+                  autoFocus
+                  maxLength={120}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={async (e) => {
+                    if (e.key === "Escape") setEditing("");
+                    if (e.key === "Enter" && name.trim()) {
+                      if (await rename(p.id, name.trim())) setEditing("");
+                    }
+                  }}
+                />
+              ) : (
+                <div className="home-project-name">
+                  <button
+                    disabled={busy || !!p.unavailable}
+                    title={p.name}
+                    onClick={() => open(p.id)}
+                  >
+                    {p.name}
+                  </button>
+                  <button
+                    disabled={busy || !!p.unavailable}
+                    aria-label={`Rename ${p.name}`}
+                    title="Rename"
+                    onClick={() => {
+                      setName(p.name);
+                      setEditing(p.id);
+                    }}
+                  >
+                    ✎
+                  </button>
+                </div>
+              )}
+              <p>
+                {p.unavailable
+                  ? "Folder or project could not be read"
+                  : `${p.scenes || 0} scenes · ${p.sources || 0} sources · ${p.hasFinal ? "Final selected" : p.exportCount ? `${p.exportCount} exports` : "No export yet"}`}
+              </p>
+              {p.unavailable && (
+                <button onClick={() => openFolder(p.id)}>Locate folder…</button>
+              )}
+              <span className="home-project-location" title={p.directory}>
+                {p.directory}
+              </span>
+              {p.updatedAt && (
+                <small>
+                  Edited{" "}
+                  {new Date(p.updatedAt).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </small>
+              )}
+            </div>
+          </article>
+        ))}
+      </div>
+      {!rows.length && (
+        <div className="home-empty-state">
+          <span>▣</span>
+          <h2>
+            {projects.length
+              ? "No matching projects"
+              : "Your next video starts here"}
+          </h2>
+          <p>
+            {projects.length
+              ? "Try a different name or stage."
+              : "Record something new or bring in your existing media."}
+          </p>
+        </div>
+      )}
+      <p className="home-library-note">
+        Projects are saved in real folders on your computer. Sidebar collections
+        organize the app without moving files.
+      </p>
+    </main>
+  );
+}

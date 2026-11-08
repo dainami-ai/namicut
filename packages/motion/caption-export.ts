@@ -4,7 +4,7 @@ import path from "node:path";
 import { Project, duration, seconds } from "../project-core/index";
 import { activeCaption, captionSVG, captionSegments } from "../project-core/captions";
 import { run, binary } from "../project-core/store";
-export async function renderCaptions(p: Project, cache: string) {
+export async function renderCaptions(p: Project, cache: string, signal?: AbortSignal) {
   const { width, height, fps } = p.canvas,
     end = duration(p);
   const segments = captionSegments(p);
@@ -21,6 +21,7 @@ export async function renderCaptions(p: Project, cache: string) {
   const entries: string[] = [];
   try {
     for (let i = 0; i < times.length - 1; i++) {
+      if (signal?.aborted) throw new Error("Export canceled");
       const text = activeCaption(p, times[i], segments)?.text || "";
       let file = images.get(text);
       if (!file) {
@@ -62,7 +63,7 @@ export async function renderCaptions(p: Project, cache: string) {
       "-pix_fmt",
       "argb",
       out,
-    ]);
+    ], { signal });
     return out;
   } finally {
     // Export owns the temporary render directory.

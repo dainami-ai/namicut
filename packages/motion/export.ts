@@ -1,3 +1,4 @@
+import { audioClipFilter, audioMixFilter } from "./audio-mix";
 import { captureStill } from "./capture-still";
 import {
   backdropFile,
@@ -25,6 +26,7 @@ export async function renderMotion(
   c: Clip,
   cache: string,
   onProgress: (text: string) => void,
+  signal?: AbortSignal,
 ) {
   const m = p.motions.find((m) => m.id === c.motionId)!;
   const dir = path.join(cache, uid());
@@ -59,6 +61,7 @@ export async function renderMotion(
     await win.webContents.executeJavaScript("window.ready");
     const frames = Math.ceil(seconds(c.duration) * p.canvas.fps);
     for (let i = 0; i < frames; i++) {
+      if (signal?.aborted) throw new Error("Export canceled");
       await win.webContents.executeJavaScript(
         `window.seek(${seconds(c.in) + (i / p.canvas.fps) * (c.speed ?? 1)})`,
       );
@@ -73,38 +76,55 @@ export async function renderMotion(
     win.destroy();
   }
   const result = path.join(dir, "motion.mov");
-  await run(binary("ffmpeg"), [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-y",
-    "-framerate",
-    String(p.canvas.fps),
-    "-i",
-    path.join(dir, "%06d.png"),
-    "-c:v",
-    "qtrle",
-    "-pix_fmt",
-    "argb",
-    result,
-  ]);
+  await run(
+    binary("ffmpeg"),
+    [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-y",
+      "-framerate",
+      String(p.canvas.fps),
+      "-i",
+      path.join(dir, "%06d.png"),
+      "-c:v",
+      "qtrle",
+      "-pix_fmt",
+      "argb",
+      result,
+    ],
+    { signal },
+  );
   return result;
 }
 export async function exportProject(
   p: Project,
   root: string,
   onProgress: (text: string) => void,
+  options: {
+    output?: string;
+    width?: number;
+    height?: number;
+    fps?: number;
+    crf?: number;
+    encoderPreset?: string;
+    captions?: boolean;
+    signal?: AbortSignal;
+    onPercent?: (seconds: number) => void;
+  } = {},
 ): Promise<string> {
+  p = structuredClone(p);
+  if (options.fps) p.canvas.fps = options.fps;
+  if (options.captions !== undefined) p.captionsEnabled = options.captions;
   const total = seconds(duration(p));
   if (total <= 0) throw new Error("Add media or motion before exporting");
   const cache = path.join(root, ".cache", uid()),
     outputDir = path.join(root, "exports");
   await fs.mkdir(cache, { recursive: true });
   await fs.mkdir(outputDir, { recursive: true });
-  const output = path.join(
-      outputDir,
-      `export-r${p.revision}-${Date.now()}.mp4`,
-    ),
+  const output =
+      options.output ||
+      path.join(outputDir, `export-r${p.revision}-${Date.now()}.mp4`),
     { width: w, height: h, fps, background } = p.canvas;
   const args = [
       "-hide_banner",
@@ -135,6 +155,7 @@ export async function exportProject(
     layer = next;
   };
   try {
+    if (options.signal?.aborted) throw new Error("Export canceled");
     const boundaries = layoutBoundaries(p, 0, duration(p));
     for (let i = 0; i < boundaries.length - 1; i++) {
       const start = boundaries[i],
@@ -178,6 +199,7 @@ export async function exportProject(
         p.tracks.findIndex((t) => t.id === b.trackId),
     );
     for (const original of clips) {
+      if (options.signal?.aborted) throw new Error("Export canceled");
       const asset = p.assets.find((a) => a.id === original.assetId),
         track = p.tracks.find((t) => t.id === original.trackId);
       const cuts = layoutBoundaries(
@@ -202,7 +224,13 @@ export async function exportProject(
       const v = input++;
       let file: string;
       if (original.motionId) {
-        file = await renderMotion(p, original, cache, onProgress);
+        file = await renderMotion(
+          p,
+          original,
+          cache,
+          onProgress,
+          options.signal,
+        );
         args.push("-i", file);
       } else {
         if (!asset) throw new Error("Missing asset");
@@ -291,27 +319,22 @@ export async function exportProject(
         }
       }
       if (audible) {
-        filters.push(
-          `[${v}:a]atrim=duration=${seconds(original.duration) * rate},asetpts=PTS-STARTPTS,${rate < 0.5 ? `atempo=.5,atempo=${rate * 2}` : rate > 2 ? `atempo=2,atempo=${rate / 2}` : `atempo=${rate}`},volume=${original.volume},adelay=${Math.round(original.start / 1000)}:all=1[a${v}]`,
-        );
+        filters.push(audioClipFilter(original, v, rate));
         audio.push(`[a${v}]`);
       }
     }
     if (p.captionsEnabled !== false && p.captions?.length) {
       onProgress("Rendering captions…");
-      args.push("-i", await renderCaptions(p, cache));
+      args.push("-i", await renderCaptions(p, cache, options.signal));
       filters.push(
         `[${layer}][${input++}:v]overlay=eof_action=pass:repeatlast=0[captioned]`,
       );
       layer = "captioned";
     }
     filters.push(
-      `[${layer}]pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p[outv]`,
+      `[${layer}]${options.width && options.height ? `scale=${options.width}:${options.height}:flags=lanczos,` : ""}pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p[outv]`,
     );
-    if (audio.length)
-      filters.push(
-        `${audio.join("")}amix=inputs=${audio.length}:normalize=0:duration=longest,apad,atrim=duration=${total}[outa]`,
-      );
+    if (audio.length) filters.push(audioMixFilter(audio, total));
     args.push("-filter_complex", filters.join(";"), "-map", "[outv]");
     if (audio.length)
       args.push("-map", "[outa]", "-c:a", "aac", "-b:a", "192k");
@@ -319,19 +342,27 @@ export async function exportProject(
       "-c:v",
       "libx264",
       "-preset",
-      "fast",
+      options.encoderPreset || "fast",
       "-crf",
-      "18",
+      String(options.crf ?? 18),
       "-r",
       String(fps),
       "-t",
       String(total),
       "-movflags",
       "+faststart",
+      "-f",
+      "mp4",
+      "-progress",
+      "pipe:1",
+      "-nostats",
       output,
     );
     onProgress("Encoding the timeline…");
-    await run(binary("ffmpeg"), args);
+    await run(binary("ffmpeg"), args, {
+      signal: options.signal,
+      onProgress: options.onPercent,
+    });
     onProgress("Export complete");
     return output;
   } catch (error) {
