@@ -13,7 +13,9 @@
 .transcript-popover > summary {list-style:none;cursor:pointer;font-size:12px;border-radius:5px;min-height:28px;display:flex;align-items:center;gap:5px;padding:0 8px;border:1px solid #3b3b3b;background:#292929}
 .transcript-popover > summary::-webkit-details-marker {display:none}
 .transcript-popover[open] > summary {background:#343434}
-.transcript-sources > summary {border:0;background:transparent;color:#b3b3b3;padding:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.transcript-sources > summary {border:0;background:transparent;color:#b3b3b3;padding:0;max-width:150px;gap:6px;line-height:16px;white-space:nowrap}
+.transcript-source-label {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.transcript-source-chevron {display:block;flex:0 0 12px}
 .transcript-popover-body {position:absolute;z-index:55;top:calc(100% + 5px);right:0;min-width:240px;width:260px;max-width:calc(100vw - 24px);max-height:50vh;overflow:auto;background:#272728;border:1px solid #484848;border-radius:7px;padding:12px;box-shadow:0 8px 28px #0006;font-size:12px}
 .transcript-sources .transcript-popover-body {left:0;right:auto}
 .transcript-popover-body label {display:flex;gap:8px;align-items:center;justify-content:space-between;margin:0 0 10px}

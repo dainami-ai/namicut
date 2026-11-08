@@ -56,7 +56,10 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
       </div>
       <div className="transcript-secondary-actions">
         <details className="transcript-popover transcript-sources">
-          <summary>{assetIds.length===sources.length?"All audio":assetIds.length===1?sources.find(a=>a.id===assetIds[0])?.name.replace(/\.[^.]+$/,""):"Selected audio"} <span aria-hidden="true">⌄</span></summary>
+          <summary>
+            <span className="transcript-source-label">{assetIds.length===sources.length?"All audio":assetIds.length===1?sources.find(a=>a.id===assetIds[0])?.name.replace(/\.[^.]+$/,""):"Selected audio"}</span>
+            <svg className="transcript-source-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+          </summary>
           <div className="transcript-popover-body">
             {sources.map(a=><label key={a.id} className="transcript-check">
               <input type="checkbox" checked={!excluded.includes(a.id)} disabled={!excluded.includes(a.id)&&assetIds.length===1}
