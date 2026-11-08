@@ -1,0 +1,217 @@
+import type { Project, Clip, Caption, LayoutSegment, Comment } from "./index";
+
+/** Only the removed fragments are retained, never a snapshot of the whole project. */
+export type RemovedMedia = {
+  id: string;
+  at: number;
+  duration: number;
+  ripple: boolean;
+  joinConflict?: boolean;
+  parentId?: string;
+  parentOffset?: number;
+  clips: Clip[];
+  captions: Caption[];
+  layouts: LayoutSegment[];
+  comments: Comment[];
+};
+const clone = <T>(v: T): T => structuredClone(v);
+const id = () => crypto.randomUUID();
+
+export function rememberCut(p: Project, start: number, end: number, ripple: boolean) {
+  const length = end - start;
+  const record: RemovedMedia = {
+    id: id(), at: start, duration: length, ripple, clips: [], captions: [], layouts: [], comments: [],
+  };
+  const bindings = new Map<string, string>();
+  const links = new Map<string, string>();
+  for (const c of p.clips) {
+    const a = Math.max(start, c.start), b = Math.min(end, c.start + c.duration);
+    if (b <= a) continue;
+    const fragment = clone(c);
+    fragment.id = id();
+    bindings.set(c.id, fragment.id);
+    if (c.linkId) {
+      if (!links.has(c.linkId)) links.set(c.linkId, id());
+      fragment.linkId = links.get(c.linkId);
+    }
+    fragment.start = a - start;
+    fragment.in += Math.round((a - c.start) * (c.speed ?? 1));
+    fragment.duration = b - a;
+    record.clips.push(fragment);
+  }
+  record.captions = (p.captions || []).flatMap(c => {
+    const a = Math.max(start, c.start), b = Math.min(end, c.start + c.duration);
+    return b > a ? [{
+      ...clone(c), id: id(), start: a - start, duration: b - a,
+      clipId: c.clipId ? bindings.get(c.clipId) : undefined,
+    }] : [];
+  });
+  record.layouts = (p.layouts || []).flatMap(l => {
+    const a = Math.max(start, l.start), b = Math.min(end, l.start + l.duration);
+    return b > a ? [{ ...clone(l), id: id(), start: a - start, duration: b - a }] : [];
+  });
+  record.comments = p.comments.filter(c => c.time >= start && c.time < end)
+    .map(c => ({ ...clone(c), time: c.time - start }));
+  const records = p.removedMedia ??= [];
+  // Array order disambiguates adjacent holes collapsed onto exactly the same join.
+  const insertion = records.findIndex(r => !r.parentId && r.at > start);
+  for (const r of records) {
+    if (r.parentId) continue;
+    if (r.at > start && r.at < end) {
+      r.parentId = record.id;
+      r.parentOffset = r.at - start;
+      r.at = start;
+    } else if (ripple && r.at >= end) r.at -= length;
+  }
+  records.splice(insertion < 0 ? records.length : insertion, 0, record);
+}
+
+export function rememberClipRemoval(p: Project, ids: Set<string>) {
+  const clips=p.clips.filter(c=>ids.has(c.id));
+  if(!clips.length)return;
+  const scope:Project={...p,clips,captions:(p.captions||[]).filter(c=>!!c.clipId&&ids.has(c.clipId)),
+    layouts:[],comments:[],removedMedia:[]};
+  rememberCut(scope,Math.min(...clips.map(c=>c.start)),Math.max(...clips.map(c=>c.start+c.duration)),false);
+  (p.removedMedia??=[]).push(...scope.removedMedia!);
+  p.removedMedia.sort((a,b)=>a.at-b.at);
+}
+
+function bindCaptions(p: Project, lineage: Map<string, string[]>) {
+  for (const cue of p.captions || []) {
+    if (!cue.clipId) continue;
+    const candidates = lineage.get(cue.clipId) || [cue.clipId];
+    const owner = p.clips.find(c => candidates.includes(c.id)
+      && c.start <= cue.start && c.start + c.duration > cue.start);
+    if (owner) cue.clipId = owner.id;
+  }
+}
+
+/** Insert time without reverting any unrelated edit made since the deletion. */
+export function restoreMedia(p: Project, cutId: string) {
+  const records = p.removedMedia || [], index = records.findIndex(r => r.id === cutId);
+  const r = records[index];
+  if (!r) throw new Error("Deleted section not found");
+  if (r.parentId) throw new Error("Restore the surrounding deleted section first");
+  if (r.joinConflict) throw new Error("The two sides of this cut were moved apart. Align them before restoring this section");
+  for (const c of r.clips) {
+    if (!p.tracks.some(t => t.id === c.trackId)) throw new Error("Restore its track before restoring this section");
+    if (c.assetId && !p.assets.some(a => a.id === c.assetId)) throw new Error("Original source is unavailable");
+    if (c.motionId && !p.motions.some(m => m.id === c.motionId)) throw new Error("Original overlay is unavailable");
+  }
+  const at = r.at, length = r.duration;
+  const lineage = new Map<string, string[]>(), links = new Map<string, string>();
+  if (r.ripple) {
+    p.clips = p.clips.flatMap(c => {
+      if (c.start >= at) return [{ ...c, start: c.start + length }];
+      if (c.start + c.duration <= at) return [c];
+      if (c.linkId && !links.has(c.linkId)) links.set(c.linkId, id());
+      const right = { ...clone(c), id: id(), start: at + length,
+        in: c.in + Math.round((at - c.start) * (c.speed ?? 1)),
+        duration: c.start + c.duration - at,
+        linkId: c.linkId ? links.get(c.linkId) : c.linkId };
+      lineage.set(c.id, [c.id, right.id]);
+      return [{ ...c, duration: at - c.start }, right];
+    });
+    p.captions = (p.captions || []).flatMap(c => {
+      if (c.start >= at) return [{ ...c, start: c.start + length }];
+      if (c.start + c.duration <= at) return [c];
+      return [{ ...c, duration: at - c.start }, {
+        ...clone(c), id: id(), start: at + length, duration: c.start + c.duration - at,
+      }];
+    });
+    p.layouts = (p.layouts || []).flatMap(l => {
+      if (l.start >= at) return [{ ...l, start: l.start + length }];
+      if (l.start + l.duration <= at) return [l];
+      return [{ ...l, duration: at - l.start }, {
+        ...clone(l), id: id(), start: at + length, duration: l.start + l.duration - at,
+      }];
+    });
+    p.comments = p.comments.map(c => ({ ...c, time: c.time >= at ? c.time + length : c.time }));
+    for (const [i, other] of records.entries())
+      if (!other.parentId && other.id !== r.id && (other.at > at || (other.at === at && i > index)))
+        other.at += length;
+    bindCaptions(p, lineage);
+  } else {
+    // A gap may have been filled by a later edit. Never overwrite that work.
+    for (const saved of r.clips)
+      if (p.clips.some(c => c.trackId === saved.trackId
+        && c.start < at + saved.start + saved.duration && c.start + c.duration > at + saved.start))
+        throw new Error("This gap contains newer media. Move it before restoring the deleted section");
+    if (r.layouts.some(saved => p.layouts?.some(l =>
+      l.start < at + saved.start + saved.duration && l.start + l.duration > at + saved.start)))
+      throw new Error("This gap contains a newer layout");
+  }
+  p.clips.push(...r.clips.map(c => ({ ...clone(c), start: at + c.start })));
+  p.captions!.push(...r.captions.map(c => ({
+    ...clone(c), start: at + c.start,
+    text: c.wordIds ? c.wordIds.map(w => p.transcript.find(t => t.id === w)?.text || "").join(" ").trim() || c.text : c.text,
+  })));
+  p.layouts!.push(...r.layouts.map(l => ({ ...clone(l), start: at + l.start })));
+  for (const original of r.comments) {
+    const comment = p.comments.find(c => c.id === original.id);
+    if (comment && comment.time === at + (r.ripple ? length : 0)) comment.time = at + original.time;
+  }
+  for (const child of records)
+    if (child.parentId === r.id) {
+      child.at = at + (child.parentOffset || 0);
+      delete child.parentId; delete child.parentOffset;
+    }
+  p.removedMedia = records.filter(c => c.id !== r.id);
+}
+
+/** Follow a join when its neighboring media moves. If the edges no longer
+ * agree, preserve both edits and reject restoration rather than guessing. */
+export function relocateDeletedJoins(p: Project, before: Clip[]) {
+  for (const r of p.removedMedia || []) {
+    if (r.parentId) continue;
+    const positions: number[] = [];
+    for (const saved of r.clips) {
+      const rate = saved.speed ?? 1;
+      for (const old of before) {
+        if (old.assetId !== saved.assetId || old.motionId !== saved.motionId || old.instanceId !== saved.instanceId) continue;
+        const after = p.clips.find(c => c.id === old.id);
+        if (!after) continue;
+        if (saved.start === 0 && Math.abs(old.start + old.duration - r.at) <= 2
+          && Math.abs(old.in + Math.round(old.duration * (old.speed ?? 1)) - saved.in) <= 2
+          && Math.abs(after.in + Math.round(after.duration * (after.speed ?? 1)) - saved.in) <= 2)
+          positions.push(after.start + after.duration);
+        if (saved.start + saved.duration === r.duration && Math.abs(old.start - r.at) <= 2
+          && Math.abs(old.in - saved.in - Math.round(saved.duration * rate)) <= 2
+          && after.in === old.in)
+          positions.push(after.start);
+      }
+    }
+    if (positions.length) {
+      r.joinConflict = Math.max(...positions) - Math.min(...positions) > 2;
+      if (!r.joinConflict) r.at = Math.min(...positions);
+    }
+  }
+}
+
+export function validateRemovedMedia(p: Project) {
+  const records = p.removedMedia || [], ids = new Set<string>();
+  const integer = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  if (!Array.isArray(records) || records.length > 100000) throw new Error("Invalid deleted sections");
+  for (const r of records) {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(r.id) || ids.has(r.id) || !integer(r.at)
+      || !integer(r.duration) || r.duration <= 0 || typeof r.ripple !== "boolean")
+      throw new Error("Invalid deleted section");
+    ids.add(r.id);
+    for (const rows of [r.clips, r.captions, r.layouts])
+      if (!Array.isArray(rows) || rows.some(c => !integer(c.start) || !integer(c.duration)
+        || c.duration <= 0 || c.start + c.duration > r.duration))
+        throw new Error("Invalid removed media fragments");
+    if (!Array.isArray(r.comments)) throw new Error("Invalid removed comments");
+    for (const c of r.clips)
+      if (!integer(c.in) || !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) <= 0)
+        throw new Error("Invalid removed source range");
+    const visited = new Set([r.id]); let parent = r.parentId;
+    while (parent) {
+      const next = records.find(c => c.id === parent);
+      if (!next || visited.has(parent)) throw new Error("Invalid deleted section ancestry");
+      visited.add(parent); parent = next.parentId;
+    }
+    if (r.parentId && (!integer(r.parentOffset!) || r.parentOffset! > records.find(c => c.id === r.parentId)!.duration))
+      throw new Error("Invalid nested deleted section");
+  }
+}

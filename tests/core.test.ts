@@ -1,4 +1,5 @@
 import "./recording-delivery-home.test";
+import "./transcript-editing.test";
 import "./transcript-sources.test";
 import "./caption-linkage.test";
 import "./visuals.test";

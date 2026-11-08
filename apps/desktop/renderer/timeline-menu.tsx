@@ -13,7 +13,7 @@ export function TimelineMenu({
   edit,
   close,
 }: {
-  context: { x: number; y: number; clipId?: string; trackId?: string };
+  context: { x: number; y: number; clipId?: string; trackId?: string; cutId?: string };
   project: Project;
   selectedIds: string[];
   time: number;
@@ -60,6 +60,7 @@ export function TimelineMenu({
         top: Math.min(context.y, window.innerHeight - 430),
       }}
     >
+      {context.cutId && <button role="menuitem" onClick={()=>run({type:"restoreMedia",id:context.cutId!})}>Restore media</button>}
       {clip && (
         <>
           <strong>

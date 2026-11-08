@@ -86,6 +86,8 @@ import { verify } from "../../scripts/verify";
 import { exportProject } from "../../packages/motion/export";
 
 import { waveform } from "../../packages/project-core/waveform";
+// Development/review profiles can be isolated from the user's normal app.
+if (process.env.NAMI_USER_DATA) app.setPath("userData", path.resolve(process.env.NAMI_USER_DATA));
 app.setName("Nami Editor");
 const templatePreviews = new Map<string, Motion>();
 let preview: ChildProcessWithoutNullStreams | null = null;
@@ -176,10 +178,11 @@ function state() {
           "options {kind,preset?,size?,width?,fps?,quality?,format?,channels?,captions?}; output settings do not change the edit",
       },
       transcription: "local word timestamps",
+      transcriptEditing: "transcriptSpacing {key,whitespace} stores display-only spaces/newlines at word:instanceId:wordId anchors. cutWords/cutRange and clip removal retain removedMedia records. restoreMedia {id} restores a removed section without reverting unrelated edits; nested sections restore outermost first. Diverged join edges or filled gaps reject restoration without overwriting media.",
       scenes:
         "scene {name,id?}; useTake {takeId,start?} adds another independent linked take without replacing existing clips; moveTake {takeId,direction:earlier|later} reorders adjacent non-overlapping takes",
       captions:
-        "captions {assetId?,assetIds?,wordsPerCaption?}; caption {id,value:{text?,start?,duration?}}; removeCaption {id}; captionsEnabled {enabled}. Caption times are timeline microseconds.",
+        "captions {assetId?,assetIds?,wordsPerCaption?,preserveManual?}; caption {id,value:{text?,start?,duration?}}; removeCaption {id}; captionsEnabled {enabled}. Caption times are timeline microseconds.",
       overlayTracks:
         "overlayTrack {name?}; editor_add_motion accepts trackId; patch accepts trackId",
       linkedEditing:
@@ -559,6 +562,7 @@ async function dispatch(
             busy = message;
             store.onChange();
           },
+          a.modelId,
         );
         if (store.project?.id !== id) throw new Error("Project changed");
         await store.commit(
@@ -1333,6 +1337,7 @@ async function dispatch(
               text: w.text,
               start: ticks(w.start),
               end: ticks(w.end),
+              timingUncertain: w.timingUncertain,
             })),
           },
           revision,

@@ -127,3 +127,13 @@ test("trims and speed map quiet and words together; zero-volume sources are omit
   assert.deepEqual(transcriptPlayback(p), []);
   assert.equal(activeCaption(p, ticks(4)), undefined);
 });
+
+test("silent selected sources do not create a full-length phantom pause", () => {
+  let p = fixture();
+  p = edit(p, { type: "import", assets: [{ id: "system", name: "system.wav", path: "system.wav", kind: "audio", hasAudio: true, duration: ticks(4) }] });
+  p = edit(p, { type: "transcript", assetId: "system", words: [], analysis: {
+    version: 1, method: "silero-vad", duration: ticks(4), activity: [], quiet: [{ start: 0, end: ticks(4) }],
+  } });
+  assert.deepEqual(transcriptGaps(p, ["system"]), []);
+  assert.equal(transcriptPlayback(p).length, 2);
+});

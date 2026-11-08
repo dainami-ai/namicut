@@ -3,6 +3,7 @@ import {
   clipQuiet,
 } from "./speech";
 import { cutLayouts, validateLayouts } from "./layouts";
+import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
@@ -79,6 +80,7 @@ export type Word = {
   text: string;
   start: number;
   end: number;
+  timingUncertain?: boolean;
 };
 export type Comment = {
   id: string;
@@ -152,10 +154,15 @@ export type Project = {
   motions: Motion[];
   transcript: Word[];
   comments: Comment[];
+  removedMedia?: RemovedMedia[];
+  /** Display-only whitespace, keyed by source word and stable occurrence identity. */
+  transcriptSpacing?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 };
 export type Command =
+  | { type: "restoreMedia"; id: string }
+  | { type: "transcriptSpacing"; key: string; whitespace: string }
   | { type: "layoutAdd"; layout: Omit<LayoutSegment, "id"> & { id?: string } }
   | {
       type: "layoutUpdate";
@@ -185,6 +192,7 @@ export type Command =
       assetId?: string;
       assetIds?: string[];
       wordsPerCaption?: number;
+      preserveManual?: boolean;
     }
   | {
       type: "caption";
@@ -441,6 +449,13 @@ function unique(rows: { id: string }[]) {
 }
 export function validate(p: Project): void {
   validateLayouts(p);
+  validateRemovedMedia(p);
+  if (p.transcriptSpacing !== undefined) {
+    assert(p.transcriptSpacing && typeof p.transcriptSpacing === "object" && !Array.isArray(p.transcriptSpacing), "Invalid transcript formatting");
+    for (const [key, whitespace] of Object.entries(p.transcriptSpacing))
+      assert(key.length <= 512 && /^[a-zA-Z0-9_:-]+$/.test(key) && typeof whitespace === "string"
+        && /^[ \n\t]*$/.test(whitespace) && whitespace.length <= 2000, "Invalid transcript spacing");
+  }
   assert(p.schemaVersion === 1, "Unsupported project version");
   assert(
     typeof p.id === "string" && typeof p.name === "string",
@@ -526,7 +541,7 @@ export function validate(p: Project): void {
     if (a.speech) {
       assert(
         a.speech.version === 1 &&
-          a.speech.method === "conservative-energy" &&
+          ["conservative-energy", "silero-vad"].includes(a.speech.method) &&
           time(a.speech.duration),
         "Invalid speech analysis",
       );
@@ -652,6 +667,7 @@ export function validate(p: Project): void {
         time(w.start) &&
         time(w.end) &&
         w.end > w.start &&
+        (w.timingUncertain===undefined||typeof w.timingUncertain==="boolean") &&
         typeof w.text === "string",
       "Invalid transcript timing",
     );
@@ -770,6 +786,7 @@ function bindCutCaptions(p: Project, lineage: Map<string, string[]>) {
 }
 function cut(p: Project, start: number, end: number, ripple: boolean) {
   assert(time(start) && time(end) && end > start, "Invalid cut range");
+  rememberCut(p, start, end, ripple);
   cutLayouts(p, start, end, ripple);
   const rightLinks = new Map<string, string>();
   const lineage = new Map<string, string[]>();
@@ -883,6 +900,18 @@ export function apply(
   const beforeClips = copy(p.clips);
   const captionLineage = new Map<string, string[]>();
   switch (command.type) {
+    case "restoreMedia":
+      restoreMedia(p, command.id);
+      break;
+    case "transcriptSpacing":
+      assert(typeof command.key === "string" && command.key.length <= 512
+        && /^[a-zA-Z0-9_:-]+$/.test(command.key), "Invalid transcript anchor");
+      assert(typeof command.whitespace === "string" && /^[ \n\t]*$/.test(command.whitespace)
+        && command.whitespace.length <= 2000, "Use spaces, tabs or line breaks");
+      p.transcriptSpacing ??= {};
+      if (command.whitespace === " ") delete p.transcriptSpacing[command.key];
+      else p.transcriptSpacing[command.key] = command.whitespace;
+      break;
     case "scene": {
       assert(command.name.trim().length > 0, "Scene name cannot be empty");
       const scene = p.scenes!.find((s) => s.id === command.id);
@@ -1058,7 +1087,9 @@ export function apply(
           duration: Math.max(1, chunk.at(-1)!.end - chunk[0].start),
         });
       }
-      p.captions = captions;
+      const manual = command.preserveManual ? (p.captions || []).filter(c => !c.wordIds) : [];
+      p.captions = [...manual, ...captions.filter(c => !manual.some(m =>
+        m.start < c.start + c.duration && m.start + m.duration > c.start))];
       p.captionsEnabled = true;
       break;
     }
@@ -1379,6 +1410,7 @@ export function apply(
       {
         const c = p.clips.find((c) => c.id === command.id)!;
         const ids = new Set(linkedClips(p, c).map((c) => c.id));
+        rememberClipRemoval(p,ids);
         p.clips = p.clips.filter((c) => !ids.has(c.id));
       }
       break;
@@ -1391,7 +1423,7 @@ export function apply(
       for (const r of ranges.reverse()) cut(p, r.start, r.end, true);
       break;
     }
-    case "transcript":
+    case "transcript": {
       if (command.analysis) {
         const asset = p.assets.find((a) => a.id === command.assetId);
         assert(asset, "Asset not found");
@@ -1401,7 +1433,20 @@ export function apply(
         ...p.transcript.filter((w) => w.assetId !== command.assetId),
         ...command.words,
       ];
+      // Generated cues follow repaired word timestamps; manual wording/timing is
+      // never rebuilt implicitly by a timing check.
+      const mappedWords = timelineTranscript(p);
+      for (const cue of p.captions || []) {
+        if (cue.assetId !== command.assetId || !cue.wordIds) continue;
+        const words = mappedWords.filter(w => w.clipId === cue.clipId && cue.wordIds!.includes(w.id));
+        if (words.length) {
+          cue.start = Math.min(...words.map(w => w.start));
+          cue.duration = Math.max(1, Math.max(...words.map(w => w.end)) - cue.start);
+          cue.text = cue.wordIds.map(id => p.transcript.find(w => w.id === id)?.text || "").join(" ").trim();
+        }
+      }
       break;
+    }
     case "motion":
       p.motions.push(copy(command.motion));
       p.clips.push({
@@ -1457,6 +1502,8 @@ export function apply(
     ].includes(command.type)
   )
     remapSourceCaptions(p, beforeClips, captionLineage);
+  if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type))
+    relocateDeletedJoins(p,beforeClips);
   p.revision++;
   p.updatedAt = new Date().toISOString();
   validate(p);

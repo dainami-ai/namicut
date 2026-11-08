@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { SpeechEnergy, type SpeechAnalysis } from "../../packages/project-core/speech";
+import { SpeechEnergy, merged, subtractQuiet, type SpeechAnalysis } from "../../packages/project-core/speech";
 
 /** Stream decoded PCM; memory grows with 20 ms bins, never with raw media bytes. */
 export function decodeSpeechBoundaries(file:string, ffmpeg:string, signal?:AbortSignal):Promise<SpeechAnalysis> {
@@ -25,4 +25,27 @@ export function decodeSpeechBoundaries(file:string, ffmpeg:string, signal?:Abort
       else resolve(energy.finish());
     });
   });
+}
+
+/** Local speech classification tolerates the background noise that defeats a
+ * simple volume gate. CLI segment values are centiseconds (whisper.cpp 1.8.6). */
+export async function detectSpeech(
+  wav: string, ffmpeg: string, executable: string, model: string, signal: AbortSignal,
+): Promise<SpeechAnalysis> {
+  const { duration } = await decodeSpeechBoundaries(wav, ffmpeg, signal);
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = spawn(executable, ["-f", wav, "-vm", model,
+      "--vad-min-speech-duration-ms", "80", "--vad-min-silence-duration-ms", "200",
+      "--vad-speech-pad-ms", "30"], { signal });
+    let out = "", err = "";
+    child.stdout.on("data", d => { out += d; if (out.length > 5_000_000) child.kill(); });
+    child.stderr.on("data", d => { err = (err + d).slice(-3000); });
+    child.on("error", reject);
+    child.on("close", code => code === 0 ? resolve(out) : reject(new Error(err || "Speech detection failed")));
+  });
+  const activity = merged([...output.matchAll(/Speech segment \d+: start = ([\d.]+), end = ([\d.]+)/g)]
+    .map(m => ({ start: Math.max(0, Math.round(Number(m[1]) * 10000)), end: Math.min(duration, Math.round(Number(m[2]) * 10000)) }))
+    .filter(r => r.end > r.start));
+  if (!/Detected \d+ speech segments/.test(output)) throw new Error("Unrecognized speech detector output");
+  return { version: 1, method: "silero-vad", duration, activity, quiet: subtractQuiet({ start: 0, end: duration }, activity) };
 }

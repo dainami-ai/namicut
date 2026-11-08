@@ -5,14 +5,11 @@ export function SpeechTimingCheck({ assetIds, missing, busy, send }: {
   send: (method: string, args?: any) => Promise<any>;
 }) {
   const [working, setWorking] = useState(false);
-  return <div className="transcript-timing-note">
-    {missing && <span>Silence has not been checked for every source. Gaps show where there are no transcribed words.</span>}
-    <button disabled={busy || working || !assetIds.length} onClick={async () => {
+  return <button className="speech-timing-action" title={missing ? "Detect speech and align words to the selected audio" : "Recheck word alignment; preserve your text corrections"} disabled={busy || working || !assetIds.length} onClick={async () => {
       setWorking(true);
-      try { for (const assetId of assetIds) if (await send("repairTranscript", { assetId }) === null) break; }
+      try { for (const assetId of assetIds) if (await send("repairTranscript", { assetId, modelId: localStorage.getItem("transcription-model") || undefined }) === null) break; }
       finally { setWorking(false); }
-    }}>{working ? "Checking speech timing…" : "Check speech timing"}</button>
-  </div>;
+    }}>{working ? "Checking…" : "Check speech timing"}</button>;
 }
 export function TranscriptionTools({
   assetIds,
