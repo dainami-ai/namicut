@@ -1,3 +1,4 @@
+import { backgroundAsset } from "../project-core/backgrounds";
 import { audioClipFilter, audioMixFilter } from "./audio-mix";
 import { captureStill } from "./capture-still";
 import {
@@ -163,9 +164,9 @@ export async function exportProject(
         canvas = evaluatedCanvas(p, start),
         v = input++;
       let file: string | null = null;
-      if (canvas.backgroundAssetId) {
+      if (backgroundAsset(canvas)) {
         const asset = p.assets.find(
-          (a) => a.id === canvas.backgroundAssetId && a.kind === "image",
+          (a) => a.id === backgroundAsset(canvas) && a.kind === "image",
         );
         if (!asset) throw new Error("Background image not found");
         file = await confined(root, path.resolve(root, asset.path));

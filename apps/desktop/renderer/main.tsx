@@ -1,3 +1,4 @@
+import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import { RecordingStudio } from "./recording-studio";
 import { ExportDialog } from "./export-dialog";
 import { WorkspaceHome, type ProjectRow } from "./workspace-home";
@@ -91,8 +92,8 @@ const timecode = (t: number) => {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`;
 };
 function canvasBackground(canvas: Project["canvas"]) {
-  if (canvas.backgroundAssetId)
-    return `url("nami-media://asset/${encodeURIComponent(canvas.backgroundAssetId)}")`;
+  if (backgroundAsset(canvas))
+    return `url("nami-media://asset/${encodeURIComponent(backgroundAsset(canvas)!)}")`;
   if (canvas.wallpaperId)
     return `url("${wallpaperDataURL(canvas.wallpaperId)}")`;
   return backdropStyle(canvas);
@@ -436,6 +437,7 @@ function App() {
           "",
         ),
       );
+      if (["importBackground", "backgroundPresets"].includes(method)) throw e;
       return null;
     }
   }
@@ -1060,9 +1062,7 @@ function App() {
                         wellSize.height,
                         (wellSize.width * p.canvas.height) / p.canvas.width,
                       ),
-                      background: canvasBackground(canvas!),
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
+                      background: `${canvasBackground(canvas!)} center / cover no-repeat`,
                     }}
                     onClick={(e) => {
                       if (!review) return;

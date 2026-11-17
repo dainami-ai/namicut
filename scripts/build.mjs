@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { mkdir, copyFile } from "node:fs/promises";
+import { mkdir, copyFile, cp } from "node:fs/promises";
 await mkdir("dist", { recursive: true });
 await Promise.all([
   build({
@@ -48,3 +48,5 @@ await copyFile("apps/desktop/renderer/index.html", "dist/index.html");
 await copyFile("build/icon.svg", "dist/icon.svg");
 
 await copyFile("scripts/transcribe.py", "dist/transcribe.py");
+
+await cp("assets/wallpapers", "dist/wallpapers", { recursive: true });

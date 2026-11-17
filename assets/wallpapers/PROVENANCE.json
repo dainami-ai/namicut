@@ -1,0 +1,14 @@
+{
+  "collection": "Nami premium backgrounds v1",
+  "created": "2026-11-18",
+  "designs": 180,
+  "formatVariants": 720,
+  "generation": "Original generated compositions using gemini-3-pro-image-preview, 4K setting, via reAPI through Treg",
+  "distribution": "Quality-95 WebP, unchanged 4K dimensions; separate 128px picker thumbnails. Lossless generation masters retained outside the product repository.",
+  "styleReferences": [
+    {"family": "Prism", "creator": "Milad Fakurian", "source": "https://unsplash.com/photos/E8Ufcyxz514", "image": "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe", "licenseAtRetrieval": "Unsplash license"},
+    {"family": "Opal", "creator": "Milad Fakurian", "source": "https://images.unsplash.com/photo-1624359136353-f60129a367b9", "licenseAtRetrieval": "Unsplash license"},
+    {"family": "Graphite", "source": "https://thumbs.wbm.im/pw/medium/e550cbf494265c0d0fc85a8e32658365.jpg", "provider": "PikWizard", "licenseAtRetrieval": "CC0-labelled black silk reference"}
+  ],
+  "note": "References guided material quality; generated palettes and compositions are new. These files are not the Blackpixel Studio wallpaper collection and are not presented as an open-source artwork pack. Product distribution is governed by Nami's product terms. The manifest records hashes for the distributed files."
+}

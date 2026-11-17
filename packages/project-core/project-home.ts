@@ -105,6 +105,12 @@ export async function projectFiles(dir: string, p: Project) {
         used:
           p.clips.some((c) => c.assetId === asset.id) ||
           p.canvas.backgroundAssetId === asset.id ||
+          Object.values(p.canvas.wallpaperSet?.assets || {}).includes(
+            asset.id,
+          ) ||
+          !!p.layouts?.some((l) =>
+            Object.values(l.wallpaperSet?.assets || {}).includes(asset.id),
+          ) ||
           !!p.layouts?.some((l) => l.backgroundAssetId === asset.id),
         original: asset.originalPath,
       });

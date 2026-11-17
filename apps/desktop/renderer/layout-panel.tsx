@@ -1,3 +1,4 @@
+import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import React, { useEffect, useRef, useState } from "react";
 import {
   fullRect,
@@ -33,8 +34,15 @@ function readFavorites(): string[] {
   }
 }
 function thumbnailBackground(v: BackgroundValue) {
-  return v.backgroundAssetId
-    ? `url("nami-media://asset/${v.backgroundAssetId}")`
+  const asset = backgroundAsset({
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    background: "#252528",
+    ...v,
+  });
+  return asset
+    ? `url("nami-media://asset/${asset}")`
     : v.wallpaperId
       ? `url("${wallpaperDataURL(v.wallpaperId)}")`
       : backdropStyle({
@@ -43,6 +51,7 @@ function thumbnailBackground(v: BackgroundValue) {
           fps: 30,
           background: v.background || "#252528",
           backdrop: v.backdrop,
+          gradient: v.gradient,
         });
 }
 export function LayoutThumbnail({
@@ -55,7 +64,10 @@ export function LayoutThumbnail({
   return (
     <span
       className="arrangement-thumbnail"
-      style={{ aspectRatio: aspect, background: thumbnailBackground(value) }}
+      style={{
+        aspectRatio: aspect,
+        background: `${thumbnailBackground(value)} center / cover no-repeat`,
+      }}
     >
       {(["screen", "camera"] as const).map((k) => {
         const s = value[k];
@@ -121,6 +133,8 @@ function normalizeSaved(row: any): Partial<LayoutSegment> {
           backdrop: row.backdrop || "solid",
           wallpaperId: row.wallpaperId ?? null,
           backgroundAssetId: row.backgroundAssetId ?? null,
+          gradient: row.gradient ?? null,
+          wallpaperSet: row.wallpaperSet ?? null,
         }),
   };
 }
@@ -278,10 +292,20 @@ export function LayoutPanel({
     setPending(true);
     try {
       let value = c.value;
-      if (c.row?.backgroundFile) {
-        const v = await send("layoutBackground", { name: c.name });
-        if (!v?.assetId || !alive.current) return;
-        value = { ...value, backgroundAssetId: v.assetId, wallpaperId: null };
+      if (c.row?.backgroundFile || c.row?.wallpaperFiles) {
+        const v = await send("layoutBackground", {
+          name: c.name,
+          projectId: project.id,
+          revision: project.revision,
+        });
+        if ((!v?.assetId && !v?.wallpaperSet) || !alive.current) return;
+        value = {
+          ...value,
+          backgroundAssetId: v.assetId ?? null,
+          wallpaperSet: v.wallpaperSet ?? null,
+          gradient: null,
+          wallpaperId: null,
+        };
       }
       // Never reuse another section's identity or timing when applying a project preset.
       const {
@@ -610,7 +634,10 @@ export function LayoutPanel({
                       backgroundKeys.map((k) => [
                         k,
                         canvas[k] ??
-                          (k === "wallpaperId" || k === "backgroundAssetId"
+                          (k === "wallpaperId" ||
+                          k === "backgroundAssetId" ||
+                          k === "gradient" ||
+                          k === "wallpaperSet"
                             ? null
                             : undefined),
                       ]),
@@ -620,7 +647,15 @@ export function LayoutPanel({
           />
         </label>
         {hasBackgroundOverride(target) && (
-          <BackgroundPicker canvas={canvas} send={send} change={change} />
+          <BackgroundPicker
+            key={project.id + ":" + (target?.id || start)}
+            projectId={project.id}
+            revision={project.revision}
+            scopeKey={project.id + ":" + (target?.id || start)}
+            canvas={canvas}
+            send={send}
+            change={change}
+          />
         )}
       </details>
       <div className="layout-footer-actions">
@@ -849,6 +884,9 @@ export function CanvasPanel({
       </div>
       <BackgroundPicker
         key={project.id}
+        projectId={project.id}
+        revision={project.revision}
+        scopeKey={project.id + ":canvas"}
         canvas={project.canvas}
         send={send}
         change={(value) => edit({ type: "canvas", value })}

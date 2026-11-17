@@ -1,3 +1,4 @@
+import { gradientStyle } from "./backgrounds";
 import type { Clip, Project } from "./index";
 export type Backdrop = "solid" | "dusk" | "sand" | "forest" | "graphite";
 export const backdropColors: Record<
@@ -10,6 +11,7 @@ export const backdropColors: Record<
   graphite: ["#171a20", "#535964"],
 };
 export function backdropStyle(canvas: Project["canvas"]): string {
+  if (canvas.gradient) return gradientStyle(canvas.gradient, canvas.width, canvas.height);
   const mode = canvas.backdrop || "solid";
   return mode === "solid"
     ? canvas.background

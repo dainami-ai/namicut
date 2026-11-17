@@ -1,3 +1,4 @@
+import { backgroundFields, validateBackground } from "./backgrounds";
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
 const clone = <T>(v: T): T => structuredClone(v);
@@ -11,12 +12,18 @@ export function evaluatedCanvas(p: Project, time: number): Project["canvas"] {
   const layout = evaluateLayout(p, time);
   if (!layout) return p.canvas;
   const canvas = { ...p.canvas };
-  for (const k of [
-    "background",
-    "backdrop",
-    "backgroundAssetId",
-    "wallpaperId",
-  ] as const)
+  // Sections saved before structured backgrounds must retain their explicit override.
+  if (
+    layout.gradient === undefined &&
+    layout.wallpaperSet === undefined &&
+    ["background", "backdrop", "backgroundAssetId", "wallpaperId"].some(
+      (k) => (layout as any)[k] !== undefined,
+    )
+  ) {
+    canvas.gradient = null;
+    canvas.wallpaperSet = null;
+  }
+  for (const k of backgroundFields)
     if (layout[k] !== undefined) (canvas as any)[k] = layout[k];
   return canvas;
 }
@@ -137,10 +144,16 @@ export function validateLayouts(p: Project) {
     v:
       | Pick<
           Project["canvas"],
-          "background" | "backdrop" | "backgroundAssetId" | "wallpaperId"
+          | "background"
+          | "backdrop"
+          | "backgroundAssetId"
+          | "wallpaperId"
+          | "gradient"
+          | "wallpaperSet"
         >
       | LayoutSegment,
   ) => {
+    validateBackground(v, p);
     if (v.background !== undefined)
       ok(/^#[0-9a-f]{6}$/i.test(v.background), "Invalid canvas colour");
     ok(

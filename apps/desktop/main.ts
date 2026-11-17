@@ -1,3 +1,12 @@
+import {
+  backgroundPresets,
+  bundledWallpaperFile,
+  importWallpaper,
+} from "./background-library";
+import {
+  wallpaperFormats,
+  type WallpaperSelection,
+} from "../../packages/project-core/backgrounds";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { registerLocation } from "../../packages/project-core/project-locations";
 import {
@@ -511,6 +520,9 @@ async function dispatch(
       if (agent) throw new Error("Show files in the editor");
       shell.showItemInFolder(await resolveExportPath(store.directory, a.id));
       return;
+    case "backgroundPresets":
+      if (agent) throw new Error("Manage background presets in the editor");
+      return backgroundPresets(store.root, a.revision, a.operation);
     case "wallpapers":
       return installedWallpapers();
     case "importBackground": {
@@ -519,6 +531,18 @@ async function dispatch(
       if (!store.project) throw new Error("Open a project");
       const id = store.project.id,
         revision = store.project.revision;
+      if (a.projectId !== id || a.revision !== revision)
+        throw new Error("Project changed. Try selecting the background again.");
+      if (a.designId) {
+        const wallpaperSet = await importWallpaper(
+          store,
+          path.join(__dirname, "wallpapers"),
+          a.designId,
+          id,
+          revision,
+        );
+        return { wallpaperSet, state: state() };
+      }
       const cache = path.join(app.getPath("userData"), "wallpapers");
       let file: string;
       if (a.wallpaperId) file = await wallpaperFile(a.wallpaperId, cache);
@@ -600,13 +624,43 @@ async function dispatch(
       ensureIdle();
       const rows = await dispatch("layouts");
       const row = rows.find((r: any) => r.name === a.name);
+      if (
+        !store.project ||
+        a.projectId !== store.project.id ||
+        a.revision !== store.project.revision
+      )
+        throw new Error("Project changed. Select the layout again.");
+      if (row?.wallpaperFiles) {
+        const pinned = row.wallpaperFiles;
+        const files = await Promise.all(
+          wallpaperFormats.map((f) =>
+            confined(store.root, path.resolve(store.root, pinned.files[f])),
+          ),
+        );
+        if (store.project?.id !== a.projectId)
+          throw new Error("Project changed");
+        const previous = new Set(store.project.assets.map((v) => v.id));
+        await store.importFiles(files, a.revision, { insert: false });
+        const imported = store.project!.assets.filter(
+          (v) => !previous.has(v.id),
+        );
+        const wallpaperSet: WallpaperSelection = {
+          id: pinned.id,
+          version: pinned.version,
+          assets: Object.fromEntries(
+            wallpaperFormats.map((f, i) => [f, imported[i].id]),
+          ) as WallpaperSelection["assets"],
+        };
+        return { wallpaperSet, state: state() };
+      }
       if (!row?.backgroundFile) throw new Error("Saved background not found");
       const file = await confined(
         store.root,
         path.resolve(store.root, row.backgroundFile),
       );
+      if (store.project?.id !== a.projectId) throw new Error("Project changed");
       const previous = new Set(store.project!.assets.map((v) => v.id));
-      await store.importFiles([file], store.project!.revision, {
+      await store.importFiles([file], a.revision, {
         insert: false,
       });
       return {
@@ -632,6 +686,30 @@ async function dispatch(
       if (await fs.lstat(file).catch(() => null))
         await confined(store.root, file);
       let backgroundFile: string | undefined;
+      let wallpaperFiles:
+        | { id: string; version: number; files: Record<string, string> }
+        | undefined;
+      if (!a.layout?.inheritBackground && a.layout?.wallpaperSet) {
+        const set = a.layout.wallpaperSet as WallpaperSelection;
+        const projectId = store.project.id,
+          revision = store.project.revision;
+        const target = path.join(folder, "layout-assets");
+        await fs.mkdir(target, { recursive: true });
+        await confined(store.root, target);
+        const files: Record<string, string> = {};
+        for (const format of wallpaperFormats) {
+          const source = await store.assetPath(set.assets[format]);
+          const destination = path.join(target, uid() + path.extname(source));
+          await fs.copyFile(source, destination);
+          files[format] = path.relative(store.root, destination);
+        }
+        if (
+          store.project?.id !== projectId ||
+          store.project.revision !== revision
+        )
+          throw new Error("Project changed while saving the layout");
+        wallpaperFiles = { id: set.id, version: set.version, files };
+      }
       if (a.layout?.backgroundAssetId) {
         const source = await store.assetPath(a.layout.backgroundAssetId);
         const target = path.join(folder, "layout-assets");
@@ -651,6 +729,8 @@ async function dispatch(
       rows.push({
         ...(a.layout || {}),
         backgroundAssetId: undefined,
+        wallpaperSet: undefined,
+        wallpaperFiles,
         backgroundFile,
         name,
         screen: a.layout?.screen ||
@@ -1508,6 +1588,18 @@ app.whenReady().then(async () => {
           ),
           request,
         );
+      if (u.hostname === "premium-wallpaper") {
+        const [id, format] = u.pathname.slice(1).split("/");
+        return mediaResponse(
+          await bundledWallpaperFile(
+            path.join(__dirname, "wallpapers"),
+            id,
+            format,
+            true,
+          ),
+          request,
+        );
+      }
       if (u.hostname === "wallpaper")
         return mediaResponse(
           await wallpaperFile(

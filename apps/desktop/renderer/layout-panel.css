@@ -618,3 +618,144 @@
     padding: 12px 10px;
   }
 }
+/* Compact background library; square thumbnails never serve as export sources. */
+.background-picker .background-swatches {
+  grid-template-columns: repeat(auto-fill, minmax(30px, 1fr));
+  gap: 5px;
+  margin: 12px 0;
+}
+.background-picker .background-swatches button {
+  aspect-ratio: 1;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  border: 1px solid #ffffff15;
+  border-radius: 5px;
+  overflow: hidden;
+  position: relative;
+}
+.background-picker .background-swatches img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.background-picker .background-swatches button[aria-pressed="true"] {
+  outline: 2px solid #f3f3f7;
+  outline-offset: 2px;
+  border-color: transparent;
+}
+.background-picker button:focus-visible {
+  outline: 2px solid #aaaaff;
+  outline-offset: 2px;
+}
+.background-show-more {
+  display: block;
+  width: 100%;
+  font-size: 11px;
+  padding: 6px;
+}
+.swatch-progress {
+  position: absolute;
+  inset: 0;
+  background: #0007;
+  color: white;
+  display: grid;
+  place-items: center;
+}
+.gradient-preview {
+  height: 62px;
+  border-radius: 7px;
+  margin-top: 12px;
+}
+.gradient-stops {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+.gradient-stop {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+}
+.background-color-field {
+  display: flex;
+  align-items: center;
+  border: 1px solid #45454b;
+  background: #232327;
+  border-radius: 5px;
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+}
+.background-color-field input[type="color"] {
+  padding: 0;
+  border: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 0;
+  flex: none;
+  background: none;
+}
+.background-color-field input:not([type="color"]) {
+  border: 0;
+  background: transparent;
+  padding: 5px;
+  width: 73px;
+  min-width: 0;
+  font-size: 11px;
+  flex: 1;
+}
+.gradient-stop > input {
+  width: 44px;
+  padding: 4px;
+  font-size: 11px;
+}
+.gradient-stop button {
+  padding: 4px 7px;
+}
+.gradient-editor .control-row input[type="number"] {
+  width: 60px;
+  padding: 5px;
+  margin-left: auto;
+}
+.gradient-center {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 10px;
+}
+.gradient-center label {
+  min-width: 0;
+}
+.gradient-center input {
+  width: 100%;
+}
+.preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0;
+}
+.preset-actions button {
+  font-size: 10px;
+  padding: 5px 7px;
+}
+.preset-name {
+  display: block;
+  font-size: 10px;
+  color: #a9a9b4;
+  margin-top: 12px;
+}
+.preset-name input {
+  margin-top: 5px;
+  padding: 6px;
+  font-size: 11px;
+}
+.solid-editor {
+  margin: 12px 0;
+  max-width: 150px;
+}
