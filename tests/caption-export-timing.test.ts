@@ -9,7 +9,7 @@ import { binary } from "../packages/project-core/store";
 import { activeCaption } from "../packages/project-core/captions";
 import { renderCaptions } from "../packages/motion/caption-export";
 
-for (const fps of [30, 60]) test(`exported caption alpha matches preview at every ${fps} fps frame`, async () => {
+for (const edited of [false, true]) for (const fps of [30, 60]) test(`${edited ? "Edited" : "Generated"} caption alpha matches preview at every ${fps} fps frame`, async () => {
   let p = createProject("Caption frame boundaries");
   p = apply(p, { type: "import", assets: [{ id: "voice", name: "voice", path: "voice.wav", hasAudio: true, kind: "audio", duration: ticks(2) }] }, p.revision);
   p = apply(p, { type: "canvas", value: { width: 320, height: 180, fps } }, p.revision);
@@ -19,6 +19,12 @@ for (const fps of [30, 60]) test(`exported caption alpha matches preview at ever
     { id: "c", assetId: "voice", text: "again", start: ticks(.974), end: ticks(1.131) },
   ] }, p.revision);
   p = apply(p, { type: "captions" }, p.revision);
+  if (edited) {
+    p = apply(p, { type: "caption", id: p.captions![0].id,
+      value: { text: "Edited phrase", start: 0, duration: ticks(2) } }, p.revision);
+    p.captions = [p.captions![0]];
+    assert.equal(activeCaption(p, ticks(.8)), undefined);
+  }
   const dir = await mkdtemp(path.join(tmpdir(), "nami-caption-timing-"));
   try {
     const file = await renderCaptions(p, dir);

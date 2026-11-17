@@ -137,3 +137,19 @@ test("silent selected sources do not create a full-length phantom pause", () => 
   assert.deepEqual(transcriptGaps(p, ["system"]), []);
   assert.equal(transcriptPlayback(p).length, 2);
 });
+
+test("edited and older source captions blank untranscribed gaps after reopening", () => {
+  let p = edit(fixture(), { type: "captions" });
+  p = edit(p, { type: "caption", id: p.captions![0].id,
+    value: { text: "Edited phrase", start: 0, duration: ticks(4) } });
+  p.captions = [p.captions![0]];
+  for (const q of [p, upgradeProject(JSON.parse(JSON.stringify(p)))]) {
+    for (const gap of transcriptGaps(q)) {
+      assert.equal(activeCaption(q, gap.start), undefined);
+      assert.equal(activeCaption(q, Math.floor((gap.start + gap.end) / 2)), undefined);
+      assert.equal(activeCaption(q, gap.end - 1), undefined);
+    }
+    assert.equal(activeCaption(q, ticks(.6))?.text, "Edited phrase");
+    assert.equal(activeCaption(q, ticks(2.6))?.text, "Edited phrase");
+  }
+});
