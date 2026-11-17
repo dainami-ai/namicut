@@ -45,7 +45,16 @@ export function captionSegments(p: Project): Caption[] {
       end: Math.min(c.start + c.duration, clip ? clip.start + clip.duration : Infinity),
     };
     const pieces = subtractQuiet(range, clip ? clipQuiet(p, clip) : []);
-    if (!c.wordIds) return pieces.map(r => ({ ...c, start: r.start, duration: r.end - r.start }));
+    if (!c.wordIds) {
+      // Older and edited source captions retain their wording, but follow the
+      // same spoken intervals as their source transcript, including blank gaps.
+      const sourceWords = words.filter(w => w.clipId === c.clipId);
+      if (!sourceWords.length) return pieces.map(r => ({ ...c, start: r.start, duration: r.end - r.start }));
+      return pieces.flatMap(piece => merged(sourceWords.flatMap(w => w.intervals.map(r => ({
+        start: Math.max(piece.start, r.start), end: Math.min(piece.end, r.end),
+      })).filter(r => r.end > r.start)))
+        .map(r => ({ ...c, start: r.start, duration: r.end - r.start })));
+    }
     const linked = c.wordIds.flatMap(id => {
       const word = byWord.get(`${c.clipId}\0${id}`);
       return word ? [word] : [];

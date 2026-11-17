@@ -237,7 +237,7 @@ function App() {
   const well = useRef<HTMLDivElement>(null);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
   const [tab, setTab] = useState("text"),
-    [right, setRight] = useState("layout"),
+    [right, setRight] = useState("media"),
     [selected, setSelected] = useState(""),
     [time, setTime] = useState(0),
     [playing, setPlaying] = useState(false),
@@ -266,16 +266,28 @@ function App() {
   }, []);
   const p = state.project;
   const total = p ? duration(p) : 0;
-  const timelineWidth = Math.max(
-    900,
-    Math.ceil(Math.max(seconds(total), 12) / 2) * 2 * zoom + 220,
-  );
+  const hasVisualClips = !!p?.clips.some(c => c.motionId ||
+    p.assets.some(a => a.id === c.assetId && a.kind !== "audio"));
+  const [timelineViewportWidth, setTimelineViewportWidth] = useState(900);
+  useEffect(() => {
+    const element = timelineScroll.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setTimelineViewportWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const tickSeconds = zoom >= 80 ? 1 : zoom >= 35 ? 2 : 5;
+  const timelineWidth = Math.max(timelineViewportWidth, seconds(total) * zoom + 220);
+  const tickCount = Math.floor((timelineWidth - 144) / (tickSeconds * zoom)) + 1;
+  useEffect(() => {
+    if (!p?.clips.length || (!hasVisualClips && right === "layout")) setRight("media");
+  }, [p?.id, p?.clips.length, hasVisualClips]);
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
   const activeLayout = p ? evaluateLayout(p, time) : undefined;
   const layoutTarget = selectedLayout;
   const canvas = p ? evaluatedCanvas(p, time) : undefined;
   const gap = p
-    ? layoutGaps(p, Math.max(total, SECOND)).find(
+    ? layoutGaps(p, total).find(
         (g) => layoutCursor >= g.start && layoutCursor < g.start + g.duration,
       )
     : undefined;
@@ -321,7 +333,7 @@ function App() {
       });
     }
     const at = override === null ? time : layoutCursor;
-    const range = layoutGaps(p, Math.max(total, SECOND)).find(
+    const range = layoutGaps(p, total).find(
       (g) => at >= g.start && at < g.start + g.duration,
     );
     if (!range) {
@@ -940,6 +952,7 @@ function App() {
                 <button
                   key={id}
                   aria-pressed={right === id}
+                  disabled={id === "layout" && !hasVisualClips}
                   onClick={() => {
                     if (id === "layout")
                       openLayout(selectedLayout || activeLayout, time);
@@ -1033,7 +1046,9 @@ function App() {
                 </div>
               </div>
               <div className="preview-well" ref={well}>
-                {p ? (
+                {p && !p.clips.length ? (
+                  <p className="empty-viewer">No media on the timeline</p>
+                ) : p ? (
                   <div
                     className={`stage ${review ? "reviewing" : ""}`}
                     style={{
@@ -1071,28 +1086,6 @@ function App() {
                         if (!review) setSelected(id);
                       }}
                     />
-                    {!p.clips.length && (
-                      <div className="stage-empty">
-                        <img src="./icon.svg" />
-                        <h2>Start with a take.</h2>
-                        <p>Record your screen or bring in a clip.</p>
-                        <div>
-                          <button
-                            className="primary"
-                            onClick={() => setRecord(true)}
-                          >
-                            <Icon name="record" /> Record video
-                          </button>
-                          <button
-                            onClick={() =>
-                              send("import", { revision: p.revision })
-                            }
-                          >
-                            Import media
-                          </button>
-                        </div>
-                      </div>
-                    )}
                     {review && point && (
                       <span
                         className="review-pin"
@@ -1489,7 +1482,7 @@ function App() {
                   busy={busy}
                 />
               )}
-              {right === "layout" && p && (
+              {right === "layout" && p && hasVisualClips && (
                 <LayoutPanel
                   key={p.id + ":" + (selectedLayout?.id || layoutStart)}
                   project={p}
@@ -1916,14 +1909,14 @@ function App() {
                 >
                   <span className="track-label">TRACKS</span>
                   {Array.from(
-                    { length: Math.ceil(Math.max(seconds(total), 12) / 2) + 1 },
+                    { length: tickCount },
                     (_, i) => (
                       <span
                         className="tick"
                         key={i}
-                        style={{ left: 144 + i * 2 * zoom }}
+                        style={{ left: 144 + i * tickSeconds * zoom }}
                       >
-                        {timecode(ticks(i * 2)).slice(0, 5)}
+                        {timecode(ticks(i * tickSeconds)).slice(0, 5)}
                       </span>
                     ),
                   )}
@@ -2143,8 +2136,9 @@ function App() {
                 </div>
               </div>
             </div>
-            <div
+            {hasVisualClips && <div
               className="timeline-layout-scroll"
+              style={{ width: timelineViewportWidth }}
               ref={layoutScroll}
               onWheel={(e) => {
                 if (timelineScroll.current)
@@ -2173,7 +2167,7 @@ function App() {
                   </button>
                 </div>
                 {p &&
-                  layoutGaps(p, Math.max(total, SECOND)).map((g) => (
+                  layoutGaps(p, total).map((g) => (
                     <button
                       className="layout-gap"
                       key={g.start}
@@ -2234,7 +2228,7 @@ function App() {
                   style={{ left: 144 + seconds(time) * zoom }}
                 />
               </div>
-            </div>
+            </div>}
           </section>
           <footer
             className="statusbar"
