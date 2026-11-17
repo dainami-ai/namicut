@@ -1,3 +1,4 @@
+import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { registerLocation } from "../../packages/project-core/project-locations";
 import {
   resolveOutput,
@@ -692,6 +693,15 @@ async function dispatch(
         asset.duration,
       );
     }
+    case "previewAck":
+      if (agent) throw new Error("Preview is controlled in the app");
+      if (!preview || a.sessionId !== previewSession ||
+          !["screen", "camera"].includes(a.channel) ||
+          !Number.isSafeInteger(a.sequence) || a.sequence < 1) return false;
+      if (preview.stdin.writable) preview.stdin.write(JSON.stringify({
+        action: "previewAck", channel: a.channel, sequence: a.sequence,
+      }) + "\n");
+      return true;
     case "previewStop":
       if (a.sessionId && a.sessionId !== previewSession) return false;
       if (agent) throw new Error("Preview is controlled in the app");
@@ -701,6 +711,7 @@ async function dispatch(
     case "preview": {
       if (agent) throw new Error("Preview is controlled in the app");
       ensureIdle();
+      const fps = captureFrameRate(a.fps);
       const request = ++previewRequest;
       previewSession = String(a.sessionId || "");
       await stopPreview();
@@ -708,16 +719,24 @@ async function dispatch(
       const generation = previewGeneration;
       const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
       preview = child;
-      let errors = "";
+      // In-flight acknowledgements can race a helper exit; close/error below
+      // reports the failure without an unhandled EPIPE on stdin.
+      child.stdin.on("error", () => {});
+      let errors = "", failed = false;
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-1000)));
       createInterface({ input: child.stdout }).on("line", (line) => {
         if (generation !== previewGeneration) return;
         try {
           const event = JSON.parse(line);
+          if (event.event === "error") {
+            failed = true;
+            console.warn("NAMI_PREVIEW_ERROR", event.message);
+          }
           emit({ type: "preview", ...event, sessionId: a.sessionId });
         } catch {}
       });
       child.on("error", (e) => {
+        failed = true;
         if (generation === previewGeneration)
           emit({
             type: "preview",
@@ -726,8 +745,9 @@ async function dispatch(
             sessionId: a.sessionId,
           });
       });
-      child.on("close", (code) => {
-        if (generation === previewGeneration && code)
+      child.on("close", () => {
+        if (preview === child) preview = null;
+        if (generation === previewGeneration && !failed)
           emit({
             type: "preview",
             event: "error",
@@ -740,6 +760,7 @@ async function dispatch(
           ...a,
           action: "start",
           preview: true,
+          fps,
           excludePid: process.pid,
           directory: "/tmp",
         }) + "\n",
@@ -983,6 +1004,7 @@ async function dispatch(
       if (agent) throw new Error("Start recording in the app");
       ensureIdle();
       if (!store.project) throw new Error("Create a project first");
+      const fps = captureFrameRate(a.fps);
       previewRequest++;
       await stopPreview();
       captureDirectory = path.join(store.directory, "recordings", uid());
@@ -1094,6 +1116,7 @@ async function dispatch(
           excludePid: process.pid,
           action: "start",
           directory: captureDirectory,
+          fps,
         }) + "\n",
       );
       return state();

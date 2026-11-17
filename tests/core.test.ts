@@ -1,3 +1,4 @@
+import "./capture-settings.test";
 import "./recording-delivery-home.test";
 import "./transcript-editing.test";
 import "./transcript-sources.test";

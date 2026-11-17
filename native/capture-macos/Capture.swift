@@ -44,9 +44,11 @@ final class Sink {
     var audioRate = 0.0
     var insertedSilenceSamples: Int64 = 0
     var trimmedOverlapSamples: Int64 = 0
-    init(url: URL, video: Bool, width: Int = 0, height: Int = 0) throws {
+    let frameRate: Int32
+    init(url: URL, video: Bool, width: Int = 0, height: Int = 0, fps: Int = 30) throws {
+        frameRate = Int32(fps)
         writer = try AVAssetWriter(outputURL: url, fileType: video ? .mov : .m4a)
-        let settings: [String: Any] = video ? [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: max(4_000_000, width * height * 5), AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: 30]] : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192000]
+        let settings: [String: Any] = video ? [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: max(4_000_000, width * height * 5 * fps / 30), AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: fps]] : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192000]
         input = AVAssetWriterInput(mediaType: video ? .video : .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw CaptureError(message: "Cannot configure media writer") }
@@ -134,7 +136,7 @@ final class Sink {
         guard let last = lastVideo, first != nil, input.isReadyForMoreMediaData else { return }
         let target = CMTime(seconds: seconds, preferredTimescale: 1_000_000_000)
         guard target > CMSampleBufferGetPresentationTimeStamp(last) else { return }
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: target, decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: frameRate), presentationTimeStamp: target, decodeTimeStamp: .invalid)
         var copy: CMSampleBuffer?
         CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: last, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
         if let copy { _ = input.append(copy) }
@@ -152,24 +154,49 @@ final class Sink {
 final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
     let queue = DispatchQueue(label: "ai.nami.editor.capture", qos: .userInteractive)
     let previewQueue = DispatchQueue(label: "ai.nami.editor.preview", qos: .userInitiated)
-    let previewSlot = DispatchSemaphore(value: 1)
+    // Bound the entire native -> IPC -> decode path, independently per source.
+    // A slow renderer never accumulates old frames or starves the other source.
+    let previewLock = NSLock()
+    var previewPending: [String: Int] = [:]
+    var previewSequence = 0
+    var screenFPS = 30
+    func acknowledgePreview(channel: String, sequence: Int) {
+        previewLock.lock(); defer { previewLock.unlock() }
+        if previewPending[channel] == sequence { previewPending.removeValue(forKey: channel) }
+    }
     var previewing = false
     let imageContext = CIContext()
     var lastPreview: [String: Double] = [:]
     func previewFrame(_ buffer: CMSampleBuffer, channel: String) {
         let time = now()
-        guard time - (lastPreview[channel] ?? 0) >= 1.0 / 15,
-              let pixel = CMSampleBufferGetImageBuffer(buffer), previewSlot.wait(timeout: .now()) == .success else { return }
+        // Tolerance avoids halving 29.97fps cameras at a strict 1/30 threshold.
+        guard time - (lastPreview[channel] ?? 0) >= 0.9 / 30,
+              let pixel = CMSampleBufferGetImageBuffer(buffer) else { return }
+        previewLock.lock()
+        guard previewPending[channel] == nil else { previewLock.unlock(); return }
+        previewSequence += 1
+        let sequence = previewSequence
+        previewPending[channel] = sequence
+        previewLock.unlock()
         lastPreview[channel] = time
-        // JPEG encoding and pipe writes must never block capture or pause commands.
+        let pts = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
+        // Capture callbacks never wait for image encoding or pipe writes.
         previewQueue.async { [self] in
-            defer { previewSlot.signal() }
             autoreleasepool {
                 let image = CIImage(cvPixelBuffer: pixel)
-                let scale = min(1.0, 800.0 / image.extent.width)
-                let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                guard let cg = imageContext.createCGImage(small, from: small.extent), let jpeg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.65]) else { return }
-                emit(["event":"frame", "channel":channel, "image":"data:image/jpeg;base64," + jpeg.base64EncodedString()])
+                let scale = min(1.0, 1440.0 / max(image.extent.width, image.extent.height))
+                let sized = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                guard let jpeg = imageContext.jpegRepresentation(of: sized,
+                    colorSpace: CGColorSpaceCreateDeviceRGB(),
+                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.82]) else {
+                    acknowledgePreview(channel: channel, sequence: sequence)
+                    return
+                }
+                emit(["event":"frame", "channel":channel, "sequence":sequence,
+                      "timestamp": pts.isFinite ? pts : time,
+                      "deliveryMs": max(0, (now() - (pts.isFinite ? pts : time)) * 1000),
+                      "width":Int(sized.extent.width), "height":Int(sized.extent.height),
+                      "image":"data:image/jpeg;base64," + jpeg.base64EncodedString()])
             }
         }
     }
@@ -273,6 +300,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         guard let out = c["directory"] as? String else { throw CaptureError(message: "Missing capture directory") }
         startupHost = now(); stage("Opening selected source")
         previewing = c["preview"] as? Bool ?? false
+        if let requested = c["fps"] {
+            guard let rate = requested as? NSNumber, CFGetTypeID(rate) != CFBooleanGetTypeID(),
+                  [24.0, 30.0, 60.0].contains(rate.doubleValue) else {
+                throw CaptureError(message: "Choose a screen recording frame rate of 24, 30 or 60 FPS")
+            }
+            screenFPS = rate.intValue
+        }
         directory = URL(fileURLWithPath: out)
         if !previewing { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -300,10 +334,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             w = Int(r.width * scale); h = Int(r.height * scale)
         }
         w = max(16, min(7680, w / 2 * 2)); h = max(16, min(7680, h / 2 * 2))
-        if previewing { let ratio = min(1.0, 960.0 / Double(w)); w = max(16, Int(Double(w) * ratio) / 2 * 2); h = max(16, Int(Double(h) * ratio) / 2 * 2) }
+        if previewing { let ratio = min(1.0, 1440.0 / Double(max(w, h))); w = max(16, Int(Double(w) * ratio) / 2 * 2); h = max(16, Int(Double(h) * ratio) / 2 * 2) }
         config.width = w; config.height = h
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
-        config.queueDepth = 6; config.showsCursor = true
+        config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(previewing ? 30 : screenFPS))
+        config.queueDepth = previewing ? 3 : 6; config.showsCursor = true
         let systemAudio = c["systemAudio"] as? Bool ?? false
         config.capturesAudio = false // Audio has its own app filter, independent of the recorded window.
         config.excludesCurrentProcessAudio = true
@@ -311,7 +345,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         config.captureMicrophone = c["microphone"] as? Bool ?? false
         if let id = c["microphoneId"] as? String, !id.isEmpty { config.microphoneCaptureDeviceID = id }
         if config.captureMicrophone { guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CaptureError(message: "Microphone permission was denied") } }
-        if !previewing { sinks["screen.mov"] = try Sink(url: directory.appendingPathComponent("screen.mov"), video: true, width: w, height: h)
+        if !previewing { sinks["screen.mov"] = try Sink(url: directory.appendingPathComponent("screen.mov"), video: true, width: w, height: h, fps: screenFPS)
         if systemAudio { sinks["system-audio.m4a"] = try Sink(url: directory.appendingPathComponent("system-audio.m4a"), video: false) }
         if config.captureMicrophone { sinks["microphone.m4a"] = try Sink(url: directory.appendingPathComponent("microphone.m4a"), video: false) }
         }
@@ -375,7 +409,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             return true
         }
         guard canArm else { throw CaptureError(message: "Capture stopped before recording started") }
-        if previewing { emit(["event":"preview-ready", "width":w,"height":h]); return }
+        if previewing { emit(["event":"preview-ready", "width":w,"height":h, "fps":30, "screenFPS":screenFPS]); return }
         let t = DispatchSource.makeTimerSource(queue: queue); t.schedule(deadline: .now(), repeating: 1.0 / 30)
         t.setEventHandler { [weak self] in guard let self, self.pausedAt == nil, !self.stopping else { return }; if let p = CGEvent(source: nil)?.location { self.cursor.append(["time": self.now() - self.startedHost - self.pausedTotal, "x": (p.x - self.origin.minX) / self.origin.width, "y": (p.y - self.origin.minY) / self.origin.height]) } }
         timer = t; t.resume(); emit(["event": "recording", "width": w, "height": h, "startupMs": Int((now() - startupHost) * 1000), "setupMs": setupMs])
@@ -391,8 +425,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard !stopping else { return }
-        if previewing { previewFrame(buffer, channel:"camera"); return }
         guard let sample = hostSample(buffer, clock: cameraClock) else { return }
+        if previewing { previewFrame(sample, channel:"camera"); return }
         append(sample, name: "camera.mov")
     }
     func captureOutput(_ output: AVCaptureOutput, didDrop buffer: CMSampleBuffer, from connection: AVCaptureConnection) { sinks["camera.mov"]?.dropped += 1 }
@@ -440,7 +474,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         }
         if previewing { stream = nil; audioStream = nil; emit(["event":"preview-stopped", "cleanup":cleanup]); return }
         let cursorData = try JSONSerialization.data(withJSONObject: cursor); try cursorData.write(to: directory.appendingPathComponent("cursor.json"), options: .atomic)
-        let manifest: [String: Any] = ["files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
+        let manifest: [String: Any] = ["screenFPS": screenFPS, "files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
         try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted).write(to: directory.appendingPathComponent("capture.json"), options: .atomic)
         emit(["event": "stopped", "files": files, "directory": directory.path, "cleanup":cleanup]); stream = nil; audioStream = nil
     }
@@ -471,6 +505,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             guard let data = line.data(using: .utf8), let c = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             switch c["action"] as? String {
             case "start": try await recorder.start(c)
+            case "previewAck":
+                if let channel = c["channel"] as? String, let sequence = c["sequence"] as? Int {
+                    recorder.acknowledgePreview(channel: channel, sequence: sequence)
+                }
             case "pause": recorder.pause()
             case "resume": recorder.resume()
             case "stop": try await recorder.stop(); return
