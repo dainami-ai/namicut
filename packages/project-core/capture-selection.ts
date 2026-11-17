@@ -36,3 +36,11 @@ export function validRegion(r: CaptureRegion, width: number, height: number) {
     r.y + r.height <= height
   );
 }
+
+export const CAPTURE_FRAME_RATES = [24, 30, 60] as const;
+export function captureFrameRate(value: unknown): number {
+  if (value === undefined) return 30;
+  if (!CAPTURE_FRAME_RATES.includes(value as 24 | 30 | 60))
+    throw new Error("Choose a screen recording frame rate of 24, 30 or 60 FPS");
+  return value as number;
+}

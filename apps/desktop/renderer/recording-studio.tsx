@@ -4,6 +4,7 @@ import type { Project } from "../../../packages/project-core/index";
 import { uid } from "../../../packages/project-core/index";
 import {
   captureDimensions,
+  CAPTURE_FRAME_RATES,
   type CaptureSelection,
 } from "../../../packages/project-core/capture-selection";
 import { Scenes } from "./scenes-ui";
@@ -46,13 +47,22 @@ export function RecordingStudio({
     [picking, setPicking] = useState(false),
     [epoch, setEpoch] = useState(0);
   const [cameraId, setCamera] = useState(""),
-    [mirror, setMirror] = useState(false),
+    [mirror, setMirror] = useState(() => {
+      try {
+        return localStorage.getItem("nami.recording.cameraMirrored") === "true";
+      } catch {
+        return false;
+      }
+    }),
+    [fps, setFps] = useState(30),
     [microphone, setMic] = useState(false),
     [microphoneId, setMicId] = useState(""),
     [systemAudio, setSystem] = useState(false),
     [appPid, setAppPid] = useState("");
-  const [screen, setScreen] = useState(""),
-    [camera, setCameraFrame] = useState(""),
+  const screenImage = useRef<HTMLImageElement>(null);
+  const cameraImage = useRef<HTMLImageElement>(null);
+  const [screen, setScreen] = useState(false),
+    [camera, setCameraFrame] = useState(false),
     [micLevel, setMicLevel] = useState(0),
     [systemLevel, setSystemLevel] = useState(0),
     [ready, setReady] = useState(false),
@@ -79,6 +89,7 @@ export function RecordingStudio({
   const config = selection
     ? {
         ...selection,
+        fps,
         cameraId,
         cameraMirrored: mirror,
         microphone,
@@ -87,11 +98,15 @@ export function RecordingStudio({
         systemAudioAppPid: appPid ? Number(appPid) : undefined,
       }
     : null;
-  const configKey = JSON.stringify(config);
+  // Preview cadence is independent of the requested recording FPS.
+  const previewConfig = config && { ...config, fps: 30 };
+  const configKey = JSON.stringify(previewConfig);
   useEffect(() => {
     setReady(false);
-    setScreen("");
-    setCameraFrame("");
+    setScreen(false);
+    setCameraFrame(false);
+    for (const image of [screenImage.current, cameraImage.current])
+      image?.removeAttribute("src");
     setPreviewError("");
     setMicLevel(0);
     setSystemLevel(0);
@@ -102,21 +117,59 @@ export function RecordingStudio({
       first = false,
       cameraFirst = !cameraId,
       initialized = false,
+      failed = false,
       last = Date.now();
-    const checkReady = () => setReady(first && cameraFirst && initialized);
+    const draws = new Set<number>();
+    const checkReady = () => setReady(!failed && first && cameraFirst && initialized);
     const unsubscribe = window.nami.subscribe((e) => {
       if (!alive || e.type !== "preview" || e.sessionId !== sessionId) return;
-      if (e.event === "frame") {
-        if (e.channel === "screen") {
-          first = true;
-          last = Date.now();
-          setScreen(e.image);
-        } else {
-          cameraFirst = true;
-          setCameraFrame(e.image);
+      if (e.event === "frame" && !failed) {
+        const image =
+          e.channel === "screen" ? screenImage.current : cameraImage.current;
+        const acknowledge = () => {
+          if (alive)
+            void window.nami
+              .call("previewAck", {
+                sessionId,
+                channel: e.channel,
+                sequence: e.sequence,
+              })
+              .catch(() => {});
+        };
+        if (!image) {
+          acknowledge();
+          return;
         }
-        setPreviewError("");
-        checkReady();
+        // One frame per channel is in flight. Decode into the existing image;
+        // avoid re-rendering all controls for every video frame.
+        image.onload = () => {
+          if (!alive || failed) return;
+          const draw = requestAnimationFrame(() => {
+            draws.delete(draw);
+            if (!alive || failed) return;
+            if (e.channel === "screen") {
+              first = true;
+              last = Date.now();
+              setScreen(true);
+            } else {
+              cameraFirst = true;
+              setCameraFrame(true);
+            }
+            setPreviewError("");
+            checkReady();
+            acknowledge();
+          });
+          draws.add(draw);
+        };
+        image.onerror = () => {
+          if (!alive) return;
+          setPreviewError(
+            "Could not display the live preview. Retry to reconnect.",
+          );
+          setReady(false);
+          acknowledge();
+        };
+        image.src = e.image;
       } else if (e.event === "preview-ready") {
         initialized = true;
         checkReady();
@@ -124,11 +177,17 @@ export function RecordingStudio({
         if (e.channel === "system") setSystemLevel(e.level);
         else setMicLevel(e.level);
       } else if (e.event === "error") {
-        setPreviewError(e.message);
+        failed = true;
+        setPreviewError(
+          String(e.message).includes("declined TCC")
+            ? "macOS denied capture access. Allow screen and system audio recording for this app, then retry."
+            : e.message,
+        );
         setReady(false);
       }
     });
     const timeout = window.setInterval(() => {
+      if (failed) return;
       if (!first && Date.now() - last > 5000) {
         setPreviewError(
           "Preview has not delivered a frame. Check recording permission, then retry or select another source.",
@@ -144,16 +203,26 @@ export function RecordingStudio({
           "The camera is not ready. Choose another camera or turn it off.",
         );
     }, 1000);
-    void window.nami.call("preview", { ...config, sessionId }).catch((e) => {
-      if (alive) {
-        setPreviewError(String(e));
-        setReady(false);
-      }
-    });
+    void window.nami
+      .call("preview", { ...previewConfig, sessionId })
+      .catch((e) => {
+        if (alive) {
+          failed = true;
+          setPreviewError(String(e));
+          setReady(false);
+        }
+      });
     return () => {
       alive = false;
       unsubscribe();
       clearInterval(timeout);
+      draws.forEach(cancelAnimationFrame);
+      for (const image of [screenImage.current, cameraImage.current]) {
+        if (image) {
+          image.onload = null;
+          image.onerror = null;
+        }
+      }
       void window.nami.call("previewStop", { sessionId });
     };
   }, [configKey, open, picking, countdown, capturing, epoch]);
@@ -192,13 +261,13 @@ export function RecordingStudio({
         }}
       >
         <header className="studio-header">
-          <div>
-            <span className="studio-eyebrow">RECORDING STUDIO</span>
-            <h1>{project.name}</h1>
+          <div className="studio-title">
+            <h1>Recording Studio</h1>
+            <span title={project.name}>{project.name}</span>
           </div>
           <div className="studio-header-actions">
             <button disabled={locked || picking} onClick={continueEditing}>
-              Continue to editor →
+              Continue to editing <span aria-hidden="true">→</span>
             </button>
             <button
               className="studio-close"
@@ -207,7 +276,17 @@ export function RecordingStudio({
               disabled={locked || picking}
               onClick={close}
             >
-              ×
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
+              >
+                <path d="m6 6 12 12M18 6 6 18" />
+              </svg>
             </button>
           </div>
         </header>
@@ -224,6 +303,24 @@ export function RecordingStudio({
         </div>
         <div className="studio-body">
           <section className="studio-source">
+            <div className="studio-panel-heading">
+              <h2>Screen</h2>
+              <label className="studio-fps">
+                Frame rate
+                <select
+                  aria-label="Screen recording frame rate"
+                  value={fps}
+                  disabled={locked || picking}
+                  onChange={(e) => setFps(Number(e.target.value))}
+                >
+                  {CAPTURE_FRAME_RATES.map((rate) => (
+                    <option key={rate} value={rate}>
+                      {rate} FPS
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
             <div className="studio-source-toolbar">
               <div className="studio-segments">
                 {["display", "window", "area"].map((m) => (
@@ -248,20 +345,13 @@ export function RecordingStudio({
                 {selection?.region ? "Adjust area" : "Change selection"}
               </button>
             </div>
-            <div
-              className="studio-preview"
-              style={
-                screen
-                  ? { aspectRatio: `${dimensions.width}/${dimensions.height}` }
-                  : undefined
-              }
-            >
-              {screen ? (
-                <img
-                  src={screen}
-                  alt="Selected recording source live preview"
-                />
-              ) : (
+            <div className="studio-preview">
+              <img
+                ref={screenImage}
+                hidden={!screen}
+                alt="Selected recording source live preview"
+              />
+              {!screen && (
                 <div className="studio-preview-empty">
                   <span className="studio-preview-symbol">▣</span>
                   <h2>
@@ -292,19 +382,6 @@ export function RecordingStudio({
                   : "Capture size is independent of your editing canvas"}
               </span>
             </div>
-            {(previewError || failure) && (
-              <div role="alert" className="studio-error">
-                <span>{previewError || failure}</span>
-                <button
-                  onClick={() => {
-                    setEpoch((v) => v + 1);
-                    void refresh();
-                  }}
-                >
-                  Retry
-                </button>
-              </div>
-            )}
             <details className="studio-source-list">
               <summary>Choose a source from a list</summary>
               <div>
@@ -332,11 +409,33 @@ export function RecordingStudio({
               </div>
             </details>
           </section>
-          <aside className="studio-devices">
-            <h2>Recording devices</h2>
+          <section className="studio-source studio-camera-panel">
+            <div className="studio-panel-heading">
+              <h2>Camera</h2>
+              <label className="studio-toggle">
+                <input
+                  type="checkbox"
+                  disabled={locked || !cameraId}
+                  checked={mirror}
+                  onChange={(e) => {
+                    const mirrored = e.target.checked;
+                    setMirror(mirrored);
+                    try {
+                      localStorage.setItem(
+                        "nami.recording.cameraMirrored",
+                        String(mirrored),
+                      );
+                    } catch {
+                      /* The current session still uses the chosen value. */
+                    }
+                  }}
+                />
+                Mirror
+              </label>
+            </div>
             <label className="studio-field">
-              Camera
               <select
+                aria-label="Camera device"
                 disabled={locked}
                 value={cameraId}
                 onChange={(e) => setCamera(e.target.value)}
@@ -349,70 +448,63 @@ export function RecordingStudio({
                 ))}
               </select>
             </label>
-            <div className="studio-camera">
-              {cameraId ? (
-                camera ? (
-                  <img src={camera} alt="Camera live preview" />
-                ) : (
-                  <span>
-                    {selection
-                      ? "Opening camera…"
-                      : "Select a screen source to preview"}
-                  </span>
-                )
-              ) : (
-                <span>Camera off</span>
-              )}
-            </div>
-            {cameraId && (
-              <label className="studio-toggle">
-                <input
-                  type="checkbox"
-                  disabled={locked}
-                  checked={mirror}
-                  onChange={(e) => setMirror(e.target.checked)}
-                />
-                Mirror camera recording
-              </label>
-            )}
-            <div className="studio-device-group">
-              <label className="studio-toggle">
-                <input
-                  type="checkbox"
-                  disabled={locked}
-                  checked={microphone}
-                  onChange={(e) => setMic(e.target.checked)}
-                />
-                <strong>Microphone</strong>
-              </label>
-              {microphone && (
-                <>
-                  <select
-                    aria-label="Microphone device"
-                    disabled={locked}
-                    value={microphoneId}
-                    onChange={(e) => setMicId(e.target.value)}
+            <div className="studio-preview studio-camera">
+              <img
+                ref={cameraImage}
+                hidden={!camera}
+                alt="Camera live preview"
+              />
+              {!camera && (
+                <div className="studio-preview-empty">
+                  <svg
+                    width="40"
+                    height="40"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                    aria-hidden="true"
                   >
-                    <option value="">System default</option>
-                    {sources?.microphones?.map((s: any) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  <meter
-                    aria-label="Microphone input level"
-                    min="0"
-                    max="1"
-                    value={micLevel}
-                  />
-                  <small>
-                    {micLevel > 0.001 ? "Receiving audio" : "No input detected"}
-                  </small>
-                </>
+                    <rect x="3" y="5" width="13" height="14" rx="3" />
+                    <path d="m16 9 5-3v12l-5-3" />
+                  </svg>
+                  <h2>{cameraId ? "Opening camera…" : "Camera off"}</h2>
+                  <p>
+                    {cameraId
+                      ? selection
+                        ? "Your camera will appear here."
+                        : "Choose a screen source to preview."
+                      : "Choose a camera above to include yourself."}
+                  </p>
+                </div>
+              )}
+              {camera && (
+                <span className="studio-live-badge">● Live preview</span>
               )}
             </div>
-            <div className="studio-device-group">
+            <div className="studio-source-meta">
+              <span>
+                {sources?.cameras?.find((s: any) => s.id === cameraId)?.name ||
+                  "No camera selected"}
+              </span>
+              <span>{cameraId ? "Separate camera track" : "Optional"}</span>
+            </div>
+          </section>
+          {(previewError || failure) && (
+            <div role="alert" className="studio-error">
+              <span>{previewError || failure}</span>
+              <button
+                onClick={() => {
+                  setEpoch((v) => v + 1);
+                  void refresh();
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          <div className="studio-audio">
+            <div className="studio-device-group studio-system-audio">
               <label className="studio-toggle">
                 <input
                   type="checkbox"
@@ -449,25 +541,61 @@ export function RecordingStudio({
                 </>
               )}
             </div>
-            <p className="studio-device-note">
-              Screen, camera and audio are saved as separate editable sources.
-            </p>
-          </aside>
+            <div className="studio-device-group studio-microphone">
+              <label className="studio-toggle">
+                <input
+                  type="checkbox"
+                  disabled={locked}
+                  checked={microphone}
+                  onChange={(e) => setMic(e.target.checked)}
+                />
+                <strong>Microphone</strong>
+              </label>
+              {microphone && (
+                <>
+                  <select
+                    aria-label="Microphone device"
+                    disabled={locked}
+                    value={microphoneId}
+                    onChange={(e) => setMicId(e.target.value)}
+                  >
+                    <option value="">System default</option>
+                    {sources?.microphones?.map((s: any) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <meter
+                    aria-label="Microphone input level"
+                    min="0"
+                    max="1"
+                    value={micLevel}
+                  />
+                  <small>
+                    {micLevel > 0.001 ? "Receiving audio" : "No input detected"}
+                  </small>
+                </>
+              )}
+            </div>
+          </div>
         </div>
         <footer className="studio-footer">
-          <div>
+          <div className="studio-save-location" title={directory}>
             <strong>{scene?.name || "Current scene"}</strong>
-            <span title={directory}>Saved to {directory}</span>
+            <span>Saved to your project</span>
           </div>
           <button
             className="studio-record"
             disabled={!ready || locked || picking || !selection}
             onClick={() => start({ ...config, sceneId, countdownSeconds: 3 })}
           >
-            ◉{" "}
-            {countdown
-              ? `Starting in ${countdown}…`
-              : `Record ${scene?.name || "take"}`}
+            <span className="studio-record-icon" aria-hidden="true">
+              <span />
+            </span>
+            <span>
+              {countdown ? `Starting in ${countdown}…` : "Record scene"}
+            </span>
           </button>
         </footer>
       </section>
