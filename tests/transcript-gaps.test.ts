@@ -153,3 +153,44 @@ test("edited and older source captions blank untranscribed gaps after reopening"
     assert.equal(activeCaption(q, ticks(2.6))?.text, "Edited phrase");
   }
 });
+
+test("transcribing again replaces generated caption words and timing in one revision", () => {
+  let p = edit(fixture(), { type: "captions" });
+  const before = structuredClone(p);
+  p = edit(p, { type: "transcript", assetId: "voice", words: [
+    { id: "new-a", assetId: "voice", text: "Fresh", start: ticks(1), end: ticks(1.3) },
+    { id: "new-b", assetId: "voice", text: "words", start: ticks(2), end: ticks(2.2) },
+    { id: "new-c", assetId: "voice", text: "here", start: ticks(3), end: ticks(3.2) },
+  ] });
+  assert.equal(p.revision, before.revision + 1);
+  assert.deepEqual(p.captions!.map(c => c.text), ["Fresh", "words", "here"]);
+  assert.deepEqual(before.captions!.map(c => c.text), ["Hello", "there"]);
+  const reopened = upgradeProject(JSON.parse(JSON.stringify(p)));
+  for (const q of [p, reopened]) {
+    for (const [at, text] of [[1.1, "Fresh"], [2.1, "words"], [3.1, "here"]] as const)
+      assert.equal(activeCaption(q, ticks(at))?.text, text);
+    for (const at of [0, 1.5, 2.5, 3.5]) assert.equal(activeCaption(q, ticks(at)), undefined);
+    assert(q.captions!.every(c => c.wordIds!.every(id => id.startsWith("new-"))));
+  }
+  p = edit(p, { type: "transcript", assetId: "voice", words: [] });
+  assert.deepEqual(p.captions, []);
+});
+
+test("transcribing again respects repeated clips, grouping, manual edits and disabled captions", () => {
+  let p = fixture();
+  p.transcript[1].start = ticks(1.1);
+  p = edit(p, { type: "duplicate", id: p.clips[0].id });
+  p = edit(p, { type: "captions", wordsPerCaption: 3 });
+  assert.equal(p.captions!.length, 2);
+  p = edit(p, { type: "caption", id: p.captions![1].id, value: { text: "My wording" } });
+  const manual = structuredClone(p.captions![1]);
+  p = edit(p, { type: "captionsEnabled", enabled: false });
+  p = edit(p, { type: "transcript", assetId: "voice", words: [
+    { id: "new-a", assetId: "voice", text: "New", start: ticks(.5), end: ticks(.9) },
+    { id: "new-b", assetId: "voice", text: "phrase", start: ticks(1.1), end: ticks(1.5) },
+  ] });
+  assert.equal(p.captionsEnabled, false);
+  assert.deepEqual(p.captions!.find(c => c.id === manual.id), manual);
+  assert.equal(p.captions!.find(c => c.wordIds)?.text, "New phrase");
+  assert.equal(p.captions!.filter(c => c.wordIds).length, 1);
+});

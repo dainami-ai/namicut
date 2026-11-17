@@ -887,6 +887,37 @@ export function wordRanges(
   }
   return merged;
 }
+function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscript>, size: number): Caption[] {
+  const captions: Caption[] = [];
+  const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
+  for (let i = 0; i < words.length; ) {
+    const chunk = [words[i++]];
+    while (
+      i < words.length &&
+      chunk.length < size &&
+      words[i].start - chunk.at(-1)!.end < 450000 &&
+      !quietByClip.get(words[i].clipId)?.some(q =>
+        q.start < words[i].start && q.end > chunk.at(-1)!.start) &&
+      words[i].clipId === chunk[0].clipId &&
+      words[i].instanceId === chunk[0].instanceId &&
+      words[i].assetId === chunk[0].assetId &&
+      !/[.!?]$/.test(chunk.at(-1)!.text)
+    )
+      chunk.push(words[i++]);
+    captions.push({
+      id: uid(),
+      clipId: chunk[0].clipId,
+      assetId: chunk[0].assetId,
+      instanceId: chunk[0].instanceId,
+      text: chunk.map((w) => w.text).join(" "),
+      wordIds: chunk.map(w => w.id),
+      start: chunk[0].start,
+      duration: Math.max(1, chunk.at(-1)!.end - chunk[0].start),
+    });
+  }
+  return captions;
+}
+
 export function apply(
   project: Project,
   command: Command,
@@ -1060,33 +1091,7 @@ export function apply(
         Number.isInteger(size) && size >= 1 && size <= 12,
         "Use 1 to 12 words per caption",
       );
-      const captions: Caption[] = [];
-      const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
-      for (let i = 0; i < words.length; ) {
-        const chunk = [words[i++]];
-        while (
-          i < words.length &&
-          chunk.length < size &&
-          words[i].start - chunk.at(-1)!.end < 450000 &&
-          !quietByClip.get(words[i].clipId)?.some(q =>
-            q.start < words[i].start && q.end > chunk.at(-1)!.start) &&
-          words[i].clipId === chunk[0].clipId &&
-          words[i].instanceId === chunk[0].instanceId &&
-          words[i].assetId === chunk[0].assetId &&
-          !/[.!?]$/.test(chunk.at(-1)!.text)
-        )
-          chunk.push(words[i++]);
-        captions.push({
-          id: uid(),
-          clipId: chunk[0].clipId,
-          assetId: chunk[0].assetId,
-          instanceId: chunk[0].instanceId,
-          text: chunk.map((w) => w.text).join(" "),
-          wordIds: chunk.map(w => w.id),
-          start: chunk[0].start,
-          duration: Math.max(1, chunk.at(-1)!.end - chunk[0].start),
-        });
-      }
+      const captions = generateCaptions(p, words, size);
       const manual = command.preserveManual ? (p.captions || []).filter(c => !c.wordIds) : [];
       p.captions = [...manual, ...captions.filter(c => !manual.some(m =>
         m.start < c.start + c.duration && m.start + m.duration > c.start))];
@@ -1436,6 +1441,23 @@ export function apply(
       // Generated cues follow repaired word timestamps; manual wording/timing is
       // never rebuilt implicitly by a timing check.
       const mappedWords = timelineTranscript(p);
+      const generated = (p.captions || []).filter(c => c.assetId === command.assetId && c.wordIds);
+      const currentIds = new Set(command.words.map(w => w.id));
+      if (generated.some(c => c.wordIds!.some(id => !currentIds.has(id)))) {
+        // A fresh transcription replaces word identities. Rebuild captions for
+        // occurrences that already had generated captions in this transaction.
+        const retained = (p.captions || []).filter(c => !generated.includes(c));
+        const manual = retained.filter(c => !c.wordIds);
+        const replacements: Caption[] = [];
+        for (const clipId of new Set(generated.map(c => c.clipId))) {
+          const previous = generated.filter(c => c.clipId === clipId);
+          const size = Math.max(...previous.map(c => c.wordIds!.length));
+          replacements.push(...generateCaptions(p,
+            mappedWords.filter(w => w.clipId === clipId), size));
+        }
+        p.captions = [...retained, ...replacements.filter(c => !manual.some(m =>
+          m.start < c.start + c.duration && m.start + m.duration > c.start))];
+      }
       for (const cue of p.captions || []) {
         if (cue.assetId !== command.assetId || !cue.wordIds) continue;
         const words = mappedWords.filter(w => w.clipId === cue.clipId && cue.wordIds!.includes(w.id));

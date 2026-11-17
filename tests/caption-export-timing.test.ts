@@ -19,6 +19,11 @@ for (const edited of [false, true]) for (const fps of [30, 60]) test(`${edited ?
     { id: "c", assetId: "voice", text: "again", start: ticks(.974), end: ticks(1.131) },
   ] }, p.revision);
   p = apply(p, { type: "captions" }, p.revision);
+  // Exercise the same new word identities produced by Transcribe again.
+  p = apply(p, { type: "transcript", assetId: "voice", words: p.transcript.map(w => ({
+    ...w, id: "new-" + w.id, text: "New " + w.text,
+  })) }, p.revision);
+  assert(p.captions!.every(c => c.wordIds!.every(id => id.startsWith("new-"))));
   if (edited) {
     p = apply(p, { type: "caption", id: p.captions![0].id,
       value: { text: "Edited phrase", start: 0, duration: ticks(2) } }, p.revision);
