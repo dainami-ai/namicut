@@ -294,6 +294,6 @@
 /* Preserve the merged transcript's text-first layout. General button/summary
    styling must not turn its source selector or words back into padded tiles. */
 .editor-theme .transcript-heading { height: 42px; min-height: 42px; }
-.editor-theme .transcript-sources > summary,
-.editor-theme .transcript-sources[open] > summary { background: transparent; border: 0; padding: 0; min-height: 28px; line-height: 16px; gap: 6px; color: var(--editor-muted); }
+.editor-theme .transcript-library .transcript-sources > summary,
+.editor-theme .transcript-library .transcript-sources[open] > summary { background: transparent; border: 0; padding: 0; min-height: 28px; line-height: 16px; gap: 6px; color: var(--editor-muted); }
 .editor-theme .caption-popover > summary { height: 28px; min-height: 28px; padding: 0 8px; gap: 5px; }
