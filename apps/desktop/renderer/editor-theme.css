@@ -8,6 +8,8 @@
   --editor-muted: #b6b6b1;
   --editor-border: #414141;
   --editor-accent: #ef6461;
+  --timeline-video: #d2b85a;
+  --timeline-layout: #365f87;
   --editor-selected: #424242;
   --coral: var(--editor-accent);
   --muted: var(--editor-muted);
@@ -126,15 +128,15 @@
 .editor-theme .track-buttons button { background: var(--editor-panel); border-color: var(--editor-border); color: #d0d0c9; }
 .editor-theme .track-buttons button.active { background: var(--editor-selected); color: #fff4f0; }
 .editor-theme .timeline .track-video .timeline-clip,
-.editor-theme .timeline .timeline-clip { background: #494949; border-color: #676767; color: #f3f3ef; border-radius: 6px; }
-.editor-theme .timeline .timeline-clip.camera-clip { background: #4b4b4b; border-color: #6c6c6c; color: #f3f3ef; }
+.editor-theme .timeline .timeline-clip { background: var(--timeline-video); border-color: var(--timeline-video); color: #251e0b; border-radius: 6px; }
+.editor-theme .timeline .timeline-clip.camera-clip { background: var(--timeline-video); border-color: var(--timeline-video); color: #251e0b; }
 .editor-theme .timeline .track-audio .timeline-clip,
 .editor-theme .timeline .timeline-clip.audio-clip { background: #286247; border-color: #41815d; color: #effff3; }
 .editor-theme .timeline .timeline-clip.motion-clip { background: #d96d58; border-color: #d96d58; color: #21100b; }
 .editor-theme .timeline .timeline-clip.caption-clip { background: #c49a48; border-color: #c49a48; color: #21190c; }
 .editor-theme .timeline .timeline-clip.selected { outline: 2px solid #f4f4ef; outline-offset: -2px; filter: none; box-shadow: 0 0 0 1px #242424; }
 .editor-theme .timeline .timeline-clip > span:not(.trim) { background: transparent; color: inherit; }
-.editor-theme .timeline-layout-scroll .timeline-clip { background: #414141; border-color: #575757; color: #efefea; }
+.editor-theme .timeline-layout-scroll .timeline-clip { background: var(--timeline-layout); border-color: var(--timeline-layout); color: #f1f6ff; }
 .editor-theme .timeline-layout-scroll .track-label { color: #efefea; background: #202020; }
 .editor-theme .layout-gap { background: #292929; border-color: #454545; color: #babab4; }
 .editor-theme :is(.playhead, .playhead::before) { background: #ef6461; border-top-color: #ef6461; }
@@ -249,18 +251,18 @@
 .editor-theme .group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .editor-theme .group-count { margin-left: auto; font-size: 10px; color: #bcbcb5; font-variant-numeric: tabular-nums; }
 .editor-theme .group-overview { position: absolute; inset: 0 0 0 144px; overflow: hidden; }
-.editor-theme button.group-mark { position: absolute; top: 11px; height: 12px; min-height: 0; min-width: 0; padding: 0; border: 0; border-radius: 3px; background: #707070; }
-.editor-theme button.group-mark.mark-motion { background: #d96d58; top: 20px; height: 6px; }
-.editor-theme button.group-mark.mark-audio { background: #286247; }
-.editor-theme button.group-mark.mark-caption { background: #c49a48; }
-.editor-theme button.group-mark.mark-layout { background: #737373; }
-.editor-theme button.group-mark:hover { filter: brightness(1.3); }
+.editor-theme button.group-mark { position: absolute; top: 11px; height: 12px; min-height: 0; min-width: 0; padding: 0; border: 0; border-radius: 3px; background: var(--mark-color, var(--timeline-video)); }
+.editor-theme button.group-mark.mark-motion { --mark-color: #d96d58; top: 20px; height: 6px; }
+.editor-theme button.group-mark.mark-audio { --mark-color: #286247; }
+.editor-theme button.group-mark.mark-caption { --mark-color: #c49a48; }
+.editor-theme button.group-mark.mark-layout { --mark-color: var(--timeline-layout); }
+.editor-theme .timeline button.group-mark:hover { background: var(--mark-color, var(--timeline-video)); filter: brightness(1.12); }
 .editor-theme .timeline-layout-scroll { flex-basis: 42px; min-height: 42px; border-color: #383838; background: #151515; }
 .editor-theme .timeline-layout-scroll .track-layouts { height: 42px !important; }
 .editor-theme .timeline-layout-scroll .track-label { background: #202020; color: #dfdfda; }
-.editor-theme .timeline-layout-scroll .timeline-clip { background: #414141; color: #efefea; border: 0; height: 26px !important; }
-.editor-theme .timeline-layout-scroll .timeline-clip.selected { background: #505050; color: #fff; outline: 2px solid #fff0db; }
-.editor-theme .layout-gap { background: #292929; border: 1px solid #444; color: #bcbcb6; top: 8px; height: 26px; }
+.editor-theme .timeline-layout-scroll .timeline-clip { background: var(--timeline-layout); color: #f1f6ff; border: 0; height: 26px !important; }
+.editor-theme .timeline-layout-scroll .timeline-clip.selected { background: #44739f; color: #fff; outline: 2px solid #fff0db; }
+.editor-theme .timeline-layout-scroll .layout-gap { background: var(--timeline-layout); border: 1px solid #527fa7; color: #f1f6ff; top: 8px; height: 26px; }
 .editor-theme .timeline-compact .track { height: 46px; }
 .editor-theme .timeline-compact .track.track-motion { height: 38px; }
 .editor-theme .timeline-compact .track.track-audio { height: 44px; }
@@ -334,3 +336,5 @@
   .editor-theme .transcript-actions { grid-template-columns: minmax(0, 1fr); }
 }
 .editor-theme .background-picker > .choice-tabs > button[aria-pressed="true"] { background: #4a403b; color: #fff4ef; box-shadow: inset 0 0 0 1px #ef6461; }
+
+.editor-theme .timeline-layout-scroll button.layout-gap:hover:not(:disabled) { background: #44739f; color: #fff; }
