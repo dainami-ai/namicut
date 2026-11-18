@@ -1,3 +1,5 @@
+import { audioRuns, PlaybackTransport } from "./playback-transport";
+import { anchoredZoom } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
@@ -35,7 +37,7 @@ import {
   bladeTime,
   timelineToolShortcut,
 } from "../../../packages/project-core/layout-presets";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Project,
@@ -228,6 +230,7 @@ function App() {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [compactTimeline, setCompactTimeline] = useState(localStorage.getItem("compactTimeline") === "true");
   const [previewRate, setPreviewRate] = useState(1);
+  const [playbackReady, setPlaybackReady] = useState(false);
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [multi, setMulti] = useState<string[]>([]);
   const [context, setContext] = useState<{
@@ -241,6 +244,11 @@ function App() {
   const [overlayTrack, setOverlayTrack] = useState("motion");
   const timelineScroll = useRef<HTMLDivElement>(null);
   const layoutScroll = useRef<HTMLDivElement>(null);
+  const timelineViewport = useRef<HTMLDivElement>(null);
+  const horizontalScroll = useRef<HTMLDivElement>(null);
+  const timelineView = useRef({zoom: 55, scrollLeft: 0});
+  const pendingZoomScroll = useRef<number | null>(null);
+  const manualTimelineUntil = useRef(0);
   const timelineRef = useRef<HTMLElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const [timelineTool, setTimelineTool] = useState<"select" | "blade">(
@@ -471,7 +479,6 @@ function App() {
   const motion = clip?.motionId
     ? p?.motions.find((m) => m.id === clip.motionId)
     : undefined;
-  const clock = useRef({ time: 0, start: 0 });
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const busy = !!state.busy || state.capturing;
@@ -562,36 +569,94 @@ function App() {
     setSceneId("");
     setOverlayTrack("motion");
   }, [p?.id]);
+  const playbackRuns = useMemo(() => p ? audioRuns(p) : [], [p]);
+  // Canvas, transcript and motion-source edits must not restart an unchanged sound mix.
+  const audioPlanKey = useMemo(() => JSON.stringify([p?.id, state.projectDirectory, playbackRuns]), [p?.id, state.projectDirectory, playbackRuns]);
+  const transport = useMemo(() => new PlaybackTransport(playbackRuns, assetId => {
+    const audio = document.createElement("audio");
+    audio.preload = "auto";
+    audio.src = mediaURL(assetId);
+    return audio;
+  }, media => {
+    const audio = media as HTMLAudioElement;
+    audio.pause(); audio.removeAttribute("src"); audio.load();
+  }), [audioPlanKey]);
+  useEffect(() => () => transport.dispose(), [transport]);
   useEffect(() => {
-    if (!playing) return;
-    clock.current = { time, start: performance.now() };
-    let frame = 0,
-      lastPaint = 0;
+    if (!playing || home || overview) {
+      transport.pause(); setPlaybackReady(false);
+      if (home || overview) setPlaying(false);
+      return;
+    }
+    transport.start(seconds(time), previewRate, performance.now());
+    let frame = 0, lastPaint = 0;
     function step() {
-      const next =
-        clock.current.time +
-        ticks(((performance.now() - clock.current.start) / 1000) * previewRate);
-      if (next >= total) {
-        setTime(total);
-        setPlaying(false);
-        return;
-      }
+      const next = ticks(transport.tick(performance.now()));
+      setPlaybackReady(transport.state === "playing");
+      if (transport.error) { setError(transport.error); setPlaying(false); return; }
+      if (next >= total) { setTime(total); setPlaying(false); return; }
       if (performance.now() - lastPaint >= 1000 / 30) {
-        setTime(next);
-        lastPaint = performance.now();
+        setTime(next); lastPaint = performance.now();
       }
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [playing, total, previewRate]);
+    return () => { cancelAnimationFrame(frame); transport.pause(); };
+  }, [playing, total, previewRate, transport, home, overview]);
+  function scrollTimeline(left: number) {
+    const el = horizontalScroll.current;
+    const value = Math.max(0, Math.min(left, el ? el.scrollWidth - el.clientWidth : left));
+    if (el && el.scrollLeft !== value) el.scrollLeft = value;
+    if (timelineScroll.current) timelineScroll.current.scrollLeft = value;
+    if (layoutScroll.current) layoutScroll.current.scrollLeft = value;
+    timelineView.current.scrollLeft = value;
+    setTimelineScrollLeft(value);
+  }
+  function zoomTimeline(value: number, pointerX?: number) {
+    const current = timelineView.current;
+    const anchor = pointerX ?? Math.max(144, Math.min(timelineViewportWidth, 144 + seconds(time) * current.zoom - current.scrollLeft));
+    const next = anchoredZoom(current.zoom, value, current.scrollLeft, anchor);
+    timelineView.current = next; pendingZoomScroll.current = next.scrollLeft;
+    manualTimelineUntil.current = performance.now() + 1500;
+    setZoom(next.zoom);
+  }
+  useLayoutEffect(() => {
+    timelineView.current.zoom = zoom;
+    scrollTimeline(pendingZoomScroll.current ?? timelineView.current.scrollLeft);
+    pendingZoomScroll.current = null;
+  }, [zoom, timelineViewportWidth, total, hasVisualClips]);
   useEffect(() => {
-    if (!timelineScroll.current) return;
-    const el = timelineScroll.current,
-      x = 144 + seconds(time) * zoom;
-    if (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144)
-      el.scrollLeft = Math.max(0, x - 200);
-  }, [time, playing, zoom]);
+    const viewport = timelineViewport.current;
+    if (!viewport) return;
+    let frame = 0;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey) {
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+        const current = timelineView.current;
+        const next = anchoredZoom(current.zoom, current.zoom * Math.exp(-event.deltaY * unit * 0.01), current.scrollLeft, event.clientX - viewport.getBoundingClientRect().left);
+        timelineView.current = next; pendingZoomScroll.current = next.scrollLeft;
+        manualTimelineUntil.current = performance.now() + 1500;
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; setZoom(timelineView.current.zoom); });
+      } else {
+        const delta = event.shiftKey ? (event.deltaX || event.deltaY) : event.deltaX;
+        if (delta) {
+          event.preventDefault(); manualTimelineUntil.current = performance.now() + 1500;
+          scrollTimeline(timelineView.current.scrollLeft + delta * (event.deltaMode === 1 ? 16 : 1));
+          if (!event.shiftKey && timelineScroll.current) timelineScroll.current.scrollTop += event.deltaY;
+        } else if ((event.target as HTMLElement).closest(".timeline-layout-scroll")) {
+          event.preventDefault(); if (timelineScroll.current) timelineScroll.current.scrollTop += event.deltaY;
+        }
+      }
+    };
+    viewport.addEventListener("wheel", wheel, {passive: false});
+    return () => { viewport.removeEventListener("wheel", wheel); cancelAnimationFrame(frame); };
+  }, [home, overview]);
+  useEffect(() => {
+    if (!timelineScroll.current || performance.now() < manualTimelineUntil.current) return;
+    const el = timelineScroll.current, x = 144 + seconds(time) * timelineView.current.zoom;
+    if (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144) scrollTimeline(Math.max(0, x - 200));
+  }, [time, playing]);
   function seek(t: number) {
     setPlaying(false);
     setTime(Math.max(0, Math.min(total, t)));
@@ -1159,7 +1224,7 @@ function App() {
                       suspended={home || overview}
                       project={p}
                       time={time}
-                      playing={playing}
+                      playing={playing && playbackReady}
                       previewRate={previewRate}
                       selected={selected}
                       disabled={review || playing || busy}
@@ -1933,10 +1998,11 @@ function App() {
                 <input
                   type="range"
                   aria-label="Timeline zoom"
+                  step="any"
                   min="15"
                   max="150"
                   value={zoom}
-                  onChange={(e) => setZoom(Number(e.target.value))}
+                  onChange={(e) => zoomTimeline(Number(e.target.value))}
                 />
                 <button
                   disabled={!p || busy}
@@ -1966,7 +2032,7 @@ function App() {
                   </button>
                 )}
                 <button aria-label="Toggle all track groups" title="Expand or collapse all track groups"
-                  onClick={() => setCollapsedGroups(Object.values(collapsedGroups).some(Boolean) ? {} : {visual:true,audio:true,captions:true,layout:true})}>
+                  onClick={() => setCollapsedGroups(Object.values(collapsedGroups).some(Boolean) ? {} : {visual:true,audio:true,captions:true})}>
                   <Icon name="layers" size={15}/>{Object.values(collapsedGroups).some(Boolean) ? "Expand" : "Collapse"}
                 </button>
                 <button aria-pressed={compactTimeline} aria-label="Compact timeline" onClick={() => {
@@ -1977,13 +2043,13 @@ function App() {
                 </span>
               </div>
             </div>
+            <div className="timeline-viewport" ref={timelineViewport}>
             <div
               className="timeline-scroll"
               ref={timelineScroll}
               onScroll={(e) => {
-                setTimelineScrollLeft(e.currentTarget.scrollLeft);
-                if (layoutScroll.current)
-                  layoutScroll.current.scrollLeft = e.currentTarget.scrollLeft;
+                if (e.currentTarget.scrollLeft !== timelineView.current.scrollLeft)
+                  scrollTimeline(e.currentTarget.scrollLeft);
               }}
             >
               <div
@@ -2243,30 +2309,19 @@ function App() {
                     }}
                   />
                 )}
-                <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${144 + timelineScrollLeft}px)`}} aria-hidden="true">
-                  <div className="playhead" style={{ left: 144 + seconds(time) * zoom }}><span /></div>
-                </div>
+
               </div>
             </div>
             {hasVisualClips && <div
-              className={`timeline-layout-scroll ${collapsedGroups.layout ? "layout-collapsed" : ""}`}
+              className="timeline-layout-scroll"
               style={{ width: timelineViewportWidth }}
               ref={layoutScroll}
-              onWheel={(e) => {
-                if (timelineScroll.current)
-                  timelineScroll.current.scrollLeft +=
-                    e.deltaX || (e.shiftKey ? e.deltaY : 0);
-              }}
             >
               <div className="layout-timeline-content" style={{width:timelineWidth}}>
-              <TimelineGroup id="layout" name="Layout" icon="layout" zoom={zoom}
-                items={(p?.layouts ?? []).map(l => ({...l,name:l.name || "Layout",kind:"layout"}))}
-                collapsed={!!collapsedGroups.layout} onToggle={() => toggleGroup("layout")}
-                onChoose={id => { const l = p?.layouts?.find(l => l.id === id); if (l) {setCollapsedGroups(g=>({...g,layout:false})); openLayout(l);} }}>
               <div className="track track-layouts">
                 <div className="track-label">
                   <Icon name="layout" size={14} />
-                  <span>Framing</span>
+                  <span>Layout</span>
                   <button
                     title={
                       activeLayout
@@ -2331,12 +2386,20 @@ function App() {
                   />
                 ))}
               </div>
-              </TimelineGroup>
-              <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${144 + timelineScrollLeft}px)`}} aria-hidden="true">
-                <div className="playhead" style={{left: 144 + seconds(time) * zoom}} />
-              </div>
               </div>
             </div>}
+            <div className="timeline-playhead-layer" style={{clipPath: "inset(0 0 0 144px)", width: timelineViewportWidth}} aria-hidden="true">
+              <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>
+            </div>
+            </div>
+            <div className="timeline-horizontal-scroll" ref={horizontalScroll} style={{width:timelineViewportWidth}}
+              aria-label="Timeline horizontal scroll" onScroll={e => {
+                if (Math.abs(e.currentTarget.scrollLeft - timelineView.current.scrollLeft) > 0.5)
+                  manualTimelineUntil.current = performance.now() + 1500;
+                scrollTimeline(e.currentTarget.scrollLeft);
+              }}>
+              <div style={{width:timelineWidth,height:1}} />
+            </div>
           </section>
           <footer
             className="statusbar"
@@ -2526,7 +2589,7 @@ function Preview({
   const caption = activeCaption(project, time, segments);
   return (
     <>
-      {previewClips(project, time, experimentalMotionPlayer).map((original) => {
+      {previewClips(project, time, experimentalMotionPlayer).filter(c => !project.assets.some(a => a.id === c.assetId && a.kind === "audio")).map((original) => {
         const active = time >= original.start && time < original.start + original.duration;
         const c = evaluatedClip(project, original, time);
         const track = project.tracks.find((t) => t.id === c.trackId);
@@ -2563,10 +2626,9 @@ function Preview({
             ) : a ? (
               <Media
                 assetId={a.id}
-                audio={a.kind === "audio"}
                 time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
                 playing={playing}
-                clip={{ ...c, muted: c.muted || !!track?.muted }}
+                clip={{ ...c, muted: true }}
                 previewRate={previewRate}
               />
             ) : null}
@@ -2591,14 +2653,12 @@ function Preview({
 function Media({
   previewRate,
   assetId,
-  audio,
   time,
   playing,
   clip,
 }: {
   previewRate: number;
   assetId: string;
-  audio: boolean;
   time: number;
   playing: boolean;
   clip: Clip;
@@ -2609,11 +2669,11 @@ function Media({
     const v = ref.current;
     if (!v) return;
     v.muted = clip.muted;
-    v.playbackRate = (clip.speed ?? 1) * previewRate;
+    if (v.playbackRate !== (clip.speed ?? 1) * previewRate) v.playbackRate = (clip.speed ?? 1) * previewRate;
     v.volume = Math.min(1, clip.volume);
     if (
       Number.isFinite(time) &&
-      Math.abs(v.currentTime - time) > (playing ? 0.1 : 0.015) &&
+      Math.abs(v.currentTime - time) > (playing ? 0.04 : 0.015) &&
       (!playing || performance.now() - lastCorrection.current > 250)
     )
       if (!v.seeking) {
@@ -2627,7 +2687,8 @@ function Media({
     <video
       ref={ref}
       src={mediaURL(assetId)}
-      style={{ objectFit: clip.fit, display: audio ? "none" : undefined }}
+      muted
+      style={{ objectFit: clip.fit }}
       onLoadedMetadata={(e) => {
         e.currentTarget.currentTime = time;
         e.currentTarget.playbackRate = (clip.speed ?? 1) * previewRate;

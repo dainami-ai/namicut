@@ -177,7 +177,7 @@
 .editor-theme .editor-rail button { min-height: 44px; height: 44px; flex-shrink: 0; padding: 5px 2px; gap: 3px; font-size: 9px; border-radius: 7px; line-height: 1.2; }
 .editor-theme .editor-rail button svg { width: 17px; height: 17px; }
 .editor-theme .editor-rail .rail-settings { height: 36px; min-height: 36px; font-size: 18px; }
-.editor-theme .inspector button:not(.asset-card):not(.background-swatches button):not(.canvas-format-grid button):not(.gradient-swatches button) { min-height: 30px; padding: 6px 9px; font-size: 11px; }
+.editor-theme .inspector button:not(.asset-card):not(.background-swatches button):not(.canvas-format-grid button):not(.gradient-swatches button):not(.background-picker button) { min-height: 30px; padding: 6px 9px; font-size: 11px; }
 .editor-theme .inspector :is(input:not([type="color"]):not([type="checkbox"]):not([type="range"]), select) { padding: 7px 9px; min-height: 32px; font-size: 12px; }
 .editor-theme .inspector .form-label { font-size: 11px; gap: 6px; }
 .editor-theme .inspector-content { padding: 14px; }
@@ -255,8 +255,7 @@
 .editor-theme button.group-mark.mark-caption { background: #c49a48; }
 .editor-theme button.group-mark.mark-layout { background: #737373; }
 .editor-theme button.group-mark:hover { filter: brightness(1.3); }
-.editor-theme .timeline-layout-scroll { flex-basis: 78px; min-height: 78px; border-color: #383838; background: #151515; }
-.editor-theme .timeline-layout-scroll.layout-collapsed { flex-basis: 36px; min-height: 36px; }
+.editor-theme .timeline-layout-scroll { flex-basis: 42px; min-height: 42px; border-color: #383838; background: #151515; }
 .editor-theme .timeline-layout-scroll .track-layouts { height: 42px !important; }
 .editor-theme .timeline-layout-scroll .track-label { background: #202020; color: #dfdfda; }
 .editor-theme .timeline-layout-scroll .timeline-clip { background: #414141; color: #efefea; border: 0; height: 26px !important; }
@@ -282,7 +281,7 @@
 /* The source menu opens inward from the right-hand panel, never offscreen. */
 .editor-theme .transcript-sources .transcript-popover-body { left: auto; right: 0; }
 
-/* The foreground cursor covers group headers and collapsed Layout as well as clips.
+/* The foreground cursor covers group headers and the pinned Layout row as well as clips.
    Clipping keeps it out of the sticky label column during horizontal scrolling. */
 .editor-theme .layout-timeline-content { position: relative; }
 .editor-theme .timeline-playhead-layer { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
@@ -297,3 +296,41 @@
 .editor-theme .transcript-library .transcript-sources > summary,
 .editor-theme .transcript-library .transcript-sources[open] > summary { background: transparent; border: 0; padding: 0; min-height: 28px; line-height: 16px; gap: 6px; color: var(--editor-muted); }
 .editor-theme .caption-popover > summary { height: 28px; min-height: 28px; padding: 0 8px; gap: 5px; }
+
+/* One timeline viewport and one user-controlled horizontal scrollbar. */
+.editor-theme .timeline-viewport { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.editor-theme .timeline-viewport .timeline-scroll { overflow-x: hidden; overflow-y: auto; }
+.editor-theme .timeline-viewport .timeline-layout-scroll { flex: 0 0 42px; min-height: 42px; border-top: 1px solid #333; }
+.editor-theme .timeline-horizontal-scroll { flex: 0 0 14px; height: 14px; overflow-x: scroll; overflow-y: hidden; background: #1b1b1b; }
+.editor-theme .timeline-horizontal-scroll::-webkit-scrollbar { height: 12px; }
+.editor-theme .timeline-horizontal-scroll::-webkit-scrollbar-thumb { background: #545454; border: 3px solid #1b1b1b; border-radius: 8px; }
+.editor-theme .timeline-viewport > .timeline-playhead-layer { bottom: 0; }
+
+/* Panel width, not window width, determines when labels need another row. */
+.editor-theme .canvas-panel { container-type: inline-size; }
+.editor-theme .background-picker { min-width: 0; container-type: inline-size; }
+.editor-theme .background-picker > .choice-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; }
+.editor-theme .inspector .background-picker > .choice-tabs > button { min-height: 32px; padding: 6px 8px; font-size: 11px; white-space: normal; line-height: 18px; }
+.editor-theme .background-picker :is(select, input, .control-row) { min-width: 0; max-width: 100%; }
+.editor-theme .background-picker .preset-actions > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.editor-theme .inspector .background-import { width: 100%; max-width: 100%; white-space: normal; line-height: 18px; padding: 8px; }
+.editor-theme .background-picker .gradient-stop { flex-wrap: wrap; }
+.editor-theme .background-picker .background-color-field { flex-basis: 90px; }
+.editor-theme .background-picker .gradient-stop > input { flex: 0 0 44px; }
+.editor-theme .background-picker .gradient-stop > button { flex: none; }
+.editor-theme .background-picker .background-color-field input[type="color"] { padding: 0; min-height: 30px; }
+.editor-theme .background-picker .background-color-field input:not([type="color"]) { padding: 5px; }
+.editor-theme .background-picker .preset-name input { width: 100%; }
+.editor-theme .background-picker button:focus-visible { outline-color: #ef6461; }
+@container (max-width: 300px) {
+  .editor-theme .background-picker > .choice-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 230px) {
+  .editor-theme .canvas-format-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* Preserve transcript labels and controls when its own panel is narrowed. */
+.editor-theme .transcript-library { container-type: inline-size; }
+@container (max-width: 300px) {
+  .editor-theme .transcript-actions { grid-template-columns: minmax(0, 1fr); }
+}
+.editor-theme .background-picker > .choice-tabs > button[aria-pressed="true"] { background: #4a403b; color: #fff4ef; box-shadow: inset 0 0 0 1px #ef6461; }
