@@ -54,6 +54,7 @@ await Promise.all([
 ]);
 await copyFile("apps/desktop/renderer/index.html", "dist/index.html");
 await copyFile("build/icon.svg", "dist/icon.svg");
+await copyFile("build/brand-mark.svg", "dist/brand-mark.svg");
 
 await copyFile("scripts/transcribe.py", "dist/transcribe.py");
 

@@ -2,6 +2,17 @@ import { backgroundFields, validateBackground } from "./backgrounds";
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
 const clone = <T>(v: T): T => structuredClone(v);
+export function layoutGaps(p: Project, end: number) {
+  let start = 0;
+  const gaps: { start: number; duration: number }[] = [];
+  for (const l of [...(p.layouts || [])].sort((a, b) => a.start - b.start)) {
+    if (l.start > start && start < end)
+      gaps.push({ start, duration: Math.min(l.start, end) - start });
+    start = Math.max(start, l.start + l.duration);
+  }
+  if (start < end) gaps.push({ start, duration: end - start });
+  return gaps;
+}
 export function evaluateLayout(
   p: Project,
   time: number,

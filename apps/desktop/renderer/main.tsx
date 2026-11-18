@@ -1,4 +1,6 @@
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
+import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, type TimelineWord } from "./timeline-view";
+import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
 import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
 import { RecordingStudio } from "./recording-studio";
@@ -53,6 +55,7 @@ import {
 import "./style.css";
 import "./layout-panel.css";
 import "./transcript.css";
+import "./editor-theme.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { Splitter, Waveform, AgentSetup, TemplateCard } from "./workspace-ui";
 declare global {
@@ -103,6 +106,8 @@ function canvasBackground(canvas: Project["canvas"]) {
 const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
+    chevron: <path d="m9 5 7 7-7 7" />,
+    layers: <><path d="m12 3 10 5-10 5L2 8Z"/><path d="m2 12 10 5 10-5M2 16l10 5 10-5"/></>,
     pointer: <path d="m5 3 14 10-7 1-3 7Z" />,
     layout: (
       <>
@@ -172,6 +177,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
   };
   return (
     <svg
+      aria-hidden="true"
       width={size}
       height={size}
       viewBox="0 0 24 24"
@@ -185,6 +191,30 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     </svg>
   );
 }
+type GroupItem = { id: string; name: string; start: number; duration: number; kind: string };
+function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onChoose, children }: {
+  id: string; name: string; icon: string; items: GroupItem[]; collapsed: boolean; zoom: number;
+  onToggle: () => void; onChoose: (id: string) => void; children: React.ReactNode;
+}) {
+  return <div className={`timeline-group ${collapsed ? "is-collapsed" : ""}`} data-group-id={id}>
+    <div className="timeline-group-header">
+      <div className="track-label">
+        <button className="timeline-group-toggle" aria-expanded={!collapsed} aria-controls={`timeline-group-${id}`}
+          aria-label={`${collapsed ? "Expand" : "Collapse"} ${name}`} onClick={onToggle}>
+          <span className="group-chevron"><Icon name="chevron" size={12}/></span>
+          <Icon name={icon} size={16}/><span className="group-name">{name}</span><span className="group-count">{items.length}</span>
+        </button>
+      </div>
+      {collapsed && <div className="group-overview" aria-label={`${name} clip positions`}>
+        {packTimelineRows(items).flatMap((row, i) => row.map(item => <button key={item.id} className={`group-mark mark-${item.kind}`}
+          style={{left: seconds(item.start) * zoom, width: Math.max(3, seconds(item.duration) * zoom), top: 5 + Math.min(i,3) * 7, height: 5}}
+          title={`${item.name} · ${timecode(item.start)}`} aria-label={`Reveal ${item.name}`}
+          onClick={() => onChoose(item.id)}/>))}
+      </div>}
+    </div>
+    <div id={`timeline-group-${id}`} hidden={collapsed}>{children}</div>
+  </div>;
+}
 function App() {
   const [state, setState] = useState<State>(empty),
     stateRef = useRef(state);
@@ -195,6 +225,8 @@ function App() {
   >(null);
   const [transcriptCollapsed,setTranscriptCollapsed]=useState(localStorage.getItem("transcriptCollapsed")==="true");
   const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [compactTimeline, setCompactTimeline] = useState(localStorage.getItem("compactTimeline") === "true");
   const [previewRate, setPreviewRate] = useState(1);
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [multi, setMulti] = useState<string[]>([]);
@@ -273,10 +305,13 @@ function App() {
     return () => observer.disconnect();
   }, [home, overview]);
   const p = state.project;
+  const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
+  const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
   const total = p ? duration(p) : 0;
   const hasVisualClips = !!p?.clips.some(c => c.motionId ||
     p.assets.some(a => a.id === c.assetId && a.kind !== "audio"));
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(900);
+  const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
   useEffect(() => {
     const element = timelineScroll.current;
     if (!element || home || overview) return;
@@ -296,6 +331,11 @@ function App() {
   }, [p?.id, p?.clips.length, hasVisualClips]);
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
   const activeLayout = p ? evaluateLayout(p, time) : undefined;
+  const defaultLayoutSelected = right === "layout" && !selected && hasVisualClips;
+  const layoutCutRange = selectedLayout ?? (defaultLayoutSelected && p
+    ? layoutGaps(p, total).find(g => time >= g.start && time < g.start + g.duration)
+    : undefined);
+  const canSplitLayout = !!layoutCutRange && time > layoutCutRange.start && time < layoutCutRange.start + layoutCutRange.duration;
   const layoutTarget = selectedLayout;
   const canvas = p ? evaluatedCanvas(p, time) : undefined;
   const gap = p
@@ -316,7 +356,23 @@ function App() {
     setSelected("");
     setLayoutCursor(0);
     setTimelineTool("select");
+    setCollapsedGroups({});
   }, [p?.id]);
+  useEffect(() => {
+    if (!p || !selected) return;
+    const c = p.clips.find(c => c.id === selected);
+    const group = c ? timelineGroupForClip(p, c) : p.layouts?.some(l => l.id === selected) ? "layout" : "captions";
+    setCollapsedGroups(groups => groups[group] ? { ...groups, [group]: false } : groups);
+  }, [selected, p?.id]);
+  function toggleGroup(id: string) { setCollapsedGroups(groups => ({...groups, [id]: !groups[id]})); }
+  function revealGroupedClip(id: string, group: string) {
+    setCollapsedGroups(groups => ({...groups, [group]: false}));
+    setSelected(id); setRight(group === "layout" ? "layout" : "properties");
+    requestAnimationFrame(() => {
+      const node = [...(timelineRef.current?.querySelectorAll<HTMLElement>("[data-clip-id]") ?? [])].find(n => n.dataset.clipId === id);
+      node?.scrollIntoView({block:"nearest", inline:"nearest"}); node?.focus({preventScroll:true});
+    });
+  }
   function openLayout(l?: LayoutSegment, at = time) {
     setRight("layout");
     setSelected(l?.id || "");
@@ -360,8 +416,8 @@ function App() {
     if (result?.project) setSelected(id);
     return result;
   }
-  async function splitLayout(l: LayoutSegment, at: number) {
-    const result = await edit({ type: "layoutSplit", id: l.id, at });
+  async function splitLayout(l: LayoutSegment | undefined, at: number) {
+    const result = await edit({ type: "layoutSplit", id: l?.id, at });
     if (result?.project) {
       const next = evaluateLayout(result.project, at);
       openLayout(next, at);
@@ -584,6 +640,17 @@ function App() {
           revision: stateRef.current.project?.revision,
         });
       }
+      if ((e.key === "Backspace" || e.key === "Delete") && !selected && words.length &&
+          timelineRef.current?.contains(e.target as Node)) {
+        e.preventDefault();
+        if (!e.repeat) {
+          const start = p ? wordRanges(p, words)[0]?.start : undefined;
+          void edit({type:"cutWords", ids:words}).then(result => {
+            if (result) {setWords([]); setTranscriptRange(null); if (start !== undefined) seek(start);}
+          });
+        }
+        return;
+      }
       if ((e.key === "Backspace" || e.key === "Delete") && selected) {
         e.preventDefault();
         if (selectedLayout) void edit({ type: "layoutRemove", id: selected });
@@ -606,18 +673,21 @@ function App() {
             : { type: "duplicate", id: selected },
         );
       }
-      if (e.key === "s" && selected)
-        void edit(
-          selectedLayout
-            ? { type: "layoutSplit", id: selected, at: time }
-            : { type: "split", id: selected, at: time },
-        );
+      if (e.key === "s" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (selectedLayout || defaultLayoutSelected) {
+          if (canSplitLayout) void splitLayout(selectedLayout, time);
+        } else if (clip) void edit({ type: "split", id: selected, at: time });
+      }
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [
+    words,
     selected,
     selectedLayout,
+    defaultLayoutSelected,
+    canSplitLayout,
+    clip,
     busy,
     time,
     home,
@@ -677,7 +747,7 @@ function App() {
   }, [record]);
   return (
     <div
-      className="app"
+      className={"app" + (!home && !overview && !record ? " editor-theme" : "")}
       style={
         {
           "--left-width": leftWidth + "px",
@@ -766,7 +836,7 @@ function App() {
       )}
       <header className="topbar">
         <div className="brand">
-          <img src="./icon.svg" />
+          <img src="./brand-mark.svg" alt="" />
           <span>
             Nami <b>Editor</b>
           </span>
@@ -1086,6 +1156,7 @@ function App() {
                     }}
                   >
                     <Preview
+                      suspended={home || overview}
                       project={p}
                       time={time}
                       playing={playing}
@@ -1132,7 +1203,7 @@ function App() {
                   </div>
                 ) : (
                   <div className="welcome">
-                    <img src="./icon.svg" />
+                    <img src="./brand-mark.svg" alt="" />
                     <span className="eyebrow">NAMI EDITOR</span>
                     <h1>
                       From first take
@@ -1278,6 +1349,44 @@ function App() {
                       {motion ? "EDITABLE COMPOSITION" : "SELECTED CLIP"}
                     </span>
                     <h3>{clip.name}</h3>
+                    {motion && (
+                      <section className="motion-controls" aria-label="Animation controls">
+                        <span className="section-label">ANIMATION</span>
+                        {Object.entries(motion.parameters).map(
+                          ([key, value]) => (
+                            <label className="form-label" key={key}>
+                              {key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase())}
+                              <input
+                                key={motion.id + key + motion.revision}
+                                type={/^#[0-9a-f]{6}$/i.test(String(value)) ? "color" : typeof value === "number" ? "number" : "text"}
+                                step="any"
+                                title={String(value)}
+                                defaultValue={String(value)}
+                                onBlur={(e) => {
+                                  if (typeof value === "number" && !Number.isFinite(e.target.valueAsNumber)) {
+                                    e.target.value = String(value);
+                                    return;
+                                  }
+                                  if (e.target.value !== String(value))
+                                    void edit({
+                                      type: "motionUpdate",
+                                      id: motion.id,
+                                      parameters: { [key]: typeof value === "number" ? e.target.valueAsNumber : e.target.value },
+                                    });
+                                }}
+                              />
+                            </label>
+                          ),
+                        )}
+                        <button
+                          onClick={() =>
+                            send("saveTemplate", { id: motion.id })
+                          }
+                        >
+                          Save as template…
+                        </button>
+                      </section>
+                    )}
                     {(clip.motionId ||
                       p?.assets.find((a) => a.id === clip.assetId)?.kind !==
                         "audio") && (
@@ -1438,38 +1547,6 @@ function App() {
                         <option value="cover">Fill & crop</option>
                       </select>
                     </label>
-                    {motion && (
-                      <>
-                        <div className="divider" />
-                        <span className="section-label">MOTION PARAMETERS</span>
-                        {Object.entries(motion.parameters).map(
-                          ([key, value]) => (
-                            <label className="form-label" key={key}>
-                              {key}
-                              <input
-                                key={motion.id + key + motion.revision}
-                                defaultValue={String(value)}
-                                onBlur={(e) => {
-                                  if (e.target.value !== String(value))
-                                    void edit({
-                                      type: "motionUpdate",
-                                      id: motion.id,
-                                      parameters: { [key]: e.target.value },
-                                    });
-                                }}
-                              />
-                            </label>
-                          ),
-                        )}
-                        <button
-                          onClick={() =>
-                            send("saveTemplate", { id: motion.id })
-                          }
-                        >
-                          Save as template…
-                        </button>
-                      </>
-                    )}
                     <div className="divider" />
                     <button
                       className="danger"
@@ -1770,7 +1847,7 @@ function App() {
             />
           )}
           <section
-            className={`timeline tool-${timelineTool}`}
+            className={`timeline tool-${timelineTool} ${compactTimeline ? "timeline-compact" : ""}`}
             ref={timelineRef}
             tabIndex={0}
             onMouseDownCapture={(e) => {
@@ -1829,9 +1906,9 @@ function App() {
                 </button>
                 <span className="muted">{p?.clips.length || 0} clips</span>
                 <button
-                  disabled={(!clip && !selectedLayout) || busy}
+                  disabled={busy || (selectedLayout || defaultLayoutSelected ? !canSplitLayout : !clip)}
                   onClick={() =>
-                    selectedLayout
+                    selectedLayout || defaultLayoutSelected
                       ? splitLayout(selectedLayout, time)
                       : edit({ type: "split", id: selected, at: time })
                   }
@@ -1888,6 +1965,13 @@ function App() {
                     ×
                   </button>
                 )}
+                <button aria-label="Toggle all track groups" title="Expand or collapse all track groups"
+                  onClick={() => setCollapsedGroups(Object.values(collapsedGroups).some(Boolean) ? {} : {visual:true,audio:true,captions:true,layout:true})}>
+                  <Icon name="layers" size={15}/>{Object.values(collapsedGroups).some(Boolean) ? "Expand" : "Collapse"}
+                </button>
+                <button aria-pressed={compactTimeline} aria-label="Compact timeline" onClick={() => {
+                  setCompactTimeline(v => { localStorage.setItem("compactTimeline", String(!v)); return !v; });
+                }}>Compact</button>
                 <span className="revision">
                   {p ? `r${p.revision}` : "No project"}
                 </span>
@@ -1897,6 +1981,7 @@ function App() {
               className="timeline-scroll"
               ref={timelineScroll}
               onScroll={(e) => {
+                setTimelineScrollLeft(e.currentTarget.scrollLeft);
                 if (layoutScroll.current)
                   layoutScroll.current.scrollLeft = e.currentTarget.scrollLeft;
               }}
@@ -1933,6 +2018,10 @@ function App() {
                   )}
                 </div>
                 {!!p?.captions?.length && (
+                  <TimelineGroup id="captions" name="Captions" icon="text" zoom={zoom}
+                    items={p.captions.map(c => ({...c, name:c.text, kind:"caption"}))}
+                    collapsed={!!collapsedGroups.captions} onToggle={() => toggleGroup("captions")}
+                    onChoose={id => revealGroupedClip(id, "captions")}>
                   <div className="track track-captions">
                     <div className="track-label">CC Captions</div>
                     {p.captions.map((c) => (
@@ -1976,24 +2065,29 @@ function App() {
                       />
                     ))}
                   </div>
+                  </TimelineGroup>
                 )}
+                {(["visual", "audio"] as const).map(group => {
+                  const tracks = (p?.tracks ?? []).filter(track => (track.kind === "audio") === (group === "audio")
+                    && (track.id !== "audio" || p?.clips.some(c => c.trackId === "audio")));
+                  if (!tracks.length) return null;
+                  const items = (p?.clips ?? []).filter(c => tracks.some(t => t.id === c.trackId))
+                    .map(c => ({...c, kind: c.motionId ? "motion" : group === "audio" ? "audio" : "video"}));
+                  return <TimelineGroup key={group} id={group} name={group === "visual" ? "Visuals" : "Audio"}
+                    icon={group === "visual" ? "layers" : "audio"} items={items} zoom={zoom}
+                    collapsed={!!collapsedGroups[group]} onToggle={() => toggleGroup(group)} onChoose={id => revealGroupedClip(id, group)}>
                 {(
-                  p?.tracks || [
-                    { id: "video", name: "Screen", kind: "video" },
-                    { id: "camera", name: "Camera", kind: "video" },
-                    { id: "motion", name: "Overlay 1", kind: "motion" },
-                    { id: "audio", name: "Audio", kind: "audio" },
-                  ]
+                  tracks
                 )
                   .filter(
                     (track) =>
                       track.id !== "audio" ||
                       p?.clips.some((c) => c.trackId === "audio"),
                   )
-                  .map((track) => (
+                  .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
                     <div
-                      className={`track track-${track.kind}`}
-                      key={track.id}
+                      className={`track track-${track.kind} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length) ? "track-with-words" : ""}`}
+                      key={`${track.id}-${rowIndex}`}
                       data-track-id={track.id}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -2026,7 +2120,7 @@ function App() {
                           }
                           size={14}
                         />
-                        <span>{track.name}</span>
+                        <span title={rowIndex ? `${track.name} · overlapping clips, same track controls` : track.name}>{track.name}{rowIndex > 0 ? ` · ${rowIndex + 1}` : ""}</span>
                         <div className="track-buttons">
                           <button
                             title={track.muted ? "Unmute track" : "Mute track"}
@@ -2060,26 +2154,33 @@ function App() {
                           )}
                         </div>
                       </div>
-                      {p?.clips
-                        .filter((c) => c.trackId === track.id)
-                        .map((c) => (
+                      {row.map((c) => (
                           <TimelineClip
                             key={c.id}
                             clip={c}
+                            timelineWords={timelineWordsByClip.get(c.id)}
+                            selectedWords={words}
+                            onWordsSelect={(chosen, extend) => {
+                              const ids = extend ? [...new Set([...words, ...chosen.map(w => w.key)])] : chosen.map(w => w.key);
+                              setWords(ids); setSelected(""); setMulti([]);
+                              const ranges = wordRanges(p!, ids);
+                              setTranscriptRange(ranges.length ? {start:ranges[0].start, end:ranges.at(-1)!.end} : null);
+                              if (chosen.length) seek(chosen[0].start);
+                            }}
                             cutMode={timelineTool === "blade"}
-                            fps={p.canvas.fps}
+                            fps={p?.canvas.fps}
                             onCut={(at) =>
                               edit({ type: "split", id: c.id, at })
                             }
-                            asset={p.assets.find((a) => a.id === c.assetId)}
+                            asset={p?.assets.find((a) => a.id === c.assetId)}
                             sourceDuration={
                               c.motionId
-                                ? p.motions.find((m) => m.id === c.motionId)
+                                ? p?.motions.find((m) => m.id === c.motionId)
                                     ?.duration
-                                : p.assets.find((a) => a.id === c.assetId)
+                                : p?.assets.find((a) => a.id === c.assetId)
                                       ?.kind === "image"
                                   ? Infinity
-                                  : p.assets.find((a) => a.id === c.assetId)
+                                  : p?.assets.find((a) => a.id === c.assetId)
                                       ?.duration
                             }
                             zoom={zoom}
@@ -2100,6 +2201,7 @@ function App() {
                               });
                             }}
                             onSelect={(add) => {
+                              setWords([]); setTranscriptRange(null);
                               setMulti(
                                 add
                                   ? Array.from(
@@ -2121,7 +2223,9 @@ function App() {
                           />
                         ))}
                     </div>
-                  ))}
+                  )))}
+                  </TimelineGroup>;
+                })}
                 {transcriptRange && rangeIn===null && <div className="timeline-range transcript-timeline-range"
                   style={{left:144+seconds(transcriptRange.start)*zoom,width:seconds(transcriptRange.end-transcriptRange.start)*zoom}}/>}
                 {p?.removedMedia?.filter(c=>!c.parentId).map(c=><button key={c.id} className="timeline-cut-marker"
@@ -2139,16 +2243,13 @@ function App() {
                     }}
                   />
                 )}
-                <div
-                  className="playhead"
-                  style={{ left: 144 + seconds(time) * zoom }}
-                >
-                  <span />
+                <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${144 + timelineScrollLeft}px)`}} aria-hidden="true">
+                  <div className="playhead" style={{ left: 144 + seconds(time) * zoom }}><span /></div>
                 </div>
               </div>
             </div>
             {hasVisualClips && <div
-              className="timeline-layout-scroll"
+              className={`timeline-layout-scroll ${collapsedGroups.layout ? "layout-collapsed" : ""}`}
               style={{ width: timelineViewportWidth }}
               ref={layoutScroll}
               onWheel={(e) => {
@@ -2157,13 +2258,15 @@ function App() {
                     e.deltaX || (e.shiftKey ? e.deltaY : 0);
               }}
             >
-              <div
-                className="track track-layouts"
-                style={{ width: timelineWidth }}
-              >
+              <div className="layout-timeline-content" style={{width:timelineWidth}}>
+              <TimelineGroup id="layout" name="Layout" icon="layout" zoom={zoom}
+                items={(p?.layouts ?? []).map(l => ({...l,name:l.name || "Layout",kind:"layout"}))}
+                collapsed={!!collapsedGroups.layout} onToggle={() => toggleGroup("layout")}
+                onChoose={id => { const l = p?.layouts?.find(l => l.id === id); if (l) {setCollapsedGroups(g=>({...g,layout:false})); openLayout(l);} }}>
+              <div className="track track-layouts">
                 <div className="track-label">
                   <Icon name="layout" size={14} />
-                  <span>Layout</span>
+                  <span>Framing</span>
                   <button
                     title={
                       activeLayout
@@ -2179,18 +2282,11 @@ function App() {
                 </div>
                 {p &&
                   layoutGaps(p, total).map((g) => (
-                    <button
-                      className="layout-gap"
-                      key={g.start}
-                      style={{
-                        left: 144 + seconds(g.start) * zoom,
-                        width: Math.max(8, seconds(g.duration) * zoom),
-                      }}
-                      title="Default layout · click to choose a layout for this range"
-                      onClick={() => openLayout(undefined, g.start)}
-                    >
-                      Default layout
-                    </button>
+                    <DefaultLayoutClip key={g.start} range={g} zoom={zoom} fps={p.canvas.fps}
+                      cutMode={timelineTool === "blade"} disabled={busy}
+                      selected={defaultLayoutSelected && layoutCursor >= g.start && layoutCursor < g.start + g.duration}
+                      cursor={time} onSelect={at => openLayout(undefined, at)}
+                      onCut={at => splitLayout(undefined, at)} />
                   ))}
                 {(p?.layouts || []).map((l) => (
                   <TimelineClip
@@ -2234,10 +2330,11 @@ function App() {
                     }}
                   />
                 ))}
-                <div
-                  className="playhead"
-                  style={{ left: 144 + seconds(time) * zoom }}
-                />
+              </div>
+              </TimelineGroup>
+              <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${144 + timelineScrollLeft}px)`}} aria-hidden="true">
+                <div className="playhead" style={{left: 144 + seconds(time) * zoom}} />
+              </div>
               </div>
             </div>}
           </section>
@@ -2405,6 +2502,7 @@ function Field({
   );
 }
 function Preview({
+  suspended,
   previewRate,
   project,
   time,
@@ -2414,6 +2512,7 @@ function Preview({
   disabled,
   patch,
 }: {
+  suspended: boolean;
   previewRate: number;
   disabled: boolean;
   patch: (id: string, value: Partial<Clip>) => unknown;
@@ -2427,10 +2526,11 @@ function Preview({
   const caption = activeCaption(project, time, segments);
   return (
     <>
-      {activeClips(project, time).map((original) => {
+      {previewClips(project, time, experimentalMotionPlayer).map((original) => {
+        const active = time >= original.start && time < original.start + original.duration;
         const c = evaluatedClip(project, original, time);
         const track = project.tracks.find((t) => t.id === c.trackId);
-        const visible = !track?.hidden && c.layoutVisible !== false;
+        const visible = active && !track?.hidden && c.layoutVisible !== false;
         const a = project.assets.find((a) => a.id === c.assetId),
           m = project.motions.find((m) => m.id === c.motionId);
         return (
@@ -2439,18 +2539,20 @@ function Preview({
             clip={c}
             time={time}
             hidden={!visible}
+            warm={experimentalMotionPlayer && !!m && !active}
             asset={a}
             canvas={project.canvas}
-            selected={selected === c.id}
-            disabled={disabled}
+            selected={active && selected === c.id}
+            disabled={disabled || !active}
             select={() => select(c.id)}
             patch={(v) => patch(c.id, v)}
           >
             {m ? (
               experimentalMotionPlayer ? <MotionPlayer
+                suspended={suspended}
                 motion={m}
-                time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
-                playing={playing}
+                time={motionPreviewTime(c, time)}
+                playing={playing && visible}
                 rate={(c.speed ?? 1) * previewRate}
               /> : <MotionFrame
                 motion={m}
@@ -2562,6 +2664,29 @@ function MotionFrame({ motion, time }: { motion: Motion; time: number }) {
     />
   );
 }
+function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut}: {
+  range: {start: number; duration: number}; zoom: number; fps: number;
+  cutMode: boolean; disabled: boolean; selected: boolean; cursor: number;
+  onSelect: (at: number) => void; onCut: (at: number) => unknown;
+}) {
+  const [hoverCut, setHoverCut] = useState<number | null>(null);
+  const atPointer = (e: React.MouseEvent<HTMLButtonElement>) =>
+    bladeTime(range.start, range.duration, e.clientX - e.currentTarget.getBoundingClientRect().left, zoom, fps);
+  return <button className={`layout-gap ${selected ? "selected" : ""}`} disabled={disabled}
+    style={{left: 144 + seconds(range.start) * zoom, width: Math.max(8, seconds(range.duration) * zoom)}}
+    aria-label="Default layout" aria-pressed={selected} data-cuttable="true"
+    title={cutMode ? "Cut default layout" : "Default layout · select to edit or split"}
+    onMouseMove={e => { if (cutMode) setHoverCut(atPointer(e)); }} onMouseLeave={() => setHoverCut(null)}
+    onClick={e => {
+      if (cutMode && e.detail !== 0) { const at = atPointer(e); if (at !== null) onCut(at); }
+      else onSelect(e.detail !== 0 ? atPointer(e) ?? range.start
+        : cursor >= range.start && cursor < range.start + range.duration ? cursor : range.start);
+    }}>
+    Default layout
+    {cutMode && hoverCut !== null && <i className="blade-guide" style={{left: seconds(hoverCut - range.start) * zoom}} />}
+  </button>;
+}
+
 function TimelineClip({
   cutMode = false,
   fps = 30,
@@ -2569,6 +2694,7 @@ function TimelineClip({
   onContextMenu,
   clip,
   sourceDuration = Infinity,
+  timelineWords = [], selectedWords = [], onWordsSelect,
   asset,
   zoom,
   selected,
@@ -2582,6 +2708,9 @@ function TimelineClip({
   onCut?: (time: number) => unknown;
   clip: Clip;
   sourceDuration?: number;
+  timelineWords?: TimelineWord[];
+  selectedWords?: string[];
+  onWordsSelect?: (words: TimelineWord[], extend: boolean) => void;
   asset?: Project["assets"][number];
   zoom: number;
   selected: boolean;
@@ -2591,6 +2720,7 @@ function TimelineClip({
   onSeek: (time: number) => void;
   onPatch: (value: Partial<Clip>) => unknown;
 }) {
+  const wordBlocks = useMemo(() => timelineWordBlocks(timelineWords, zoom), [timelineWords, zoom]);
   const [hoverCut, setHoverCut] = useState<number | null>(null);
   const [delta, setDelta] = useState(0),
     [mode, setMode] = useState("move");
@@ -2675,7 +2805,7 @@ function TimelineClip({
     len = preview.duration;
   return (
     <div
-      className={`timeline-clip ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
+      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
       style={{
         left: 144 + seconds(startTime) * zoom,
         width: Math.max(8, seconds(len) * zoom),
@@ -2684,6 +2814,7 @@ function TimelineClip({
       role="button"
       tabIndex={0}
       aria-label={clip.name}
+      title={clip.name}
       aria-pressed={selected}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
@@ -2723,6 +2854,18 @@ function TimelineClip({
           duration={Math.round(len * (clip.speed ?? 1))}
         />
       )}
+      {!!wordBlocks.length && <div className="timeline-word-strip" aria-label="Timed transcript">
+        {wordBlocks.map(block => <button key={block.words[0].key}
+          className={block.words.some(w => selectedWords.includes(w.key)) ? "chosen" : ""}
+          style={{left:seconds(block.start-clip.start)*zoom, width:Math.max(1,seconds(block.end-block.start)*zoom)}}
+          title={`${block.text} · ${timecode(block.start)}–${timecode(block.end)}${block.words.some(w=>w.timingUncertain) ? " · Uncertain timing" : ""}`}
+          aria-label={`${block.text}, ${timecode(block.start)}`} disabled={disabled}
+          onMouseDown={e => { if (!cutMode) e.stopPropagation(); }}
+          onKeyDown={e => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
+          onClick={e => { e.stopPropagation(); if (!cutMode) onWordsSelect?.(block.words,e.shiftKey); }}>
+          {block.text}
+        </button>)}
+      </div>}
       <span className="clip-icon">
         {clip.motionId ? "✧" : asset?.kind === "audio" ? "∿" : "▣"}
       </span>

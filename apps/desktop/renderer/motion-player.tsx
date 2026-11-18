@@ -1,92 +1,68 @@
 import { useEffect, useRef, useState } from "react";
 import { HyperframesPlayer } from "@hyperframes/player";
-import type { Motion } from "../../../packages/project-core/index";
+import { MotionPreviewSession, type PreviewState, type PreviewStatus } from "../../../packages/motion/preview-session";
 
-/** Nami owns time, edits and media. The player only renders isolated motion. */
-export function MotionPlayer({ motion, time, playing, rate }: {
-  motion: Motion; time: number; playing: boolean; rate: number;
-}) {
+/** Nami owns time, edits and media. Each motion document stays opaque and silent. */
+export function MotionPlayer(props: PreviewState) {
   const host = useRef<HTMLDivElement>(null);
-  const player = useRef<HyperframesPlayer | null>(null);
-  const usable = useRef(false);
-  const latest = useRef({ motion, time, playing, rate });
-  latest.current = { motion, time, playing, rate };
-  const [status, setStatus] = useState("Loading animation…");
-  const [failed, setFailed] = useState(false);
-
-  const sync = () => {
-    const p = player.current;
-    if (!p?.ready || !usable.current) return;
-    const v = latest.current;
-    p.iframeElement.contentWindow?.postMessage({
-      kind: "nami:parameters", parameters: v.motion.parameters,
-    }, "*");
-    p.playbackRate = v.rate;
-    if (!v.playing) {
-      p.pause();
-      p.seek(v.time);
-    } else {
-      // Let the runtime paint between Nami's UI ticks. Re-anchor on jumps/drift.
-      if (p.paused || Math.abs(p.currentTime - v.time) > 0.15) p.seek(v.time);
-      if (p.paused) p.play();
-    }
-  };
-
+  const session = useRef<MotionPreviewSession | null>(null);
+  const [status, setStatus] = useState<PreviewStatus>({ kind: "loading", retained: false });
   useEffect(() => {
-    const p = new HyperframesPlayer();
-    player.current = p;
-    usable.current = false;
-    let bridgeReady = false;
-    setFailed(false);
-    setStatus("Loading animation…");
-    // Set sandbox policy before connecting or assigning a source.
-    p.setAttribute("sandbox-origin", "opaque");
-    p.setAttribute("audio-locked", "");
-    p.setAttribute("disable-click-to-play", "");
-    p.setAttribute("disable-fullscreen", "");
-    p.setAttribute("assets-loading-ui", "none");
-    p.setAttribute("shader-loading", "none");
-    p.setAttribute("aria-label", motion.name);
-    p.style.cssText = "display:block;width:100%;height:100%;background:transparent;pointer-events:none";
-    p.iframeElement.title = motion.name;
-    const ready = () => {
-      if (!p.ready || !bridgeReady) return;
-      usable.current = true;
-      setStatus("");
-      sync();
-    };
-    const error = (event: Event) => {
-      usable.current = false;
-      p.pause();
-      setFailed(true);
-      setStatus((event as CustomEvent).detail?.message || "Animation could not load.");
-    };
-    const message = (event: MessageEvent) => {
-      if (event.source !== p.iframeElement.contentWindow) return;
-      if (event.data?.kind === "nami:ready") { bridgeReady = true; ready(); }
-      if (event.data?.kind === "nami:motion-error") {
-        error(new CustomEvent("error", { detail: { message: event.data.message } }));
-      }
-    };
-    p.addEventListener("ready", ready);
-    p.addEventListener("error", error);
-    window.addEventListener("message", message);
-    p.setAttribute("src", `nami-motion://composition/${encodeURIComponent(motion.id)}?revision=${motion.revision}`);
-    host.current!.append(p);
-    return () => {
-      window.removeEventListener("message", message);
-      p.removeEventListener("ready", ready);
-      p.removeEventListener("error", error);
-      p.pause();
-      p.remove();
-      player.current = null;
-    };
-    // Parameters/revision changes are delivered by message, not document reload.
-  }, [motion.id, motion.source]);
-
-  useEffect(sync, [time, playing, rate, motion.revision]);
-  return <div className="motion-player" style={{ position: "relative", width: "100%", height: "100%" }}>
-    <div ref={host} style={{ position: "absolute", inset: 0, visibility: failed ? "hidden" : undefined }} />
-    {status && <div role={failed ? "alert" : "status"} style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", padding: 16, color: "white", background: "#16181ee8", fontSize: 14 }}>{status}</div>}
+    const controller = new MotionPreviewSession((motion, receive) => {
+      const p = new HyperframesPlayer();
+      p.setAttribute("sandbox-origin", "opaque");
+      p.setAttribute("audio-locked", "");
+      p.setAttribute("disable-click-to-play", "");
+      p.setAttribute("disable-fullscreen", "");
+      p.setAttribute("assets-loading-ui", "none");
+      p.setAttribute("shader-loading", "none");
+      p.setAttribute("aria-label", motion.name);
+      p.style.cssText = "position:absolute;inset:0;display:block;width:100%;height:100%;opacity:0;background:transparent;pointer-events:none";
+      p.iframeElement.title = motion.name;
+      const ready = () => receive({ kind: "ready" });
+      const painted = () => receive({ kind: "painted" });
+      const error = (event: Event) => receive({ kind: "error", message: (event as CustomEvent).detail?.message || "Animation could not load." });
+      const message = (event: MessageEvent) => {
+        if (event.source !== p.iframeElement.contentWindow) return;
+        if (event.data?.kind === "nami:ready") receive({ kind: "bridge" });
+        if (event.data?.kind === "nami:frame") receive({ kind: "frame", requestId: event.data.requestId });
+        if (event.data?.kind === "nami:motion-error") receive({ kind: "error", message: String(event.data.message) });
+      };
+      p.addEventListener("ready", ready);
+      p.addEventListener("painted", painted);
+      p.addEventListener("error", error);
+      window.addEventListener("message", message);
+      p.setAttribute("src", `nami-motion://composition/${encodeURIComponent(motion.id)}?revision=${motion.revision}`);
+      host.current!.append(p);
+      return {
+        get currentTime() { return p.currentTime; },
+        get paused() { return p.paused; },
+        rate: value => { if (p.playbackRate !== value) p.playbackRate = value; },
+        pause: () => { if (!p.paused) p.pause(); },
+        play: () => p.play(), seek: time => p.seek(time),
+        post: data => p.iframeElement.contentWindow?.postMessage(data, "*"),
+        show: visible => { p.style.opacity = visible ? "1" : "0"; },
+        destroy: () => {
+          window.removeEventListener("message", message);
+          p.removeEventListener("ready", ready);
+          p.removeEventListener("painted", painted);
+          p.removeEventListener("error", error);
+          p.pause();
+          p.remove();
+        },
+      };
+    }, setStatus);
+    session.current = controller;
+    return () => { controller.dispose(); session.current = null; };
+  }, []);
+  useEffect(() => session.current?.update(props), [props.motion, props.time, props.playing, props.rate, props.suspended]);
+  const message = status.kind === "error"
+    ? `${status.retained ? "Showing previous version. " : ""}${status.message}`
+    : status.kind === "updating" ? "Updating animation · showing previous version" : "Preparing animation…";
+  return <div className="motion-player" data-state={status.kind} data-load-ms={status.loadMs} data-swap-ms={status.swapMs}
+    style={{ position: "relative", width: "100%", height: "100%" }}>
+    <div ref={host} style={{ position: "absolute", inset: 0 }} />
+    {status.kind !== "ready" && <div role={status.kind === "error" ? "alert" : "status"}
+      style={{ position: "absolute", ...(status.retained ? { bottom: 8, left: 8, right: 8, borderRadius: 6 } : { inset: 0 }), display: "grid", placeItems: "center", padding: 12, color: "white", background: "#16181ee8", fontSize: 12 }}>{message}</div>}
   </div>;
 }

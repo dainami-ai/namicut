@@ -223,7 +223,7 @@ export function LayoutPanel({
                 id: "s",
                 trackId: "video",
                 start: 0,
-                duration: Math.max(end, 1),
+                duration: 1,
                 rect: fullRect(),
                 fit: "cover",
                 volume: 1,
@@ -235,7 +235,7 @@ export function LayoutPanel({
                 id: "c",
                 trackId: "camera",
                 start: 0,
-                duration: Math.max(end, 1),
+                duration: 1,
                 rect: fullRect(),
                 fit: "cover",
                 volume: 1,
@@ -246,8 +246,10 @@ export function LayoutPanel({
             ],
           },
           p.id,
-          start,
-          end,
+          // Unavailable-card thumbnails use their own nonempty sample range.
+          // A split/undo can briefly leave the inspector at an empty gap.
+          0,
+          1,
         ),
         unavailable:
           p.id === "camera"
