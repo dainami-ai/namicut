@@ -121,6 +121,47 @@ test("layouts split, update, duplicate and remove through validated commands", (
   p = apply(p, { type: "layoutRemove", id: "layout" }, p.revision);
   assert.equal(evaluateLayout(p, ticks(3)), undefined);
 });
+test("splitting a default layout preserves per-clip framing and edits only the chosen half", () => {
+  const original = project();
+  original.clips[0].duration = ticks(5);
+  original.clips.push({...original.clips[0], id: "second", start: ticks(5), in: ticks(5), duration: ticks(7), rect});
+  original.canvas.background = "#234567";
+  const before = structuredClone(original);
+  let p = apply(original, {type: "layoutSplit", at: ticks(4)}, original.revision);
+  assert.equal(p.revision, original.revision + 1);
+  assert.deepEqual(original, before);
+  assert.deepEqual(p.clips, original.clips);
+  assert.deepEqual(p.layouts!.map(l => [l.start, l.duration]), [[0, ticks(4)], [ticks(4), ticks(8)]]);
+  assert.notEqual(p.layouts![0].id, p.layouts![1].id);
+  for (const t of [0, ticks(4)-1, ticks(4), ticks(5), ticks(12)-1]) {
+    assert.deepEqual(evaluatedCanvas(p,t), evaluatedCanvas(original,t));
+    for (const c of original.clips) assert.deepEqual(evaluatedClip(p,c,t), evaluatedClip(original,c,t));
+  }
+  p = apply(p, {type: "layoutUpdate", id: p.layouts![1].id, value: {background: "#abcdef", screen: {rect}}}, p.revision);
+  assert.deepEqual(evaluatedCanvas(p,ticks(3)), original.canvas);
+  assert.equal(evaluatedCanvas(p,ticks(4)).background,"#abcdef");
+  assert.deepEqual(evaluatedClip(p,p.clips[0],ticks(3)),original.clips[0]);
+  assert.deepEqual(evaluatedClip(p,p.clips[0],ticks(4)).rect,rect);
+  assert.deepEqual(p.clips, original.clips);
+});
+test("default layout splits respect gap bounds, revision checks and invalid times", () => {
+  const p = add(project());
+  const before = structuredClone(p);
+  for (const at of [0, ticks(2), ticks(3), ticks(6), ticks(12), ticks(13), -1, NaN, Infinity, 0.5]) {
+    assert.throws(() => apply(p, {type: "layoutSplit", at}, p.revision), /default layout range/);
+    assert.deepEqual(p,before);
+  }
+  assert.throws(() => apply(p, {type: "layoutSplit", at: ticks(8)}, p.revision-1), /Project changed/);
+  assert.throws(() => apply(p, {type: "layoutSplit", id: "missing", at: ticks(8)}, p.revision), /Layout not found/);
+  for (const at of [ticks(1), ticks(8)]) {
+    const q = apply(p, {type: "layoutSplit", at}, p.revision);
+    assert.deepEqual(q.layouts![0],p.layouts![0]);
+    assert.equal(q.layouts!.length,3);
+    assert.deepEqual(layoutGaps(q,ticks(12)),at===ticks(1)?[{start:ticks(6),duration:ticks(6)}]:[{start:0,duration:ticks(2)}]);
+    validate(q);
+  }
+});
+
 test("ripple and non-ripple cuts split layout spans consistently with source edits", () => {
   for (const ripple of [true, false]) {
     const p = apply(

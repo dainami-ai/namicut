@@ -20,6 +20,7 @@ export function CanvasLayer({
   selected,
   disabled,
   hidden,
+  warm = false,
   select,
   patch,
   children,
@@ -31,6 +32,7 @@ export function CanvasLayer({
   selected: boolean;
   disabled: boolean;
   hidden?: boolean;
+  warm?: boolean;
   select: () => void;
   patch: (v: Partial<Clip>) => void;
   children: React.ReactNode;
@@ -177,6 +179,7 @@ export function CanvasLayer({
   return (
     <div
       ref={ref}
+      aria-hidden={hidden || undefined}
       className={
         "canvas-object " + (selected && !disabled ? "selected-object" : "")
       }
@@ -185,9 +188,10 @@ export function CanvasLayer({
         top: rect.y * 100 + "%",
         width: rect.width * 100 + "%",
         height: rect.height * 100 + "%",
-        pointerEvents: asset?.kind === "audio" ? "none" : undefined,
+        pointerEvents: hidden || asset?.kind === "audio" ? "none" : undefined,
         ...transitionStyle(clip, time),
-        visibility: hidden ? "hidden" : undefined,
+        visibility: hidden && !warm ? "hidden" : undefined,
+        ...(warm ? { opacity: 0 } : {}),
       }}
       onMouseDown={(e) => start(e, "move")}
     >

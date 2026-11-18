@@ -7,6 +7,8 @@ import {
   wallpaperFormats,
   type WallpaperSelection,
 } from "../../packages/project-core/backgrounds";
+import { experimentalMotionPlayer } from "../../packages/motion/config";
+import { MOTION_CSP } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { registerLocation } from "../../packages/project-core/project-locations";
 import {
@@ -177,7 +179,7 @@ function state() {
       },
       crop: "normalized source rectangle",
       layout:
-        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id,at}; layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Uncovered ranges use base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
+        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id?,at} (omit id to split a default gap into two inherited sections atomically); layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Uncovered ranges use base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
       recording: "human-controlled desktop selection",
       exports: {
         video:
@@ -1263,6 +1265,7 @@ async function dispatch(
               (text) => report("preparing", undefined, text),
               {
                 ...settings,
+                motionRuntime,
                 output: partial,
                 signal: controller.signal,
                 onPercent: progress,
@@ -1535,7 +1538,9 @@ async function disableMcp() {
   if (mcpFile) await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => stopPreview());
+let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
+  if (experimentalMotionPlayer) motionRuntime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
   protocol.handle("nami-motion", (request) => {
     const u = new URL(request.url);
     const m =
@@ -1543,11 +1548,11 @@ app.whenReady().then(async () => {
       templatePreviews.get(u.pathname.slice(1));
     if (u.hostname !== "composition" || !m)
       return new Response("", { status: 404 });
-    return new Response(frameDocument(m), {
+    return new Response(frameDocument(m, motionRuntime), {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "Content-Security-Policy":
-          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'",
+          MOTION_CSP,
       },
     });
   });

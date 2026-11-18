@@ -3,7 +3,7 @@ import {
   type SpeechAnalysis,
   clipQuiet,
 } from "./speech";
-import { cutLayouts, validateLayouts } from "./layouts";
+import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -175,7 +175,7 @@ export type Command =
       resetBackground?: boolean;
       value: Partial<Omit<LayoutSegment, "id">>;
     }
-  | { type: "layoutSplit"; id: string; at: number }
+  | { type: "layoutSplit"; id?: string; at: number }
   | { type: "layoutDuplicate"; id: string; start?: number }
   | { type: "layoutRemove"; id: string }
   | { type: "layoutBackgroundReset"; id: string }
@@ -1172,6 +1172,18 @@ export function apply(
       break;
     }
     case "layoutSplit": {
+      // An omitted ID splits the uncovered range in one revision/undo entry.
+      // Empty overrides retain each clip's own framing and the base canvas.
+      if (command.id === undefined) {
+        const gap = layoutGaps(p, duration(p)).find(g =>
+          command.at > g.start && command.at < g.start + g.duration);
+        assert(time(command.at) && gap, "Split must be inside a default layout range");
+        (p.layouts ||= []).push(
+          { id: uid(), name: "Layout", start: gap.start, duration: command.at - gap.start },
+          { id: uid(), name: "Layout", start: command.at, duration: gap.start + gap.duration - command.at },
+        );
+        break;
+      }
       const layout = p.layouts?.find((l) => l.id === command.id);
       assert(layout, "Layout not found");
       assert(

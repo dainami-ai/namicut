@@ -1,0 +1,68 @@
+import { useEffect, useRef, useState } from "react";
+import { HyperframesPlayer } from "@hyperframes/player";
+import { MotionPreviewSession, type PreviewState, type PreviewStatus } from "../../../packages/motion/preview-session";
+
+/** Nami owns time, edits and media. Each motion document stays opaque and silent. */
+export function MotionPlayer(props: PreviewState) {
+  const host = useRef<HTMLDivElement>(null);
+  const session = useRef<MotionPreviewSession | null>(null);
+  const [status, setStatus] = useState<PreviewStatus>({ kind: "loading", retained: false });
+  useEffect(() => {
+    const controller = new MotionPreviewSession((motion, receive) => {
+      const p = new HyperframesPlayer();
+      p.setAttribute("sandbox-origin", "opaque");
+      p.setAttribute("audio-locked", "");
+      p.setAttribute("disable-click-to-play", "");
+      p.setAttribute("disable-fullscreen", "");
+      p.setAttribute("assets-loading-ui", "none");
+      p.setAttribute("shader-loading", "none");
+      p.setAttribute("aria-label", motion.name);
+      p.style.cssText = "position:absolute;inset:0;display:block;width:100%;height:100%;opacity:0;background:transparent;pointer-events:none";
+      p.iframeElement.title = motion.name;
+      const ready = () => receive({ kind: "ready" });
+      const painted = () => receive({ kind: "painted" });
+      const error = (event: Event) => receive({ kind: "error", message: (event as CustomEvent).detail?.message || "Animation could not load." });
+      const message = (event: MessageEvent) => {
+        if (event.source !== p.iframeElement.contentWindow) return;
+        if (event.data?.kind === "nami:ready") receive({ kind: "bridge" });
+        if (event.data?.kind === "nami:frame") receive({ kind: "frame", requestId: event.data.requestId });
+        if (event.data?.kind === "nami:motion-error") receive({ kind: "error", message: String(event.data.message) });
+      };
+      p.addEventListener("ready", ready);
+      p.addEventListener("painted", painted);
+      p.addEventListener("error", error);
+      window.addEventListener("message", message);
+      p.setAttribute("src", `nami-motion://composition/${encodeURIComponent(motion.id)}?revision=${motion.revision}`);
+      host.current!.append(p);
+      return {
+        get currentTime() { return p.currentTime; },
+        get paused() { return p.paused; },
+        rate: value => { if (p.playbackRate !== value) p.playbackRate = value; },
+        pause: () => { if (!p.paused) p.pause(); },
+        play: () => p.play(), seek: time => p.seek(time),
+        post: data => p.iframeElement.contentWindow?.postMessage(data, "*"),
+        show: visible => { p.style.opacity = visible ? "1" : "0"; },
+        destroy: () => {
+          window.removeEventListener("message", message);
+          p.removeEventListener("ready", ready);
+          p.removeEventListener("painted", painted);
+          p.removeEventListener("error", error);
+          p.pause();
+          p.remove();
+        },
+      };
+    }, setStatus);
+    session.current = controller;
+    return () => { controller.dispose(); session.current = null; };
+  }, []);
+  useEffect(() => session.current?.update(props), [props.motion, props.time, props.playing, props.rate, props.suspended]);
+  const message = status.kind === "error"
+    ? `${status.retained ? "Showing previous version. " : ""}${status.message}`
+    : status.kind === "updating" ? "Updating animation · showing previous version" : "Preparing animation…";
+  return <div className="motion-player" data-state={status.kind} data-load-ms={status.loadMs} data-swap-ms={status.swapMs}
+    style={{ position: "relative", width: "100%", height: "100%" }}>
+    <div ref={host} style={{ position: "absolute", inset: 0 }} />
+    {status.kind !== "ready" && <div role={status.kind === "error" ? "alert" : "status"}
+      style={{ position: "absolute", ...(status.retained ? { bottom: 8, left: 8, right: 8, borderRadius: 6 } : { inset: 0 }), display: "grid", placeItems: "center", padding: 12, color: "white", background: "#16181ee8", fontSize: 12 }}>{message}</div>}
+  </div>;
+}

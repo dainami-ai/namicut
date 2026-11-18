@@ -23,17 +23,7 @@ export const backgroundKeys = backgroundFields;
 export function hasBackgroundOverride(l?: Partial<LayoutSegment>) {
   return !!l && backgroundKeys.some((k) => l[k] !== undefined);
 }
-export function layoutGaps(p: Project, end: number) {
-  let start = 0;
-  const gaps: { start: number; duration: number }[] = [];
-  for (const l of [...(p.layouts || [])].sort((a, b) => a.start - b.start)) {
-    if (l.start > start && start < end)
-      gaps.push({ start, duration: Math.min(l.start, end) - start });
-    start = Math.max(start, l.start + l.duration);
-  }
-  if (start < end) gaps.push({ start, duration: end - start });
-  return gaps;
-}
+export { layoutGaps } from "./layouts";
 /** Resolve the occurrence in this section, never an unrelated first take. */
 export function layoutSourceClip(
   p: Project,

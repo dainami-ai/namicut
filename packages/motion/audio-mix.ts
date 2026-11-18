@@ -3,7 +3,10 @@ import { seconds, duration } from "../project-core/index";
 import { binary, confined, run } from "../project-core/store";
 import path from "node:path";
 export function audioClipFilter(c: Clip, input: number, rate = c.speed ?? 1) {
-  return `[${input}:a]atrim=duration=${seconds(c.duration) * rate},asetpts=PTS-STARTPTS,${rate < 0.5 ? `atempo=.5,atempo=${rate * 2}` : rate > 2 ? `atempo=2,atempo=${rate / 2}` : `atempo=${rate}`},asetpts=N/SR/TB,volume=${c.volume},adelay=${Math.round(c.start / 1000)}:all=1,asetpts=N/SR/TB[a${input}]`;
+  // FFmpeg's WSOLA tempo filter can move transients even at rate 1.
+  // Preserve normal-speed sample timing by bypassing it entirely.
+  const tempo = rate === 1 ? "" : `${rate < 0.5 ? `atempo=.5,atempo=${rate * 2}` : rate > 2 ? `atempo=2,atempo=${rate / 2}` : `atempo=${rate}`},`;
+  return `[${input}:a]atrim=duration=${seconds(c.duration) * rate},asetpts=PTS-STARTPTS,${tempo}asetpts=N/SR/TB,volume=${c.volume},adelay=${Math.round(c.start / 1000)}:all=1,asetpts=N/SR/TB[a${input}]`;
 }
 export function audioMixFilter(labels: string[], total: number) {
   return `${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest,apad,atrim=duration=${total}[outa]`;

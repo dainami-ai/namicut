@@ -35,7 +35,7 @@ license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). 
 - Floating recording bar with elapsed time, pause/resume and Finish; editor/control windows are
   excluded from display recordings. Completed takes return to their project timeline.
 - Direct canvas move, corner resize (Shift preserves aspect) and drag-to-crop, with reset.
-- Visual layout presets for timed sections, a bottom-pinned orange Layout lane, separate Canvas backgrounds, source properties and saved workspace layouts.
+- Visual layout presets for timed sections, a bottom-pinned neutral Layout lane, separate Canvas backgrounds, source properties and saved workspace layouts.
 - 0.25×–4× clip speed with pitch-preserving audio export, speed-aware source trims and transcript cuts.
 - Duplicate clips, frame stepping, range ripple cuts and clearer normalized audio waveforms.
 - Projects home with record, import and blank-project entry points; each video has its own folder.
@@ -197,7 +197,7 @@ Capture uses one host clock and timestamp-based pause intervals. Audio fills sam
 
 Each sidebar video opens an Overview. The Editor tab holds the working timeline; Overview previews completed exports and lets you explicitly select one as the final. `delivery.nami.json` records immutable export paths, source revision, dimensions, duration and final selection. Later edits do not replace the final. Publishing, scheduling and analytics are not implemented yet.
 
-The orange Layout lane stays beneath the vertically scrolling media lanes and stores non-overlapping timed sections in `project.nami.json`. Click a section to open its Layout gallery and Properties. Choose a preset in a Default layout gap to create a section, or use Split at playhead. The compact Select/Blade tools show shortcuts in tooltips: Ctrl+B (also Cmd+B on Mac) enters Blade; clicking splits a section or linked media group. Ctrl+A returns to Select while the timeline has focus; Escape also exits Blade. Text editing and Cmd+A keep their normal behavior. Select, drag, trim, split, duplicate or delete sections; transcript ripple cuts also retime layouts. Screen and camera arrangement, crop, visibility, shape, device frame, shadow, padding and background are evaluated by the same functions in preview and export. Sections switch immediately; smooth layout interpolation is not yet implemented. Regions without a section use the base canvas and clip settings.
+The neutral Layout lane stays beneath the vertically scrolling media lanes and stores non-overlapping timed sections in `project.nami.json`. Click a section to open its Layout gallery and Properties. Choose a preset in a Default layout gap to create a section. Blade-cut a default gap, or select it and use Split at playhead (S), to create two editable sections in one undoable command. Both initially inherit the existing clip framing and canvas; cutting a layout does not cut the footage. The compact Select/Blade tools show shortcuts in tooltips: Ctrl+B (also Cmd+B on Mac) enters Blade; clicking splits a section or linked media group. Ctrl+A returns to Select while the timeline has focus; Escape also exits Blade. Text editing and Cmd+A keep their normal behavior. Select, drag, trim, split, duplicate or delete sections; transcript ripple cuts also retime layouts. Screen and camera arrangement, crop, visibility, shape, device frame, shadow, padding and background are evaluated by the same functions in preview and export. Sections switch immediately; smooth layout interpolation is not yet implemented. Regions without a section use the base canvas and clip settings.
 
 Canvas controls the whole-video format and default background; Layout can override the background for just one section or reset to inherit it. Screen fill and Camera cover the output edge to edge with no frame or padding; Inset intentionally reveals the background. Auto chooses a corner camera when both sources exist, otherwise the available source. The gallery has All, Favorites, Project (including saved layouts), and Built-in filters.
 
@@ -227,3 +227,42 @@ Each export uses a project snapshot and creates a new canonical file. Completed 
 Workspace home offers grid/list, search, stage filters, real paths and inline rename. Project home separates Overview, Exports, Files and Publish. Files distinguishes recordings, managed copies, motion and outputs, with Finder/path actions. Publish is a local draft and checklist; linking a brief does not modify it. Copy/save publishing text for existing OS workflows. Stages are manual labels, separate from technical export state. Kanban, publishing connectors, scheduling and analytics are not implemented. Agent access remains opt-in; export options do not grant access to external delivery destinations.
 
 Verification limits: the recording changes were exercised with a short four-source physical capture and one pause, not an endurance or perceptual lip-sync certification. Monitor arrangement changes during selection, all mixed-DPI/negative-origin combinations, device unplugging and denied-permission dialogs need broader target-Mac coverage. Output uses the existing CPU FFmpeg renderer; no new hardware-encoder performance claim is made. Single-project export jobs retain the existing media-operation timeout. Packaging/signing/distribution are separate from a development build.
+
+### Experimental in-app motion player
+
+A development proof bundles HyperFrames player/core **0.9.65** locally. Build with
+`NAMI_MOTION_PLAYER=hyperframes npm run build`, then run `npx electron .` in an
+isolated development profile/workspace. Plain `npm run build` keeps the established
+player. This is not an installed-app update or an export-engine migration.
+
+The experiment uses an opaque sandbox with no native bridge or external script
+access. Nami still owns project edits, parameters, timeline time, media and undo;
+the player renders animation between timeline updates. Preview and motion export
+use the same bundled runtime when enabled. Parameter-only edits do not reload the
+composition; source edits prepare a second isolated player while keeping the last
+good preview visible and explicitly labelled as the previous version. The replacement
+must acknowledge a painted seek at the current playhead before it is shown. Failed
+or stalled replacements show an error, preserve the previous view and recover on undo.
+The experimental preview retains two upcoming and one previous inactive motion clips,
+paused and hidden, in addition to active layers. Retention is bounded by clip count,
+not a byte-level GPU memory budget. Cold opens and jumps outside that window still
+need preparation. Parameter messages are sent only when values change; compositions
+must implement the parameter contract to benefit from live controls. Warm edits and
+nearby seeks were exercised on a real 109-second project, but full performance/soak
+acceptance and frame-exact nested-project migration remain open.
+Motion source can be adapted into separate editable timeline clips;
+animated transforms of underlying footage are not yet part of that import path.
+
+This proof supports self-contained motion HTML and the existing parameter contract.
+External media/scripts, nested imports and a general effects library are not enabled.
+Export still captures frames sequentially before FFmpeg composition; the standalone
+HyperFrames renderer's benchmark speed is **not** the app's export speed. Long-project
+soak tests, full 60 fps acceptance, shader/3D coverage and editing during export
+remain separate work. HyperFrames Apache-2.0 licenses are included in `dist/licenses`.
+
+
+### Grouped timeline and editor styling
+
+The development editor uses neutral charcoal surfaces with coral controls and motion clips, green audio on every row, amber native captions and neutral grey layouts. Visuals, Audio, Captions (when present) and the pinned Layout lane have aligned icon/label/chevron headers. Collapse a group to see compact clip-position bars; click a bar to reveal its clip. Collapse and Compact affect only the local view, never track mute/hide, project timing, source files or animation caches. Colour identifies clip type, never the overlap row; HTML caption compositions remain coral motion clips. The foreground playhead covers Layout headers and collapsed groups without intercepting clicks. Overlapping clips are packed into separate display rows while keeping their original track IDs and shared mute/hide controls. Existing blade/trim/context menus, linked selection, range cuts, restore markers, review and export remain available.
+
+Clips with an existing transcript show timed words above their waveform using the same source-to-timeline mapping as the transcript panel (including trim, speed and repeated occurrences). At low zoom adjacent words form phrases; click selects/seeks, Shift-click extends selection, and Delete/Backspace applies the existing synchronized word-cut command. Drag selection and spelling corrections remain in the right transcript panel. No transcript is invented for untranscribed media. Per-row manual resizing, full timeline virtualization and generated video filmstrips are not implemented in this slice; Compact density and the existing panel/zoom controls are available.

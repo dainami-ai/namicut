@@ -45,15 +45,69 @@ export function template(id: string): Motion {
     },
   };
 }
-export function frameDocument(m: Motion): string {
-  // CSP is prepended, so template-supplied policies cannot loosen it. Opaque iframe origin, no native bridge.
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">`;
+export const MOTION_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+
+export function frameDocument(m: Motion, runtime?: string): string {
+  // This runs in an opaque iframe, without a preload or native bridge.
+  // Keep host declarations in an IIFE: composition scripts own their global names.
   const initial = JSON.stringify(m.parameters).replace(/</g, "\\u003c");
-  const bridge = `<script>const getTimeline=()=>window.__timelines?.main||Object.values(window.__timelines||{})[0];window.addEventListener('message',e=>{if(e.source!==parent||e.data?.kind!=='nami:seek')return;try{window.__setParameters?.(e.data.parameters||{});const tl=getTimeline();if(typeof tl?.seek!=='function')throw new Error('Composition must register a seekable window.__timelines entry');tl.seek(e.data.time);requestAnimationFrame(()=>requestAnimationFrame(()=>parent.postMessage({kind:'nami:frame',requestId:e.data.requestId},'*')));}catch(error){parent.postMessage({kind:'nami:motion-error',message:String(error),requestId:e.data.requestId},'*')}});window.__setParameters?.(${initial});const tl=getTimeline();if(typeof tl?.seek==='function'){tl.seek(0);parent.postMessage({kind:'nami:ready'},'*')}else parent.postMessage({kind:'nami:motion-error',message:'No seekable timeline was registered'},'*');</script>`;
-  return (
-    policy +
+  const bridge = `<script>(()=>{
+    const timeline=()=>window.__timelines?.main||Object.values(window.__timelines||{})[0];
+    const runtimeMode=${!!runtime};
+    const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const seek=async(time)=>{
+      if(!Number.isFinite(time)||time<0)throw new Error('Invalid motion time');
+      if(runtimeMode){
+        if(!window.__playerReady)throw new Error('Motion runtime is not ready');
+        await window.__player.seek(time);
+        await window.__hfWaitForSeekCompletion?.(time);
+      }else{
+        const tl=timeline();
+        if(typeof tl?.seek!=='function')throw new Error('Composition must register a seekable window.__timelines entry');
+        tl.seek(time,false);
+      }
+      await document.fonts.ready;
+      await paint();
+    };
+    const fail=(error,requestId)=>parent.postMessage({kind:'nami:motion-error',message:String(error),requestId},'*');
+    window.addEventListener('message',async e=>{
+      if(e.source!==parent)return;
+      if(e.data?.kind==='nami:parameters'){
+        try{window.__setParameters?.(e.data.parameters||{});}catch(error){fail(error,e.data.requestId)}
+        return;
+      }
+      if(e.data?.kind!=='nami:seek')return;
+      try{
+        window.__setParameters?.(e.data.parameters||{});
+        await seek(e.data.time);
+        parent.postMessage({kind:'nami:frame',requestId:e.data.requestId,time:e.data.time},'*');
+      }catch(error){fail(error,e.data.requestId)}
+    });
+    const init=async()=>{
+      try{
+        if(runtimeMode){
+          const start=performance.now();
+          while(!window.__playerReady){
+            if(performance.now()-start>5000)throw new Error('Motion runtime did not initialize');
+            await new Promise(resolve=>setTimeout(resolve,10));
+          }
+        }
+        window.__setParameters?.(${initial});
+        // Readiness must not depend on a paint in a still-hidden editor panel.
+        // Every requested frame separately waits for fonts and compositor turns.
+        if(!runtimeMode){
+          const tl=timeline();
+          if(typeof tl?.seek!=='function')throw new Error('No seekable timeline was registered');
+          tl.seek(0,false);
+        }
+        const root=document.querySelector?.('[data-composition-id]');
+        parent.postMessage({kind:'nami:ready',width:runtimeMode?Number(root?.getAttribute('data-width')):undefined,height:runtimeMode?Number(root?.getAttribute('data-height')):undefined},'*');
+      }catch(error){fail(error)}
+    };
+    void init();
+  })();</script>`;
+  return `<meta http-equiv="Content-Security-Policy" content="${MOTION_CSP}">` +
     '<meta name="color-scheme" content="dark"><style>:root{color-scheme:dark}html,body{background:transparent!important;overflow:hidden}</style>' +
     m.source +
-    bridge
-  );
+    (runtime ? `<script>${runtime.replace(/<\/script/gi, "<\\/script")}</script>` : "") + bridge;
 }

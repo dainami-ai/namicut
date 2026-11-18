@@ -28,6 +28,7 @@ export async function renderMotion(
   cache: string,
   onProgress: (text: string) => void,
   signal?: AbortSignal,
+  runtime?: string,
 ) {
   const m = p.motions.find((m) => m.id === c.motionId)!;
   const dir = path.join(cache, uid());
@@ -51,11 +52,11 @@ export async function renderMotion(
   win.webContents.session.setPermissionRequestHandler((_w, _p, cb) =>
     cb(false),
   );
-  const doc = frameDocument(m);
+  const doc = frameDocument(m, runtime);
   const file = path.join(dir, "frame.html");
   await fs.writeFile(
     file,
-    `<!doctype html><html style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden;color-scheme:dark"><body style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden"><iframe id="motion" sandbox="allow-scripts" style="display:block;border:0;width:100%;height:100%;background:transparent"></iframe><script>const f=document.querySelector('iframe');let sequence=0;const pending=new Map();window.ready=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Composition did not initialize')),5000);window.addEventListener('message',e=>{if(e.source!==f.contentWindow)return;if(e.data.kind==='nami:ready'){clearTimeout(timer);resolve()}if(e.data.kind==='nami:motion-error'){clearTimeout(timer);reject(new Error(e.data.message));pending.get(e.data.requestId)?.reject(new Error(e.data.message))}if(e.data.kind==='nami:frame'){const p=pending.get(e.data.requestId);if(p){clearTimeout(p.timer);pending.delete(e.data.requestId);p.resolve()}}});});f.srcdoc=${JSON.stringify(doc).replace(/</g, "\\u003c")};window.seek=async(time)=>{await window.ready;return new Promise((resolve,reject)=>{const requestId=++sequence;const timer=setTimeout(()=>reject(new Error('Composition seek timed out')),5000);pending.set(requestId,{resolve,reject,timer});f.contentWindow.postMessage({kind:'nami:seek',requestId,time,parameters:${JSON.stringify(m.parameters).replace(/</g, "\\u003c")}},'*');});};</script></body></html>`,
+    `<!doctype html><html style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden;color-scheme:dark"><body style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden"><iframe id="motion" sandbox="allow-scripts" style="display:block;border:0;width:100%;height:100%;background:transparent"></iframe><script>const f=document.querySelector('iframe');let sequence=0;const pending=new Map();window.ready=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Composition did not initialize')),5000);window.addEventListener('message',e=>{if(e.source!==f.contentWindow)return;if(e.data.kind==='nami:ready'){const {width,height}=e.data;if(Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0&&width<=16384&&height<=16384){const scale=Math.min(innerWidth/width,innerHeight/height);Object.assign(f.style,{position:'absolute',width:width+'px',height:height+'px',left:(innerWidth-width*scale)/2+'px',top:(innerHeight-height*scale)/2+'px',transformOrigin:'top left',transform:'scale('+scale+')'});}clearTimeout(timer);resolve()}if(e.data.kind==='nami:motion-error'){clearTimeout(timer);reject(new Error(e.data.message));pending.get(e.data.requestId)?.reject(new Error(e.data.message))}if(e.data.kind==='nami:frame'){const p=pending.get(e.data.requestId);if(p){clearTimeout(p.timer);pending.delete(e.data.requestId);p.resolve()}}});});f.srcdoc=${JSON.stringify(doc).replace(/</g, "\\u003c")};window.seek=async(time)=>{await window.ready;return new Promise((resolve,reject)=>{const requestId=++sequence;const timer=setTimeout(()=>reject(new Error('Composition seek timed out')),5000);pending.set(requestId,{resolve,reject,timer});f.contentWindow.postMessage({kind:'nami:seek',requestId,time,parameters:${JSON.stringify(m.parameters).replace(/</g, "\\u003c")}},'*');});};</script></body></html>`,
   );
   try {
     await win.loadURL(pathToFileURL(file).href);
@@ -68,7 +69,7 @@ export async function renderMotion(
       );
       await fs.writeFile(
         path.join(dir, String(i).padStart(6, "0") + ".png"),
-        (await captureStill(win)).toPNG(),
+        (await captureStill(win, { width: p.canvas.width, height: p.canvas.height })).toPNG(),
       );
       if (i % 30 === 0)
         onProgress(`Rendering ${m.name}: ${Math.round((i / frames) * 100)}%`);
@@ -112,6 +113,7 @@ export async function exportProject(
     captions?: boolean;
     signal?: AbortSignal;
     onPercent?: (seconds: number) => void;
+    motionRuntime?: string;
   } = {},
 ): Promise<string> {
   p = structuredClone(p);
@@ -231,6 +233,7 @@ export async function exportProject(
           cache,
           onProgress,
           options.signal,
+          options.motionRuntime,
         );
         args.push("-i", file);
       } else {
