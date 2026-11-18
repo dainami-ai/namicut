@@ -227,3 +227,23 @@ Each export uses a project snapshot and creates a new canonical file. Completed 
 Workspace home offers grid/list, search, stage filters, real paths and inline rename. Project home separates Overview, Exports, Files and Publish. Files distinguishes recordings, managed copies, motion and outputs, with Finder/path actions. Publish is a local draft and checklist; linking a brief does not modify it. Copy/save publishing text for existing OS workflows. Stages are manual labels, separate from technical export state. Kanban, publishing connectors, scheduling and analytics are not implemented. Agent access remains opt-in; export options do not grant access to external delivery destinations.
 
 Verification limits: the recording changes were exercised with a short four-source physical capture and one pause, not an endurance or perceptual lip-sync certification. Monitor arrangement changes during selection, all mixed-DPI/negative-origin combinations, device unplugging and denied-permission dialogs need broader target-Mac coverage. Output uses the existing CPU FFmpeg renderer; no new hardware-encoder performance claim is made. Single-project export jobs retain the existing media-operation timeout. Packaging/signing/distribution are separate from a development build.
+
+### Experimental in-app motion player
+
+A development proof bundles HyperFrames player/core **0.9.65** locally. Build with
+`NAMI_MOTION_PLAYER=hyperframes npm run build`, then run `npx electron .` in an
+isolated development profile/workspace. Plain `npm run build` keeps the established
+player. This is not an installed-app update or an export-engine migration.
+
+The experiment uses an opaque sandbox with no native bridge or external script
+access. Nami still owns project edits, parameters, timeline time, media and undo;
+the player renders animation between timeline updates. Preview and motion export
+use the same bundled runtime when enabled. Parameter-only edits do not reload the
+composition. Source edits reload it, with loading and error feedback.
+
+This proof supports self-contained motion HTML and the existing parameter contract.
+External media/scripts, nested imports and a general effects library are not enabled.
+Export still captures frames sequentially before FFmpeg composition; the standalone
+HyperFrames renderer's benchmark speed is **not** the app's export speed. Long-project
+soak tests, full 60 fps acceptance, shader/3D coverage and editing during export
+remain separate work. HyperFrames Apache-2.0 licenses are included in `dist/licenses`.

@@ -1,8 +1,12 @@
 import { build } from "esbuild";
 import { mkdir, copyFile, cp } from "node:fs/promises";
+const define = {
+  "process.env.NAMI_MOTION_PLAYER": JSON.stringify(process.env.NAMI_MOTION_PLAYER || "legacy"),
+};
 await mkdir("dist", { recursive: true });
 await Promise.all([
   build({
+    define,
     entryPoints: ["apps/desktop/capture-preload.ts"],
     bundle: true,
     platform: "node",
@@ -11,6 +15,7 @@ await Promise.all([
     external: ["electron"],
   }),
   build({
+    define,
     entryPoints: ["apps/desktop/main.ts"],
     bundle: true,
     platform: "node",
@@ -21,6 +26,7 @@ await Promise.all([
     sourcemap: true,
   }),
   build({
+    define,
     entryPoints: ["apps/desktop/preload.ts"],
     bundle: true,
     platform: "node",
@@ -29,6 +35,7 @@ await Promise.all([
     external: ["electron"],
   }),
   build({
+    define,
     entryPoints: ["packages/mcp/stdio.ts"],
     bundle: true,
     platform: "node",
@@ -36,6 +43,7 @@ await Promise.all([
     outfile: "dist/mcp.cjs",
   }),
   build({
+    define,
     entryPoints: ["apps/desktop/renderer/main.tsx"],
     bundle: true,
     platform: "browser",
@@ -50,3 +58,7 @@ await copyFile("build/icon.svg", "dist/icon.svg");
 await copyFile("scripts/transcribe.py", "dist/transcribe.py");
 
 await cp("assets/wallpapers", "dist/wallpapers", { recursive: true });
+await copyFile("node_modules/@hyperframes/core/dist/hyperframe.runtime.iife.js", "dist/hyperframes.runtime.js");
+await mkdir("dist/licenses", { recursive: true });
+await copyFile("node_modules/@hyperframes/player/LICENSE", "dist/licenses/hyperframes-player.txt");
+await copyFile("node_modules/@hyperframes/core/LICENSE", "dist/licenses/hyperframes-core.txt");

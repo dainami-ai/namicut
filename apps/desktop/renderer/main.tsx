@@ -1,4 +1,6 @@
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
+import { MotionPlayer } from "./motion-player";
+import { experimentalMotionPlayer } from "../../../packages/motion/config";
 import { RecordingStudio } from "./recording-studio";
 import { ExportDialog } from "./export-dialog";
 import { WorkspaceHome, type ProjectRow } from "./workspace-home";
@@ -255,16 +257,21 @@ function App() {
     [zoom, setZoom] = useState(55),
     [newName, setNewName] = useState("Untitled video");
   useEffect(() => {
-    if (!well.current) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setWellSize({
-        width: entry.contentRect.width,
-        height: entry.contentRect.height,
-      }),
-    );
-    observer.observe(well.current);
+    const element = well.current;
+    if (!element || home || overview) return;
+    const measure = () => {
+      const style = getComputedStyle(element);
+      const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const height = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      // Hidden project/overview panels have zero geometry. Never persist that
+      // as the preview size; remeasure when the editor becomes visible.
+      if (width > 0 && height > 0) setWellSize({ width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [home, overview]);
   const p = state.project;
   const total = p ? duration(p) : 0;
   const hasVisualClips = !!p?.clips.some(c => c.motionId ||
@@ -272,11 +279,15 @@ function App() {
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(900);
   useEffect(() => {
     const element = timelineScroll.current;
-    if (!element) return;
-    const observer = new ResizeObserver(() => setTimelineViewportWidth(element.clientWidth));
+    if (!element || home || overview) return;
+    const measure = () => {
+      if (element.clientWidth > 0) setTimelineViewportWidth(element.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [home, overview]);
   const tickSeconds = zoom >= 80 ? 1 : zoom >= 35 ? 2 : 5;
   const timelineWidth = Math.max(timelineViewportWidth, seconds(total) * zoom + 220);
   const tickCount = Math.floor((timelineWidth - 144) / (tickSeconds * zoom)) + 1;
@@ -2436,7 +2447,12 @@ function Preview({
             patch={(v) => patch(c.id, v)}
           >
             {m ? (
-              <MotionFrame
+              experimentalMotionPlayer ? <MotionPlayer
+                motion={m}
+                time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
+                playing={playing}
+                rate={(c.speed ?? 1) * previewRate}
+              /> : <MotionFrame
                 motion={m}
                 time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
               />
