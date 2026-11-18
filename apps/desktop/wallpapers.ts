@@ -1,172 +1,97 @@
-import { promises as fs, createWriteStream } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { createHash, randomUUID } from "node:crypto";
+import sharp from "sharp";
 import { run } from "../../packages/project-core/store";
 const root = "/System/Library/Desktop Pictures";
-type Entry = {
-  id: string;
-  name: string;
-  file?: string;
-  url?: string;
-  thumbnail?: string;
-};
+type Entry = { id: string; name: string; file: string };
 let entries: Entry[] = [];
+// Remote Apple catalogue entries are deliberately excluded. Existing project copies remain valid.
 export async function installedWallpapers() {
-  if (!entries.length) {
-    entries = (await fs.readdir(root).catch(() => []))
-      .filter((n) => /\.(heic|png|jpe?g)$/i.test(n))
-      .map((name) => ({
-        id: createHash("sha256").update(name).digest("hex").slice(0, 20),
-        name: name.replace(/\.[^.]+$/, ""),
-        file: path.join(root, name),
-      }));
-    try {
-      const xml = await fs.readFile(
-        "/System/Library/AssetsV2/com_apple_MobileAsset_DesktopPicture/com_apple_MobileAsset_DesktopPicture.xml",
-        "utf8",
-      );
-      const catalog = {
-        Assets: [
-          ...xml.matchAll(/<dict>((?:(?!<dict>)[\s\S])*?)<\/dict>/g),
-        ].map((m) =>
-          Object.fromEntries(
-            [
-              ...m[1].matchAll(
-                /<key>([^<]+)<\/key>\s*<string>([^<]*)<\/string>/g,
-              ),
-            ].map((v) => [v[1], v[2].replace(/&amp;/g, "&")]),
-          ),
-        ),
-      };
-      for (const a of catalog.Assets || []) {
-        const name = String(a.DesktopPictureID || "");
-        if (
-          !name ||
-          entries.some((e) => e.name === name) ||
-          !a.__BaseURL ||
-          !a.__RelativePath
-        )
-          continue;
-        const url = new URL(a.__RelativePath, a.__BaseURL);
-        if (
-          url.protocol !== "https:" ||
-          url.hostname !== "updates.cdn-apple.com"
-        )
-          continue;
-        const thumb = path.join(root, ".thumbnails", name + ".heic");
-        entries.push({
-          id: createHash("sha256").update(name).digest("hex").slice(0, 20),
-          name,
-          url: url.href,
-          thumbnail: await fs.stat(thumb).then(
-            () => thumb,
-            () => undefined,
-          ),
-        });
-      }
-    } catch {}
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-  }
-  return entries.map(({ id, name, file, thumbnail }) => ({
+  entries = (await fs.readdir(root).catch(() => []))
+    .filter((n) => /\.(heic|png|jpe?g)$/i.test(n))
+    .map((name) => ({
+      id: createHash("sha256").update(name).digest("hex").slice(0, 20),
+      name: name.replace(/\.[^.]+$/, ""),
+      file: path.join(root, name),
+    }));
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  return entries.map(({ id, name }) => ({
     id,
     name,
-    download: !file,
-    thumbnailAvailable: !!(file || thumbnail),
+    download: false,
+    thumbnailAvailable: true,
   }));
 }
 const pending = new Map<string, Promise<string>>();
-async function download(entry: Entry, cache: string) {
-  const archive = path.join(cache, entry.id + ".zip");
-  if (!(await fs.stat(archive).catch(() => null))) {
-    const response = await fetch(entry.url!, {
-      signal: AbortSignal.timeout(120000),
-      redirect: "error",
-    });
-    if (!response.ok || !response.body)
-      throw new Error("Apple wallpaper download failed");
-    const temp = archive + ".partial";
-    try {
-      await pipeline(
-        Readable.fromWeb(response.body as any),
-        createWriteStream(temp),
-      );
-      await fs.rename(temp, archive);
-    } catch (e) {
-      await fs.rm(temp, { force: true });
-      throw e;
-    }
+async function validImage(file: string) {
+  try {
+    const m = await sharp(file).metadata();
+    return !!m.width && !!m.height;
+  } catch {
+    return false;
   }
-  const files = (await run("/usr/bin/unzip", ["-Z1", archive]))
-    .trim()
-    .split("\n");
-  const image = files
-    .filter(
-      (n) =>
-        /\.(heic|png|jpe?g)$/i.test(n) &&
-        !n.includes("__MACOSX") &&
-        !/thumbnail/i.test(n),
-    )
-    .sort((a, b) => Number(/\.heic$/i.test(b)) - Number(/\.heic$/i.test(a)))[0];
-  if (!image) throw new Error("No still wallpaper in this Apple asset");
-  const dest = path.join(cache, entry.id + "-source" + path.extname(image));
-  const child = spawn("/usr/bin/unzip", ["-p", archive, image], {
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const status = new Promise<void>((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (code) =>
-      code === 0
-        ? resolve()
-        : reject(new Error("Could not read Apple wallpaper")),
-    );
-    child.stderr.resume();
-  });
-  await Promise.all([pipeline(child.stdout, createWriteStream(dest)), status]);
-  return dest;
 }
 export async function wallpaperFile(
   id: string,
   cache: string,
   thumbnail = false,
-) {
+): Promise<string> {
   if (!entries.length) await installedWallpapers();
   const entry = entries.find((e) => e.id === id);
-  if (!entry) throw new Error("Wallpaper not available");
-  const key = id + (thumbnail ? "-thumb" : "");
+  if (!entry)
+    throw new Error(
+      "This wallpaper is not installed on this Mac. Choose an image from your files.",
+    );
+  const key = path.join(cache, id + (thumbnail ? "-thumb" : "")),
+    dest = key + ".png";
   if (pending.has(key)) return pending.get(key)!;
   const task = (async () => {
     await fs.mkdir(cache, { recursive: true });
-    const dest = path.join(cache, key + ".png");
-    if (await fs.stat(dest).catch(() => null)) return dest;
-    const source = thumbnail ? entry.thumbnail || entry.file : entry.file;
-    if (thumbnail && !source) throw new Error("No local thumbnail");
-    const file = source || (await download(entry, cache));
-    await run("/usr/bin/sips", [
-      ...(thumbnail ? ["-Z", "320"] : []),
-      "-s",
-      "format",
-      "png",
-      file,
-      "--out",
-      dest,
-    ]);
-    return dest;
+    if (await validImage(dest)) return dest;
+    const temp = key + "-" + randomUUID() + ".png";
+    try {
+      await run("/usr/bin/sips", [
+        ...(thumbnail ? ["-Z", "320"] : []),
+        "-s",
+        "format",
+        "png",
+        entry.file,
+        "--out",
+        temp,
+      ]);
+      if (!(await validImage(temp)))
+        throw new Error(
+          "This Mac wallpaper could not be decoded. Choose another image.",
+        );
+      await fs.rename(temp, dest);
+      return dest;
+    } finally {
+      await fs.rm(temp, { force: true });
+    }
   })();
   pending.set(key, task);
   try {
     return await task;
-  } catch (e) {
+  } finally {
     pending.delete(key);
-    throw e;
   }
 }
 export async function prepareImage(file: string, cache: string) {
-  if (!/\.heic$/i.test(file)) return file;
-  const dest = path.join(cache, "background-" + Date.now() + ".png");
+  if (!/\.heic$/i.test(file)) {
+    if (!(await validImage(file)))
+      throw new Error("Choose a valid still image");
+    return file;
+  }
   await fs.mkdir(cache, { recursive: true });
-  await run("/usr/bin/sips", ["-s", "format", "png", file, "--out", dest]);
-  return dest;
+  const dest = path.join(cache, "background-" + randomUUID() + ".png");
+  try {
+    await run("/usr/bin/sips", ["-s", "format", "png", file, "--out", dest]);
+    if (!(await validImage(dest)))
+      throw new Error("Could not decode this HEIC image");
+    return dest;
+  } catch (e) {
+    await fs.rm(dest, { force: true });
+    throw e;
+  }
 }

@@ -1,3 +1,4 @@
+import { backgroundFields } from "./backgrounds";
 import {
   fullRect,
   type Project,
@@ -18,12 +19,7 @@ export const layoutPresets = [
   { id: "side", name: "Side by side" },
 ] as const;
 export type LayoutPresetId = (typeof layoutPresets)[number]["id"];
-export const backgroundKeys = [
-  "background",
-  "backdrop",
-  "wallpaperId",
-  "backgroundAssetId",
-] as const;
+export const backgroundKeys = backgroundFields;
 export function hasBackgroundOverride(l?: Partial<LayoutSegment>) {
   return !!l && backgroundKeys.some((k) => l[k] !== undefined);
 }

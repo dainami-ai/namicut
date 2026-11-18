@@ -1,3 +1,4 @@
+import { gradientSVG } from "../project-core/backgrounds";
 import sharp from "sharp";
 import { createHash } from "node:crypto";
 import { wallpaperSVG } from "../project-core/wallpapers";
@@ -15,6 +16,7 @@ export async function backdropFile(
   canvas: Project["canvas"],
   cache: string,
 ): Promise<string | null> {
+  if (canvas.gradient) return rasterSVG(gradientSVG(canvas.gradient, canvas.width, canvas.height), canvas.width, canvas.height, cache);
   if (canvas.wallpaperId)
     return rasterSVG(
       wallpaperSVG(canvas.wallpaperId, canvas.width, canvas.height),

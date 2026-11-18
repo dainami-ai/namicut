@@ -935,3 +935,5 @@ import "./caption-export-timing.test";
 import "./layouts.test";
 
 import "./static-render.test";
+
+import "./backgrounds.test";

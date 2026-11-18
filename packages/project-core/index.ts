@@ -1,3 +1,4 @@
+import type { Gradient, WallpaperSelection } from "./backgrounds";
 import {
   type SpeechAnalysis,
   clipQuiet,
@@ -122,6 +123,8 @@ export type LayoutSegment = {
   backdrop?: "solid" | "dusk" | "sand" | "forest" | "graphite";
   backgroundAssetId?: string | null;
   wallpaperId?: string | null;
+  gradient?: Gradient | null;
+  wallpaperSet?: WallpaperSelection | null;
 };
 export type Project = {
   schemaVersion: 1;
@@ -136,6 +139,8 @@ export type Project = {
     backdrop?: "solid" | "dusk" | "sand" | "forest" | "graphite";
     backgroundAssetId?: string | null;
     wallpaperId?: string | null;
+    gradient?: Gradient | null;
+    wallpaperSet?: WallpaperSelection | null;
   };
   tracks: {
     id: string;
@@ -1123,6 +1128,8 @@ export function apply(
       delete layout.backdrop;
       delete layout.backgroundAssetId;
       delete layout.wallpaperId;
+      delete layout.gradient;
+      delete layout.wallpaperSet;
       break;
     }
     case "layoutAdd": {
@@ -1148,6 +1155,8 @@ export function apply(
             "backdrop",
             "backgroundAssetId",
             "wallpaperId",
+            "gradient",
+            "wallpaperSet",
           ].includes(key),
           "Unsupported layout property",
         );
@@ -1156,6 +1165,8 @@ export function apply(
         delete layout.backdrop;
         delete layout.backgroundAssetId;
         delete layout.wallpaperId;
+        delete layout.gradient;
+        delete layout.wallpaperSet;
       }
       Object.assign(layout, copy(command.value));
       break;
