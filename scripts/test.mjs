@@ -4,7 +4,7 @@ await build({
   entryPoints: ["tests/core.test.ts"],
   bundle: true,
   platform: "node",
-  external: ["sharp", "@hyperframes/core/compiler", "linkedom"],
+  external: ["electron", "@hyperframes/engine", "sharp", "@hyperframes/core/compiler", "linkedom"],
   format: "esm",
   outfile: "dist/core.test.mjs",
 });

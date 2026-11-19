@@ -1,0 +1,273 @@
+.export-queue-anchor {
+  position: relative;
+}
+.export-queue-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 34px;
+  height: 34px;
+  padding: 7px 12px !important;
+}
+.export-queue-trigger > .export-queue-badge {
+  font-size: 11px;
+  background: #302522;
+  color: #fff;
+  border-radius: 8px;
+  padding: 0 5px;
+}
+.export-queue {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  width: min(430px, calc(100vw - 32px));
+  z-index: 200;
+  background: #242424;
+  border: 1px solid #444;
+  border-radius: 12px;
+  box-shadow: 0 14px 48px #0008;
+  color: #eee;
+  text-align: left;
+}
+.export-queue header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #383838;
+}
+.export-queue header strong {
+  font-size: 14px;
+}
+.export-queue button {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+  min-height: 28px;
+}
+.export-queue header button {
+  padding: 3px 9px;
+}
+.export-queue-scroll {
+  max-height: min(520px, 70vh);
+  overflow: auto;
+  padding: 12px;
+}
+.export-queue h3 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #b0b0b0;
+  margin: 8px 4px;
+}
+.export-queue-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.export-queue-section > button {
+  background: none;
+  border: 0;
+  color: #bbb;
+  font-size: 11px;
+  padding: 5px 8px;
+}
+.export-job {
+  background: #2c2c2c;
+  border: 1px solid #414141;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.export-job-summary {
+  display: flex !important;
+  align-items: center;
+  width: 100%;
+  padding: 12px 10px !important;
+  gap: 8px;
+  text-align: left;
+  background: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+.export-job-summary:hover {
+  background: #353535 !important;
+}
+.export-job-chevron {
+  width: 12px;
+  flex-shrink: 0;
+  color: #b8b8b8;
+}
+.export-job-title {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.export-job-title strong {
+  font-size: 12px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-job-title > span {
+  font-size: 11px;
+  color: #aaa;
+}
+.export-job-status {
+  font-size: 11px;
+  white-space: nowrap;
+  color: #d8c3b9;
+}
+.export-job-completed .export-job-status {
+  color: #acc6ab;
+}
+.export-job-failed .export-job-status,
+.export-job-interrupted .export-job-status {
+  color: #f3b2a3;
+}
+.export-job progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  accent-color: #ed8b78;
+  border: 0;
+}
+.export-job progress::-webkit-progress-bar {
+  background: #45403e;
+}
+.export-job progress::-webkit-progress-value {
+  background: #ed8b78;
+}
+.export-job-detail {
+  border-top: 1px solid #404040;
+  padding: 10px 12px;
+}
+.export-job-detail p {
+  font-size: 11px;
+  color: #bbb;
+  margin: 0 0 7px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.export-job-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.export-job-actions button {
+  padding: 5px 9px !important;
+  background: #353535;
+  border: 1px solid #505050;
+  font-size: 11px;
+}
+.export-job-path {
+  color: #ddd !important;
+  user-select: text;
+}
+.export-job-error {
+  color: #f4ab9a !important;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.export-queue footer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-top: 1px solid #383838;
+  padding: 10px 12px;
+}
+.export-queue footer button {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.export-queue footer span {
+  font-size: 10px;
+  color: #999;
+}
+.export-queue-empty {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #aaa;
+  padding: 10px;
+}
+.export-range-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.export-range-fields input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.export-queue {
+  -webkit-app-region: no-drag;
+}
+.export-queue-trigger {
+  flex-shrink: 0;
+}
+.export-queue-anchor {
+  flex-shrink: 0;
+}
+.export-notice {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 210;
+  max-width: min(420px, 90vw);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid #555;
+  border-radius: 9px;
+  background: #292929;
+  box-shadow: 0 8px 32px #0005;
+  -webkit-app-region: no-drag;
+  font-size: 12px;
+}
+.export-notice span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-notice button {
+  padding: 4px 8px;
+}
+
+.export-queue-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.export-queue-new {
+  padding: 12px 12px 0;
+}
+.export-queue-new button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 38px;
+  padding: 9px 12px;
+  background: #39312f;
+  border: 1px solid #72564e;
+  color: #f0cec3;
+  text-align: left;
+}
+.export-queue-new button:hover:not(:disabled) {
+  background: #493a35;
+}
+.export-queue-new button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.export-queue-new button > span {
+  font-size: 18px;
+  line-height: 16px;
+}
+.export-queue-scroll {
+  max-height: min(475px, calc(100vh - 235px));
+}

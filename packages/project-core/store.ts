@@ -57,14 +57,17 @@ export function run(
     let out = "",
       err = "",
       done = false;
-    let progressBuffer = "";
+    let progressBuffer = "", lastProgress=-1;
+    let escalation: ReturnType<typeof setTimeout>|undefined;
     const abort = () => {
       child.kill("SIGTERM");
+      escalation ??= setTimeout(()=>{if(child.exitCode===null)child.kill("SIGKILL");},2000);
+      escalation.unref();
     };
     options.signal?.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      reject(new Error("Media operation timed out"));
+      abort();
+      reject(new Error("Media operation stalled for ten minutes"));
     }, 600_000);
     child.stdout.on("data", (d) => {
       progressBuffer += String(d);
@@ -73,7 +76,7 @@ export function run(
       for (const line of lines)
         if (line.startsWith("out_time_us=")) {
           const value=Number(line.slice(12));
-          if(Number.isFinite(value)&&value>=0)options.onProgress?.(value / 1e6);
+          if(Number.isFinite(value)&&value>=0){if(value>lastProgress){timer.refresh();lastProgress=value;}options.onProgress?.(value / 1e6);}
         }
       out += d;
       if (out.length > (options.maxBytes ?? 10_000_000)) {
@@ -84,11 +87,13 @@ export function run(
     child.stderr.on("data", (d) => (err = (err + d).slice(-6000)));
     child.on("error", (e) => {
       clearTimeout(timer);
+      clearTimeout(escalation);
       options.signal?.removeEventListener("abort", abort);
       reject(e);
     });
     child.on("exit", (code) => {
       clearTimeout(timer);
+      clearTimeout(escalation);
       options.signal?.removeEventListener("abort", abort);
       if (done) return;
       done = true;

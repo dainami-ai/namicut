@@ -1,0 +1,390 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { fileHash } from "../project-core/linked-media";
+import { readDelivery, recordExport } from "../project-core/delivery";
+import { atomic } from "../project-core/store";
+import { uid } from "../project-core";
+import {
+  isExportTerminal,
+  type ExportJob,
+  type ExportRequest,
+  type ExportProgress,
+} from "./types";
+export type ExportRunner = (
+  request: ExportRequest,
+  signal: AbortSignal,
+  report: (p: ExportProgress) => void,
+) => Promise<NonNullable<ExportJob["result"]>>;
+/** One manager per app profile. Persistence is serialized; workers never mutate this index. */
+export class ExportJobs {
+  private jobs: ExportJob[] = [];
+  private active = new Map<string, AbortController>();
+  private writes: Promise<unknown> = Promise.resolve();
+  private submitting: Promise<unknown> = Promise.resolve();
+  private closing = false;
+  private waiters = new Map<
+    string,
+    { resolve: (j: ExportJob) => void; reject: (e: Error) => void }[]
+  >();
+  onChange = () => {};
+  constructor(
+    readonly root: string,
+    private runner: ExportRunner,
+    private capacity: () => number = () => 1,
+  ) {}
+  async init() {
+    await fs.mkdir(this.root, { recursive: true });
+    try {
+      const stored = JSON.parse(
+        await fs.readFile(path.join(this.root, "jobs.json"), "utf8"),
+      );
+      if (!Array.isArray(stored)) throw new Error("Invalid export job index");
+      this.jobs = stored;
+    } catch (e: any) {
+      if (e.code !== "ENOENT") throw e;
+    }
+    for (const j of this.jobs)
+      if (!isExportTerminal(j.stage)) {
+        try {
+          const directory = path.join(this.root, j.id),
+            receipt = JSON.parse(
+              await fs.readFile(path.join(directory, "published.json"), "utf8"),
+            );
+          if (
+            path.dirname(receipt.file) !==
+              path.join(j.projectDirectory, "exports") ||
+            (await fileHash(receipt.file)) !== receipt.contentHash
+          )
+            throw new Error("Output verification failed");
+          let result;
+          try {
+            result = JSON.parse(
+              await fs.readFile(path.join(directory, "completed.json"), "utf8"),
+            );
+            if (result.file !== receipt.file)
+              throw new Error("Output path mismatch");
+          } catch (e: any) {
+            if (e.code !== "ENOENT" || !receipt.record) throw e;
+            let delivery = await readDelivery(j.projectDirectory);
+            if (
+              !delivery.exports.some(
+                (item) =>
+                  item.path === path.relative(j.projectDirectory, receipt.file),
+              )
+            )
+              delivery = await recordExport(j.projectDirectory, receipt.record);
+            result = {
+              file: receipt.file,
+              bytes: receipt.bytes,
+              delivery,
+              copyError:
+                "Recovered after shutdown. Check any extra delivery copy.",
+            };
+            await atomic(path.join(directory, "completed.json"), result);
+          }
+          j.result = result;
+          j.stage = "completed";
+          j.message = "Export complete";
+          j.error = undefined;
+        } catch {
+          j.stage = "interrupted";
+          j.error = "NamiCut closed before this export completed";
+          j.message = j.error;
+        }
+        j.finishedAt = new Date().toISOString();
+      }
+    await this.persist();
+  }
+  list(workspace: string) {
+    return structuredClone(this.jobs.filter((j) => j.workspace === workspace));
+  }
+  get(id: string, workspace: string) {
+    const job = this.jobs.find((j) => j.id === id && j.workspace === workspace);
+    if (!job) throw new Error("Export job not found in this workspace");
+    return structuredClone(job);
+  }
+  hasActive() {
+    return this.jobs.some((j) => !isExportTerminal(j.stage));
+  }
+  private persist() {
+    const copy = structuredClone(this.jobs);
+    const task = this.writes.then(() =>
+      atomic(path.join(this.root, "jobs.json"), copy),
+    );
+    this.writes = task.catch(() => {});
+    return task;
+  }
+  private async update(id: string, patch: Partial<ExportJob>) {
+    const j = this.jobs.find((j) => j.id === id)!;
+    Object.assign(j, patch, { updatedAt: new Date().toISOString() });
+    await this.persist();
+    this.onChange();
+    if (isExportTerminal(j.stage)) {
+      for (const w of this.waiters.get(id) || []) {
+        if (j.stage === "completed") w.resolve(structuredClone(j));
+        else w.reject(new Error(j.error || j.message));
+      }
+      this.waiters.delete(id);
+    }
+    return structuredClone(j);
+  }
+  async submit(
+    input: Omit<ExportRequest, "directory" | "job"> & {
+      job: Omit<
+        ExportJob,
+        "id" | "createdAt" | "updatedAt" | "fingerprint" | "stage" | "message"
+      >;
+    },
+  ) {
+    const operation = this.submitting.then(async () => {
+      if (this.closing) throw new Error("NamiCut is closing");
+      const fingerprint = createHash("sha256")
+        .update(
+          JSON.stringify([
+            input.job.projectId,
+            input.job.revision,
+            input.job.settings,
+            input.job.range,
+            input.project,
+            input.files,
+            input.filename,
+            input.copyFolder,
+          ]),
+        )
+        .digest("hex");
+      if (input.job.idempotencyKey) {
+        const old = this.jobs.find(
+          (j) =>
+            j.workspace === input.job.workspace &&
+            j.idempotencyKey === input.job.idempotencyKey,
+        );
+        if (old) {
+          if (old.fingerprint !== fingerprint)
+            throw new Error(
+              "Idempotency key already used for a different export",
+            );
+          return structuredClone(old);
+        }
+      }
+      const id = uid(),
+        now = new Date().toISOString(),
+        job: ExportJob = {
+          ...input.job,
+          id,
+          fingerprint,
+          createdAt: now,
+          updatedAt: now,
+          stage: "queued",
+          message: "Waiting for rendering capacity",
+        };
+      const directory = path.join(this.root, id);
+      await fs.mkdir(directory, { recursive: true });
+      await atomic(path.join(directory, "request.json"), {
+        ...input,
+        job,
+        directory,
+      });
+      this.jobs.unshift(job);
+      await this.persist();
+      this.onChange();
+      queueMicrotask(() => this.pump());
+      return structuredClone(job);
+    });
+    this.submitting = operation.catch(() => {});
+    return operation;
+  }
+  private pump() {
+    if (this.closing) return;
+    const max = Math.max(1, Math.min(2, this.capacity()));
+    for (const j of this.jobs.slice().reverse())
+      if (j.stage === "queued" && this.active.size < max) {
+        const controller = new AbortController();
+        this.active.set(j.id, controller);
+        void this.execute(j.id, controller);
+      }
+  }
+  private async execute(id: string, controller: AbortController) {
+    try {
+      await this.update(id, {
+        stage: "preparing",
+        message: "Preparing export",
+        startedAt: new Date().toISOString(),
+      });
+      const request = JSON.parse(
+        await fs.readFile(path.join(this.root, id, "request.json"), "utf8"),
+      ) as ExportRequest;
+      if (controller.signal.aborted) throw new Error("Export cancelled");
+      let pending: ExportProgress | undefined,
+        last = 0,
+        reportError: unknown;
+      const report = (p: ExportProgress) => {
+        if (
+          controller.signal.aborted ||
+          isExportTerminal(this.jobs.find((j) => j.id === id)!.stage)
+        )
+          return;
+        if (
+          !["preparing", "animations", "assembling", "saving"].includes(p.stage)
+        )
+          return;
+        pending = p;
+        if (Date.now() - last > 200) {
+          last = Date.now();
+          const update = pending;
+          pending = undefined;
+          void this.update(id, {
+            ...update,
+            completed: update.completed,
+            total: update.total,
+            unit: update.unit,
+            scene: update.scene,
+            cached: update.cached,
+          }).catch((e) => {
+            reportError = e;
+            controller.abort();
+          });
+        }
+      };
+      const result = await this.runner(request, controller.signal, report);
+      if (reportError) throw reportError;
+      // A published result wins a racing cancellation; never describe a verified file as absent.
+      await this.update(id, {
+        stage: "completed",
+        message: result.copyError
+          ? "Export complete; delivery copy failed"
+          : "Export complete",
+        result,
+        completed: undefined,
+        total: undefined,
+        unit: undefined,
+        finishedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      if (
+        this.closing &&
+        this.jobs.find((j) => j.id === id)?.stage === "interrupted"
+      )
+        return;
+      await this.update(id, {
+        stage: controller.signal.aborted ? "cancelled" : "failed",
+        message: controller.signal.aborted
+          ? "Export cancelled"
+          : "Export failed",
+        error: String(error),
+        finishedAt: new Date().toISOString(),
+      }).catch(() => {});
+    } finally {
+      this.active.delete(id);
+      this.pump();
+    }
+  }
+  async cancel(id: string, workspace: string) {
+    const job = this.get(id, workspace);
+    if (isExportTerminal(job.stage)) return job;
+    const c = this.active.get(id);
+    if (c) {
+      await this.update(id, {
+        stage: "cancelling",
+        message: "Cancelling export",
+      });
+      c.abort();
+      return this.get(id, workspace);
+    }
+    return this.update(id, {
+      stage: "cancelled",
+      message: "Export cancelled",
+      finishedAt: new Date().toISOString(),
+    });
+  }
+  async dismiss(id: string, workspace: string) {
+    const j = this.get(id, workspace);
+    if (!isExportTerminal(j.stage))
+      throw new Error("Cancel an active export before dismissing it");
+    return this.update(id, { dismissed: true });
+  }
+  async clear(workspace: string) {
+    for (const j of this.jobs)
+      if (j.workspace === workspace && isExportTerminal(j.stage))
+        j.dismissed = true;
+    await this.persist();
+    this.onChange();
+  }
+  async retry(id: string, workspace: string) {
+    const j = this.get(id, workspace);
+    if (!isExportTerminal(j.stage) || j.stage === "completed")
+      throw new Error("Only stopped exports can be retried");
+    const r = JSON.parse(
+      await fs.readFile(path.join(this.root, id, "request.json"), "utf8"),
+    ) as ExportRequest;
+    // Prefer the immutable verified copy, so retry survives edits to original media.
+    try {
+      const manifest = JSON.parse(
+        await fs.readFile(
+          path.join(r.directory, "snapshot-manifest.json"),
+          "utf8",
+        ),
+      ) as ExportRequest["files"];
+      r.files = await Promise.all(
+        manifest.map(async (f) => {
+          const source = path.join(r.directory, "snapshot", f.target),
+            s = await fs.stat(source);
+          return { ...f, source, size: s.size, mtimeMs: s.mtimeMs };
+        }),
+      );
+    } catch (e: any) {
+      if (e.code !== "ENOENT") throw e;
+    }
+    // If preparation never completed, original file identities must still match.
+    const {
+      id: _,
+      createdAt,
+      updatedAt,
+      fingerprint,
+      stage,
+      message,
+      idempotencyKey,
+      error,
+      result,
+      finishedAt,
+      startedAt,
+      dismissed,
+      ...base
+    } = j;
+    return this.submit({
+      ...r,
+      filename: r.filename.replace(
+        /(\.[^.]+)$/,
+        "-retry-" + uid().slice(0, 8) + "$1",
+      ),
+      job: { ...base, retryOf: id },
+    });
+  }
+  wait(id: string, workspace: string): Promise<ExportJob> {
+    const j = this.get(id, workspace);
+    if (j.stage === "completed") return Promise.resolve(j);
+    if (isExportTerminal(j.stage))
+      return Promise.reject(new Error(j.error || j.message));
+    return new Promise((resolve, reject) =>
+      this.waiters.set(id, [
+        ...(this.waiters.get(id) || []),
+        { resolve, reject },
+      ]),
+    );
+  }
+  async shutdown() {
+    this.closing = true;
+    for (const [id, c] of this.active) {
+      await this.update(id, {
+        stage: "interrupted",
+        message: "Export interrupted by app shutdown",
+        error: "Retry when NamiCut reopens",
+      });
+      c.abort();
+    }
+    const deadline = Date.now() + 5000;
+    while (this.active.size && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 25));
+    await this.writes;
+  }
+}

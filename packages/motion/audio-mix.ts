@@ -22,7 +22,7 @@ export function audioClipFilter(c: ResolvedAudioClip, input: number, rate = c.sp
   return `[${input}:a]atrim=duration=${seconds(c.duration) * rate},asetpts=PTS-STARTPTS,${tempo}asetpts=N/SR/TB,volume=${c.volume},${fades}aresample=48000,adelay=${Math.round(c.start * 48000 / 1_000_000)}S:all=1,asetpts=N/SR/TB[a${input}]`;
 }
 export function audioMixFilter(labels: string[], total: number) {
-  return `${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest,apad,atrim=duration=${total}[outa]`;
+  return `${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest,apad=whole_len=${Math.round(total*48000)},atrim=end_sample=${Math.round(total*48000)}[outa]`;
 }
 export async function exportAudio(
   p: Project,
@@ -32,6 +32,7 @@ export async function exportAudio(
   channels: number,
   signal?: AbortSignal,
   onProgress?: (seconds: number) => void,
+  range?: {start:number;end:number},
 ) {
   p=withCompositionAudio(p);
   const args = ["-hide_banner", "-loglevel", "error", "-y"],
@@ -40,6 +41,7 @@ export async function exportAudio(
   for (const c of p.clips) {
     const asset = p.assets.find((a) => a.id === c.assetId);
     if (
+      (range && (c.start>=range.end||c.start+c.duration<=range.start)) ||
       !asset?.hasAudio ||
       c.muted ||
       c.volume <= 0 ||
@@ -62,12 +64,13 @@ export async function exportAudio(
     throw new Error(
       "This edit has no audible clips. Enable an audio track before exporting audio.",
     );
-  filters.push(audioMixFilter(labels, seconds(duration(p))));
+  filters.push(audioMixFilter(labels, seconds(range?.end ?? duration(p))));
+  if(range)filters.push(`[outa]atrim=start_sample=${Math.round(range.start*48000/1e6)}:end_sample=${Math.round(range.end*48000/1e6)},asetpts=PTS-STARTPTS[rangedAudio]`);
   args.push(
     "-filter_complex",
     filters.join(";"),
     "-map",
-    "[outa]",
+    range ? "[rangedAudio]" : "[outa]",
     "-vn",
     "-ar",
     "48000",
@@ -79,7 +82,7 @@ export async function exportAudio(
   if (format === "m4a") args.push("-b:a", "192k");
   args.push(
     "-t",
-    String(seconds(duration(p))),
+    String(seconds(range ? range.end-range.start : duration(p))),
     "-f",
     format === "wav" ? "wav" : "ipod",
     "-progress",

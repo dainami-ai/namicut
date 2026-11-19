@@ -7,6 +7,8 @@ const define = {
 await rm("dist",{recursive:true,force:true});
 await mkdir("dist", { recursive: true });
 await Promise.all([
+  build({entryPoints:["apps/desktop/bootstrap.ts"],platform:"node",format:"cjs",outfile:"dist/main.cjs"}),
+  build({entryPoints:["apps/desktop/export-worker.ts"],bundle:true,platform:"node",format:"cjs",outfile:"dist/export-worker.cjs",external:["electron"],packages:"external"}),
   build({entryPoints:["packages/motion/media-runtime.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/motion-media.js"}),
   build({
     define,
@@ -23,7 +25,7 @@ await Promise.all([
     bundle: true,
     platform: "node",
     format: "cjs",
-    outfile: "dist/main.cjs",
+    outfile: "dist/desktop.cjs",
     external: ["electron"],
     packages: "external",
     sourcemap: true,
@@ -68,3 +70,5 @@ await copyFile("node_modules/@hyperframes/player/LICENSE", "dist/licenses/hyperf
 await copyFile("node_modules/@hyperframes/core/LICENSE", "dist/licenses/hyperframes-core.txt");
 
 await copyFile("node_modules/@hyperframes/parsers/LICENSE", "dist/licenses/hyperframes-parsers.txt");
+
+await copyFile('node_modules/@hyperframes/engine/LICENSE','dist/licenses/hyperframes-engine.txt');

@@ -1,6 +1,12 @@
+import { createHash } from "node:crypto";
+import { ExportJobs } from "../../packages/export/jobs";
+import { desktopExportRunner } from "../../packages/export/desktop-runner";
+import { planSnapshot } from "../../packages/export/snapshot";
+import { exportRange } from "../../packages/export/types";
+import { freemem, totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
 import { parseHTML } from "linkedom";
-import { linkedReference, snapshotLinkedAssets,resolveAssetFile } from "../../packages/project-core/linked-media";
+import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
 import { resolveMotion } from "../../packages/project-core/motion-bindings";
 import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
@@ -27,8 +33,6 @@ import {
   outputName,
   type OutputOptions,
 } from "../../packages/project-core/output";
-import { exportAudio } from "../../packages/motion/audio-mix";
-import { exportText } from "../../packages/project-core/text-export";
 import {
   readDraft,
   saveDraft,
@@ -106,7 +110,6 @@ import {
 } from "../../packages/motion/index";
 import { verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
-import { exportProject } from "../../packages/motion/export";
 
 import { waveform } from "../../packages/project-core/waveform";
 // Development/review profiles can be isolated from the user's normal app.
@@ -160,7 +163,7 @@ let capturing = false,
   captureProject = "",
   captureRevision = 0;
 let busy = "";
-let exportController: AbortController | null = null;
+const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 && freemem()>10*1024**3 ? 2 : 1);
 let exportStatus: any = null;
 const copyFolders = new Map<string, string>();
 let mcp: Server | null = null;
@@ -169,6 +172,7 @@ function emit(event: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send("nami:event", event);
 }
 store.onChange = () => emit({ type: "state", state: state() });
+exportJobs.onChange = () => { emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); };
 function state() {
   return {
     project: store.snapshot(),
@@ -179,6 +183,7 @@ function state() {
     capturing,
     busy,
     exportStatus,
+    exportJobs: exportJobs.list(store.root),
     mcpEnabled: !!mcp,
     mcpCommand: mcp ? `node "${mcpScript()}" --connection "${mcpFile}"` : "",
     templates: [...TEMPLATES, ...libraries.flatMap((l) => l.templates)],
@@ -199,6 +204,7 @@ function state() {
         "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id?,at} (omit id to split a default gap into two inherited sections atomically); layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Uncovered ranges use base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
       recording: "human-controlled desktop selection",
       exports: {
+        jobs:"editor_export_submit {projectId,revision,options?,range?:{start,end},idempotencyKey?}; returns durable job id immediately. editor_export_status/list/cancel/retry. Range is inclusive start, exclusive end in microseconds. Editing remains available. editor_export waits for completion for legacy callers.",
         video:
           "MP4 H.264/AAC; native, 720p, 1080p, 4K or custom width; 1–60 FPS",
         audio: "WAV PCM24 or M4A AAC; edited mix at 48 kHz",
@@ -238,7 +244,7 @@ function helper() {
 }
 function ensureIdle() {
   if (capturing || busy)
-    throw new Error("Finish the current recording or export first");
+    throw new Error("Finish the current recording or operation first");
 }
 async function job<T>(name: string, fn: () => Promise<T>) {
   ensureIdle();
@@ -603,9 +609,7 @@ async function dispatch(
       return;
     }
     case "cancelExport":
-      if (!exportController) return false;
-      exportController.abort();
-      return true;
+      {const j=exportJobs.list(store.root).find(j=>!["completed","failed","cancelled","interrupted"].includes(j.stage));return j?exportJobs.cancel(j.id,store.root):false;}
     case "exportStatus":
       return exportStatus;
     case "delivery":
@@ -1391,150 +1395,158 @@ async function dispatch(
         throw new Error("No active recording");
       capture.stdin.write(JSON.stringify({ action: a.action }) + "\n");
       return state();
+    case "exportList":
+      return exportJobs.list(store.root);
+    case "exportJobStatus":
+      return exportJobs.get(a.jobId, store.root);
+    case "exportCancel":
+      return exportJobs.cancel(a.jobId, store.root);
+    case "exportRetry":
+      return exportJobs.retry(a.jobId, store.root);
+    case "exportDismiss":
+      if (agent) throw new Error("Dismiss export activity in the app");
+      return exportJobs.dismiss(a.jobId, store.root);
+    case "exportClear":
+      if (agent) throw new Error("Clear export activity in the app");
+      await exportJobs.clear(store.root);
+      return true;
+    case "exportFile": {
+      if (agent) throw new Error("Open exported files in the app");
+      const j = exportJobs.get(a.jobId, store.root);
+      if (!j.result) throw new Error("Export has no completed output");
+      const file = await confined(j.projectDirectory, j.result.file);
+      if (!(await fs.stat(file)).isFile())
+        throw new Error("Exported file is unavailable");
+      if (a.action === "reveal") shell.showItemInFolder(file);
+      else if (a.action === "open") {
+        const error = await shell.openPath(file);
+        if (error) throw new Error(error);
+      } else if (a.action === "copyPath") clipboard.writeText(file);
+      else if (a.action === "copy") {
+        const choice = await dialog.showSaveDialog(win, {
+          title: "Save a delivery copy",
+          defaultPath: path.basename(file),
+        });
+        if (choice.canceled || !choice.filePath) return null;
+        const actual = await deliveryDestination(choice.filePath);
+        if (
+          actual === j.projectDirectory ||
+          actual.startsWith(j.projectDirectory + path.sep)
+        )
+          throw new Error("Choose a folder outside the editable project");
+        const temporary = actual + "." + uid() + ".partial";
+        try {
+          await fs.copyFile(file, temporary, fs.constants.COPYFILE_EXCL);
+          await fs.rename(temporary, actual);
+        } finally {
+          await fs.rm(temporary, { force: true });
+        }
+        const delivery = await readDelivery(j.projectDirectory),
+          record = delivery.exports.find(
+            (r) => r.path === path.relative(j.projectDirectory, file),
+          );
+        if (record)
+          await recordDeliveryCopy(j.projectDirectory, record.id, actual);
+        shell.showItemInFolder(actual);
+      } else throw new Error("Unknown export file action");
+      return true;
+    }
+    case "exportSubmit":
     case "export": {
-      if (!store.project || store.project.revision !== a.revision)
-        throw new Error("Project changed. Refresh before exporting");
-      const p = store.snapshot()!,
-        d = store.directory;
-      const settings = resolveOutput(
-        p,
-        a.options || { kind: "video", size: "original", fps: p.canvas.fps },
-      );
-      const controller = new AbortController();
-      return job("Preparing export…", async () => {
-        const report = (stage: string, progress?: number, message?: string) => {
-          exportStatus = {
-            projectId: p.id,
-            stage,
-            progress,
-            message: message || stage,
-          };
-          busy = message || stage;
-          store.onChange();
-        };
-        const folder = path.join(d, "exports");
-        await fs.mkdir(folder, { recursive: true });
-        await confined(d, folder);
+      const context = await store.exclusive(async () => {
+        if (!store.root) throw new Error("Choose a workspace first");
+        if (agent && method === "exportSubmit" && !a.projectId)
+          throw new Error("Async exports require an explicit projectId");
+        const targetId = a.projectId || store.project?.id;
+        if (!targetId) throw new Error("Choose a project");
+        let p = store.snapshot(),
+          d = store.directory;
+        if (targetId !== p?.id) {
+          d = await store.directoryFor(targetId);
+          p = JSON.parse(
+            await fs.readFile(
+              await confined(d, path.join(d, "project.nami.json")),
+              "utf8",
+            ),
+          );
+          if (!p) throw new Error("Project missing");
+          validate(p);
+          if (p.id !== targetId)
+            throw new Error("Project identity differs from its registry");
+        }
+        if (!p || p.revision !== (a.expectedRevision ?? a.revision))
+          throw new Error("Project changed. Refresh before exporting");
+        const settings = resolveOutput(
+          p,
+          a.options || { kind: "video", size: "original", fps: p.canvas.fps },
+        );
+        const range = exportRange(p, a.range),
+          roots = await assetRoots(store.root),
+          snapshot = ["text", "subtitles"].includes(settings.kind)
+            ? { project: structuredClone(p), files: [] }
+            : await planSnapshot(p, d, roots, range);
+        if (
+          a.idempotencyKey !== undefined &&
+          (typeof a.idempotencyKey !== "string" ||
+            !a.idempotencyKey ||
+            a.idempotencyKey.length > 128)
+        )
+          throw new Error("Invalid export idempotency key");
         const name =
           !agent && a.filename
             ? String(a.filename)
-            : outputName(p, settings, Date.now()).replace(
+            : outputName(
+                p,
+                settings,
+                a.idempotencyKey ? 0 : Date.now(),
+              ).replace(
                 `.${settings.format}`,
-                `-${uid().slice(0, 8)}.${settings.format}`,
+                `-${a.idempotencyKey ? createHash("sha256").update(a.idempotencyKey).digest("hex").slice(0, 8) : uid().slice(0, 8)}.${settings.format}`,
               );
         if (
           name.length > 180 ||
-          !/^[a-zA-Z0-9_-]+\.(mp4|wav|m4a|srt|txt)$/.test(name) ||
+          !/^[-a-zA-Z0-9_]+\.(mp4|wav|m4a|srt|txt)$/.test(name) ||
           path.extname(name) !== `.${settings.format}`
         )
           throw new Error("Invalid output filename");
-        const file = path.join(folder, name),
-          partial = path.join(folder, `.${name}.partial`);
-        let canonicalComplete = false;
-        exportController = controller;
-        report("preparing", undefined, "Preparing export…");
-        try {
-          await readDelivery(d);
-          const exportSnapshot=await snapshotLinkedAssets(p,d,await assetRoots(store.root));
-          const progress = (time: number) =>
-            report(
-              "rendering",
-              Math.min(0.99, time / (duration(p) / 1e6)),
-              "Encoding edited timeline…",
-            );
-          if (settings.kind === "video")
-            await exportProject(
-              exportSnapshot,
-              d,
-              (text) => report("preparing", undefined, text),
-              {
-                ...settings,
-                motionRuntime,
-                output: partial,
-                signal: controller.signal,
-                onPercent: progress,
-              },
-            );
-          else if (settings.kind === "audio")
-            await exportAudio(
-              exportSnapshot,
-              d,
-              partial,
-              settings.format as "wav" | "m4a",
-              settings.channels,
-              controller.signal,
-              progress,
-            );
-          else
-            await fs.writeFile(
-              partial,
-              exportText(p, settings.format as "txt" | "srt"),
-              { flag: "wx" },
-            );
-          if (controller.signal.aborted) throw new Error("Export canceled");
-          report("finalizing", undefined, "Saving completed export…");
-          await fs.link(partial, file);
-          await fs.unlink(partial);
-          canonicalComplete = true;
-          let copyPath: string | undefined, copyError: string | undefined;
-          if (!agent && a.alsoCopy) {
-            const destination =
-              copyFolders.get(p.id) || (await readDraft(d)).copyFolder;
-            if (destination) {
-              try {
-                copyPath = path.join(await fs.realpath(destination), name);
-                const temporary = copyPath + "." + uid() + ".partial";
-                try {
-                  await fs.copyFile(
-                    file,
-                    temporary,
-                    fs.constants.COPYFILE_EXCL,
-                  );
-                  await fs.link(temporary, copyPath);
-                } finally {
-                  await fs.rm(temporary, { force: true });
-                }
-              } catch (e) {
-                copyError = String(e);
-                copyPath = undefined;
-              }
-            }
-          }
-          const delivery = await recordExport(d, {
-            path: file,
+        const copyFolder =
+          !agent && a.alsoCopy
+            ? copyFolders.get(p.id) || (await readDraft(d)).copyFolder
+            : undefined;
+        return {
+          sourceIdentity: renderIdentity(p),
+          project: snapshot.project,
+          files: snapshot.files,
+          filename: name,
+          copyFolder,
+          sourceCache: path.join(d, ".cache", "motion"),
+          cacheRoot: path.join(
+            app.getPath("userData"),
+            "export-cache",
+            "motion",
+          ),
+          job: {
+            projectId: p.id,
+            projectName: p.name,
             revision: p.revision,
-            duration: duration(p),
-            width: settings.kind === "video" ? settings.encodedWidth : 0,
-            height: settings.kind === "video" ? settings.encodedHeight : 0,
-            fps: settings.kind === "video" ? settings.fps : 0,
-            kind: settings.kind,
-            format: settings.format,
-            bytes: (await fs.stat(file)).size,
+            workspace: store.root,
+            projectDirectory: d,
             settings,
-            contentHash: renderIdentity(p),
-            copyPath,
-            copyError,
-          });
-          report(
-            "completed",
-            1,
-            copyError
-              ? "Export complete; delivery copy failed"
-              : "Export complete",
-          );
-          return { file, delivery, projectId: p.id, state: state() };
-        } catch (e) {
-          report(
-            controller.signal.aborted ? "canceled" : "failed",
-            undefined,
-            `${String(e)}${canonicalComplete ? " — completed file remains in exports." : ""}`,
-          );
-          throw e;
-        } finally {
-          exportController = null;
-          await fs.rm(partial, { force: true });
-        }
+            range,
+            initiator: agent ? ("agent" as const) : ("user" as const),
+            idempotencyKey: a.idempotencyKey,
+          },
+        };
       });
+      const j = await exportJobs.submit(context);
+      if (method === "exportSubmit") return j;
+      const completed = await exportJobs.wait(j.id, j.workspace);
+      return {
+        file: completed.result!.file,
+        delivery: completed.result!.delivery,
+        projectId: j.projectId,
+        state: state(),
+      };
     }
     case "copyExport": {
       if (agent || !store.project)
@@ -1695,6 +1707,11 @@ async function enableMcp() {
           editor_frame: "inspectFrame",
           editor_history: "history",
           editor_export: "export",
+          editor_export_submit: "exportSubmit",
+          editor_export_status: "exportJobStatus",
+          editor_export_list: "exportList",
+          editor_export_cancel: "exportCancel",
+          editor_export_retry: "exportRetry",
           editor_review_packet: "reviewPacket",
           editor_review_image: "reviewImage",
           editor_review_frame: "reviewResult",
@@ -1733,6 +1750,7 @@ async function disableMcp() {
 app.on("before-quit", () => stopPreview());
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
+  await exportJobs.init();
   configureMediaRuntime(await fs.readFile(path.join(__dirname,"motion-media.js"),"utf8"));
   motionRuntime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
   configureMotionRuntime(motionRuntime);
@@ -1922,6 +1940,7 @@ app.whenReady().then(async () => {
     if (process.argv.includes("--quit-after-verify")) app.quit();
   }
   win.on("close", (e) => {
+    if(exportJobs.hasActive()&&!exportQuitApproved){e.preventDefault();app.quit();return;}
     if (capturing) {
       e.preventDefault();
       emit({
@@ -1932,6 +1951,9 @@ app.whenReady().then(async () => {
   });
 });
 app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => {
+let exportQuitApproved=false,exportQuitPrompt=false;
+app.on("before-quit", (event) => {
+  if(exportJobs.hasActive()&&!exportQuitApproved){event.preventDefault();if(exportQuitPrompt)return;exportQuitPrompt=true;void dialog.showMessageBox(win,{type:"question",message:"Exports are still running",detail:"Quitting stops local exports. You can retry interrupted jobs next time.",buttons:["Keep app open","Quit and stop exports"],defaultId:0,cancelId:0}).then(async answer=>{if(answer.response===1){await exportJobs.shutdown();exportQuitApproved=true;app.quit();}}).finally(()=>{exportQuitPrompt=false;});return;}
+
   if (!capturing) void disableMcp();
 });

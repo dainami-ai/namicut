@@ -114,6 +114,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: schema(
         {
           revision: number,
+          projectId: string,
+          range: schema({start:{type:"integer",minimum:0},end:{type:"integer",minimum:1}},["start","end"]),
+          idempotencyKey: string,
           options: schema(
             {
               kind: { enum: ["video", "audio", "subtitles", "text"] },
@@ -131,7 +134,38 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         },
         ["revision"],
       ),
-    },
+    },    {
+      name: "editor_export_submit",
+      description:
+        "Export the edited project to a new version inside its exports folder. Default is native-size MP4. Optional video quality/size/FPS, WAV/M4A edited audio, SRT captions or TXT transcript. Requires current revision. Returns a durable job ID immediately; poll editor_export_status. Rendering uses a frozen snapshot and does not block editing. projectId explicitly targets another project in the current workspace. range uses inclusive start/exclusive end microseconds. Never writes an external delivery copy.",
+      inputSchema: schema(
+        {
+          revision: number,
+          projectId: string,
+          range: schema({start:{type:"integer",minimum:0},end:{type:"integer",minimum:1}},["start","end"]),
+          idempotencyKey: string,
+          options: schema(
+            {
+              kind: { enum: ["video", "audio", "subtitles", "text"] },
+              preset: { enum: ["fast", "balanced", "best", "custom"] },
+              size: { enum: ["original", "720", "1080", "2160", "custom"] },
+              width: { type: "integer", minimum: 16, maximum: 7680 },
+              fps: { type: "integer", minimum: 1, maximum: 60 },
+              quality: { enum: ["standard", "high", "maximum"] },
+              format: { enum: ["wav", "m4a"] },
+              channels: { enum: [1, 2] },
+              captions: { type: "boolean" },
+            },
+            ["kind"],
+          ),
+        },
+        ["revision","projectId"],
+      ),
+    },    {name:"editor_export_status",description:"Get progress, stage, errors and completed file path for one export job in the current workspace.",inputSchema:schema({jobId:string},["jobId"])},
+    {name:"editor_export_list",description:"List export jobs across projects in the current workspace, including finished and dismissed history.",inputSchema:schema({})},
+    {name:"editor_export_cancel",description:"Cancel a queued or running export by job ID; editing is unaffected.",inputSchema:schema({jobId:string},["jobId"])},
+    {name:"editor_export_retry",description:"Retry a failed, cancelled or interrupted export using its frozen snapshot and settings. Returns a new job ID.",inputSchema:schema({jobId:string},["jobId"])},
+
   ],
 }));
 server.setRequestHandler(CallToolRequestSchema, async (request) => {

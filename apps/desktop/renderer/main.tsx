@@ -11,6 +11,7 @@ import { previewClips, motionPreviewTime } from "../../../packages/motion/previe
 import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
 import { RecordingStudio } from "./recording-studio";
+import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
 import { WorkspaceHome, type ProjectRow } from "./workspace-home";
 import "./delivery-home.css";
@@ -75,6 +76,7 @@ declare global {
   }
 }
 type State = {
+  exportJobs?: import("../../../packages/export/types").ExportJob[];
   project: Project | null;
   workspace: string;
   projectDirectory: string;
@@ -270,6 +272,7 @@ function App() {
   });
   const [intent, setIntent] = useState("edit");
   const [showExport, setShowExport] = useState(false);
+  const [exportQueueOpen, setExportQueueOpen] = useState(false);
   const [exportRequest, setExportRequest] = useState("");
   const [projectParent, setProjectParent] = useState("");
   const [leftWidth, setLeftWidth] = useState(
@@ -532,6 +535,7 @@ function App() {
     void send("state");
     return window.nami.subscribe((e) => {
       if (e.type === "review-seek") { seekGeneration.current++; reviewPlaybackEnd.current=null; setPlaying(false); setTime(e.time); }
+      if(e.type === "exportJobs"){const previous=stateRef.current;const completed=e.jobs.some((j:any)=>j.stage==="completed"&&j.projectId===previous.project?.id&&previous.exportJobs?.find((old:any)=>old.id===j.id)?.stage!=="completed");setState((old:any)=>{const next={...old,exportJobs:e.jobs};stateRef.current=next;return next;}); if(completed)void window.nami.call("delivery").then(setDelivery).catch(()=>{});}
       if (e.type === "state") {
         if (
           e.state.exportStatus?.stage === "completed" &&
@@ -977,14 +981,8 @@ function App() {
               <Icon name="undo" />
             </span>
           </button>
-          <button
-            className="export"
-            disabled={!p?.clips.length || busy}
-            onClick={exportVideo}
-          >
-            <Icon name="export" /> Export
-          </button>
         </div>
+        <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
       </header>
       <div className="workspace-shell">
         {(home || overview) && (
@@ -2433,17 +2431,7 @@ function App() {
           project={p}
           directory={state.projectDirectory}
           close={() => setShowExport(false)}
-          complete={(result) => {
-            if (
-              result?.delivery &&
-              result.projectId === stateRef.current.project?.id
-            ) {
-              setDelivery(result.delivery);
-              setExportRequest(`${result.projectId}:${uid()}`);
-              setOverview(true);
-              setHome(false);
-            }
-          }}
+          complete={() => {setShowExport(false);setExportQueueOpen(true);}}
         />
       )}
     </div>

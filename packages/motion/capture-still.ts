@@ -1,7 +1,8 @@
-import { nativeImage, type BrowserWindow } from "electron";
+import type { BrowserWindow } from "electron";
 import { capturePixels } from "./capture-pixels";
 /** Hidden render windows need a submitted compositor frame before copying pixels. */
 export async function captureStill(win: BrowserWindow, outputSize?: { width: number; height: number }) {
+  const {nativeImage}=await import("electron");
   return nativeImage.createFromBuffer(await captureStillPNG(win,outputSize));
 }
 export async function captureStillPNG(win: BrowserWindow, outputSize?: { width: number; height: number }, frameReady=false):Promise<Buffer> {
