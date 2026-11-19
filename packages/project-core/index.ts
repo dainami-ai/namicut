@@ -1,3 +1,4 @@
+import type { MotionBinding } from "./motion-bindings";
 import { applyReview, remapReviews, validateReview, type ReviewNote, type ReviewCommand } from "./review";
 import type { Gradient, WallpaperSelection } from "./backgrounds";
 import {
@@ -13,6 +14,7 @@ export type Asset = {
   name: string;
   path: string;
   originalPath?: string;
+  linked?: {rootId:string;relative:string;realPath:string;size:number;mtimeMs:number;hash:string};
   kind: "video" | "audio" | "image";
   duration: number;
   width?: number;
@@ -22,6 +24,12 @@ export type Asset = {
   offset?: number;
   speech?: SpeechAnalysis;
 };
+export type MotionSource = {
+  id: string; sourceId?:string; entry: string; originalEntry: string; originalRoot: string; targetId?: string;
+  variables: { id: string; type: string; label?: string; default?: string | number | boolean; options?: {value:string;label?:string}[] }[];
+  files: {path:string;hash:string;bytes:number}[]; scripts: Record<string,string>;
+};
+export function motionSourceKey(source?:MotionSource){return source?.sourceId || source?.id;}
 export type Motion = {
   id: string;
   name: string;
@@ -30,7 +38,9 @@ export type Motion = {
   source: string;
   templateId?: string;
   templateVersion?: string;
-  parameters: Record<string, string | number>;
+  parameters: Record<string, string | number | boolean>;
+  package?: MotionSource;
+  media?: {id:string;path:string;start:number;in:number;duration:number;rate:number;volume:number;fadeIn?:number;fadeOut?:number;fadeOffset?:number;fadeDuration?:number;hasAudio:boolean}[];
   duration: number;
 };
 export type Clip = {
@@ -59,6 +69,7 @@ export type Clip = {
       | "android";
     shadow?: number;
     cornerRadius?: number;
+    corners?: "all" | "top";
     padding?: number;
   };
   transition?: {
@@ -73,6 +84,10 @@ export type Clip = {
     duration: number;
   };
   crop?: Rect;
+  bindings?: MotionBinding[];
+  punch?: {at:number;duration:number;scale:number;originX:number;originY:number;easing?:"linear"|"power3.out";returnAt?:number};
+  fadeIn?: number;
+  fadeOut?: number;
   volume: number;
   muted: boolean;
 };
@@ -230,6 +245,7 @@ export type Command =
       sceneId?: string;
       insert?: boolean;
     }
+  | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
   | { type: "insert"; assetId: string; start?: number }
   | { type: "split"; id: string; at: number }
   | {
@@ -250,6 +266,10 @@ export type Command =
           | "trackId"
           | "appearance"
           | "transition"
+          | "fadeIn"
+          | "fadeOut"
+          | "punch"
+          | "bindings"
         >
       >;
     }
@@ -266,10 +286,14 @@ export type Command =
   | {
       type: "motionUpdate";
       id: string;
+      clipId?: string;
+      package?: MotionSource;
+      media?: Motion["media"];
       source?: string;
       parameters?: Motion["parameters"];
       duration?: number;
     }
+  | { type: "motionSourceUpdate"; id:string; source:string; package:MotionSource; mediaById?:Record<string,Motion["media"]> }
   | { type: "comment"; comment: Omit<Comment, "id" | "revision" | "resolved"> }
   | { type: "resolve"; id: string };
 export const uid = () => globalThis.crypto.randomUUID();
@@ -546,6 +570,7 @@ export function validate(p: Project): void {
       "Invalid media asset",
     );
     assert(["video", "audio", "image"].includes(a.kind), "Invalid asset kind");
+    if(a.linked)assert(typeof a.linked.rootId==="string"&&typeof a.linked.relative==="string"&&!a.linked.relative.startsWith("/")&&!a.linked.relative.split(/[\\/]/).includes("..")&&typeof a.linked.realPath==="string"&&time(a.linked.size)&&Number.isFinite(a.linked.mtimeMs)&&/^[a-f0-9]{64}$/.test(a.linked.hash),"Invalid linked media identity");
     assert(a.originalPath === undefined || (typeof a.originalPath === "string" && a.originalPath.length < 32768 && !a.originalPath.includes("\0")), "Invalid source provenance");
     if (a.speech) {
       assert(
@@ -569,16 +594,42 @@ export function validate(p: Project): void {
     }
   }
   for (const m of p.motions) {
+    assert(m.parameters && typeof m.parameters === "object" && !Array.isArray(m.parameters),"Invalid motion parameters");
+    for(const value of Object.values(m.parameters)) assert(["string","number","boolean"].includes(typeof value) && (typeof value!=="number" || Number.isFinite(value)),"Invalid motion parameter value");
+    if(m.package) {
+      assert(/^[a-zA-Z0-9-]+$/.test(m.package.id) && Array.isArray(m.package.files) && Array.isArray(m.package.variables),"Invalid motion package");
+      for(const f of m.package.files) assert(typeof f.path==="string" && !f.path.startsWith("/") && !f.path.split(/[\\/]/).includes("..") && /^[a-f0-9]{64}$/.test(f.hash) && time(f.bytes),"Invalid motion dependency");
+      for(const [key,value] of Object.entries(m.parameters)) {
+        const d=m.package.variables.find(d=>d.id===key);assert(d,"Unknown component variable: "+key);
+        assert(d.type==="number" ? typeof value==="number" : d.type==="boolean" ? typeof value==="boolean" : typeof value==="string","Invalid variable type: "+key);
+        if(d.type==="enum")assert(d.options?.some(o=>o.value===value),"Invalid variable option: "+key);
+      }
+    }
+    if(m.media) for(const media of m.media) {
+      assert(m.package?.files.some(f=>f.path===media.path),"Embedded media must be pinned");
+      assert(time(media.start)&&time(media.in)&&time(media.duration)&&media.rate>=.25&&media.rate<=4&&media.volume>=0&&media.volume<=1,"Invalid embedded media timing or gain");
+      for(const value of [media.fadeIn,media.fadeOut,media.fadeOffset,media.fadeDuration])assert(value===undefined||time(value),"Invalid embedded fade timing");
+    }
     assert(
       m.engine === "hyperframes/1" && time(m.duration) && m.duration > 0,
       "Invalid composition",
     );
     assert(
-      typeof m.source === "string" && m.source.length <= 2_000_000,
+      typeof m.source === "string" && m.source.length <= (m.package ? 8_000_000 : 2_000_000),
       "Invalid composition source",
     );
   }
   for (const c of p.clips) {
+    if(c.punch){const v=c.punch;assert(time(v.at)&&time(v.duration)&&v.duration>0&&v.scale>=1&&v.scale<=4&&v.originX>=0&&v.originX<=1&&v.originY>=0&&v.originY<=1&&[undefined,"linear","power3.out"].includes(v.easing)&&(v.returnAt===undefined || (time(v.returnAt)&&v.returnAt>=v.at+v.duration)),"Invalid punch-in");}
+    if(c.bindings){
+      assert(c.motionId && Array.isArray(c.bindings)&&c.bindings.length<=100,"Bindings require a motion clip");
+      assert(!c.bindings.length || !p.motions.find(m=>m.id===c.motionId)?.media?.length,"Transcript-bound graphics require media on normal tracks. Embedded media still supports explicit variable edits.");
+      for(const b of c.bindings){const m=p.motions.find(m=>m.id===c.motionId);assert(typeof b.variable==="string"&&Object.hasOwn(m?.parameters||{},b.variable)&&["word","transcript"].includes(b.kind),"Invalid variable binding");assert(b.kind!=="word" || (typeof b.wordId==="string"&&typeof b.instanceId==="string"),"Word binding needs an occurrence and word ID");assert(b.offset===undefined || Number.isSafeInteger(b.offset),"Invalid cue offset");}
+      for(const b of c.bindings){const value=p.motions.find(m=>m.id===c.motionId)!.parameters[b.variable];assert(b.index===undefined||(Number.isInteger(b.index)&&b.index>=0&&b.index<100&&b.kind==="word"&&typeof value==="string"),"Cue index requires a comma-separated string variable");assert(b.kind==="transcript"?typeof value==="string":b.index!==undefined||typeof value==="number","Binding does not match the variable type");}
+    }
+    const embedded=p.motions.find(m=>m.id===c.motionId)?.media || [];
+    assert(embedded.every(media=>(c.speed??1)*media.rate>=.25&&(c.speed??1)*media.rate<=4),"Combined clip and embedded-media speed must be 0.25–4×");
+    for (const fade of [c.fadeIn,c.fadeOut]) assert(fade === undefined || (time(fade) && fade <= 600_000_000), "Fade must be between zero and 600 seconds");
     assert(
       time(c.start) && time(c.in) && time(c.duration) && c.duration > 0,
       "Invalid clip timing",
@@ -617,6 +668,7 @@ export function validate(p: Project): void {
       "Speed must be 0.25× to 4×",
     );
     if (c.appearance) {
+      assert([undefined,"all","top"].includes(c.appearance.corners),"Invalid corner mask");
       assert(
         [undefined, "rectangle", "circle", "rounded"].includes(
           c.appearance.shape,
@@ -1291,6 +1343,11 @@ export function apply(
       assert(command.name.trim().length > 0, "Name cannot be empty");
       p.name = command.name.trim();
       break;
+    case "assetRelink": {
+      const a=p.assets.find(a=>a.id===command.id);assert(a?.linked,"Linked asset not found");
+      assert(command.linked.hash===a.linked.hash,"Relink must preserve original media bytes");
+      a.linked=copy(command.linked);break;
+    }
     case "import": {
       const at = duration(p);
       p.assets.push(...command.assets);
@@ -1320,7 +1377,7 @@ export function apply(
         }
         p.clips.push(clip);
       }
-      if (project.assets.length === 0 && command.insert !== false) {
+      if (project.assets.length === 0 && project.clips.length === 0 && command.insert !== false) {
         const a = command.assets.find(
           (a) => a.kind === "video" && a.width && a.height,
         );
@@ -1377,6 +1434,10 @@ export function apply(
         "trackId",
         "appearance",
         "transition",
+        "fadeIn",
+        "fadeOut",
+        "punch",
+        "bindings",
       ];
       for (const k of Object.keys(command.value))
         assert(allowed.includes(k), "Unsupported clip property");
@@ -1513,13 +1574,33 @@ export function apply(
         duration: command.motion.duration,
         rect: fullRect(),
         fit: "contain",
-        volume: 0,
-        muted: true,
+        volume: command.motion.media?.some(m=>m.hasAudio && m.volume>0) ? 1 : 0,
+        muted: !command.motion.media?.some(m=>m.hasAudio && m.volume>0),
       });
       break;
+    case "motionSourceUpdate": {
+      const old=p.motions.find(m=>m.id===command.id);
+      assert(old?.package,"File-backed composition not found");
+      const sourceKey=motionSourceKey(old.package);
+      for(const motion of p.motions.filter(m=>motionSourceKey(m.package)===sourceKey)) {
+        motion.source=command.source; motion.package=copy(command.package);
+        if(command.mediaById)motion.media=copy(command.mediaById[motion.id] || []);
+        motion.revision++;
+      }
+      break;
+    }
     case "motionUpdate": {
-      const m = p.motions.find((m) => m.id === command.id);
+      let m = p.motions.find((m) => m.id === command.id);
       assert(m, "Composition not found");
+      if (command.clipId) {
+        const clip = p.clips.find(c => c.id === command.clipId && c.motionId === m!.id);
+        assert(clip, "Motion instance not found");
+        if (p.clips.some(c => c.id !== clip.id && c.motionId === m!.id)) {
+          m = {...copy(m), id: uid()}; p.motions.push(m); clip.motionId = m.id;
+        }
+      }
+      if (command.package !== undefined) m.package = command.package;
+      if (command.media !== undefined) m.media = command.media;
       if (command.source !== undefined) m.source = command.source;
       if (command.parameters)
         m.parameters = { ...m.parameters, ...command.parameters };

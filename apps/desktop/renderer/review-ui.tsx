@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   uid,
@@ -382,6 +382,54 @@ export function ReviewWorkspace({
     activeStroke.current = null;
     setStroke(null);
   }
+  const noteCards=useMemo(()=>(p.reviews||[]).map((n) => (
+                <article
+                  key={n.id}
+                  className={`review-card ${view?.id === n.id ? "active" : ""}`}
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={`Select feedback ${stamp(n.time)}`}
+                    checked={selected.includes(n.id)}
+                    onChange={(e) =>
+                      setSelected((v) =>
+                        e.target.checked
+                          ? [...v, n.id]
+                          : v.filter((id) => id !== n.id),
+                      )
+                    }
+                  />
+                  <button
+                    onClick={() => {
+                      if (draft) {
+                        setMessage(
+                          "Save or cancel your draft before opening another note.",
+                        );
+                        return;
+                      }
+                      setView(n);
+                      setShowFrozen(true);
+                      setPacket(null);
+                    }}
+                  >
+                    <img
+                      loading="lazy"
+                      alt="Marked feedback thumbnail"
+                      src={imageURL(p.id, n.evidence.id, "marked")}
+                    />
+                    <span>
+                      <strong>{stamp(n.time)}</strong>
+                      <span>{n.text}</span>
+                      <small>
+                        {labels[n.status]}
+                        {n.current.issue === "target-missing"
+                          ? " · Target needs review"
+                          : ""}
+                      </small>
+                    </span>
+                  </button>
+                </article>
+              )),[p.id,p.reviews,view?.id,selected,draft]);
   if (!enabled) return null;
   const frozen =
     enabled && showFrozen && (draft?.capture || currentView?.evidence);
@@ -908,54 +956,7 @@ export function ReviewWorkspace({
               </button>
             </div>
             <div className="review-notes">
-              {p.reviews.map((n) => (
-                <article
-                  key={n.id}
-                  className={`review-card ${view?.id === n.id ? "active" : ""}`}
-                >
-                  <input
-                    type="checkbox"
-                    aria-label={`Select feedback ${stamp(n.time)}`}
-                    checked={selected.includes(n.id)}
-                    onChange={(e) =>
-                      setSelected((v) =>
-                        e.target.checked
-                          ? [...v, n.id]
-                          : v.filter((id) => id !== n.id),
-                      )
-                    }
-                  />
-                  <button
-                    onClick={() => {
-                      if (draft) {
-                        setMessage(
-                          "Save or cancel your draft before opening another note.",
-                        );
-                        return;
-                      }
-                      setView(n);
-                      setShowFrozen(true);
-                      setPacket(null);
-                    }}
-                  >
-                    <img
-                      loading="lazy"
-                      alt="Marked feedback thumbnail"
-                      src={imageURL(p.id, n.evidence.id, "marked")}
-                    />
-                    <span>
-                      <strong>{stamp(n.time)}</strong>
-                      <span>{n.text}</span>
-                      <small>
-                        {labels[n.status]}
-                        {n.current.issue === "target-missing"
-                          ? " · Target needs review"
-                          : ""}
-                      </small>
-                    </span>
-                  </button>
-                </article>
-              ))}
+              {noteCards}
             </div>
           </>
         )}

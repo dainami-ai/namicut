@@ -148,3 +148,14 @@ test("prewarming is bounded, preserves active layers/stacking and never mounts i
   p.tracks.find(t => t.id === active[0].trackId)!.hidden = true;
   assert.equal(previewClips(p, ticks(25), true).length, 1);
 });
+
+test("a corrected file-backed variable retries after a failed instance preparation",()=>{
+  const f=fixture();
+  const m={...f.state.motion,package:{id:"pkg",entry:"index.html",originalEntry:"index.html",originalRoot:"/project",variables:[],files:[],scripts:{}}};
+  f.session.update({...f.state,motion:m});f.ready(0);f.ack(0);
+  f.session.update({...f.state,motion:{...m,parameters:{title:"bad"}}});
+  f.slots[1].receive({kind:"error",message:"Bad variable"});
+  f.session.update({...f.state,motion:{...m,parameters:{title:"fixed"}}});
+  assert.equal(f.slots.length,3);f.ready(2);f.ack(2);
+  assert.equal(f.status.at(-1)?.kind,"ready");f.session.dispose();
+});

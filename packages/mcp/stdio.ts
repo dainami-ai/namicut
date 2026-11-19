@@ -12,7 +12,7 @@ if (index < 0 || !process.argv[index + 1])
   );
 const connectionFile = process.argv[index + 1];
 const server = new Server(
-  { name: "namicut", version: "0.1.6" },
+  { name: "namicut", version: "0.1.7" },
   { capabilities: { tools: {} } },
 );
 const schema = (
@@ -56,16 +56,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "editor_import",
       description:
-        "Copy media from inside the selected workspace into the current project. Requires current revision.",
+        "Copy media from the selected workspace or user-approved asset folders into the current project. Requires current revision.",
       inputSchema: schema(
-        { files: { type: "array", items: string }, revision: number },
+        { files: { type: "array", items: string }, revision: number, mode:{enum:["copy","linked"]} },
         ["files", "revision"],
       ),
     },
     {
       name: "editor_edit",
       description:
-        "Apply one atomic revision-checked command. Commands: layoutAdd/layoutUpdate/layoutSplit/layoutDuplicate/layoutRemove/layoutBackgroundReset (timed non-overlapping layout sections; layoutSplit accepts {id?,at}, omitting id splits the default gap atomically; read editor_state capabilities for schema), canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, restoreMedia (id from state.removedMedia; restores removed fragments, outer cuts before nested cuts), transcriptSpacing (key,whitespace; display-only whitespace), motionUpdate, comment (legacy text notes only; user resolves), scene (name,id? to rename), useTake (takeId,start?; appends independently, never replaces), moveTake (takeId,direction:earlier|later), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?,preserveManual?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
+        "Apply one atomic revision-checked command. Commands: layoutAdd/layoutUpdate/layoutSplit/layoutDuplicate/layoutRemove/layoutBackgroundReset (timed non-overlapping layout sections; layoutSplit accepts {id?,at}, omitting id splits the default gap atomically; read editor_state capabilities for schema), canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, restoreMedia (id from state.removedMedia; restores removed fragments, outer cuts before nested cuts), transcriptSpacing (key,whitespace; display-only whitespace), motionUpdate, comment (legacy text notes only; user resolves), scene (name,id? to rename), useTake (takeId,start?; appends independently, never replaces), moveTake (takeId,direction:earlier|later), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?,preserveManual?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts fadeIn/fadeOut (microseconds), punch {at,duration,scale:1..4,originX:0..1,originY:0..1,easing:linear|power3.out,returnAt?} in source time, and bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}] for graphics without embedded media; index is a zero-based CSV cue index, offset is timeline microseconds. motionUpdate {id,clipId,parameters} isolates one instance. patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
       inputSchema: schema({ revision: number, command: { type: "object" } }, [
         "revision",
         "command",
@@ -83,12 +83,22 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           trackId: string,
           name: string,
           source: string,
+          path: string,
+          projectRoot: string,
+          rootId: string,
+          variables: {type:"object"},
+          scripts: {type:"object",additionalProperties:{type:"string"}},
           duration: number,
           parameters: { type: "object" },
         },
         ["revision", "start"],
       ),
     },
+    {name:"editor_motion_project",description:"Inspect a local composition index and return separate scene instances, mount variables, timing, layer order and media for an editable import. Does not import or flatten the film.",inputSchema:schema({path:string},["path"])},
+    {name:"editor_import_transcript",description:"Import existing word-timed transcript JSON from an approved folder for a media asset. Start/end in the file are seconds; requires current revision.",inputSchema:schema({assetId:string,path:string,revision:number},["assetId","path","revision"])},
+    {name:"editor_motion_source",description:"Read the pinned component entry and dependency manifest. Optional path reads a declared HTML/CSS/JS/JSON file; compiled:true explicitly retrieves the larger assembled document. Routine state omits source.",inputSchema:schema({id:string,path:string,compiled:{type:"boolean"}},["id"])},
+    {name:"editor_update_motion_source",description:"Re-pin a file-backed source after an intentional source-file edit. Preserves variables and timing; atomic and undoable.",inputSchema:schema({id:string,revision:number},["id","revision"])},
+    {name:"editor_frame",description:"Inspect the composed frame as PNG without creating a review note or accepting feedback. Seeks the visible editor. Requires current revision; time in microseconds.",inputSchema:schema({time:number,revision:number},["time","revision"])},
     {
       name: "editor_history",
       description: "Undo or redo using the same history as the human editor.",

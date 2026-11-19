@@ -114,7 +114,7 @@ export function shapeStyle(
     return { clipPath: "circle(closest-side at 50% 50%)" };
   const r = frameGeometry(clip, width, height).radius;
   return r
-    ? { borderRadius: `${(r / width) * 100}% / ${(r / height) * 100}%` }
+    ? { borderRadius: clip.appearance?.corners === "top" ? `${r/width*100}% ${r/width*100}% 0 0 / ${r/height*100}% ${r/height*100}% 0 0` : `${(r / width) * 100}% / ${(r / height) * 100}%` }
     : {};
 }
 export function frameSVG(clip: Clip, w: number, h: number): string {

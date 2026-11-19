@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { HyperframesPlayer } from "@hyperframes/player";
-import { MotionPreviewSession, type PreviewState, type PreviewStatus } from "../../../packages/motion/preview-session";
+import { MotionPreviewSession, parameterKey, type PreviewState, type PreviewStatus } from "../../../packages/motion/preview-session";
 
 /** NamiCut owns time, edits and media. Each motion document stays opaque and silent. */
 export function MotionPlayer(props: PreviewState) {
@@ -32,7 +32,7 @@ export function MotionPlayer(props: PreviewState) {
       p.addEventListener("painted", painted);
       p.addEventListener("error", error);
       window.addEventListener("message", message);
-      p.setAttribute("src", `nami-motion://composition/${encodeURIComponent(motion.id)}?revision=${motion.revision}`);
+      p.setAttribute("src", `nami-motion://composition/${encodeURIComponent(motion.id)}?revision=${motion.revision}&clipId=${encodeURIComponent(props.clipId || "")}&parameters=${parameterKey(motion.parameters)}`);
       host.current!.append(p);
       return {
         get currentTime() { return p.currentTime; },
@@ -55,7 +55,7 @@ export function MotionPlayer(props: PreviewState) {
     session.current = controller;
     return () => { controller.dispose(); session.current = null; };
   }, []);
-  useEffect(() => session.current?.update(props), [props.motion, props.time, props.playing, props.rate, props.suspended]);
+  useEffect(() => session.current?.update(props), [props.motion, props.time, props.playing, props.rate, props.suspended,props.active]);
   const message = status.kind === "error"
     ? `${status.retained ? "Showing previous version. " : ""}${status.message}`
     : status.kind === "updating" ? "Updating animation · showing previous version" : "Preparing animation…";

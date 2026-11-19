@@ -21,7 +21,26 @@ function caret(el:HTMLElement,a:number,b=a){
   range.setStart(node,Math.min(a,node.textContent?.length||0));range.setEnd(node,Math.min(b,node.textContent?.length||0));
   const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);
 }
-export function TranscriptWords({project,assetIds,time,selected,onSelect,seek,edit,disabled,
+// Highlight changes only at word/gap boundaries; do not rebuild thousands of buttons at video frame rate.
+export function TranscriptWords(props:Parameters<typeof TranscriptWordsBody>[0]) {
+  const latest=useRef(props);latest.current=props;
+  const list=useMemo(()=>transcriptPlayback(props.project,props.assetIds),[props.project,props.assetIds.join(",")]);
+  const gaps=useMemo(()=>transcriptGaps(props.project,props.assetIds),[props.project,props.assetIds.join(",")]);
+  const interval=list.findLast(w=>w.intervals.some(r=>props.time>=r.start&&props.time<r.end))?.intervals.find(r=>props.time>=r.start&&props.time<r.end);
+  const gap=gaps.find(g=>props.time>=g.start&&props.time<g.end);
+  const time=interval?.start??gap?.start??-1;
+  const handlers=useMemo(()=>({
+    onSelect:(ids:string[])=>latest.current.onSelect(ids),seek:(t:number)=>latest.current.seek(t),
+    edit:(c:Command)=>latest.current.edit(c),onFormattingChange:(v:boolean)=>latest.current.onFormattingChange(v),
+    onTogglePlayback:()=>latest.current.onTogglePlayback(),onRangeSelect:(r:TranscriptRange|null)=>latest.current.onRangeSelect(r),
+  }),[]);
+  return <StableTranscriptWords {...props} {...handlers} time={time}/>;
+}
+const StableTranscriptWords=React.memo(TranscriptWordsBody,(a,b)=>Object.keys({...a,...b}).every(key=>{
+  const x=a[key as keyof typeof a],y=b[key as keyof typeof b];
+  return x===y || (["assetIds","selected","timelineRange"].includes(key)&&JSON.stringify(x)===JSON.stringify(y));
+}));
+function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,disabled,
   formatting,onFormattingChange,onTogglePlayback,onRangeSelect,timelineRange,
 }:{
   project:Project;assetIds:string[];time:number;selected:string[];onSelect:(ids:string[])=>void;

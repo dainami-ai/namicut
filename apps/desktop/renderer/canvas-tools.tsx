@@ -1,3 +1,4 @@
+import { punchScale } from "../../../packages/project-core/punch";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Clip,
@@ -210,7 +211,7 @@ export function CanvasLayer({
             bottom: "auto",
           }}
         >
-          <div style={imageStyle}>{children}</div>
+          <div style={imageStyle}><div style={{width:"100%",height:"100%",transform:`scale(${punchScale(clip,time)})`,transformOrigin:`${(clip.punch?.originX ?? .5)*100}% ${(clip.punch?.originY ?? .5)*100}%`}}>{children}</div></div>
           {cropDraft && (
             <div
               className="crop-selection"

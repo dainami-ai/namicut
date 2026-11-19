@@ -1,3 +1,6 @@
+import { linkedReference, resolveAssetFile } from "./linked-media";
+import { compositionAudio } from "./composition-media";
+import { approvedFile, assetRoots } from "./asset-roots";
 import { readDelivery } from "./delivery";
 import { discoverLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
@@ -68,8 +71,10 @@ export function run(
       const lines = progressBuffer.split("\n");
       progressBuffer = lines.pop() || "";
       for (const line of lines)
-        if (line.startsWith("out_time_us="))
-          options.onProgress?.(Number(line.slice(12)) / 1e6);
+        if (line.startsWith("out_time_us=")) {
+          const value=Number(line.slice(12));
+          if(Number.isFinite(value)&&value>=0)options.onProgress?.(value / 1e6);
+        }
       out += d;
       if (out.length > (options.maxBytes ?? 10_000_000)) {
         child.kill();
@@ -266,6 +271,7 @@ export class ProjectStore {
       if (upgraded.id !== id)
         throw new Error("Project identity differs from its registry");
       for (const a of p.assets) {
+        if(a.linked)continue;
         try {
           await confined(d, path.resolve(d, a.path));
         } catch (e: any) {
@@ -365,14 +371,16 @@ export class ProjectStore {
       offsets?: Record<string, number>;
       durations?: Record<string, number>;
       trusted?: boolean;
+      mode?: "copy" | "linked";
     } = {},
   ) {
     const d = this.directory,
       id = this.project?.id;
     if (!id) throw new Error("Open a project first");
+    if(this.project?.revision!==revision)throw new Error("Project changed. Read state before importing");
     const assets: Asset[] = [];
     for (let file of files) {
-      if (!options.trusted) file = await confined(this.root, file);
+      if (!options.trusted) file = await approvedFile(await assetRoots(this.root), file);
       const stat = await fs.stat(file);
       if (!stat.isFile()) throw new Error("Choose a media file");
       const probe = JSON.parse(
@@ -393,13 +401,15 @@ export class ProjectStore {
       const assetId = uid();
       const name = path.basename(file);
       const real = await fs.realpath(file);
-      const relative = real.startsWith(d + path.sep)
+      const link=options.mode==="linked" ? await linkedReference(real,await assetRoots(this.root)) : undefined;
+      const relative = link ? path.join("linked",assetId+path.extname(file)) : real.startsWith(d + path.sep)
         ? path.relative(d, real)
         : path.join("media", assetId + path.extname(file).toLowerCase());
-      if (!real.startsWith(d + path.sep))
+      if (!link && !real.startsWith(d + path.sep))
         await fs.copyFile(file, path.join(d, relative));
       assets.push({
         id: assetId,
+        ...(link ? {linked:link} : {}),
         name,
         path: relative,
         ...(real.startsWith(d + path.sep) ? {} : { originalPath: real }),
@@ -428,11 +438,12 @@ export class ProjectStore {
         sceneId: options.sceneId,
       },
       revision,
+      {projectId:id,directory:d},
     );
   }
   async assetPath(id: string) {
-    const a = this.project?.assets.find((a) => a.id === id);
+    const a = this.project?.assets.find((a) => a.id === id) || (this.project ? compositionAudio(this.project).assets.find(a=>a.id===id) : undefined);
     if (!a) throw new Error("Asset not found");
-    return confined(this.directory, path.resolve(this.directory, a.path));
+    return resolveAssetFile(this.directory,a,await assetRoots(this.root));
   }
 }

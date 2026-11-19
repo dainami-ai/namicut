@@ -1,10 +1,13 @@
 import { build } from "esbuild";
-import { mkdir, copyFile, cp } from "node:fs/promises";
+import { mkdir, copyFile, cp, rm } from "node:fs/promises";
 const define = {
-  "process.env.NAMI_MOTION_PLAYER": JSON.stringify(process.env.NAMI_MOTION_PLAYER || "legacy"),
+  "process.env.NAMI_MOTION_PLAYER": JSON.stringify(process.env.NAMI_MOTION_PLAYER || "hyperframes"),
 };
+// Package only this build's product outputs, never old diagnostic/test bundles.
+await rm("dist",{recursive:true,force:true});
 await mkdir("dist", { recursive: true });
 await Promise.all([
+  build({entryPoints:["packages/motion/media-runtime.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/motion-media.js"}),
   build({
     define,
     entryPoints: ["apps/desktop/capture-preload.ts"],
@@ -43,7 +46,7 @@ await Promise.all([
     outfile: "dist/mcp.cjs",
   }),
   build({
-    define,
+    define: {...define, "process.env.NODE_ENV": JSON.stringify(process.env.NAMI_REACT_DEV === "1" ? "development" : "production")},
     entryPoints: ["apps/desktop/renderer/main.tsx"],
     bundle: true,
     platform: "browser",
@@ -63,3 +66,5 @@ await copyFile("node_modules/@hyperframes/core/dist/hyperframe.runtime.iife.js",
 await mkdir("dist/licenses", { recursive: true });
 await copyFile("node_modules/@hyperframes/player/LICENSE", "dist/licenses/hyperframes-player.txt");
 await copyFile("node_modules/@hyperframes/core/LICENSE", "dist/licenses/hyperframes-core.txt");
+
+await copyFile("node_modules/@hyperframes/parsers/LICENSE", "dist/licenses/hyperframes-parsers.txt");

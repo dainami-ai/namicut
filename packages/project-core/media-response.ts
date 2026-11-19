@@ -16,6 +16,12 @@ export async function mediaResponse(
     ".mp3": "audio/mpeg",
     ".wav": "audio/wav",
     ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".ogg": "audio/ogg",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
@@ -24,6 +30,7 @@ export async function mediaResponse(
     "Content-Type":
       mime[path.extname(file).toLowerCase()] || "application/octet-stream",
     "Accept-Ranges": "bytes",
+    "Access-Control-Allow-Origin": "*",
     "Cache-Control": "no-store",
   };
   let start = 0,

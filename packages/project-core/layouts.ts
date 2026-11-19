@@ -111,6 +111,7 @@ export function validateLayouts(p: Project) {
   const time = (v: number) => Number.isSafeInteger(v) && v >= 0;
   const appearance = (v: Clip["appearance"]) => {
     if (!v) return;
+    ok([undefined,"all","top"].includes(v.corners),"Invalid corner mask");
     ok(
       [
         undefined,

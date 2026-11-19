@@ -103,6 +103,7 @@ export function alphaFilter(
   else if (maskShape && rounded) {
     const r = frameGeometry(c, w, h).radius;
     mask = `lte(pow(max(abs(X+0.5-W/2)-(W/2-${r}),0),2)+pow(max(abs(Y+0.5-H/2)-(H/2-${r}),0),2),${r * r})`;
+    if(c.appearance?.corners==="top") mask=`if(gte(Y,${r}),1,${mask})`;
   }
   const t = c.transition;
   if (t?.kind.startsWith("wipe")) {

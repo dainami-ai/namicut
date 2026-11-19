@@ -1,6 +1,6 @@
 import type { Motion } from "../project-core/index";
 
-export type PreviewState = { motion: Motion; time: number; playing: boolean; rate: number; suspended?: boolean };
+export type PreviewState = { clipId?:string; active?:boolean; motion: Motion; time: number; playing: boolean; rate: number; suspended?: boolean };
 export type PreviewStatus = { kind: "loading" | "updating" | "ready" | "error"; message?: string; retained: boolean; loadMs?: number; swapMs?: number };
 export type PlayerEvent = { kind: "ready" | "painted" | "bridge" } |
   { kind: "frame"; requestId: number } | { kind: "error"; message: string };
@@ -20,6 +20,13 @@ type Slot = {
   params?: string; request?: { id: number; time: number; params: string };
   started: number; loadMs?: number; timer?: ReturnType<typeof setTimeout>;
 };
+const identity=(m:Motion)=>JSON.stringify([m.id,m.source,m.package?m.parameters:null]);
+/** A request-generation tag, not a security credential. */
+export function parameterKey(parameters:Motion["parameters"]):string {
+  const value=JSON.stringify(parameters);let hash=2166136261;
+  for(let i=0;i<value.length;i++)hash=Math.imul(hash^value.charCodeAt(i),16777619);
+  return `${value.length}-${hash>>>0}`;
+}
 
 /** At most two isolated documents: last good preview and its replacement.
  * No project writes. Only a matching acknowledged frame may replace the preview.
@@ -39,8 +46,9 @@ export class MotionPreviewSession {
 
   update(state: PreviewState) {
     if (this.disposed) return;
+    if(this.state?.active===false&&state.active!==false)this.failedSource=undefined;
     this.state = state;
-    const matches = (s?: Slot) => s?.motion.id === state.motion.id && s.motion.source === state.motion.source;
+    const matches = (s?: Slot) => s?.motion.id === state.motion.id && s.motion.source === state.motion.source && (!state.motion.package || JSON.stringify(s.motion.parameters) === JSON.stringify(state.motion.parameters));
     if (matches(this.front)) {
       if (this.pending || this.failedSource !== undefined) {
         this.dropPending();
@@ -57,7 +65,7 @@ export class MotionPreviewSession {
       if (!state.suspended && slot.ready && slot.bridge && slot.painted && !slot.request) this.prepare(slot);
       return;
     }
-    if (this.failedSource === state.motion.source) return;
+    if (this.failedSource === identity(state.motion)) return;
     this.dropPending();
     this.failedSource = undefined;
     const slot = { motion: state.motion, ready: false, bridge: false, painted: false, started: this.now() } as Slot;
@@ -71,7 +79,7 @@ export class MotionPreviewSession {
   private deadline(slot: Slot) {
     // Hidden editor panels cannot acknowledge compositor frames. Do not turn
     // time spent in Overview into a spurious loading failure.
-    if (this.state?.suspended) { clearTimeout(slot.timer); slot.timer = undefined; }
+    if (this.state?.suspended || this.state?.active===false) { clearTimeout(slot.timer); slot.timer = undefined; }
     else if (!slot.timer) slot.timer = setTimeout(() => this.fail(slot, "Animation did not become ready. Fix or undo this change to retry."), 12_000);
   }
 
@@ -134,7 +142,7 @@ export class MotionPreviewSession {
 
   private fail(slot: Slot, message: string) {
     if (this.disposed || (slot !== this.pending && slot !== this.front)) return;
-    this.failedSource = this.state?.motion.source;
+    this.failedSource = this.state && identity(this.state.motion);
     if (slot === this.pending) this.dropPending();
     else { slot.port.destroy(); this.front = undefined; }
     this.report({ kind: "error", message, retained: !!this.front });

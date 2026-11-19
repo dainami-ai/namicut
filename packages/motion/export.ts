@@ -1,6 +1,12 @@
+import { resolveMotion } from "../project-core/motion-bindings";
+import { punchFilter } from "./punch-filter";
+import { withCompositionAudio } from "../project-core/composition-media";
+import { alphaInputOptions } from "./alpha-input";
+import { packageAsset } from "./source-package";
+import { mediaResponse } from "../project-core/media-response";
 import { backgroundAsset } from "../project-core/backgrounds";
 import { audioClipFilter, audioMixFilter } from "./audio-mix";
-import { captureStill } from "./capture-still";
+import { captureStillPNG } from "./capture-still";
 import {
   backdropFile,
   chromeFile,
@@ -15,9 +21,10 @@ import {
   layoutBoundaries,
 } from "../project-core/layouts";
 import { renderCaptions } from "./caption-export";
-import { BrowserWindow } from "electron";
+import { BrowserWindow, screen } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import {createHash} from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { Project, Clip, duration, seconds, uid } from "../project-core/index";
 import { binary, confined, run } from "../project-core/store";
@@ -30,13 +37,23 @@ export async function renderMotion(
   signal?: AbortSignal,
   runtime?: string,
 ) {
-  const m = p.motions.find((m) => m.id === c.motionId)!;
+  const resolved=resolveMotion(p,c);
+  if(resolved.issues.length)throw new Error(resolved.issues.join("; "));
+  const m = resolved.motion!;
+  const projectRoot=path.dirname(path.dirname(cache));
+  const doc = frameDocument(m, runtime);
+  const cacheKey=createHash("sha256").update(JSON.stringify(["namicut-motion-pixels-1",doc,m.package?.files,m.duration,c.in,c.duration,c.speed??1,p.canvas.width,p.canvas.height,p.canvas.fps])).digest("hex");
+  const motionCache=path.join(projectRoot,".cache","motion"),cached=path.join(motionCache,cacheKey+".mov");
+  await fs.mkdir(motionCache,{recursive:true});
+  try {if((await fs.stat(cached)).size>0){await confined(projectRoot,cached);onProgress(`Using prepared animation: ${m.name}`);return cached;}}catch(error:any){if(error.code!=="ENOENT")throw error;}
   const dir = path.join(cache, uid());
   await fs.mkdir(dir, { recursive: true });
+  const display=screen.getPrimaryDisplay(), scale=display.scaleFactor || 1;
   const win = new BrowserWindow({
     show: false,
-    width: p.canvas.width,
-    height: p.canvas.height,
+    x:display.bounds.x,y:display.bounds.y,
+    width: Math.ceil(p.canvas.width/scale),
+    height: Math.ceil(p.canvas.height/scale),
     useContentSize: true,
     transparent: true,
     frame: false,
@@ -52,11 +69,17 @@ export async function renderMotion(
   win.webContents.session.setPermissionRequestHandler((_w, _p, cb) =>
     cb(false),
   );
-  const doc = frameDocument(m, runtime);
+  win.webContents.session.protocol.handle("nami-motion",async request=>{
+    try {const u=new URL(request.url); if(u.hostname!=="asset")return new Response(null,{status:404});
+      const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
+      const root=path.dirname(path.dirname(cache));
+      return mediaResponse(await packageAsset(root,m.package?[m.package]:[],id,parts.join("/")),request);
+    }catch{return new Response(null,{status:404});}
+  });
   const file = path.join(dir, "frame.html");
   await fs.writeFile(
     file,
-    `<!doctype html><html style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden;color-scheme:dark"><body style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden"><iframe id="motion" sandbox="allow-scripts" style="display:block;border:0;width:100%;height:100%;background:transparent"></iframe><script>const f=document.querySelector('iframe');let sequence=0;const pending=new Map();window.ready=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Composition did not initialize')),5000);window.addEventListener('message',e=>{if(e.source!==f.contentWindow)return;if(e.data.kind==='nami:ready'){const {width,height}=e.data;if(Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0&&width<=16384&&height<=16384){const scale=Math.min(innerWidth/width,innerHeight/height);Object.assign(f.style,{position:'absolute',width:width+'px',height:height+'px',left:(innerWidth-width*scale)/2+'px',top:(innerHeight-height*scale)/2+'px',transformOrigin:'top left',transform:'scale('+scale+')'});}clearTimeout(timer);resolve()}if(e.data.kind==='nami:motion-error'){clearTimeout(timer);reject(new Error(e.data.message));pending.get(e.data.requestId)?.reject(new Error(e.data.message))}if(e.data.kind==='nami:frame'){const p=pending.get(e.data.requestId);if(p){clearTimeout(p.timer);pending.delete(e.data.requestId);p.resolve()}}});});f.srcdoc=${JSON.stringify(doc).replace(/</g, "\\u003c")};window.seek=async(time)=>{await window.ready;return new Promise((resolve,reject)=>{const requestId=++sequence;const timer=setTimeout(()=>reject(new Error('Composition seek timed out')),5000);pending.set(requestId,{resolve,reject,timer});f.contentWindow.postMessage({kind:'nami:seek',requestId,time,parameters:${JSON.stringify(m.parameters).replace(/</g, "\\u003c")}},'*');});};</script></body></html>`,
+    `<!doctype html><html style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden;color-scheme:dark"><meta charset="utf-8"><body style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden"><iframe id="motion" sandbox="allow-scripts" style="display:block;border:0;width:100%;height:100%;background:transparent"></iframe><script>const f=document.querySelector('iframe');let sequence=0;const pending=new Map();window.ready=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Composition did not initialize')),5000);window.addEventListener('message',e=>{if(e.source!==f.contentWindow)return;if(e.data.kind==='nami:ready'){const {width,height}=e.data;if(Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0&&width<=16384&&height<=16384){const scale=Math.min(innerWidth/width,innerHeight/height);Object.assign(f.style,{position:'absolute',width:width+'px',height:height+'px',left:(innerWidth-width*scale)/2+'px',top:(innerHeight-height*scale)/2+'px',transformOrigin:'top left',transform:'scale('+scale+')'});}clearTimeout(timer);resolve()}if(e.data.kind==='nami:motion-error'){clearTimeout(timer);reject(new Error(e.data.message));pending.get(e.data.requestId)?.reject(new Error(e.data.message))}if(e.data.kind==='nami:frame'){const p=pending.get(e.data.requestId);if(p){clearTimeout(p.timer);pending.delete(e.data.requestId);p.resolve()}}});});f.srcdoc=${JSON.stringify(doc).replace(/</g, "\\u003c")};window.seek=async(time)=>{await window.ready;return new Promise((resolve,reject)=>{const requestId=++sequence;const timer=setTimeout(()=>reject(new Error('Composition seek timed out')),5000);pending.set(requestId,{resolve,reject,timer});f.contentWindow.postMessage({kind:'nami:seek',requestId,time,parameters:${JSON.stringify(m.parameters).replace(/</g, "\\u003c")}},'*');});};</script></body></html>`,
   );
   try {
     await win.loadURL(pathToFileURL(file).href);
@@ -69,7 +92,7 @@ export async function renderMotion(
       );
       await fs.writeFile(
         path.join(dir, String(i).padStart(6, "0") + ".png"),
-        (await captureStill(win, { width: p.canvas.width, height: p.canvas.height })).toPNG(),
+        await captureStillPNG(win, { width: p.canvas.width, height: p.canvas.height },true),
       );
       if (i % 30 === 0)
         onProgress(`Rendering ${m.name}: ${Math.round((i / frames) * 100)}%`);
@@ -97,7 +120,11 @@ export async function renderMotion(
     ],
     { signal },
   );
-  return result;
+  // Publish a complete disposable cache entry. Original source/parameters remain authoritative.
+  const temporary=cached+"."+uid()+".tmp";
+  try {await fs.copyFile(result,temporary);await fs.rename(temporary,cached);}
+  finally {await fs.rm(temporary,{force:true});}
+  return cached;
 }
 export async function exportProject(
   p: Project,
@@ -116,7 +143,7 @@ export async function exportProject(
     motionRuntime?: string;
   } = {},
 ): Promise<string> {
-  p = structuredClone(p);
+  p = withCompositionAudio(structuredClone(p));
   if (options.fps) p.canvas.fps = options.fps;
   if (options.captions !== undefined) p.captionsEnabled = options.captions;
   const total = seconds(duration(p));
@@ -252,6 +279,7 @@ export async function exportProject(
           );
         else
           args.push(
+            ...(asset.kind === "video" ? await alphaInputOptions(file) : []),
             "-ss",
             String(seconds(original.in)),
             "-t",
@@ -288,7 +316,7 @@ export async function exportProject(
           const inputLabel = pieces.length > 1 ? `source${v}_${i}` : `${v}:v`;
           const noTransition = { ...c, transition: undefined };
           filters.push(
-            `[${inputLabel}]trim=start=${elapsed * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate},format=rgba,${crop}${fit},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
+            `[${inputLabel}]trim=start=${elapsed * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate},format=rgba,${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
           );
           let visual = `fit${tag}`;
           const chrome = await chromeFile(c, rw, rh, cache);

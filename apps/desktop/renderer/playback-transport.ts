@@ -1,15 +1,18 @@
+import { withCompositionAudio } from "../../../packages/project-core/composition-media";
+import { fadeDurations, envelopeGain, resolvedGain, type GainEnvelope, type ResolvedAudioClip } from "../../../packages/project-core/audio-envelope";
 import { seconds, type Project } from "../../../packages/project-core/index";
 
-export type AudioRun = { id: string; assetId: string; trackId: string; start: number; end: number; source: number; speed: number; volume: number };
+export type AudioRun = { id: string; assetId: string; trackId: string; start: number; end: number; source: number; speed: number; volume: number; fadeIn?:number; fadeOut?:number; gainEnvelopes?:GainEnvelope[] };
 /** Adjacent edits with identical source mapping can share one decoder, without changing the project. */
 export function audioRuns(project: Project): AudioRun[] {
+  project=withCompositionAudio(project);
   const runs: AudioRun[] = [];
   for (const clip of [...project.clips].sort((a, b) => a.start - b.start)) {
     const asset = project.assets.find(a => a.id === clip.assetId);
     if (!asset?.hasAudio || clip.muted || clip.volume <= 0 || project.tracks.find(t => t.id === clip.trackId)?.muted) continue;
-    const next: AudioRun = { id: clip.id, assetId: asset.id, trackId: clip.trackId, start: seconds(clip.start), end: seconds(clip.start + clip.duration), source: seconds(clip.in), speed: clip.speed ?? 1, volume: clip.volume };
+    const next: AudioRun = { id: clip.id, assetId: asset.id, trackId: clip.trackId, start: seconds(clip.start), end: seconds(clip.start + clip.duration), source: seconds(clip.in), speed: clip.speed ?? 1, volume: clip.volume, ...(clip.fadeIn || clip.fadeOut ? fadeDurations(clip) : {}), ...((clip as ResolvedAudioClip).gainEnvelopes ? {gainEnvelopes:(clip as ResolvedAudioClip).gainEnvelopes} : {}) };
     const previous = runs.findLast(r => r.trackId === next.trackId && r.assetId === next.assetId);
-    if (previous && Math.abs(previous.end - next.start) < 0.000002 && previous.speed === next.speed && previous.volume === next.volume &&
+    if (previous && !previous.gainEnvelopes && !next.gainEnvelopes && !previous.fadeIn && !previous.fadeOut && !next.fadeIn && !next.fadeOut && Math.abs(previous.end - next.start) < 0.000002 && previous.speed === next.speed && previous.volume === next.volume &&
         Math.abs(previous.source + (previous.end - previous.start) * previous.speed - next.source) < 0.000002) previous.end = next.end;
     else runs.push(next);
   }
@@ -18,6 +21,7 @@ export function audioRuns(project: Project): AudioRun[] {
 
 export interface AudioMedia {
   currentTime: number; playbackRate: number; volume: number;
+  setGain?(value:number):void;
   readonly readyState: number; readonly seeking: boolean; readonly ended: boolean;
   readonly error: { message: string } | null;
   play(): Promise<void>; pause(): void;
@@ -76,9 +80,10 @@ export class PlaybackTransport {
       const { media, run } = entry;
       if (media.error) { this.fail(media.error.message || "Audio could not load."); return this.position; }
       if (media.readyState < 1) continue;
+      const gain=Math.max(0,run.volume*envelopeGain(this.position-run.start,run.end-run.start,run.fadeIn,run.fadeOut)*resolvedGain(this.position-run.start,run.gainEnvelopes));
+      if(media.setGain)media.setGain(gain);else media.volume=Math.min(1,gain);
       if (!entry.positioned) {
         media.playbackRate = run.speed * this.rate;
-        media.volume = Math.max(0, Math.min(1, run.volume));
         const target = run.source + Math.max(0, this.position - run.start) * run.speed;
         if (Math.abs(media.currentTime - target) > 0.001) media.currentTime = target;
         entry.origin = target; entry.begun = false; entry.positioned = true;

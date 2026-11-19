@@ -1,3 +1,12 @@
+import {motionSourceKey} from "../../packages/project-core/index";
+import { parseHTML } from "linkedom";
+import { linkedReference, snapshotLinkedAssets,resolveAssetFile } from "../../packages/project-core/linked-media";
+import { resolveMotion } from "../../packages/project-core/motion-bindings";
+import {parameterKey} from "../../packages/motion/preview-session";
+import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
+import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
+import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
+import { loadSourcePackage, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
 import { captureReviewFrame } from "./review-capture";
 import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory } from "../../packages/project-core/review-files";
 import {
@@ -135,10 +144,11 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
+      corsEnabled: true,
       stream: true,
     },
   },
-  { scheme: "nami-motion", privileges: { standard: true, secure: true } },
+  { scheme: "nami-motion", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 let libraries: Library[] = [];
 let pythonPath = process.env.NAMI_PYTHON || "/usr/bin/python3";
@@ -176,6 +186,7 @@ function state() {
     pythonPath,
     capabilities: {
       timeUnit: "microseconds",
+      motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision}",frame:"editor_frame {time,revision}; visible editor required",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
       review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; requires the editor visible", acceptance:"User only; image retrieval is not approval", quality:"Composed preview PNG at displayed resolution; not a full-resolution export", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
       speed: {
         min: 0.25,
@@ -210,7 +221,8 @@ function state() {
       appearance:
         "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
       audioTracks:
-        "microphone and system audio are separate synchronized lanes",
+        "microphone and system audio are separate synchronized lanes; patch fadeIn/fadeOut in microseconds; embedded media uses the same sound mix",
+      finishing:"patch punch {at,duration,scale:1..4,originX:0..1,originY:0..1,easing:linear|power3.out,returnAt?}; source-time microseconds. patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
     },
   };
 }
@@ -240,10 +252,16 @@ async function job<T>(name: string, fn: () => Promise<T>) {
   }
 }
 async function addMotion(a: any) {
+  if (!store.project || store.project.revision !== a.revision) throw new Error("Project changed. Read state before adding motion.");
+  if ([a.path,a.source,a.templateId].filter(Boolean).length > 1) throw new Error("Choose exactly one of path, source or templateId");
+  const projectId = store.project.id, directory = store.directory;
+  const roots = await assetRoots(store.root);
   const linked = libraries
     .flatMap((l) => l.templates)
     .find((t) => t.id === a.templateId);
-  const motion: Motion = linked
+  let motion: Motion = a.path
+    ? await loadSourcePackage({entry:a.path,projectRoot:a.projectRoot || roots.find(r=>r.id===a.rootId)?.path || path.dirname(a.path),destination:directory,roots,variables:a.variables || a.parameters,duration:a.duration,scripts:a.scripts})
+    : linked
     ? await loadTemplate(linked)
     : a.source
       ? {
@@ -256,9 +274,13 @@ async function addMotion(a: any) {
           parameters: a.parameters || {},
         }
       : template(a.templateId || "clear-title");
+  if (store.project?.id !== projectId || store.directory !== directory) throw new Error("Project changed during component preparation");
+  if (a.name) motion.name = a.name;
+  motion=await prepareCompositionMedia(motion,directory);
   return store.commit(
     { type: "motion", motion, start: a.start || 0, trackId: a.trackId },
     a.revision,
+    {projectId,directory},
   );
 }
 async function deliveryDestination(file: string) {
@@ -336,8 +358,7 @@ async function dispatch(
       if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
       // Agent requests may seek the visible editor; the renderer preserves any draft.
       emit({type:"review-seek",time:n.current.time});
-      await new Promise(r=>setTimeout(r,150));
-      const result = await captureReviewFrame(win,store,n.current.time,p.revision);
+      const result = await captureReviewFrame(win,store,n.current.time,p.revision,true);
       await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},p.revision,{projectId:p.id,directory});
       const data = await evidenceImage(store.directory,result.id,"clean");
       return {result, ...(agent ? {image:{type:"image",mimeType:"image/png",data:data.toString("base64")}} : {})};
@@ -361,6 +382,13 @@ async function dispatch(
         dir = store.directory;
       const asset = p.assets.find((v) => v.id === a.id);
       if (!asset) throw new Error("Source not found");
+      if(asset.linked){
+        const picked=await dialog.showOpenDialog(win,{title:`Locate original ${asset.name}`,properties:["openFile"]});
+        if(picked.canceled)return null;
+        const link=await linkedReference(picked.filePaths[0],await assetRoots(store.root));
+        await store.commit({type:"assetRelink",id:asset.id,linked:link},p.revision,{projectId:p.id,directory:dir});
+        return true;
+      }
       const target = path.resolve(dir, asset.path);
       if (!target.startsWith(dir + path.sep))
         throw new Error("Invalid source path");
@@ -454,7 +482,7 @@ async function dispatch(
       if (!store.project) throw new Error("Open a project");
       return {
         draft: await readDraft(store.directory),
-        files: await projectFiles(store.directory, store.project),
+        files: await projectFiles(store.directory, store.project,await assetRoots(store.root)),
         directory: store.directory,
         contentHash: renderIdentity(store.project),
       };
@@ -976,7 +1004,46 @@ async function dispatch(
       return value;
     }
     case "state":
+      return {...state(), assetRoots: store.root ? await assetRoots(store.root) : []};
+    case "motionProject": {
+      const file=await approvedFile(await assetRoots(store.root),a.path);
+      const stat=await fs.stat(file);if(stat.size>8_000_000)throw new Error("Composition index too large");
+      const doc=parseHTML(await fs.readFile(file,"utf8")).document;
+      return {projectRoot:path.dirname(file),scenes:[...doc.querySelectorAll("[data-composition-src]")].map(el=>({id:el.getAttribute("data-composition-id"),path:path.resolve(path.dirname(file),el.getAttribute("data-composition-src")!),start:ticks(Number(el.getAttribute("data-start")||0)),duration:ticks(Number(el.getAttribute("data-duration")||0)),track:Number(el.getAttribute("data-track-index")||0),zIndex:Number((el as any).style?.zIndex || 0),variables:JSON.parse(el.getAttribute("data-variable-values")||"{}")})),media:[...doc.querySelectorAll("audio[src],video[src]")].map(el=>({id:el.id,path:path.resolve(path.dirname(file),el.getAttribute("src")!),start:ticks(Number(el.getAttribute("data-start")||0)),duration:ticks(Number(el.getAttribute("data-duration")||0)),volume:Number(el.getAttribute("data-volume")||1),fadeOut:ticks(Number(el.getAttribute("data-fade-out")||0))}))};
+    }
+    case "motionSource": {
+      const m = store.project?.motions.find(m=>m.id===a.id);
+      if (!m) throw new Error("Composition not found");
+      const entry=m.package && !a.compiled ? String(a.path || m.package.entry) : undefined;
+      if(a.path && (!m.package || a.compiled))throw new Error("A source path requires a file-backed component without compiled mode");
+      if(entry && !/\.(html|css|js|json)$/i.test(entry))throw new Error("Choose a text source file from the component manifest");
+      const source=entry ? await fs.readFile(await packageAsset(store.directory,[m.package!],m.package!.id,entry),"utf8") : m.source;
+      return {id:m.id,revision:store.project!.revision,source,path:entry,compiled:!entry,package:m.package,parameters:m.parameters};
+    }
+    case "motionRefresh": {
+      ensureIdle();
+      const p=store.snapshot(), directory=store.directory;
+      const m=p?.motions.find(m=>m.id===a.id);
+      if (!p || p.revision!==a.revision || !m?.package) throw new Error("Read current file-backed composition before updating source");
+      let updated=await loadSourcePackage({entry:m.package.originalEntry,projectRoot:m.package.originalRoot,destination:directory,roots:await assetRoots(store.root),variables:m.parameters,duration:m.duration,scripts:m.package.scripts});
+      const mediaById:Record<string,Motion["media"]>={};
+      for(const instance of p.motions.filter(v=>motionSourceKey(v.package)===motionSourceKey(m.package))) {
+        validateVariables(updated.package!.variables,instance.parameters);
+        const pinned=await pinVariableAssets(updated,instance.parameters,directory,await assetRoots(store.root));
+        updated={...updated,package:pinned.package};
+        mediaById[instance.id]=(await prepareCompositionMedia({...updated,parameters:instance.parameters},directory)).media;
+      }
+      await store.commit({type:"motionSourceUpdate",id:m.id,source:updated.source,package:updated.package!,mediaById},a.revision,{projectId:p.id,directory});
       return state();
+    }
+    case "inspectFrame": {
+      ensureIdle();
+      if (!store.project || store.project.revision!==a.revision || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
+      emit({type:"review-seek",time:a.time});
+      const result=await captureReviewFrame(win,store,a.time,a.revision,true);
+      const data=await evidenceImage(store.directory,result.id,"clean");
+      return {revision:a.revision,time:a.time,image:{type:"image",mimeType:"image/png",data:data.toString("base64")}};
+    }
     case "catalog":
       return store.root
         ? readCatalog(store.root)
@@ -1068,18 +1135,34 @@ async function dispatch(
       ensureIdle();
       await store.open(a.id);
       return state();
-    case "edit":
+    case "edit": {
       ensureIdle();
+      const context={projectId:store.project?.id || "",directory:store.directory};
+      if(store.project?.revision!==a.revision) throw new Error("Project changed. Read the current revision before editing.");
       if (a.command?.type === "reviewSave")
         throw new Error("Use Save note so evidence files are validated before saving");
       if (agent && ["reviewStatus", "resolve"].includes(a.command?.type))
         throw new Error("Only the user can accept or reopen feedback; use editor_review_frame to present a result");
       if (a.command?.type === "reviewStatus" && !["open", "accepted"].includes(a.command.status))
         throw new Error("Use Prepare for agent or Compare current result to verify the evidence first");
+      if (["assetRelink"].includes(a.command?.type)) throw new Error("Use Locate original to relink media");
       if (agent && ["import", "transcript", "motion"].includes(a.command?.type))
         throw new Error("Use the dedicated import or motion tool");
-      await store.commit(a.command as Command, a.revision);
+      if (a.command?.media !== undefined || a.command?.package !== undefined || a.command?.type === "motionSourceUpdate") throw new Error("Use the source-update action to replace pinned dependencies");
+      if (a.command?.type === "motionUpdate") {
+        const m=store.project?.motions.find(m=>m.id===a.command.id);
+        if(m?.package && a.command.parameters) {
+          validateVariables(m.package.variables,a.command.parameters);
+          const pinned=await pinVariableAssets(m,{...m.parameters,...a.command.parameters},context.directory,await assetRoots(store.root));
+          const next=await prepareCompositionMedia(pinned,context.directory);
+          a.command.package=next.package;
+          a.command.media=next.media || [];
+        }
+        if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
+      }
+      await store.commit(a.command as Command, a.revision,context);
       return state();
+    }
     case "history":
       ensureIdle();
       if (!["undo", "redo"].includes(a.direction))
@@ -1088,6 +1171,7 @@ async function dispatch(
       return state();
     case "import": {
       ensureIdle();
+      if(a.mode!==undefined && !["copy","linked"].includes(a.mode))throw new Error("Import mode must be copy or linked");
       let files = a.files;
       if (!agent && !files) {
         const result = await dialog.showOpenDialog(win, {
@@ -1114,12 +1198,34 @@ async function dispatch(
         });
         if (result.canceled) return state();
         files = result.filePaths;
+        if(a.mode==="linked")for(const file of files)await grantAssetRoot(store.root,file,true);
       }
       if (!Array.isArray(files) || !files.length || files.length > 100)
         throw new Error("Choose 1 to 100 files");
       await job("Importing media…", () =>
-        store.importFiles(files, a.revision, { trusted: !agent }),
+        store.importFiles(files, a.revision, { trusted: !agent, mode:a.mode }),
       );
+      return state();
+    }
+    case "motionFile": {
+      if(agent)throw new Error("Use editor_add_motion with approved paths");
+      ensureIdle(); if(!store.project)throw new Error("Open a project first");
+      const revision=store.project.revision;
+      const folder=await dialog.showOpenDialog(win,{title:"Choose the composition project folder",properties:["openDirectory"]});
+      if(folder.canceled)return state();
+      await grantAssetRoot(store.root,folder.filePaths[0]);
+      const entry=await dialog.showOpenDialog(win,{title:"Choose the HTML component",defaultPath:folder.filePaths[0],properties:["openFile"],filters:[{name:"HTML composition",extensions:["html"]}]});
+      if(entry.canceled)return state();
+      const script=await dialog.showOpenDialog(win,{title:"Choose local GSAP (Cancel if this component does not use GSAP)",properties:["openFile"],filters:[{name:"Local GSAP",extensions:["js"]}]});
+      const scripts:Record<string,string>={};
+      if(!script.canceled){
+        await grantAssetRoot(store.root,script.filePaths[0],true);
+        const text=await fs.readFile(script.filePaths[0],"utf8");
+        const version=text.match(/GSAP\s+(\d+\.\d+\.\d+)/)?.[1];
+        if(!version)throw new Error("Select an identifiable local GSAP build");
+        scripts[`https://cdn.jsdelivr.net/npm/gsap@${version}/dist/gsap.min.js`]=script.filePaths[0];
+      }
+      await job("Preparing editable component…",()=>addMotion({path:entry.filePaths[0],projectRoot:folder.filePaths[0],scripts,revision,start:a.start || 0,trackId:a.trackId}));
       return state();
     }
     case "motion":
@@ -1130,10 +1236,11 @@ async function dispatch(
       if (agent) throw new Error("Connect folders in the app");
       if (!store.root) throw new Error("Choose a workspace first");
       const result = await dialog.showOpenDialog(win, {
-        title: "Connect a template or brand folder",
+        title: "Connect an approved asset, template or brand folder",
         properties: ["openDirectory"],
       });
       if (!result.canceled) {
+        await grantAssetRoot(store.root, result.filePaths[0]);
         await connectLibrary(store.root, result.filePaths[0]);
         libraries = await readLibraries(store.root);
         store.onChange();
@@ -1328,6 +1435,7 @@ async function dispatch(
         report("preparing", undefined, "Preparing export…");
         try {
           await readDelivery(d);
+          const exportSnapshot=await snapshotLinkedAssets(p,d,await assetRoots(store.root));
           const progress = (time: number) =>
             report(
               "rendering",
@@ -1336,7 +1444,7 @@ async function dispatch(
             );
           if (settings.kind === "video")
             await exportProject(
-              p,
+              exportSnapshot,
               d,
               (text) => report("preparing", undefined, text),
               {
@@ -1349,7 +1457,7 @@ async function dispatch(
             );
           else if (settings.kind === "audio")
             await exportAudio(
-              p,
+              exportSnapshot,
               d,
               partial,
               settings.format as "wav" | "m4a",
@@ -1463,14 +1571,14 @@ async function dispatch(
       return actual;
     }
     case "transcriptImport": {
-      if (agent) throw new Error("Use the editor transcript importer");
       ensureIdle();
-      const result = await dialog.showOpenDialog(win, {
+      const result = agent ? {canceled:false,filePaths:[await approvedFile(await assetRoots(store.root),a.path)]} : await dialog.showOpenDialog(win, {
         title: "Import word-timed transcript JSON",
         properties: ["openFile"],
         filters: [{ name: "Transcript JSON", extensions: ["json"] }],
       });
       if (result.canceled) return state();
+      if((await fs.stat(result.filePaths[0])).size>8_000_000)throw new Error("Transcript exceeds 8 MB");
       const raw = JSON.parse(await fs.readFile(result.filePaths[0], "utf8"));
       const entries =
         raw.words || raw.segments?.flatMap((s: any) => s.words || []) || raw;
@@ -1580,6 +1688,11 @@ async function enableMcp() {
           editor_import: "import",
           editor_edit: "edit",
           editor_add_motion: "motion",
+          editor_motion_source: "motionSource",
+          editor_motion_project: "motionProject",
+          editor_import_transcript: "transcriptImport",
+          editor_update_motion_source: "motionRefresh",
+          editor_frame: "inspectFrame",
           editor_history: "history",
           editor_export: "export",
           editor_review_packet: "reviewPacket",
@@ -1589,7 +1702,8 @@ async function enableMcp() {
         if (!mapping[name]) throw new Error("Unknown tool");
         const result = await dispatch(mapping[name], args, true);
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify(result));
+        // Keep large executable sources out of routine model responses; explicit source retrieval remains available.
+        res.end(JSON.stringify(result, (key,value) => name!=="editor_motion_source" && key==="source" && typeof value==="string" && value.length>1000 ? `[${value.length} characters; use editor_motion_source]` : value));
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
         res.end(
@@ -1619,17 +1733,30 @@ async function disableMcp() {
 app.on("before-quit", () => stopPreview());
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
-  if (experimentalMotionPlayer) motionRuntime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
-  protocol.handle("nami-motion", (request) => {
+  configureMediaRuntime(await fs.readFile(path.join(__dirname,"motion-media.js"),"utf8"));
+  motionRuntime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
+  configureMotionRuntime(motionRuntime);
+  protocol.handle("nami-motion", async (request) => {
     const u = new URL(request.url);
-    const m =
+    if (u.hostname === "asset") {
+      try {
+        const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
+        return await mediaResponse(await packageAsset(store.directory,store.project?.motions.flatMap(m=>m.package?[m.package]:[])||[],id,parts.join("/")),request);
+      } catch { return new Response("Composition asset unavailable",{status:404}); }
+    }
+    let m =
       store.project?.motions.find((m) => m.id === u.pathname.slice(1)) ||
       templatePreviews.get(u.pathname.slice(1));
     if (u.hostname !== "composition" || !m)
       return new Response("", { status: 404 });
+    const clip=store.project?.clips.find(c=>c.id===u.searchParams.get("clipId")&&c.motionId===m!.id);
+    if(clip && store.project)m=resolveMotion(store.project,clip).motion!;
+    if(u.searchParams.has("revision")&&Number(u.searchParams.get("revision"))!==m.revision)return new Response("Composition changed; reload the current revision",{status:409});
+    if(u.searchParams.has("parameters")&&u.searchParams.get("parameters")!==parameterKey(m.parameters))return new Response("Composition variables changed; reload the current instance",{status:409});
     return new Response(frameDocument(m, motionRuntime), {
       headers: {
         "content-type": "text/html; charset=utf-8",
+        "cache-control":"no-store",
         "Content-Security-Policy":
           MOTION_CSP,
       },
@@ -1666,7 +1793,7 @@ app.whenReady().then(async () => {
         );
         if (!r && !asset) return new Response("", { status: 404 });
         return mediaResponse(
-          await confined(dir, path.resolve(dir, r?.path || asset.path)),
+          r ? await confined(dir,path.resolve(dir,r.path)) : await resolveAssetFile(dir,asset,await assetRoots(store.root)),
           request,
         );
       }
@@ -1719,6 +1846,7 @@ app.whenReady().then(async () => {
     trafficLightPosition: { x: 18, y: 20 },
     icon: path.join(app.getAppPath(), "build/icon.png"),
     webPreferences: {
+      backgroundThrottling:false,
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: true,
       contextIsolation: true,

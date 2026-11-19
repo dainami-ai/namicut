@@ -1,0 +1,33 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { atomic, confined } from "./store";
+
+export type AssetRoot = { id: string; name: string; path: string; kind?:"file" };
+/** Grants are stored in workspace settings, never accepted from an agent command. */
+export async function assetRoots(workspace: string): Promise<AssetRoot[]> {
+  const root = await fs.realpath(workspace);
+  const file = await confined(root, path.join(root, ".nami-editor", "workspace.json"));
+  const config = JSON.parse(await fs.readFile(file, "utf8"));
+  return [{ id: "workspace", name: "Workspace", path: root }, ...(config.assetRoots || [])];
+}
+export async function grantAssetRoot(workspace: string, folder: string, fileOnly=false): Promise<AssetRoot> {
+  const resolved = await fs.realpath(folder);
+  if (!(fileOnly ? (await fs.stat(resolved)).isFile() : (await fs.stat(resolved)).isDirectory())) throw new Error("Choose a folder");
+  const file = await confined(workspace, path.join(workspace, ".nami-editor", "workspace.json"));
+  const config = JSON.parse(await fs.readFile(file, "utf8"));
+  const roots: AssetRoot[] = config.assetRoots || [];
+  const grant = roots.find(r => r.path === resolved) || { id: crypto.randomUUID(), name: path.basename(resolved), path: resolved, ...(fileOnly ? {kind:"file" as const} : {}) };
+  config.assetRoots = [...roots.filter(r => r.id !== grant.id), grant];
+  await atomic(file, config);
+  return grant;
+}
+export async function approvedFile(roots: AssetRoot[], file: string): Promise<string> {
+  let real: string;
+  try { real = await fs.realpath(file); }
+  catch { throw new Error(`File unavailable: ${file}. Locate it or download it from cloud storage, then retry.`); }
+  // Grants name resolved locations. Never follow a replaced grant path to a different root.
+  if (!roots.some(r => real === r.path || (!r.kind && real.startsWith(r.path + path.sep))))
+    throw new Error(`Folder access required for ${real}. Connect its asset folder in NamiCut; agents cannot grant access.`);
+  if (!(await fs.stat(real)).isFile()) throw new Error(`Expected a file: ${file}`);
+  return real;
+}

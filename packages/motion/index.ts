@@ -45,15 +45,41 @@ export function template(id: string): Motion {
     },
   };
 }
-export const MOTION_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+export const MOTION_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: nami-motion:; font-src data: nami-motion:; media-src nami-motion:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 
+let mediaRuntime = "", sharedRuntime = "";
+export function configureMotionRuntime(source:string) {sharedRuntime=source;}
+export function configureMediaRuntime(source:string) {mediaRuntime=source;}
 export function frameDocument(m: Motion, runtime?: string): string {
   // This runs in an opaque iframe, without a preload or native bridge.
   // Keep host declarations in an IIFE: composition scripts own their global names.
-  const initial = JSON.stringify(m.parameters).replace(/</g, "\\u003c");
+  const resolvedParameters = Object.fromEntries(Object.entries(m.parameters).map(([key,value])=>[key,typeof value==="string" && m.package?.files.some(f=>f.path===value) ? `nami-motion://asset/${m.package.id}/${value.split("/").map(encodeURIComponent).join("/")}` : value]));
+  const initial = JSON.stringify(resolvedParameters).replace(/</g, "\\u003c");
+  const source=m.package ? m.source.replace("<!--namicut-runtime-->",()=>`<script>${(runtime || sharedRuntime).replace(/<\/script/gi,"<\\/script")}</script>`) : m.source;
+  const bootstrap = `<script>(()=>{window.__hfVariables=${initial};
+    const target=${JSON.stringify(m.package?.targetId || "")};let values={};
+    Object.defineProperty(window,'__hfVariablesByComp',{configurable:true,get:()=>values,set:v=>{values=v||{};if(target)values[target]=Object.assign({},values[target]||{},window.__hfVariables);}});
+    // The upstream URL guard deliberately rejects custom protocols. Bind only our
+    // manifest-approved media before its DOMContentLoaded runtime initializes.
+    const assets=new Set(${JSON.stringify(m.package?.files.map(f=>`nami-motion://asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`) || [])});
+    if(assets.size)document.addEventListener('DOMContentLoaded',()=>{
+      for(const el of document.querySelectorAll('img[data-var-src],video[data-var-src],audio[data-var-src],source[data-var-src]')){
+        const scope=el.closest('[data-composition-id]')?.getAttribute('data-composition-id');
+        const vars=values[scope] || window.__hfVariables;
+        const value=vars[el.getAttribute('data-var-src')?.trim()];
+        if(typeof value==='string' && assets.has(value))el.setAttribute('src',value);
+      }
+    },{once:true});
+  })();</script>`;
   const bridge = `<script>(()=>{
+    const expectedMedia=${JSON.stringify(m.package && m.media ? m.media.map(v=>`nami-motion://asset/${m.package!.id}/${v.path.split("/").map(encodeURIComponent).join("/")}`).sort() : null)};
+    const checkMedia=()=>{
+      if(!expectedMedia)return;
+      const actual=[...document.querySelectorAll('video,audio')].filter(v=>v.currentSrc || v.getAttribute('src')).map(v=>v.currentSrc || v.src).sort();
+      if(JSON.stringify(actual)!==JSON.stringify(expectedMedia))throw new Error('Component changed its media after preparation. Use declared media variables and update the clip before playback.');
+    };
     const timeline=()=>window.__timelines?.main||Object.values(window.__timelines||{})[0];
-    const runtimeMode=${!!runtime};
+    const runtimeMode=${!!runtime || !!m.package};
     const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const seek=async(time)=>{
       if(!Number.isFinite(time)||time<0)throw new Error('Invalid motion time');
@@ -67,11 +93,35 @@ export function frameDocument(m: Motion, runtime?: string): string {
         tl.seek(time,false);
       }
       await document.fonts.ready;
+      checkMedia();
+      if(document.querySelectorAll){
+        const images=[...document.querySelectorAll('img[src]')];
+        await Promise.all(images.map(img=>img.decode()));
+        const media=[...document.querySelectorAll('video,audio')];
+        for(const el of media)if(el.error)throw new Error('Composition media failed: '+el.currentSrc);
+        const started=performance.now();
+        while(media.some(el=>el.tagName==='VIDEO' && el.currentSrc && (el.seeking || el.readyState<2))){
+          if(performance.now()-started>8000)throw new Error('Composition video did not decode');
+          await new Promise(r=>setTimeout(r,10));
+        }
+      }
       await paint();
     };
     const fail=(error,requestId)=>parent.postMessage({kind:'nami:motion-error',message:String(error),requestId},'*');
     window.addEventListener('message',async e=>{
       if(e.source!==parent)return;
+      if(e.data?.kind==='nami:inspect-media'){
+        try {
+          const start=performance.now();
+          while([...document.querySelectorAll('video,audio')].some(el=>(el.currentSrc || el.getAttribute('src')) && el.readyState<1)){
+            if(performance.now()-start>10000)throw new Error('Media metadata unavailable');
+            await new Promise(r=>setTimeout(r,10));
+          }
+          if(typeof window.__namiMedia!=='function')throw new Error('Media runtime unavailable');
+          parent.postMessage({kind:'nami:media',media:window.__namiMedia()},'*');
+        }catch(error){fail(error)}
+        return;
+      }
       if(e.data?.kind==='nami:parameters'){
         try{window.__setParameters?.(e.data.parameters||{});}catch(error){fail(error,e.data.requestId)}
         return;
@@ -93,6 +143,9 @@ export function frameDocument(m: Motion, runtime?: string): string {
           }
         }
         window.__setParameters?.(${initial});
+        checkMedia();
+        if(expectedMedia){const observer=new MutationObserver(()=>{try{checkMedia()}catch(error){fail(error)}});
+        observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});}
         // Readiness must not depend on a paint in a still-hidden editor panel.
         // Every requested frame separately waits for fonts and compositor turns.
         if(!runtimeMode){
@@ -106,8 +159,8 @@ export function frameDocument(m: Motion, runtime?: string): string {
     };
     void init();
   })();</script>`;
-  return `<meta http-equiv="Content-Security-Policy" content="${MOTION_CSP}">` +
+  return `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MOTION_CSP}">` +
     '<meta name="color-scheme" content="dark"><style>:root{color-scheme:dark}html,body{background:transparent!important;overflow:hidden}</style>' +
-    m.source +
-    (runtime ? `<script>${runtime.replace(/<\/script/gi, "<\\/script")}</script>` : "") + bridge;
+    bootstrap + source +
+    (runtime && !m.package ? `<script>${runtime.replace(/<\/script/gi, "<\\/script")}</script>` : "") + (mediaRuntime ? `<script>${mediaRuntime.replace(/<\/script/gi,"<\\/script")}</script>` : "") + bridge;
 }

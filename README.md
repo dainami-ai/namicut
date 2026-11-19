@@ -2,7 +2,7 @@
 
 NamiCut is the local video editor formerly called **Nami Editor**. **Nami**, the AI-agent workspace, is a separate product. Use NamiCut when referring to this repository or app; legacy storage and bridge names remain for compatibility.
 
-A local macOS recording and editing workspace. Development version 0.1.6.
+A local macOS recording and editing workspace. Development version 0.1.7.
 
 ## Run
 
@@ -57,7 +57,7 @@ license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). 
 - Shared revision-checked command reducer, atomic project saves and session undo/redo.
 - Editable motion compositions using the public HyperFrames paused-timeline seek contract.
   Live sandboxed previews, parameter editing, pinned template versions and transparent export.
-- Drawn review notes with immutable frame evidence, explicit targets, a movable toolbar and agent packets; local authenticated MCP with twelve tools and shared undo.
+- Drawn review notes with immutable frame evidence, explicit targets, a movable toolbar and agent packets; local authenticated MCP with scoped editing and inspection tools and shared undo.
 - FFmpeg export with edited video, mixed audio, clip layout and motion compositing.
 
 This is a new implementation. No BaoCut or Borumi implementation code is included.
@@ -79,7 +79,9 @@ NamiCut Projects/<name>--<short-id>/  Default for new projects
   delivery.nami.json              Versioned export history and explicit final video
   media/                         Managed copies; original sources preserved
   recordings/<session>/          Separate native streams and cursor/timing metadata
-  motion/<id>/r<revision>-<hash>/  Pinned editable compositions
+  motion/<id>/r<revision>-<hash>/  Legacy pinned editable compositions
+  motion-sources/<package-id>/    Pinned source/dependency manifests
+  motion-assets/<sha256>          Deduplicated project-owned media bytes
   review/<id>/                   Durable review evidence and immutable agent packets
   exports/                       Canonical MP4, WAV, M4A, SRT and TXT versions
   .cache/                        Disposable render work
@@ -98,8 +100,7 @@ as guidance and made available to connected agents. They are guidance, not guara
 
 A template package has `template.json`, `index.html`, and optional local scripts, CSS, images or
 fonts. Dependencies must stay inside the package. Images/fonts are inlined for isolated playback.
-Network requests are blocked. External subcomposition loaders, remote scripts and media inside
-motion HTML are not supported yet; place footage on normal project tracks.
+Network requests are blocked. This original template.json route remains compatible. For folders containing nested compositions or media, use Import component or the file-backed agent route described below.
 
 ```json
 {
@@ -149,7 +150,7 @@ Disabling the connection removes it; each app run generates a new token.
 `editor_state` supplies the current project, revision, connected library guidance and capabilities.
 Read it before edits. `editor_edit` accepts the commands defined in `packages/project-core/index.ts`.
 Times are integer microseconds; rectangles and comment points use normalized coordinates. Import
-paths are restricted to the selected workspace. Recording permissions and source selection remain
+paths are restricted to the selected workspace and explicitly approved asset roots (resolved symlink targets included). Recording permissions and source selection remain
 in the human interface. Every successful mutation is available through the same undo stack.
 
 For a first cut, inspect transcript words, identify explicit source-time ranges to remove, map
@@ -173,7 +174,7 @@ Saved notes retain the clean PNG, marked PNG, optional crop/reference, normalize
 
 Only the user accepts a fix, requests another change or reopens it. Agents use the normal revision-checked edit commands and shared undo history; they cannot use `reviewSave`, `reviewStatus` or legacy `resolve` through `editor_edit`. Legacy `comment` remains available for text-only notes. Shared undo reverses the latest command, including note/status commands, rather than selectively reverting an older agent edit over newer changes.
 
-Current limits: evidence is **preview-resolution**, with dimensions recorded, and requires the visible desktop editor. Capture waits for seek readiness and rejects loading/error/stale frames instead of exporting the video. Arbitrary motion-element picking, automatic object tracking, in-app multi-model chat and automatic agent dispatch are not implemented. References are PNG/JPEG/WebP images only. Unreferenced capture files from cancelled drafts or failed saves are currently retained; no automatic evidence cleanup runs. A synthetic 21-minute 48-second project with 192 clips and 120 review notes was tested on the development Mac: playback advanced and late seeking/zoom worked, but editor UI cadence slowed to roughly 20–22 updates/second with 51–67 ms p95 frame intervals, including with Review closed. Long-project responsiveness still needs optimization; this is not decoded-video/audio fidelity certification. Broader device testing remains outstanding. Test connections do not configure a user's external agent or enable paid generation.
+Current limits: evidence is **preview-resolution**, with dimensions recorded, and requires the visible desktop editor. Capture waits for seek readiness and rejects loading/error/stale frames instead of exporting the video. Arbitrary motion-element picking, automatic object tracking, in-app multi-model chat and automatic agent dispatch are not implemented. References are PNG/JPEG/WebP images only. Unreferenced capture files from cancelled drafts or failed saves are currently retained; no automatic evidence cleanup runs. A synthetic 21-minute 48-second project with 192 clips, 5,700 transcript words and 120 review notes was tested on the development Mac. With transcript and Review open, four consecutive 20-second playback samples reached approximately 17.7 ms p95 UI frame intervals after removing repeated deep clip comparisons and shipping the production React runtime. This measures an 80-second section of the long project, not a full-duration endurance or perceptual audio/video certification; broader device testing remains necessary. Test connections do not configure a user's external agent or enable paid generation.
 
 ## Boundaries of this development version
 
@@ -182,7 +183,7 @@ Current limits: evidence is **preview-resolution**, with dimensions recorded, an
 - Undo/redo is session-local. The saved project persists; undo history does not survive restart.
 - No general keyframe UI, nested motion editor, handle-aware between-clip transitions, multi-output variants, publishing, thumbnail generation or analytics yet. Entrance effects are available, not every ChatCut transition.
 - Local profile/settings are implemented; cloud accounts and sign-in are not.
-- Motion renders at export; preview remains live. Export renders motion frames sequentially and does not retain cross-export caches. Large/long compositions need performance work.
+- Motion renders at export; preview remains live. Export renders new motion frames sequentially and reuses completed, matching animations from a disposable project cache. Source, variables, timing, dependency and runtime changes invalidate the corresponding animation. Large/long compositions still need measured performance checks.
 - Compositions must use the documented seek contract. No arbitrary editor HTML or remote assets.
 - Video export uses H.264/AAC; odd output dimensions are padded by one pixel for encoder compatibility. Audio-only WAV/M4A, SRT and TXT outputs are also available.
 - Recorder fragments are retained on failure, but crash-recovery UX is not yet verified.
@@ -249,37 +250,15 @@ Workspace home offers grid/list, search, stage filters, real paths and inline re
 
 Verification limits: the recording changes were exercised with a short four-source physical capture and one pause, not an endurance or perceptual lip-sync certification. Monitor arrangement changes during selection, all mixed-DPI/negative-origin combinations, device unplugging and denied-permission dialogs need broader target-Mac coverage. Output uses the existing CPU FFmpeg renderer; no new hardware-encoder performance claim is made. Single-project export jobs retain the existing media-operation timeout. Packaging/signing/distribution are separate from a development build.
 
-### Experimental in-app motion player
+### In-app motion player
 
-A development proof bundles HyperFrames player/core **0.9.65** locally. Build with
-`NAMI_MOTION_PLAYER=hyperframes npm run build`, then run `npx electron .` in an
-isolated development profile/workspace. Plain `npm run build` keeps the established
-player. The local NamiCut 0.1.6 desktop delivery was packaged with `NAMI_MOTION_PLAYER=hyperframes npm run pack`; plain development builds still require that explicit flag to use the same player. This is not an export-engine migration.
+HyperFrames player/core **0.9.65** are bundled locally. The integrated player is now the default development build; `NAMI_MOTION_PLAYER=legacy` remains a diagnostic fallback. The previously installed 0.1.6 build used the same integrated player behind an explicit build flag.
 
-The experiment uses an opaque sandbox with no native bridge or external script
-access. NamiCut still owns project edits, parameters, timeline time, media and undo;
-the player renders animation between timeline updates. Preview and motion export
-use the same bundled runtime when enabled. Parameter-only edits do not reload the
-composition; source edits prepare a second isolated player while keeping the last
-good preview visible and explicitly labelled as the previous version. The replacement
-must acknowledge a painted seek at the current playhead before it is shown. Failed
-or stalled replacements show an error, preserve the previous view and recover on undo.
-The experimental preview retains two upcoming and one previous inactive motion clips,
-paused and hidden, in addition to active layers. Retention is bounded by clip count,
-not a byte-level GPU memory budget. Cold opens and jumps outside that window still
-need preparation. Parameter messages are sent only when values change; compositions
-must implement the parameter contract to benefit from live controls. Warm edits and
-nearby seeks were exercised on a real 109-second project, but full performance/soak
-acceptance and frame-exact nested-project migration remain open.
-Motion source can be adapted into separate editable timeline clips;
-animated transforms of underlying footage are not yet part of that import path.
+Motion runs in an opaque sandbox without a native bridge or network access. NamiCut owns timeline time, media, edits and undo. Legacy `__setParameters` components update directly; file-backed components rebuild only the affected instance so initialization-time variable reads also update correctly. The last good frame remains labelled while a replacement prepares, and only an acknowledged frame replaces it. Failed updates retain a recoverable error state.
 
-This proof supports self-contained motion HTML and the existing parameter contract.
-External media/scripts, nested imports and a general effects library are not enabled.
-Export still captures frames sequentially before FFmpeg composition; the standalone
-HyperFrames renderer's benchmark speed is **not** the app's export speed. Long-project
-soak tests, full 60 fps acceptance, shader/3D coverage and editing during export
-remain separate work. HyperFrames Apache-2.0 licenses are included in `dist/licenses`.
+The player retains at most two upcoming and one previous inactive motion clips. Active layers are not dropped. Cold opens and distant seeks can still require preparation. The bound is by clip count rather than GPU memory. The file-backed compatibility contract below covers nested imports, local scripts and declared media; it does not imply arbitrary web-code support.
+
+Export captures frames before FFmpeg composition. Capture now avoids duplicate PNG encoding and renders at output pixel dimensions rather than unnecessarily supersampling a Retina window. Standalone HyperFrames renderer benchmarks are not NamiCut export benchmarks. Long-project/60 fps soak coverage, shaders/3D and editing during export remain separate acceptance areas. HyperFrames Apache-2.0 notices are included in `dist/licenses`.
 
 
 ### Grouped timeline and editor styling
@@ -295,10 +274,41 @@ Preview audio uses a shared transport clock: audible media drives timeline time,
 
 Background tabs use a two-column arrangement in narrow panels and four columns when space permits. Canvas format choices and background actions adapt independently of window width.
 
-Playback still uses browser media decoders: physical output-device latency, Bluetooth behaviour and seamless transitions on every codec/device require listening and hardware verification. Preview gain above unity remains capped by the media element; export retains the stored gain. This is not a sample-accurate audio workstation or a new export engine. Physical trackpad gestures require target-Mac verification in addition to automated wheel-event tests.
+Playback still uses browser media decoders: physical output-device latency, Bluetooth behaviour and seamless transitions on every codec/device require listening and hardware verification. Preview gain above unity uses a Web Audio gain stage; export retains the same stored gain. This is not a sample-accurate audio workstation or a new export engine. Physical trackpad gestures require target-Mac verification in addition to automated wheel-event tests.
 
 ### Product name and compatibility
 
 The product is now **NamiCut**, including the desktop header, window name, recording controls, agent setup and packaged application. New projects default to `NamiCut Projects/` (or `NamiCut Project/` inside a chosen content folder). Existing projects stay in place and both the new and legacy default folders are discovered. The existing Application Support/Nami Editor profile, `.nami-editor` workspace metadata, `*.nami.json` files, app bundle identifier and internal protocol names remain stable so settings, downloaded models, permissions and existing integrations are preserved. New agent setup examples use the `namicut` server name; existing agent configurations are not rewritten automatically.
 
 This repository and application are currently local-only. There is no GitHub repository or remote to rename or publish. The local delivery uses the existing macOS profile; Nami and Nami Cloud are separate applications.
+
+
+## File-backed components and linked media
+
+The integrated HyperFrames compiler/player is the default; a separate HyperFrames app or CLI is not required. `NAMI_MOTION_PLAYER=legacy npm run build` retains the older preview path for diagnostics. These features extend NamiCut's existing timeline, Canvas, transcript and review system.
+
+Use **Overlays → Add folder** to approve an asset folder; its resolved location is shown below the templates. **Import component** asks for the project folder, HTML entry and, when needed, a local GSAP file. Agent tools can read approved roots but cannot create grants. Symlinks are checked against their actual targets, so an external Dropbox target must also be approved. Cloud-only files must be downloaded before use.
+
+`editor_add_motion` accepts exactly one of `path`, `source` or `templateId`. The file route takes `projectRoot`, `variables` (or legacy `parameters`), `start`, optional `duration` and `trackId`, plus the current `revision`. The root is explicit because components often reference project-root assets while CSS uses paths relative to its own file. `scripts` maps exact HTTPS script URLs to approved local files. Nothing is fetched from a CDN during playback or export; NamiCut does not silently install GSAP or substitute a different version.
+
+Supported file packages contain classic HTML/template sub-compositions, local CSS/fonts/images/scripts and declared scalar string/number/boolean/color/enum variables. The HyperFrames compiler assembles and scopes nested components. Literal dependencies and variable-selected media are pinned into the project; large identical assets share immutable project-owned storage. Existing pinned files do not silently follow changes in the original folder. Network imports, module graphs, dynamic computed dependency discovery and arbitrary external loaders are unsupported. Missing dependencies fail with their path instead of being silently omitted. Explicitly ship fonts when projects must look identical on another computer.
+
+Select a motion clip to edit its declared controls. An agent uses `editor_edit` with `motionUpdate {id,clipId,parameters}`; `clipId` isolates that instance when clips share a motion. Initialization-only components rebuild the affected document, seek back to its current source time and retain the previous frame until the replacement is ready. This does not create a video render. Failed replacements show an error rather than pretending the old frame is the new result. Split clips preserve source-time continuity.
+
+**Update source** shows how many clips share the package. `editor_update_motion_source {id,revision}` prepares a fresh dependency snapshot and updates those instances atomically, retaining their values/timing and shared undo. Use `editor_motion_source {id}` for the small pinned component entry and manifest, add `path` for another declared text file, or explicitly request `compiled:true` for the full assembled source; ordinary agent state/edit responses omit large HTML strings. `editor_motion_project {path}` inventories top-level scene mounts and media so agents can create separate editable clips instead of one flattened film.
+
+**Media → Import** makes managed copies. **Link media** keeps read-only references with recorded identity; selected files are explicitly approved by the user. Agent `editor_import {files,mode:"linked",revision}` requires an existing grant. Playback detects moved/changed links, Files → Locate original can recover the same original bytes, and export verifies a fixed snapshot before encoding. Changed content must be imported as new media. Original recordings are never overwritten.
+
+VP9 video with alpha metadata uses FFmpeg's `libvpx-vp9` decoder during export, preserving transparency through crop, masks and overlays. Other WebM codecs use their matching decoder. Speaker footage and cutouts should normally be linked native clips so transcript cuts and layout sections remain direct timeline edits.
+
+File-backed motion can also contain video and audio. Declared start/duration, nested timing windows, media in-points and constant playback rates are resolved before insertion. Embedded sound uses NamiCut's audio transport/mixer while the iframe stays silent. Static gain, mute and linear fades share preview/export timing, including outer trim/speed. Combined clip/media speed is limited to 0.25–4×. Looping, rate automation, GSAP volume automation and media added/replaced after preparation are rejected; use normal tracks or explicit variable edits. Review/export seek waits for fonts, image decoding and video frames.
+
+Clip controls now include audio fades and source-time punch-ins (cue, scale, origin, easing, duration and optional return). Agent `patch` accepts `fadeIn`/`fadeOut` in microseconds and `punch {at,duration,scale,originX,originY,easing?,returnAt?}`. Punch scale is 1–4, origin is normalized, easing is `linear` or `power3.out`.
+
+**Follow transcript** binds a graphics variable to a particular spoken occurrence or supplies an edited word-list JSON string. Agent `patch.bindings` accepts `{variable,kind:"word",instanceId,wordId,offset?,index?}` or `{variable,kind:"transcript",instanceId?}`. Word cues resolve to component-local seconds; `offset` is timeline microseconds, and optional zero-based `index` edits one entry of a comma-separated cue string. Missing/ambiguous spoken targets are flagged and block export until repaired. Bindings are restricted to graphics without embedded media; keep their media on native tracks. Explicit parameter edits remain available for media-bearing components. Existing hand-grouped caption text is preserved unless the user chooses transcript binding, which supplies individual edited words. Do not enable both native captions and a full caption composition over the same passage.
+
+`editor_frame {time,revision}` returns actual composed preview PNG pixels without creating or accepting a review note. It requires the editor to be visible. Drawn feedback retains the existing clean/marked/result evidence and user-only acceptance workflow.
+
+These are scoped compatibility features, not a claim that arbitrary web applications or all HyperFrames features can be exported. Full export still rasterizes motion and encodes video; live timeline edits do not require full-video renders. Hardware, competing applications and composition complexity affect playback. Acceptance evidence and private style fixtures remain outside this repository.
+
+Compatibility acceptance on the development Mac: the complete 74.8-second Pop Split edit exported with native speaker/cutout tracks, and different-footage reuse plus a Vibe component with embedded SFX also exported. A real Claude client changed clip variables, inspected PNG pixels, read clean/marked feedback images and returned a correction as Needs your review without exporting video. The full-short playback check counted ~0.29% dropped decoded frames and no long UI tasks; p95 UI intervals were ~34.3–34.4 ms, narrowly above the proposed 33.4 ms target. That stricter cadence gate remains open. Cold Vibe media preparation took ~1.14 s and identical cached preparation ~7 ms; first edits can still require a brief instance rebuild. These are measured fixtures, not universal compatibility, device or endurance guarantees.

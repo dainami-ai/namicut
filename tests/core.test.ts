@@ -1,3 +1,4 @@
+import "./style-compatibility.test";
 import "./review.test";
 import "./playback-transport.test";
 import "./timeline-view.test";

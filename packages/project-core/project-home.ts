@@ -1,3 +1,5 @@
+import { resolveAssetFile } from "./linked-media";
+import type { AssetRoot } from "./asset-roots";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -80,7 +82,7 @@ export function renderIdentity(p: Project) {
   } = p;
   return createHash("sha256").update(JSON.stringify(content)).digest("hex");
 }
-export async function projectFiles(dir: string, p: Project) {
+export async function projectFiles(dir: string, p: Project, roots:AssetRoot[]=[]) {
   const rows: {
     id: string;
     name: string;
@@ -93,7 +95,7 @@ export async function projectFiles(dir: string, p: Project) {
   }[] = [];
   for (const asset of p.assets) {
     try {
-      const file = await confined(dir, path.resolve(dir, asset.path));
+      const file = await resolveAssetFile(dir,asset,roots);
       rows.push({
         id: asset.id,
         name: asset.name,

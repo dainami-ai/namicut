@@ -70,7 +70,7 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
         </details>
         {project&&<CaptionTools project={project} assetIds={assetIds} busy={busy} edit={transcriptEdit}/>}
       </div>
-      {project&&<TranscriptWords project={project} assetIds={assetIds} time={time} selected={selected}
+      {!collapsed&&project&&<TranscriptWords project={project} assetIds={assetIds} time={time} selected={selected}
         onSelect={onSelect} seek={seek} edit={transcriptEdit} disabled={busy} formatting={formatting}
         onFormattingChange={changeFormatting} onTogglePlayback={()=>{finishFormatting();onTogglePlayback();}}
         onRangeSelect={onRangeSelect} timelineRange={timelineRange}/>}

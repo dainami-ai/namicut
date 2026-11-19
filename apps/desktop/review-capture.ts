@@ -3,8 +3,14 @@ import type { ProjectStore } from "../../packages/project-core/store";
 import { writeCapture } from "../../packages/project-core/review-files";
 
 /** Runs only in the trusted editor main frame; opaque motion frames only receive seek messages. */
-async function prepareFrame(projectId: string, revision: number, time: number) {
+async function prepareFrame(projectId: string, revision: number, time: number, waitForSeek=false) {
   const stage = document.querySelector<HTMLElement>(".stage");
+  if(waitForSeek){
+    const deadline=performance.now()+3000;
+    while(stage?.dataset.projectId===projectId && Number(stage.dataset.revision)===revision &&
+      (Number(stage.dataset.time)!==time || stage.dataset.playing!=="false") && performance.now()<deadline)
+      await new Promise(r=>setTimeout(r,25));
+  }
   const check = () => {
     if (
       !stage ||
@@ -176,6 +182,7 @@ export async function captureReviewFrame(
   store: ProjectStore,
   time: number,
   revision: number,
+  waitForSeek=false,
 ) {
   if (capturing) throw new Error("Another review capture is in progress");
   const p = store.snapshot(),
@@ -185,7 +192,7 @@ export async function captureReviewFrame(
   capturing = true;
   try {
     const rect = await win.webContents.executeJavaScript(
-      `(${prepareFrame.toString()})(${JSON.stringify(p.id)},${revision},${time})`,
+      `(${prepareFrame.toString()})(${JSON.stringify(p.id)},${revision},${time},${waitForSeek})`,
     );
     const image = await win.webContents.capturePage(rect);
     const same = await win.webContents.executeJavaScript(

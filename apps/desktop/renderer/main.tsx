@@ -1,3 +1,7 @@
+import {motionSourceKey} from "../../../packages/project-core/index";
+import {PreviewAudioPool} from "./preview-audio";
+import {MotionBindings} from "./motion-bindings";
+import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
 import { audioRuns, PlaybackTransport } from "./playback-transport";
 import { anchoredZoom } from "./timeline-viewport";
@@ -280,6 +284,7 @@ function App() {
   const [wholeTakeSpeed, setWholeTakeSpeed] = useState(true);
   const [rangeIn, setRangeIn] = useState<number | null>(null);
   const well = useRef<HTMLDivElement>(null);
+  const seekGeneration=useRef(0);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
   const [tab, setTab] = useState("text"),
     [right, setRight] = useState("media"),
@@ -526,7 +531,7 @@ function App() {
   useEffect(() => {
     void send("state");
     return window.nami.subscribe((e) => {
-      if (e.type === "review-seek") { setPlaying(false); setTime(e.time); }
+      if (e.type === "review-seek") { seekGeneration.current++; reviewPlaybackEnd.current=null; setPlaying(false); setTime(e.time); }
       if (e.type === "state") {
         if (
           e.state.exportStatus?.stage === "completed" &&
@@ -579,15 +584,9 @@ function App() {
   const playbackRuns = useMemo(() => p ? audioRuns(p) : [], [p]);
   // Canvas, transcript and motion-source edits must not restart an unchanged sound mix.
   const audioPlanKey = useMemo(() => JSON.stringify([p?.id, state.projectDirectory, playbackRuns]), [p?.id, state.projectDirectory, playbackRuns]);
-  const transport = useMemo(() => new PlaybackTransport(playbackRuns, assetId => {
-    const audio = document.createElement("audio");
-    audio.preload = "auto";
-    audio.src = mediaURL(assetId);
-    return audio;
-  }, media => {
-    const audio = media as HTMLAudioElement;
-    audio.pause(); audio.removeAttribute("src"); audio.load();
-  }), [audioPlanKey]);
+  const audioPool=useMemo(()=>new PreviewAudioPool(),[]);
+  useEffect(()=>()=>audioPool.dispose(),[audioPool]);
+  const transport=useMemo(()=>new PlaybackTransport(playbackRuns,assetId=>audioPool.create(mediaURL(assetId)),media=>audioPool.release(media)),[audioPlanKey]);
   useEffect(() => () => transport.dispose(), [transport]);
   useEffect(() => {
     if (!playing || home || overview) {
@@ -596,14 +595,21 @@ function App() {
       return;
     }
     transport.start(seconds(time), previewRate, performance.now());
-    let frame = 0, lastPaint = 0;
+    const generation=seekGeneration.current;
+    let frame = 0, nextPaint = performance.now();
     function step() {
-      const next = ticks(transport.tick(performance.now()));
+      if(generation!==seekGeneration.current)return;
+      const now=performance.now();
+      const next = ticks(transport.tick(now));
       setPlaybackReady(transport.state === "playing");
       if (transport.error) { setError(transport.error); setPlaying(false); return; }
       if (next >= total) { setTime(total); setPlaying(false); return; }
-      if (performance.now() - lastPaint >= 1000 / 30) {
-        setTime(next); lastPaint = performance.now();
+      // Preserve the 30fps phase instead of restarting the interval after each
+      // paint; small RAF jitter otherwise turns every other frame into every third.
+      if (now >= nextPaint - 0.5) {
+        setTime(next);
+        nextPaint += 1000 / 30;
+        if(nextPaint < now)nextPaint=now+1000/30;
       }
       frame = requestAnimationFrame(step);
     }
@@ -665,6 +671,7 @@ function App() {
     if (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144) scrollTimeline(Math.max(0, x - 200));
   }, [time, playing]);
   function seek(t: number) {
+    seekGeneration.current++;
     reviewPlaybackEnd.current=null;
     setPlaying(false);
     setTime(Math.max(0, Math.min(total, t)));
@@ -1387,32 +1394,22 @@ function App() {
                     {motion && (
                       <section className="motion-controls" aria-label="Animation controls">
                         <span className="section-label">ANIMATION</span>
-                        {Object.entries(motion.parameters).map(
-                          ([key, value]) => (
-                            <label className="form-label" key={key}>
-                              {key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase())}
-                              <input
-                                key={motion.id + key + motion.revision}
-                                type={/^#[0-9a-f]{6}$/i.test(String(value)) ? "color" : typeof value === "number" ? "number" : "text"}
-                                step="any"
-                                title={String(value)}
-                                defaultValue={String(value)}
-                                onBlur={(e) => {
-                                  if (typeof value === "number" && !Number.isFinite(e.target.valueAsNumber)) {
-                                    e.target.value = String(value);
-                                    return;
-                                  }
-                                  if (e.target.value !== String(value))
-                                    void edit({
-                                      type: "motionUpdate",
-                                      id: motion.id,
-                                      parameters: { [key]: typeof value === "number" ? e.target.valueAsNumber : e.target.value },
-                                    });
-                                }}
-                              />
-                            </label>
-                          ),
-                        )}
+                        {p && resolveMotion(p,clip).issues.map(issue=><p role="alert" key={issue}>{issue}. Relink this cue or remove its binding.</p>)}
+                        {Object.entries(motion.parameters).map(([key,value])=>{
+                          const declaration=motion.package?.variables.find(d=>d.id===key);
+                          const save=(v:string|number|boolean)=>edit({type:"motionUpdate",id:motion.id,clipId:clip.id,parameters:{[key]:v}});
+                          return <label className="form-label" key={key}>
+                            {declaration?.label || key.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^./,c=>c.toUpperCase())}
+                            {typeof value==="boolean" ? <input type="checkbox" checked={value} onChange={e=>void save(e.target.checked)}/>
+                              :declaration?.type==="enum" ? <select value={String(value)} onChange={e=>void save(e.target.value)}>{declaration.options?.map(o=><option key={o.value} value={o.value}>{o.label||o.value}</option>)}</select>
+                              :<input key={motion.id+key+motion.revision} type={/^#[0-9a-f]{6}$/i.test(String(value))?"color":typeof value==="number"?"number":"text"}
+                                step="any" title={String(value)} defaultValue={String(value)} onBlur={e=>{
+                                  if(typeof value==="number"&&!Number.isFinite(e.target.valueAsNumber)){e.target.value=String(value);return;}
+                                  if(e.target.value!==String(value))void save(typeof value==="number"?e.target.valueAsNumber:e.target.value);
+                                }}/>}</label>;
+                        })}
+                        {p && <MotionBindings key={clip.id} project={p} clip={clip} motion={motion} edit={edit} disabled={busy}/>}
+                        {motion.package && <button onClick={()=>send("motionRefresh",{id:motion.id,revision:p!.revision})}>Update source · {p!.clips.filter(c=>motionSourceKey(p!.motions.find(m=>m.id===c.motionId)?.package)===motionSourceKey(motion.package)).length} clips</button>}
                         <button
                           onClick={() =>
                             send("saveTemplate", { id: motion.id })
@@ -1520,6 +1517,19 @@ function App() {
                           })
                         }
                       />
+                      {!clip.motionId && <label className="checkbox"><input type="checkbox" checked={!!clip.punch} onChange={e=>edit({type:"patch",id:clip.id,value:{punch:e.target.checked?{at:clip.in,duration:ticks(.28),scale:1.12,originX:.5,originY:.38,easing:"power3.out"}:undefined}})}/>Punch in</label>}
+                      {clip.punch && <>
+                        <Field label="Punch at source (s)" value={seconds(clip.punch.at)} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,at:ticks(v)}}})}/>
+                        <Field label="Punch scale" value={clip.punch.scale} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,scale:v}}})}/>
+                        <Field label="Punch duration (s)" value={seconds(clip.punch.duration)} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,duration:ticks(v)}}})}/>
+                        <Field label="Origin X (%)" value={clip.punch.originX*100} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,originX:v/100}}})}/>
+                        <Field label="Origin Y (%)" value={clip.punch.originY*100} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,originY:v/100}}})}/>
+                        <label className="form-label">Punch easing<select value={clip.punch.easing||"power3.out"} onChange={e=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,easing:e.target.value as "linear"|"power3.out"}}})}><option value="power3.out">Ease out</option><option value="linear">Linear</option></select></label>
+                        <label className="checkbox"><input type="checkbox" checked={clip.punch.returnAt!==undefined} onChange={e=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,returnAt:e.target.checked?clip.punch!.at+clip.punch!.duration:undefined}}})}/>Return to original size</label>
+                        {clip.punch.returnAt!==undefined&&<Field label="Return at source (s)" value={seconds(clip.punch.returnAt)} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,returnAt:ticks(v)}}})}/>}
+                      </>}
+                      <Field label="Fade in (s)" value={seconds(clip.fadeIn || 0)} onSave={v=>edit({type:"patch",id:clip.id,value:{fadeIn:ticks(v)}})}/>
+                      <Field label="Fade out (s)" value={seconds(clip.fadeOut || 0)} onSave={v=>edit({type:"patch",id:clip.id,value:{fadeOut:ticks(v)}})}/>
                       <Field
                         label="Volume"
                         value={clip.volume}
@@ -1646,6 +1656,7 @@ function App() {
                     >
                       <Icon name="plus" /> Import
                     </button>
+                    <button disabled={!p||busy} title="Keep a read-only link to the original media" onClick={()=>send("import",{revision:p?.revision,mode:"linked"})}>Link media</button>
                   </div>
                   {p && (
                     <Scenes
@@ -1716,6 +1727,7 @@ function App() {
               {right === "motion" && (
                 <>
                   <div className="library-connect">
+                    <button disabled={!p || busy} onClick={()=>send("motionFile",{start:time,trackId:overlayTrack})}><Icon name="plus" size={14}/>Import component</button>
                     <button
                       disabled={!state.workspace || busy}
                       onClick={async () => {
@@ -1724,7 +1736,7 @@ function App() {
                           const last = result.libraries?.at(-1);
                           if (last && !last.templates.length)
                             setError(
-                              "No motion templates found. Select a folder containing template.json and index.html. Brand guidance files remain available to your agent.",
+                              "Folder connected for assets and file-backed components. Built-in template cards require template.json; agents can now load HTML from this folder.",
                             );
                         }
                       }}
@@ -1780,7 +1792,7 @@ function App() {
                   <div className="library-footer">
                     {state.libraries?.map((l) => (
                       <div key={l.path} title={l.path}>
-                        {l.path.split("/").at(-1)}
+                        <strong>{l.path.split("/").at(-1)}</strong><div style={{fontSize:11,overflowWrap:"anywhere",marginTop:4}}>{l.path}</div>
                       </div>
                     ))}
                   </div>
@@ -2487,6 +2499,7 @@ function Preview({
   select: (id: string) => void;
 }) {
   const segments = useMemo(() => captionSegments(project), [project]);
+  const resolvedMotions=useMemo(()=>new Map(project.clips.filter(c=>c.motionId).map(c=>[c.id,resolveMotion(project,c)])),[project]);
   const caption = activeCaption(project, time, segments);
   return (
     <>
@@ -2496,7 +2509,7 @@ function Preview({
         const track = project.tracks.find((t) => t.id === c.trackId);
         const visible = active && !track?.hidden && c.layoutVisible !== false;
         const a = project.assets.find((a) => a.id === c.assetId),
-          m = project.motions.find((m) => m.id === c.motionId);
+          m = resolvedMotions.get(c.id)?.motion;
         return (
           <CanvasLayer
             key={c.id}
@@ -2513,12 +2526,15 @@ function Preview({
           >
             {m ? (
               experimentalMotionPlayer ? <MotionPlayer
+                active={visible}
+                clipId={c.id}
                 suspended={suspended}
                 motion={m}
                 time={motionPreviewTime(c, time)}
                 playing={playing && visible}
                 rate={(c.speed ?? 1) * previewRate}
               /> : <MotionFrame
+                clipId={c.id}
                 motion={m}
                 time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
               />
@@ -2528,7 +2544,9 @@ function Preview({
               <Media
                 assetId={a.id}
                 time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
-                playing={playing}
+                // Keep a layout-hidden active source advancing silently; paused
+                // frame-by-frame seeks otherwise thrash long-GOP video decoders.
+                playing={playing && active && !track?.hidden}
                 clip={{ ...c, muted: true }}
                 previewRate={previewRate}
               />
@@ -2608,7 +2626,7 @@ function Media({
     />
   );
 }
-function MotionFrame({ motion, time }: { motion: Motion; time: number }) {
+function MotionFrame({ motion, time, clipId }: { motion: Motion; time: number; clipId?:string }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -2622,7 +2640,7 @@ function MotionFrame({ motion, time }: { motion: Motion; time: number }) {
       ref={ref}
       data-review-motion={time}
       data-review-parameters={JSON.stringify(motion.parameters)}
-      src={`nami-motion://composition/${motion.id}?revision=${motion.revision}`}
+      src={`nami-motion://composition/${motion.id}?revision=${motion.revision}&clipId=${encodeURIComponent(clipId || "")}`}
       sandbox="allow-scripts"
       title={motion.name}
       onLoad={() => setReady((v) => !v)}
@@ -2652,7 +2670,23 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
   </button>;
 }
 
-function TimelineClip({
+// Keep event handlers current even when an unchanged timeline tile skips a playback render.
+function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
+  const latest=useRef(props);latest.current=props;
+  const handlers=useMemo(()=>({
+    onCut:(t:number)=>latest.current.onCut?.(t),
+    onContextMenu:(e:React.MouseEvent)=>latest.current.onContextMenu?.(e),
+    onWordsSelect:(words:TimelineWord[],extend:boolean)=>latest.current.onWordsSelect?.(words,extend),
+    onSelect:(add?:boolean)=>latest.current.onSelect(add),
+    onSeek:(t:number)=>latest.current.onSeek(t),
+    onPatch:(v:Partial<Clip>)=>latest.current.onPatch(v),
+  }),[]);
+  return <StableTimelineClip {...props} {...handlers}/>;
+}
+// Project objects and the indexed word arrays are immutable and memoized above.
+// Deep serialization here scales with source waveform/transcript size per tick.
+const StableTimelineClip=React.memo(TimelineClipBody);
+function TimelineClipBody({
   cutMode = false,
   fps = 30,
   onCut,
