@@ -173,7 +173,7 @@ Saved notes retain the clean PNG, marked PNG, optional crop/reference, normalize
 
 Only the user accepts a fix, requests another change or reopens it. Agents use the normal revision-checked edit commands and shared undo history; they cannot use `reviewSave`, `reviewStatus` or legacy `resolve` through `editor_edit`. Legacy `comment` remains available for text-only notes. Shared undo reverses the latest command, including note/status commands, rather than selectively reverting an older agent edit over newer changes.
 
-Current limits: evidence is **preview-resolution**, with dimensions recorded, and requires the visible desktop editor. Capture waits for seek readiness and rejects loading/error/stale frames instead of exporting the video. Arbitrary motion-element picking, automatic object tracking, in-app multi-model chat and automatic agent dispatch are not implemented. References are PNG/JPEG/WebP images only. Unreferenced capture files from cancelled drafts or failed saves are currently retained; no automatic evidence cleanup runs. Long-project/large-note performance and broader device testing remain outstanding. Test connections do not configure a user's external agent or enable paid generation.
+Current limits: evidence is **preview-resolution**, with dimensions recorded, and requires the visible desktop editor. Capture waits for seek readiness and rejects loading/error/stale frames instead of exporting the video. Arbitrary motion-element picking, automatic object tracking, in-app multi-model chat and automatic agent dispatch are not implemented. References are PNG/JPEG/WebP images only. Unreferenced capture files from cancelled drafts or failed saves are currently retained; no automatic evidence cleanup runs. A synthetic 21-minute 48-second project with 192 clips and 120 review notes was tested on the development Mac: playback advanced and late seeking/zoom worked, but editor UI cadence slowed to roughly 20–22 updates/second with 51–67 ms p95 frame intervals, including with Review closed. Long-project responsiveness still needs optimization; this is not decoded-video/audio fidelity certification. Broader device testing remains outstanding. Test connections do not configure a user's external agent or enable paid generation.
 
 ## Boundaries of this development version
 
@@ -254,7 +254,7 @@ Verification limits: the recording changes were exercised with a short four-sour
 A development proof bundles HyperFrames player/core **0.9.65** locally. Build with
 `NAMI_MOTION_PLAYER=hyperframes npm run build`, then run `npx electron .` in an
 isolated development profile/workspace. Plain `npm run build` keeps the established
-player. This is not an installed-app update or an export-engine migration.
+player. The local NamiCut 0.1.6 desktop delivery was packaged with `NAMI_MOTION_PLAYER=hyperframes npm run pack`; plain development builds still require that explicit flag to use the same player. This is not an export-engine migration.
 
 The experiment uses an opaque sandbox with no native bridge or external script
 access. NamiCut still owns project edits, parameters, timeline time, media and undo;
@@ -300,3 +300,5 @@ Playback still uses browser media decoders: physical output-device latency, Blue
 ### Product name and compatibility
 
 The product is now **NamiCut**, including the desktop header, window name, recording controls, agent setup and packaged application. New projects default to `NamiCut Projects/` (or `NamiCut Project/` inside a chosen content folder). Existing projects stay in place and both the new and legacy default folders are discovered. The existing Application Support/Nami Editor profile, `.nami-editor` workspace metadata, `*.nami.json` files, app bundle identifier and internal protocol names remain stable so settings, downloaded models, permissions and existing integrations are preserved. New agent setup examples use the `namicut` server name; existing agent configurations are not rewritten automatically.
+
+This repository and application are currently local-only. There is no GitHub repository or remote to rename or publish. The local delivery uses the existing macOS profile; Nami and Nami Cloud are separate applications.
