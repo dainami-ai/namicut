@@ -1,7 +1,7 @@
 {
-  "name": "nami-editor",
-  "productName": "Nami Editor",
-  "version": "0.1.5",
+  "name": "namicut",
+  "productName": "NamiCut",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
@@ -36,7 +36,7 @@
   },
   "build": {
     "appId": "ai.nami.editor",
-    "productName": "Nami Editor",
+    "productName": "NamiCut",
     "directories": {
       "output": "release"
     },
@@ -74,5 +74,5 @@
       }
     }
   },
-  "author": "Nami"
+  "author": "NamiCut"
 }

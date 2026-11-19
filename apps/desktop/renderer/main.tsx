@@ -1,3 +1,4 @@
+import { ReviewWorkspace } from "./review-ui";
 import { audioRuns, PlaybackTransport } from "./playback-transport";
 import { anchoredZoom } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
@@ -58,6 +59,7 @@ import "./style.css";
 import "./layout-panel.css";
 import "./transcript.css";
 import "./editor-theme.css";
+import "./review.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { Splitter, Waveform, AgentSetup, TemplateCard } from "./workspace-ui";
 declare global {
@@ -291,8 +293,6 @@ function App() {
     [captureStatus, setCaptureStatus] = useState(""),
     [countdown, setCountdown] = useState(0),
     [review, setReview] = useState(false),
-    [point, setPoint] = useState<{ x: number; y: number } | undefined>(),
-    [comment, setComment] = useState(""),
     [words, setWords] = useState<string[]>([]),
     [zoom, setZoom] = useState(55),
     [newName, setNewName] = useState("Untitled video");
@@ -479,6 +479,12 @@ function App() {
   const motion = clip?.motionId
     ? p?.motions.find((m) => m.id === clip.motionId)
     : undefined;
+  const reviewPlaybackEnd = useRef<number | null>(null);
+  useEffect(() => {
+    if (playing && reviewPlaybackEnd.current !== null && time >= reviewPlaybackEnd.current) {
+      setTime(reviewPlaybackEnd.current);setPlaying(false);reviewPlaybackEnd.current=null;
+    }
+  }, [time,playing]);
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const busy = !!state.busy || state.capturing;
@@ -520,6 +526,7 @@ function App() {
   useEffect(() => {
     void send("state");
     return window.nami.subscribe((e) => {
+      if (e.type === "review-seek") { setPlaying(false); setTime(e.time); }
       if (e.type === "state") {
         if (
           e.state.exportStatus?.stage === "completed" &&
@@ -658,6 +665,7 @@ function App() {
     if (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144) scrollTimeline(Math.max(0, x - 200));
   }, [time, playing]);
   function seek(t: number) {
+    reviewPlaybackEnd.current=null;
     setPlaying(false);
     setTime(Math.max(0, Math.min(total, t)));
   }
@@ -680,7 +688,7 @@ function App() {
         return;
       if (
         (e.target as HTMLElement).closest(
-          "[contenteditable=true],.modal,[role=dialog]",
+          "[contenteditable=true],.modal,[role=dialog],[data-review-ui]",
         )
       )
         return;
@@ -903,7 +911,7 @@ function App() {
         <div className="brand">
           <img src="./brand-mark.svg" alt="" />
           <span>
-            Nami <b>Editor</b>
+            NamiCut
           </span>
         </div>
         <button
@@ -920,6 +928,9 @@ function App() {
           className="top-actions"
           style={{ visibility: home ? "hidden" : undefined }}
         >
+          {state.busy && (
+            <span className="saved" role="status">{state.busy}</span>
+          )}
           {p && (
             <div className="project-view-tabs">
               <button
@@ -939,9 +950,6 @@ function App() {
               </button>
             </div>
           )}
-          <span className="saved">
-            {state.busy || (p ? "Saved locally" : "Local workspace")}
-          </span>
           <button
             onClick={() =>
               send("history", { direction: "undo", revision: p?.revision })
@@ -1102,9 +1110,10 @@ function App() {
                   aria-pressed={right === id}
                   disabled={id === "layout" && !hasVisualClips}
                   onClick={() => {
+                    setReview(id === "review");
                     if (id === "layout")
                       openLayout(selectedLayout || activeLayout, time);
-                    else setRight(id);
+                    else { setRight(id); setReview(id === "review"); if(id === "review") setPlaying(false); }
                   }}
                 >
                   <Icon name={icon} />
@@ -1147,8 +1156,9 @@ function App() {
                   <button
                     className={review ? "selected-tool" : ""}
                     onClick={() => {
-                      setReview((v) => !v);
-                      setRight("review");
+                      setReview(!review);
+                      setPlaying(false);
+                      setRight(review ? "media" : "review");
                     }}
                     disabled={!p}
                   >
@@ -1193,12 +1203,13 @@ function App() {
                   </select>
                 </div>
               </div>
-              <div className="preview-well" ref={well}>
+              <div className={`preview-well ${review && right === "review" ? "review-open" : ""}`} ref={well}>
                 {p && !p.clips.length ? (
                   <p className="empty-viewer">No media on the timeline</p>
                 ) : p ? (
                   <div
                     className={`stage ${review ? "reviewing" : ""}`}
+                    data-project-id={p.id} data-revision={p.revision} data-time={time} data-playing={playing}
                     style={{
                       width: Math.min(
                         wellSize.width,
@@ -1209,15 +1220,6 @@ function App() {
                         (wellSize.width * p.canvas.height) / p.canvas.width,
                       ),
                       background: `${canvasBackground(canvas!)} center / cover no-repeat`,
-                    }}
-                    onClick={(e) => {
-                      if (!review) return;
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setPoint({
-                        x: (e.clientX - r.left) / r.width,
-                        y: (e.clientY - r.top) / r.height,
-                      });
-                      setRight("review");
                     }}
                   >
                     <Preview
@@ -1233,43 +1235,11 @@ function App() {
                         if (!review) setSelected(id);
                       }}
                     />
-                    {review && point && (
-                      <span
-                        className="review-pin"
-                        style={{
-                          left: `${point.x * 100}%`,
-                          top: `${point.y * 100}%`,
-                        }}
-                      >
-                        +
-                      </span>
-                    )}
-                    {review &&
-                      p.comments
-                        .filter(
-                          (c) =>
-                            !c.resolved &&
-                            c.point &&
-                            Math.abs(c.time - time) < SECOND,
-                        )
-                        .map((c, i) => (
-                          <button
-                            key={c.id}
-                            className="review-pin"
-                            style={{
-                              left: `${c.point!.x * 100}%`,
-                              top: `${c.point!.y * 100}%`,
-                            }}
-                            title={c.text}
-                          >
-                            {i + 1}
-                          </button>
-                        ))}
                   </div>
                 ) : (
                   <div className="welcome">
                     <img src="./brand-mark.svg" alt="" />
-                    <span className="eyebrow">NAMI EDITOR</span>
+                    <span className="eyebrow">NAMICUT</span>
                     <h1>
                       From first take
                       <br />
@@ -1347,7 +1317,7 @@ function App() {
               className="inspector"
               ref={inspectorRef}
             >
-              {!["layout", "canvas"].includes(right) && (
+              {!["layout", "canvas", "review"].includes(right) && (
                 <div className="panel-heading">
                   <h2>
                     {
@@ -1823,78 +1793,8 @@ function App() {
                   send={send}
                 />
               )}
-              {right === "review" && (
-                <div className="review-panel">
-                  <div className="review-compose">
-                    <span className="section-label">
-                      FEEDBACK AT {timecode(time)}
-                    </span>
-                    <p>
-                      {point
-                        ? "Position pinned on the frame."
-                        : "Enable Review and click the frame to pin a position."}
-                    </p>
-                    <textarea
-                      placeholder="What should change here?"
-                      value={comment}
-                      onChange={(e) => setComment(e.target.value)}
-                      rows={3}
-                    />
-                    <button
-                      className="primary"
-                      disabled={!p || !comment.trim() || busy}
-                      onClick={async () => {
-                        await edit({
-                          type: "comment",
-                          comment: {
-                            text: comment.trim(),
-                            time,
-                            itemId: clip?.id,
-                            sourceTime: clip
-                              ? clip.in +
-                                Math.round(
-                                  Math.max(0, time - clip.start) *
-                                    (clip.speed ?? 1),
-                                )
-                              : undefined,
-                            point,
-                          },
-                        });
-                        setComment("");
-                        setPoint(undefined);
-                      }}
-                    >
-                      Add feedback
-                    </button>
-                  </div>
-                  <div className="comments">
-                    {p?.comments.map((c) => (
-                      <article
-                        key={c.id}
-                        className={c.resolved ? "resolved" : ""}
-                      >
-                        <div>
-                          <button onClick={() => seek(c.time)}>
-                            {timecode(c.time)}
-                            {c.point ? " · Pinned" : ""}
-                          </button>
-                          <button
-                            title={c.resolved ? "Reopen" : "Resolve"}
-                            onClick={() => edit({ type: "resolve", id: c.id })}
-                          >
-                            <Icon name="check" size={14} />
-                          </button>
-                        </div>
-                        <p>{c.text}</p>
-                        <small>
-                          {c.resolved ? "Resolved" : "Ready for your agent"} · r
-                          {c.revision}
-                        </small>
-                      </article>
-                    ))}
-                  </div>
-                </div>
-              )}
+              {p && <ReviewWorkspace key={p.id} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+
             </aside>
           </div>
           {!home && !overview && (
@@ -2082,6 +1982,7 @@ function App() {
                       </span>
                     ),
                   )}
+                  {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
                 </div>
                 {!!p?.captions?.length && (
                   <TimelineGroup id="captions" name="Captions" icon="text" zoom={zoom}
@@ -2449,8 +2350,8 @@ function App() {
                 <div className="new-project-location">
                   <span className="file-path">
                     {projectParent
-                      ? `${projectParent}/Nami Project`
-                      : `${state.workspace}/Nami Editor Projects/`}
+                      ? `${projectParent}/NamiCut Project`
+                      : `${state.workspace}/NamiCut Projects/`}
                   </span>
                   <button
                     onClick={async () => {
@@ -2686,6 +2587,7 @@ function Media({
   return (
     <video
       ref={ref}
+      data-review-time={time}
       src={mediaURL(assetId)}
       muted
       style={{ objectFit: clip.fit }}
@@ -2718,6 +2620,8 @@ function MotionFrame({ motion, time }: { motion: Motion; time: number }) {
   return (
     <iframe
       ref={ref}
+      data-review-motion={time}
+      data-review-parameters={JSON.stringify(motion.parameters)}
       src={`nami-motion://composition/${motion.id}?revision=${motion.revision}`}
       sandbox="allow-scripts"
       title={motion.name}

@@ -1,6 +1,8 @@
-# Nami Editor
+# NamiCut
 
-A local macOS recording and editing workspace. Development version 0.1.5.
+NamiCut is the local video editor formerly called **Nami Editor**. **Nami**, the AI-agent workspace, is a separate product. Use NamiCut when referring to this repository or app; legacy storage and bridge names remain for compatibility.
+
+A local macOS recording and editing workspace. Development version 0.1.6.
 
 ## Run
 
@@ -35,7 +37,7 @@ license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). 
 - Floating recording bar with elapsed time, pause/resume and Finish; editor/control windows are
   excluded from display recordings. Completed takes return to their project timeline.
 - Direct canvas move, corner resize (Shift preserves aspect) and drag-to-crop, with reset.
-- Visual layout presets for timed sections, a bottom-pinned neutral Layout lane, separate Canvas backgrounds, source properties and saved workspace layouts.
+- Visual layout presets for timed sections, a blue Layout lane at the bottom, separate Canvas backgrounds, source properties and saved workspace layouts.
 - 0.25×–4× clip speed with pitch-preserving audio export, speed-aware source trims and transcript cuts.
 - Duplicate clips, frame stepping, range ripple cuts and clearer normalized audio waveforms.
 - Projects home with record, import and blank-project entry points; each video has its own folder.
@@ -55,7 +57,7 @@ license notices (whisper.cpp/ggml MIT, OpenMP Apache-2.0 with LLVM exceptions). 
 - Shared revision-checked command reducer, atomic project saves and session undo/redo.
 - Editable motion compositions using the public HyperFrames paused-timeline seek contract.
   Live sandboxed previews, parameter editing, pinned template versions and transparent export.
-- Timestamp/position review comments, local authenticated MCP with nine tools, shared agent undo.
+- Drawn review notes with immutable frame evidence, explicit targets, a movable toolbar and agent packets; local authenticated MCP with twelve tools and shared undo.
 - FFmpeg export with edited video, mixed audio, clip layout and motion compositing.
 
 This is a new implementation. No BaoCut or Borumi implementation code is included.
@@ -71,13 +73,14 @@ The app repository is separate from user content. A user-selected workspace cont
 .nami-editor/projects.json        Stable project IDs → workspace-relative folders
 .nami-editor/catalog.json         App collections (do not move files)
 .nami-editor/layouts.json         User-saved layout presets
-Nami Editor Projects/<name>--<short-id>/  Default for new projects
+NamiCut Projects/<name>--<short-id>/  Default for new projects
   project.nami.json               Authoritative editable project
   publish.nami.json               Local stage, publishing text and optional brief link
   delivery.nami.json              Versioned export history and explicit final video
   media/                         Managed copies; original sources preserved
   recordings/<session>/          Separate native streams and cursor/timing metadata
   motion/<id>/r<revision>-<hash>/  Pinned editable compositions
+  review/<id>/                   Durable review evidence and immutable agent packets
   exports/                       Canonical MP4, WAV, M4A, SRT and TXT versions
   .cache/                        Disposable render work
 ```
@@ -154,6 +157,24 @@ them to the current timeline, and submit `cutWords` or `cutRange`. Never replace
 with an earlier snapshot. Read review comments before revising a composition. If a revision check
 fails, reread the project and adapt the intended edit.
 
+## Visual feedback and agent review
+
+Open **Review → New feedback** to capture the paused, composed picture, including footage, editable motion, captions and layout. New notes target **Whole frame** by default. Selecting a clip is explicit; drawing around an object does not silently identify or target it. A time range is separate from spatial targeting. Use the timeline to choose the captured start frame and enter the range end.
+
+The floating toolbar supports pin, pen, highlighter, arrow, rectangle, colour/stroke width, mark selection/deletion, drawing undo/redo and Clear drawings. Drag its handle or use arrow keys while the handle is focused. Position is remembered on this device, bounded on resize and resettable from the toolbar menu. Drafts stay local across panel navigation/reopening. Save note is the durable project operation.
+
+Saved notes retain the clean PNG, marked PNG, optional crop/reference, normalized editable marks, time/range, target, revision and version history. `review/` contains durable evidence and immutable handoff packets; it is not disposable preview cache. Notes and drawings never enter the video export. Earlier text/pin comments remain available, labelled as having no saved image. Whole-frame notes keep their original timeline time; explicit clip notes follow source time through unambiguous edits. Missing or ambiguous targets require remapping. Range drawings are single-frame evidence, not object tracking; range replay uses the original timeline interval.
+
+**Prepare** packages selected notes and shows their evidence. **Copy brief** copies instructions; **Open folder** exposes the self-contained packet and PNGs for manual attachment. Preparation/copying is not sending, reading or approval. Existing explicitly enabled agent connections can call the following tools (restart an existing MCP bridge process after rebuilding to load the new tool list):
+
+- `editor_review_packet {packetId}` for the saved notes and relevant timeline/transcript context.
+- `editor_review_image {packetId,noteId,kind}` for actual PNG image content (`clean`, `marked`, `crop`, `reference`).
+- `editor_review_frame {noteId,revision}` to seek the visible editor, wait for the requested composed frame, return current PNG pixels and mark that specific note Needs your review.
+
+Only the user accepts a fix, requests another change or reopens it. Agents use the normal revision-checked edit commands and shared undo history; they cannot use `reviewSave`, `reviewStatus` or legacy `resolve` through `editor_edit`. Legacy `comment` remains available for text-only notes. Shared undo reverses the latest command, including note/status commands, rather than selectively reverting an older agent edit over newer changes.
+
+Current limits: evidence is **preview-resolution**, with dimensions recorded, and requires the visible desktop editor. Capture waits for seek readiness and rejects loading/error/stale frames instead of exporting the video. Arbitrary motion-element picking, automatic object tracking, in-app multi-model chat and automatic agent dispatch are not implemented. References are PNG/JPEG/WebP images only. Unreferenced capture files from cancelled drafts or failed saves are currently retained; no automatic evidence cleanup runs. Long-project/large-note performance and broader device testing remain outstanding. Test connections do not configure a user's external agent or enable paid generation.
+
 ## Boundaries of this development version
 
 - A five-minute four-source capture with five pauses, including rapid pauses, passed on the development Mac: zero writer drops, append failures or backward timestamps. Camera/screen ends differed by 10 microseconds, microphone by 25 microseconds, and system audio ended 16.68 milliseconds earlier. Audio decoded sample counts matched the native clock exactly. This is not an hour-long or perceptual lip-sync certification.
@@ -216,7 +237,7 @@ Static device artwork, wallpapers and captions use CPU SVG rasterization, avoidi
 
 ## Recording, delivery and project home
 
-New projects can use the default folder or a user-chosen content folder inside the workspace. The latter creates a new, empty `Nami Project/` folder; it never merges into an existing folder. Legacy `Nami Editor Projects/<id>/` folders reopen without moving. The registry stores relative locations, so a workspace can move as a unit. Open folder can register a nested project or locate a moved project; duplicate IDs at an existing location are rejected. Renaming a project updates its title and future export names, not existing directories or exports. Missing managed sources remain visible in Files and can be restored by selecting the original with matching dimensions, audio and sufficient duration. Existing sources cannot be overwritten.
+New projects can use the default folder or a user-chosen content folder inside the workspace. The latter creates a new, empty `NamiCut Project/` folder; it never merges into an existing folder. Legacy `Nami Editor Projects/<id>/` folders reopen without moving. The registry stores relative locations, so a workspace can move as a unit. Open folder can register a nested project or locate a moved project; duplicate IDs at an existing location are rejected. Renaming a project updates its title and future export names, not existing directories or exports. Missing managed sources remain visible in Files and can be restored by selecting the original with matching dimensions, audio and sufficient duration. Existing sources cannot be overwritten.
 
 The recording studio aligns its heading and navigation actions above equal-width screen/camera preview panels, system audio below Screen, microphone below Camera, and a centered recording control. Display/Window/Area choices and screen FPS sit with the screen preview; camera choice and mirroring sit with the camera. Area selection supports drag, move, resize and exact logical-point dimensions; preview and recording receive the same crop. Pixel dimensions are shown separately from logical selection coordinates. Window candidates follow native stacking order. Preview events carry session IDs so late events from old selections cannot enable Record. Per-channel sequence acknowledgements bound outstanding JPEG frames across native encoding, IPC and display; camera samples use host-clock timestamps in preview as well as recording. Native permission errors remain visible rather than being replaced by a timeout. First-frame and stale-source states are actionable. Source and device choices survive returning from a take in the same open project. Camera/microphone are activated only when selected; no audio is monitored through speakers.
 
@@ -236,7 +257,7 @@ isolated development profile/workspace. Plain `npm run build` keeps the establis
 player. This is not an installed-app update or an export-engine migration.
 
 The experiment uses an opaque sandbox with no native bridge or external script
-access. Nami still owns project edits, parameters, timeline time, media and undo;
+access. NamiCut still owns project edits, parameters, timeline time, media and undo;
 the player renders animation between timeline updates. Preview and motion export
 use the same bundled runtime when enabled. Parameter-only edits do not reload the
 composition; source edits prepare a second isolated player while keeping the last
@@ -275,3 +296,7 @@ Preview audio uses a shared transport clock: audible media drives timeline time,
 Background tabs use a two-column arrangement in narrow panels and four columns when space permits. Canvas format choices and background actions adapt independently of window width.
 
 Playback still uses browser media decoders: physical output-device latency, Bluetooth behaviour and seamless transitions on every codec/device require listening and hardware verification. Preview gain above unity remains capped by the media element; export retains the stored gain. This is not a sample-accurate audio workstation or a new export engine. Physical trackpad gestures require target-Mac verification in addition to automated wheel-event tests.
+
+### Product name and compatibility
+
+The product is now **NamiCut**, including the desktop header, window name, recording controls, agent setup and packaged application. New projects default to `NamiCut Projects/` (or `NamiCut Project/` inside a chosen content folder). Existing projects stay in place and both the new and legacy default folders are discovered. The existing Application Support/Nami Editor profile, `.nami-editor` workspace metadata, `*.nami.json` files, app bundle identifier and internal protocol names remain stable so settings, downloaded models, permissions and existing integrations are preserved. New agent setup examples use the `namicut` server name; existing agent configurations are not rewritten automatically.

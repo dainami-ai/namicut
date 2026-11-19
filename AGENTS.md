@@ -1,4 +1,8 @@
-# Nami Editor app
+# NamiCut app
+
+NamiCut is the video editor, formerly named Nami Editor. Nami is a separate AI-agent workspace app; do not conflate the products or edit/install over that app. Use **NamiCut** in product copy, documentation, agent instructions and new integration examples.
+The retained `ai.nami.editor` app ID, `Application Support/Nami Editor`, `.nami-editor`, `*.nami.json`, `NAMI_*` environment variables and `nami:*`/`nami-media`/`nami-motion` bridge identifiers are compatibility contracts, not current product names. Preserve them unless implementing an explicit, tested migration. Do not rename checkout/worktree directories while agents are working in them.
+
 Self-contained product repository. Private specs/art/research/test recordings stay outside this repo.
 No code from the BaoCut experiment or Borumi. New implementation and permissive dependencies only.
 Core schema and commands are renderer independent. Timeline time is integer microseconds.

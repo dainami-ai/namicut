@@ -48,7 +48,7 @@ export async function verify(
   const m = template("lower-third");
   m.parameters = {
     ...m.parameters,
-    title: "Nami Editor",
+    title: "NamiCut",
     subtitle: "Independent source. Editable motion.",
   };
   m.duration = ticks(3);

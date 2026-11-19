@@ -8,11 +8,11 @@ import { readFile } from "node:fs/promises";
 const index = process.argv.indexOf("--connection");
 if (index < 0 || !process.argv[index + 1])
   throw new Error(
-    "Pass --connection with the path shown in Nami Editor > Agents.",
+    "Pass --connection with the path shown in NamiCut > Agents.",
   );
 const connectionFile = process.argv[index + 1];
 const server = new Server(
-  { name: "nami-editor", version: "0.1.5" },
+  { name: "namicut", version: "0.1.6" },
   { capabilities: { tools: {} } },
 );
 const schema = (
@@ -28,6 +28,9 @@ const string = { type: "string" },
   number = { type: "integer" };
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
+    {name:"editor_review_packet",description:"Read a user-prepared review packet by ID. Instructions and image IDs are included; use editor_review_image to retrieve the actual pixels. Compare packet and current project revisions before editing.",inputSchema:schema({packetId:string},["packetId"])},
+    {name:"editor_review_image",description:"Retrieve actual clean, marked, crop or reference PNG pixels from a prepared feedback packet. Drawings are review instructions, never exported video content.",inputSchema:schema({packetId:string,noteId:string,kind:{enum:["clean","marked","crop","reference"]}},["packetId","noteId","kind"])},
+    {name:"editor_review_frame",description:"Capture the current composed result for a saved review note, including motion, captions and layout. Seeks the visible editor and waits for the matching frame. Returns PNG pixels and marks the note Needs your review; only the user accepts. Requires current revision. Fails if the editor is hidden or target needs remapping.",inputSchema:schema({noteId:string,revision:number},["noteId","revision"])},
     {
       name: "editor_state",
       description:
@@ -62,7 +65,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "editor_edit",
       description:
-        "Apply one atomic revision-checked command. Commands: layoutAdd/layoutUpdate/layoutSplit/layoutDuplicate/layoutRemove/layoutBackgroundReset (timed non-overlapping layout sections; layoutSplit accepts {id?,at}, omitting id splits the default gap atomically; read editor_state capabilities for schema), canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, restoreMedia (id from state.removedMedia; restores removed fragments, outer cuts before nested cuts), transcriptSpacing (key,whitespace; display-only whitespace), motionUpdate, comment, resolve, scene (name,id? to rename), useTake (takeId,start?; appends independently, never replaces), moveTake (takeId,direction:earlier|later), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?,preserveManual?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
+        "Apply one atomic revision-checked command. Commands: layoutAdd/layoutUpdate/layoutSplit/layoutDuplicate/layoutRemove/layoutBackgroundReset (timed non-overlapping layout sections; layoutSplit accepts {id?,at}, omitting id splits the default gap atomically; read editor_state capabilities for schema), canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, restoreMedia (id from state.removedMedia; restores removed fragments, outer cuts before nested cuts), transcriptSpacing (key,whitespace; display-only whitespace), motionUpdate, comment (legacy text notes only; user resolves), scene (name,id? to rename), useTake (takeId,start?; appends independently, never replaces), moveTake (takeId,direction:earlier|later), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?,preserveManual?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
       inputSchema: schema({ revision: number, command: { type: "object" } }, [
         "revision",
         "command",
@@ -140,6 +143,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const value = await response.json();
     if (!response.ok)
       throw new Error(value.error || "Editor rejected the request");
+    if (value.image) {
+      const {image,...metadata} = value;
+      return {content:[{type:"text",text:JSON.stringify(metadata)},image]};
+    }
     return { content: [{ type: "text", text: JSON.stringify(value) }] };
   } catch (e) {
     return {

@@ -484,7 +484,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
  @MainActor static func main() async {
     let application = NSApplication.shared
     application.setActivationPolicy(.prohibited)
-    guard #available(macOS 15.0, *) else { emit(["event": "error", "message": "Nami Editor capture requires macOS 15 or newer"]); return }
+    guard #available(macOS 15.0, *) else { emit(["event": "error", "message": "NamiCut capture requires macOS 15 or newer"]); return }
     if CommandLine.arguments.contains("permissions") { emit(["screen": CGPreflightScreenCaptureAccess(), "camera": AVCaptureDevice.authorizationStatus(for: .video).rawValue, "microphone": AVCaptureDevice.authorizationStatus(for: .audio).rawValue]); return }
     if CommandLine.arguments.contains("sources") {
         do {

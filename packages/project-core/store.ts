@@ -135,7 +135,7 @@ export class ProjectStore {
         await atomic(config, {
           schemaVersion: 1,
           libraryFolders: [],
-          projectsFolder: "Nami Editor Projects",
+          projectsFolder: "NamiCut Projects",
         });
       }
       this.onChange();
@@ -201,10 +201,10 @@ export class ProjectStore {
   async create(name: string, parent?: string) {
     return this.exclusive(async () => {
       if (!this.root) throw new Error("Choose a workspace folder first");
-      await fs.mkdir(path.join(this.root, "Nami Editor Projects"), {
+      await fs.mkdir(path.join(this.root, "NamiCut Projects"), {
         recursive: true,
       });
-      await confined(this.root, path.join(this.root, "Nami Editor Projects"));
+      await confined(this.root, path.join(this.root, "NamiCut Projects"));
       if (parent) {
         const selected = await confined(this.root, parent);
         if (
@@ -219,7 +219,7 @@ export class ProjectStore {
           )
         )
           throw new Error(
-            "Choose a content folder outside existing Nami projects and workspace metadata",
+            "Choose a content folder outside existing NamiCut projects and workspace metadata",
           );
       }
       const p = createProject(name);
@@ -231,10 +231,10 @@ export class ProjectStore {
           .slice(0, 60) || "video";
       const base = parent
         ? await confined(this.root, parent)
-        : path.join(this.root, "Nami Editor Projects");
+        : path.join(this.root, "NamiCut Projects");
       const d = path.join(
         base,
-        parent ? "Nami Project" : `${slug}--${p.id.slice(0, 8)}`,
+        parent ? "NamiCut Project" : `${slug}--${p.id.slice(0, 8)}`,
       );
       await fs.mkdir(d); // Never merge into an existing folder.
       await confined(this.root, d);
@@ -294,9 +294,11 @@ export class ProjectStore {
       return this.snapshot();
     });
   }
-  async commit(command: Command, revision: number) {
+  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }) {
     return this.exclusive(async () => {
       if (!this.project) throw new Error("Open a project first");
+      if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
+        throw new Error("Project changed during the operation. Reopen the intended project and retry.");
       const before = this.project;
       const next = apply(before, command, revision);
       await this.persist(next);

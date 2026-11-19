@@ -1,3 +1,5 @@
+import { captureReviewFrame } from "./review-capture";
+import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
   bundledWallpaperFile,
@@ -99,8 +101,11 @@ import { exportProject } from "../../packages/motion/export";
 
 import { waveform } from "../../packages/project-core/waveform";
 // Development/review profiles can be isolated from the user's normal app.
-if (process.env.NAMI_USER_DATA) app.setPath("userData", path.resolve(process.env.NAMI_USER_DATA));
-app.setName("Nami Editor");
+// Preserve the existing profile and model cache across the product rename.
+app.setPath("userData", process.env.NAMI_USER_DATA
+  ? path.resolve(process.env.NAMI_USER_DATA)
+  : path.join(app.getPath("appData"), "Nami Editor"));
+app.setName("NamiCut");
 const templatePreviews = new Map<string, Motion>();
 let preview: ChildProcessWithoutNullStreams | null = null;
 let previewGeneration = 0;
@@ -171,6 +176,7 @@ function state() {
     pythonPath,
     capabilities: {
       timeUnit: "microseconds",
+      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; requires the editor visible", acceptance:"User only; image retrieval is not approval", quality:"Composed preview PNG at displayed resolution; not a full-resolution export", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
       speed: {
         min: 0.25,
         max: 4,
@@ -283,6 +289,70 @@ async function dispatch(
   agent = false,
 ): Promise<any> {
   switch (method) {
+    case "reviewCapture": {
+      if (agent) throw new Error("Use the review frame tool");
+      ensureIdle();
+      return captureReviewFrame(win, store, a.time, a.revision);
+    }
+    case "reviewSave": {
+      if (agent) throw new Error("Save visual notes in the editor");
+      ensureIdle();
+      await saveReview(store, a.note, a.revision);
+      return state();
+    }
+    case "reviewReference": {
+      if (agent) throw new Error("Choose references in the editor");
+      const projectId = store.project?.id, root = store.directory;
+      if (!projectId) throw new Error("Open a project first");
+      const picked = await dialog.showOpenDialog(win, {title:"Attach a review reference",properties:["openFile"],filters:[{name:"Images",extensions:["png","jpg","jpeg","webp"]}]});
+      if (picked.canceled) return null;
+      if (store.project?.id !== projectId) throw new Error("Project changed");
+      return importReviewReference(root, picked.filePaths[0]);
+    }
+    case "reviewPrepare": {
+      if (agent) throw new Error("Select and prepare notes in the editor");
+      ensureIdle();
+      return prepareReviewPacket(store, a.ids, a.revision);
+    }
+    case "reviewPacket": {
+      if (!store.project) throw new Error("Open a project first");
+      return readPacket(store.directory, a.packetId, store.project.id);
+    }
+    case "reviewImage": {
+      if (!store.project) throw new Error("Open a project first");
+      const packet = await readPacket(store.directory, a.packetId, store.project.id);
+      const note = packet.notes.find(n=>n.id===a.noteId);
+      if (!note || !["clean","marked","crop","reference"].includes(a.kind)) throw new Error("Image is not in this packet");
+      const id = a.kind === "reference" ? note.reference : note.evidence.id;
+      if (!id) throw new Error("No reference is attached");
+      const data = await evidenceImage(store.directory,id,a.kind);
+      return {image:{type:"image",mimeType:"image/png",data:data.toString("base64")},projectId:packet.projectId,noteId:note.id,kind:a.kind,evidence:note.evidence};
+    }
+    case "reviewResult": {
+      ensureIdle();
+      const p = store.snapshot(), directory = store.directory;
+      const n = p?.reviews?.find(n=>n.id===a.noteId);
+      if (!p || p.revision!==a.revision || !n) throw new Error("Read the current project and note before comparing");
+      if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
+      // Agent requests may seek the visible editor; the renderer preserves any draft.
+      emit({type:"review-seek",time:n.current.time});
+      await new Promise(r=>setTimeout(r,150));
+      const result = await captureReviewFrame(win,store,n.current.time,p.revision);
+      await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},p.revision,{projectId:p.id,directory});
+      const data = await evidenceImage(store.directory,result.id,"clean");
+      return {result, ...(agent ? {image:{type:"image",mimeType:"image/png",data:data.toString("base64")}} : {})};
+    }
+    case "reviewCopy": {
+      if(agent || !store.project) throw new Error("Copy feedback in the app");
+      clipboard.writeText(packetBrief(await readPacket(store.directory,a.packetId,store.project.id)));
+      return true;
+    }
+    case "reviewReveal": {
+      if(agent || !store.project) throw new Error("Open packet folders in the app");
+      await readPacket(store.directory,a.packetId,store.project.id);
+      await shell.openPath(await reviewDirectory(store.directory,a.packetId));
+      return true;
+    }
     case "restoreAsset": {
       if (agent || !store.project)
         throw new Error("Restore a missing source in the app");
@@ -410,7 +480,7 @@ async function dispatch(
       if (agent) throw new Error("Locate a project in the app");
       ensureIdle();
       const r = await dialog.showOpenDialog(win, {
-        title: "Open or locate a Nami project folder",
+        title: "Open or locate a NamiCut project folder",
         defaultPath: store.root,
         properties: ["openDirectory"],
       });
@@ -435,7 +505,7 @@ async function dispatch(
       if (agent) throw new Error("Choose a folder in the app");
       ensureIdle();
       const r = await dialog.showOpenDialog(win, {
-        title: "Create Nami Project inside this folder",
+        title: "Create NamiCut Project inside this folder",
         defaultPath: store.root,
         properties: ["openDirectory", "createDirectory"],
       });
@@ -894,11 +964,11 @@ async function dispatch(
       const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
       const value =
         a.client === "claude"
-          ? `claude mcp add --scope user --transport stdio nami-editor -- node ${args.map(quote).join(" ")}`
+          ? `claude mcp add --scope user --transport stdio namicut -- node ${args.map(quote).join(" ")}`
           : a.client === "codex"
-            ? `codex mcp add nami-editor -- node ${args.map(quote).join(" ")}`
+            ? `codex mcp add namicut -- node ${args.map(quote).join(" ")}`
             : JSON.stringify(
-                { mcpServers: { "nami-editor": { command: "node", args } } },
+                { mcpServers: { "namicut": { command: "node", args } } },
                 null,
                 2,
               );
@@ -932,7 +1002,7 @@ async function dispatch(
         await shell.openPath(
           await confined(
             store.root,
-            path.join(store.root, "Nami Editor Projects"),
+            path.join(store.root, "NamiCut Projects"),
           ),
         );
         return state();
@@ -1000,6 +1070,12 @@ async function dispatch(
       return state();
     case "edit":
       ensureIdle();
+      if (a.command?.type === "reviewSave")
+        throw new Error("Use Save note so evidence files are validated before saving");
+      if (agent && ["reviewStatus", "resolve"].includes(a.command?.type))
+        throw new Error("Only the user can accept or reopen feedback; use editor_review_frame to present a result");
+      if (a.command?.type === "reviewStatus" && !["open", "accepted"].includes(a.command.status))
+        throw new Error("Use Prepare for agent or Compare current result to verify the evidence first");
       if (agent && ["import", "transcript", "motion"].includes(a.command?.type))
         throw new Error("Use the dedicated import or motion tool");
       await store.commit(a.command as Command, a.revision);
@@ -1506,6 +1582,9 @@ async function enableMcp() {
           editor_add_motion: "motion",
           editor_history: "history",
           editor_export: "export",
+          editor_review_packet: "reviewPacket",
+          editor_review_image: "reviewImage",
+          editor_review_frame: "reviewResult",
         };
         if (!mapping[name]) throw new Error("Unknown tool");
         const result = await dispatch(mapping[name], args, true);
@@ -1559,6 +1638,12 @@ app.whenReady().then(async () => {
   protocol.handle("nami-media", async (request) => {
     try {
       const u = new URL(request.url);
+      if (u.hostname === "review") {
+        const [projectId,id,kind] = u.pathname.slice(1).split("/");
+        if(projectId!==store.project?.id) return new Response("Project not open",{status:404});
+        const data=await evidenceImage(store.directory,id,kind);
+        return new Response(new Uint8Array(data),{headers:{"content-type":"image/png","cache-control":"no-store"}});
+      }
       if (u.hostname === "thumbnail") {
         const dir = await store.directoryFor(
           decodeURIComponent(u.pathname.slice(1)),
@@ -1628,7 +1713,7 @@ app.whenReady().then(async () => {
     height: 970,
     minWidth: 1080,
     minHeight: 700,
-    title: "Nami Editor",
+    title: "NamiCut",
     backgroundColor: "#202020",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 18, y: 20 },
@@ -1713,7 +1798,7 @@ app.whenReady().then(async () => {
       e.preventDefault();
       emit({
         type: "error",
-        message: "Stop the recording before closing Nami Editor.",
+        message: "Stop the recording before closing NamiCut.",
       });
     }
   });

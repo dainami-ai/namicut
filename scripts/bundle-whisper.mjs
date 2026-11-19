@@ -52,7 +52,7 @@ for (const [, name] of inputs) {
     }
   execFileSync("codesign", ["--force", "--sign", "-", file], { stdio: "pipe" });
 }
-let notices = "Nami Editor bundled transcription runtime\n";
+let notices = "NamiCut bundled transcription runtime\n";
 for (const root of roots)
   notices +=
     "\n" +

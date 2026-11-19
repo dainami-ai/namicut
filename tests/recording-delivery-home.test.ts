@@ -51,14 +51,14 @@ test("legacy and nested project folders reopen by stable ID without moving origi
   await store.create("My video", parent);
   const id = store.project!.id,
     dir = store.directory;
-  assert.equal(dir, path.join(parent, "Nami Project"));
+  assert.equal(dir, path.join(parent, "NamiCut Project"));
   await store.commit({ type: "rename", name: "New name" }, 0);
   await store.open(id);
   assert.equal(store.project!.name, "New name");
   assert.equal(store.directory, dir);
   await assert.rejects(
     store.create("Nested incorrectly", dir),
-    /outside existing Nami projects/,
+    /outside existing NamiCut projects/,
   );
   assert.ok((await store.list()).some((r) => r.id === legacy.id));
   await assert.rejects(store.create("Collision", parent), /EEXIST/);
@@ -89,6 +89,27 @@ test("project registry remains portable when the workspace root moves", async (t
   await reopened.setWorkspace(other);
   await reopened.open(id);
   assert.equal(reopened.directory, path.join(other, relative));
+});
+test("NamiCut discovers both default folder names without moving or rewriting old projects", async (t) => {
+  const { root, store } = await fixture(t);
+  const legacy = createProject("Existing recording");
+  const oldDirectory = path.join(root, "Nami Editor Projects", legacy.id);
+  const oldFile = path.join(oldDirectory, "project.nami.json");
+  await atomic(oldFile, legacy);
+  const original = await fs.readFile(oldFile);
+  await store.create("New recording");
+  const modernId = store.project!.id;
+  assert.equal(path.dirname(store.directory), path.join(root, "NamiCut Projects"));
+  // Both folders must be discoverable even without the cached project registry.
+  await fs.rm(path.join(root, ".nami-editor", "projects.json"));
+  const reopened = new ProjectStore();
+  await reopened.setWorkspace(root);
+  assert.deepEqual(new Set((await reopened.list()).map(p => p.id)), new Set([legacy.id, modernId]));
+  await reopened.open(legacy.id);
+  assert.equal(reopened.directory, oldDirectory);
+  assert.deepEqual(await fs.readFile(oldFile), original);
+  await reopened.open(modernId);
+  assert.equal(path.dirname(reopened.directory), path.join(root, "NamiCut Projects"));
 });
 test("folder registration and creation reject outside parents and symlinked workspace metadata", async (t) => {
   const { root, store } = await fixture(t);

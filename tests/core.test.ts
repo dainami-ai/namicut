@@ -1,3 +1,4 @@
+import "./review.test";
 import "./playback-transport.test";
 import "./timeline-view.test";
 import "./motion-capture-audio.test";

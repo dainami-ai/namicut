@@ -245,7 +245,7 @@ export function AgentSetup({
       <details>
         <summary>Connection details</summary>
         <p>
-          Keep Nami Editor open. Setup requires Node.js and a local agent that
+          Keep NamiCut open. Setup requires Node.js and a local agent that
           supports MCP. Hosted ChatGPT and Grok chats cannot use this local
           connection directly.
         </p>

@@ -1,3 +1,4 @@
+import { applyReview, remapReviews, validateReview, type ReviewNote, type ReviewCommand } from "./review";
 import type { Gradient, WallpaperSelection } from "./backgrounds";
 import {
   type SpeechAnalysis,
@@ -159,6 +160,7 @@ export type Project = {
   motions: Motion[];
   transcript: Word[];
   comments: Comment[];
+  reviews?: ReviewNote[];
   removedMedia?: RemovedMedia[];
   /** Display-only whitespace, keyed by source word and stable occurrence identity. */
   transcriptSpacing?: Record<string, string>;
@@ -166,6 +168,7 @@ export type Project = {
   updatedAt: string;
 };
 export type Command =
+  | ReviewCommand
   | { type: "restoreMedia"; id: string }
   | { type: "transcriptSpacing"; key: string; whitespace: string }
   | { type: "layoutAdd"; layout: Omit<LayoutSegment, "id"> & { id?: string } }
@@ -509,6 +512,7 @@ export function validate(p: Project): void {
     p.tracks,
     p.transcript,
     p.comments,
+    p.reviews || [],
     p.takes,
     p.scenes || [],
     p.captions || [],
@@ -676,6 +680,7 @@ export function validate(p: Project): void {
         typeof w.text === "string",
       "Invalid transcript timing",
     );
+  for (const note of p.reviews || []) validateReview(note, p);
   for (const c of p.comments) {
     assert(
       time(c.time) && typeof c.text === "string" && c.text.length <= 10000,
@@ -936,6 +941,10 @@ export function apply(
   const beforeClips = copy(p.clips);
   const captionLineage = new Map<string, string[]>();
   switch (command.type) {
+    case "reviewSave":
+    case "reviewStatus":
+      applyReview(p, command);
+      break;
     case "restoreMedia":
       restoreMedia(p, command.id);
       break;
@@ -1549,6 +1558,7 @@ export function apply(
     remapSourceCaptions(p, beforeClips, captionLineage);
   if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type))
     relocateDeletedJoins(p,beforeClips);
+  remapReviews(project, p, captionLineage, command.type);
   p.revision++;
   p.updatedAt = new Date().toISOString();
   validate(p);

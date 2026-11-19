@@ -32,26 +32,33 @@ export async function readLocations(root: string): Promise<Locations> {
 }
 export async function discoverLocations(root: string) {
   const locations = await readLocations(root);
-  const base = path.join(root, "Nami Editor Projects");
-  await fs.mkdir(base, { recursive: true });
-  await confined(root, base);
-  for (const entry of await fs.readdir(base, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    try {
-      const file = await confined(
-        root,
-        path.join(base, entry.name, "project.nami.json"),
-      );
-      const p = JSON.parse(await fs.readFile(file, "utf8"));
-      if (typeof p.id !== "string" || !/^[a-zA-Z0-9-]+$/.test(p.id)) continue;
-      const relative = path.relative(root, path.dirname(file));
-      if (locations[p.id] && locations[p.id] !== relative)
-        throw new Error(
-          `Duplicate project ID: ${p.id}. Import a duplicate explicitly.`,
+  // Discover old projects in place; only create the new branded default folder.
+  for (const folder of ["NamiCut Projects", "Nami Editor Projects"]) {
+    const base = path.join(root, folder);
+    if (folder === "NamiCut Projects") await fs.mkdir(base, { recursive: true });
+    else {
+      try { await fs.lstat(base); }
+      catch (e: any) { if (e.code === "ENOENT") continue; throw e; }
+    }
+    await confined(root, base);
+    for (const entry of await fs.readdir(base, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      try {
+        const file = await confined(
+          root,
+          path.join(base, entry.name, "project.nami.json"),
         );
-      locations[p.id] = relative;
-    } catch (e: any) {
-      if (e.message?.startsWith("Duplicate project ID")) throw e;
+        const p = JSON.parse(await fs.readFile(file, "utf8"));
+        if (typeof p.id !== "string" || !/^[a-zA-Z0-9-]+$/.test(p.id)) continue;
+        const relative = path.relative(root, path.dirname(file));
+        if (locations[p.id] && locations[p.id] !== relative)
+          throw new Error(
+            `Duplicate project ID: ${p.id}. Import a duplicate explicitly.`,
+          );
+        locations[p.id] = relative;
+      } catch (e: any) {
+        if (e.message?.startsWith("Duplicate project ID")) throw e;
+      }
     }
   }
   return locations;

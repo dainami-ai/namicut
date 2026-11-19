@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { HyperframesPlayer } from "@hyperframes/player";
 import { MotionPreviewSession, type PreviewState, type PreviewStatus } from "../../../packages/motion/preview-session";
 
-/** Nami owns time, edits and media. Each motion document stays opaque and silent. */
+/** NamiCut owns time, edits and media. Each motion document stays opaque and silent. */
 export function MotionPlayer(props: PreviewState) {
   const host = useRef<HTMLDivElement>(null);
   const session = useRef<MotionPreviewSession | null>(null);
@@ -59,7 +59,7 @@ export function MotionPlayer(props: PreviewState) {
   const message = status.kind === "error"
     ? `${status.retained ? "Showing previous version. " : ""}${status.message}`
     : status.kind === "updating" ? "Updating animation · showing previous version" : "Preparing animation…";
-  return <div className="motion-player" data-state={status.kind} data-load-ms={status.loadMs} data-swap-ms={status.swapMs}
+  return <div className="motion-player" data-review-motion={props.time} data-review-parameters={JSON.stringify(props.motion.parameters)} data-state={status.kind} data-load-ms={status.loadMs} data-swap-ms={status.swapMs}
     style={{ position: "relative", width: "100%", height: "100%" }}>
     <div ref={host} style={{ position: "absolute", inset: 0 }} />
     {status.kind !== "ready" && <div role={status.kind === "error" ? "alert" : "status"}
