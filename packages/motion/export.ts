@@ -29,6 +29,7 @@ import { pathToFileURL } from "node:url";
 import { Project, Clip, duration, seconds, uid } from "../project-core/index";
 import { binary, confined, run } from "../project-core/store";
 import { frameDocument } from "./index";
+import { exportFrameCount } from "../project-core/frames";
 // Seek to the cached frame containing the requested time, not the next frame.
 // Stay just below its timestamp so FFmpeg's microsecond rounding cannot discard it.
 function cachedFrameSeek(offset: number, fps: number) {
@@ -174,6 +175,9 @@ export async function exportProject(
       path.join(outputDir, `export-r${p.revision}-${Date.now()}.mp4`),
     { width: w, height: h, fps, background } = p.canvas;
   const offset=options.losslessVideoOnly?rangeStart:0;
+  // Frames this run must deliver, by the shared frame rule; the base layer always covers them.
+  const frames=options.videoFrames??exportFrameCount({start:rangeStart,end:rangeEnd},fps);
+  const baseSeconds=Math.max(total-seconds(offset),(frames+0.5)/fps+(options.range&&!options.losslessVideoOnly?seconds(rangeStart):0));
   const args = [
       "-hide_banner",
       "-loglevel",
@@ -183,7 +187,7 @@ export async function exportProject(
       "-f",
       "lavfi",
       "-i",
-      `color=c=${background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${total-seconds(offset)}`,
+      `color=c=${background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${baseSeconds}`,
     ],
     filters: string[] = [],
     audio: string[] = [];
@@ -391,14 +395,14 @@ export async function exportProject(
       layer = "captioned";
     }
     filters.push(
-      `[${layer}]${options.range&&!options.losslessVideoOnly?`trim=start=${seconds(rangeStart)}:end=${seconds(rangeEnd)},setpts=PTS-STARTPTS,`:""}${options.width && options.height ? `scale=${options.width}:${options.height}:flags=lanczos,` : ""}pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p[outv]`,
+      `[${layer}]${options.range&&!options.losslessVideoOnly?`trim=start=${seconds(rangeStart)}:end=${seconds(rangeStart)+frames/fps},setpts=PTS-STARTPTS,`:""}${options.width && options.height ? `scale=${options.width}:${options.height}:flags=lanczos,` : ""}pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p[outv]`,
     );
     if (audio.length) {filters.push(audioMixFilter(audio, total));if(options.range)filters.push(`[outa]atrim=start=${seconds(rangeStart)}:end=${seconds(rangeEnd)},asetpts=PTS-STARTPTS[rangedAudio]`); }
     args.push("-filter_complex", filters.join(";"), "-map", "[outv]");
     if (audio.length)
       args.push("-map", options.range?"[rangedAudio]":"[outa]", "-c:a", "aac", "-b:a", "192k");
-    if(options.videoStream)args.push("-an","-c:v","rawvideo","-threads","1","-pix_fmt","yuv420p","-r",String(fps),"-frames:v",String(options.videoFrames??Math.ceil(seconds(rangeEnd-rangeStart)*fps)),"-f","rawvideo","pipe:1");
-    else if(options.losslessVideoOnly)args.push("-an","-c:v","ffv1","-level","3","-threads","2","-pix_fmt","yuv420p","-r",String(fps),"-t",String(seconds(rangeEnd-rangeStart)),"-f","matroska","-progress","pipe:1","-nostats",output);
+    if(options.videoStream)args.push("-an","-c:v","rawvideo","-threads","1","-pix_fmt","yuv420p","-r",String(fps),"-frames:v",String(frames),"-f","rawvideo","pipe:1");
+    else if(options.losslessVideoOnly)args.push("-an","-c:v","ffv1","-level","3","-threads","2","-pix_fmt","yuv420p","-r",String(fps),"-frames:v",String(frames),"-f","matroska","-progress","pipe:1","-nostats",output);
     else args.push(
       "-c:v",
       "libx264",
@@ -408,8 +412,8 @@ export async function exportProject(
       String(options.crf ?? 18),
       "-r",
       String(fps),
-      "-t",
-      String(seconds(rangeEnd-rangeStart)),
+      "-frames:v",
+      String(frames),
       "-movflags",
       "+faststart",
       "-f",

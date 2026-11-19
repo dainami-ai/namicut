@@ -10,6 +10,7 @@ import { exportAudio } from "../motion/audio-mix";
 import { withCompositionAudio } from "../project-core/composition-media";
 import { binary } from "../project-core/store";
 import { type ExportRequest, type ExportProgress } from "./types";
+import { exportFrameCount, frameTime, rawFrameBytes } from "../project-core/frames";
 /** Bounded compositions stream raw frames into one delivery encoder; one continuous audio mix. */
 export async function renderVideo(
   request: ExportRequest,
@@ -43,7 +44,7 @@ export async function renderVideo(
   });
   const frameCount = (c: (typeof visible)[number]) => {
     const r = captureRange(c);
-    return Math.ceil(((r.end - r.start) / 1e6) * fps);
+    return exportFrameCount(r, fps);
   };
   const totalFrames = visible.reduce((n, c) => n + frameCount(c), 0);
   let done = 0;
@@ -76,7 +77,8 @@ export async function renderVideo(
       report({ stage: "assembling", message: "Preparing captions" });
       captions = await renderCaptions(p, temp, signal);
     }
-    const total = Math.ceil(((range.end - range.start) / 1e6) * fps);
+    // One frame rule for composition, encoding and verification.
+    const total = exportFrameCount(range, fps);
     const workers = Math.min(
       2,
       Math.max(1, Math.floor((availableParallelism() - 2) / 2)),
@@ -154,8 +156,8 @@ export async function renderVideo(
         "yuv420p",
         "-r",
         String(fps),
-        "-t",
-        String((range.end - range.start) / 1e6),
+        "-frames:v",
+        String(total),
         "-movflags",
         "+faststart",
         "-f",
@@ -218,11 +220,9 @@ export async function renderVideo(
         pending = new Map<number, Promise<string>>();
       const compose = async (index: number) => {
         const frame = index * step,
-          start = range.start + Math.round((frame / fps) * 1e6),
-          end = Math.min(
-            range.end,
-            range.start + Math.round(((frame + step) / fps) * 1e6),
-          ),
+          frames = Math.min(step, total - frame),
+          start = frameTime(range, fps, frame),
+          end = Math.min(range.end, frameTime(range, fps, frame + step)),
           file = path.join(temp, `frames-${index}.yuv`),
           stream = createWriteStream(file);
         const flushed = finished(stream);
@@ -234,7 +234,7 @@ export async function renderVideo(
             range: { start, end },
             losslessVideoOnly: true,
             videoStream: stream,
-            videoFrames: Math.min(step, total - frame),
+            videoFrames: frames,
             preparedMotion: prepared,
             motionOffsets,
             preparedCaptions: captions,
@@ -243,6 +243,14 @@ export async function renderVideo(
           });
           stream.end();
           await flushed;
+          // Every block must deliver exactly its frames; a short block is a composition bug,
+          // so name it instead of letting the encoder silently shorten the delivery.
+          const bytes = (await fs.stat(file)).size,
+            expected = rawFrameBytes(settings.encodedWidth, settings.encodedHeight, frames);
+          if (bytes !== expected)
+            throw new Error(
+              `Composition block ${index + 1} of ${count} (${(start / 1e6).toFixed(3)}-${(end / 1e6).toFixed(3)} s) produced ${(bytes / rawFrameBytes(settings.encodedWidth, settings.encodedHeight, 1)).toFixed(2)} of ${frames} frames`,
+            );
           return file;
         } catch (e) {
           stream.destroy();

@@ -945,3 +945,4 @@ import "./layouts.test";
 import "./static-render.test";
 
 import "./backgrounds.test";
+import "./export-parity.test";

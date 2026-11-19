@@ -8,6 +8,7 @@ import { recordExport } from "../project-core/delivery";
 import { fileHash } from "../project-core/linked-media";
 import type { ExportRunner } from "./jobs";
 import type { ExportProgress } from "./types";
+import { exportFrameCount } from "../project-core/frames";
 /** Main-process adapter. Workers never access the active ProjectStore or write delivery history. */
 export function desktopExportRunner(
   executable: string,
@@ -180,7 +181,7 @@ export function desktopExportRunner(
           v.height !== job.settings.encodedHeight
         )
           throw new Error("Rendered video dimensions are incorrect");
-        if (Number(v.nb_frames) !== Math.ceil(expected * job.settings.fps))
+        if (Number(v.nb_frames) !== exportFrameCount(job.range, job.settings.fps))
           throw new Error(
             "Rendered frame count does not match the requested range",
           );
