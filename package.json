@@ -16,7 +16,8 @@
     "pack": "npm run build:transcription && npm run build:export-browser && npm run build:icons && npm run build:native && npm run build && electron-builder --dir --mac --arm64 --publish never",
     "build:icons": "node scripts/build-icons.mjs",
     "build:transcription": "node scripts/bundle-whisper.mjs",
-    "build:export-browser": "node scripts/bundle-export-browser.mjs"
+    "build:export-browser": "node scripts/bundle-export-browser.mjs",
+    "pack:signed": "npm run build:transcription && npm run build:export-browser && npm run build:icons && npm run build:native && npm run build && node scripts/pack-signed.cjs"
   },
   "dependencies": {
     "@hyperframes/core": "0.9.65",

@@ -1,0 +1,58 @@
+// Developer ID signed local package with the hardened runtime. Never publishes.
+// The signing identity comes from the login keychain (or NAMI_SIGNING_IDENTITY); none is stored in the repo.
+// Notarization runs only with --notarize and an existing notarytool Keychain profile or App Store Connect key.
+const { build, Platform, Arch } = require("electron-builder");
+const path = require("node:path");
+const { execFileSync, spawnSync } = require("node:child_process");
+
+function findIdentity() {
+  const out = spawnSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" }).stdout || "";
+  const names = [...out.matchAll(/"Developer ID Application: ([^"]+)"/g)].map((match) => match[1]);
+  if (names.length !== 1)
+    throw Error(`Expected one Developer ID Application identity in the keychain, found ${names.length}. Set NAMI_SIGNING_IDENTITY.`);
+  return names[0];
+}
+
+async function main() {
+  const notarize = process.argv.includes("--notarize");
+  const notaryArgs = process.env.NAMI_NOTARY_PROFILE
+    ? ["--keychain-profile", process.env.NAMI_NOTARY_PROFILE]
+    : process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER
+      ? ["--key", process.env.APPLE_API_KEY, "--key-id", process.env.APPLE_API_KEY_ID, "--issuer", process.env.APPLE_API_ISSUER]
+      : null;
+  if (notarize && !notaryArgs) throw Error("Configure a notarytool Keychain profile or App Store Connect API key to notarize.");
+  // package.json sets identity: null for unsigned dev packs, so the identity must be named explicitly here.
+  const identity = process.env.NAMI_SIGNING_IDENTITY || findIdentity();
+  console.log(`Signing with: ${identity}`);
+  // Pass only overrides: electron-builder loads the base configuration from package.json itself.
+  const config = {
+    forceCodeSigning: true,
+    mac: {
+      identity,
+      hardenedRuntime: true,
+      notarize: false,
+      entitlements: "build/entitlements.mac.plist",
+      entitlementsInherit: "build/entitlements.mac.plist",
+      ...(notarize ? {} : { timestamp: "none" }),
+    },
+    afterSign: async (context) => {
+      const bundle = path.join(context.appOutDir, "NamiCut.app");
+      execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle], { stdio: "pipe" });
+      const info = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", bundle], { encoding: "utf8" });
+      if (info.status !== 0 || !info.stderr.includes("Authority=Developer ID Application:") || !info.stderr.includes("runtime"))
+        throw Error("Signing verification failed: not a Developer ID signature with the hardened runtime.");
+      if (notarize) {
+        const archive = path.join(context.outDir, "notary-input.zip");
+        execFileSync("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", bundle, archive], { stdio: "ignore" });
+        execFileSync("/usr/bin/xcrun", ["notarytool", "submit", archive, ...notaryArgs, "--wait", "--timeout", "30m"], { stdio: "inherit" });
+        execFileSync("/usr/bin/xcrun", ["stapler", "staple", bundle], { stdio: "inherit" });
+      }
+    },
+  };
+  await build({ config, targets: Platform.MAC.createTarget("dir", Arch.arm64), publish: "never" });
+  console.log(notarize ? "Signed and notarized local app built. Nothing published." : "Signed local app built (not notarized). Nothing published.");
+}
+main().catch((error) => {
+  console.error("Signed packaging failed:", error.message);
+  process.exitCode = 1;
+});
