@@ -203,7 +203,7 @@ export async function exportProject(
   ) => {
     const next = `layer${serial++}`;
     filters.push(
-      `[${layer}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start-offset)})*lt(t,${seconds(end-offset)})'[${next}]`,
+      `[${layer}][${visual}]overlay=x='${x}':y='${y}':eof_action=repeat:repeatlast=1:enable='gte(t,${seconds(start-offset)})*lt(t,${seconds(end-offset)})'[${next}]`,
     );
     layer = next;
   };
