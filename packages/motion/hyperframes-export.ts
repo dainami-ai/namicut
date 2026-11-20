@@ -9,6 +9,7 @@ import { packageAsset } from "./source-package";
 import { mediaResponse } from "../project-core/media-response";
 import { resolveMotion } from "../project-core/motion-bindings";
 import { binary } from "../project-core/store";
+import { exportFrameCount } from "../project-core/frames";
 import { seconds, uid, type Project, type Clip } from "../project-core";
 import type { ExportProgress } from "../export/types";
 /** Public HyperFrames capture API with NamiCut's opaque iframe and native timeline seek contract. */
@@ -33,7 +34,7 @@ export async function renderHyperframesMotion(
   const capture = options.captureRange || { start: 0, end: c.duration };
   const m = resolved.motion,
     doc = frameDocument(m, options.runtime),
-    frames = Math.ceil(seconds(capture.end - capture.start) * p.canvas.fps),
+    frames = exportFrameCount(capture, p.canvas.fps),
     report = options.report || (() => {});
   const key = createHash("sha256")
     .update(

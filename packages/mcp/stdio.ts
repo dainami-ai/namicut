@@ -168,25 +168,52 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 
   ],
 }));
+/** One short request to the local editor. Long work never rides on a single request. */
+async function call(name: string, args: unknown) {
+  const c = JSON.parse(await readFile(connectionFile, "utf8"));
+  const u = new URL(c.url);
+  if (u.hostname !== "127.0.0.1") throw new Error("Connection must be local");
+  const response = await fetch(c.url, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${c.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ name, args }),
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error || "Editor rejected the request");
+  return value;
+}
+const EXPORT_DONE = new Set(["completed", "failed", "cancelled", "interrupted"]);
+/**
+ * editor_export keeps its "returns after completion" contract by submitting a durable job and
+ * polling its status, so an export longer than an HTTP timeout cannot be reported as a failure.
+ */
+async function exportAndWait(args: any) {
+  const job = await call("editor_export_submit", args);
+  for (;;) {
+    const status = await call("editor_export_status", { jobId: job.id });
+    if (EXPORT_DONE.has(status.stage)) {
+      if (status.stage !== "completed" || !status.result)
+        throw new Error(status.error || `Export ${status.stage}`);
+      return {
+        file: status.result.file,
+        delivery: status.result.delivery,
+        projectId: status.projectId,
+        jobId: status.id,
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
-    const c = JSON.parse(await readFile(connectionFile, "utf8"));
-    const u = new URL(c.url);
-    if (u.hostname !== "127.0.0.1") throw new Error("Connection must be local");
-    const response = await fetch(c.url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${c.token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        name: request.params.name,
-        args: request.params.arguments || {},
-      }),
-    });
-    const value = await response.json();
-    if (!response.ok)
-      throw new Error(value.error || "Editor rejected the request");
+    const args = request.params.arguments || {};
+    const value =
+      request.params.name === "editor_export"
+        ? await exportAndWait(args)
+        : await call(request.params.name, args);
     if (value.image) {
       const {image,...metadata} = value;
       return {content:[{type:"text",text:JSON.stringify(metadata)},image]};
