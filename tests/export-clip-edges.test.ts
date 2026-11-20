@@ -39,3 +39,32 @@ for (const end of [1_210_000, 1_240_000])
       await rm(root, { recursive: true, force: true });
     }
   });
+
+// Scene/motion frames must land on the exact timeline frame: frame n of the export shows motion
+// frame (n - start frame). Each motion frame carries its index as luma so any lag is visible.
+test("Motion frames line up with the timeline exactly while clips keep their final frame", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "nami-motion-sync-"));
+  try {
+    const motion = path.join(root, "counter.mov");
+    execFileSync(binary("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "nullsrc=s=16x16:r=30:d=1.2",
+      "-vf", "geq=lum='40+N*5':cb=128:cr=128,format=argb", "-c:v", "qtrle", motion]);
+    const p = createProject("Motion sync");
+    p.canvas = { ...p.canvas, width: 16, height: 16, fps: 30, background: "#000000", backdrop: "solid" };
+    const start = 400_000, length = 800_000; // starts on frame 12, ends on frame 36 (1.2 s)
+    p.clips = [{ id: "m", name: "Counter", motionId: "m", trackId: p.tracks[0].id, start, in: 0, duration: length, speed: 1, volume: 0, muted: true, fit: "contain", rect: { x: 0, y: 0, width: 1, height: 1 } } as any];
+    const range = { start: 0, end: start + length }, frames = exportFrameCount(range, 30), frameBytes = 16 * 16 * 1.5;
+    const chunks: Buffer[] = [];
+    const destination = new Writable({ write(chunk, _e, next) { chunks.push(Buffer.from(chunk)); next(); } });
+    await exportProject(p, root, () => {}, { output: path.join(root, "unused"), losslessVideoOnly: true, videoStream: destination, preparedMotion: { m: motion }, motionOffsets: { m: 0 }, range });
+    destination.end();
+    const raw = Buffer.concat(chunks);
+    assert.equal(raw.length, frames * frameBytes);
+    for (let n = 12; n < frames; n++) {
+      const index = n - 12, luma = raw[n * frameBytes];
+      const expected = 40 + index * 5;
+      assert.ok(Math.abs(luma - expected) <= 2, `export frame ${n}: motion luma ${luma}, expected motion frame ${index} (${expected})`);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

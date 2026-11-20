@@ -203,7 +203,7 @@ export async function exportProject(
   ) => {
     const next = `layer${serial++}`;
     filters.push(
-      `[${layer}][${visual}]overlay=x='${x}':y='${y}':eof_action=repeat:repeatlast=1:enable='gte(t,${seconds(start-offset)})*lt(t,${seconds(end-offset)})'[${next}]`,
+      `[${layer}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start-offset)})*lt(t,${seconds(end-offset)})'[${next}]`,
     );
     layer = next;
   };
@@ -242,7 +242,7 @@ export async function exportProject(
           `color=c=${canvas.background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${seconds(end - start)}`,
         );
       filters.push(
-        `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,setpts=PTS-STARTPTS+${seconds(start-offset)}/TB[bg${v}]`,
+        `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,tpad=stop_mode=clone:stop=2,setpts=PTS-STARTPTS+${seconds(start-offset)}/TB[bg${v}]`,
       );
       overlay(`bg${v}`, start, end);
     }
@@ -369,7 +369,7 @@ export async function exportProject(
             visual = `chrome${tag}`;
           }
           filters.push(
-            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed, false)}${transitionFilter(c, elapsed)},setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
+            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed, false)}${transitionFilter(c, elapsed)},tpad=stop_mode=clone:stop=2,setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
           );
           const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh);
           overlay(
