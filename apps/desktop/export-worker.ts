@@ -1,4 +1,3 @@
-import { app, protocol } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
@@ -13,11 +12,9 @@ import type {
   ExportRequest,
   ExportProgress,
 } from "../../packages/export/types";
-// Background process: no Dock icon or app-switcher entry, before Electron finishes launching.
-if (process.platform === "darwin") {
-  app.setActivationPolicy?.("prohibited");
-  app.dock?.hide();
-}
+// The export worker is a plain Node process (the NamiCut binary with ELECTRON_RUN_AS_NODE):
+// no window server connection, so it can never appear in the Dock or app switcher.
+// Scenes render in the bundled browser; the worker needs no Electron app APIs.
 const idx = process.argv.indexOf("--namicut-export-worker"),
   requestFile = process.argv[idx + 1];
 if (idx < 0 || !requestFile || !path.isAbsolute(requestFile))
@@ -27,23 +24,9 @@ process.stdout.on("error", () => controller.abort());
 const ownerPid = process.ppid;
 const send = (value: unknown) =>
   process.stdout.write("NAMI_EXPORT " + JSON.stringify(value) + "\n");
-app.setPath("userData", path.join(path.dirname(requestFile), "worker-profile"));
-app.setName("NamiCut Export Worker");
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: "nami-motion",
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
-    },
-  },
-]);
 process.on("SIGTERM", () => controller.abort());
-app.whenReady().then(async () => {
-  app.dock?.hide();
+const exit = (code: number) => process.exit(code);
+void (async () => {
   const heartbeat = setInterval(() => {
     // Node caches process.ppid at startup; probe the original owner instead.
     try {
@@ -54,8 +37,9 @@ app.whenReady().then(async () => {
     if (!controller.signal.aborted) send({ type: "heartbeat" });
   }, 1000);
   try {
-    if (app.isPackaged) {
-      const browserRoot = path.join(process.resourcesPath, "export-browser"),
+    const resources = process.env.NAMI_EXPORT_RESOURCES;
+    if (resources) {
+      const browserRoot = path.join(resources, "export-browser"),
         manifest = JSON.parse(
           await fs.readFile(path.join(browserRoot, "browser.json"), "utf8"),
         );
@@ -123,10 +107,10 @@ app.whenReady().then(async () => {
       ),
     );
     clearInterval(heartbeat);
-    app.exit(0);
+    exit(0);
   } catch (e) {
     send({ type: "error", error: String(e) });
     clearInterval(heartbeat);
-    app.exit(1);
+    exit(1);
   }
-});
+})();

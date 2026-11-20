@@ -19,12 +19,16 @@ export function desktopExportRunner(
     const output = path.join(request.directory, "result.partial"),
       log = path.join(request.directory, "worker.log");
     await new Promise<void>((resolve, reject) => {
-      const env = { ...process.env };
-      delete env.ELECTRON_RUN_AS_NODE;
+      // Run the worker as plain Node inside the same binary: no GUI process, no Dock icon.
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        NAMI_EXPORT_RESOURCES: packaged ? process.resourcesPath : "",
+      };
       const child = spawn(
         executable,
         [
-          ...(packaged ? [] : [workerPath]),
+          workerPath,
           "--namicut-export-worker",
           path.join(request.directory, "request.json"),
         ],
