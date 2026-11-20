@@ -13,6 +13,11 @@ import type {
   ExportRequest,
   ExportProgress,
 } from "../../packages/export/types";
+// Background process: no Dock icon or app-switcher entry, before Electron finishes launching.
+if (process.platform === "darwin") {
+  app.setActivationPolicy?.("prohibited");
+  app.dock?.hide();
+}
 const idx = process.argv.indexOf("--namicut-export-worker"),
   requestFile = process.argv[idx + 1];
 if (idx < 0 || !requestFile || !path.isAbsolute(requestFile))
