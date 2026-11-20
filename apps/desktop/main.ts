@@ -74,7 +74,9 @@ import {
   protocol,
   shell,
   clipboard,
+  Notification,
 } from "electron";
+import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
@@ -172,7 +174,23 @@ function emit(event: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send("nami:event", event);
 }
 store.onChange = () => emit({ type: "state", state: state() });
-exportJobs.onChange = () => { emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); };
+// NamiCut's own icon carries export activity; workers never show icons of their own.
+const exportStages = new Map<string, string>();
+function showExportActivity() {
+  const jobs = exportJobs.list(store.root),
+    status = exportDockStatus(jobs);
+  if (win && !win.isDestroyed()) win.setProgressBar(status.fraction);
+  if (process.platform === "darwin") app.dock?.setBadge(status.running ? String(status.running) : "");
+  if (Notification.isSupported())
+    for (const notice of exportNotices(exportStages, jobs)) {
+      const n = new Notification({ title: notice.title, body: notice.body, silent: notice.kind === "completed" });
+      if (notice.file) n.on("click", () => shell.showItemInFolder(notice.file!));
+      n.show();
+    }
+  exportStages.clear();
+  for (const j of jobs) exportStages.set(j.id, j.stage);
+}
+exportJobs.onChange = () => { emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
 function state() {
   return {
     project: store.snapshot(),
