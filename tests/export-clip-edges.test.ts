@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Writable } from "node:stream";
+import { createProject } from "../packages/project-core/index";
+import { binary } from "../packages/project-core/store";
+import { exportFrameCount } from "../packages/project-core/frames";
+import { exportProject } from "../packages/motion/export";
+
+// A 25 fps clip that starts mid-source and ends where its last source frame and the last
+// 30 fps output frame share a timestamp (1.2 s). It must stay visible through that frame.
+for (const end of [1_210_000, 1_240_000])
+  test(`A video clip stays visible on its final export frame (clip ends at ${end / 1e6} s)`, async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "nami-clip-edge-"));
+    try {
+      execFileSync(binary("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=16x16:r=25:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(root, "red25.mp4")]);
+      const p = createProject("Clip edge");
+      p.canvas = { ...p.canvas, width: 16, height: 16, fps: 30, background: "#000000", backdrop: "solid" };
+      p.assets = [{ id: "red", name: "red25.mp4", path: "red25.mp4", kind: "video", hasAudio: false, duration: 3_000_000, width: 16, height: 16 } as any];
+      p.clips = [{ id: "clip", name: "Red", assetId: "red", trackId: p.tracks[0].id, start: 860_000, in: 860_000, duration: end - 860_000, speed: 1, volume: 0, muted: true, fit: "cover", rect: { x: 0, y: 0, width: 1, height: 1 } } as any];
+      const range = { start: 0, end }, frames = exportFrameCount(range, 30), frameBytes = 16 * 16 * 1.5;
+      const chunks: Buffer[] = [];
+      const destination = new Writable({ write(chunk, _e, next) { chunks.push(Buffer.from(chunk)); next(); } });
+      await exportProject(p, root, () => {}, { output: path.join(root, "unused"), losslessVideoOnly: true, videoStream: destination, range });
+      destination.end();
+      const raw = Buffer.concat(chunks);
+      assert.equal(raw.length, frames * frameBytes);
+      // Every output frame from the clip start onward shows the clip (red luma ~81, black 16).
+      const first = Math.ceil((860_000 * 30) / 1e6);
+      for (let i = first; i < frames; i++) {
+        const t = (i * 1e6) / 30;
+        if (t >= end) break;
+        assert.ok(raw[i * frameBytes] > 60, `frame ${i} (${(t / 1e6).toFixed(4)} s) lost the clip: luma ${raw[i * frameBytes]}`);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
