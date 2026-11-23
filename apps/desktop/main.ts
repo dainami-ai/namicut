@@ -159,13 +159,15 @@ protocol.registerSchemesAsPrivileged([
 let libraries: Library[] = [];
 let pythonPath = process.env.NAMI_PYTHON || "/usr/bin/python3";
 const store = new ProjectStore();
+store.keep = (s) => capturing && s.id === captureProject;
+/** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
+const ui = store;
 let win: BrowserWindow;
 let capture: ChildProcessWithoutNullStreams | null = null;
 let capturing = false,
   captureDirectory = "",
   captureProject = "",
   captureRevision = 0;
-let busy = "";
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 && freemem()>10*1024**3 ? 2 : 1);
 let exportStatus: any = null;
 const copyFolders = new Map<string, string>();
@@ -194,15 +196,15 @@ function showExportActivity() {
   for (const j of jobs) exportStages.set(j.id, j.stage);
 }
 exportJobs.onChange = () => { emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
-function state() {
+function state(s: ProjectStore = store) {
   return {
-    project: store.snapshot(),
-    workspace: store.root,
-    projectDirectory: store.directory,
-    canUndo: store.past.length > 0,
-    canRedo: store.future.length > 0,
+    project: s.snapshot(),
+    workspace: s.root,
+    projectDirectory: s.directory,
+    canUndo: s.past.length > 0,
+    canRedo: s.future.length > 0,
     capturing,
-    busy,
+    busy: s.busy,
     exportStatus,
     exportJobs: exportJobs.list(store.root),
     mcpEnabled: !!mcp,
@@ -263,22 +265,23 @@ function helper() {
     ? path.join(process.resourcesPath, "nami-capture")
     : path.join(app.getAppPath(), "native/capture-macos/bin/nami-capture");
 }
-function ensureIdle() {
-  if (capturing || busy)
+/** Recording blocks the screen and its project; other projects stay available to agents. */
+function ensureIdle(s: ProjectStore = store, agent = false) {
+  if ((capturing && (!agent || s.project?.id === captureProject)) || s.busy)
     throw new Error("Finish the current recording or operation first");
 }
-async function job<T>(name: string, fn: () => Promise<T>) {
-  ensureIdle();
-  busy = name;
-  store.onChange();
+async function job<T>(s: ProjectStore, name: string, fn: () => Promise<T>, agent = false) {
+  ensureIdle(s, agent);
+  s.busy = name;
+  s.onChange();
   try {
     return await fn();
   } finally {
-    busy = "";
-    store.onChange();
+    s.busy = "";
+    s.onChange();
   }
 }
-async function addMotion(a: any) {
+async function addMotion(store: ProjectStore, a: any) {
   if (!store.project || store.project.revision !== a.revision) throw new Error("Project changed. Read state before adding motion.");
   if ([a.path,a.source,a.templateId].filter(Boolean).length > 1) throw new Error("Choose exactly one of path, source or templateId");
   const projectId = store.project.id, directory = store.directory;
@@ -310,7 +313,7 @@ async function addMotion(a: any) {
     {projectId,directory},
   );
 }
-async function deliveryDestination(file: string) {
+async function deliveryDestination(store: ProjectStore, file: string) {
   const parent = await fs.realpath(path.dirname(file));
   let target = path.join(parent, path.basename(file));
   try {
@@ -336,18 +339,21 @@ async function dispatch(
   method: string,
   a: any = {},
   agent = false,
+  ctx: { store?: ProjectStore } = {},
 ): Promise<any> {
+  // Every operation targets one project: the screen's, or the one an agent is bound to.
+  const store = ctx.store ?? ui;
   switch (method) {
     case "reviewCapture": {
       if (agent) throw new Error("Use the review frame tool");
-      ensureIdle();
+      ensureIdle(store, agent);
       return captureReviewFrame(win, store, a.time, a.revision);
     }
     case "reviewSave": {
       if (agent) throw new Error("Save visual notes in the editor");
-      ensureIdle();
+      ensureIdle(store, agent);
       await saveReview(store, a.note, a.revision);
-      return state();
+      return state(store);
     }
     case "reviewReference": {
       if (agent) throw new Error("Choose references in the editor");
@@ -360,7 +366,7 @@ async function dispatch(
     }
     case "reviewPrepare": {
       if (agent) throw new Error("Select and prepare notes in the editor");
-      ensureIdle();
+      ensureIdle(store, agent);
       return prepareReviewPacket(store, a.ids, a.revision);
     }
     case "reviewPacket": {
@@ -378,7 +384,7 @@ async function dispatch(
       return {image:{type:"image",mimeType:"image/png",data:data.toString("base64")},projectId:packet.projectId,noteId:note.id,kind:a.kind,evidence:note.evidence};
     }
     case "reviewResult": {
-      ensureIdle();
+      ensureIdle(store, agent);
       const p = store.snapshot(), directory = store.directory;
       const n = p?.reviews?.find(n=>n.id===a.noteId);
       if (!p || p.revision!==a.revision || !n) throw new Error("Read the current project and note before comparing");
@@ -404,7 +410,7 @@ async function dispatch(
     case "restoreAsset": {
       if (agent || !store.project)
         throw new Error("Restore a missing source in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const p = store.snapshot()!,
         dir = store.directory;
       const asset = p.assets.find((v) => v.id === a.id);
@@ -493,7 +499,7 @@ async function dispatch(
         filters: [{ name: "Text", extensions: ["txt"] }],
       });
       if (r.canceled || !r.filePath) return null;
-      const target = await deliveryDestination(r.filePath);
+      const target = await deliveryDestination(store, r.filePath);
       const tmp = target + "." + uid() + ".partial";
       try {
         await fs.writeFile(tmp, String(a.text || "").slice(0, 400000), {
@@ -514,7 +520,7 @@ async function dispatch(
         contentHash: renderIdentity(store.project),
       };
     case "saveDraft": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project || a.projectId !== store.project.id)
         throw new Error("Project changed");
       const changes: any = {};
@@ -533,7 +539,7 @@ async function dispatch(
     }
     case "openProjectFolder": {
       if (agent) throw new Error("Locate a project in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const r = await dialog.showOpenDialog(win, {
         title: "Open or locate a NamiCut project folder",
         defaultPath: store.root,
@@ -554,11 +560,11 @@ async function dispatch(
         registerLocation(store.root, p.id, dir, true),
       );
       await store.open(p.id);
-      return state();
+      return state(store);
     }
     case "chooseProjectParent": {
       if (agent) throw new Error("Choose a folder in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const r = await dialog.showOpenDialog(win, {
         title: "Create NamiCut Project inside this folder",
         defaultPath: store.root,
@@ -568,7 +574,7 @@ async function dispatch(
     }
     case "chooseBrief": {
       if (agent || !store.project) throw new Error("Choose a brief in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const r = await dialog.showOpenDialog(win, {
         title: "Link your existing brief",
         defaultPath: store.root,
@@ -590,7 +596,7 @@ async function dispatch(
     case "chooseCopyFolder": {
       if (agent || !store.project)
         throw new Error("Choose a destination in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const r = await dialog.showOpenDialog(win, {
         title: "Also save exported versions in…",
         defaultPath:
@@ -637,7 +643,7 @@ async function dispatch(
       if (!store.project) throw new Error("Open a project");
       return readDelivery(store.directory);
     case "setFinalExport":
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project || store.project.id !== a.projectId)
         throw new Error("Project changed");
       return setFinalExport(store.directory, a.id);
@@ -652,7 +658,7 @@ async function dispatch(
       return installedWallpapers();
     case "importBackground": {
       if (agent) throw new Error("Choose background images in the editor");
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project) throw new Error("Open a project");
       const id = store.project.id,
         revision = store.project.revision;
@@ -666,7 +672,7 @@ async function dispatch(
           id,
           revision,
         );
-        return { wallpaperSet, state: state() };
+        return { wallpaperSet, state: state(store) };
       }
       const cache = path.join(app.getPath("userData"), "wallpapers");
       let file: string;
@@ -692,10 +698,10 @@ async function dispatch(
         insert: false,
       });
       const asset = store.project!.assets.find((v) => !previous.has(v.id));
-      return { assetId: asset?.id, state: state() };
+      return { assetId: asset?.id, state: state(store) };
     }
     case "repairTranscript": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project) throw new Error("Open a project");
       const id = store.project.id,
         revision = store.project.revision;
@@ -703,13 +709,13 @@ async function dispatch(
         (w) => w.assetId === a.assetId,
       );
       const file = await store.assetPath(a.assetId);
-      await job("Checking speech timing…", async () => {
+      await job(store, "Checking speech timing…", async () => {
         const result = await repairTranscriptTiming(
           file,
           words,
           path.join(store.directory, ".cache"),
           (message) => {
-            busy = message;
+            store.busy = message;
             store.onChange();
           },
           a.modelId,
@@ -725,7 +731,7 @@ async function dispatch(
           revision,
         );
       });
-      return state();
+      return state(store);
     }
     case "models":
       if (agent) throw new Error("Manage models in the app");
@@ -746,8 +752,8 @@ async function dispatch(
     }
     case "layoutBackground": {
       if (agent) throw new Error("Choose saved layouts in the editor");
-      ensureIdle();
-      const rows = await dispatch("layouts");
+      ensureIdle(store, agent);
+      const rows = await dispatch("layouts", {}, agent, ctx);
       const row = rows.find((r: any) => r.name === a.name);
       if (
         !store.project ||
@@ -776,7 +782,7 @@ async function dispatch(
             wallpaperFormats.map((f, i) => [f, imported[i].id]),
           ) as WallpaperSelection["assets"],
         };
-        return { wallpaperSet, state: state() };
+        return { wallpaperSet, state: state(store) };
       }
       if (!row?.backgroundFile) throw new Error("Saved background not found");
       const file = await confined(
@@ -790,7 +796,7 @@ async function dispatch(
       });
       return {
         assetId: store.project!.assets.find((v) => !previous.has(v.id))?.id,
-        state: state(),
+        state: state(store),
       };
     }
     case "saveLayout": {
@@ -878,7 +884,7 @@ async function dispatch(
     }
     case "pickDesktop": {
       if (agent) throw new Error("Select recording sources in the editor");
-      ensureIdle();
+      ensureIdle(store, agent);
       previewRequest++;
       await stopPreview();
       const sources = JSON.parse(await run(helper(), ["sources"]));
@@ -915,7 +921,7 @@ async function dispatch(
       return true;
     case "preview": {
       if (agent) throw new Error("Preview is controlled in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const fps = captureFrameRate(a.fps);
       const request = ++previewRequest;
       previewSession = String(a.sessionId || "");
@@ -990,7 +996,7 @@ async function dispatch(
         title: "Save reusable template in folder",
         properties: ["openDirectory", "createDirectory"],
       });
-      if (result.canceled) return state();
+      if (result.canceled) return state(store);
       const parent = result.filePaths[0];
       const folder = path.join(
         parent,
@@ -1008,7 +1014,7 @@ async function dispatch(
       });
       await connectLibrary(store.root, parent);
       libraries = await readLibraries(store.root);
-      return state();
+      return state(store);
     }
     case "agentConfig": {
       if (agent) throw new Error("Connection settings are local UI only");
@@ -1018,7 +1024,7 @@ async function dispatch(
       return value;
     }
     case "state":
-      return {...state(), assetRoots: store.root ? await assetRoots(store.root) : []};
+      return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : []};
     case "motionProject": {
       const file=await approvedFile(await assetRoots(store.root),a.path);
       const stat=await fs.stat(file);if(stat.size>8_000_000)throw new Error("Composition index too large");
@@ -1035,7 +1041,7 @@ async function dispatch(
       return {id:m.id,revision:store.project!.revision,source,path:entry,compiled:!entry,package:m.package,parameters:m.parameters};
     }
     case "motionRefresh": {
-      ensureIdle();
+      ensureIdle(store, agent);
       const p=store.snapshot(), directory=store.directory;
       const m=p?.motions.find(m=>m.id===a.id);
       if (!p || p.revision!==a.revision || !m?.package) throw new Error("Read current file-backed composition before updating source");
@@ -1048,10 +1054,10 @@ async function dispatch(
         mediaById[instance.id]=(await prepareCompositionMedia({...updated,parameters:instance.parameters},directory)).media;
       }
       await store.commit({type:"motionSourceUpdate",id:m.id,source:updated.source,package:updated.package!,mediaById},a.revision,{projectId:p.id,directory});
-      return state();
+      return state(store);
     }
     case "inspectFrame": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project || store.project.revision!==a.revision || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
       emit({type:"review-seek",time:a.time});
       const result=await captureReviewFrame(win,store,a.time,a.revision,true);
@@ -1063,7 +1069,7 @@ async function dispatch(
         ? readCatalog(store.root)
         : { folders: [], projects: {} };
     case "organize": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.root) throw new Error("Choose a workspace first");
       return store.exclusive(async () => {
         const catalog = updateCatalog(
@@ -1076,7 +1082,7 @@ async function dispatch(
       });
     }
     case "projectAction": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (agent) throw new Error("Manage project files in the app");
       if (!store.root) throw new Error("Choose a workspace first");
       if (a.folderId && a.type === "reveal") {
@@ -1086,20 +1092,21 @@ async function dispatch(
             path.join(store.root, "NamiCut Projects"),
           ),
         );
-        return state();
+        return state(store);
       }
       if (!(await store.list()).some((p) => p.id === a.id))
         throw new Error("Project not found");
       const dir = await store.directoryFor(a.id);
       if (a.type === "reveal") {
         await shell.openPath(dir);
-        return state();
+        return state(store);
       }
       if (a.type !== "rename") throw new Error("Unknown project action");
-      if (store.project?.id === a.id)
-        await store.commit(
+      const open = ui.sessions.find((s) => s.id === a.id);
+      if (open)
+        await open.commit(
           { type: "rename", name: String(a.name || "") },
-          store.project!.revision,
+          open.project.revision,
         );
       else
         await store.exclusive(async () => {
@@ -1119,18 +1126,18 @@ async function dispatch(
           );
         });
       store.onChange();
-      return state();
+      return state(store);
     }
     case "projects":
       return store.list();
     case "workspace": {
       if (agent) throw new Error("Choose a workspace in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const result = await dialog.showOpenDialog(win, {
         title: "Choose your content workspace",
         properties: ["openDirectory", "createDirectory"],
       });
-      if (result.canceled) return state();
+      if (result.canceled) return state(store);
       const previousRoot = store.root;
       await store.setWorkspace(result.filePaths[0]);
       libraries = await readLibraries(store.root);
@@ -1141,21 +1148,21 @@ async function dispatch(
       await atomic(path.join(app.getPath("userData"), "workspace.json"), {
         path: store.root,
       });
-      return state();
+      return state(store);
     }
     case "create":
-      ensureIdle();
+      ensureIdle(store, agent);
       await store.create(
         String(a.name || "Untitled video"),
         agent ? undefined : a.parent,
       );
-      return state();
+      return state(store);
     case "open":
-      ensureIdle();
+      ensureIdle(store, agent);
       await store.open(a.id);
-      return state();
+      return state(store);
     case "edit": {
-      ensureIdle();
+      ensureIdle(store, agent);
       const context={projectId:store.project?.id || "",directory:store.directory};
       if(store.project?.revision!==a.revision) throw new Error("Project changed. Read the current revision before editing.");
       if (a.command?.type === "reviewSave")
@@ -1180,16 +1187,16 @@ async function dispatch(
         if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
       }
       await store.commit(a.command as Command, a.revision,context);
-      return state();
+      return state(store);
     }
     case "history":
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!["undo", "redo"].includes(a.direction))
         throw new Error("Invalid history direction");
       await store.history(a.direction, a.revision);
-      return state();
+      return state(store);
     case "import": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if(a.mode!==undefined && !["copy","linked"].includes(a.mode))throw new Error("Import mode must be copy or linked");
       let files = a.files;
       if (!agent && !files) {
@@ -1215,26 +1222,26 @@ async function dispatch(
             },
           ],
         });
-        if (result.canceled) return state();
+        if (result.canceled) return state(store);
         files = result.filePaths;
         if(a.mode==="linked")for(const file of files)await grantAssetRoot(store.root,file,true);
       }
       if (!Array.isArray(files) || !files.length || files.length > 100)
         throw new Error("Choose 1 to 100 files");
-      await job("Importing media…", () =>
+      await job(store, "Importing media…", () =>
         store.importFiles(files, a.revision, { trusted: !agent, mode:a.mode }),
       );
-      return state();
+      return state(store);
     }
     case "motionFile": {
       if(agent)throw new Error("Use editor_add_motion with approved paths");
-      ensureIdle(); if(!store.project)throw new Error("Open a project first");
+      ensureIdle(store, agent); if(!store.project)throw new Error("Open a project first");
       const revision=store.project.revision;
       const folder=await dialog.showOpenDialog(win,{title:"Choose the composition project folder",properties:["openDirectory"]});
-      if(folder.canceled)return state();
+      if(folder.canceled)return state(store);
       await grantAssetRoot(store.root,folder.filePaths[0]);
       const entry=await dialog.showOpenDialog(win,{title:"Choose the HTML component",defaultPath:folder.filePaths[0],properties:["openFile"],filters:[{name:"HTML composition",extensions:["html"]}]});
-      if(entry.canceled)return state();
+      if(entry.canceled)return state(store);
       const script=await dialog.showOpenDialog(win,{title:"Choose local GSAP (Cancel if this component does not use GSAP)",properties:["openFile"],filters:[{name:"Local GSAP",extensions:["js"]}]});
       const scripts:Record<string,string>={};
       if(!script.canceled){
@@ -1244,13 +1251,13 @@ async function dispatch(
         if(!version)throw new Error("Select an identifiable local GSAP build");
         scripts[`https://cdn.jsdelivr.net/npm/gsap@${version}/dist/gsap.min.js`]=script.filePaths[0];
       }
-      await job("Preparing editable component…",()=>addMotion({path:entry.filePaths[0],projectRoot:folder.filePaths[0],scripts,revision,start:a.start || 0,trackId:a.trackId}));
-      return state();
+      await job(store, "Preparing editable component…",()=>addMotion(store, {path:entry.filePaths[0],projectRoot:folder.filePaths[0],scripts,revision,start:a.start || 0,trackId:a.trackId}));
+      return state(store);
     }
     case "motion":
-      ensureIdle();
-      await addMotion(a);
-      return state();
+      ensureIdle(store, agent);
+      await addMotion(store, a);
+      return state(store);
     case "library": {
       if (agent) throw new Error("Connect folders in the app");
       if (!store.root) throw new Error("Choose a workspace first");
@@ -1264,7 +1271,7 @@ async function dispatch(
         libraries = await readLibraries(store.root);
         store.onChange();
       }
-      return state();
+      return state(store);
     }
     case "python": {
       if (agent) throw new Error("Choose local tools in the app");
@@ -1279,14 +1286,14 @@ async function dispatch(
         });
         store.onChange();
       }
-      return state();
+      return state(store);
     }
     case "sources":
       if (agent) throw new Error("Select recording sources in the app");
       return JSON.parse((await run(helper(), ["sources"])).trim());
     case "capture": {
       if (agent) throw new Error("Start recording in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project) throw new Error("Create a project first");
       const fps = captureFrameRate(a.fps);
       previewRequest++;
@@ -1295,6 +1302,7 @@ async function dispatch(
       await fs.mkdir(captureDirectory, { recursive: true });
       captureProject = store.project.id;
       captureRevision = store.project.revision;
+      const recording = ui.view(captureProject);
       capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
       capturing = true;
       store.onChange();
@@ -1326,13 +1334,13 @@ async function dispatch(
               const offsets = Object.fromEntries(
                 files.map((f: any) => [f.name, Math.max(0, f.offset)]),
               );
-              if (store.project?.id !== captureProject)
+              if (recording.project?.id !== captureProject)
                 throw new Error(
                   "Recording saved, but project changed. Import it from the recordings folder.",
                 );
               if (files.length)
-                await job("Saving take…", () =>
-                  store.importFiles(
+                await job(recording, "Saving take…", () =>
+                  recording.importFiles(
                     files.map((f: any) => path.join(captureDirectory, f.name)),
                     captureRevision,
                     {
@@ -1354,8 +1362,8 @@ async function dispatch(
                   ),
                 );
               store.onChange();
-              const take = store.project?.takes.at(-1);
-              const last = store.project?.clips
+              const take = recording.project?.takes.at(-1);
+              const last = recording.project?.clips
                 .filter((c) => files.some((f: any) => c.name === f.name))
                 .at(-1);
               emit({
@@ -1403,13 +1411,13 @@ async function dispatch(
           fps,
         }) + "\n",
       );
-      return state();
+      return state(store);
     }
     case "captureControl":
       if (agent || !capture || !["pause", "resume", "stop"].includes(a.action))
         throw new Error("No active recording");
       capture.stdin.write(JSON.stringify({ action: a.action }) + "\n");
-      return state();
+      return state(store);
     case "exportList":
       return exportJobs.list(store.root);
     case "exportJobStatus":
@@ -1443,7 +1451,7 @@ async function dispatch(
           defaultPath: path.basename(file),
         });
         if (choice.canceled || !choice.filePath) return null;
-        const actual = await deliveryDestination(choice.filePath);
+        const actual = await deliveryDestination(store, choice.filePath);
         if (
           actual === j.projectDirectory ||
           actual.startsWith(j.projectDirectory + path.sep)
@@ -1560,13 +1568,13 @@ async function dispatch(
         file: completed.result!.file,
         delivery: completed.result!.delivery,
         projectId: j.projectId,
-        state: state(),
+        state: state(store),
       };
     }
     case "copyExport": {
       if (agent || !store.project)
         throw new Error("Save a delivery copy in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const source = await resolveExportPath(store.directory, a.id);
       const r = await dialog.showSaveDialog(win, {
         title: "Save a delivery copy",
@@ -1576,7 +1584,7 @@ async function dispatch(
         ),
       });
       if (r.canceled || !r.filePath) return null;
-      const actual = await deliveryDestination(r.filePath);
+      const actual = await deliveryDestination(store, r.filePath);
       // A delivery copy must never overwrite project data, sources or version history.
       if (
         actual === store.directory ||
@@ -1598,13 +1606,13 @@ async function dispatch(
       return actual;
     }
     case "transcriptImport": {
-      ensureIdle();
+      ensureIdle(store, agent);
       const result = agent ? {canceled:false,filePaths:[await approvedFile(await assetRoots(store.root),a.path)]} : await dialog.showOpenDialog(win, {
         title: "Import word-timed transcript JSON",
         properties: ["openFile"],
         filters: [{ name: "Transcript JSON", extensions: ["json"] }],
       });
-      if (result.canceled) return state();
+      if (result.canceled) return state(store);
       if((await fs.stat(result.filePaths[0])).size>8_000_000)throw new Error("Transcript exceeds 8 MB");
       const raw = JSON.parse(await fs.readFile(result.filePaths[0], "utf8"));
       const entries =
@@ -1624,7 +1632,7 @@ async function dispatch(
         { type: "transcript", assetId: a.assetId, words },
         a.revision,
       );
-      return state();
+      return state(store);
     }
     case "transcribe": {
       if (agent) throw new Error("Run transcription in the editor");
@@ -1632,13 +1640,13 @@ async function dispatch(
       const id = store.project.id;
       const file = await store.assetPath(a.assetId),
         revision = store.project.revision;
-      await job("Transcribing locally…", async () => {
+      await job(store, "Transcribing locally…", async () => {
         const entries = await transcribeLocal(
           file,
           a.modelId || "small",
           path.join(store.directory, ".cache"),
           (message) => {
-            busy = message;
+            store.busy = message;
             store.onChange();
           },
         );
@@ -1660,7 +1668,7 @@ async function dispatch(
           revision,
         );
       });
-      return state();
+      return state(store);
     }
     case "reveal":
       if (agent) throw new Error("Not available");
@@ -1674,7 +1682,7 @@ async function dispatch(
       // The user's choice survives quit and relaunch; quitting alone never turns it off.
       await writeAccess(accessFile, !!a.enabled, store.root);
       store.onChange();
-      return state();
+      return state(store);
     default:
       throw new Error("Unknown editor operation");
   }

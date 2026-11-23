@@ -305,7 +305,7 @@ test("atomic persistence failure never publishes a review change", async () => {
     const capture = await writeCapture(store.directory, before, 4_000_000, png);
     let notifications = 0;
     store.onChange = () => notifications++;
-    store.persist = async () => {
+    store.session!.persist = async () => {
       throw new Error("Simulated disk failure");
     };
     await assert.rejects(
