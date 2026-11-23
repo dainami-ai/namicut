@@ -1,0 +1,7 @@
+Agent app logos shown on NamiCut's Connect screen, from the Iconify collections:
+- claude.svg, antigravity.svg: "SVG Logos" by Gil Barbara, CC0 1.0 (logos:claude-icon, logos:antigravity)
+- codex.svg: "theSVG" by thesvg.org, MIT (thesvg-color:codex-openai)
+- grok.svg: "MingCute Icon" by MingCute Design, Apache-2.0 (mingcute:grok-fill)
+- kimi.svg: "Simple Icons", CC0 1.0 (simple-icons:kimi)
+The icon files are freely licensed. The names and marks belong to their owners and are shown
+only to identify the apps NamiCut connects to.

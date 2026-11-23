@@ -139,11 +139,14 @@ Layout presets affect the selected timeline section. Saved layouts retain screen
 
 ## Agent connection
 
-Choose Claude Code, Codex or a generic local MCP client in Agents. Enable access, then use Copy
-setup command (CLI clients) or Copy configuration (JSON clients). Run the command yourself or add
-the JSON to the client settings. Keep this app open. Hosted chat clients cannot directly use this
-local stdio connection. An enabled bridge is not labelled as a connected agent.
-The app never edits agent settings. The connector runs inside the NamiCut binary in Node mode
+Open Agents → Manage (or Settings → Agent connections). Turn on agent access, then click Connect on
+Claude Code, Codex, Antigravity, Grok or Kimi. NamiCut lists only apps it finds on this Mac. Connect
+shows exactly what it will add and asks first; it then uses the app's own `mcp add` command
+(`claude`, `codex`, `agy`, `grok`) or, for Kimi, adds one entry to `~/.kimi-code/mcp.json`
+(keeping a `.before-namicut` backup). Nothing else in the app's settings changes. Restart the agent
+app once afterwards. Disconnect removes only that entry. "Any other agent" copies an MCP block to
+paste yourself. Keep NamiCut open. Hosted chat clients cannot use this local connection yet.
+NamiCut changes an agent app's settings only after you click Connect or Disconnect and confirm. The connector runs inside the NamiCut binary in Node mode
 (`ELECTRON_RUN_AS_NODE=1`), so agents need no separate Node install; older `node … mcp.cjs`
 setups keep working. A private connection file contains the random loopback token. Never share it.
 Access you turn on is remembered for that workspace: each launch starts a fresh bridge with a new

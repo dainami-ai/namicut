@@ -1,3 +1,4 @@
+import { agentOn, type AgentRow } from "./agents-ui";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Splitter } from "./workspace-ui";
@@ -56,6 +57,7 @@ function NavIcon({ name, size = 16 }: { name: string; size?: number }) {
 export function ProjectNavigation({
   workspace,
   projects,
+  agents = [],
   current,
   busy,
   send,
@@ -66,6 +68,7 @@ export function ProjectNavigation({
 }: {
   workspace: string;
   projects: { id: string; name: string }[];
+  agents?: AgentRow[];
   current?: string;
   busy: boolean;
   send: (m: string, a?: any) => Promise<any>;
@@ -380,7 +383,10 @@ export function ProjectNavigation({
                     }}
                     onDoubleClick={() => startRename(item)}
                   >
-                    <span className="nav-project-dot" />
+                    <span
+                      className={`nav-project-dot ${agentOn(agents, p.id) ? `agent ${agentOn(agents, p.id)!.state}` : ""}`}
+                      title={agentOn(agents, p.id) ? `${agentOn(agents, p.id)!.client} is on this video` : undefined}
+                    />
                     <span>{p.name}</span>
                   </button>
                 )}

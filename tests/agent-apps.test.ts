@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { connectApp, disconnectApp, listApps, type AppDeps } from "../apps/desktop/agent-apps";
+import { connector } from "../apps/desktop/agent-access";
+
+const c = connector("/Applications/NamiCut.app/Contents/MacOS/NamiCut", "/Applications/NamiCut.app/Contents/Resources/mcp.cjs", "/U/mcp-connection.json");
+
+/** A fake Mac: a temporary home folder and fake agent CLIs that record their arguments. */
+async function fakeMac(installed: string[]) {
+  const home = await mkdtemp(path.join(os.tmpdir(), "namicut-apps-"));
+  const calls: string[][] = [];
+  const deps: AppDeps = {
+    home,
+    which: async (cmd) => (installed.includes(cmd) ? `/bin/${cmd}` : ""),
+    run: async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      // Behave like the real CLIs, which were checked against a throwaway home folder.
+      if (cmd === "/bin/claude") {
+        const file = path.join(home, ".claude.json");
+        const v = JSON.parse(await readFile(file, "utf8").catch(() => "{}"));
+        v.mcpServers ||= {};
+        if (args[1] === "add-json") v.mcpServers.namicut = JSON.parse(args[5]);
+        else delete v.mcpServers.namicut;
+        await writeFile(file, JSON.stringify(v));
+      }
+      if (cmd === "/bin/codex") {
+        const file = path.join(home, ".codex", "config.toml");
+        await mkdir(path.dirname(file), { recursive: true });
+        const keep = "[mcp_servers.other]\ncommand = \"x\"\n";
+        await writeFile(file, args[1] === "add" ? keep + `\n[mcp_servers.namicut]\ncommand = "${args.at(-4)}"\nargs = ["${args.at(-3)}", "--connection", "${args.at(-1)}"]\n\n[mcp_servers.namicut.env]\nELECTRON_RUN_AS_NODE = "1"\n` : keep);
+      }
+    },
+  };
+  return { home, calls, deps };
+}
+
+test("NamiCut lists the five agent apps and only offers Connect for installed ones", async () => {
+  const { home, deps } = await fakeMac(["claude", "codex"]);
+  try {
+    await mkdir(path.join(home, ".kimi-code"), { recursive: true });
+    const apps = await listApps(deps, c);
+    assert.deepEqual(apps.map((a) => [a.name, a.installed, a.connected]), [
+      ["Claude Code", true, false],
+      ["Codex", true, false],
+      ["Antigravity", false, false],
+      ["Grok", false, false],
+      ["Kimi", true, false],
+    ]);
+    assert.match(apps[0].change, /Add NamiCut to Claude Code's user tool list .*Nothing else changes/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("Connect uses each app's own command with the no-Node connector, and Disconnect removes only NamiCut", async () => {
+  const { home, calls, deps } = await fakeMac(["claude", "codex", "agy", "grok"]);
+  try {
+    await connectApp("claude", deps, c);
+    assert.deepEqual(calls.at(-1), ["/bin/claude", "mcp", "add-json", "--scope", "user", "namicut", JSON.stringify({ type: "stdio", ...c })]);
+    await connectApp("codex", deps, c);
+    assert.deepEqual(calls.at(-1), ["/bin/codex", "mcp", "add", "namicut", "--env", "ELECTRON_RUN_AS_NODE=1", "--", c.command, ...c.args]);
+    let apps = await listApps(deps, c);
+    assert.deepEqual(apps.filter((a) => a.connected).map((a) => [a.id, a.outdated]), [["claude", false], ["codex", false]]);
+    // NamiCut moved: the old entry is reported as outdated, and Connect refreshes it.
+    const moved = connector("/Apps/NamiCut.app/Contents/MacOS/NamiCut", "/Apps/NamiCut.app/Contents/Resources/mcp.cjs", "/U/mcp-connection.json");
+    assert.equal((await listApps(deps, moved)).find((a) => a.id === "claude")!.outdated, true);
+    await disconnectApp("codex", deps);
+    assert.match(await readFile(path.join(home, ".codex", "config.toml"), "utf8"), /mcp_servers\.other/, "other tools stay");
+    apps = await listApps(deps, c);
+    assert.equal(apps.find((a) => a.id === "codex")!.connected, false);
+    // Antigravity and Grok take the flags before the name, as their CLIs require.
+    await connectApp("antigravity", deps, c).catch(() => {});
+    assert.deepEqual(calls.at(-1), ["/bin/agy", "mcp", "add", "--env", "ELECTRON_RUN_AS_NODE=1", "namicut", "--", c.command, ...c.args]);
+    await connectApp("grok", deps, c).catch(() => {});
+    assert.deepEqual(calls.at(-1), ["/bin/grok", "mcp", "add", "--scope", "user", "-e", "ELECTRON_RUN_AS_NODE=1", "namicut", "--", c.command, ...c.args]);
+    // A command that reports success but saves nothing is reported, not shown as connected.
+    await assert.rejects(connectApp("grok", deps, c), /did not save NamiCut/);
+    const none = await fakeMac([]);
+    await assert.rejects(connectApp("claude", none.deps, c), /not installed/);
+    await rm(none.home, { recursive: true, force: true });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("Kimi's settings file gains one entry, keeps everything else and gets a backup", async () => {
+  const { home, deps } = await fakeMac([]);
+  try {
+    const file = path.join(home, ".kimi-code", "mcp.json");
+    await mkdir(path.dirname(file), { recursive: true });
+    const original = { theme: "dark", mcpServers: { github: { command: "gh-mcp" } } };
+    await writeFile(file, JSON.stringify(original));
+    await connectApp("kimi", deps, c);
+    const after = JSON.parse(await readFile(file, "utf8"));
+    assert.deepEqual(after.mcpServers.github, original.mcpServers.github);
+    assert.deepEqual(after.mcpServers.namicut, c);
+    assert.equal(after.theme, "dark");
+    assert.deepEqual(JSON.parse(await readFile(file + ".before-namicut", "utf8")), original);
+    assert.equal((await listApps(deps, c)).find((a) => a.id === "kimi")!.connected, true);
+    await disconnectApp("kimi", deps);
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), original);
+    await writeFile(file, "[]");
+    await assert.rejects(connectApp("kimi", deps, c), /left it unchanged/);
+    assert.equal(await readFile(file, "utf8"), "[]");
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

@@ -16,6 +16,8 @@ import { loadSourcePackage, packageAsset, validateVariables, pinVariableAssets }
 import { captureReviewFrame } from "./review-capture";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, type AgentSession } from "./agent-sessions";
+import { listApps, connectApp, disconnectApp, AGENT_APP_IDS, type AgentAppId, type AppDeps } from "./agent-apps";
+import { homedir } from "node:os";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { readChanges, recordChange } from "../../packages/project-core/change-log";
@@ -203,6 +205,59 @@ function agentName(raw: string) {
   if (v.includes("grok")) return "Grok";
   if (v.includes("kimi")) return "Kimi";
   return raw.trim().slice(0, 40) || "Agent";
+}
+/** When each agent app last called NamiCut in this run, for "Used 2 min ago". */
+const appLastUsed = new Map<string, number>();
+let loginPath: Promise<string> | undefined;
+/** Apps opened from Finder get a minimal PATH; agent CLIs live where the user's shell finds them. */
+function shellPath() {
+  return (loginPath ??= new Promise<string>((resolve) => {
+    const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", 'printf %s "$PATH"'], { stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const timer = setTimeout(() => child.kill(), 5000);
+    child.on("close", () => { clearTimeout(timer); resolve(out); });
+    child.on("error", () => resolve(""));
+  }));
+}
+function appDeps(): AppDeps {
+  // Development checks point this at a throwaway folder so real agent settings are never touched.
+  const home = process.env.NAMI_AGENT_HOME || homedir();
+  const searchPath = async () => [
+    ...(await shellPath()).split(":"),
+    path.join(home, ".local", "bin"), path.join(home, ".grok", "bin"), path.join(home, ".kimi-code", "bin"),
+    "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin",
+  ].filter(Boolean);
+  return {
+    home,
+    which: async (command) => {
+      for (const dir of await searchPath()) {
+        const file = path.join(dir, command);
+        if (await fs.access(file, fs.constants.X_OK).then(() => true, () => false)) return file;
+      }
+      return "";
+    },
+    run: async (command, args) => {
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: (await searchPath()).join(":") };
+      delete env.ELECTRON_RUN_AS_NODE;
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(command, args, { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+        let err = "";
+        child.stdout.on("data", () => {});
+        child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
+        const timer = setTimeout(() => child.kill(), 60_000);
+        child.on("error", (e) => { clearTimeout(timer); reject(e); });
+        child.on("close", (code) => {
+          clearTimeout(timer);
+          code === 0 ? resolve() : reject(new Error(err.trim() || `${path.basename(command)} exited ${code}`));
+        });
+      });
+    },
+  };
+}
+async function agentApps() {
+  const apps = await listApps(appDeps(), agentConnector());
+  return apps.map((a) => ({ ...a, lastUsed: appLastUsed.get(a.name) || 0 }));
 }
 function agentRows() {
   return agents.rows().map((r) => ({
@@ -1720,6 +1775,18 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       agents.clear(String(a.id));
       return agentRows();
+    case "agentApps":
+      if (agent) throw new Error("Not available to agents");
+      return agentApps();
+    case "agentConnect":
+    case "agentDisconnect": {
+      // The user clicked Connect/Disconnect and confirmed the exact change in the app.
+      if (agent) throw new Error("Only the user can connect or disconnect agent apps");
+      if (!AGENT_APP_IDS.includes(a.id)) throw new Error("Unknown agent app");
+      if (method === "agentConnect") await connectApp(a.id as AgentAppId, appDeps(), agentConnector());
+      else await disconnectApp(a.id as AgentAppId, appDeps());
+      return agentApps();
+    }
     case "changes": {
       if (agent) throw new Error("Not available to agents");
       const open = ui.sessions.find((s) => s.id === a.projectId);
@@ -1749,6 +1816,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const method = TOOL_METHODS[name];
   if (!method) throw new Error("Unknown tool");
   const session = agents.touch(sessionId, client);
+  appLastUsed.set(session.client, Date.now());
   const meta = (summary?: unknown) => ({
     author: { kind: "agent" as const, client: session.client, sessionId: session.id },
     summary: typeof summary === "string" ? summary : undefined,
