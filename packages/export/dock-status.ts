@@ -13,8 +13,17 @@ const STAGE_SPAN: Record<string, [number, number]> = {
   cancelling: [1, 1],
 };
 
-export function exportFraction(job: Pick<ExportJob, "stage" | "completed" | "total">): number {
-  const [from, to] = STAGE_SPAN[job.stage] ?? [1, 1];
+/** One overall fraction per job, shared by the Dock and the export popup; it never restarts. */
+export function exportFraction(
+  job: Pick<ExportJob, "stage" | "completed" | "total" | "unit"> & { settings?: { kind: string } },
+): number {
+  let [from, to] = STAGE_SPAN[job.stage] ?? [1, 1];
+  // A video export mixes its audio (seconds) before composing frames within one stage.
+  if (job.stage === "assembling" && job.settings?.kind === "video") {
+    const mixed = from + (to - from) * 0.1;
+    if (job.unit === "seconds") to = mixed;
+    else if (job.unit === "frames") from = mixed;
+  }
   const within =
     job.total && job.total > 0 && Number.isFinite(job.completed)
       ? Math.max(0, Math.min(1, (job.completed ?? 0) / job.total))
