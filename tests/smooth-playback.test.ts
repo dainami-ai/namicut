@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createProject, fullRect, ticks, uid, activeClips, type Clip, type Project } from "../packages/project-core/index";
+import { exportFrameCount, frameTime, viewerTime } from "../packages/project-core/frames";
+import { visualRunKeys } from "../packages/project-core/visual-runs";
+
+const clip = (v: Partial<Clip> & Pick<Clip, "assetId" | "start" | "in" | "duration">): Clip => ({
+  id: uid(), trackId: "camera", name: "c", rect: fullRect(), fit: "contain", volume: 1, muted: false, ...v,
+});
+
+test("splits of one file share a viewer layer; real jumps do not", () => {
+  const p: Project = createProject();
+  const a = clip({ assetId: "talk", start: 0, in: 0, duration: ticks(2) });
+  const b = clip({ assetId: "talk", start: ticks(2), in: ticks(2), duration: ticks(3) });          // continues
+  const c = clip({ assetId: "talk", start: ticks(5), in: ticks(9), duration: ticks(1) });          // source jump
+  const d = clip({ assetId: "talk", start: ticks(6), in: ticks(10), duration: ticks(1) });         // continues c
+  const e = clip({ assetId: "talk", start: ticks(7.5), in: ticks(11), duration: ticks(1) });       // gap on timeline
+  const f = clip({ assetId: "other", start: ticks(8.5), in: ticks(12), duration: ticks(1) });      // different file
+  const g = clip({ assetId: "other", start: ticks(9.5), in: ticks(13), duration: ticks(1), speed: 2 }); // speed change
+  const h = clip({ assetId: "talk", start: ticks(2), in: ticks(2), duration: ticks(1), trackId: "video" }); // other track
+  p.clips = [h, d, b, a, c, e, f, g];
+  const keys = visualRunKeys(p);
+  assert.equal(keys.get(b.id), a.id);
+  assert.equal(keys.get(c.id), c.id);
+  assert.equal(keys.get(d.id), c.id);
+  for (const x of [e, f, g, h]) assert.equal(keys.get(x.id), x.id);
+});
+
+test("the viewer shows the export's last frame at the end instead of an empty canvas", () => {
+  const total = 75_133_333, fps = 30, range = { start: 0, end: total };
+  const last = frameTime(range, fps, exportFrameCount(range, fps) - 1);
+  assert.equal(last, 75_100_000);
+  assert.equal(viewerTime(total, fps, total), last);
+  assert.equal(viewerTime(total, fps, total + 5), last);
+  assert.equal(viewerTime(total, fps, 1_000_000), 1_000_000);
+  assert.equal(viewerTime(0, fps, 0), 0);
+  // A clip that ends with the timeline is visible on that last frame, never at `total` itself.
+  const p = createProject();
+  p.clips = [clip({ assetId: "talk", start: 0, in: 0, duration: total })];
+  assert.equal(activeClips(p, total).length, 0);
+  assert.equal(activeClips(p, viewerTime(total, fps, total)).length, 1);
+});

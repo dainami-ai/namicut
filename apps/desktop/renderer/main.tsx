@@ -68,6 +68,8 @@ import "./transcript.css";
 import "./editor-theme.css";
 import "./review.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
+import { viewerTime } from "../../../packages/project-core/frames";
+import { visualRunKeys } from "../../../packages/project-core/visual-runs";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { AgentsPanel, AgentBar, ConnectAgents, agentOn, isWorking, type AgentRow, type ChangeEntry } from "./agents-ui";
 declare global {
@@ -2529,7 +2531,7 @@ function Preview({
   suspended,
   previewRate,
   project,
-  time,
+  time: playhead,
   playing,
   selected,
   select,
@@ -2547,6 +2549,10 @@ function Preview({
   select: (id: string) => void;
 }) {
   const segments = useMemo(() => captionSegments(project), [project]);
+  const runKeys = useMemo(() => visualRunKeys(project), [project]);
+  // At the end of the timeline, draw the last exported frame rather than an empty canvas.
+  const time = viewerTime(duration(project), project.canvas.fps, playhead);
+  const keys = new Set<string>();
   const resolvedMotions=useMemo(()=>new Map(project.clips.filter(c=>c.motionId).map(c=>[c.id,resolveMotion(project,c)])),[project]);
   const caption = activeCaption(project, time, segments);
   return (
@@ -2560,7 +2566,7 @@ function Preview({
           m = resolvedMotions.get(c.id)?.motion;
         return (
           <CanvasLayer
-            key={c.id}
+            key={layerKey(runKeys.get(c.id) ?? c.id, c.id, keys)}
             clip={c}
             time={time}
             hidden={!visible}
@@ -2616,6 +2622,12 @@ function Preview({
       )}
     </>
   );
+}
+/** One layer per split run; falls back to the clip id if a run key is already on screen. */
+function layerKey(run: string, id: string, used: Set<string>) {
+  const key = used.has(run) ? id : run;
+  used.add(key);
+  return key;
 }
 function Media({
   previewRate,

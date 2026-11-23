@@ -18,6 +18,7 @@ import "./agent-sessions.test";
 import "./agent-apps.test";
 import "./background-frames.test";
 import "./scene-length.test";
+import "./smooth-playback.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";
