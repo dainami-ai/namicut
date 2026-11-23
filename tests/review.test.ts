@@ -145,7 +145,7 @@ test("review validation rejects bad drawings, time ranges and stale note version
   assert.match(svg, /<rect/);
   assert.doesNotMatch(svg, /script/);
 });
-test("only a matching current result may be accepted; a later visible edit reopens feedback", () => {
+test("only a matching current result may be accepted; later edits keep Done and Ready notes but flag them", () => {
   let p = fixture();
   p = apply(p, { type: "reviewSave", note: note(p) }, p.revision);
   assert.throws(
@@ -157,14 +157,14 @@ test("only a matching current result may be accepted; a later visible edit reope
       ),
     /Compare/,
   );
-  const result = {
+  const result = (revision: number, id = "result") => ({
     ...p.reviews![0].evidence,
-    id: "result",
-    revision: p.revision,
-  };
+    id,
+    revision,
+  });
   p = apply(
     p,
-    { type: "reviewStatus", ids: ["note-1"], status: "needs-review", result },
+    { type: "reviewStatus", ids: ["note-1"], status: "needs-review", result: result(p.revision) },
     p.revision,
   );
   p = apply(
@@ -178,9 +178,50 @@ test("only a matching current result may be accepted; a later visible edit reope
     { type: "canvas", value: { background: "#112233" } },
     p.revision,
   );
-  assert.equal(p.reviews![0].status, "open");
+  // Done stays Done until the user reopens it; it is only flagged as changed.
+  assert.equal(p.reviews![0].status, "accepted");
+  assert.equal(p.reviews![0].stale, true);
   assert.equal(p.reviews![0].current.issue, "content-changed");
   validate(p);
+  p = apply(p, { type: "reviewStatus", ids: ["note-1"], status: "open" }, p.revision);
+  assert.equal(p.reviews![0].stale, undefined, "reopening clears the flag");
+  // A Ready result stays Ready after an edit, but must be redrawn before approval.
+  p = apply(p, { type: "reviewStatus", ids: ["note-1"], status: "needs-review", result: result(p.revision, "second") }, p.revision);
+  p = apply(p, { type: "canvas", value: { background: "#223344" } }, p.revision);
+  assert.equal(p.reviews![0].status, "needs-review");
+  assert.equal(p.reviews![0].stale, true);
+  assert.throws(() => apply(p, { type: "reviewStatus", ids: ["note-1"], status: "accepted" }, p.revision), /Compare/);
+  p = apply(p, { type: "reviewStatus", ids: ["note-1"], status: "needs-review", result: result(p.revision, "third") }, p.revision);
+  assert.equal(p.reviews![0].stale, undefined);
+  assert.deepEqual(p.reviews![0].results!.map((r) => r.id), ["result", "second"], "earlier results are kept");
+  assert.equal(p.reviews![0].result!.id, "third");
+  p = apply(p, { type: "reviewStatus", ids: ["note-1"], status: "accepted" }, p.revision);
+  assert.equal(p.reviews![0].status, "accepted");
+  validate(p);
+});
+test("agents answer each note: blocked needs a reason; a new version of the note starts fresh", () => {
+  let p = fixture();
+  p = apply(p, { type: "reviewSave", note: note(p) }, p.revision);
+  const at = "2026-11-23T10:00:00.000Z";
+  assert.throws(
+    () => apply(p, { type: "reviewStatus", ids: ["note-1"], status: "open", report: { outcome: "blocked", at, by: "Kimi" } }, p.revision),
+    /Say why/,
+  );
+  assert.throws(
+    () => apply(p, { type: "reviewStatus", ids: ["note-1"], status: "open", report: { outcome: "done" as any, at } }, p.revision),
+    /Invalid review report/,
+  );
+  p = apply(
+    p,
+    { type: "reviewStatus", ids: ["note-1"], status: "open", report: { outcome: "blocked", reason: "I need the new end-card file.", by: "Kimi", at } },
+    p.revision,
+  );
+  assert.deepEqual(p.reviews![0].report, { outcome: "blocked", reason: "I need the new end-card file.", by: "Kimi", at, revision: p.revision });
+  assert.equal(p.reviews![0].status, "open");
+  validate(p);
+  p = apply(p, { type: "reviewSave", note: { ...structuredClone(p.reviews![0]), version: 2, text: "Use this file instead" } }, p.revision);
+  assert.equal(p.reviews![0].report, undefined);
+  assert.equal(p.reviews![0].status, "open");
 });
 test("persisted images and packet bytes survive reopening and editing; source and prior packet remain unchanged", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "nami-review-"));
@@ -222,6 +263,12 @@ test("persisted images and packet bytes survive reopening and editing; source an
       marked,
     );
     assert.deepEqual(await readFile(path.join(packet.directory,n.id+"-reference.png")),await evidenceImage(store.directory,reference,"reference"));
+    // A Done note cannot be sent to an agent again until the user reopens it.
+    const doneResult = await writeCapture(store.directory, store.snapshot()!, store.project!.reviews![0].current.time, png);
+    await store.commit({ type: "reviewStatus", ids: [n.id], status: "needs-review", result: { ...doneResult, revision: store.project!.revision } }, store.project!.revision);
+    await store.commit({ type: "reviewStatus", ids: [n.id], status: "accepted" }, store.project!.revision);
+    await assert.rejects(prepareReviewPacket(store, [n.id], store.project!.revision), /Reopen it first/);
+    await store.commit({ type: "reviewStatus", ids: [n.id], status: "open" }, store.project!.revision);
     await saveReview(
       store,
       { ...saved, version: 2, text: "Gold, with a softer glow" },

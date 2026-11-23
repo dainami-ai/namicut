@@ -181,15 +181,16 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_review_packet: "reviewPacket",
   editor_review_image: "reviewImage",
   editor_review_frame: "reviewResult",
+  editor_review_report: "reviewReport",
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "state", "show", "import", "edit", "motion", "motionSource", "transcriptImport",
-  "motionRefresh", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult",
+  "motionRefresh", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
 export const WRITE_METHODS = new Set([
-  "import", "edit", "motion", "transcriptImport", "motionRefresh", "history", "reviewResult",
+  "import", "edit", "motion", "transcriptImport", "motionRefresh", "history", "reviewResult", "reviewReport",
 ]);
 const projectId = {
   type: "string",
@@ -222,13 +223,35 @@ export const TOOLS = [
     const method = TOOL_METHODS[tool.name];
     const properties = { ...tool.inputSchema.properties };
     if (PROJECT_METHODS.has(method) && !properties.projectId) properties.projectId = projectId;
-    if (WRITE_METHODS.has(method) && method !== "reviewResult") properties.summary = summary;
+    if (WRITE_METHODS.has(method) && method !== "reviewResult" && method !== "reviewReport") properties.summary = summary;
     return {
       ...tool,
       description: DESCRIPTIONS[tool.name] || tool.description,
       inputSchema: { ...tool.inputSchema, properties },
     };
   }),
+  {
+    name: "editor_review_report",
+    description:
+      "Answer every note of a review packet before saying you are done. addressed: NamiCut draws the current result in the background and marks the note Ready for the user. blocked: say why (for example a missing file); the note stays To do with your reason. open: you did not get to it. Only the user approves results. Requires the current revision.",
+    inputSchema: schema(
+      {
+        projectId,
+        revision: number,
+        packetId: string,
+        notes: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          items: schema(
+            { noteId: string, outcome: { enum: ["addressed", "blocked", "open"] }, reason: { type: "string", maxLength: 500 } },
+            ["noteId", "outcome"],
+          ),
+        },
+      },
+      ["revision", "notes"],
+    ),
+  },
   {
     name: "editor_show",
     description: "Show a project on the user's screen. Use only when the user asks to see it; editing never needs this.",

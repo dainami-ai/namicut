@@ -456,7 +456,7 @@ async function dispatch(
   method: string,
   a: any = {},
   agent = false,
-  ctx: { store?: ProjectStore; owner?: string } = {},
+  ctx: { store?: ProjectStore; owner?: string; client?: string } = {},
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
@@ -511,6 +511,47 @@ async function dispatch(
       await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},p.revision,{projectId:p.id,directory});
       const data = await evidenceImage(store.directory,result.id,"clean");
       return {result, ...(agent ? {image:{type:"image",mimeType:"image/png",data:data.toString("base64")}} : {})};
+    }
+    case "reviewReport": {
+      // An agent answers each note: addressed (result drawn now), blocked with a reason, or still open.
+      if (!agent) throw new Error("Agents report on review notes");
+      ensureIdle(store, agent);
+      const p = store.snapshot();
+      if (!p || p.revision !== a.revision) throw new Error("Project changed. Read the current project and notes, then report again.");
+      const answers: { noteId: string; outcome: "addressed" | "blocked" | "open"; reason?: string }[] = a.notes;
+      if (!Array.isArray(answers) || !answers.length || answers.length > 100 || new Set(answers.map((n) => n.noteId)).size !== answers.length)
+        throw new Error("Report each note once, up to 100 notes");
+      if (a.packetId) {
+        const packet = await readPacket(store.directory, String(a.packetId), p.id);
+        const inPacket = new Set(packet.notes.map((n) => n.id));
+        if (answers.some((n) => !inPacket.has(n.noteId))) throw new Error("A reported note is not in that packet");
+      }
+      for (const n of answers) {
+        const note = p.reviews?.find((r) => r.id === n.noteId);
+        if (!note) throw new Error("Review note not found: " + n.noteId);
+        if (note.status === "accepted") throw new Error("A done note can't be reported on; the user has to reopen it.");
+        if (!["addressed", "blocked", "open"].includes(n.outcome)) throw new Error("Outcome must be addressed, blocked or open");
+        if (n.outcome === "blocked" && !String(n.reason || "").trim()) throw new Error("Say why the note is blocked");
+        if (n.outcome === "addressed" && note.current.issue === "target-missing") throw new Error("Ask the user to remap this note before reporting it addressed");
+      }
+      const at = new Date().toISOString(), directory = store.directory;
+      for (const n of answers) {
+        const report = { outcome: n.outcome, ...(n.reason ? { reason: String(n.reason).slice(0, 500) } : {}), by: ctx.client || "Agent", at };
+        const now = store.snapshot()!, note = now.reviews!.find((r) => r.id === n.noteId)!;
+        if (n.outcome === "addressed") {
+          const result = await backgroundFrame(store, note.current.time, now.revision, ctx.owner);
+          await store.commit({ type: "reviewStatus", ids: [n.noteId], status: "needs-review", result, report }, now.revision, { projectId: now.id, directory });
+        } else
+          await store.commit({ type: "reviewStatus", ids: [n.noteId], status: note.status === "needs-review" ? "open" : note.status, report }, now.revision, { projectId: now.id, directory });
+      }
+      const after = store.snapshot()!;
+      return {
+        revision: after.revision,
+        notes: answers.map((n) => {
+          const note = after.reviews!.find((r) => r.id === n.noteId)!;
+          return { noteId: n.noteId, status: note.status, outcome: n.outcome };
+        }),
+      };
     }
     case "reviewCopy": {
       if(agent || !store.project) throw new Error("Copy feedback in the app");
@@ -1887,7 +1928,17 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
   try {
-    const result = await dispatch(method, rest, true, { store: view, owner: session.id });
+    const result = await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
+    // Review progress: reading a packet starts Working; answering notes finishes it.
+    if (method === "reviewPacket" && result?.notes)
+      agents.takeTask(session, projectId, String(rest.packetId), result.notes.map((n: { id: string }) => n.id));
+    if (method === "reviewResult") agents.answer(session, [String(rest.noteId)], 1);
+    if (method === "reviewReport")
+      agents.answer(
+        session,
+        rest.notes.map((n: { noteId: string }) => n.noteId),
+        rest.notes.filter((n: { outcome: string }) => n.outcome === "addressed").length,
+      );
     const note = pinnedNow
       ? `Pinned to ${nameOf(projectId)}, the video on screen at your first call. Later screen changes won't move you; call editor_open to switch.`
       : undefined;

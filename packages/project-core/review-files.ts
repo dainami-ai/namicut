@@ -198,6 +198,8 @@ export async function prepareReviewPacket(
     return n;
   });
   for (const note of notes) {
+    if (note.status === "accepted")
+      throw new Error("A done note can't be sent again. Reopen it first.");
     if (note.current.issue === "target-missing")
       throw new Error("Remap missing targets before preparing feedback");
     await evidenceImage(root, note.evidence.id, "clean");

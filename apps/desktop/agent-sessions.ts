@@ -16,6 +16,8 @@ export type AgentSession = {
   stopped: boolean;
   /** The connector process ended; the row stays only while it has something to show. */
   closed: boolean;
+  /** Review notes this agent picked up from a packet and has not answered yet ("Working"). */
+  task?: { projectId: string; packetId: string; noteIds: string[]; since: number };
 };
 
 export type AgentRow = Omit<AgentSession, "lastWrite">;
@@ -114,6 +116,26 @@ export class AgentSessions {
     if (s.state === "editing" || s.state === "checking") s.state = "idle";
   }
 
+  /** The agent read a review packet: its notes show as Working until it answers them. */
+  takeTask(s: AgentSession, projectId: string, packetId: string, noteIds: string[]) {
+    if (s.stopped) return;
+    s.task = { projectId, packetId, noteIds: [...new Set(noteIds)], since: this.now() };
+    this.onChange();
+  }
+
+  /** Notes the agent answered leave its task; when none are left, results wait for the user. */
+  answer(s: AgentSession, noteIds: string[], addressed: number) {
+    if (s.task) {
+      s.task.noteIds = s.task.noteIds.filter((id) => !noteIds.includes(id));
+      if (!s.task.noteIds.length) s.task = undefined;
+    }
+    if (addressed > 0 && !s.task) {
+      s.state = "ready";
+      s.activity = `${addressed} result${addressed === 1 ? "" : "s"} to check`;
+    }
+    this.onChange();
+  }
+
   /** The user pressed Stop: refuse further calls and free the project for others. */
   stop(id: string) {
     const s = this.sessions.get(id);
@@ -121,6 +143,7 @@ export class AgentSessions {
     s.stopped = true;
     s.state = "stopped";
     s.activity = "Stopped by you. Its edits stay; Undo works.";
+    s.task = undefined;
     this.releaseWrite(s);
     this.onChange();
   }
@@ -130,6 +153,7 @@ export class AgentSessions {
     const s = this.sessions.get(id);
     if (!s) return;
     s.closed = true;
+    s.task = undefined;
     this.releaseWrite(s);
     if (s.state !== "ready" && s.state !== "stopped") this.sessions.delete(id);
     this.onChange();

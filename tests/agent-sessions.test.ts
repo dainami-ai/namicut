@@ -120,7 +120,24 @@ test("the tool catalogue lets every project tool name its project", () => {
     const method = TOOL_METHODS[tool.name];
     assert.ok(method, `${tool.name} has an operation`);
     if (PROJECT_METHODS.has(method)) assert.ok((tool.inputSchema.properties as any).projectId, `${tool.name} accepts projectId`);
-    if (WRITE_METHODS.has(method) && method !== "reviewResult") assert.ok((tool.inputSchema.properties as any).summary, `${tool.name} accepts summary`);
+    if (WRITE_METHODS.has(method) && !["reviewResult", "reviewReport"].includes(method)) assert.ok((tool.inputSchema.properties as any).summary, `${tool.name} accepts summary`);
   }
   assert.equal(TOOLS[0].name, "editor_guide");
+});
+
+test("an agent's review notes show as Working until it answers them, then wait for the user", () => {
+  const agents = new AgentSessions();
+  const kimi = agents.touch("k", "Kimi");
+  agents.takeTask(kimi, "V1", "packet-1", ["n1", "n2", "n3"]);
+  assert.deepEqual(agents.rows()[0].task?.noteIds, ["n1", "n2", "n3"]);
+  agents.answer(kimi, ["n1"], 1);
+  assert.deepEqual(agents.get("k")!.task?.noteIds, ["n2", "n3"]);
+  assert.notEqual(agents.get("k")!.state, "ready", "not ready while notes remain");
+  agents.answer(kimi, ["n2", "n3"], 1);
+  assert.equal(agents.get("k")!.task, undefined);
+  assert.equal(agents.get("k")!.state, "ready");
+  assert.equal(agents.get("k")!.activity, "1 result to check");
+  agents.takeTask(kimi, "V1", "packet-2", ["n4"]);
+  agents.stop("k");
+  assert.equal(agents.get("k")!.task, undefined, "a stopped agent is no longer working on notes");
 });
