@@ -304,10 +304,9 @@
 .review-drawing .selected-mark {
   filter: drop-shadow(0 0 2px #fff);
 }
+/* Sits in the viewer's top bar, outside the picture, so it never covers or enters evidence. */
 .review-frame-label {
-  position: absolute;
-  left: 8px;
-  top: 8px;
+  margin-left: 10px;
   font-size: 10px;
   background: #25211f;
   color: #e6d4cb;
@@ -492,3 +491,20 @@ fieldset.review-composer {
   border: 0;
   border-bottom: 1px solid #36312f;
 }
+
+/* To do / Working / Ready for you / Done */
+.review-board-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.review-board-tabs button { padding: 3px 8px !important; font-size: 11px; border-radius: 6px; }
+.review-board-tabs button.active { background: #3a3a3a !important; color: #fff; }
+.review-show-done { align-self: flex-start; padding: 0 !important; border: 0 !important; background: none !important; color: #aaa4a0; font-size: 11px; }
+.review-list-heading button { flex: 1; font-size: 11.5px; }
+.review-card-spacer { flex: 0 0 14px; }
+.review-card-action { flex: none; align-self: center; padding: 3px 8px !important; font-size: 11px; }
+.review-board.working { color: #5ad18a; }
+.review-board.ready { color: #6fa8f0; }
+.review-board.done { color: #8f8f8f; }
+.board-todo .review-board { color: #b5aaa5; }
+.review-card small.review-board:has(+ .review-stale) { margin-bottom: 0; }
+.review-stale { color: #e8c24a !important; }
+.board-done { opacity: .8; }
+.review-board.blocked { color: #f3867d !important; }

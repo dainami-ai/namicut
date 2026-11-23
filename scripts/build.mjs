@@ -9,6 +9,7 @@ await mkdir("dist", { recursive: true });
 await Promise.all([
   build({entryPoints:["apps/desktop/bootstrap.ts"],platform:"node",format:"cjs",outfile:"dist/main.cjs"}),
   build({entryPoints:["apps/desktop/export-worker.ts"],bundle:true,platform:"node",format:"cjs",outfile:"dist/export-worker.cjs",external:["electron"],packages:"external"}),
+  build({entryPoints:["apps/desktop/frame-worker.ts"],bundle:true,platform:"node",format:"cjs",outfile:"dist/frame-worker.cjs",external:["electron"],packages:"external"}),
   build({entryPoints:["packages/motion/media-runtime.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/motion-media.js"}),
   build({
     define,
@@ -47,6 +48,7 @@ await Promise.all([
     format: "cjs",
     outfile: "dist/mcp.cjs",
   }),
+  build({ define, entryPoints: ["packages/mcp/cli.ts"], bundle: true, platform: "node", format: "cjs", outfile: "dist/cli.cjs" }),
   build({
     define: {...define, "process.env.NODE_ENV": JSON.stringify(process.env.NAMI_REACT_DEV === "1" ? "development" : "production")},
     entryPoints: ["apps/desktop/renderer/main.tsx"],
@@ -64,6 +66,7 @@ await copyFile("build/brand-mark.svg", "dist/brand-mark.svg");
 await copyFile("scripts/transcribe.py", "dist/transcribe.py");
 
 await cp("assets/wallpapers", "dist/wallpapers", { recursive: true });
+await cp("assets/agents", "dist/agents", { recursive: true });
 await copyFile("node_modules/@hyperframes/core/dist/hyperframe.runtime.iife.js", "dist/hyperframes.runtime.js");
 await mkdir("dist/licenses", { recursive: true });
 await copyFile("node_modules/@hyperframes/player/LICENSE", "dist/licenses/hyperframes-player.txt");

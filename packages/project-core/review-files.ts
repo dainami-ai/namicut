@@ -29,6 +29,7 @@ export async function writeCapture(
   p: Project,
   time: number,
   png: Buffer,
+  renderer?: ReviewCapture["renderer"],
 ): Promise<ReviewCapture> {
   const meta = await sharp(png, { limitInputPixels: 40_000_000 }).metadata();
   const capture: ReviewCapture = {
@@ -40,6 +41,7 @@ export async function writeCapture(
     height: meta.height!,
     quality: "preview",
     createdAt: new Date().toISOString(),
+    ...(renderer ? { renderer } : {}),
   };
   const dir = await reviewDirectory(root, capture.id, true);
   await fs.writeFile(path.join(dir, "clean.png"), png, { flag: "wx" });
@@ -196,6 +198,8 @@ export async function prepareReviewPacket(
     return n;
   });
   for (const note of notes) {
+    if (note.status === "accepted")
+      throw new Error("A done note can't be sent again. Reopen it first.");
     if (note.current.issue === "target-missing")
       throw new Error("Remap missing targets before preparing feedback");
     await evidenceImage(root, note.evidence.id, "clean");

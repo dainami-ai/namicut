@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { STAGES } from "../../../packages/project-core/home-types";
+import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
 export type ProjectRow = {
   id: string;
   name: string;
@@ -15,6 +16,7 @@ export type ProjectRow = {
   hasFinal?: boolean;
 };
 export function WorkspaceHome({
+  agents = [],
   workspace,
   projects,
   busy,
@@ -24,6 +26,7 @@ export function WorkspaceHome({
   rename,
   openFolder,
 }: {
+  agents?: AgentRow[];
   workspace: string;
   projects: ProjectRow[];
   busy: boolean;
@@ -154,6 +157,15 @@ export function WorkspaceHome({
               <span className="home-stage-badge">
                 {p.unavailable ? "Unavailable" : p.stage || "Planning"}
               </span>
+              {(() => {
+                const a = agentOn(agents, p.id);
+                return a ? (
+                  <span className={`home-agent-badge ${a.state}`}>
+                    <AgentLogo name={a.client} />
+                    {a.client} · {a.state === "ready" ? "ready for you" : a.state === "checking" ? "checking frames" : a.state === "idle" ? "on review notes" : "editing"}
+                  </span>
+                ) : null;
+              })()}
             </button>
             <div className="home-project-detail">
               {editing === p.id ? (

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the NamiCut agent command with the app's own Node runtime; no separate Node install needed.
+here="$(cd "$(dirname "$0")" && pwd)"
+ELECTRON_RUN_AS_NODE=1 exec "$here/../../MacOS/NamiCut" "$here/../cli.cjs" "$@"

@@ -19,6 +19,8 @@ export type ReviewCapture = {
   height: number;
   quality: "preview";
   createdAt: string;
+  /** "composed": drawn in the background by the export engine; absent: captured from the editor. */
+  renderer?: "editor" | "composed";
 };
 export type ReviewStatus = "open" | "prepared" | "needs-review" | "accepted";
 export type ReviewNote = {
@@ -38,11 +40,24 @@ export type ReviewNote = {
     issue?: "target-missing" | "content-changed";
   };
   result?: ReviewCapture;
+  /** Earlier results for this note, oldest first; `result` is always the latest. */
+  results?: ReviewCapture[];
+  /** The video changed after this note's result or approval; it keeps its status until the user acts. */
+  stale?: boolean;
+  /** The agent's answer for this note: fixed, blocked (with a reason) or still open. */
+  report?: ReviewReport;
   versions?: Pick<
     ReviewNote,
     "version" | "text" | "time" | "end" | "target" | "evidence" | "reference"
   >[];
   history: { revision: number; action: string; text?: string }[];
+};
+export type ReviewReport = {
+  outcome: "addressed" | "blocked" | "open";
+  reason?: string;
+  by?: string;
+  at: string;
+  revision: number;
 };
 export type ReviewCommand =
   | { type: "reviewSave"; note: ReviewNote }
@@ -52,6 +67,7 @@ export type ReviewCommand =
       status: ReviewStatus;
       text?: string;
       result?: ReviewCapture;
+      report?: Omit<ReviewReport, "revision">;
     };
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -80,6 +96,17 @@ export function validateCapture(c: ReviewCapture) {
       typeof c.createdAt === "string",
     "Invalid review image dimensions",
   );
+}
+function validateReport(r: Omit<ReviewReport, "revision"> & { revision?: number }) {
+  check(
+    ["addressed", "blocked", "open"].includes(r.outcome) &&
+      (r.reason === undefined || (typeof r.reason === "string" && r.reason.length <= 500)) &&
+      (r.by === undefined || (typeof r.by === "string" && r.by.length <= 80)) &&
+      typeof r.at === "string" &&
+      (r.revision === undefined || Number.isSafeInteger(r.revision)),
+    "Invalid review report",
+  );
+  check(r.outcome !== "blocked" || !!r.reason?.trim(), "Say why a note is blocked");
 }
 export function validateMarks(marks: ReviewMark[]) {
   check(Array.isArray(marks) && marks.length <= 500, "Too many drawing marks");
@@ -199,6 +226,12 @@ export function validateReview(note: ReviewNote, p: Project) {
       );
     }
   }
+  for (const r of note.results ?? []) {
+    validateCapture(r);
+    check(r.projectId === p.id, "Result belongs to another project");
+  }
+  check(note.stale === undefined || typeof note.stale === "boolean", "Invalid review change flag");
+  if (note.report) validateReport(note.report);
   if (note.result) {
     validateCapture(note.result);
     check(note.result.projectId === p.id, "Result belongs to another project");
@@ -260,6 +293,8 @@ export function applyReview(p: Project, command: ReviewCommand) {
         : []),
     ];
     delete next.result;
+    delete next.stale;
+    delete next.report;
     next.status = "open";
     next.history = [
       ...(old?.history ?? []),
@@ -280,6 +315,7 @@ export function applyReview(p: Project, command: ReviewCommand) {
       ["open", "prepared", "needs-review", "accepted"].includes(command.status),
       "Invalid review status",
     );
+    if (command.report) validateReport(command.report);
     for (const id of new Set(command.ids)) {
       const n = p.reviews.find((n) => n.id === id);
       check(n, "Review note not found");
@@ -296,9 +332,13 @@ export function applyReview(p: Project, command: ReviewCommand) {
             n.current.issue !== "target-missing",
           "Capture the matching current result first",
         );
+        if (n.result) n.results = [...(n.results ?? []), n.result].slice(-10);
         n.result = command.result;
         n.current.issue = undefined;
+        delete n.stale;
       }
+      if (command.status === "open") delete n.stale;
+      if (command.report) n.report = { ...command.report, revision: p.revision + 1 };
       n.status = command.status;
       n.history.push({
         revision: p.revision + 1,
@@ -390,8 +430,8 @@ export function remapReviews(
       Math.max(0, ...after.clips.map((c) => c.start + c.duration))
     )
       note.current.issue = "target-missing";
-    if (note.status === "needs-review" || note.status === "accepted")
-      note.status = "open";
+    // Ready and Done notes keep their status; only the user reopens them.
+    if (note.status === "needs-review" || note.status === "accepted") note.stale = true;
   }
 }
 

@@ -15,7 +15,16 @@ import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
-import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory } from "../../packages/project-core/review-files";
+import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
+import { AgentSessions, type AgentSession } from "./agent-sessions";
+import { FrameService } from "./frame-service";
+import { planFrame } from "../../packages/export/frame";
+import { listApps, connectApp, disconnectApp, AGENT_APP_IDS, type AgentAppId, type AppDeps } from "./agent-apps";
+import { homedir } from "node:os";
+import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
+import { AGENT_GUIDE } from "../../packages/mcp/guide";
+import { readChanges, recordChange } from "../../packages/project-core/change-log";
+import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
   bundledWallpaperFile,
@@ -78,7 +87,7 @@ import {
   Notification,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
-import { promises as fs } from "node:fs";
+import { promises as fs, rmSync } from "node:fs";
 import path from "node:path";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
@@ -159,22 +168,140 @@ protocol.registerSchemesAsPrivileged([
 let libraries: Library[] = [];
 let pythonPath = process.env.NAMI_PYTHON || "/usr/bin/python3";
 const store = new ProjectStore();
+const agents = new AgentSessions();
+const frames = new FrameService(
+  process.execPath,
+  path.join(__dirname, "frame-worker.cjs"),
+  app.isPackaged ? process.resourcesPath : "",
+  path.join(app.getPath("userData"), "frames"),
+);
+/**
+ * Draws one frame of a project in the background with the export engine and saves it as
+ * review evidence. Never reads or seeks the visible editor.
+ */
+async function backgroundFrame(target: ProjectStore, time: number, revision: number, owner = "") {
+  const p = target.snapshot(), directory = target.directory;
+  if (!p || p.revision !== revision) throw new Error("Project changed. Read the current revision first.");
+  const plan = await planFrame(p, directory, await assetRoots(target.root), time);
+  const png = await frames.render(
+    {
+      project: plan.project,
+      files: plan.files,
+      root: path.join(app.getPath("userData"), "frames", "projects", p.id),
+      time,
+      cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
+      sourceCache: path.join(directory, ".cache", "motion"),
+      maxEdge: 1600,
+    },
+    owner,
+  );
+  return writeCapture(directory, p, time, png, "composed");
+}
+// Projects being recorded or worked on by an agent stay loaded even when not on screen.
+store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id);
+/** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
+const ui = store;
 let win: BrowserWindow;
 let capture: ChildProcessWithoutNullStreams | null = null;
 let capturing = false,
   captureDirectory = "",
   captureProject = "",
   captureRevision = 0;
-let busy = "";
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 && freemem()>10*1024**3 ? 2 : 1);
 let exportStatus: any = null;
 const copyFolders = new Map<string, string>();
 let mcp: Server | null = null;
-let mcpFile = "";
+const mcpFile = path.join(app.getPath("userData"), "mcp-connection.json");
+const accessFile = path.join(app.getPath("userData"), "agent-access.json");
+const agentConnector = () => connector(process.execPath, mcpScript(), mcpFile);
+/** The `namicut` command for agents without MCP: the bundled launcher, or the dev build's script. */
+const agentCommand = () =>
+  app.isPackaged
+    ? `'${path.join(process.resourcesPath, "bin", "namicut").replace(/'/g, "'\\''")}'`
+    : `ELECTRON_RUN_AS_NODE=1 '${process.execPath}' '${path.join(app.getAppPath(), "dist", "cli.cjs")}'`;
 function emit(event: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send("nami:event", event);
 }
 store.onChange = () => emit({ type: "state", state: state() });
+agents.onChange = () => emit({ type: "agents", rows: agentRows() });
+// Every change (user or agent) goes into that project's change list, in order.
+store.onSessionChange = (session, change) => {
+  if (!change) return;
+  void session
+    .exclusive(() => recordChange(session.directory, change))
+    .then(() => emit({ type: "changes", projectId: session.id }))
+    .catch((e) => console.error("Change list not updated", e));
+};
+/** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
+function agentName(raw: string) {
+  const v = raw.toLowerCase();
+  if (v.includes("claude")) return "Claude Code";
+  if (v.includes("codex")) return "Codex";
+  if (v.includes("antigravity") || v === "agy") return "Antigravity";
+  if (v.includes("grok")) return "Grok";
+  if (v.includes("kimi")) return "Kimi";
+  if (v === "namicut-cli") return "Command-line agent";
+  return raw.trim().slice(0, 40) || "Agent";
+}
+/** When each agent app last called NamiCut in this run, for "Used 2 min ago". */
+const appLastUsed = new Map<string, number>();
+let loginPath: Promise<string> | undefined;
+/** Apps opened from Finder get a minimal PATH; agent CLIs live where the user's shell finds them. */
+function shellPath() {
+  return (loginPath ??= new Promise<string>((resolve) => {
+    const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", 'printf %s "$PATH"'], { stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const timer = setTimeout(() => child.kill(), 5000);
+    child.on("close", () => { clearTimeout(timer); resolve(out); });
+    child.on("error", () => resolve(""));
+  }));
+}
+function appDeps(): AppDeps {
+  // Development checks point this at a throwaway folder so real agent settings are never touched.
+  const home = process.env.NAMI_AGENT_HOME || homedir();
+  const searchPath = async () => [
+    ...(await shellPath()).split(":"),
+    path.join(home, ".local", "bin"), path.join(home, ".grok", "bin"), path.join(home, ".kimi-code", "bin"),
+    "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin",
+  ].filter(Boolean);
+  return {
+    home,
+    which: async (command) => {
+      for (const dir of await searchPath()) {
+        const file = path.join(dir, command);
+        if (await fs.access(file, fs.constants.X_OK).then(() => true, () => false)) return file;
+      }
+      return "";
+    },
+    run: async (command, args) => {
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: (await searchPath()).join(":") };
+      delete env.ELECTRON_RUN_AS_NODE;
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(command, args, { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+        let err = "";
+        child.stdout.on("data", () => {});
+        child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
+        const timer = setTimeout(() => child.kill(), 60_000);
+        child.on("error", (e) => { clearTimeout(timer); reject(e); });
+        child.on("close", (code) => {
+          clearTimeout(timer);
+          code === 0 ? resolve() : reject(new Error(err.trim() || `${path.basename(command)} exited ${code}`));
+        });
+      });
+    },
+  };
+}
+async function agentApps() {
+  const apps = await listApps(appDeps(), agentConnector());
+  return apps.map((a) => ({ ...a, lastUsed: appLastUsed.get(a.name) || 0 }));
+}
+function agentRows() {
+  return agents.rows().map((r) => ({
+    ...r,
+    projectName: ui.sessions.find((s) => s.id === r.projectId)?.project.name || "",
+  }));
+}
 // NamiCut's own icon carries export activity; workers never show icons of their own.
 const exportStages = new Map<string, string>();
 function showExportActivity() {
@@ -192,26 +319,27 @@ function showExportActivity() {
   for (const j of jobs) exportStages.set(j.id, j.stage);
 }
 exportJobs.onChange = () => { emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
-function state() {
+function state(s: ProjectStore = store) {
   return {
-    project: store.snapshot(),
-    workspace: store.root,
-    projectDirectory: store.directory,
-    canUndo: store.past.length > 0,
-    canRedo: store.future.length > 0,
+    project: s.snapshot(),
+    workspace: s.root,
+    projectDirectory: s.directory,
+    canUndo: s.past.length > 0,
+    canRedo: s.future.length > 0,
     capturing,
-    busy,
+    busy: s.busy,
     exportStatus,
     exportJobs: exportJobs.list(store.root),
     mcpEnabled: !!mcp,
-    mcpCommand: mcp ? `node "${mcpScript()}" --connection "${mcpFile}"` : "",
+    agents: agentRows(),
+    mcpCommand: mcp ? setupText("json", agentConnector()) : "",
     templates: [...TEMPLATES, ...libraries.flatMap((l) => l.templates)],
     libraries,
     pythonPath,
     capabilities: {
       timeUnit: "microseconds",
-      motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision,length?:\"file\"|\"clip\"} (if the file's length changed it returns needsChoice with both lengths and commits nothing)",frame:"editor_frame {time,revision}; visible editor required",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
-      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; requires the editor visible", acceptance:"User only; image retrieval is not approval", quality:"Composed preview PNG at displayed resolution; not a full-resolution export", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
+      motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision,length?:\"file\"|\"clip\"} (if the file's length changed it returns needsChoice with both lengths and commits nothing)",frame:"editor_frame {time,revision}; drawn in the background with the export engine",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
+      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; drawn in the background", acceptance:"User only; image retrieval is not approval", quality:"Agent frames: composed by the export engine, up to 1600 px on the long edge. Notes the user captures: the editor picture at displayed resolution", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
       speed: {
         min: 0.25,
         max: 4,
@@ -261,22 +389,23 @@ function helper() {
     ? path.join(process.resourcesPath, "nami-capture")
     : path.join(app.getAppPath(), "native/capture-macos/bin/nami-capture");
 }
-function ensureIdle() {
-  if (capturing || busy)
+/** Recording blocks the screen and its project; other projects stay available to agents. */
+function ensureIdle(s: ProjectStore = store, agent = false) {
+  if ((capturing && (!agent || s.project?.id === captureProject)) || s.busy)
     throw new Error("Finish the current recording or operation first");
 }
-async function job<T>(name: string, fn: () => Promise<T>) {
-  ensureIdle();
-  busy = name;
-  store.onChange();
+async function job<T>(s: ProjectStore, name: string, fn: () => Promise<T>, agent = false) {
+  ensureIdle(s, agent);
+  s.busy = name;
+  s.onChange();
   try {
     return await fn();
   } finally {
-    busy = "";
-    store.onChange();
+    s.busy = "";
+    s.onChange();
   }
 }
-async function addMotion(a: any) {
+async function addMotion(store: ProjectStore, a: any) {
   if (!store.project || store.project.revision !== a.revision) throw new Error("Project changed. Read state before adding motion.");
   if ([a.path,a.source,a.templateId].filter(Boolean).length > 1) throw new Error("Choose exactly one of path, source or templateId");
   const projectId = store.project.id, directory = store.directory;
@@ -308,7 +437,7 @@ async function addMotion(a: any) {
     {projectId,directory},
   );
 }
-async function deliveryDestination(file: string) {
+async function deliveryDestination(store: ProjectStore, file: string) {
   const parent = await fs.realpath(path.dirname(file));
   let target = path.join(parent, path.basename(file));
   try {
@@ -334,18 +463,21 @@ async function dispatch(
   method: string,
   a: any = {},
   agent = false,
+  ctx: { store?: ProjectStore; owner?: string; client?: string } = {},
 ): Promise<any> {
+  // Every operation targets one project: the screen's, or the one an agent is bound to.
+  const store = ctx.store ?? ui;
   switch (method) {
     case "reviewCapture": {
       if (agent) throw new Error("Use the review frame tool");
-      ensureIdle();
+      ensureIdle(store, agent);
       return captureReviewFrame(win, store, a.time, a.revision);
     }
     case "reviewSave": {
       if (agent) throw new Error("Save visual notes in the editor");
-      ensureIdle();
+      ensureIdle(store, agent);
       await saveReview(store, a.note, a.revision);
-      return state();
+      return state(store);
     }
     case "reviewReference": {
       if (agent) throw new Error("Choose references in the editor");
@@ -358,7 +490,7 @@ async function dispatch(
     }
     case "reviewPrepare": {
       if (agent) throw new Error("Select and prepare notes in the editor");
-      ensureIdle();
+      ensureIdle(store, agent);
       return prepareReviewPacket(store, a.ids, a.revision);
     }
     case "reviewPacket": {
@@ -376,17 +508,57 @@ async function dispatch(
       return {image:{type:"image",mimeType:"image/png",data:data.toString("base64")},projectId:packet.projectId,noteId:note.id,kind:a.kind,evidence:note.evidence};
     }
     case "reviewResult": {
-      ensureIdle();
+      ensureIdle(store, agent);
       const p = store.snapshot(), directory = store.directory;
       const n = p?.reviews?.find(n=>n.id===a.noteId);
       if (!p || p.revision!==a.revision || !n) throw new Error("Read the current project and note before comparing");
       if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
-      // Agent requests may seek the visible editor; the renderer preserves any draft.
-      emit({type:"review-seek",time:n.current.time});
-      const result = await captureReviewFrame(win,store,n.current.time,p.revision,true);
+      // Drawn in the background: works while NamiCut is covered, minimised or showing another video.
+      const result = await backgroundFrame(store, n.current.time, p.revision, ctx.owner);
       await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},p.revision,{projectId:p.id,directory});
       const data = await evidenceImage(store.directory,result.id,"clean");
       return {result, ...(agent ? {image:{type:"image",mimeType:"image/png",data:data.toString("base64")}} : {})};
+    }
+    case "reviewReport": {
+      // An agent answers each note: addressed (result drawn now), blocked with a reason, or still open.
+      if (!agent) throw new Error("Agents report on review notes");
+      ensureIdle(store, agent);
+      const p = store.snapshot();
+      if (!p || p.revision !== a.revision) throw new Error("Project changed. Read the current project and notes, then report again.");
+      const answers: { noteId: string; outcome: "addressed" | "blocked" | "open"; reason?: string }[] = a.notes;
+      if (!Array.isArray(answers) || !answers.length || answers.length > 100 || new Set(answers.map((n) => n.noteId)).size !== answers.length)
+        throw new Error("Report each note once, up to 100 notes");
+      if (a.packetId) {
+        const packet = await readPacket(store.directory, String(a.packetId), p.id);
+        const inPacket = new Set(packet.notes.map((n) => n.id));
+        if (answers.some((n) => !inPacket.has(n.noteId))) throw new Error("A reported note is not in that packet");
+      }
+      for (const n of answers) {
+        const note = p.reviews?.find((r) => r.id === n.noteId);
+        if (!note) throw new Error("Review note not found: " + n.noteId);
+        if (note.status === "accepted") throw new Error("A done note can't be reported on; the user has to reopen it.");
+        if (!["addressed", "blocked", "open"].includes(n.outcome)) throw new Error("Outcome must be addressed, blocked or open");
+        if (n.outcome === "blocked" && !String(n.reason || "").trim()) throw new Error("Say why the note is blocked");
+        if (n.outcome === "addressed" && note.current.issue === "target-missing") throw new Error("Ask the user to remap this note before reporting it addressed");
+      }
+      const at = new Date().toISOString(), directory = store.directory;
+      for (const n of answers) {
+        const report = { outcome: n.outcome, ...(n.reason ? { reason: String(n.reason).slice(0, 500) } : {}), by: ctx.client || "Agent", at };
+        const now = store.snapshot()!, note = now.reviews!.find((r) => r.id === n.noteId)!;
+        if (n.outcome === "addressed") {
+          const result = await backgroundFrame(store, note.current.time, now.revision, ctx.owner);
+          await store.commit({ type: "reviewStatus", ids: [n.noteId], status: "needs-review", result, report }, now.revision, { projectId: now.id, directory });
+        } else
+          await store.commit({ type: "reviewStatus", ids: [n.noteId], status: note.status === "needs-review" ? "open" : note.status, report }, now.revision, { projectId: now.id, directory });
+      }
+      const after = store.snapshot()!;
+      return {
+        revision: after.revision,
+        notes: answers.map((n) => {
+          const note = after.reviews!.find((r) => r.id === n.noteId)!;
+          return { noteId: n.noteId, status: note.status, outcome: n.outcome };
+        }),
+      };
     }
     case "reviewCopy": {
       if(agent || !store.project) throw new Error("Copy feedback in the app");
@@ -402,7 +574,7 @@ async function dispatch(
     case "restoreAsset": {
       if (agent || !store.project)
         throw new Error("Restore a missing source in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const p = store.snapshot()!,
         dir = store.directory;
       const asset = p.assets.find((v) => v.id === a.id);
@@ -491,7 +663,7 @@ async function dispatch(
         filters: [{ name: "Text", extensions: ["txt"] }],
       });
       if (r.canceled || !r.filePath) return null;
-      const target = await deliveryDestination(r.filePath);
+      const target = await deliveryDestination(store, r.filePath);
       const tmp = target + "." + uid() + ".partial";
       try {
         await fs.writeFile(tmp, String(a.text || "").slice(0, 400000), {
@@ -512,7 +684,7 @@ async function dispatch(
         contentHash: renderIdentity(store.project),
       };
     case "saveDraft": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project || a.projectId !== store.project.id)
         throw new Error("Project changed");
       const changes: any = {};
@@ -531,7 +703,7 @@ async function dispatch(
     }
     case "openProjectFolder": {
       if (agent) throw new Error("Locate a project in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const r = await dialog.showOpenDialog(win, {
         title: "Open or locate a NamiCut project folder",
         defaultPath: store.root,
@@ -552,11 +724,11 @@ async function dispatch(
         registerLocation(store.root, p.id, dir, true),
       );
       await store.open(p.id);
-      return state();
+      return state(store);
     }
     case "chooseProjectParent": {
       if (agent) throw new Error("Choose a folder in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const r = await dialog.showOpenDialog(win, {
         title: "Create NamiCut Project inside this folder",
         defaultPath: store.root,
@@ -566,7 +738,7 @@ async function dispatch(
     }
     case "chooseBrief": {
       if (agent || !store.project) throw new Error("Choose a brief in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const r = await dialog.showOpenDialog(win, {
         title: "Link your existing brief",
         defaultPath: store.root,
@@ -588,7 +760,7 @@ async function dispatch(
     case "chooseCopyFolder": {
       if (agent || !store.project)
         throw new Error("Choose a destination in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const r = await dialog.showOpenDialog(win, {
         title: "Also save exported versions in…",
         defaultPath:
@@ -635,7 +807,7 @@ async function dispatch(
       if (!store.project) throw new Error("Open a project");
       return readDelivery(store.directory);
     case "setFinalExport":
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project || store.project.id !== a.projectId)
         throw new Error("Project changed");
       return setFinalExport(store.directory, a.id);
@@ -650,7 +822,7 @@ async function dispatch(
       return installedWallpapers();
     case "importBackground": {
       if (agent) throw new Error("Choose background images in the editor");
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project) throw new Error("Open a project");
       const id = store.project.id,
         revision = store.project.revision;
@@ -664,7 +836,7 @@ async function dispatch(
           id,
           revision,
         );
-        return { wallpaperSet, state: state() };
+        return { wallpaperSet, state: state(store) };
       }
       const cache = path.join(app.getPath("userData"), "wallpapers");
       let file: string;
@@ -690,10 +862,10 @@ async function dispatch(
         insert: false,
       });
       const asset = store.project!.assets.find((v) => !previous.has(v.id));
-      return { assetId: asset?.id, state: state() };
+      return { assetId: asset?.id, state: state(store) };
     }
     case "repairTranscript": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project) throw new Error("Open a project");
       const id = store.project.id,
         revision = store.project.revision;
@@ -701,13 +873,13 @@ async function dispatch(
         (w) => w.assetId === a.assetId,
       );
       const file = await store.assetPath(a.assetId);
-      await job("Checking speech timing…", async () => {
+      await job(store, "Checking speech timing…", async () => {
         const result = await repairTranscriptTiming(
           file,
           words,
           path.join(store.directory, ".cache"),
           (message) => {
-            busy = message;
+            store.busy = message;
             store.onChange();
           },
           a.modelId,
@@ -723,7 +895,7 @@ async function dispatch(
           revision,
         );
       });
-      return state();
+      return state(store);
     }
     case "models":
       if (agent) throw new Error("Manage models in the app");
@@ -744,8 +916,8 @@ async function dispatch(
     }
     case "layoutBackground": {
       if (agent) throw new Error("Choose saved layouts in the editor");
-      ensureIdle();
-      const rows = await dispatch("layouts");
+      ensureIdle(store, agent);
+      const rows = await dispatch("layouts", {}, agent, ctx);
       const row = rows.find((r: any) => r.name === a.name);
       if (
         !store.project ||
@@ -774,7 +946,7 @@ async function dispatch(
             wallpaperFormats.map((f, i) => [f, imported[i].id]),
           ) as WallpaperSelection["assets"],
         };
-        return { wallpaperSet, state: state() };
+        return { wallpaperSet, state: state(store) };
       }
       if (!row?.backgroundFile) throw new Error("Saved background not found");
       const file = await confined(
@@ -788,7 +960,7 @@ async function dispatch(
       });
       return {
         assetId: store.project!.assets.find((v) => !previous.has(v.id))?.id,
-        state: state(),
+        state: state(store),
       };
     }
     case "saveLayout": {
@@ -876,7 +1048,7 @@ async function dispatch(
     }
     case "pickDesktop": {
       if (agent) throw new Error("Select recording sources in the editor");
-      ensureIdle();
+      ensureIdle(store, agent);
       previewRequest++;
       await stopPreview();
       const sources = JSON.parse(await run(helper(), ["sources"]));
@@ -913,7 +1085,7 @@ async function dispatch(
       return true;
     case "preview": {
       if (agent) throw new Error("Preview is controlled in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const fps = captureFrameRate(a.fps);
       const request = ++previewRequest;
       previewSession = String(a.sessionId || "");
@@ -988,7 +1160,7 @@ async function dispatch(
         title: "Save reusable template in folder",
         properties: ["openDirectory", "createDirectory"],
       });
-      if (result.canceled) return state();
+      if (result.canceled) return state(store);
       const parent = result.filePaths[0];
       const folder = path.join(
         parent,
@@ -1006,28 +1178,17 @@ async function dispatch(
       });
       await connectLibrary(store.root, parent);
       libraries = await readLibraries(store.root);
-      return state();
+      return state(store);
     }
     case "agentConfig": {
       if (agent) throw new Error("Connection settings are local UI only");
       if (!mcp) throw new Error("Enable agent access first");
-      const args = [mcpScript(), "--connection", mcpFile];
-      const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
-      const value =
-        a.client === "claude"
-          ? `claude mcp add --scope user --transport stdio namicut -- node ${args.map(quote).join(" ")}`
-          : a.client === "codex"
-            ? `codex mcp add namicut -- node ${args.map(quote).join(" ")}`
-            : JSON.stringify(
-                { mcpServers: { "namicut": { command: "node", args } } },
-                null,
-                2,
-              );
+      const value = a.client === "cli" ? agentCommand() : setupText(a.client, agentConnector());
       if (a.copy) clipboard.writeText(value);
       return value;
     }
     case "state":
-      return {...state(), assetRoots: store.root ? await assetRoots(store.root) : []};
+      return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : []};
     case "motionProject": {
       const file=await approvedFile(await assetRoots(store.root),a.path);
       const stat=await fs.stat(file);if(stat.size>8_000_000)throw new Error("Composition index too large");
@@ -1044,7 +1205,7 @@ async function dispatch(
       return {id:m.id,revision:store.project!.revision,source,path:entry,compiled:!entry,package:m.package,parameters:m.parameters};
     }
     case "motionRefresh": {
-      ensureIdle();
+      ensureIdle(store, agent);
       const p=store.snapshot(), directory=store.directory;
       const m=p?.motions.find(m=>m.id===a.id);
       if (!p || p.revision!==a.revision || !m?.package) throw new Error("Read current file-backed composition before updating source");
@@ -1066,13 +1227,12 @@ async function dispatch(
       const adopt=length==="file" && plan.changed;
       await store.commit({type:"motionSourceUpdate",id:m.id,source:updated.source,package:updated.package!,mediaById,
         ...(adopt ? {duration:plan.file,clipDurations:Object.fromEntries(plan.clips.map(c=>[c.id,c.to]))} : {})},a.revision,{projectId:p.id,directory});
-      return state();
+      return state(store);
     }
     case "inspectFrame": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project || store.project.revision!==a.revision || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
-      emit({type:"review-seek",time:a.time});
-      const result=await captureReviewFrame(win,store,a.time,a.revision,true);
+      const result=await backgroundFrame(store,a.time,a.revision,ctx.owner);
       const data=await evidenceImage(store.directory,result.id,"clean");
       return {revision:a.revision,time:a.time,image:{type:"image",mimeType:"image/png",data:data.toString("base64")}};
     }
@@ -1081,7 +1241,7 @@ async function dispatch(
         ? readCatalog(store.root)
         : { folders: [], projects: {} };
     case "organize": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.root) throw new Error("Choose a workspace first");
       return store.exclusive(async () => {
         const catalog = updateCatalog(
@@ -1094,7 +1254,7 @@ async function dispatch(
       });
     }
     case "projectAction": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if (agent) throw new Error("Manage project files in the app");
       if (!store.root) throw new Error("Choose a workspace first");
       if (a.folderId && a.type === "reveal") {
@@ -1104,20 +1264,21 @@ async function dispatch(
             path.join(store.root, "NamiCut Projects"),
           ),
         );
-        return state();
+        return state(store);
       }
       if (!(await store.list()).some((p) => p.id === a.id))
         throw new Error("Project not found");
       const dir = await store.directoryFor(a.id);
       if (a.type === "reveal") {
         await shell.openPath(dir);
-        return state();
+        return state(store);
       }
       if (a.type !== "rename") throw new Error("Unknown project action");
-      if (store.project?.id === a.id)
-        await store.commit(
+      const open = ui.sessions.find((s) => s.id === a.id);
+      if (open)
+        await open.commit(
           { type: "rename", name: String(a.name || "") },
-          store.project!.revision,
+          open.project.revision,
         );
       else
         await store.exclusive(async () => {
@@ -1137,38 +1298,43 @@ async function dispatch(
           );
         });
       store.onChange();
-      return state();
+      return state(store);
     }
     case "projects":
       return store.list();
     case "workspace": {
       if (agent) throw new Error("Choose a workspace in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const result = await dialog.showOpenDialog(win, {
         title: "Choose your content workspace",
         properties: ["openDirectory", "createDirectory"],
       });
-      if (result.canceled) return state();
+      if (result.canceled) return state(store);
+      const previousRoot = store.root;
       await store.setWorkspace(result.filePaths[0]);
       libraries = await readLibraries(store.root);
+      if (store.root !== previousRoot && (await readAccess(accessFile))?.enabled) {
+        await disableMcp();
+        await writeAccess(accessFile, false, store.root);
+      }
       await atomic(path.join(app.getPath("userData"), "workspace.json"), {
         path: store.root,
       });
-      return state();
+      return state(store);
     }
     case "create":
-      ensureIdle();
+      ensureIdle(store, agent);
       await store.create(
         String(a.name || "Untitled video"),
         agent ? undefined : a.parent,
       );
-      return state();
+      return state(store);
     case "open":
-      ensureIdle();
+      ensureIdle(store, agent);
       await store.open(a.id);
-      return state();
+      return state(store);
     case "edit": {
-      ensureIdle();
+      ensureIdle(store, agent);
       const context={projectId:store.project?.id || "",directory:store.directory};
       if(store.project?.revision!==a.revision) throw new Error("Project changed. Read the current revision before editing.");
       if (a.command?.type === "reviewSave")
@@ -1193,16 +1359,16 @@ async function dispatch(
         if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
       }
       await store.commit(a.command as Command, a.revision,context);
-      return state();
+      return state(store);
     }
     case "history":
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!["undo", "redo"].includes(a.direction))
         throw new Error("Invalid history direction");
       await store.history(a.direction, a.revision);
-      return state();
+      return state(store);
     case "import": {
-      ensureIdle();
+      ensureIdle(store, agent);
       if(a.mode!==undefined && !["copy","linked"].includes(a.mode))throw new Error("Import mode must be copy or linked");
       let files = a.files;
       if (!agent && !files) {
@@ -1228,26 +1394,26 @@ async function dispatch(
             },
           ],
         });
-        if (result.canceled) return state();
+        if (result.canceled) return state(store);
         files = result.filePaths;
         if(a.mode==="linked")for(const file of files)await grantAssetRoot(store.root,file,true);
       }
       if (!Array.isArray(files) || !files.length || files.length > 100)
         throw new Error("Choose 1 to 100 files");
-      await job("Importing media…", () =>
+      await job(store, "Importing media…", () =>
         store.importFiles(files, a.revision, { trusted: !agent, mode:a.mode }),
       );
-      return state();
+      return state(store);
     }
     case "motionFile": {
       if(agent)throw new Error("Use editor_add_motion with approved paths");
-      ensureIdle(); if(!store.project)throw new Error("Open a project first");
+      ensureIdle(store, agent); if(!store.project)throw new Error("Open a project first");
       const revision=store.project.revision;
       const folder=await dialog.showOpenDialog(win,{title:"Choose the composition project folder",properties:["openDirectory"]});
-      if(folder.canceled)return state();
+      if(folder.canceled)return state(store);
       await grantAssetRoot(store.root,folder.filePaths[0]);
       const entry=await dialog.showOpenDialog(win,{title:"Choose the HTML component",defaultPath:folder.filePaths[0],properties:["openFile"],filters:[{name:"HTML composition",extensions:["html"]}]});
-      if(entry.canceled)return state();
+      if(entry.canceled)return state(store);
       const script=await dialog.showOpenDialog(win,{title:"Choose local GSAP (Cancel if this component does not use GSAP)",properties:["openFile"],filters:[{name:"Local GSAP",extensions:["js"]}]});
       const scripts:Record<string,string>={};
       if(!script.canceled){
@@ -1257,13 +1423,13 @@ async function dispatch(
         if(!version)throw new Error("Select an identifiable local GSAP build");
         scripts[`https://cdn.jsdelivr.net/npm/gsap@${version}/dist/gsap.min.js`]=script.filePaths[0];
       }
-      await job("Preparing editable component…",()=>addMotion({path:entry.filePaths[0],projectRoot:folder.filePaths[0],scripts,revision,start:a.start || 0,trackId:a.trackId}));
-      return state();
+      await job(store, "Preparing editable component…",()=>addMotion(store, {path:entry.filePaths[0],projectRoot:folder.filePaths[0],scripts,revision,start:a.start || 0,trackId:a.trackId}));
+      return state(store);
     }
     case "motion":
-      ensureIdle();
-      await addMotion(a);
-      return state();
+      ensureIdle(store, agent);
+      await addMotion(store, a);
+      return state(store);
     case "library": {
       if (agent) throw new Error("Connect folders in the app");
       if (!store.root) throw new Error("Choose a workspace first");
@@ -1277,7 +1443,7 @@ async function dispatch(
         libraries = await readLibraries(store.root);
         store.onChange();
       }
-      return state();
+      return state(store);
     }
     case "python": {
       if (agent) throw new Error("Choose local tools in the app");
@@ -1292,14 +1458,14 @@ async function dispatch(
         });
         store.onChange();
       }
-      return state();
+      return state(store);
     }
     case "sources":
       if (agent) throw new Error("Select recording sources in the app");
       return JSON.parse((await run(helper(), ["sources"])).trim());
     case "capture": {
       if (agent) throw new Error("Start recording in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       if (!store.project) throw new Error("Create a project first");
       const fps = captureFrameRate(a.fps);
       previewRequest++;
@@ -1308,6 +1474,7 @@ async function dispatch(
       await fs.mkdir(captureDirectory, { recursive: true });
       captureProject = store.project.id;
       captureRevision = store.project.revision;
+      const recording = ui.view(captureProject);
       capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
       capturing = true;
       store.onChange();
@@ -1339,13 +1506,13 @@ async function dispatch(
               const offsets = Object.fromEntries(
                 files.map((f: any) => [f.name, Math.max(0, f.offset)]),
               );
-              if (store.project?.id !== captureProject)
+              if (recording.project?.id !== captureProject)
                 throw new Error(
                   "Recording saved, but project changed. Import it from the recordings folder.",
                 );
               if (files.length)
-                await job("Saving take…", () =>
-                  store.importFiles(
+                await job(recording, "Saving take…", () =>
+                  recording.importFiles(
                     files.map((f: any) => path.join(captureDirectory, f.name)),
                     captureRevision,
                     {
@@ -1367,8 +1534,8 @@ async function dispatch(
                   ),
                 );
               store.onChange();
-              const take = store.project?.takes.at(-1);
-              const last = store.project?.clips
+              const take = recording.project?.takes.at(-1);
+              const last = recording.project?.clips
                 .filter((c) => files.some((f: any) => c.name === f.name))
                 .at(-1);
               emit({
@@ -1416,13 +1583,13 @@ async function dispatch(
           fps,
         }) + "\n",
       );
-      return state();
+      return state(store);
     }
     case "captureControl":
       if (agent || !capture || !["pause", "resume", "stop"].includes(a.action))
         throw new Error("No active recording");
       capture.stdin.write(JSON.stringify({ action: a.action }) + "\n");
-      return state();
+      return state(store);
     case "exportList":
       return exportJobs.list(store.root);
     case "exportJobStatus":
@@ -1456,7 +1623,7 @@ async function dispatch(
           defaultPath: path.basename(file),
         });
         if (choice.canceled || !choice.filePath) return null;
-        const actual = await deliveryDestination(choice.filePath);
+        const actual = await deliveryDestination(store, choice.filePath);
         if (
           actual === j.projectDirectory ||
           actual.startsWith(j.projectDirectory + path.sep)
@@ -1573,13 +1740,13 @@ async function dispatch(
         file: completed.result!.file,
         delivery: completed.result!.delivery,
         projectId: j.projectId,
-        state: state(),
+        state: state(store),
       };
     }
     case "copyExport": {
       if (agent || !store.project)
         throw new Error("Save a delivery copy in the app");
-      ensureIdle();
+      ensureIdle(store, agent);
       const source = await resolveExportPath(store.directory, a.id);
       const r = await dialog.showSaveDialog(win, {
         title: "Save a delivery copy",
@@ -1589,7 +1756,7 @@ async function dispatch(
         ),
       });
       if (r.canceled || !r.filePath) return null;
-      const actual = await deliveryDestination(r.filePath);
+      const actual = await deliveryDestination(store, r.filePath);
       // A delivery copy must never overwrite project data, sources or version history.
       if (
         actual === store.directory ||
@@ -1611,13 +1778,13 @@ async function dispatch(
       return actual;
     }
     case "transcriptImport": {
-      ensureIdle();
+      ensureIdle(store, agent);
       const result = agent ? {canceled:false,filePaths:[await approvedFile(await assetRoots(store.root),a.path)]} : await dialog.showOpenDialog(win, {
         title: "Import word-timed transcript JSON",
         properties: ["openFile"],
         filters: [{ name: "Transcript JSON", extensions: ["json"] }],
       });
-      if (result.canceled) return state();
+      if (result.canceled) return state(store);
       if((await fs.stat(result.filePaths[0])).size>8_000_000)throw new Error("Transcript exceeds 8 MB");
       const raw = JSON.parse(await fs.readFile(result.filePaths[0], "utf8"));
       const entries =
@@ -1637,7 +1804,7 @@ async function dispatch(
         { type: "transcript", assetId: a.assetId, words },
         a.revision,
       );
-      return state();
+      return state(store);
     }
     case "transcribe": {
       if (agent) throw new Error("Run transcription in the editor");
@@ -1645,13 +1812,13 @@ async function dispatch(
       const id = store.project.id;
       const file = await store.assetPath(a.assetId),
         revision = store.project.revision;
-      await job("Transcribing locally…", async () => {
+      await job(store, "Transcribing locally…", async () => {
         const entries = await transcribeLocal(
           file,
           a.modelId || "small",
           path.join(store.directory, ".cache"),
           (message) => {
-            busy = message;
+            store.busy = message;
             store.onChange();
           },
         );
@@ -1673,22 +1840,142 @@ async function dispatch(
           revision,
         );
       });
-      return state();
+      return state(store);
     }
     case "reveal":
       if (agent) throw new Error("Not available");
       if (store.directory)
         shell.showItemInFolder(path.join(store.directory, "project.nami.json"));
       return;
+    case "agents":
+      if (agent) throw new Error("Not available to agents");
+      return agentRows();
+    case "agentStop":
+      if (agent) throw new Error("Only the user can stop an agent");
+      agents.stop(String(a.id));
+      frames.cancel(String(a.id));
+      return agentRows();
+    case "agentClear":
+      if (agent) throw new Error("Not available to agents");
+      agents.clear(String(a.id));
+      return agentRows();
+    case "agentApps":
+      if (agent) throw new Error("Not available to agents");
+      return agentApps();
+    case "agentConnect":
+    case "agentDisconnect": {
+      // The user clicked Connect/Disconnect and confirmed the exact change in the app.
+      if (agent) throw new Error("Only the user can connect or disconnect agent apps");
+      if (!AGENT_APP_IDS.includes(a.id)) throw new Error("Unknown agent app");
+      if (method === "agentConnect") await connectApp(a.id as AgentAppId, appDeps(), agentConnector());
+      else await disconnectApp(a.id as AgentAppId, appDeps());
+      return agentApps();
+    }
+    case "changes": {
+      if (agent) throw new Error("Not available to agents");
+      const open = ui.sessions.find((s) => s.id === a.projectId);
+      // Read after any change-list writes already queued for this project.
+      return open
+        ? open.exclusive(() => readChanges(open.directory))
+        : readChanges(await ui.directoryFor(String(a.projectId)));
+    }
     case "mcp":
       if (agent) throw new Error("Enable agent access in the app");
       if (a.enabled) await enableMcp();
       else await disableMcp();
+      // The user's choice survives quit and relaunch; quitting alone never turns it off.
+      await writeAccess(accessFile, !!a.enabled, store.root);
       store.onChange();
-      return state();
+      return state(store);
     default:
       throw new Error("Unknown editor operation");
   }
+}
+/** One agent tool call: identify the session, pick its project, enforce one editor per project. */
+async function agentCall(sessionId: string, client: string, name: string, args: any) {
+  if (name === "agent_release") {
+    agents.close(sessionId);
+    return { ok: true };
+  }
+  const method = TOOL_METHODS[name];
+  if (!method) throw new Error("Unknown tool");
+  const session = agents.touch(sessionId, client);
+  appLastUsed.set(session.client, Date.now());
+  const meta = (summary?: unknown) => ({
+    author: { kind: "agent" as const, client: session.client, sessionId: session.id },
+    summary: typeof summary === "string" ? summary : undefined,
+  });
+  if (method === "guide") return { guide: AGENT_GUIDE };
+  if (method === "projects")
+    return (await ui.list()).map((r) => ({
+      ...r,
+      shown: r.id === ui.displayedId,
+      pinned: r.id === session.projectId,
+      editingAgent: agents.writer(r.id)?.client ?? null,
+    }));
+  if (method === "open" || method === "create") {
+    const view =
+      method === "open"
+        ? await ui.load(String(args.id || ""), meta())
+        : await ui.createHidden(String(args.name || "Untitled video"), meta());
+    agents.pin(session, view.project!.id);
+    return agentState(view, session, `Pinned to "${view.project!.name}". The user's screen did not change.`);
+  }
+  if (method === "exportSubmit" || method === "export")
+    return dispatch(method, { ...args, projectId: args.projectId || session.projectId || undefined }, true);
+  if (!PROJECT_METHODS.has(method)) return dispatch(method, args, true);
+  const nameOf = (id: string) => `"${ui.sessions.find((s) => s.id === id)?.project.name || id}"`;
+  const { projectId, pinnedNow } = agents.resolve(
+    session,
+    args.projectId ? String(args.projectId) : undefined,
+    ui.displayedId,
+    nameOf,
+  );
+  const view = await ui.load(projectId, meta(args.summary));
+  if (method === "show") {
+    await ui.open(projectId);
+    return { shownProjectId: projectId };
+  }
+  const { projectId: _target, summary, ...rest } = args;
+  const checking = method === "inspectFrame" || method === "reviewResult";
+  const before = { state: session.state, activity: session.activity };
+  if (WRITE_METHODS.has(method)) {
+    agents.claimWrite(session, projectId, nameOf(projectId));
+    agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
+  } else if (checking) agents.activity(session, "checking", "Checking frames");
+  try {
+    const result = await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
+    // Review progress: reading a packet starts Working; answering notes finishes it.
+    if (method === "reviewPacket" && result?.notes)
+      agents.takeTask(session, projectId, String(rest.packetId), result.notes.map((n: { id: string }) => n.id));
+    if (method === "reviewResult") agents.answer(session, [String(rest.noteId)], 1);
+    if (method === "reviewReport")
+      agents.answer(
+        session,
+        rest.notes.map((n: { noteId: string }) => n.noteId),
+        rest.notes.filter((n: { outcome: string }) => n.outcome === "addressed").length,
+      );
+    const note = pinnedNow
+      ? `Pinned to ${nameOf(projectId)}, the video on screen at your first call. Later screen changes won't move you; call editor_open to switch.`
+      : undefined;
+    if (method === "state") return agentState(view, session, note, result);
+    return note && result && typeof result === "object" ? { ...result, note } : result;
+  } finally {
+    if (checking) agents.activity(session, before.state === "checking" ? "idle" : before.state, before.activity);
+  }
+}
+function agentState(view: ProjectStore, session: AgentSession, note?: string, base?: any) {
+  return {
+    ...(base ?? state(view)),
+    agent: {
+      sessionId: session.id,
+      client: session.client,
+      pinnedProjectId: session.projectId,
+      shownProjectId: ui.displayedId,
+      editingAgent: agents.writer(session.projectId)?.client ?? null,
+    },
+    ...(note ? { note } : {}),
+  };
 }
 async function enableMcp() {
   if (mcp) return;
@@ -1720,32 +2007,11 @@ async function enableMcp() {
           if (data.length > 3_000_000) throw new Error("Request too large");
         }
         const { name, args } = JSON.parse(data);
-        const mapping: Record<string, string> = {
-          editor_state: "state",
-          editor_projects: "projects",
-          editor_create: "create",
-          editor_open: "open",
-          editor_import: "import",
-          editor_edit: "edit",
-          editor_add_motion: "motion",
-          editor_motion_source: "motionSource",
-          editor_motion_project: "motionProject",
-          editor_import_transcript: "transcriptImport",
-          editor_update_motion_source: "motionRefresh",
-          editor_frame: "inspectFrame",
-          editor_history: "history",
-          editor_export: "export",
-          editor_export_submit: "exportSubmit",
-          editor_export_status: "exportJobStatus",
-          editor_export_list: "exportList",
-          editor_export_cancel: "exportCancel",
-          editor_export_retry: "exportRetry",
-          editor_review_packet: "reviewPacket",
-          editor_review_image: "reviewImage",
-          editor_review_frame: "reviewResult",
-        };
-        if (!mapping[name]) throw new Error("Unknown tool");
-        const result = await dispatch(mapping[name], args, true);
+        // Connectors from before agent sessions send no session; they share one.
+        const sessionId = String(req.headers["x-namicut-session"] || "legacy").slice(0, 80);
+        let client = "";
+        try { client = decodeURIComponent(String(req.headers["x-namicut-client"] || "")); } catch {}
+        const result = await agentCall(sessionId, agentName(client), name, args || {});
         res.setHeader("content-type", "application/json");
         // Keep large executable sources out of routine model responses; explicit source retrieval remains available.
         res.end(JSON.stringify(result, (key,value) => name!=="editor_motion_source" && key==="source" && typeof value==="string" && value.length>1000 ? `[${value.length} characters; use editor_motion_source]` : value));
@@ -1764,7 +2030,6 @@ async function enableMcp() {
   const address = mcp.address();
   if (!address || typeof address === "string")
     throw new Error("Could not start agent bridge");
-  mcpFile = path.join(app.getPath("userData"), "mcp-connection.json");
   await atomic(mcpFile, {
     url: `http://127.0.0.1:${address.port}/tools`,
     token,
@@ -1773,7 +2038,9 @@ async function enableMcp() {
 async function disableMcp() {
   mcp?.close();
   mcp = null;
-  if (mcpFile) await fs.rm(mcpFile, { force: true });
+  // Turning access off ends every agent session; finished work stays listed for the user.
+  for (const row of agents.rows()) agents.close(row.id);
+  await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => stopPreview());
 let motionRuntime: string | undefined;
@@ -1935,6 +2202,9 @@ app.whenReady().then(async () => {
     }
   }
   libraries = await readLibraries(store.root);
+  // Access the user left on comes back with a fresh port and key; configured agents reconnect.
+  if (shouldRestore(await readAccess(accessFile), store.root))
+    await enableMcp().catch((e) => console.error("Agent access could not restart", e));
   if (process.env.NAMI_PYTHON)
     await atomic(path.join(app.getPath("userData"), "tools.json"), {
       pythonPath,
@@ -1983,5 +2253,10 @@ let exportQuitApproved=false,exportQuitPrompt=false;
 app.on("before-quit", (event) => {
   if(exportJobs.hasActive()&&!exportQuitApproved){event.preventDefault();if(exportQuitPrompt)return;exportQuitPrompt=true;void dialog.showMessageBox(win,{type:"question",message:"Exports are still running",detail:"Quitting stops local exports. You can retry interrupted jobs next time.",buttons:["Keep app open","Quit and stop exports"],defaultId:0,cancelId:0}).then(async answer=>{if(answer.response===1){await exportJobs.shutdown();exportQuitApproved=true;app.quit();}}).finally(()=>{exportQuitPrompt=false;});return;}
 
-  if (!capturing) void disableMcp();
+  if (!capturing) {
+    // Remove the connection file before the process exits; the access preference stays.
+    mcp?.close();
+    mcp = null;
+    rmSync(mcpFile, { force: true });
+  }
 });

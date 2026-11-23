@@ -68,7 +68,8 @@ import "./transcript.css";
 import "./editor-theme.css";
 import "./review.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
-import { Splitter, Waveform, AgentSetup, TemplateCard } from "./workspace-ui";
+import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
+import { AgentsPanel, AgentBar, ConnectAgents, agentOn, isWorking, type AgentRow, type ChangeEntry } from "./agents-ui";
 declare global {
   interface Window {
     nami: {
@@ -88,6 +89,7 @@ type State = {
   busy: string;
   mcpEnabled: boolean;
   mcpCommand: string;
+  agents?: AgentRow[];
   libraries?: { path: string; guides: { name: string; text: string }[] }[];
   pythonPath?: string;
   templates: { id: string; name: string; description: string }[];
@@ -324,6 +326,19 @@ function App() {
     return () => observer.disconnect();
   }, [home, overview]);
   const p = state.project;
+  const [changes, setChanges] = useState<ChangeEntry[]>([]);
+  const projectIdRef = useRef<string | undefined>(undefined);
+  projectIdRef.current = p?.id;
+  const loadChanges = (projectId?: string) => {
+    if (!projectId) return setChanges([]);
+    void window.nami
+      .call("changes", { projectId })
+      .then((v) => projectIdRef.current === projectId && setChanges(v || []))
+      .catch(() => setChanges([]));
+  };
+  useEffect(() => loadChanges(p?.id), [p?.id]);
+  const lastChange = changes.findLast((c) => !c.undone);
+  const onScreenAgent = agentOn(state.agents, p?.id);
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
   const total = p ? duration(p) : 0;
@@ -541,6 +556,8 @@ function App() {
   useEffect(() => {
     void send("state");
     return window.nami.subscribe((e) => {
+      if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
+      if (e.type === "changes" && e.projectId === projectIdRef.current) loadChanges(e.projectId);
       if (e.type === "review-seek") { seekGeneration.current++; reviewPlaybackEnd.current=null; setPlaying(false); setTime(e.time); }
       if(e.type === "exportJobs"){const previous=stateRef.current;const completed=e.jobs.some((j:any)=>j.stage==="completed"&&j.projectId===previous.project?.id&&previous.exportJobs?.find((old:any)=>old.id===j.id)?.stage!=="completed");setState((old:any)=>{const next={...old,exportJobs:e.jobs};stateRef.current=next;return next;}); if(completed)void window.nami.call("delivery").then(setDelivery).catch(()=>{});}
       if (e.type === "state") {
@@ -887,7 +904,7 @@ function App() {
             aria-label={
               settingsPanel === "models"
                 ? "Transcription models"
-                : "Agent connections"
+                : "Connect your agents"
             }
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -898,7 +915,7 @@ function App() {
               <h2>
                 {settingsPanel === "models"
                   ? "Transcription models"
-                  : "Agent connections"}
+                  : "Connect your agents"}
               </h2>
               <button
                 aria-label="Close settings"
@@ -910,7 +927,7 @@ function App() {
             {settingsPanel === "models" ? (
               <TranscriptionTools assetIds={[]} busy={busy} send={send} />
             ) : (
-              <AgentSetup
+              <ConnectAgents
                 enabled={state.mcpEnabled}
                 workspace={state.workspace}
                 send={send}
@@ -975,7 +992,7 @@ function App() {
               send("history", { direction: "undo", revision: p?.revision })
             }
             disabled={!state.canUndo || busy}
-            title="Undo"
+            title={lastChange ? `Undo “${lastChange.summary}” (${lastChange.author.kind === "agent" ? lastChange.author.client : "you"})` : "Undo"}
           >
             <Icon name="undo" />
           </button>
@@ -998,6 +1015,7 @@ function App() {
           <ProjectNavigation
             workspace={state.workspace}
             projects={projects}
+            agents={state.agents || []}
             current={home ? undefined : p?.id}
             busy={busy}
             send={send}
@@ -1058,6 +1076,7 @@ function App() {
           )}
           {home && (
             <WorkspaceHome
+              agents={state.agents || []}
               openFolder={async (id) => {
                 if (await send("openProjectFolder", { id })) {
                   setProjects((await send("projects")) || []);
@@ -1161,6 +1180,15 @@ function App() {
               }}
             />}
             <main className="viewer">
+              {onScreenAgent && (
+                <AgentBar
+                  row={onScreenAgent}
+                  lastChange={lastChange?.author.kind === "agent" ? lastChange.summary : undefined}
+                  onSeeChanges={() => setRight("agent")}
+                  onReview={() => { setReview(true); setPlaying(false); setRight("review"); }}
+                  onStop={() => send("agentStop", { id: onScreenAgent.id })}
+                />
+              )}
               <div className="viewer-toolbar">
                 <div>
                   <span className="breadcrumb">PROJECT</span>
@@ -1807,13 +1835,22 @@ function App() {
                 </>
               )}
               {right === "agent" && (
-                <AgentSetup
+                <AgentsPanel
                   enabled={state.mcpEnabled}
-                  workspace={state.workspace}
+                  agents={state.agents || []}
+                  projectId={p?.id}
+                  changes={changes}
+                  canUndo={state.canUndo && !busy}
                   send={send}
+                  onView={async (id) => {
+                    setPlaying(false);
+                    if (await send("open", { id })) setHome(false);
+                  }}
+                  onUndo={() => send("history", { direction: "undo", revision: p?.revision })}
+                  onManage={() => setSettingsPanel("agents")}
                 />
               )}
-              {p && <ReviewWorkspace key={p.id} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+              {p && <ReviewWorkspace key={p.id} agents={state.agents || []} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>
           </div>
@@ -2335,9 +2372,14 @@ function App() {
             <button onClick={() => send("reveal")} disabled={!p}>
               Show project folder ↗
             </button>
-            <span>
-              {state.mcpEnabled ? "Agent access enabled" : "Agent access off"}
-            </span>
+            <button
+              className={`agents-status ${state.mcpEnabled ? "on" : ""}`}
+              onClick={() => { setHome(false); setOverview(false); setRight("agent"); }}
+            >
+              {state.mcpEnabled
+                ? `● Agents on · ${(state.agents || []).filter(isWorking).length} working`
+                : "Agent access off"}
+            </button>
           </footer>
         </div>
       </div>

@@ -139,13 +139,42 @@ Layout presets affect the selected timeline section. Saved layouts retain screen
 
 ## Agent connection
 
-Choose Claude Code, Codex or a generic local MCP client in Agents. Enable access, then use Copy
-setup command (CLI clients) or Copy configuration (JSON clients). Run the command yourself or add
-the JSON to the client settings. Keep this app open. Hosted chat clients cannot directly use this
-local stdio connection. An enabled bridge is not labelled as a connected agent.
-The app never edits agent settings. The connector is a standalone bundled Node script, even in
-the packaged app. A private connection file contains the random loopback token. Never share it.
-Disabling the connection removes it; each app run generates a new token.
+Open Agents → Manage (or Settings → Agent connections). Turn on agent access, then click Connect on
+Claude Code, Codex, Antigravity, Grok or Kimi. NamiCut lists only apps it finds on this Mac. Connect
+shows exactly what it will add and asks first; it then uses the app's own `mcp add` command
+(`claude`, `codex`, `agy`, `grok`) or, for Kimi, adds one entry to `~/.kimi-code/mcp.json`
+(keeping a `.before-namicut` backup). Nothing else in the app's settings changes. Restart the agent
+app once afterwards. Disconnect removes only that entry. "Any other agent" copies an MCP block to
+paste yourself. Keep NamiCut open. Hosted chat clients cannot use this local connection yet.
+NamiCut changes an agent app's settings only after you click Connect or Disconnect and confirm. The connector runs inside the NamiCut binary in Node mode
+(`ELECTRON_RUN_AS_NODE=1`), so agents need no separate Node install; older `node … mcp.cjs`
+setups keep working. A private connection file contains the random loopback token. Never share it.
+Access you turn on is remembered for that workspace: each launch starts a fresh bridge with a new
+token and rewrites the same connection file, so configured agents reconnect without new setup.
+Quitting removes the file but keeps the choice. Turning access off, or switching workspace, keeps
+it off after restart. While NamiCut is closed, agents get "NamiCut isn't running" instead of a
+network error.
+
+Several agents can work at once. Each connector process is one agent session, named after the
+agent app (Claude Code, Codex, Antigravity, Grok, Kimi or the client's own name). `editor_open`
+and `editor_create` pin a session to a project without changing the user's screen; every project
+tool then targets that project even while the user looks at another one. Project tools accept
+an optional `projectId`; one that differs from the pin is refused instead of silently switching.
+A session that never names a project is pinned once to the project on screen at its first call.
+`editor_show` changes the screen and is meant only for when the user asks. One agent edits a
+project at a time; a second agent gets a clear "being edited by …" error until the first is
+stopped, idle for 10 minutes or closed. The user's own edits are never blocked; agents re-read
+after a "Project changed" error. Edits may carry a one-sentence `summary`; NamiCut keeps a
+per-project change list (`.namicut/changes.json`, last 200 entries, project file unchanged) with
+who changed what and which changes were undone. The Agents tab lists only agents' changes (newest five, "Show all" for the rest), and offers Undo only when the newest change is an agent's, because undo always takes back the newest change. `editor_guide` returns the working rules.
+
+Agents that can run commands but do not speak MCP can use the `namicut` command
+(`NamiCut.app/Contents/Resources/bin/namicut`; the Connect window's "Any other agent" shows the
+exact path): `namicut guide`, `namicut tools`, `namicut call <tool> '<json>'`. It runs with the
+app's own Node runtime and uses the same tools, pins and edit lock. Each call is its own session
+unless `NAMICUT_SESSION` is set, so pass `projectId` on every project call; frame pictures are
+written to a temporary PNG file and its path is printed.
+Each open project has its own undo history, so switching the screen no longer clears it.
 
 `editor_state` supplies the current project, revision, connected library guidance and capabilities.
 Read it before edits. `editor_edit` accepts the commands defined in `packages/project-core/index.ts`.
@@ -170,11 +199,18 @@ Saved notes retain the clean PNG, marked PNG, optional crop/reference, normalize
 
 - `editor_review_packet {packetId}` for the saved notes and relevant timeline/transcript context.
 - `editor_review_image {packetId,noteId,kind}` for actual PNG image content (`clean`, `marked`, `crop`, `reference`).
-- `editor_review_frame {noteId,revision}` to seek the visible editor, wait for the requested composed frame, return current PNG pixels and mark that specific note Needs your review.
+- `editor_review_frame {noteId,revision}` to draw the current composed result for that note in the background, return the PNG and mark the note Needs your review.
+- `editor_frame {time,revision}` to look at any composed frame.
+
+Agent frames are drawn by a hidden worker with the export engine (footage, layout, graphics, captions), so they work while NamiCut is covered, minimised or showing another video, and never move the user's playhead. Pictures are up to 1600 px on the long edge; on the development Mac a first frame took 1.4–4.8 s and a repeated frame about 0.7–1.2 s, and a frame matched the exported frame at 46 dB PSNR. Frames run one at a time; Stop cancels a stopped agent's waiting frames. The worker keeps copy-on-write copies of a project's frame media under the app profile (`frames/projects/`), which use extra disk space only when the media is on a disk without clone support.
+
+Agents answer a packet with `editor_review_report {revision, packetId?, notes:[{noteId, outcome: addressed|blocked|open, reason?}]}`: addressed notes get a result drawn in the background and become Ready for you; blocked notes need a reason and stay To do with it; open means not done. A chat message saying "done" does not change any note. While an agent holds a packet it has read, its notes show as Working; that state lives with the agent session (not in the project file), so reading notes never changes the project revision, and it ends when the agent answers, is stopped or closes.
+
+Done notes stay Done and Ready notes stay Ready after later edits; they are flagged "changed since" instead of reopening. A changed Ready result must be redrawn before approval. Each note keeps up to ten earlier results. Done notes cannot be prepared again or reported on until the user reopens them.
 
 Only the user accepts a fix, requests another change or reopens it. Agents use the normal revision-checked edit commands and shared undo history; they cannot use `reviewSave`, `reviewStatus` or legacy `resolve` through `editor_edit`. Legacy `comment` remains available for text-only notes. Shared undo reverses the latest command, including note/status commands, rather than selectively reverting an older agent edit over newer changes.
 
-Current limits: evidence is **preview-resolution**, with dimensions recorded, and requires the visible desktop editor. Capture waits for seek readiness and rejects loading/error/stale frames instead of exporting the video. Arbitrary motion-element picking, automatic object tracking, in-app multi-model chat and automatic agent dispatch are not implemented. References are PNG/JPEG/WebP images only. Unreferenced capture files from cancelled drafts or failed saves are currently retained; no automatic evidence cleanup runs. A synthetic 21-minute 48-second project with 192 clips, 5,700 transcript words and 120 review notes was tested on the development Mac. With transcript and Review open, four consecutive 20-second playback samples reached approximately 17.7 ms p95 UI frame intervals after removing repeated deep clip comparisons and shipping the production React runtime. This measures an 80-second section of the long project, not a full-duration endurance or perceptual audio/video certification; broader device testing remains necessary. Test connections do not configure a user's external agent or enable paid generation.
+Current limits: notes the user captures are **preview-resolution** pictures of the visible editor, with dimensions recorded. Capture waits for seek readiness and rejects loading/error/stale frames instead of exporting the video. Arbitrary motion-element picking, automatic object tracking, in-app multi-model chat and automatic agent dispatch are not implemented. References are PNG/JPEG/WebP images only. Unreferenced capture files from cancelled drafts or failed saves are currently retained; no automatic evidence cleanup runs. A synthetic 21-minute 48-second project with 192 clips, 5,700 transcript words and 120 review notes was tested on the development Mac. With transcript and Review open, four consecutive 20-second playback samples reached approximately 17.7 ms p95 UI frame intervals after removing repeated deep clip comparisons and shipping the production React runtime. This measures an 80-second section of the long project, not a full-duration endurance or perceptual audio/video certification; broader device testing remains necessary. Test connections do not configure a user's external agent or enable paid generation.
 
 ## Boundaries of this development version
 

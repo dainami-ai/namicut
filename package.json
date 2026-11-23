@@ -60,6 +60,14 @@
         "to": "mcp.cjs"
       },
       {
+        "from": "dist/cli.cjs",
+        "to": "cli.cjs"
+      },
+      {
+        "from": "assets/bin/namicut",
+        "to": "bin/namicut"
+      },
+      {
         "from": "scripts/transcribe.py",
         "to": "transcribe.py"
       },

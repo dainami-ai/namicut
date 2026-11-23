@@ -113,201 +113,48 @@ export function binary(name: string) {
     (["darwin"].includes(process.platform) ? `/opt/homebrew/bin/${name}` : name)
   );
 }
-export class ProjectStore {
-  root = "";
-  directory = "";
-  project: Project | null = null;
+/** Who made a change, and the short sentence the user sees for it. */
+export type ChangeMeta = {
+  author: { kind: "user" | "agent"; client?: string; sessionId?: string };
+  summary?: string;
+};
+export type SessionChange = {
+  kind: "commit" | "undo" | "redo";
+  command?: string;
+  revision: number;
+  meta?: ChangeMeta;
+};
+/** One open project: its own file, undo history, queue and long-running label. */
+export class ProjectSession {
   past: Project[] = [];
   future: Project[] = [];
+  busy = "";
+  lastUsed = Date.now();
   private tail: Promise<unknown> = Promise.resolve();
-  onChange = () => {};
+  constructor(
+    private readonly workspace: Workspace,
+    readonly directory: string,
+    public project: Project,
+  ) {}
+  get id() {
+    return this.project.id;
+  }
+  get idle() {
+    return !this.busy && this.pending === 0;
+  }
+  private pending = 0;
   exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const work = this.tail.then(fn);
+    this.pending++;
+    this.lastUsed = Date.now();
+    const work = this.tail.then(fn).finally(() => this.pending--);
     this.tail = work.catch(() => {});
     return work;
   }
   snapshot() {
-    return this.project ? structuredClone(this.project) : null;
+    return structuredClone(this.project);
   }
-  async setWorkspace(root: string) {
+  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta) {
     return this.exclusive(async () => {
-      this.root = await fs.realpath(root);
-      this.directory = "";
-      this.project = null;
-      this.past = [];
-      this.future = [];
-      await fs.mkdir(path.join(root, ".nami-editor"), { recursive: true });
-      await confined(this.root, path.join(root, ".nami-editor"));
-      const config = path.join(root, ".nami-editor", "workspace.json");
-      try {
-        await fs.access(config);
-      } catch {
-        await atomic(config, {
-          schemaVersion: 1,
-          libraryFolders: [],
-          projectsFolder: "NamiCut Projects",
-        });
-      }
-      this.onChange();
-      return this.list();
-    });
-  }
-  async list() {
-    if (!this.root) return [];
-    const rows = [];
-    for (const [id, relative] of Object.entries(
-      await discoverLocations(this.root),
-    )) {
-      try {
-        const dir = await confined(this.root, path.join(this.root, relative));
-        const p = JSON.parse(
-          await fs.readFile(
-            await confined(dir, path.join(dir, "project.nami.json")),
-            "utf8",
-          ),
-        );
-        validate(p);
-        if (p.id !== id)
-          throw new Error("Project identity differs from its registry");
-        const draft = await readDraft(dir);
-        const delivery = await readDelivery(dir);
-        const hasPreview =
-          delivery.exports.some((r) => !r.kind || r.kind === "video") ||
-          p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
-        rows.push({
-          hasPreview,
-          exportCount: delivery.exports.length,
-          hasFinal: !!delivery.finalExportId,
-          id,
-          name: p.name,
-          updatedAt: p.updatedAt,
-          directory: dir,
-          relative,
-          scenes: p.scenes?.length || 0,
-          takes: p.takes.length,
-          sources: p.assets.length,
-          stage: draft.stage,
-        });
-      } catch (e) {
-        rows.push({
-          id,
-          name: path.basename(relative),
-          updatedAt: "",
-          directory: path.join(this.root, relative),
-          relative,
-          unavailable: String(e),
-          stage: "Planning",
-        });
-      }
-    }
-    return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  }
-  async directoryFor(id: string) {
-    if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
-    const locations = await discoverLocations(this.root);
-    if (!locations[id]) throw new Error("Project not found");
-    return confined(this.root, path.join(this.root, locations[id]));
-  }
-  async create(name: string, parent?: string) {
-    return this.exclusive(async () => {
-      if (!this.root) throw new Error("Choose a workspace folder first");
-      await fs.mkdir(path.join(this.root, "NamiCut Projects"), {
-        recursive: true,
-      });
-      await confined(this.root, path.join(this.root, "NamiCut Projects"));
-      if (parent) {
-        const selected = await confined(this.root, parent);
-        if (
-          selected === path.join(this.root, ".nami-editor") ||
-          selected.startsWith(
-            path.join(this.root, ".nami-editor") + path.sep,
-          ) ||
-          (await this.list()).some(
-            (p) =>
-              selected === p.directory ||
-              selected.startsWith(p.directory + path.sep),
-          )
-        )
-          throw new Error(
-            "Choose a content folder outside existing NamiCut projects and workspace metadata",
-          );
-      }
-      const p = createProject(name);
-      const slug =
-        name
-          .normalize("NFKD")
-          .replace(/[^a-zA-Z0-9_-]+/g, "-")
-          .replace(/^-|-$/g, "")
-          .slice(0, 60) || "video";
-      const base = parent
-        ? await confined(this.root, parent)
-        : path.join(this.root, "NamiCut Projects");
-      const d = path.join(
-        base,
-        parent ? "NamiCut Project" : `${slug}--${p.id.slice(0, 8)}`,
-      );
-      await fs.mkdir(d); // Never merge into an existing folder.
-      await confined(this.root, d);
-      await fs.mkdir(path.join(d, "media"), { recursive: true });
-      await fs.mkdir(path.join(d, "motion"), { recursive: true });
-      await fs.mkdir(path.join(d, "exports"), { recursive: true });
-      await atomic(path.join(d, "project.nami.json"), p);
-      await registerLocation(this.root, p.id, d);
-      this.directory = d;
-      this.project = p;
-      this.past = [];
-      this.future = [];
-      this.onChange();
-      return this.snapshot();
-    });
-  }
-  async open(id: string) {
-    return this.exclusive(async () => {
-      if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
-      const d = await this.directoryFor(id);
-      const p = JSON.parse(
-        await fs.readFile(
-          await confined(this.root, path.join(d, "project.nami.json")),
-          "utf8",
-        ),
-      );
-      const upgraded = upgradeProject(p);
-      validate(upgraded);
-      if (upgraded.id !== id)
-        throw new Error("Project identity differs from its registry");
-      for (const a of p.assets) {
-        if(a.linked)continue;
-        try {
-          await confined(d, path.resolve(d, a.path));
-        } catch (e: any) {
-          if (e.code !== "ENOENT") throw e;
-          const candidate = path.resolve(d, a.path);
-          if (!candidate.startsWith(d + path.sep))
-            throw new Error("Asset path is outside the project");
-          // A missing file remains visible in Files; a symlinked parent must still be confined.
-          let parent = path.dirname(candidate);
-          while (parent !== d) {
-            try {
-              await confined(d, parent);
-              break;
-            } catch (err: any) {
-              if (err.code !== "ENOENT") throw err;
-              parent = path.dirname(parent);
-            }
-          }
-        }
-      }
-      this.directory = d;
-      this.project = upgraded;
-      this.past = [];
-      this.future = [];
-      this.onChange();
-      return this.snapshot();
-    });
-  }
-  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }) {
-    return this.exclusive(async () => {
-      if (!this.project) throw new Error("Open a project first");
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
       const before = this.project;
@@ -317,13 +164,13 @@ export class ProjectStore {
       if (this.past.length > 100) this.past.shift();
       this.future = [];
       this.project = next;
-      this.onChange();
+      this.workspace.changed(this, { kind: "commit", command: command.type, revision: next.revision, meta });
       return this.snapshot();
     });
   }
-  async history(direction: "undo" | "redo", revision: number) {
+  async history(direction: "undo" | "redo", revision: number, meta?: ChangeMeta) {
     return this.exclusive(async () => {
-      if (!this.project || this.project.revision !== revision)
+      if (this.project.revision !== revision)
         throw new Error("Project changed. Refresh before undoing.");
       const from = direction === "undo" ? this.past : this.future,
         to = direction === "undo" ? this.future : this.past;
@@ -337,7 +184,7 @@ export class ProjectStore {
       from.pop();
       to.push(this.project);
       this.project = p;
-      this.onChange();
+      this.workspace.changed(this, { kind: direction, revision: p.revision, meta });
       return this.snapshot();
     });
   }
@@ -378,14 +225,15 @@ export class ProjectStore {
       trusted?: boolean;
       mode?: "copy" | "linked";
     } = {},
+    meta?: ChangeMeta,
   ) {
     const d = this.directory,
-      id = this.project?.id;
-    if (!id) throw new Error("Open a project first");
-    if(this.project?.revision!==revision)throw new Error("Project changed. Read state before importing");
+      id = this.project.id,
+      root = this.workspace.root;
+    if(this.project.revision!==revision)throw new Error("Project changed. Read state before importing");
     const assets: Asset[] = [];
     for (let file of files) {
-      if (!options.trusted) file = await approvedFile(await assetRoots(this.root), file);
+      if (!options.trusted) file = await approvedFile(await assetRoots(root), file);
       const stat = await fs.stat(file);
       if (!stat.isFile()) throw new Error("Choose a media file");
       const probe = JSON.parse(
@@ -406,7 +254,7 @@ export class ProjectStore {
       const assetId = uid();
       const name = path.basename(file);
       const real = await fs.realpath(file);
-      const link=options.mode==="linked" ? await linkedReference(real,await assetRoots(this.root)) : undefined;
+      const link=options.mode==="linked" ? await linkedReference(real,await assetRoots(root)) : undefined;
       const relative = link ? path.join("linked",assetId+path.extname(file)) : real.startsWith(d + path.sep)
         ? path.relative(d, real)
         : path.join("media", assetId + path.extname(file).toLowerCase());
@@ -430,10 +278,6 @@ export class ProjectStore {
         offset: options.offsets?.[name] || 0,
       });
     }
-    if (this.project?.id !== id)
-      throw new Error(
-        "Project changed during import. Copied files were retained.",
-      );
     return this.commit(
       {
         type: "import",
@@ -444,11 +288,333 @@ export class ProjectStore {
       },
       revision,
       {projectId:id,directory:d},
+      meta,
     );
   }
   async assetPath(id: string) {
-    const a = this.project?.assets.find((a) => a.id === id) || (this.project ? compositionAudio(this.project).assets.find(a=>a.id===id) : undefined);
+    const a = this.project.assets.find((a) => a.id === id) || compositionAudio(this.project).assets.find(a=>a.id===id);
     if (!a) throw new Error("Asset not found");
-    return resolveAssetFile(this.directory,a,await assetRoots(this.root));
+    return resolveAssetFile(this.directory,a,await assetRoots(this.workspace.root));
+  }
+}
+
+/** Workspace-wide state shared by the displayed store and every project-bound view. */
+class Workspace {
+  root = "";
+  sessions = new Map<string, ProjectSession>();
+  displayedId = "";
+  tail: Promise<unknown> = Promise.resolve();
+  onChange = () => {};
+  onSessionChange: (session: ProjectSession, change?: SessionChange) => void = () => {};
+  changed(session: ProjectSession, change?: SessionChange) {
+    if (session.id === this.displayedId) this.onChange();
+    this.onSessionChange(session, change);
+  }
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const work = this.tail.then(fn);
+    this.tail = work.catch(() => {});
+    return work;
+  }
+  /** Keep memory bounded: drop idle, hidden sessions beyond the most recent few. */
+  trim(keep: (s: ProjectSession) => boolean, limit = 6) {
+    const loose = [...this.sessions.values()]
+      .filter((s) => s.id !== this.displayedId && s.idle && !keep(s))
+      .sort((a, b) => a.lastUsed - b.lastUsed);
+    while (this.sessions.size > limit && loose.length) this.sessions.delete(loose.shift()!.id);
+  }
+}
+
+/**
+ * Projects open in the app. The plain store follows the project on screen; `view(id)` returns a
+ * store bound to one project so agents and background work never follow the screen.
+ */
+export class ProjectStore {
+  private readonly ws: Workspace;
+  private readonly pinned: string;
+  /** Sessions in use by something other than the screen (agents, recordings) are never trimmed. */
+  keep: (s: ProjectSession) => boolean = () => false;
+  /** Attached to every change made through this store (author and summary). */
+  readonly meta?: ChangeMeta;
+  constructor(workspace?: Workspace, pinned = "", meta?: ChangeMeta) {
+    this.ws = workspace || new Workspace();
+    this.pinned = pinned;
+    this.meta = meta;
+  }
+  get root() {
+    return this.ws.root;
+  }
+  get onChange() {
+    return this.ws.onChange;
+  }
+  set onChange(fn: () => void) {
+    this.ws.onChange = fn;
+  }
+  set onSessionChange(fn: (session: ProjectSession, change?: SessionChange) => void) {
+    this.ws.onSessionChange = fn;
+  }
+  get session(): ProjectSession | undefined {
+    return this.ws.sessions.get(this.pinned || this.ws.displayedId);
+  }
+  get sessions() {
+    return [...this.ws.sessions.values()];
+  }
+  get displayedId() {
+    return this.ws.displayedId;
+  }
+  get directory() {
+    return this.session?.directory ?? "";
+  }
+  get project(): Project | null {
+    return this.session?.project ?? null;
+  }
+  get past() {
+    return this.session?.past ?? [];
+  }
+  get future() {
+    return this.session?.future ?? [];
+  }
+  get busy() {
+    return this.session?.busy ?? "";
+  }
+  set busy(label: string) {
+    if (this.session) this.session.busy = label;
+  }
+  /** A store bound to one open project, independent of what the screen shows. */
+  view(projectId: string, meta: ChangeMeta | undefined = this.meta) {
+    if (!this.ws.sessions.has(projectId)) throw new Error("That project is not open");
+    return new ProjectStore(this.ws, projectId, meta);
+  }
+  /** Loads a project without showing it and returns a store bound to it. */
+  async load(projectId: string, meta: ChangeMeta | undefined = this.meta) {
+    const bound = new ProjectStore(this.ws, projectId, meta);
+    await bound.open(projectId);
+    return bound;
+  }
+  /** Creates a project without showing it and returns a store bound to it. */
+  async createHidden(name: string, meta: ChangeMeta | undefined = this.meta) {
+    const created = await new ProjectStore(this.ws, "\0hidden").create(name);
+    return this.view(created!.id, meta);
+  }
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    return this.session ? this.session.exclusive(fn) : this.ws.exclusive(fn);
+  }
+  snapshot() {
+    return this.session?.snapshot() ?? null;
+  }
+  async setWorkspace(root: string) {
+    return this.ws.exclusive(async () => {
+      const real = await fs.realpath(root);
+      if (real !== this.ws.root) this.ws.sessions.clear();
+      this.ws.root = real;
+      this.ws.displayedId = "";
+      await fs.mkdir(path.join(root, ".nami-editor"), { recursive: true });
+      await confined(this.ws.root, path.join(root, ".nami-editor"));
+      const config = path.join(root, ".nami-editor", "workspace.json");
+      try {
+        await fs.access(config);
+      } catch {
+        await atomic(config, {
+          schemaVersion: 1,
+          libraryFolders: [],
+          projectsFolder: "NamiCut Projects",
+        });
+      }
+      this.ws.onChange();
+      return this.list();
+    });
+  }
+  async list() {
+    const root = this.ws.root;
+    if (!root) return [];
+    const rows = [];
+    for (const [id, relative] of Object.entries(
+      await discoverLocations(root),
+    )) {
+      try {
+        const dir = await confined(root, path.join(root, relative));
+        const p = JSON.parse(
+          await fs.readFile(
+            await confined(dir, path.join(dir, "project.nami.json")),
+            "utf8",
+          ),
+        );
+        validate(p);
+        if (p.id !== id)
+          throw new Error("Project identity differs from its registry");
+        const draft = await readDraft(dir);
+        const delivery = await readDelivery(dir);
+        const hasPreview =
+          delivery.exports.some((r) => !r.kind || r.kind === "video") ||
+          p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
+        rows.push({
+          hasPreview,
+          exportCount: delivery.exports.length,
+          hasFinal: !!delivery.finalExportId,
+          id,
+          name: p.name,
+          updatedAt: p.updatedAt,
+          directory: dir,
+          relative,
+          scenes: p.scenes?.length || 0,
+          takes: p.takes.length,
+          sources: p.assets.length,
+          stage: draft.stage,
+        });
+      } catch (e) {
+        rows.push({
+          id,
+          name: path.basename(relative),
+          updatedAt: "",
+          directory: path.join(root, relative),
+          relative,
+          unavailable: String(e),
+          stage: "Planning",
+        });
+      }
+    }
+    return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+  async directoryFor(id: string) {
+    if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
+    const locations = await discoverLocations(this.ws.root);
+    if (!locations[id]) throw new Error("Project not found");
+    return confined(this.ws.root, path.join(this.ws.root, locations[id]));
+  }
+  /** Shows a session on screen (the plain store only; bound views never move the screen). */
+  private show(session: ProjectSession) {
+    if (this.pinned) return;
+    this.ws.displayedId = session.id;
+    this.ws.trim(this.keep);
+    this.ws.onChange();
+  }
+  async create(name: string, parent?: string) {
+    const session = await this.ws.exclusive(async () => {
+      const root = this.ws.root;
+      if (!root) throw new Error("Choose a workspace folder first");
+      await fs.mkdir(path.join(root, "NamiCut Projects"), {
+        recursive: true,
+      });
+      await confined(root, path.join(root, "NamiCut Projects"));
+      if (parent) {
+        const selected = await confined(root, parent);
+        if (
+          selected === path.join(root, ".nami-editor") ||
+          selected.startsWith(
+            path.join(root, ".nami-editor") + path.sep,
+          ) ||
+          (await this.list()).some(
+            (p) =>
+              selected === p.directory ||
+              selected.startsWith(p.directory + path.sep),
+          )
+        )
+          throw new Error(
+            "Choose a content folder outside existing NamiCut projects and workspace metadata",
+          );
+      }
+      const p = createProject(name);
+      const slug =
+        name
+          .normalize("NFKD")
+          .replace(/[^a-zA-Z0-9_-]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 60) || "video";
+      const base = parent
+        ? await confined(root, parent)
+        : path.join(root, "NamiCut Projects");
+      const d = path.join(
+        base,
+        parent ? "NamiCut Project" : `${slug}--${p.id.slice(0, 8)}`,
+      );
+      await fs.mkdir(d); // Never merge into an existing folder.
+      await confined(root, d);
+      await fs.mkdir(path.join(d, "media"), { recursive: true });
+      await fs.mkdir(path.join(d, "motion"), { recursive: true });
+      await fs.mkdir(path.join(d, "exports"), { recursive: true });
+      await atomic(path.join(d, "project.nami.json"), p);
+      await registerLocation(root, p.id, d);
+      const session = new ProjectSession(this.ws, d, p);
+      this.ws.sessions.set(p.id, session);
+      return session;
+    });
+    this.show(session);
+    return session.snapshot();
+  }
+  /**
+   * Loads a project into its own session (once). A project that is already open keeps its
+   * undo history; the plain store also shows it on screen.
+   */
+  async open(id: string) {
+    const session = await this.ws.exclusive(async () => {
+      if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
+      const d = await this.directoryFor(id);
+      // Reuse an open session (keeping its history) unless the folder was relocated.
+      const open = this.ws.sessions.get(id);
+      if (open?.directory === d) return open;
+      const p = JSON.parse(
+        await fs.readFile(
+          await confined(this.ws.root, path.join(d, "project.nami.json")),
+          "utf8",
+        ),
+      );
+      const upgraded = upgradeProject(p);
+      validate(upgraded);
+      if (upgraded.id !== id)
+        throw new Error("Project identity differs from its registry");
+      for (const a of p.assets) {
+        if(a.linked)continue;
+        try {
+          await confined(d, path.resolve(d, a.path));
+        } catch (e: any) {
+          if (e.code !== "ENOENT") throw e;
+          const candidate = path.resolve(d, a.path);
+          if (!candidate.startsWith(d + path.sep))
+            throw new Error("Asset path is outside the project");
+          // A missing file remains visible in Files; a symlinked parent must still be confined.
+          let parent = path.dirname(candidate);
+          while (parent !== d) {
+            try {
+              await confined(d, parent);
+              break;
+            } catch (err: any) {
+              if (err.code !== "ENOENT") throw err;
+              parent = path.dirname(parent);
+            }
+          }
+        }
+      }
+      const session = new ProjectSession(this.ws, d, upgraded);
+      this.ws.sessions.set(id, session);
+      return session;
+    });
+    this.show(session);
+    return session.snapshot();
+  }
+  private target() {
+    const s = this.session;
+    if (!s) throw new Error("Open a project first");
+    return s;
+  }
+  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }) {
+    return this.target().commit(command, revision, context, this.meta);
+  }
+  async history(direction: "undo" | "redo", revision: number) {
+    return this.target().history(direction, revision, this.meta);
+  }
+  async persist(p: Project) {
+    return this.target().persist(p);
+  }
+  async importFiles(
+    files: string[],
+    revision: number,
+    options: Parameters<ProjectSession["importFiles"]>[2] = {},
+  ) {
+    const session = this.target();
+    return session.importFiles(files, revision, options, this.meta);
+  }
+  async assetPath(id: string) {
+    const s = this.session;
+    if (!s) throw new Error("Asset not found");
+    return s.assetPath(id);
   }
 }

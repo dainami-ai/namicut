@@ -1,0 +1,73 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { callEditor } from "./client";
+import { AGENT_GUIDE } from "./guide";
+import { TOOLS } from "./tools";
+
+/**
+ * `namicut` for agents that can run commands but do not speak MCP. Same tools and rules as the
+ * MCP connector. Each call is short; set NAMICUT_SESSION to keep one session (and its pinned
+ * project) across calls, otherwise pass projectId on every project call.
+ */
+const HELP = `namicut — let an agent edit videos in NamiCut (NamiCut must be open with agent access on).
+
+  namicut guide                 How to work in NamiCut. Read this first.
+  namicut tools                 Every tool with its inputs.
+  namicut call <tool> [json]    Run one tool, e.g. namicut call editor_projects
+                                namicut call editor_state '{"projectId":"…"}'
+
+Pictures are saved as PNG files and their paths printed. Set NAMICUT_SESSION=<any name> to keep
+one session (pinned project, edit lock) across calls; otherwise pass projectId every time.`;
+
+function connectionFile() {
+  const i = process.argv.indexOf("--connection");
+  if (i >= 0 && process.argv[i + 1]) return process.argv[i + 1];
+  const profile = process.env.NAMI_USER_DATA || path.join(os.homedir(), "Library", "Application Support", "Nami Editor");
+  return path.join(profile, "mcp-connection.json");
+}
+
+async function main(args: string[]) {
+  const [command, tool, json] = args.filter((a, i, all) => a !== "--connection" && all[i - 1] !== "--connection");
+  if (!command || command === "help" || command === "--help") return console.log(HELP);
+  if (command === "guide") return console.log(AGENT_GUIDE);
+  if (command === "tools") {
+    for (const t of TOOLS) {
+      const props = (t.inputSchema as any).properties || {};
+      console.log(`${t.name} ${JSON.stringify(Object.keys(props))}\n  ${t.description}\n`);
+    }
+    return;
+  }
+  if (command !== "call" || !tool) throw new Error("Unknown command. Run: namicut help");
+  if (!TOOLS.some((t) => t.name === tool)) throw new Error(`Unknown tool ${tool}. Run: namicut tools`);
+  let input: unknown = {};
+  try {
+    input = json ? JSON.parse(json) : {};
+  } catch {
+    throw new Error("The tool input must be JSON, for example '{\"projectId\":\"…\"}'");
+  }
+  const session = process.env.NAMICUT_SESSION?.trim();
+  const headers = {
+    "x-namicut-session": session ? `cli-${session.slice(0, 60)}` : `cli-${process.pid}-${Date.now()}`,
+    "x-namicut-client": "namicut-cli",
+  };
+  const file = connectionFile();
+  try {
+    const value = await callEditor(file, tool, input, headers);
+    if (value?.image?.data) {
+      const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-"));
+      const png = path.join(dir, "frame.png");
+      await writeFile(png, Buffer.from(value.image.data, "base64"));
+      value.image = { file: png };
+    }
+    console.log(JSON.stringify(value, null, 2));
+  } finally {
+    // A one-off call ends its session at once so it never holds a project or clutters the list.
+    if (!session) await callEditor(file, "agent_release", {}, headers).catch(() => {});
+  }
+}
+
+main(process.argv.slice(2)).catch((e) => {
+  console.error(e instanceof Error ? e.message : String(e));
+  process.exit(1);
+});
