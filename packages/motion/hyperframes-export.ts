@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { spawn } from "node:child_process";
+import { availableParallelism, totalmem } from "node:os";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -224,7 +225,13 @@ export async function renderHyperframesMotion(
   };
   local.signal.addEventListener("abort", stop, { once: true });
   try {
-    const count = Math.min(frames, 2);
+    // Each session gets its own browser. Sessions sharing one browser share its compositor,
+    // so extra sessions barely helped; separate browsers capture ~2.4x faster with 4 sessions.
+    // A browser costs about 0.75 GiB, so smaller Macs get fewer.
+    const count = Math.min(
+      frames,
+      Math.max(1, Math.min(4, Math.floor((availableParallelism() - 2) / 2), Math.floor(totalmem() / 6 / 1024 ** 3))),
+    );
     await Promise.all(
       Array.from({ length: count }, async (_, worker) => {
         local.signal.throwIfAborted();
@@ -247,7 +254,7 @@ export async function renderHyperframesMotion(
             forceScreenshot: true,
             useDrawElement: false,
             staticFrameDedup: false,
-            enableBrowserPool: true,
+            enableBrowserPool: false,
             protocolTimeout: 30_000,
             browserTimeout: 30_000,
           },
