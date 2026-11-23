@@ -250,6 +250,7 @@ export function ConnectAgents({
   const [menu, setMenu] = useState("");
   const [restart, setRestart] = useState<Record<string, boolean>>({});
   const [other, setOther] = useState("");
+  const [cli, setCli] = useState("");
   const [error, setError] = useState("");
   const [working, setWorking] = useState("");
   const refresh = () => send("agentApps").then((v) => v && setApps(v));
@@ -326,7 +327,10 @@ export function ConnectAgents({
           </div>
           <button
             disabled={!enabled}
-            onClick={async () => setOther(await send("agentConfig", { client: "json" }))}
+            onClick={async () => {
+              setCli((await send("agentConfig", { client: "cli" })) || "");
+              setOther(await send("agentConfig", { client: "json" }));
+            }}
           >
             Copy setup
           </button>
@@ -359,6 +363,11 @@ export function ConnectAgents({
             <strong>Connect any other agent</strong>
             <p>Paste this into your agent's MCP settings. Then restart the agent.</p>
             <pre>{other}</pre>
+            {cli && (
+              <p>
+                No MCP in your agent? Tell it to run <code>{cli} guide</code> and follow it.
+              </p>
+            )}
             <div className="connect-actions">
               <button onClick={() => setOther("")}>Close</button>
               <button

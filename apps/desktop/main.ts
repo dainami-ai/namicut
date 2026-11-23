@@ -213,6 +213,11 @@ let mcp: Server | null = null;
 const mcpFile = path.join(app.getPath("userData"), "mcp-connection.json");
 const accessFile = path.join(app.getPath("userData"), "agent-access.json");
 const agentConnector = () => connector(process.execPath, mcpScript(), mcpFile);
+/** The `namicut` command for agents without MCP: the bundled launcher, or the dev build's script. */
+const agentCommand = () =>
+  app.isPackaged
+    ? `'${path.join(process.resourcesPath, "bin", "namicut").replace(/'/g, "'\\''")}'`
+    : `ELECTRON_RUN_AS_NODE=1 '${process.execPath}' '${path.join(app.getAppPath(), "dist", "cli.cjs")}'`;
 function emit(event: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send("nami:event", event);
 }
@@ -234,6 +239,7 @@ function agentName(raw: string) {
   if (v.includes("antigravity") || v === "agy") return "Antigravity";
   if (v.includes("grok")) return "Grok";
   if (v.includes("kimi")) return "Kimi";
+  if (v === "namicut-cli") return "Command-line agent";
   return raw.trim().slice(0, 40) || "Agent";
 }
 /** When each agent app last called NamiCut in this run, for "Used 2 min ago". */
@@ -1176,7 +1182,7 @@ async function dispatch(
     case "agentConfig": {
       if (agent) throw new Error("Connection settings are local UI only");
       if (!mcp) throw new Error("Enable agent access first");
-      const value = setupText(a.client, agentConnector());
+      const value = a.client === "cli" ? agentCommand() : setupText(a.client, agentConnector());
       if (a.copy) clipboard.writeText(value);
       return value;
     }

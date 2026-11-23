@@ -48,6 +48,7 @@ await Promise.all([
     format: "cjs",
     outfile: "dist/mcp.cjs",
   }),
+  build({ define, entryPoints: ["packages/mcp/cli.ts"], bundle: true, platform: "node", format: "cjs", outfile: "dist/cli.cjs" }),
   build({
     define: {...define, "process.env.NODE_ENV": JSON.stringify(process.env.NAMI_REACT_DEV === "1" ? "development" : "production")},
     entryPoints: ["apps/desktop/renderer/main.tsx"],

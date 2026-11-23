@@ -167,6 +167,13 @@ stopped, idle for 10 minutes or closed. The user's own edits are never blocked; 
 after a "Project changed" error. Edits may carry a one-sentence `summary`; NamiCut keeps a
 per-project change list (`.namicut/changes.json`, last 200 entries, project file unchanged) with
 who changed what and which changes were undone. `editor_guide` returns the working rules.
+
+Agents that can run commands but do not speak MCP can use the `namicut` command
+(`NamiCut.app/Contents/Resources/bin/namicut`; the Connect window's "Any other agent" shows the
+exact path): `namicut guide`, `namicut tools`, `namicut call <tool> '<json>'`. It runs with the
+app's own Node runtime and uses the same tools, pins and edit lock. Each call is its own session
+unless `NAMICUT_SESSION` is set, so pass `projectId` on every project call; frame pictures are
+written to a temporary PNG file and its path is printed.
 Each open project has its own undo history, so switching the screen no longer clears it.
 
 `editor_state` supplies the current project, revision, connected library guidance and capabilities.
