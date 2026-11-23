@@ -29,6 +29,7 @@ test("a background frame covers exactly one export frame inside the timeline", (
   assert.throws(() => frameRange(p, 4_000_000), /inside the timeline/);
   assert.throws(() => frameRange(p, -1), /inside the timeline/);
   assert.throws(() => frameRange(p, 1.5), /inside the timeline/);
+  assert.throws(() => frameRange(createProject("Empty"), 0), /This video is empty/);
 });
 
 test("the frame folder reuses unchanged media and refreshes changed media", async () => {

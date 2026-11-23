@@ -15,6 +15,7 @@ import type { SnapshotFile } from "./types";
 /** The one-frame range that contains `time`, by the shared export frame rule. */
 export function frameRange(p: Project, time: number) {
   const total = duration(p);
+  if (total <= 0) throw new Error("This video is empty. Add media or a graphic before asking for a frame.");
   if (!Number.isSafeInteger(time) || time < 0 || time >= total)
     throw new Error("Frame time must be inside the timeline, in microseconds");
   // Rounded like frameTime, so the range always holds exactly one frame.
