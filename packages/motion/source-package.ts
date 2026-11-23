@@ -30,6 +30,28 @@ export function validateVariables(declarations: Variable[], values: Motion["para
   }
 }
 
+/** The length a source file declares (index.html mount, else component root, else 5 s), read without pinning.
+ * Template components can be baked at any length; a plain root fixes its own. */
+export async function declaredDuration(options: { entry: string; projectRoot: string; roots: AssetRoot[] }) {
+  const origin = await fs.realpath(path.resolve(options.projectRoot));
+  const entryFile = await approvedFile(options.roots, options.entry);
+  const entry = path.relative(origin, entryFile).split(path.sep).join("/");
+  const doc = parseHTML(await fs.readFile(entryFile, "utf8")).document;
+  const template = doc.querySelector("template");
+  const root = template?.content.querySelector("[data-composition-id]") || doc.querySelector("[data-composition-id]");
+  if (!root) throw new Error("Component needs a data-composition-id root");
+  let mount: Element | undefined;
+  if (entry !== "index.html") {
+    try {
+      const index = parseHTML(await fs.readFile(await approvedFile(options.roots, path.join(origin, "index.html")), "utf8")).document;
+      mount = [...index.querySelectorAll("[data-composition-src]")].find(el => el.getAttribute("data-composition-src") === entry);
+    } catch (error) { if (String(error).includes("Folder access required")) throw error; }
+  }
+  const duration = ticks(Number(mount?.getAttribute("data-duration") || root.getAttribute("data-duration") || 5));
+  if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error("Invalid component duration");
+  return { duration, adjustable: !!template };
+}
+
 /** Snapshot first; the compiler only sees the project-owned snapshot, never arbitrary source paths.
  * Local scripts remain editable project content, not bundled product dependencies.
  */

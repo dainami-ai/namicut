@@ -1,4 +1,6 @@
 import {motionSourceKey} from "../../../packages/project-core/index";
+import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
+import { SceneLengthDialog } from "./scene-length-dialog";
 import {PreviewAudioPool} from "./preview-audio";
 import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
@@ -230,6 +232,7 @@ function App() {
     stateRef = useRef(state);
   stateRef.current = state;
   const [showSettings, setShowSettings] = useState(false);
+  const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [settingsPanel, setSettingsPanel] = useState<
     "models" | "agents" | null
   >(null);
@@ -496,6 +499,10 @@ function App() {
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const busy = !!state.busy || state.capturing;
+  async function updateScene(id: string, name: string, length?: SceneLength) {
+    const result = await send("motionRefresh", { id, revision: stateRef.current.project!.revision, length });
+    setSceneChoice(result?.needsChoice ? { id, name, plan: result } : null);
+  }
   async function send(method: string, args: any = {}) {
     try {
       setError("");
@@ -687,6 +694,7 @@ function App() {
         overview ||
         record ||
         projectPicker ||
+        sceneChoice ||
         showSettings ||
         settingsPanel
       )
@@ -778,6 +786,7 @@ function App() {
     overview,
     record,
     projectPicker,
+    sceneChoice,
     showSettings,
     settingsPanel,
   ]);
@@ -1393,6 +1402,7 @@ function App() {
                       <section className="motion-controls" aria-label="Animation controls">
                         <span className="section-label">ANIMATION</span>
                         {p && resolveMotion(p,clip).issues.map(issue=><p role="alert" key={issue}>{issue}. Relink this cue or remove its binding.</p>)}
+                        {p && (issue=>issue && <p role="alert">{issue}</p>)(sceneLengthIssue(p,clip.id))}
                         {Object.entries(motion.parameters).map(([key,value])=>{
                           const declaration=motion.package?.variables.find(d=>d.id===key);
                           const save=(v:string|number|boolean)=>edit({type:"motionUpdate",id:motion.id,clipId:clip.id,parameters:{[key]:v}});
@@ -1407,7 +1417,7 @@ function App() {
                                 }}/>}</label>;
                         })}
                         {p && <MotionBindings key={clip.id} project={p} clip={clip} motion={motion} edit={edit} disabled={busy}/>}
-                        {motion.package && <button onClick={()=>send("motionRefresh",{id:motion.id,revision:p!.revision})}>Update source · {p!.clips.filter(c=>motionSourceKey(p!.motions.find(m=>m.id===c.motionId)?.package)===motionSourceKey(motion.package)).length} clips</button>}
+                        {motion.package && <button disabled={busy} onClick={()=>void updateScene(motion.id,clip.name)}>Update source · {p!.clips.filter(c=>motionSourceKey(p!.motions.find(m=>m.id===c.motionId)?.package)===motionSourceKey(motion.package)).length} clips</button>}
                         <button
                           onClick={() =>
                             send("saveTemplate", { id: motion.id })
@@ -2331,6 +2341,14 @@ function App() {
           </footer>
         </div>
       </div>
+      {sceneChoice && (
+        <SceneLengthDialog
+          name={sceneChoice.name}
+          plan={sceneChoice.plan}
+          choose={(length) => void updateScene(sceneChoice.id, sceneChoice.name, length)}
+          cancel={() => setSceneChoice(null)}
+        />
+      )}
       {projectPicker && (
         <div className="modal-backdrop">
           <section className="modal projects-modal">

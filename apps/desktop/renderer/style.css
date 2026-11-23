@@ -2994,3 +2994,9 @@ button > svg {
 .transcript-focus .library {
   max-width: 50%;
 }
+.scene-length-modal { width: 460px; }
+.scene-length-choices { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.scene-length-choices button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 11px 13px; }
+.scene-length-choices button small { color: #9a9a9a; font-size: 11px; line-height: 1.35; }
+.scene-length-choices button.primary small { color: inherit; opacity: .75; }
+.scene-length-choices .scene-length-cancel { align-items: center; background: transparent; }

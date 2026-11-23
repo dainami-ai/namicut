@@ -12,7 +12,8 @@ import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
-import { loadSourcePackage, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
+import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
+import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
 import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory } from "../../packages/project-core/review-files";
 import {
@@ -209,7 +210,7 @@ function state() {
     pythonPath,
     capabilities: {
       timeUnit: "microseconds",
-      motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision}",frame:"editor_frame {time,revision}; visible editor required",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
+      motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision,length?:\"file\"|\"clip\"} (if the file's length changed it returns needsChoice with both lengths and commits nothing)",frame:"editor_frame {time,revision}; visible editor required",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
       review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; requires the editor visible", acceptance:"User only; image retrieval is not approval", quality:"Composed preview PNG at displayed resolution; not a full-resolution export", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
       speed: {
         min: 0.25,
@@ -1047,7 +1048,14 @@ async function dispatch(
       const p=store.snapshot(), directory=store.directory;
       const m=p?.motions.find(m=>m.id===a.id);
       if (!p || p.revision!==a.revision || !m?.package) throw new Error("Read current file-backed composition before updating source");
-      let updated=await loadSourcePackage({entry:m.package.originalEntry,projectRoot:m.package.originalRoot,destination:directory,roots:await assetRoots(store.root),variables:m.parameters,duration:m.duration,scripts:m.package.scripts});
+      if (a.length!==undefined && a.length!=="file" && a.length!=="clip") throw new Error('length must be "file" or "clip"');
+      const roots=await assetRoots(store.root);
+      // The file decides the length; a changed length is never adopted or ignored silently.
+      const plan=sceneLengthPlan(p,m.id,await declaredDuration({entry:m.package.originalEntry,projectRoot:m.package.originalRoot,roots}));
+      const length:SceneLength|undefined=plan.changed ? a.length : "file";
+      if (!length) return {needsChoice:true,...plan};
+      if (!plan.choices.includes(length)) throw new Error(plan.blocked ? `Can't use the file's length: ${plan.blocked}` : "Choose length \"file\"");
+      let updated=await loadSourcePackage({entry:m.package.originalEntry,projectRoot:m.package.originalRoot,destination:directory,roots,variables:m.parameters,duration:plan.bake[length],scripts:m.package.scripts});
       const mediaById:Record<string,Motion["media"]>={};
       for(const instance of p.motions.filter(v=>motionSourceKey(v.package)===motionSourceKey(m.package))) {
         validateVariables(updated.package!.variables,instance.parameters);
@@ -1055,7 +1063,9 @@ async function dispatch(
         updated={...updated,package:pinned.package};
         mediaById[instance.id]=(await prepareCompositionMedia({...updated,parameters:instance.parameters},directory)).media;
       }
-      await store.commit({type:"motionSourceUpdate",id:m.id,source:updated.source,package:updated.package!,mediaById},a.revision,{projectId:p.id,directory});
+      const adopt=length==="file" && plan.changed;
+      await store.commit({type:"motionSourceUpdate",id:m.id,source:updated.source,package:updated.package!,mediaById,
+        ...(adopt ? {duration:plan.file,clipDurations:Object.fromEntries(plan.clips.map(c=>[c.id,c.to]))} : {})},a.revision,{projectId:p.id,directory});
       return state();
     }
     case "inspectFrame": {
