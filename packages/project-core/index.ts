@@ -246,6 +246,8 @@ export type Command =
       insert?: boolean;
     }
   | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
+  /** Point every clip of each old asset at a new file. Only assetId changes; words move ("carry") or are removed ("clear"). */
+  | { type: "replaceMedia"; replacements:{ from:string; asset:Asset }[]; transcript:"carry"|"clear" }
   | { type: "insert"; assetId: string; start?: number }
   | { type: "split"; id: string; at: number }
   | {
@@ -1347,6 +1349,41 @@ export function apply(
       const a=p.assets.find(a=>a.id===command.id);assert(a?.linked,"Linked asset not found");
       assert(command.linked.hash===a.linked.hash,"Relink must preserve original media bytes");
       a.linked=copy(command.linked);break;
+    }
+    case "replaceMedia": {
+      assert(Array.isArray(command.replacements) && command.replacements.length>0 && command.replacements.length<=10,"Choose 1 to 10 files to replace");
+      assert(["carry","clear"].includes(command.transcript),"Transcript must be carry or clear");
+      assert(new Set(command.replacements.map(r=>r.from)).size===command.replacements.length,"Each file can only be replaced once");
+      for(const {from,asset} of command.replacements) {
+        const old=p.assets.find(a=>a.id===from);
+        assert(old,"Media to replace not found");
+        assert(asset && asset.id!==from && !p.assets.some(a=>a.id===asset.id),"Replacement needs a new media record");
+        assert(asset.kind===old.kind,`${asset.name} is ${asset.kind}; ${old.name} is ${old.kind}`);
+        const clips=p.clips.filter(c=>c.assetId===from);
+        assert(clips.length>0,`${old.name} is not used on the timeline`);
+        // Re-exports often differ by under a frame; pieces that run into that sliver end it early, with their linked pieces.
+        const frame=Math.round(1e6/p.canvas.fps), end=(c:Clip)=>c.in+Math.round(c.duration*(c.speed??1));
+        const short=clips.filter(c=>end(c)>asset.duration+frame);
+        assert(!short.length,`${asset.name} is too short for ${short.length} piece${short.length>1?"s":""} (needs ${seconds(Math.max(...short.map(end))).toFixed(2)}s, has ${seconds(asset.duration).toFixed(2)}s)`);
+        for(const c of clips.filter(c=>end(c)>asset.duration+1)) {
+          const cut=c.duration-Math.floor((asset.duration-c.in)/(c.speed??1));
+          for(const piece of c.linkId?p.clips.filter(v=>v.linkId===c.linkId&&v.start+v.duration===c.start+c.duration):[c])piece.duration-=cut;
+        }
+        p.assets.push({...copy(asset),takeId:old.takeId,offset:old.offset,speech:undefined});
+        for(const c of clips)c.assetId=asset.id;
+        // Removed pieces restore with the new file when it covers them.
+        for(const r of p.removedMedia||[])for(const c of r.clips)if(c.assetId===from&&c.in+Math.round(c.duration*(c.speed??1))<=asset.duration+1)c.assetId=asset.id;
+        for(const t of p.takes)t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);
+        if(command.transcript==="carry") {
+          for(const w of p.transcript)if(w.assetId===from)w.assetId=asset.id;
+          for(const c of p.captions||[])if(c.assetId===from)c.assetId=asset.id;
+        } else {
+          const removed=new Set(p.transcript.filter(w=>w.assetId===from).map(w=>w.id));
+          p.transcript=p.transcript.filter(w=>w.assetId!==from);
+          for(const c of p.captions||[])if(c.assetId===from||c.wordIds?.some(id=>removed.has(id))){delete c.wordIds;if(c.assetId===from)delete c.assetId;}
+        }
+      }
+      break;
     }
     case "import": {
       const at = duration(p);

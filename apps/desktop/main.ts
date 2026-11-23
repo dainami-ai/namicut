@@ -124,6 +124,7 @@ import { verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
 
 import { waveform } from "../../packages/project-core/waveform";
+import { speechMatch } from "../../packages/project-core/replace-media";
 // Development/review profiles can be isolated from the user's normal app.
 // Preserve the existing profile and model cache across the product rename.
 app.setPath("userData", process.env.NAMI_USER_DATA
@@ -1229,6 +1230,50 @@ async function dispatch(
         ...(adopt ? {duration:plan.file,clipDurations:Object.fromEntries(plan.clips.map(c=>[c.id,c.to]))} : {})},a.revision,{projectId:p.id,directory});
       return state(store);
     }
+    case "replaceMediaCheck":
+    case "replaceMedia": {
+      // Probe and check every new file first; nothing changes until all of them pass.
+      ensureIdle(store, agent);
+      const p=store.snapshot(), directory=store.directory;
+      if (!p || p.revision!==a.revision) throw new Error("Project changed. Read state before replacing media");
+      if (!Array.isArray(a.replacements) || !a.replacements.length || a.replacements.length>10) throw new Error("Choose 1 to 10 files to replace");
+      if (a.transcript!==undefined && a.transcript!=="carry" && a.transcript!=="clear") throw new Error('transcript must be "carry" or "clear"');
+      const checks=[];
+      for (const r of a.replacements) {
+        const old=p.assets.find(v=>v.id===r.assetId);
+        if (!old) throw new Error("Media to replace not found");
+        let file=r.path;
+        if (!file) {
+          if (agent || method!=="replaceMediaCheck") throw new Error("Give the new file's path");
+          const picked=await dialog.showOpenDialog(win,{title:`Choose the new file for ${old.name}`,properties:["openFile"],
+            filters:[{name:old.kind==="audio"?"Audio":"Video",extensions:old.kind==="audio"?["m4a","mp3","wav","aac","mp4","mov"]:["mp4","mov","mkv","webm"]}]});
+          if (picked.canceled) return null;
+          file=picked.filePaths[0];
+          if (old.linked) await grantAssetRoot(store.root,file,true);
+        }
+        const candidate=await store.readMedia(file,{trusted:!agent,mode:old.linked?"linked":"copy"},false);
+        const uses=p.clips.filter(c=>c.assetId===old.id);
+        const needed=Math.max(0,...uses.map(c=>c.in+Math.round(c.duration*(c.speed??1))));
+        const problems:string[]=[];
+        if (candidate.kind!==old.kind) problems.push(`${candidate.name} is ${candidate.kind}, but ${old.name} is ${old.kind}`);
+        if (!uses.length) problems.push(`${old.name} is not used on the timeline`);
+        if (candidate.duration+Math.round(1e6/p.canvas.fps)<needed) problems.push(`${candidate.name} is ${(candidate.duration/1e6).toFixed(3)}s; the pieces need ${(needed/1e6).toFixed(3)}s`);
+        const words=p.transcript.some(w=>w.assetId===old.id);
+        const speech=words && old.hasAudio && candidate.hasAudio && !problems.length
+          ? speechMatch(await waveform(await store.assetPath(old.id),directory,old.duration),old.duration,await waveform(await fs.realpath(file),directory,candidate.duration),candidate.duration)
+          : undefined;
+        checks.push({assetId:old.id,name:old.name,path:file,newName:candidate.name,duration:candidate.duration,needed,pieces:uses.length,words,problems,speech});
+      }
+      if (method==="replaceMediaCheck" || a.dryRun) return {checks};
+      const problems=checks.flatMap(c=>c.problems);
+      if (problems.length) throw new Error(problems.join(". "));
+      const mismatch=checks.some(c=>c.speech && !c.speech.same);
+      if (mismatch && !a.transcript) return {needsChoice:true,checks};
+      const replacements=[];
+      for (const c of checks) replacements.push({from:c.assetId,asset:await store.readMedia(c.path,{trusted:!agent,mode:p.assets.find(v=>v.id===c.assetId)!.linked?"linked":"copy"})});
+      await store.commit({type:"replaceMedia",replacements,transcript:a.transcript ?? "carry"},a.revision,{projectId:p.id,directory});
+      return state(store);
+    }
     case "inspectFrame": {
       ensureIdle(store, agent);
       if (!store.project || store.project.revision!==a.revision || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
@@ -1344,6 +1389,7 @@ async function dispatch(
       if (a.command?.type === "reviewStatus" && !["open", "accepted"].includes(a.command.status))
         throw new Error("Use Prepare for agent or Compare current result to verify the evidence first");
       if (["assetRelink"].includes(a.command?.type)) throw new Error("Use Locate original to relink media");
+      if (a.command?.type === "replaceMedia") throw new Error("Use Replace footage (editor_replace_media) to swap a file");
       if (agent && ["import", "transcript", "motion"].includes(a.command?.type))
         throw new Error("Use the dedicated import or motion tool");
       if (a.command?.media !== undefined || a.command?.package !== undefined || a.command?.type === "motionSourceUpdate") throw new Error("Use the source-update action to replace pinned dependencies");
