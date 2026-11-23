@@ -2954,3 +2954,13 @@ button > svg {
 .scene-length-choices button small { color: #9a9a9a; font-size: 11px; line-height: 1.35; }
 .scene-length-choices button.primary small { color: inherit; opacity: .75; }
 .scene-length-choices .scene-length-cancel { align-items: center; background: transparent; }
+.replace-source-modal { width: 560px; }
+.replace-source-rows { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+.replace-source-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid #ffffff16; border-radius: 10px; }
+.replace-source-row > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.replace-source-row b { overflow-wrap: anywhere; }
+.replace-source-row small { color: #9a9a9a; font-size: 11px; }
+.replace-source-row p[role="alert"] { margin: 2px 0 0; font-size: 12px; }
+.replace-source-new { color: #c8c8c8; font-size: 12px; overflow-wrap: anywhere; }
+.replace-source-words { margin: 14px 0 0; border: 1px solid #ffffff16; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.replace-source-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }

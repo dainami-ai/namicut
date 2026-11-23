@@ -232,51 +232,10 @@ export class ProjectSession {
       root = this.workspace.root;
     if(this.project.revision!==revision)throw new Error("Project changed. Read state before importing");
     const assets: Asset[] = [];
-    for (let file of files) {
-      if (!options.trusted) file = await approvedFile(await assetRoots(root), file);
-      const stat = await fs.stat(file);
-      if (!stat.isFile()) throw new Error("Choose a media file");
-      const probe = JSON.parse(
-        await run(binary("ffprobe"), [
-          "-v",
-          "error",
-          "-show_format",
-          "-show_streams",
-          "-of",
-          "json",
-          file,
-        ]),
-      );
-      const video = probe.streams.find((s: any) => s.codec_type === "video");
-      const audio = probe.streams.some((s: any) => s.codec_type === "audio");
-      const image = /\.(png|jpe?g|webp)$/i.test(file);
-      if (!video && !audio) throw new Error("No video or audio stream found");
-      const assetId = uid();
+    for (const file of files) {
       const name = path.basename(file);
-      const real = await fs.realpath(file);
-      const link=options.mode==="linked" ? await linkedReference(real,await assetRoots(root)) : undefined;
-      const relative = link ? path.join("linked",assetId+path.extname(file)) : real.startsWith(d + path.sep)
-        ? path.relative(d, real)
-        : path.join("media", assetId + path.extname(file).toLowerCase());
-      if (!link && !real.startsWith(d + path.sep))
-        await fs.copyFile(file, path.join(d, relative));
-      assets.push({
-        id: assetId,
-        ...(link ? {linked:link} : {}),
-        name,
-        path: relative,
-        ...(real.startsWith(d + path.sep) ? {} : { originalPath: real }),
-        kind: image ? "image" : video ? "video" : "audio",
-        duration: image
-          ? ticks(5)
-          : (options.durations?.[name] ??
-            ticks(Number(probe.format.duration || video?.duration || 0))),
-        width: video?.width,
-        height: video?.height,
-        hasAudio: audio,
-        takeId: options.takeId,
-        offset: options.offsets?.[name] || 0,
-      });
+      assets.push(await this.readMedia(file, { trusted: options.trusted, mode: options.mode, takeId: options.takeId,
+        offset: options.offsets?.[name] || 0, duration: options.durations?.[name] }));
     }
     return this.commit(
       {
@@ -290,6 +249,58 @@ export class ProjectSession {
       {projectId:id,directory:d},
       meta,
     );
+  }
+  /** Probe one file into an asset record. Copies it into the project unless linked or `copy` is false (checks only). */
+  async readMedia(
+    file: string,
+    options: { trusted?: boolean; mode?: "copy" | "linked"; takeId?: string; offset?: number; duration?: number } = {},
+    copy = true,
+  ): Promise<Asset> {
+    const d = this.directory, root = this.workspace.root;
+    if (!options.trusted) file = await approvedFile(await assetRoots(root), file);
+    const stat = await fs.stat(file);
+    if (!stat.isFile()) throw new Error("Choose a media file");
+    const probe = JSON.parse(
+      await run(binary("ffprobe"), [
+        "-v",
+        "error",
+        "-show_format",
+        "-show_streams",
+        "-of",
+        "json",
+        file,
+      ]),
+    );
+    const video = probe.streams.find((s: any) => s.codec_type === "video");
+    const audio = probe.streams.some((s: any) => s.codec_type === "audio");
+    const image = /\.(png|jpe?g|webp)$/i.test(file);
+    if (!video && !audio) throw new Error("No video or audio stream found");
+    const assetId = uid();
+    const name = path.basename(file);
+    const real = await fs.realpath(file);
+    const link=options.mode==="linked" ? await linkedReference(real,await assetRoots(root)) : undefined;
+    const relative = link ? path.join("linked",assetId+path.extname(file)) : real.startsWith(d + path.sep)
+      ? path.relative(d, real)
+      : path.join("media", assetId + path.extname(file).toLowerCase());
+    if (copy && !link && !real.startsWith(d + path.sep))
+      await fs.copyFile(file, path.join(d, relative));
+    return {
+      id: assetId,
+      ...(link ? {linked:link} : {}),
+      name,
+      path: relative,
+      ...(real.startsWith(d + path.sep) ? {} : { originalPath: real }),
+      kind: image ? "image" : video ? "video" : "audio",
+      duration: image
+        ? ticks(5)
+        : (options.duration ??
+          ticks(Number(probe.format.duration || video?.duration || 0))),
+      width: video?.width,
+      height: video?.height,
+      hasAudio: audio,
+      takeId: options.takeId,
+      offset: options.offset || 0,
+    };
   }
   async assetPath(id: string) {
     const a = this.project.assets.find((a) => a.id === id) || compositionAudio(this.project).assets.find(a=>a.id===id);
@@ -611,6 +622,9 @@ export class ProjectStore {
   ) {
     const session = this.target();
     return session.importFiles(files, revision, options, this.meta);
+  }
+  async readMedia(...args: Parameters<ProjectSession["readMedia"]>) {
+    return this.target().readMedia(...args);
   }
   async assetPath(id: string) {
     const s = this.session;

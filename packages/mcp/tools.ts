@@ -85,6 +85,7 @@ const BASE_TOOLS = [
     {name:"editor_import_transcript",description:"Import existing word-timed transcript JSON from an approved folder for a media asset. Start/end in the file are seconds; requires current revision.",inputSchema:schema({assetId:string,path:string,revision:number},["assetId","path","revision"])},
     {name:"editor_motion_source",description:"Read the pinned component entry and dependency manifest. Optional path reads a declared HTML/CSS/JS/JSON file; compiled:true explicitly retrieves the larger assembled document. Routine state omits source.",inputSchema:schema({id:string,path:string,compiled:{type:"boolean"}},["id"])},
     {name:"editor_update_motion_source",description:"Re-pin a file-backed source after an intentional source-file edit. Reads the file's declared length. If it differs from the scene's current length, nothing is committed and the result is {needsChoice,file,current,choices,clips,blocked?} (microseconds); call again with length \"file\" (adopt the file's length; full-length clips follow it) or \"clip\" (keep every clip as it is). Preserves variables; atomic and undoable.",inputSchema:schema({id:string,revision:number,length:{enum:["file","clip"]}},["id","revision"])},
+    {name:"editor_replace_media",description:"Swap the file behind every clip that uses an asset (e.g. a re-recorded or re-exported speaker) without rebuilding cuts. Only assetId changes; timing, layout, audio settings and links stay. One undoable step for all replacements. Paths must be in approved folders. Checks kind and length; for audio with transcript words it compares the speech. With dryRun, or when the speech does not line up and transcript is omitted, returns {needsChoice?,checks:[{assetId,name,path,problems,speech?:{score,offset,same}}]} and commits nothing. transcript \"carry\" keeps the words (same IDs); \"clear\" removes them for re-transcription.",inputSchema:schema({revision:number,replacements:{type:"array",items:schema({assetId:string,path:string},["assetId","path"])},transcript:{enum:["carry","clear"]},dryRun:{type:"boolean"}},["revision","replacements"])},
     {name:"editor_frame",description:"Inspect the composed frame as PNG without creating a review note or accepting feedback. Seeks the visible editor. Requires current revision; time in microseconds.",inputSchema:schema({time:number,revision:number},["time","revision"])},
     {
       name: "editor_history",
@@ -170,6 +171,7 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_motion_project: "motionProject",
   editor_import_transcript: "transcriptImport",
   editor_update_motion_source: "motionRefresh",
+  editor_replace_media: "replaceMedia",
   editor_frame: "inspectFrame",
   editor_history: "history",
   editor_export: "export",
@@ -186,11 +188,11 @@ export const TOOL_METHODS: Record<string, string> = {
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "state", "show", "import", "edit", "motion", "motionSource", "transcriptImport",
-  "motionRefresh", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
+  "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
 export const WRITE_METHODS = new Set([
-  "import", "edit", "motion", "transcriptImport", "motionRefresh", "history", "reviewResult", "reviewReport",
+  "import", "edit", "motion", "transcriptImport", "motionRefresh", "replaceMedia", "history", "reviewResult", "reviewReport",
 ]);
 const projectId = {
   type: "string",

@@ -70,6 +70,8 @@ import "./review.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { visualRunKeys } from "../../../packages/project-core/visual-runs";
+import { replaceTargets } from "../../../packages/project-core/replace-media";
+import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { AgentsPanel, AgentBar, ConnectAgents, agentOn, isWorking, type AgentRow, type ChangeEntry } from "./agents-ui";
 declare global {
@@ -236,6 +238,7 @@ function App() {
     stateRef = useRef(state);
   stateRef.current = state;
   const [showSettings, setShowSettings] = useState(false);
+  const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [settingsPanel, setSettingsPanel] = useState<
     "models" | "agents" | null
@@ -714,6 +717,7 @@ function App() {
         record ||
         projectPicker ||
         sceneChoice ||
+        replaceFor ||
         showSettings ||
         settingsPanel
       )
@@ -806,6 +810,7 @@ function App() {
     record,
     projectPicker,
     sceneChoice,
+    replaceFor,
     showSettings,
     settingsPanel,
   ]);
@@ -1521,6 +1526,11 @@ function App() {
                     >
                       Duplicate clip
                     </button>
+                    {p && replaceTargets(p, clip.id).length > 0 && (
+                      <button disabled={busy} onClick={() => setReplaceFor(clip.id)}>
+                        Replace source…
+                      </button>
+                    )}
                     <div className="field-grid">
                       <Field
                         label="Start (s)"
@@ -2385,6 +2395,14 @@ function App() {
           </footer>
         </div>
       </div>
+      {replaceFor && state.project && (
+        <ReplaceSourceDialog
+          targets={replaceTargets(state.project, replaceFor)}
+          check={async (assetId) => (await send("replaceMediaCheck", { revision: stateRef.current.project!.revision, replacements: [{ assetId }] }))?.checks?.[0] ?? null}
+          replace={async (replacements, transcript) => !!(await send("replaceMedia", { revision: stateRef.current.project!.revision, replacements, transcript }))}
+          close={() => setReplaceFor(null)}
+        />
+      )}
       {sceneChoice && (
         <SceneLengthDialog
           name={sceneChoice.name}
