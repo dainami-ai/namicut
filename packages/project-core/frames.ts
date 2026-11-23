@@ -26,3 +26,11 @@ export function frameTime(range: FrameRange, fps: number, index: number): number
 export function rawFrameBytes(width: number, height: number, frames: number): number {
   return width * height * 1.5 * frames;
 }
+
+/** What the viewer draws at `time`. Clips are active on [start, end), so the playhead can rest on `total`
+ * with nothing active; at or past the end show the export's last delivered frame instead. */
+export function viewerTime(total: number, fps: number, time: number): number {
+  if (total <= 0 || time < total) return time;
+  const range = { start: 0, end: total };
+  return frameTime(range, fps, exportFrameCount(range, fps) - 1);
+}
