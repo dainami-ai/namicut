@@ -12,6 +12,7 @@ import "./transcript-editing.test";
 import "./transcript-sources.test";
 import "./caption-linkage.test";
 import "./visuals.test";
+import "./scene-length.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";

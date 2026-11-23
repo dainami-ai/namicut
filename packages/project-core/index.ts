@@ -293,7 +293,7 @@ export type Command =
       parameters?: Motion["parameters"];
       duration?: number;
     }
-  | { type: "motionSourceUpdate"; id:string; source:string; package:MotionSource; mediaById?:Record<string,Motion["media"]> }
+  | { type: "motionSourceUpdate"; id:string; source:string; package:MotionSource; mediaById?:Record<string,Motion["media"]>; duration?:number; clipDurations?:Record<string,number> }
   | { type: "comment"; comment: Omit<Comment, "id" | "revision" | "resolved"> }
   | { type: "resolve"; id: string };
 export const uid = () => globalThis.crypto.randomUUID();
@@ -1582,10 +1582,18 @@ export function apply(
       const old=p.motions.find(m=>m.id===command.id);
       assert(old?.package,"File-backed composition not found");
       const sourceKey=motionSourceKey(old.package);
-      for(const motion of p.motions.filter(m=>motionSourceKey(m.package)===sourceKey)) {
+      const shared=p.motions.filter(m=>motionSourceKey(m.package)===sourceKey);
+      assert(command.duration===undefined || (time(command.duration) && command.duration>0),"Invalid scene length");
+      for(const motion of shared) {
         motion.source=command.source; motion.package=copy(command.package);
         if(command.mediaById)motion.media=copy(command.mediaById[motion.id] || []);
+        if(command.duration!==undefined)motion.duration=command.duration;
         motion.revision++;
+      }
+      for(const [clipId,duration] of Object.entries(command.clipDurations || {})) {
+        const clip=p.clips.find(c=>c.id===clipId && shared.some(m=>m.id===c.motionId));
+        assert(clip && time(duration) && duration>0,"Scene clip length must belong to the updated scene");
+        clip.duration=duration;
       }
       break;
     }
@@ -1604,7 +1612,10 @@ export function apply(
       if (command.source !== undefined) m.source = command.source;
       if (command.parameters)
         m.parameters = { ...m.parameters, ...command.parameters };
-      if (command.duration !== undefined) m.duration = command.duration;
+      if (command.duration !== undefined) {
+        assert(!m.package, "Use Update source to change a file-backed scene's length");
+        m.duration = command.duration;
+      }
       m.revision++;
       break;
     }
