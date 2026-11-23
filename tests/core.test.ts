@@ -20,6 +20,7 @@ import "./background-frames.test";
 import "./scene-length.test";
 import "./smooth-playback.test";
 import "./replace-media.test";
+import "./motion-still.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";
