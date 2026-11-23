@@ -98,3 +98,4 @@
 .agents-link { padding: 0 !important; border: 0 !important; background: none !important; color: var(--ag-muted); font-size: 10.5px; font-weight: 500; letter-spacing: 0; text-transform: none; }
 .agents-panel p.agents-note { margin: 0; padding: 10px 0; }
 .agents-card p.agents-note { padding: 12px 0; }
+.agents-card.agents-scroll { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }

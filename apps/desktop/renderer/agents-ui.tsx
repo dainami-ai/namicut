@@ -195,7 +195,8 @@ export function AgentsPanel({
               </button>
             )}
           </div>
-          <div className="agents-card">
+          {/* The full list scrolls inside its own box, so the rest of the tab stays in place. */}
+          <div className={`agents-card ${allChanges ? "agents-scroll" : ""}`}>
             {listed.length ? (
               listed.map((c) => (
                 <Item
