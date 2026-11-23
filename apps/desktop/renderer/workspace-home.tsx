@@ -162,7 +162,7 @@ export function WorkspaceHome({
                 return a ? (
                   <span className={`home-agent-badge ${a.state}`}>
                     <AgentLogo name={a.client} />
-                    {a.client} · {a.state === "ready" ? "ready for you" : a.state === "checking" ? "checking frames" : "editing"}
+                    {a.client} · {a.state === "ready" ? "ready for you" : a.state === "checking" ? "checking frames" : a.state === "idle" ? "on review notes" : "editing"}
                   </span>
                 ) : null;
               })()}

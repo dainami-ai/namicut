@@ -12,6 +12,7 @@ export type AgentRow = {
   lastContact: number;
   stopped: boolean;
   closed: boolean;
+  task?: { projectId: string; packetId: string; noteIds: string[]; since: number };
 };
 export type ChangeEntry = {
   revision: number;
@@ -45,10 +46,13 @@ const STATE_TEXT: Record<AgentRow["state"], string> = {
   ready: "Ready for you",
   stopped: "Stopped",
 };
-export const isWorking = (r: AgentRow) => r.state === "editing" || r.state === "checking";
+/** Editing, checking frames, or holding review notes it has not answered yet. */
+export const isWorking = (r: AgentRow) =>
+  r.state === "editing" || r.state === "checking" || (r.state !== "stopped" && !!r.task?.noteIds.length);
+const shows = (r: AgentRow) => r.state !== "stopped" && (r.state !== "idle" || isWorking(r));
 /** The agent shown on a project: working first, then finished work waiting for the user. */
 export function agentOn(rows: AgentRow[] | undefined, projectId: string | undefined) {
-  const on = (rows || []).filter((r) => r.projectId === projectId && r.state !== "stopped" && r.state !== "idle");
+  const on = (rows || []).filter((r) => r.projectId === projectId && shows(r));
   return on.find(isWorking) || on[0];
 }
 
@@ -81,6 +85,8 @@ export function AgentLogo({ name, size = "small" }: { name?: string; size?: "sma
 }
 
 function stateLine(r: AgentRow) {
+  if (r.state === "idle" && r.task?.noteIds.length)
+    return `Working on ${r.task.noteIds.length} review note${r.task.noteIds.length === 1 ? "" : "s"} · ${ago(r.lastContact)}`;
   const text = r.state === "editing" && r.activity && r.activity !== "Editing" ? `Editing · ${r.activity}` : r.activity && r.state !== "editing" && r.state !== "checking" ? r.activity : STATE_TEXT[r.state];
   return `${text} · ${ago(r.lastContact)}`;
 }
@@ -123,7 +129,7 @@ export function AgentsPanel({
       </div>
     );
   const here = agents.filter((r) => r.projectId === projectId && !(r.state === "idle" && r.closed));
-  const elsewhere = agents.filter((r) => r.projectId && r.projectId !== projectId && r.state !== "idle");
+  const elsewhere = agents.filter((r) => r.projectId && r.projectId !== projectId && shows(r));
   const visible = changes.filter((c) => !c.undone).reverse();
   return (
     <div className="agents-panel">
@@ -219,7 +225,7 @@ export function AgentBar({
     <div className={`agent-bar ${row.state}`} role="status">
       <AgentLogo name={row.client} />
       <strong>
-        {row.client} {ready ? "finished work on this video" : row.state === "checking" ? "is checking this video" : "is editing this video"}
+        {row.client} {ready ? "finished work on this video" : row.state === "checking" ? "is checking this video" : row.state === "idle" ? "is working on your review notes" : "is editing this video"}
       </strong>
       {lastChange && <span className="agent-bar-last">Last: “{lastChange}”</span>}
       <span className="agents-space" />

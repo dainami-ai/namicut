@@ -67,7 +67,7 @@ import "./editor-theme.css";
 import "./review.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
-import { AgentsPanel, AgentBar, ConnectAgents, agentOn, type AgentRow, type ChangeEntry } from "./agents-ui";
+import { AgentsPanel, AgentBar, ConnectAgents, agentOn, isWorking, type AgentRow, type ChangeEntry } from "./agents-ui";
 declare global {
   interface Window {
     nami: {
@@ -1840,7 +1840,7 @@ function App() {
                   onManage={() => setSettingsPanel("agents")}
                 />
               )}
-              {p && <ReviewWorkspace key={p.id} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+              {p && <ReviewWorkspace key={p.id} agents={state.agents || []} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>
           </div>
@@ -2367,7 +2367,7 @@ function App() {
               onClick={() => { setHome(false); setOverview(false); setRight("agent"); }}
             >
               {state.mcpEnabled
-                ? `● Agents on · ${(state.agents || []).filter((r) => r.state === "editing" || r.state === "checking").length} working`
+                ? `● Agents on · ${(state.agents || []).filter(isWorking).length} working`
                 : "Agent access off"}
             </button>
           </footer>

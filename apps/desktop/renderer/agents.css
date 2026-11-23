@@ -80,3 +80,5 @@
 .connect-actions { display: flex; gap: 8px; justify-content: flex-end; }
 @media (max-width: 1180px) { .connect-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .agents-other .agents-state { margin: 0; }
+.home-agent-badge.idle { color: #5ad18a; border: 1px solid #5ad18a55; }
+.nav-project-dot.agent.idle { background: #5ad18a; border-color: #5ad18a; }

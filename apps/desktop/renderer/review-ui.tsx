@@ -16,6 +16,7 @@ import {
 } from "../../../packages/project-core/review";
 import type { ReviewPacket } from "../../../packages/project-core/review-files";
 import { useDialogFocus } from "./dialog-focus";
+import type { AgentRow } from "./agents-ui";
 
 const imageURL = (p: string, id: string, kind = "clean") =>
   `nami-media://review/${p}/${id}/${kind}`;
@@ -24,11 +25,20 @@ const stamp = (t: number) =>
     .toString()
     .padStart(2, "0")}:${((t / 1e6) % 60).toFixed(2).padStart(5, "0")}`;
 const labels = {
-  open: "Open",
-  prepared: "Prepared for agent",
-  "needs-review": "Needs your review",
-  accepted: "Accepted",
+  open: "To do",
+  prepared: "To do",
+  "needs-review": "Ready for you",
+  accepted: "Done",
 };
+/** What the user sees for a note. Working comes from a live agent session, never from the file. */
+type Board = "todo" | "working" | "ready" | "done";
+function boardOf(n: ReviewNote, agents: AgentRow[]): Board {
+  if (n.status === "accepted") return "done";
+  if (n.status === "needs-review") return "ready";
+  return workerOf(n, agents) ? "working" : "todo";
+}
+const workerOf = (n: ReviewNote, agents: AgentRow[]) =>
+  agents.find((a) => !a.stopped && !a.closed && a.task?.noteIds.includes(n.id));
 type Draft = {
   id: string;
   version: number;
@@ -41,6 +51,7 @@ type Draft = {
   reference?: string;
 };
 type Props = {
+  agents?: AgentRow[];
   project: Project;
   time: number;
   playing: boolean;
@@ -79,6 +90,7 @@ function Glyph({ name }: { name: string }) {
 }
 
 export function ReviewWorkspace({
+  agents = [],
   project: p,
   time,
   playing,
@@ -114,6 +126,8 @@ export function ReviewWorkspace({
   const [past, setPast] = useState<ReviewMark[][]>([]),
     [redo, setRedo] = useState<ReviewMark[][]>([]),
     [selectedMark, setSelectedMark] = useState("");
+  const [board, setBoard] = useState<"all" | Board>("all"),
+    [showDone, setShowDone] = useState(false);
   const [selected, setSelected] = useState<string[]>([]),
     [view, setView] = useState<ReviewNote | null>(null);
   const [packet, setPacket] = useState<{
@@ -382,23 +396,45 @@ export function ReviewWorkspace({
     activeStroke.current = null;
     setStroke(null);
   }
-  const noteCards=useMemo(()=>(p.reviews||[]).map((n) => (
+  const order: Record<Board, number> = { ready: 0, working: 1, todo: 2, done: 3 };
+  const counts = (p.reviews || []).reduce(
+    (c, n) => ({ ...c, [boardOf(n, agents)]: c[boardOf(n, agents)] + 1 }),
+    { todo: 0, working: 0, ready: 0, done: 0 } as Record<Board, number>,
+  );
+  const shown = (p.reviews || [])
+    .filter((n) => {
+      const b = boardOf(n, agents);
+      if (board !== "all") return b === board;
+      return b !== "done" || showDone;
+    })
+    .sort((a, b) => order[boardOf(a, agents)] - order[boardOf(b, agents)]);
+  /** Done notes can't be sent again, and Working notes are with an agent already. */
+  const selectable = (n: ReviewNote) => ["todo", "ready"].includes(boardOf(n, agents)) && !(n.status === "needs-review" && n.stale);
+  const toSend = selected.filter((id) => { const n = p.reviews?.find((r) => r.id === id); return n && boardOf(n, agents) === "todo"; });
+  const toApprove = selected.filter((id) => { const n = p.reviews?.find((r) => r.id === id); return n && boardOf(n, agents) === "ready" && !n.stale && !n.current.issue; });
+  const noteCards=useMemo(()=>shown.map((n) => {
+                const b = boardOf(n, agents), worker = workerOf(n, agents);
+                return (
                 <article
                   key={n.id}
-                  className={`review-card ${view?.id === n.id ? "active" : ""}`}
+                  className={`review-card board-${b} ${view?.id === n.id ? "active" : ""}`}
                 >
-                  <input
-                    type="checkbox"
-                    aria-label={`Select feedback ${stamp(n.time)}`}
-                    checked={selected.includes(n.id)}
-                    onChange={(e) =>
-                      setSelected((v) =>
-                        e.target.checked
-                          ? [...v, n.id]
-                          : v.filter((id) => id !== n.id),
-                      )
-                    }
-                  />
+                  {selectable(n) ? (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select feedback ${stamp(n.time)}`}
+                      checked={selected.includes(n.id)}
+                      onChange={(e) =>
+                        setSelected((v) =>
+                          e.target.checked
+                            ? [...v, n.id]
+                            : v.filter((id) => id !== n.id),
+                        )
+                      }
+                    />
+                  ) : (
+                    <span className="review-card-spacer" />
+                  )}
                   <button
                     onClick={() => {
                       if (draft) {
@@ -420,16 +456,51 @@ export function ReviewWorkspace({
                     <span>
                       <strong>{stamp(n.time)}</strong>
                       <span>{n.text}</span>
-                      <small>
-                        {labels[n.status]}
+                      <small className={`review-board ${b} ${n.report?.outcome === "blocked" && b === "todo" ? "blocked" : ""}`}>
+                        {b === "working" && worker
+                          ? `${worker.client} is working on this`
+                          : n.report?.outcome === "blocked" && b === "todo"
+                            ? `Blocked · ${n.report.by || "Agent"}: “${n.report.reason}”`
+                            : n.report?.outcome === "open" && b === "todo"
+                              ? `To do · ${n.report.by || "Agent"} did not get to it`
+                              : b === "ready" && n.report?.by
+                                ? `Ready for you · ${n.report.by} fixed it`
+                                : labels[n.status]}
                         {n.current.issue === "target-missing"
                           ? " · Target needs review"
                           : ""}
                       </small>
+                      {n.stale && (
+                        <small className="review-stale">
+                          ⚠ {b === "done" ? "Video changed since you approved this" : "Video changed since this result"}
+                        </small>
+                      )}
                     </span>
                   </button>
+                  {b === "ready" && n.stale && n.current.issue !== "target-missing" && (
+                    <button
+                      className="review-card-action"
+                      disabled={!!busy}
+                      onClick={() =>
+                        void perform("Redrawing result…", () =>
+                          window.nami.call("reviewResult", { noteId: n.id, revision: p.revision }),
+                        )
+                      }
+                    >
+                      Redraw
+                    </button>
+                  )}
+                  {b === "done" && (
+                    <button
+                      className="review-card-action"
+                      disabled={!!busy}
+                      onClick={() => void status(n, "open")}
+                    >
+                      Reopen
+                    </button>
+                  )}
                 </article>
-              )),[p.id,p.reviews,view?.id,selected,draft]);
+              );}),[p.id,p.reviews,view?.id,selected,draft,agents,board,showDone,busy]);
   if (!enabled) return null;
   const frozen =
     enabled && showFrozen && (draft?.capture || currentView?.evidence);
@@ -530,11 +601,18 @@ export function ReviewWorkspace({
                 />
               )}
             </svg>
-            <span className="review-frame-label">
-              Review frame · {stamp(frozen.time)} · r{frozen.revision}
-            </span>
           </div>,
           stage,
+        )
+      : null;
+  const chrome = stage?.closest(".viewer")?.querySelector(".viewer-toolbar > div");
+  const frameLabel =
+    frozen && chrome
+      ? createPortal(
+          <span className="review-frame-label">
+            Review frame · {stamp(frozen.time)} · r{frozen.revision}
+          </span>,
+          chrome,
         )
       : null;
   async function status(
@@ -937,22 +1015,50 @@ export function ReviewWorkspace({
         )}
         {!!p.reviews?.length && (
           <>
+            <div className="review-board-tabs" role="tablist" aria-label="Filter notes">
+              {([["all", "All"], ["todo", `To do ${counts.todo}`], ["working", `Working ${counts.working}`], ["ready", `Ready ${counts.ready}`], ["done", `Done ${counts.done}`]] as const).map(([k, label]) => (
+                <button key={k} role="tab" aria-selected={board === k} className={board === k ? "active" : ""} onClick={() => setBoard(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {board === "all" && counts.done > 0 && (
+              <button className="review-show-done" onClick={() => setShowDone(!showDone)}>
+                {showDone ? "Hide done" : `Show done (${counts.done})`}
+              </button>
+            )}
             <div className="review-list-heading">
-              <strong>Saved notes</strong>
               <button
-                disabled={!!busy || !selected.length}
+                className={toApprove.length ? "primary" : ""}
+                disabled={!!busy || !toApprove.length}
                 onClick={() =>
-                  void perform("Preparing packet…", async () => {
-                    const result = await window.nami.call("reviewPrepare", {
-                      ids: selected,
+                  void perform("Approving…", async () => {
+                    await window.nami.call("edit", {
                       revision: p.revision,
+                      command: { type: "reviewStatus", ids: toApprove, status: "accepted" },
                     });
-                    setPacket(result);
-                    setMessage("Packet prepared. Not sent.");
+                    setSelected([]);
+                    setMessage(`${toApprove.length} approved. Done notes stay done.`);
                   })
                 }
               >
-                Prepare ({selected.length})
+                Approve {toApprove.length} selected
+              </button>
+              <button
+                disabled={!!busy || !toSend.length}
+                onClick={() =>
+                  void perform("Preparing packet…", async () => {
+                    const result = await window.nami.call("reviewPrepare", {
+                      ids: toSend,
+                      revision: p.revision,
+                    });
+                    setPacket(result);
+                    setSelected([]);
+                    setMessage("Packet prepared. Send it to your agent; notes turn Working when the agent picks them up.");
+                  })
+                }
+              >
+                Send {toSend.length} to agent…
               </button>
             </div>
             <div className="review-notes">
@@ -1077,6 +1183,7 @@ export function ReviewWorkspace({
         )}
       </div>
       {overlay}
+      {frameLabel}
       {enabled &&
         draft &&
         showFrozen &&
