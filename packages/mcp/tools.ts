@@ -205,6 +205,10 @@ const DESCRIPTIONS: Record<string, string> = {
     "Read the workspace, the project this session is pinned to (or projectId), its revision and capabilities before editing. Also reports the project the user is looking at; you never need to follow it.",
   editor_projects: "List projects in the user-selected workspace, with which one the user is looking at and which agent is working on each.",
   editor_create: "Create a new video project and pin this session to it. Does not change the user's screen.",
+  editor_frame:
+    "Return one composed frame (footage, layout, graphics, captions) as PNG, drawn in the background with the export engine. Works while NamiCut is covered, minimised or showing another video, and never moves the user's playhead. Requires the current revision; time in microseconds. The first frame of a project can take several seconds.",
+  editor_review_frame:
+    "Record the current composed result for a saved review note, drawn in the background like editor_frame, and mark the note Needs your review. Returns the PNG. Only the user accepts. Requires the current revision; fails if the note's target needs remapping.",
   editor_open:
     "Pin this session to a project from editor_projects. Later project tools target it even while the user looks at another video. Does not change the user's screen.",
 };

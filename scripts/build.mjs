@@ -9,6 +9,7 @@ await mkdir("dist", { recursive: true });
 await Promise.all([
   build({entryPoints:["apps/desktop/bootstrap.ts"],platform:"node",format:"cjs",outfile:"dist/main.cjs"}),
   build({entryPoints:["apps/desktop/export-worker.ts"],bundle:true,platform:"node",format:"cjs",outfile:"dist/export-worker.cjs",external:["electron"],packages:"external"}),
+  build({entryPoints:["apps/desktop/frame-worker.ts"],bundle:true,platform:"node",format:"cjs",outfile:"dist/frame-worker.cjs",external:["electron"],packages:"external"}),
   build({entryPoints:["packages/motion/media-runtime.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/motion-media.js"}),
   build({
     define,

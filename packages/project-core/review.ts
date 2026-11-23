@@ -19,6 +19,8 @@ export type ReviewCapture = {
   height: number;
   quality: "preview";
   createdAt: string;
+  /** "composed": drawn in the background by the export engine; absent: captured from the editor. */
+  renderer?: "editor" | "composed";
 };
 export type ReviewStatus = "open" | "prepared" | "needs-review" | "accepted";
 export type ReviewNote = {

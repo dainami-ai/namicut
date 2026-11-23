@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { apply, createProject } from "../packages/project-core/index";
+import { frameRange, syncFrameRoot } from "../packages/export/frame";
+import { exportFrameCount } from "../packages/project-core/frames";
+import { FrameService } from "../apps/desktop/frame-service";
+
+function project() {
+  return apply(
+    createProject("Frames"),
+    {
+      type: "import",
+      assets: [{ id: "a1", name: "clip.mp4", path: "media/a1.mp4", kind: "video", duration: 4_000_000, width: 640, height: 360, hasAudio: false, offset: 0 }],
+    } as any,
+    0,
+  );
+}
+
+test("a background frame covers exactly one export frame inside the timeline", () => {
+  const p = project();
+  const r = frameRange(p, 1_500_000);
+  assert.equal(r.start, 1_500_000);
+  assert.equal(exportFrameCount(r, p.canvas.fps), 1);
+  const last = frameRange(p, 3_999_999);
+  assert.ok(last.end <= 4_000_000);
+  assert.throws(() => frameRange(p, 4_000_000), /inside the timeline/);
+  assert.throws(() => frameRange(p, -1), /inside the timeline/);
+  assert.throws(() => frameRange(p, 1.5), /inside the timeline/);
+});
+
+test("the frame folder reuses unchanged media and refreshes changed media", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-frame-root-"));
+  try {
+    const source = path.join(dir, "source.mp4"), root = path.join(dir, "root");
+    await writeFile(source, "first");
+    const st = await stat(source);
+    const files = [{ source, target: "media/a1.mp4", size: st.size, mtimeMs: st.mtimeMs }];
+    const p = project();
+    await syncFrameRoot(root, p, files);
+    assert.equal(await readFile(path.join(root, "media/a1.mp4"), "utf8"), "first");
+    assert.equal(JSON.parse(await readFile(path.join(root, "project.nami.json"), "utf8")).id, p.id);
+    // Unchanged source: the existing copy is kept.
+    await writeFile(path.join(root, "media/a1.mp4"), "kept copy");
+    await syncFrameRoot(root, p, files);
+    assert.equal(await readFile(path.join(root, "media/a1.mp4"), "utf8"), "kept copy");
+    // A different source file (new size/time) is copied again.
+    await writeFile(source, "second version");
+    await utimes(source, new Date(), new Date(Date.now() + 5000));
+    const changed = await stat(source);
+    await syncFrameRoot(root, p, [{ ...files[0], size: changed.size, mtimeMs: changed.mtimeMs }]);
+    assert.equal(await readFile(path.join(root, "media/a1.mp4"), "utf8"), "second version");
+    await assert.rejects(syncFrameRoot(root, p, [{ ...files[0], target: "../escape.mp4" }]), /escapes/);
+    // The plan's size/time must still match when copying.
+    await assert.rejects(syncFrameRoot(path.join(dir, "other"), p, [{ ...files[0], size: 1 }]), /changed while preparing/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("frames for a stopped agent are cancelled, including queued ones", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-frame-queue-"));
+  try {
+    // A worker that never finishes on its own, so the queue holds while we cancel.
+    const worker = path.join(dir, "worker.cjs");
+    await writeFile(worker, "setInterval(() => {}, 1000);");
+    const frames = new FrameService(process.execPath, worker, "", dir, 30_000);
+    const request = { project: project(), files: [], root: path.join(dir, "r"), time: 0, cacheRoot: dir, sourceCache: dir };
+    const first = frames.render(request, "first");
+    const owner = "agent-x";
+    const running = frames.render(request, owner), queued = frames.render(request, owner);
+    const outcomes = [assert.rejects(running, /cancelled/), assert.rejects(queued, /cancelled/)];
+    const started = Date.now();
+    frames.cancel(owner);
+    await Promise.all(outcomes);
+    assert.ok(Date.now() - started < 2000, "waiting frames stop at once, not when their turn comes");
+    // The other owner's frame was not affected by that cancel; end it so the test finishes.
+    const firstDone = assert.rejects(first, /cancelled/);
+    frames.cancel("first");
+    await firstDone;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

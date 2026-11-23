@@ -16,12 +16,14 @@ import { loadSourcePackage, packageAsset, validateVariables, pinVariableAssets }
 import { captureReviewFrame } from "./review-capture";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, type AgentSession } from "./agent-sessions";
+import { FrameService } from "./frame-service";
+import { planFrame } from "../../packages/export/frame";
 import { listApps, connectApp, disconnectApp, AGENT_APP_IDS, type AgentAppId, type AppDeps } from "./agent-apps";
 import { homedir } from "node:os";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { readChanges, recordChange } from "../../packages/project-core/change-log";
-import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory } from "../../packages/project-core/review-files";
+import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
   bundledWallpaperFile,
@@ -166,6 +168,34 @@ let libraries: Library[] = [];
 let pythonPath = process.env.NAMI_PYTHON || "/usr/bin/python3";
 const store = new ProjectStore();
 const agents = new AgentSessions();
+const frames = new FrameService(
+  process.execPath,
+  path.join(__dirname, "frame-worker.cjs"),
+  app.isPackaged ? process.resourcesPath : "",
+  path.join(app.getPath("userData"), "frames"),
+);
+/**
+ * Draws one frame of a project in the background with the export engine and saves it as
+ * review evidence. Never reads or seeks the visible editor.
+ */
+async function backgroundFrame(target: ProjectStore, time: number, revision: number, owner = "") {
+  const p = target.snapshot(), directory = target.directory;
+  if (!p || p.revision !== revision) throw new Error("Project changed. Read the current revision first.");
+  const plan = await planFrame(p, directory, await assetRoots(target.root), time);
+  const png = await frames.render(
+    {
+      project: plan.project,
+      files: plan.files,
+      root: path.join(app.getPath("userData"), "frames", "projects", p.id),
+      time,
+      cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
+      sourceCache: path.join(directory, ".cache", "motion"),
+      maxEdge: 1600,
+    },
+    owner,
+  );
+  return writeCapture(directory, p, time, png, "composed");
+}
 // Projects being recorded or worked on by an agent stay loaded even when not on screen.
 store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id);
 /** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
@@ -301,8 +331,8 @@ function state(s: ProjectStore = store) {
     pythonPath,
     capabilities: {
       timeUnit: "microseconds",
-      motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision}",frame:"editor_frame {time,revision}; visible editor required",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
-      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; requires the editor visible", acceptance:"User only; image retrieval is not approval", quality:"Composed preview PNG at displayed resolution; not a full-resolution export", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
+      motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision}",frame:"editor_frame {time,revision}; drawn in the background with the export engine",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
+      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; drawn in the background", acceptance:"User only; image retrieval is not approval", quality:"Agent frames: composed by the export engine, up to 1600 px on the long edge. Notes the user captures: the editor picture at displayed resolution", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
       speed: {
         min: 0.25,
         max: 4,
@@ -426,7 +456,7 @@ async function dispatch(
   method: string,
   a: any = {},
   agent = false,
-  ctx: { store?: ProjectStore } = {},
+  ctx: { store?: ProjectStore; owner?: string } = {},
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
@@ -476,10 +506,8 @@ async function dispatch(
       const n = p?.reviews?.find(n=>n.id===a.noteId);
       if (!p || p.revision!==a.revision || !n) throw new Error("Read the current project and note before comparing");
       if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
-      // Agent requests may seek the visible editor; the renderer preserves any draft.
-      if (p.id !== ui.displayedId) throw new Error("This project is not on the user's screen. Frame pictures of other projects need NamiCut's background frames, which are not available yet.");
-      emit({type:"review-seek",time:n.current.time});
-      const result = await captureReviewFrame(win,store,n.current.time,p.revision,true);
+      // Drawn in the background: works while NamiCut is covered, minimised or showing another video.
+      const result = await backgroundFrame(store, n.current.time, p.revision, ctx.owner);
       await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},p.revision,{projectId:p.id,directory});
       const data = await evidenceImage(store.directory,result.id,"clean");
       return {result, ...(agent ? {image:{type:"image",mimeType:"image/png",data:data.toString("base64")}} : {})};
@@ -1147,9 +1175,7 @@ async function dispatch(
     case "inspectFrame": {
       ensureIdle(store, agent);
       if (!store.project || store.project.revision!==a.revision || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
-      if (store.project.id !== ui.displayedId) throw new Error("This project is not on the user's screen. Frame pictures of other projects need NamiCut's background frames, which are not available yet.");
-      emit({type:"review-seek",time:a.time});
-      const result=await captureReviewFrame(win,store,a.time,a.revision,true);
+      const result=await backgroundFrame(store,a.time,a.revision,ctx.owner);
       const data=await evidenceImage(store.directory,result.id,"clean");
       return {revision:a.revision,time:a.time,image:{type:"image",mimeType:"image/png",data:data.toString("base64")}};
     }
@@ -1770,6 +1796,7 @@ async function dispatch(
     case "agentStop":
       if (agent) throw new Error("Only the user can stop an agent");
       agents.stop(String(a.id));
+      frames.cancel(String(a.id));
       return agentRows();
     case "agentClear":
       if (agent) throw new Error("Not available to agents");
@@ -1860,7 +1887,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
   try {
-    const result = await dispatch(method, rest, true, { store: view });
+    const result = await dispatch(method, rest, true, { store: view, owner: session.id });
     const note = pinnedNow
       ? `Pinned to ${nameOf(projectId)}, the video on screen at your first call. Later screen changes won't move you; call editor_open to switch.`
       : undefined;
