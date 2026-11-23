@@ -1389,7 +1389,7 @@ async function dispatch(
       if (a.command?.type === "reviewStatus" && !["open", "accepted"].includes(a.command.status))
         throw new Error("Use Prepare for agent or Compare current result to verify the evidence first");
       if (["assetRelink"].includes(a.command?.type)) throw new Error("Use Locate original to relink media");
-      if (a.command?.type === "replaceMedia") throw new Error("Use Replace source (editor_replace_media) to swap a file");
+      if (a.command?.type === "replaceMedia") throw new Error("Use Replace footage (editor_replace_media) to swap a file");
       if (agent && ["import", "transcript", "motion"].includes(a.command?.type))
         throw new Error("Use the dedicated import or motion tool");
       if (a.command?.media !== undefined || a.command?.package !== undefined || a.command?.type === "motionSourceUpdate") throw new Error("Use the source-update action to replace pinned dependencies");

@@ -1528,7 +1528,7 @@ function App() {
                     </button>
                     {p && replaceTargets(p, clip.id).length > 0 && (
                       <button disabled={busy} onClick={() => setReplaceFor(clip.id)}>
-                        Replace source…
+                        Replace footage…
                       </button>
                     )}
                     <div className="field-grid">

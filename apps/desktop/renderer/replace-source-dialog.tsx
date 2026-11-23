@@ -30,7 +30,7 @@ export function ReplaceSourceDialog({ targets, check, replace, close }: {
   return (
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && close()}>
       <section className="modal replace-source-modal" role="dialog" aria-modal="true" aria-labelledby="replace-source-title">
-        <div className="modal-heading"><h2 id="replace-source-title">Replace source</h2></div>
+        <div className="modal-heading"><h2 id="replace-source-title">Replace footage</h2></div>
         <p className="panel-copy">Pick a new file for any recording below. Every piece that uses it switches over. Cuts, timing, layout and volume stay the same. One undo puts it back.</p>
         <div className="replace-source-rows">
           {targets.map(t => {
