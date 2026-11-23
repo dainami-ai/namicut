@@ -84,11 +84,30 @@ export function AgentLogo({ name, size = "small" }: { name?: string; size?: "sma
   );
 }
 
+/** What the agent is doing, short enough for one line: "Editing · 4 s ago". What it changed is listed below. */
 function stateLine(r: AgentRow) {
-  if (r.state === "idle" && r.task?.noteIds.length)
-    return `Working on ${r.task.noteIds.length} review note${r.task.noteIds.length === 1 ? "" : "s"} · ${ago(r.lastContact)}`;
-  const text = r.state === "editing" && r.activity && r.activity !== "Editing" ? `Editing · ${r.activity}` : r.activity && r.state !== "editing" && r.state !== "checking" ? r.activity : STATE_TEXT[r.state];
-  return `${text} · ${ago(r.lastContact)}`;
+  const n = r.task?.noteIds.length || 0;
+  if (r.state === "idle" && n) return `On ${n} review note${n === 1 ? "" : "s"} · ${ago(r.lastContact)}`;
+  if (r.state === "ready" && r.activity) return `${r.activity} · ${ago(r.lastContact)}`;
+  return `${STATE_TEXT[r.state]} · ${ago(r.lastContact)}`;
+}
+const tone = (r: AgentRow) => (isWorking(r) ? "editing" : r.state);
+
+/** One row shape for every list: logo, a bold line, one grey line, and an optional button. */
+function Item({ logo, title, sub, dot, action }: { logo?: string; title: React.ReactNode; sub: React.ReactNode; dot?: string; action?: React.ReactNode }) {
+  return (
+    <div className="agent-item">
+      <AgentLogo name={logo} />
+      <div className="agent-item-text">
+        <strong>{title}</strong>
+        <small>
+          {dot && <span className={`agents-dot ${dot}`} />}
+          <span>{sub}</span>
+        </small>
+      </div>
+      {action}
+    </div>
+  );
 }
 
 /** Agents tab: this video, other videos, and the connection line. */
@@ -114,6 +133,7 @@ export function AgentsPanel({
   onManage: () => void;
 }) {
   const [apps, setApps] = useState<AgentApp[]>([]);
+  const [allChanges, setAllChanges] = useState(false);
   useEffect(() => {
     if (enabled) void send("agentApps").then((v) => v && setApps(v));
   }, [enabled]);
@@ -130,68 +150,90 @@ export function AgentsPanel({
     );
   const here = agents.filter((r) => r.projectId === projectId && !(r.state === "idle" && r.closed));
   const elsewhere = agents.filter((r) => r.projectId && r.projectId !== projectId && shows(r));
-  const visible = changes.filter((c) => !c.undone).reverse();
+  // Only what agents did: the user's own edits would bury them. Newest first.
+  const live = changes.filter((c) => !c.undone);
+  const byAgents = live.filter((c) => c.author.kind === "agent").reverse();
+  const listed = allChanges ? byAgents : byAgents.slice(0, 5);
+  // Undo always takes back the newest change, so only offer it when that change is an agent's.
+  const newest = live.at(-1);
   return (
     <div className="agents-panel">
       <div className="agents-section">This video</div>
       {!projectId ? (
-        <div className="agents-card agents-note">Open a video to see who is working on it.</div>
-      ) : here.length ? (
-        here.map((r) => (
-          <div className="agents-card" key={r.id}>
-            <div className="agents-row">
-              <AgentLogo name={r.client} />
-              <strong>{r.client}</strong>
-              <span className={`agents-dot ${r.state}`} />
-              <span className="agents-space" />
-              {r.state === "stopped" ? (
-                <button onClick={() => send("agentClear", { id: r.id })}>Clear</button>
-              ) : (
-                <button className="agents-stop" onClick={() => send("agentStop", { id: r.id })}>Stop</button>
-              )}
-            </div>
-            <div className={`agents-state ${r.state}`}>{stateLine(r)}</div>
-          </div>
-        ))
+        <p className="agents-note">Open a video to see who is working on it.</p>
       ) : (
-        <div className="agents-card agents-note">No agent on this video. Ask any connected agent to edit it.</div>
-      )}
-      {projectId && (
-        <div className="agents-card agents-changes">
-          {visible.length ? (
-            visible.slice(0, 30).map((c, i) => {
-              const who = c.author.kind === "agent" ? c.author.client || "Agent" : "You";
-              return (
-                <div className="agents-change" key={`${c.revision}-${c.at}`}>
-                  <AgentLogo name={who} />
-                  <div className="agents-change-text">
-                    <span>{c.summary}</span>
-                    <small>{who} · {ago(c.at)}</small>
-                  </div>
-                  {i === 0 && <button onClick={onUndo} disabled={!canUndo}>Undo</button>}
-                </div>
-              );
-            })
+        <div className="agents-card">
+          {here.length ? (
+            here.map((r) => (
+              <Item
+                key={r.id}
+                logo={r.client}
+                title={r.client}
+                dot={tone(r)}
+                sub={stateLine(r)}
+                action={
+                  r.state === "stopped" ? (
+                    <button onClick={() => send("agentClear", { id: r.id })}>Clear</button>
+                  ) : (
+                    <button className="agents-stop" onClick={() => send("agentStop", { id: r.id })}>Stop</button>
+                  )
+                }
+              />
+            ))
           ) : (
-            <div className="agents-note">No changes yet.</div>
+            <p className="agents-note">No agent on this video.</p>
           )}
         </div>
       )}
-      {projectId && <p className="agents-hint">Undo takes back the newest change first, yours or an agent's.</p>}
+      {projectId && (
+        <>
+          <div className="agents-section">
+            Agent changes
+            {byAgents.length > 5 && (
+              <button className="agents-link" onClick={() => setAllChanges(!allChanges)}>
+                {allChanges ? "Show fewer" : `Show all (${byAgents.length})`}
+              </button>
+            )}
+          </div>
+          <div className="agents-card">
+            {listed.length ? (
+              listed.map((c) => (
+                <Item
+                  key={`${c.revision}-${c.at}`}
+                  logo={c.author.client || "Agent"}
+                  title={c.summary}
+                  sub={`${c.author.client || "Agent"} · ${ago(c.at)}`}
+                  action={
+                    c === newest ? (
+                      <button onClick={onUndo} disabled={!canUndo} title="Undo this change">
+                        Undo
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ))
+            ) : (
+              <p className="agents-note">No agent has changed this video yet.</p>
+            )}
+          </div>
+        </>
+      )}
       <div className="agents-section">Other videos</div>
       {elsewhere.length ? (
-        elsewhere.map((r) => (
-          <div className="agents-other" key={r.id}>
-            <AgentLogo name={r.client} />
-            <div className="agents-change-text">
-              <span>{r.projectName || "A video"} · <em>{r.client}</em></span>
-              <small className={`agents-state ${r.state}`}>{stateLine(r)}</small>
-            </div>
-            <button onClick={() => onView(r.projectId)}>View</button>
-          </div>
-        ))
+        <div className="agents-card">
+          {elsewhere.map((r) => (
+            <Item
+              key={r.id}
+              logo={r.client}
+              title={r.projectName || "A video"}
+              dot={tone(r)}
+              sub={`${r.client} · ${stateLine(r)}`}
+              action={<button onClick={() => onView(r.projectId)}>View</button>}
+            />
+          ))}
+        </div>
       ) : (
-        <div className="agents-note">None right now.</div>
+        <p className="agents-note">None right now.</p>
       )}
       <div className="agents-footer">
         <span className="agents-dot editing" />

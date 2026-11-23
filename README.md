@@ -166,7 +166,7 @@ project at a time; a second agent gets a clear "being edited by …" error until
 stopped, idle for 10 minutes or closed. The user's own edits are never blocked; agents re-read
 after a "Project changed" error. Edits may carry a one-sentence `summary`; NamiCut keeps a
 per-project change list (`.namicut/changes.json`, last 200 entries, project file unchanged) with
-who changed what and which changes were undone. `editor_guide` returns the working rules.
+who changed what and which changes were undone. The Agents tab lists only agents' changes (newest five, "Show all" for the rest), and offers Undo only when the newest change is an agent's, because undo always takes back the newest change. `editor_guide` returns the working rules.
 
 Agents that can run commands but do not speak MCP can use the `namicut` command
 (`NamiCut.app/Contents/Resources/bin/namicut`; the Connect window's "Any other agent" shows the
