@@ -1,0 +1,233 @@
+/**
+ * The agent tool catalogue, shared by the stdio connector and any in-app agent host.
+ * Project tools accept an optional projectId; without it, a session stays pinned to the
+ * project it opened (see editor_open) and never follows the user's screen.
+ */
+export const schema = (
+  properties: Record<string, unknown>,
+  required: string[] = [],
+) => ({
+  type: "object" as const,
+  properties,
+  required,
+  additionalProperties: false,
+});
+export const string = { type: "string" },
+  number = { type: "integer" };
+const BASE_TOOLS = [
+    {name:"editor_review_packet",description:"Read a user-prepared review packet by ID. Instructions and image IDs are included; use editor_review_image to retrieve the actual pixels. Compare packet and current project revisions before editing.",inputSchema:schema({packetId:string},["packetId"])},
+    {name:"editor_review_image",description:"Retrieve actual clean, marked, crop or reference PNG pixels from a prepared feedback packet. Drawings are review instructions, never exported video content.",inputSchema:schema({packetId:string,noteId:string,kind:{enum:["clean","marked","crop","reference"]}},["packetId","noteId","kind"])},
+    {name:"editor_review_frame",description:"Capture the current composed result for a saved review note, including motion, captions and layout. Seeks the visible editor and waits for the matching frame. Returns PNG pixels and marks the note Needs your review; only the user accepts. Requires current revision. Fails if the editor is hidden or target needs remapping.",inputSchema:schema({noteId:string,revision:number},["noteId","revision"])},
+    {
+      name: "editor_state",
+      description:
+        "Read the selected workspace, current project, revision and capabilities before editing.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "editor_projects",
+      description: "List projects in the user-selected workspace.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "editor_create",
+      description:
+        "Create and select a new video project in the selected workspace.",
+      inputSchema: schema({ name: string }, ["name"]),
+    },
+    {
+      name: "editor_open",
+      description: "Open a project from editor_projects.",
+      inputSchema: schema({ id: string }, ["id"]),
+    },
+    {
+      name: "editor_import",
+      description:
+        "Copy media from the selected workspace or user-approved asset folders into the current project. Requires current revision.",
+      inputSchema: schema(
+        { files: { type: "array", items: string }, revision: number, mode:{enum:["copy","linked"]} },
+        ["files", "revision"],
+      ),
+    },
+    {
+      name: "editor_edit",
+      description:
+        "Apply one atomic revision-checked command. Commands: layoutAdd/layoutUpdate/layoutSplit/layoutDuplicate/layoutRemove/layoutBackgroundReset (timed non-overlapping layout sections; layoutSplit accepts {id?,at}, omitting id splits the default gap atomically; read editor_state capabilities for schema), canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, restoreMedia (id from state.removedMedia; restores removed fragments, outer cuts before nested cuts), transcriptSpacing (key,whitespace; display-only whitespace), motionUpdate, comment (legacy text notes only; user resolves), scene (name,id? to rename), useTake (takeId,start?; appends independently, never replaces), moveTake (takeId,direction:earlier|later), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?,preserveManual?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts fadeIn/fadeOut (microseconds), punch {at,duration,scale:1..4,originX:0..1,originY:0..1,easing:linear|power3.out,returnAt?} in source time, and bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}] for graphics without embedded media; index is a zero-based CSV cue index, offset is timeline microseconds. motionUpdate {id,clipId,parameters} isolates one instance. patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
+      inputSchema: schema({ revision: number, command: { type: "object" } }, [
+        "revision",
+        "command",
+      ]),
+    },
+    {
+      name: "editor_add_motion",
+      description:
+        "Add an editable built-in or custom HyperFrames-compatible HTML composition. duration and start are microseconds. Custom source must have window.__timelines with seek(seconds).",
+      inputSchema: schema(
+        {
+          revision: number,
+          start: number,
+          templateId: string,
+          trackId: string,
+          name: string,
+          source: string,
+          path: string,
+          projectRoot: string,
+          rootId: string,
+          variables: {type:"object"},
+          scripts: {type:"object",additionalProperties:{type:"string"}},
+          duration: number,
+          parameters: { type: "object" },
+        },
+        ["revision", "start"],
+      ),
+    },
+    {name:"editor_motion_project",description:"Inspect a local composition index and return separate scene instances, mount variables, timing, layer order and media for an editable import. Does not import or flatten the film.",inputSchema:schema({path:string},["path"])},
+    {name:"editor_import_transcript",description:"Import existing word-timed transcript JSON from an approved folder for a media asset. Start/end in the file are seconds; requires current revision.",inputSchema:schema({assetId:string,path:string,revision:number},["assetId","path","revision"])},
+    {name:"editor_motion_source",description:"Read the pinned component entry and dependency manifest. Optional path reads a declared HTML/CSS/JS/JSON file; compiled:true explicitly retrieves the larger assembled document. Routine state omits source.",inputSchema:schema({id:string,path:string,compiled:{type:"boolean"}},["id"])},
+    {name:"editor_update_motion_source",description:"Re-pin a file-backed source after an intentional source-file edit. Preserves variables and timing; atomic and undoable.",inputSchema:schema({id:string,revision:number},["id","revision"])},
+    {name:"editor_frame",description:"Inspect the composed frame as PNG without creating a review note or accepting feedback. Seeks the visible editor. Requires current revision; time in microseconds.",inputSchema:schema({time:number,revision:number},["time","revision"])},
+    {
+      name: "editor_history",
+      description: "Undo or redo using the same history as the human editor.",
+      inputSchema: schema(
+        { revision: number, direction: { enum: ["undo", "redo"] } },
+        ["revision", "direction"],
+      ),
+    },
+    {
+      name: "editor_export",
+      description:
+        "Export the edited project to a new version inside its exports folder. Default is native-size MP4. Optional video quality/size/FPS, WAV/M4A edited audio, SRT captions or TXT transcript. Requires current revision; returns only after completion. Never writes an external delivery copy.",
+      inputSchema: schema(
+        {
+          revision: number,
+          projectId: string,
+          range: schema({start:{type:"integer",minimum:0},end:{type:"integer",minimum:1}},["start","end"]),
+          idempotencyKey: string,
+          options: schema(
+            {
+              kind: { enum: ["video", "audio", "subtitles", "text"] },
+              preset: { enum: ["fast", "balanced", "best", "custom"] },
+              size: { enum: ["original", "720", "1080", "2160", "custom"] },
+              width: { type: "integer", minimum: 16, maximum: 7680 },
+              fps: { type: "integer", minimum: 1, maximum: 60 },
+              quality: { enum: ["standard", "high", "maximum"] },
+              format: { enum: ["wav", "m4a"] },
+              channels: { enum: [1, 2] },
+              captions: { type: "boolean" },
+            },
+            ["kind"],
+          ),
+        },
+        ["revision"],
+      ),
+    },    {
+      name: "editor_export_submit",
+      description:
+        "Export the edited project to a new version inside its exports folder. Default is native-size MP4. Optional video quality/size/FPS, WAV/M4A edited audio, SRT captions or TXT transcript. Requires current revision. Returns a durable job ID immediately; poll editor_export_status. Rendering uses a frozen snapshot and does not block editing. projectId explicitly targets another project in the current workspace. range uses inclusive start/exclusive end microseconds. Never writes an external delivery copy.",
+      inputSchema: schema(
+        {
+          revision: number,
+          projectId: string,
+          range: schema({start:{type:"integer",minimum:0},end:{type:"integer",minimum:1}},["start","end"]),
+          idempotencyKey: string,
+          options: schema(
+            {
+              kind: { enum: ["video", "audio", "subtitles", "text"] },
+              preset: { enum: ["fast", "balanced", "best", "custom"] },
+              size: { enum: ["original", "720", "1080", "2160", "custom"] },
+              width: { type: "integer", minimum: 16, maximum: 7680 },
+              fps: { type: "integer", minimum: 1, maximum: 60 },
+              quality: { enum: ["standard", "high", "maximum"] },
+              format: { enum: ["wav", "m4a"] },
+              channels: { enum: [1, 2] },
+              captions: { type: "boolean" },
+            },
+            ["kind"],
+          ),
+        },
+        ["revision","projectId"],
+      ),
+    },    {name:"editor_export_status",description:"Get progress, stage, errors and completed file path for one export job in the current workspace.",inputSchema:schema({jobId:string},["jobId"])},
+    {name:"editor_export_list",description:"List export jobs across projects in the current workspace, including finished and dismissed history.",inputSchema:schema({})},
+    {name:"editor_export_cancel",description:"Cancel a queued or running export by job ID; editing is unaffected.",inputSchema:schema({jobId:string},["jobId"])},
+    {name:"editor_export_retry",description:"Retry a failed, cancelled or interrupted export using its frozen snapshot and settings. Returns a new job ID.",inputSchema:schema({jobId:string},["jobId"])},
+
+];
+
+/** Tool name → editor operation. */
+export const TOOL_METHODS: Record<string, string> = {
+  editor_guide: "guide",
+  editor_state: "state",
+  editor_projects: "projects",
+  editor_create: "create",
+  editor_open: "open",
+  editor_show: "show",
+  editor_import: "import",
+  editor_edit: "edit",
+  editor_add_motion: "motion",
+  editor_motion_source: "motionSource",
+  editor_motion_project: "motionProject",
+  editor_import_transcript: "transcriptImport",
+  editor_update_motion_source: "motionRefresh",
+  editor_frame: "inspectFrame",
+  editor_history: "history",
+  editor_export: "export",
+  editor_export_submit: "exportSubmit",
+  editor_export_status: "exportJobStatus",
+  editor_export_list: "exportList",
+  editor_export_cancel: "exportCancel",
+  editor_export_retry: "exportRetry",
+  editor_review_packet: "reviewPacket",
+  editor_review_image: "reviewImage",
+  editor_review_frame: "reviewResult",
+};
+/** Operations that read or change one project; they resolve a target project first. */
+export const PROJECT_METHODS = new Set([
+  "state", "show", "import", "edit", "motion", "motionSource", "transcriptImport",
+  "motionRefresh", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult",
+]);
+/** Operations that change a project; one agent at a time may run these on a project. */
+export const WRITE_METHODS = new Set([
+  "import", "edit", "motion", "transcriptImport", "motionRefresh", "history", "reviewResult",
+]);
+const projectId = {
+  type: "string",
+  description: "Project ID from editor_projects. Optional after editor_open pins this session to a project.",
+};
+const summary = {
+  type: "string",
+  maxLength: 200,
+  description: "One short sentence the user will see in NamiCut, e.g. \"Removed 3 long pauses\".",
+};
+const DESCRIPTIONS: Record<string, string> = {
+  editor_state:
+    "Read the workspace, the project this session is pinned to (or projectId), its revision and capabilities before editing. Also reports the project the user is looking at; you never need to follow it.",
+  editor_projects: "List projects in the user-selected workspace, with which one the user is looking at and which agent is working on each.",
+  editor_create: "Create a new video project and pin this session to it. Does not change the user's screen.",
+  editor_open:
+    "Pin this session to a project from editor_projects. Later project tools target it even while the user looks at another video. Does not change the user's screen.",
+};
+export const TOOLS = [
+  {
+    name: "editor_guide",
+    description: "Read first. How to work in NamiCut: pick a project, read state, make small revision-checked edits with a summary, inspect frames, answer review notes.",
+    inputSchema: schema({}),
+  },
+  ...BASE_TOOLS.map((tool: any) => {
+    const method = TOOL_METHODS[tool.name];
+    const properties = { ...tool.inputSchema.properties };
+    if (PROJECT_METHODS.has(method) && !properties.projectId) properties.projectId = projectId;
+    if (WRITE_METHODS.has(method) && method !== "reviewResult") properties.summary = summary;
+    return {
+      ...tool,
+      description: DESCRIPTIONS[tool.name] || tool.description,
+      inputSchema: { ...tool.inputSchema, properties },
+    };
+  }),
+  {
+    name: "editor_show",
+    description: "Show a project on the user's screen. Use only when the user asks to see it; editing never needs this.",
+    inputSchema: schema({ projectId }),
+  },
+];

@@ -15,6 +15,10 @@ import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project
 import { loadSourcePackage, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
 import { captureReviewFrame } from "./review-capture";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
+import { AgentSessions, type AgentSession } from "./agent-sessions";
+import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
+import { AGENT_GUIDE } from "../../packages/mcp/guide";
+import { readChanges, recordChange } from "../../packages/project-core/change-log";
 import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
@@ -159,7 +163,9 @@ protocol.registerSchemesAsPrivileged([
 let libraries: Library[] = [];
 let pythonPath = process.env.NAMI_PYTHON || "/usr/bin/python3";
 const store = new ProjectStore();
-store.keep = (s) => capturing && s.id === captureProject;
+const agents = new AgentSessions();
+// Projects being recorded or worked on by an agent stay loaded even when not on screen.
+store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id);
 /** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
 const ui = store;
 let win: BrowserWindow;
@@ -179,6 +185,31 @@ function emit(event: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send("nami:event", event);
 }
 store.onChange = () => emit({ type: "state", state: state() });
+agents.onChange = () => emit({ type: "agents", rows: agentRows() });
+// Every change (user or agent) goes into that project's change list, in order.
+store.onSessionChange = (session, change) => {
+  if (!change) return;
+  void session
+    .exclusive(() => recordChange(session.directory, change))
+    .then(() => emit({ type: "changes", projectId: session.id }))
+    .catch((e) => console.error("Change list not updated", e));
+};
+/** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
+function agentName(raw: string) {
+  const v = raw.toLowerCase();
+  if (v.includes("claude")) return "Claude Code";
+  if (v.includes("codex")) return "Codex";
+  if (v.includes("antigravity") || v === "agy") return "Antigravity";
+  if (v.includes("grok")) return "Grok";
+  if (v.includes("kimi")) return "Kimi";
+  return raw.trim().slice(0, 40) || "Agent";
+}
+function agentRows() {
+  return agents.rows().map((r) => ({
+    ...r,
+    projectName: ui.sessions.find((s) => s.id === r.projectId)?.project.name || "",
+  }));
+}
 // NamiCut's own icon carries export activity; workers never show icons of their own.
 const exportStages = new Map<string, string>();
 function showExportActivity() {
@@ -208,6 +239,7 @@ function state(s: ProjectStore = store) {
     exportStatus,
     exportJobs: exportJobs.list(store.root),
     mcpEnabled: !!mcp,
+    agents: agentRows(),
     mcpCommand: mcp ? setupText("json", agentConnector()) : "",
     templates: [...TEMPLATES, ...libraries.flatMap((l) => l.templates)],
     libraries,
@@ -390,6 +422,7 @@ async function dispatch(
       if (!p || p.revision!==a.revision || !n) throw new Error("Read the current project and note before comparing");
       if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
       // Agent requests may seek the visible editor; the renderer preserves any draft.
+      if (p.id !== ui.displayedId) throw new Error("This project is not on the user's screen. Frame pictures of other projects need NamiCut's background frames, which are not available yet.");
       emit({type:"review-seek",time:n.current.time});
       const result = await captureReviewFrame(win,store,n.current.time,p.revision,true);
       await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},p.revision,{projectId:p.id,directory});
@@ -1059,6 +1092,7 @@ async function dispatch(
     case "inspectFrame": {
       ensureIdle(store, agent);
       if (!store.project || store.project.revision!==a.revision || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
+      if (store.project.id !== ui.displayedId) throw new Error("This project is not on the user's screen. Frame pictures of other projects need NamiCut's background frames, which are not available yet.");
       emit({type:"review-seek",time:a.time});
       const result=await captureReviewFrame(win,store,a.time,a.revision,true);
       const data=await evidenceImage(store.directory,result.id,"clean");
@@ -1675,6 +1709,25 @@ async function dispatch(
       if (store.directory)
         shell.showItemInFolder(path.join(store.directory, "project.nami.json"));
       return;
+    case "agents":
+      if (agent) throw new Error("Not available to agents");
+      return agentRows();
+    case "agentStop":
+      if (agent) throw new Error("Only the user can stop an agent");
+      agents.stop(String(a.id));
+      return agentRows();
+    case "agentClear":
+      if (agent) throw new Error("Not available to agents");
+      agents.clear(String(a.id));
+      return agentRows();
+    case "changes": {
+      if (agent) throw new Error("Not available to agents");
+      const open = ui.sessions.find((s) => s.id === a.projectId);
+      // Read after any change-list writes already queued for this project.
+      return open
+        ? open.exclusive(() => readChanges(open.directory))
+        : readChanges(await ui.directoryFor(String(a.projectId)));
+    }
     case "mcp":
       if (agent) throw new Error("Enable agent access in the app");
       if (a.enabled) await enableMcp();
@@ -1686,6 +1739,81 @@ async function dispatch(
     default:
       throw new Error("Unknown editor operation");
   }
+}
+/** One agent tool call: identify the session, pick its project, enforce one editor per project. */
+async function agentCall(sessionId: string, client: string, name: string, args: any) {
+  if (name === "agent_release") {
+    agents.close(sessionId);
+    return { ok: true };
+  }
+  const method = TOOL_METHODS[name];
+  if (!method) throw new Error("Unknown tool");
+  const session = agents.touch(sessionId, client);
+  const meta = (summary?: unknown) => ({
+    author: { kind: "agent" as const, client: session.client, sessionId: session.id },
+    summary: typeof summary === "string" ? summary : undefined,
+  });
+  if (method === "guide") return { guide: AGENT_GUIDE };
+  if (method === "projects")
+    return (await ui.list()).map((r) => ({
+      ...r,
+      shown: r.id === ui.displayedId,
+      pinned: r.id === session.projectId,
+      editingAgent: agents.writer(r.id)?.client ?? null,
+    }));
+  if (method === "open" || method === "create") {
+    const view =
+      method === "open"
+        ? await ui.load(String(args.id || ""), meta())
+        : await ui.createHidden(String(args.name || "Untitled video"), meta());
+    agents.pin(session, view.project!.id);
+    return agentState(view, session, `Pinned to "${view.project!.name}". The user's screen did not change.`);
+  }
+  if (method === "exportSubmit" || method === "export")
+    return dispatch(method, { ...args, projectId: args.projectId || session.projectId || undefined }, true);
+  if (!PROJECT_METHODS.has(method)) return dispatch(method, args, true);
+  const nameOf = (id: string) => `"${ui.sessions.find((s) => s.id === id)?.project.name || id}"`;
+  const { projectId, pinnedNow } = agents.resolve(
+    session,
+    args.projectId ? String(args.projectId) : undefined,
+    ui.displayedId,
+    nameOf,
+  );
+  const view = await ui.load(projectId, meta(args.summary));
+  if (method === "show") {
+    await ui.open(projectId);
+    return { shownProjectId: projectId };
+  }
+  const { projectId: _target, summary, ...rest } = args;
+  const checking = method === "inspectFrame" || method === "reviewResult";
+  const before = { state: session.state, activity: session.activity };
+  if (WRITE_METHODS.has(method)) {
+    agents.claimWrite(session, projectId, nameOf(projectId));
+    agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
+  } else if (checking) agents.activity(session, "checking", "Checking frames");
+  try {
+    const result = await dispatch(method, rest, true, { store: view });
+    const note = pinnedNow
+      ? `Pinned to ${nameOf(projectId)}, the video on screen at your first call. Later screen changes won't move you; call editor_open to switch.`
+      : undefined;
+    if (method === "state") return agentState(view, session, note, result);
+    return note && result && typeof result === "object" ? { ...result, note } : result;
+  } finally {
+    if (checking) agents.activity(session, before.state === "checking" ? "idle" : before.state, before.activity);
+  }
+}
+function agentState(view: ProjectStore, session: AgentSession, note?: string, base?: any) {
+  return {
+    ...(base ?? state(view)),
+    agent: {
+      sessionId: session.id,
+      client: session.client,
+      pinnedProjectId: session.projectId,
+      shownProjectId: ui.displayedId,
+      editingAgent: agents.writer(session.projectId)?.client ?? null,
+    },
+    ...(note ? { note } : {}),
+  };
 }
 async function enableMcp() {
   if (mcp) return;
@@ -1717,32 +1845,11 @@ async function enableMcp() {
           if (data.length > 3_000_000) throw new Error("Request too large");
         }
         const { name, args } = JSON.parse(data);
-        const mapping: Record<string, string> = {
-          editor_state: "state",
-          editor_projects: "projects",
-          editor_create: "create",
-          editor_open: "open",
-          editor_import: "import",
-          editor_edit: "edit",
-          editor_add_motion: "motion",
-          editor_motion_source: "motionSource",
-          editor_motion_project: "motionProject",
-          editor_import_transcript: "transcriptImport",
-          editor_update_motion_source: "motionRefresh",
-          editor_frame: "inspectFrame",
-          editor_history: "history",
-          editor_export: "export",
-          editor_export_submit: "exportSubmit",
-          editor_export_status: "exportJobStatus",
-          editor_export_list: "exportList",
-          editor_export_cancel: "exportCancel",
-          editor_export_retry: "exportRetry",
-          editor_review_packet: "reviewPacket",
-          editor_review_image: "reviewImage",
-          editor_review_frame: "reviewResult",
-        };
-        if (!mapping[name]) throw new Error("Unknown tool");
-        const result = await dispatch(mapping[name], args, true);
+        // Connectors from before agent sessions send no session; they share one.
+        const sessionId = String(req.headers["x-namicut-session"] || "legacy").slice(0, 80);
+        let client = "";
+        try { client = decodeURIComponent(String(req.headers["x-namicut-client"] || "")); } catch {}
+        const result = await agentCall(sessionId, agentName(client), name, args || {});
         res.setHeader("content-type", "application/json");
         // Keep large executable sources out of routine model responses; explicit source retrieval remains available.
         res.end(JSON.stringify(result, (key,value) => name!=="editor_motion_source" && key==="source" && typeof value==="string" && value.length>1000 ? `[${value.length} characters; use editor_motion_source]` : value));
@@ -1769,6 +1876,8 @@ async function enableMcp() {
 async function disableMcp() {
   mcp?.close();
   mcp = null;
+  // Turning access off ends every agent session; finished work stays listed for the user.
+  for (const row of agents.rows()) agents.close(row.id);
   await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => stopPreview());

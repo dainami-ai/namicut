@@ -14,6 +14,7 @@ import "./caption-linkage.test";
 import "./visuals.test";
 import "./agent-access.test";
 import "./sessions.test";
+import "./agent-sessions.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";

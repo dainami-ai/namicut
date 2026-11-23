@@ -113,6 +113,17 @@ export function binary(name: string) {
     (["darwin"].includes(process.platform) ? `/opt/homebrew/bin/${name}` : name)
   );
 }
+/** Who made a change, and the short sentence the user sees for it. */
+export type ChangeMeta = {
+  author: { kind: "user" | "agent"; client?: string; sessionId?: string };
+  summary?: string;
+};
+export type SessionChange = {
+  kind: "commit" | "undo" | "redo";
+  command?: string;
+  revision: number;
+  meta?: ChangeMeta;
+};
 /** One open project: its own file, undo history, queue and long-running label. */
 export class ProjectSession {
   past: Project[] = [];
@@ -142,7 +153,7 @@ export class ProjectSession {
   snapshot() {
     return structuredClone(this.project);
   }
-  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }) {
+  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta) {
     return this.exclusive(async () => {
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
@@ -153,11 +164,11 @@ export class ProjectSession {
       if (this.past.length > 100) this.past.shift();
       this.future = [];
       this.project = next;
-      this.workspace.changed(this);
+      this.workspace.changed(this, { kind: "commit", command: command.type, revision: next.revision, meta });
       return this.snapshot();
     });
   }
-  async history(direction: "undo" | "redo", revision: number) {
+  async history(direction: "undo" | "redo", revision: number, meta?: ChangeMeta) {
     return this.exclusive(async () => {
       if (this.project.revision !== revision)
         throw new Error("Project changed. Refresh before undoing.");
@@ -173,7 +184,7 @@ export class ProjectSession {
       from.pop();
       to.push(this.project);
       this.project = p;
-      this.workspace.changed(this);
+      this.workspace.changed(this, { kind: direction, revision: p.revision, meta });
       return this.snapshot();
     });
   }
@@ -214,6 +225,7 @@ export class ProjectSession {
       trusted?: boolean;
       mode?: "copy" | "linked";
     } = {},
+    meta?: ChangeMeta,
   ) {
     const d = this.directory,
       id = this.project.id,
@@ -276,6 +288,7 @@ export class ProjectSession {
       },
       revision,
       {projectId:id,directory:d},
+      meta,
     );
   }
   async assetPath(id: string) {
@@ -292,10 +305,10 @@ class Workspace {
   displayedId = "";
   tail: Promise<unknown> = Promise.resolve();
   onChange = () => {};
-  onSessionChange: (session: ProjectSession) => void = () => {};
-  changed(session: ProjectSession) {
+  onSessionChange: (session: ProjectSession, change?: SessionChange) => void = () => {};
+  changed(session: ProjectSession, change?: SessionChange) {
     if (session.id === this.displayedId) this.onChange();
-    this.onSessionChange(session);
+    this.onSessionChange(session, change);
   }
   exclusive<T>(fn: () => Promise<T>): Promise<T> {
     const work = this.tail.then(fn);
@@ -320,9 +333,12 @@ export class ProjectStore {
   private readonly pinned: string;
   /** Sessions in use by something other than the screen (agents, recordings) are never trimmed. */
   keep: (s: ProjectSession) => boolean = () => false;
-  constructor(workspace?: Workspace, pinned = "") {
+  /** Attached to every change made through this store (author and summary). */
+  readonly meta?: ChangeMeta;
+  constructor(workspace?: Workspace, pinned = "", meta?: ChangeMeta) {
     this.ws = workspace || new Workspace();
     this.pinned = pinned;
+    this.meta = meta;
   }
   get root() {
     return this.ws.root;
@@ -333,7 +349,7 @@ export class ProjectStore {
   set onChange(fn: () => void) {
     this.ws.onChange = fn;
   }
-  set onSessionChange(fn: (session: ProjectSession) => void) {
+  set onSessionChange(fn: (session: ProjectSession, change?: SessionChange) => void) {
     this.ws.onSessionChange = fn;
   }
   get session(): ProjectSession | undefined {
@@ -364,9 +380,20 @@ export class ProjectStore {
     if (this.session) this.session.busy = label;
   }
   /** A store bound to one open project, independent of what the screen shows. */
-  view(projectId: string) {
+  view(projectId: string, meta: ChangeMeta | undefined = this.meta) {
     if (!this.ws.sessions.has(projectId)) throw new Error("That project is not open");
-    return new ProjectStore(this.ws, projectId);
+    return new ProjectStore(this.ws, projectId, meta);
+  }
+  /** Loads a project without showing it and returns a store bound to it. */
+  async load(projectId: string, meta: ChangeMeta | undefined = this.meta) {
+    const bound = new ProjectStore(this.ws, projectId, meta);
+    await bound.open(projectId);
+    return bound;
+  }
+  /** Creates a project without showing it and returns a store bound to it. */
+  async createHidden(name: string, meta: ChangeMeta | undefined = this.meta) {
+    const created = await new ProjectStore(this.ws, "\0hidden").create(name);
+    return this.view(created!.id, meta);
   }
   exclusive<T>(fn: () => Promise<T>): Promise<T> {
     return this.session ? this.session.exclusive(fn) : this.ws.exclusive(fn);
@@ -569,10 +596,10 @@ export class ProjectStore {
     return s;
   }
   async commit(command: Command, revision: number, context?: { projectId: string; directory: string }) {
-    return this.target().commit(command, revision, context);
+    return this.target().commit(command, revision, context, this.meta);
   }
   async history(direction: "undo" | "redo", revision: number) {
-    return this.target().history(direction, revision);
+    return this.target().history(direction, revision, this.meta);
   }
   async persist(p: Project) {
     return this.target().persist(p);
@@ -583,7 +610,7 @@ export class ProjectStore {
     options: Parameters<ProjectSession["importFiles"]>[2] = {},
   ) {
     const session = this.target();
-    return session.importFiles(files, revision, options);
+    return session.importFiles(files, revision, options, this.meta);
   }
   async assetPath(id: string) {
     const s = this.session;

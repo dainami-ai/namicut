@@ -152,6 +152,20 @@ Quitting removes the file but keeps the choice. Turning access off, or switching
 it off after restart. While NamiCut is closed, agents get "NamiCut isn't running" instead of a
 network error.
 
+Several agents can work at once. Each connector process is one agent session, named after the
+agent app (Claude Code, Codex, Antigravity, Grok, Kimi or the client's own name). `editor_open`
+and `editor_create` pin a session to a project without changing the user's screen; every project
+tool then targets that project even while the user looks at another one. Project tools accept
+an optional `projectId`; one that differs from the pin is refused instead of silently switching.
+A session that never names a project is pinned once to the project on screen at its first call.
+`editor_show` changes the screen and is meant only for when the user asks. One agent edits a
+project at a time; a second agent gets a clear "being edited by …" error until the first is
+stopped, idle for 10 minutes or closed. The user's own edits are never blocked; agents re-read
+after a "Project changed" error. Edits may carry a one-sentence `summary`; NamiCut keeps a
+per-project change list (`.namicut/changes.json`, last 200 entries, project file unchanged) with
+who changed what and which changes were undone. `editor_guide` returns the working rules.
+Each open project has its own undo history, so switching the screen no longer clears it.
+
 `editor_state` supplies the current project, revision, connected library guidance and capabilities.
 Read it before edits. `editor_edit` accepts the commands defined in `packages/project-core/index.ts`.
 Times are integer microseconds; rectangles and comment points use normalized coordinates. Import
