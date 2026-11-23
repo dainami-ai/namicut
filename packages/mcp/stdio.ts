@@ -4,7 +4,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { readFile } from "node:fs/promises";
+import { callEditor } from "./client";
 const index = process.argv.indexOf("--connection");
 if (index < 0 || !process.argv[index + 1])
   throw new Error(
@@ -168,22 +168,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 
   ],
 }));
-/** One short request to the local editor. Long work never rides on a single request. */
-async function call(name: string, args: unknown) {
-  const c = JSON.parse(await readFile(connectionFile, "utf8"));
-  const u = new URL(c.url);
-  if (u.hostname !== "127.0.0.1") throw new Error("Connection must be local");
-  const response = await fetch(c.url, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${c.token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ name, args }),
-  });
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.error || "Editor rejected the request");
-  return value;
+function call(name: string, args: unknown) {
+  return callEditor(connectionFile, name, args);
 }
 const EXPORT_DONE = new Set(["completed", "failed", "cancelled", "interrupted"]);
 /**

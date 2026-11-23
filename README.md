@@ -143,9 +143,14 @@ Choose Claude Code, Codex or a generic local MCP client in Agents. Enable access
 setup command (CLI clients) or Copy configuration (JSON clients). Run the command yourself or add
 the JSON to the client settings. Keep this app open. Hosted chat clients cannot directly use this
 local stdio connection. An enabled bridge is not labelled as a connected agent.
-The app never edits agent settings. The connector is a standalone bundled Node script, even in
-the packaged app. A private connection file contains the random loopback token. Never share it.
-Disabling the connection removes it; each app run generates a new token.
+The app never edits agent settings. The connector runs inside the NamiCut binary in Node mode
+(`ELECTRON_RUN_AS_NODE=1`), so agents need no separate Node install; older `node … mcp.cjs`
+setups keep working. A private connection file contains the random loopback token. Never share it.
+Access you turn on is remembered for that workspace: each launch starts a fresh bridge with a new
+token and rewrites the same connection file, so configured agents reconnect without new setup.
+Quitting removes the file but keeps the choice. Turning access off, or switching workspace, keeps
+it off after restart. While NamiCut is closed, agents get "NamiCut isn't running" instead of a
+network error.
 
 `editor_state` supplies the current project, revision, connected library guidance and capabilities.
 Read it before edits. `editor_edit` accepts the commands defined in `packages/project-core/index.ts`.

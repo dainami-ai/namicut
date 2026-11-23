@@ -14,6 +14,7 @@ import { configureMediaRuntime, configureMotionRuntime } from "../../packages/mo
 import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
 import { loadSourcePackage, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
 import { captureReviewFrame } from "./review-capture";
+import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
@@ -77,7 +78,7 @@ import {
   Notification,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
-import { promises as fs } from "node:fs";
+import { promises as fs, rmSync } from "node:fs";
 import path from "node:path";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
@@ -169,7 +170,9 @@ const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs")
 let exportStatus: any = null;
 const copyFolders = new Map<string, string>();
 let mcp: Server | null = null;
-let mcpFile = "";
+const mcpFile = path.join(app.getPath("userData"), "mcp-connection.json");
+const accessFile = path.join(app.getPath("userData"), "agent-access.json");
+const agentConnector = () => connector(process.execPath, mcpScript(), mcpFile);
 function emit(event: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send("nami:event", event);
 }
@@ -203,7 +206,7 @@ function state() {
     exportStatus,
     exportJobs: exportJobs.list(store.root),
     mcpEnabled: !!mcp,
-    mcpCommand: mcp ? `node "${mcpScript()}" --connection "${mcpFile}"` : "",
+    mcpCommand: mcp ? setupText("json", agentConnector()) : "",
     templates: [...TEMPLATES, ...libraries.flatMap((l) => l.templates)],
     libraries,
     pythonPath,
@@ -1010,18 +1013,7 @@ async function dispatch(
     case "agentConfig": {
       if (agent) throw new Error("Connection settings are local UI only");
       if (!mcp) throw new Error("Enable agent access first");
-      const args = [mcpScript(), "--connection", mcpFile];
-      const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
-      const value =
-        a.client === "claude"
-          ? `claude mcp add --scope user --transport stdio namicut -- node ${args.map(quote).join(" ")}`
-          : a.client === "codex"
-            ? `codex mcp add namicut -- node ${args.map(quote).join(" ")}`
-            : JSON.stringify(
-                { mcpServers: { "namicut": { command: "node", args } } },
-                null,
-                2,
-              );
+      const value = setupText(a.client, agentConnector());
       if (a.copy) clipboard.writeText(value);
       return value;
     }
@@ -1139,8 +1131,13 @@ async function dispatch(
         properties: ["openDirectory", "createDirectory"],
       });
       if (result.canceled) return state();
+      const previousRoot = store.root;
       await store.setWorkspace(result.filePaths[0]);
       libraries = await readLibraries(store.root);
+      if (store.root !== previousRoot && (await readAccess(accessFile))?.enabled) {
+        await disableMcp();
+        await writeAccess(accessFile, false, store.root);
+      }
       await atomic(path.join(app.getPath("userData"), "workspace.json"), {
         path: store.root,
       });
@@ -1674,6 +1671,8 @@ async function dispatch(
       if (agent) throw new Error("Enable agent access in the app");
       if (a.enabled) await enableMcp();
       else await disableMcp();
+      // The user's choice survives quit and relaunch; quitting alone never turns it off.
+      await writeAccess(accessFile, !!a.enabled, store.root);
       store.onChange();
       return state();
     default:
@@ -1754,7 +1753,6 @@ async function enableMcp() {
   const address = mcp.address();
   if (!address || typeof address === "string")
     throw new Error("Could not start agent bridge");
-  mcpFile = path.join(app.getPath("userData"), "mcp-connection.json");
   await atomic(mcpFile, {
     url: `http://127.0.0.1:${address.port}/tools`,
     token,
@@ -1763,7 +1761,7 @@ async function enableMcp() {
 async function disableMcp() {
   mcp?.close();
   mcp = null;
-  if (mcpFile) await fs.rm(mcpFile, { force: true });
+  await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => stopPreview());
 let motionRuntime: string | undefined;
@@ -1925,6 +1923,9 @@ app.whenReady().then(async () => {
     }
   }
   libraries = await readLibraries(store.root);
+  // Access the user left on comes back with a fresh port and key; configured agents reconnect.
+  if (shouldRestore(await readAccess(accessFile), store.root))
+    await enableMcp().catch((e) => console.error("Agent access could not restart", e));
   if (process.env.NAMI_PYTHON)
     await atomic(path.join(app.getPath("userData"), "tools.json"), {
       pythonPath,
@@ -1973,5 +1974,10 @@ let exportQuitApproved=false,exportQuitPrompt=false;
 app.on("before-quit", (event) => {
   if(exportJobs.hasActive()&&!exportQuitApproved){event.preventDefault();if(exportQuitPrompt)return;exportQuitPrompt=true;void dialog.showMessageBox(win,{type:"question",message:"Exports are still running",detail:"Quitting stops local exports. You can retry interrupted jobs next time.",buttons:["Keep app open","Quit and stop exports"],defaultId:0,cancelId:0}).then(async answer=>{if(answer.response===1){await exportJobs.shutdown();exportQuitApproved=true;app.quit();}}).finally(()=>{exportQuitPrompt=false;});return;}
 
-  if (!capturing) void disableMcp();
+  if (!capturing) {
+    // Remove the connection file before the process exits; the access preference stays.
+    mcp?.close();
+    mcp = null;
+    rmSync(mcpFile, { force: true });
+  }
 });
