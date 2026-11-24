@@ -1,5 +1,6 @@
 import { punchScale } from "../../../packages/project-core/punch";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Clip,
   Project,
@@ -45,6 +46,53 @@ export function CanvasLayer({
     [cropping, setCropping] = useState(false),
     [cropDraft, setCropDraft] = useState<Rect | null>(null);
   useEffect(() => () => cleanup.current?.(), []);
+  // The on-video bar (Crop · Shape · Frame) needs room. When the clip is too narrow on screen to fit it,
+  // show one ✎ button that opens the same tools as a menu that always fits in the window.
+  const toolbar = useRef<HTMLDivElement>(null),
+    menuRef = useRef<HTMLDivElement>(null),
+    fullWidth = useRef(0);
+  const [compact, setCompact] = useState(false),
+    [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const showTools = selected && !disabled;
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!showTools || !box) return;
+    const fit = () => {
+      if (toolbar.current) fullWidth.current = toolbar.current.scrollWidth;
+      const b = box.getBoundingClientRect(),
+        area = (box.parentElement || box).getBoundingClientRect();
+      const room = Math.min(b.right, area.right) - Math.max(b.left, area.left) - 8;
+      setCompact(fullWidth.current > room);
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    if (box.parentElement) watch.observe(box.parentElement);
+    return () => watch.disconnect();
+  }, [showTools, compact, !!clip.crop, cropping]);
+  useEffect(() => {
+    if (!showTools || !compact) setMenu(null);
+  }, [showTools, compact]);
+  useLayoutEffect(() => {
+    // Keep the menu inside the window: shift left, or open above the button when there's no room below.
+    const m = menuRef.current;
+    if (!m || !menu) return;
+    const r = m.getBoundingClientRect();
+    const x = Math.max(8, Math.min(menu.x, innerWidth - r.width - 8));
+    const y = r.bottom > innerHeight - 8 ? Math.max(8, menu.y - r.height - 44) : menu.y;
+    if (x !== menu.x || y !== menu.y) setMenu({ x, y });
+  }, [menu]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!menuRef.current?.contains(t) && !(t as HTMLElement).closest?.(".object-edit-button")) setMenu(null);
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(null); };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", key); };
+  }, [!!menu]);
   useEffect(() => {
     if (!selected) setCropping(false);
   }, [selected]);
@@ -177,6 +225,83 @@ export function CanvasLayer({
     window.addEventListener("keydown", key);
     window.addEventListener("blur", cancel);
   }
+  const toolItems = (inMenu: boolean) => (
+    <>
+            {asset?.kind !== "audio" && (
+              <button onClick={() => { setCropping((v) => !v); setMenu(null); }}>
+                {cropping ? "Drag to crop · Cancel" : "Crop"}
+              </button>
+            )}
+            {asset?.kind !== "audio" && (
+              <>
+                <label className="object-tool-field">
+                {inMenu && <span>Shape</span>}
+                <select
+                  aria-label="Clip shape"
+                  value={clip.appearance?.shape || "rectangle"}
+                  onChange={(e) =>
+                    patch({
+                      appearance: {
+                        ...clip.appearance,
+                        shape: e.target.value as
+                          | "rectangle"
+                          | "circle"
+                          | "rounded",
+                      },
+                    })
+                  }
+                >
+                  <option value="rectangle">Rectangle</option>
+                  <option value="rounded">Rounded</option>
+                  <option value="circle">Circle</option>
+                </select>
+                </label>
+                <label className="object-tool-field">
+                {inMenu && <span>Frame</span>}
+                <select
+                  aria-label="Device frame"
+                  value={clip.appearance?.frame || "none"}
+                  onChange={(e) =>
+                    patch({
+                      appearance: {
+                        ...clip.appearance,
+                        frame: e.target.value as any,
+                      },
+                    })
+                  }
+                >
+                  {[
+                    "none",
+                    "window",
+                    "browser",
+                    "macbook",
+                    "iphone",
+                    "ipad",
+                    "android",
+                  ].map((v) => (
+                    <option key={v} value={v}>
+                      {v === "none"
+                        ? "No frame"
+                        : v === "macbook"
+                          ? "MacBook"
+                          : v === "iphone"
+                            ? "iPhone"
+                            : v === "ipad"
+                              ? "iPad"
+                              : v[0].toUpperCase() + v.slice(1)}
+                    </option>
+                  ))}
+                </select>
+                </label>
+              </>
+            )}
+            {clip.crop && (
+              <button onClick={() => { patch({ crop: fullRect() }); setMenu(null); }}>
+                Reset crop
+              </button>
+            )}
+    </>
+  );
   return (
     <div
       ref={ref}
@@ -254,78 +379,42 @@ export function CanvasLayer({
       )}
       {selected && !disabled && (
         <>
-          <div
-            className="object-toolbar"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            {asset?.kind !== "audio" && (
-              <button onClick={() => setCropping((v) => !v)}>
-                {cropping ? "Drag to crop · Cancel" : "Crop"}
-              </button>
-            )}
-            {asset?.kind !== "audio" && (
-              <>
-                <select
-                  aria-label="Clip shape"
-                  value={clip.appearance?.shape || "rectangle"}
-                  onChange={(e) =>
-                    patch({
-                      appearance: {
-                        ...clip.appearance,
-                        shape: e.target.value as
-                          | "rectangle"
-                          | "circle"
-                          | "rounded",
-                      },
-                    })
-                  }
-                >
-                  <option value="rectangle">Rectangle</option>
-                  <option value="rounded">Rounded</option>
-                  <option value="circle">Circle</option>
-                </select>
-                <select
-                  aria-label="Device frame"
-                  value={clip.appearance?.frame || "none"}
-                  onChange={(e) =>
-                    patch({
-                      appearance: {
-                        ...clip.appearance,
-                        frame: e.target.value as any,
-                      },
-                    })
-                  }
-                >
-                  {[
-                    "none",
-                    "window",
-                    "browser",
-                    "macbook",
-                    "iphone",
-                    "ipad",
-                    "android",
-                  ].map((v) => (
-                    <option key={v} value={v}>
-                      {v === "none"
-                        ? "No frame"
-                        : v === "macbook"
-                          ? "MacBook"
-                          : v === "iphone"
-                            ? "iPhone"
-                            : v === "ipad"
-                              ? "iPad"
-                              : v[0].toUpperCase() + v.slice(1)}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-            {clip.crop && (
-              <button onClick={() => patch({ crop: fullRect() })}>
-                Reset crop
-              </button>
-            )}
-          </div>
+          {compact ? (
+            <button
+              className={"object-edit-button" + (menu ? " on" : "")}
+              aria-label="Edit this clip"
+              title="Crop, shape and frame"
+              aria-expanded={!!menu}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                if (menu) return setMenu(null);
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.left, y: r.bottom + 6 });
+              }}
+            >
+              ✎
+            </button>
+          ) : (
+            <div
+              ref={toolbar}
+              className="object-toolbar"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              {toolItems(false)}
+            </div>
+          )}
+          {compact && menu && createPortal(
+            <div
+              ref={menuRef}
+              className="object-edit-menu"
+              role="menu"
+              style={{ left: menu.x, top: menu.y }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              {toolItems(true)}
+            </div>,
+            document.body,
+          )}
           {!cropping &&
             ["nw", "ne", "sw", "se"].map((h) => (
               <button
