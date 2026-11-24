@@ -29,6 +29,8 @@ function call(name: string, args: unknown) {
   return callEditor(connectionFile, name, args, {
     "x-namicut-session": sessionId,
     "x-namicut-client": encodeURIComponent(client.slice(0, 80)),
+    // Lets NamiCut find the app this agent's chat is in (Terminal, the Codex app…) to sit beside it.
+    "x-namicut-pid": String(process.pid),
   });
 }
 // When the agent app closes this connector, free its project for other agents.

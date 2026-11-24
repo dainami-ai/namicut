@@ -18,6 +18,10 @@ export type AgentSession = {
   closed: boolean;
   /** Review notes this agent picked up from a packet and has not answered yet ("Working"). */
   task?: { projectId: string; packetId: string; noteIds: string[]; since: number };
+  /** The agent's connector process; walking up from it finds the app the chat is in. */
+  pid?: number;
+  /** That app's name, e.g. "Terminal", "Codex", "Cloudroom" ("Claude Code in Terminal"). */
+  host?: string;
 };
 
 export type AgentRow = Omit<AgentSession, "lastWrite">;
@@ -33,6 +37,13 @@ export class AgentSessions {
     private readonly now = () => Date.now(),
     readonly idleMs = 10 * 60_000,
   ) {}
+
+  /** Remembers where a session's chat lives; shown on its row and used by Pull beside. */
+  setHost(s: AgentSession, host: string) {
+    if (s.host === host) return;
+    s.host = host;
+    this.onChange();
+  }
 
   /** Registers or refreshes a session for a call. Refuses stopped sessions. */
   touch(id: string, client: string) {

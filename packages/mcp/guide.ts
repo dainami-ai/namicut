@@ -10,6 +10,8 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Pass projectId on a tool to be explicit. A projectId that differs from your pin is refused; call editor_open to switch.
 - If you never open a project, your first project call pins you to the video on screen at that moment.
 - editor_show changes the user's screen. Use it only when the user asks to see a video.
+- When the user asks to see the video beside you ("show me in NamiCut"), call editor_show_beside. NamiCut opens your video next to the window this chat is in.
+- When the user says "this", "here" or "fix this", call editor_pointer first: it returns the clips, time range, words and review notes they selected in NamiCut.
 
 ## 2. Read, then edit
 - editor_state returns the project, its revision and capabilities. Read it before editing.

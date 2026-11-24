@@ -164,6 +164,8 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_create: "create",
   editor_open: "open",
   editor_show: "show",
+  editor_show_beside: "showBeside",
+  editor_pointer: "pointer",
   editor_import: "import",
   editor_edit: "edit",
   editor_add_motion: "motion",
@@ -187,7 +189,7 @@ export const TOOL_METHODS: Record<string, string> = {
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
-  "state", "show", "import", "edit", "motion", "motionSource", "transcriptImport",
+  "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
@@ -257,6 +259,16 @@ export const TOOLS = [
   {
     name: "editor_show",
     description: "Show a project on the user's screen. Use only when the user asks to see it; editing never needs this.",
+    inputSchema: schema({ projectId }),
+  },
+  {
+    name: "editor_show_beside",
+    description: "When the user asks to see the video (\"show me in NamiCut\", /namicut-beside), call this. NamiCut opens this session's video and sits beside the window this chat is in, moving that window to the other side if macOS allows it. Returns a sentence to relay to the user.",
+    inputSchema: schema({ projectId }),
+  },
+  {
+    name: "editor_pointer",
+    description: "Read what the user is pointing at in NamiCut for this video: selected clips, their time range, selected transcript words (text and times), ticked review notes and optionally the playhead frame. Call it when the user says \"this\", \"here\" or \"fix this\". Read-only; returns empty:true when nothing is selected.",
     inputSchema: schema({ projectId }),
   },
 ];

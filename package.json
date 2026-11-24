@@ -56,6 +56,10 @@
         "to": "nami-capture"
       },
       {
+        "from": "native/window-macos/bin/nami-window",
+        "to": "nami-window"
+      },
+      {
         "from": "dist/mcp.cjs",
         "to": "mcp.cjs"
       },
