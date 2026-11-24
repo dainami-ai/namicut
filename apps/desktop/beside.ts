@@ -32,6 +32,34 @@ export function splitBounds(work: Rect, layout: BesideLayout) {
   return { nami, agent };
 }
 
+/**
+ * After the chat's window was moved: NamiCut takes exactly the space the window really left. Some apps
+ * refuse to get narrower than their own minimum (the Claude app stops at 600 px), so never assume the
+ * requested size. NamiCut never goes below MIN_NAMI.w; then the two overlap as little as possible.
+ */
+export function fillBeside(work: Rect, agent: Rect, side: Side): { nami: Rect; overlap: number } {
+  let x: number, w: number;
+  if (side === "right") {
+    x = Math.min(Math.max(agent.x + agent.w, work.x), work.x + work.w - MIN_NAMI.w);
+    w = work.x + work.w - x;
+  } else {
+    x = work.x;
+    w = Math.max(Math.min(agent.x, work.x + work.w), work.x + MIN_NAMI.w) - work.x;
+  }
+  const overlap = Math.max(0, Math.min(x + w, agent.x + agent.w) - Math.max(x, agent.x));
+  return { nami: { x, y: work.y, w, h: work.h }, overlap };
+}
+
+/**
+ * Sizes that would look the same as a smaller one because the chat's app won't get narrower: the first
+ * size it can't fully reach still works ("as big as it goes"), the bigger ones are greyed out.
+ */
+export function blockedRatios(work: Rect, minAgentW: number | undefined) {
+  if (!minAgentW) return [];
+  const short = RATIOS.filter((r) => splitBounds(work, { ratio: r, side: "right" }).agent.w < minAgentW - 2);
+  return short.slice(1);
+}
+
 /** A small player placed next to the chat window's outer edge, or inside its corner when there is no room. */
 export function miniBounds(work: Rect, agent: Rect, side: Side): Rect {
   const y = clamp(agent.y, work.y, work.y + work.h - MINI.h);

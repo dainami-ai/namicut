@@ -1,4 +1,4 @@
-import { splitBounds, miniBounds, chooseHost, hostLabel, besideMessage, type Rect, type BesideLayout, type BesideMode, type HostApp } from "./beside";
+import { splitBounds, miniBounds, fillBeside, blockedRatios, chooseHost, hostLabel, besideMessage, type Rect, type BesideLayout, type BesideMode, type HostApp } from "./beside";
 import type { WindowHelper } from "./window-helper";
 
 /** NamiCut's own window, as the controller needs it (Electron's BrowserWindow in the app). */
@@ -42,6 +42,9 @@ export class BesideController {
   onlyNami = false;
   /** False once the chat's app has no window on screen (closed, hidden or minimised); the Beside button hides. */
   hostVisible = true;
+  private misses = 0;
+  /** The narrowest each chat app agreed to be, learned when it refused a smaller size (by bundle id). */
+  private agentMin = new Map<string, number>();
   /** Where NamiCut and each chat window were before NamiCut was first placed; Undo puts them back. */
   private origin: { nami: Rect; agents: Map<number, Rect> } | null = null;
   private poll: NodeJS.Timeout | null = null;
@@ -52,10 +55,12 @@ export class BesideController {
   }
 
   public() {
-    const s = this.state;
+    const s = this.state, win = this.d.win();
+    const minAgentW = s ? this.agentMin.get(s.host.bundleId || String(s.host.pid)) : undefined;
+    const blocked = s && win && !win.isDestroyed() ? blockedRatios(this.d.workAreaFor(toRect(win.getBounds())), minAgentW) : [];
     return {
       active: !!s, sessionId: s?.sessionId ?? "", host: s?.label ?? "", client: s?.client ?? "", mode: s?.mode ?? "",
-      movedAgent: s?.movedAgent ?? false, hostVisible: !!s && this.hostVisible, ratio: this.layout.ratio, side: this.layout.side,
+      movedAgent: s?.movedAgent ?? false, blocked: [...blocked], minAgentW: minAgentW ?? 0, hostVisible: !!s && this.hostVisible, ratio: this.layout.ratio, side: this.layout.side,
       trusted: this.d.trusted(false), onlyNami: this.onlyNami,
       ask: this.ask ? { host: this.ask.label, client: this.ask.client, video: this.ask.video } : null,
     };
@@ -133,6 +138,7 @@ export class BesideController {
     if (move && agentFrame && !this.origin.agents.has(t.host.pid)) this.origin.agents.set(t.host.pid, agentFrame);
     this.state = { sessionId: t.sessionId, client: t.client, video: t.video, host: t.host, label: t.label, mode, movedAgent: move };
     this.hostVisible = true;
+    this.misses = 0;
     await this.arrange(agentFrame ?? namiNow);
     this.changed();
     const message = besideMessage({ host: t.label, video: t.video, movedAgent: move, others: t.others });
@@ -148,7 +154,10 @@ export class BesideController {
     const a = await this.d.helper.appForPid(s.host.pid).catch(() => undefined);
     if (a === undefined || this.state !== s) return;
     const visible = !!a.pid && (a.windows?.length ?? 0) > 0;
-    if (visible !== this.hostVisible) { this.hostVisible = visible; this.changed(); }
+    // Hide only after two misses in a row, so a window briefly off screen doesn't make the button blink.
+    this.misses = visible ? 0 : this.misses + 1;
+    const next = visible || (this.misses < 2 && !!a.pid);
+    if (next !== this.hostVisible) { this.hostVisible = next; this.changed(); }
   }
 
   /** Places the two windows once for the current mode. Nothing is watched or followed afterwards. */
@@ -162,10 +171,20 @@ export class BesideController {
       this.setNami(miniBounds(work, current ?? work, this.layout.side));
       return;
     }
-    win.setMinimumSize(this.d.normalMinimum.w, this.d.normalMinimum.h);
     const { nami, agent } = splitBounds(work, this.layout);
-    this.setNami(nami);
-    if (s.movedAgent) await this.d.helper.move(s.host.pid, agent).catch((e) => this.notice(e.message));
+    // NamiCut's layout works down to MIN_NAMI.w, so let the window go that small while tiled.
+    win.setMinimumSize(Math.min(this.d.normalMinimum.w, nami.w), this.d.normalMinimum.h);
+    if (!s.movedAgent) { this.setNami(nami); return; }
+    // Move the chat first, then take exactly the space it really left (apps can refuse to shrink).
+    const moved = await this.d.helper.move(s.host.pid, agent).catch((e) => { this.notice(e.message); return null; });
+    const actual = moved?.frame;
+    if (!actual || !(actual.w > 0)) { this.setNami(nami); return; }
+    const key = s.host.bundleId || String(s.host.pid);
+    if (actual.w > agent.w + 2) this.agentMin.set(key, Math.max(actual.w, this.agentMin.get(key) ?? 0));
+    const fit = fillBeside(work, actual, this.layout.side);
+    win.setMinimumSize(Math.min(this.d.normalMinimum.w, fit.nami.w), this.d.normalMinimum.h);
+    this.setNami(fit.nami);
+    if (fit.overlap > 2) this.notice(`${s.label} can't get narrower than ${Math.round(actual.w)} px, so the windows overlap a little. Try a smaller size or the Mini player.`);
   }
 
   private setNami(r: Rect) {
@@ -184,7 +203,12 @@ export class BesideController {
   async set(op: { ratio?: number; mode?: BesideMode; retile?: boolean; swap?: boolean; detach?: boolean; undo?: boolean; onlyNami?: boolean }) {
     if (typeof op.onlyNami === "boolean") { this.onlyNami = op.onlyNami; await this.save(); }
     if (op.swap) this.layout.side = this.layout.side === "right" ? "left" : "right";
-    if (op.ratio && op.ratio >= 0.5 && op.ratio <= 0.7) this.layout.ratio = op.ratio;
+    if (op.ratio && op.ratio >= 0.5 && op.ratio <= 0.7) {
+      // A size the chat's app can't reach looks the same as the first one it can't: use that one.
+      const blocked = (this.public().blocked as number[]) ?? [];
+      const ratio = blocked.some((r) => Math.abs(r - op.ratio!) < 0.01) ? Math.min(...blocked) - 0.1 : op.ratio;
+      this.layout.ratio = Math.round(ratio * 10) / 10;
+    }
     if (op.swap || op.ratio) await this.save();
     if (op.ratio && this.state) this.state.mode = "tiled";
     const s = this.state;

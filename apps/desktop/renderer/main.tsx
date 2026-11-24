@@ -1306,7 +1306,7 @@ function App() {
                     }}
                     disabled={!p}
                   >
-                    <Icon name="comment" /> Review
+                    <Icon name="comment" /><span className="review-word"> Review</span>
                   </button>
                   <select
                     aria-label="Canvas preset"

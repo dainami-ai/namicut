@@ -28,7 +28,7 @@ export type ChangeEntry = {
 /** NamiCut sitting beside an agent's chat ("show me in NamiCut"). */
 export type BesideState = {
   active: boolean; sessionId: string; host: string; client: string; mode: "" | "tiled" | "mini";
-  movedAgent: boolean; hostVisible: boolean; ratio: number; side: "left" | "right"; trusted: boolean; onlyNami: boolean;
+  movedAgent: boolean; hostVisible: boolean; blocked?: number[]; minAgentW?: number; ratio: number; side: "left" | "right"; trusted: boolean; onlyNami: boolean;
   ask: { host: string; client: string; video: string } | null;
 };
 export type BesideNoticeEvent = { text: string; undo?: boolean; backSessionId?: string; backLabel?: string };
@@ -45,6 +45,7 @@ type Send = (method: string, args?: any) => Promise<any>;
 
 const LOGOS: Record<string, string> = {
   "Claude Code": "claude",
+  Claude: "claude",
   Codex: "codex",
   Antigravity: "antigravity",
   Grok: "grok",
@@ -311,18 +312,25 @@ export function AgentBar({
   beside?: boolean;
 }) {
   const ready = row.state === "ready";
+  const long = ready ? "finished work on this video" : row.state === "checking" ? "is checking this video" : row.state === "idle" ? "is working on your review notes" : "is editing this video";
+  const short = ready ? "done" : row.state === "checking" ? "checking" : row.state === "idle" ? "on your notes" : "editing";
+  // One line at any width: the sentence shortens ("Claude · editing"), "Last: …" drops first, and
+  // the buttons keep their size (layout follows the video box's width, see agents.css).
   return (
-    <div className={`agent-bar ${row.state}`} role="status">
+    <div className={`agent-bar ${row.state}`} role="status" title={`${row.client} ${long}`}>
+      <span className="agent-bar-dot" aria-hidden="true" />
       <AgentLogo name={row.client} />
-      <strong>
-        {row.client} {ready ? "finished work on this video" : row.state === "checking" ? "is checking this video" : row.state === "idle" ? "is working on your review notes" : "is editing this video"}
-      </strong>
+      <span className="agent-bar-text">
+        <strong>{row.client}</strong>
+        <span className="agent-bar-long"> {long}</span>
+        <span className="agent-bar-short"> · {short}</span>
+      </span>
       {lastChange && <span className="agent-bar-last">Last: “{lastChange}”</span>}
       <span className="agents-space" />
       {onPull && !beside && row.state !== "stopped" && (
-        <button onClick={onPull} title={`Put NamiCut beside ${row.client}${row.host ? " in " + row.host : ""}`}>⧉ Pull beside</button>
+        <button onClick={onPull} title={`Put NamiCut beside ${row.client}${row.host ? " in " + row.host : ""}`}>⧉<span className="agent-bar-label"> Beside</span></button>
       )}
-      <button onClick={ready ? onReview : onSeeChanges}>{ready ? "Check results" : "See changes"}</button>
+      <button onClick={ready ? onReview : onSeeChanges}>{ready ? "Check" : "Changes"}</button>
       {!ready && <button className="agents-stop" onClick={onStop}>Stop</button>}
     </div>
   );
@@ -549,8 +557,11 @@ export function BesideMenu({ beside, send }: { beside: BesideState; send: Send }
           <div className="beside-sizes" role="group" aria-label="Size">
             {[0.5, 0.6, 0.7].map((r) => {
               const on = !mini && Math.abs(beside.ratio - r) < 0.01;
+              const blocked = beside.blocked?.some((b) => Math.abs(b - r) < 0.01);
               return (
-                <button key={r} role="menuitemradio" aria-checked={on} className={on ? "on" : ""} title={`NamiCut ${Math.round(r * 100)}% · chat ${Math.round((1 - r) * 100)}%`} onClick={() => pick({ ratio: r, mode: "tiled" })}>
+                <button key={r} role="menuitemradio" aria-checked={on} className={on ? "on" : ""} disabled={blocked}
+                  title={blocked ? `${beside.host} can't get narrower than ${beside.minAgentW} px` : `NamiCut ${Math.round(r * 100)}% · chat ${Math.round((1 - r) * 100)}%`}
+                  onClick={() => pick({ ratio: r, mode: "tiled" })}>
                   {Math.round(r * 100)}
                 </button>
               );

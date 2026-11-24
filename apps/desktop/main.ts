@@ -302,6 +302,8 @@ store.onSessionChange = (session, change) => {
 /** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
 function agentName(raw: string) {
   const v = raw.toLowerCase();
+  // The Claude desktop app names its connections "local-agent-mode-<server>" (or "claude-ai").
+  if (v.startsWith("local-agent-mode") || v === "claude-ai") return "Claude";
   if (v.includes("claude")) return "Claude Code";
   if (v.includes("codex")) return "Codex";
   if (v.includes("antigravity") || v === "agy") return "Antigravity";

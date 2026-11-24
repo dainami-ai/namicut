@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  splitBounds, miniBounds, chooseHost, hostLabel, besideMessage, validLayout, DEFAULT_LAYOUT, MIN_NAMI,
+  splitBounds, miniBounds, fillBeside, blockedRatios, chooseHost, hostLabel, besideMessage, validLayout, DEFAULT_LAYOUT, MIN_NAMI,
 } from "../apps/desktop/beside";
 import { readPointer, resolvePointer, pointerLabel, clock } from "../apps/desktop/pointer";
 import { createProject } from "../packages/project-core/index";
@@ -26,6 +26,17 @@ test("beside: a small screen still leaves both windows usable", () => {
 });
 
 
+
+test("beside: when the chat app won't shrink (Claude stops at 600 px), NamiCut takes exactly what is left", () => {
+  // Asked the chat for 576 px (60/40) but it stayed 600: NamiCut starts at 600, no overlap.
+  assert.deepEqual(fillBeside(work, { x: 0, y: 30, w: 600, h: 812 }, "right"), { nami: { x: 600, y: 30, w: 840, h: 812 }, overlap: 0 });
+  assert.deepEqual(fillBeside(work, { x: 840, y: 30, w: 600, h: 812 }, "left"), { nami: { x: 0, y: 30, w: 840, h: 812 }, overlap: 0 });
+  // An app that insists on 1000 px of a 1440 screen: NamiCut keeps its 640 px minimum and overlaps the least.
+  const wide = fillBeside(work, { x: 0, y: 30, w: 1000, h: 812 }, "right");
+  assert.deepEqual([wide.nami.x, wide.nami.w, wide.overlap], [800, 640, 200]);
+  assert.deepEqual(blockedRatios(work, 600), [0.7]);
+  assert.deepEqual(blockedRatios(work, undefined), []);
+});
 
 test("beside: mini player docks outside the agent window, or inside the screen when there is no room", () => {
   assert.deepEqual(miniBounds(work, { x: 100, y: 100, w: 600, h: 600 }, "right"), { x: 708, y: 100, w: 380, h: 460 });
