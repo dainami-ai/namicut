@@ -30,6 +30,64 @@ import { Project, Clip, duration, seconds, uid } from "../project-core/index";
 import { binary, confined, run } from "../project-core/store";
 import { frameDocument } from "./index";
 import { exportFrameCount } from "../project-core/frames";
+// A clip shows, at every moment, the newest source frame that has already started: the frame
+// the preview's <video> shows at the same source time. FFmpeg's seek instead starts at the first
+// frame at or after the seek point, so read the real frame times and start on the showing frame.
+const sourceClocks = new Map<string, Promise<{ origin: number; tick: number }>>();
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+/** File start (µs) and the smallest whole-microsecond step of the video stream's clock. */
+function sourceClock(file: string, signal?: AbortSignal) {
+  let clock = sourceClocks.get(file);
+  if (!clock) {
+    clock = run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "format=start_time:stream=time_base", "-of", "json", file], { signal })
+      .then((out) => {
+        const info = JSON.parse(out), [num, den] = String(info.streams?.[0]?.time_base || "1/1000000").split("/").map(Number);
+        const origin = Math.round((Number(info.format?.start_time) || 0) * 1e6);
+        return { origin, tick: num > 0 && den > 0 ? (1e6 * num) / gcd(den, 1e6 * num) : 1 };
+      });
+    sourceClocks.set(file, clock);
+    clock.catch(() => sourceClocks.delete(file));
+  }
+  return clock;
+}
+/** Frame start times (s, from the file start, sorted). With `index`, the whole file is read
+ * once and shared by every block of an export; otherwise only the span around `from`–`to`. */
+async function sourceFrameStarts(file: string, from: number, to: number, signal?: AbortSignal, index?: Map<string, Promise<number[]>>) {
+  const { origin } = await sourceClock(file, signal);
+  const read = (interval?: string) =>
+    run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", ...(interval ? ["-read_intervals", interval] : []),
+      "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], { signal, maxBytes: 256 * 1024 ** 2 })
+      .then((out) => out.split("\n").filter((l) => l.trim()).map((l) => Number(l) - origin / 1e6).filter(Number.isFinite).sort((a, b) => a - b));
+  if (index) {
+    let all = index.get(file);
+    if (!all) {
+      all = read();
+      index.set(file, all);
+      all.catch(() => index.delete(file));
+    }
+    return all;
+  }
+  // Packets are listed from the interval start onward, so start 2 s early to include the frame
+  // already showing at `from`. (A gap over 2 s between frames falls back to FFmpeg's own seek.)
+  return read(`${Math.max(0, origin / 1e6 + from - 2)}%${origin / 1e6 + to}`);
+}
+/** A seek point (s) at or before `time` that FFmpeg can subtract from frame times without rounding. */
+async function exactSeek(file: string, time: number, signal?: AbortSignal) {
+  const { origin, tick } = await sourceClock(file, signal);
+  if (tick > 100_000) return Math.max(0, time);
+  const at = Math.floor((origin + Math.round(time * 1e6)) / tick) * tick - origin;
+  return Math.max(0, at) / 1e6;
+}
+/** Start time (s) of the source frame showing at `time`, tolerating microsecond rounding. */
+function showingFrame(starts: number[], time: number) {
+  let lo = 0, hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] <= time + 1e-6) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo ? starts[lo - 1] : undefined;
+}
 // Seek to the cached frame containing the requested time, not the next frame.
 // Stay just below its timestamp so FFmpeg's microsecond rounding cannot discard it.
 function cachedFrameSeek(offset: number, fps: number) {
@@ -145,6 +203,8 @@ export async function exportProject(
     preparedMotion?: Record<string,string>;
     motionOffsets?: Record<string,number>;
     preparedCaptions?: string;
+    /** Frame times of source videos, shared by the blocks of one export. */
+    sourceFrames?: Map<string, Promise<number[]>>;
     width?: number;
     height?: number;
     fps?: number;
@@ -200,10 +260,17 @@ export async function exportProject(
     end: number,
     x = "0",
     y = "0",
+    exact = false,
   ) => {
     const next = `layer${serial++}`;
+    // The overlay matches each frame to the nearest canvas frame in the canvas's time base.
+    // Frames of video clips fall between canvas frames, so match them on a microsecond clock
+    // (a frame then shows from the first canvas frame at or after its start), then return
+    // to the frame clock for the layers above.
+    const main = exact ? `exact${next}` : layer;
+    if (exact) filters.push(`[${layer}]settb=1/1000000[${main}]`);
     filters.push(
-      `[${layer}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start-offset)})*lt(t,${seconds(end-offset)})'[${next}]`,
+      `[${main}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start-offset)})*lt(t,${seconds(end-offset)})'${exact ? `,settb=1/${fps}` : ""}[${next}]`,
     );
     layer = next;
   };
@@ -278,6 +345,9 @@ export async function exportProject(
       const v = input++;
       const readOffset=options.losslessVideoOnly?Math.max(0,rangeStart-original.start):0;
       let file: string;
+      let videoSeek: number | undefined,
+        videoRead: number | undefined,
+        videoTiming: ((start: number, end: number) => string) | undefined;
       if (original.motionId) {
         file = options.preparedMotion?.[original.id] || (options.cacheRoot ? await renderHyperframesMotion(p,original,root,{cacheRoot:options.cacheRoot,runtime:options.motionRuntime,sourceCache:options.sourceCache,signal:options.signal,report:options.onDetail,chromePath:process.env.NAMI_EXPORT_CHROME}) : await renderMotion(
           p,
@@ -307,17 +377,32 @@ export async function exportProject(
             "-i",
             file,
           );
-        else
+        else {
+          if (asset.kind === "video" && visible && !audible) {
+            const speed = original.speed ?? 1, sourceAt = (t: number) => seconds(original.in) + seconds(t - original.start) * speed;
+            const from = sourceAt(pieces[0].start), starts = await sourceFrameStarts(file, from, sourceAt(pieces[pieces.length - 1].end), options.signal, options.sourceFrames);
+            const first = showingFrame(starts, from);
+            // Seek a little before the showing frame, on a point of the file's own clock, so
+            // FFmpeg neither drops that frame nor rounds the times of the frames after it.
+            videoSeek = await exactSeek(file, first === undefined ? from : first - 0.0005, options.signal);
+            videoRead = sourceAt(pieces[pieces.length - 1].end) - videoSeek + 0.001;
+            videoTiming = (start, end) => {
+              const at = sourceAt(start), shown = showingFrame(starts, at) ?? at;
+              // Keep frames from the one showing at the piece start; place each at its exact time.
+              return `trim=start=${Math.max(0, shown - videoSeek! - 0.00025)}:end=${sourceAt(end) - videoSeek!},settb=1/1000000,setpts='max(0,(T-${at - videoSeek!})/${speed})/TB'`;
+            };
+          }
           args.push(
             ...(asset.kind === "video" ? await alphaInputOptions(file) : []),
             ...(options.videoStream ? ["-threads", "2"] : []),
             "-ss",
-            String(seconds(original.in+Math.round(readOffset*(original.speed??1)))),
+            String(videoSeek ?? seconds(original.in+Math.round(readOffset*(original.speed??1)))),
             "-t",
-            String(seconds(original.duration) * (original.speed ?? 1)),
+            String(videoRead ?? seconds(original.duration) * (original.speed ?? 1)),
             "-i",
             file,
           );
+        }
       }
       const rate =
         original.motionId || asset?.kind === "image"
@@ -349,7 +434,7 @@ export async function exportProject(
           const inputLabel = pieces.length > 1 ? `source${v}_${i}` : `${v}:v`;
           const noTransition = { ...c, transition: undefined };
           filters.push(
-            `[${inputLabel}]trim=start=${(elapsed-seconds(readOffset)) * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
+            `[${inputLabel}]${videoTiming ? videoTiming(start, end) : `trim=start=${(elapsed-seconds(readOffset)) * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate}`},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
           );
           let visual = `fit${tag}`;
           const chrome = await chromeFile(c, rw, rh, cache);
@@ -380,6 +465,7 @@ export async function exportProject(
             end,
             `(${position.x})-${m}`,
             `(${position.y})-${m}`,
+            !!videoTiming,
           );
         }
       }
