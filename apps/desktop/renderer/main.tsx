@@ -73,7 +73,8 @@ import { visualRunKeys } from "../../../packages/project-core/visual-runs";
 import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
-import { AgentsPanel, AgentBar, ConnectAgents, agentOn, isWorking, type AgentRow, type ChangeEntry } from "./agents-ui";
+import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
+import { DEFAULT_PARTS } from "../pointer";
 declare global {
   interface Window {
     nami: {
@@ -94,6 +95,7 @@ type State = {
   mcpEnabled: boolean;
   mcpCommand: string;
   agents?: AgentRow[];
+  beside?: import("./agents-ui").BesideState | null;
   libraries?: { path: string; guides: { name: string; text: string }[] }[];
   pythonPath?: string;
   templates: { id: string; name: string; description: string }[];
@@ -125,6 +127,8 @@ const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
     chevron: <path d="m9 5 7 7-7 7" />,
+    expand: <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />,
+    shrink: <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />,
     layers: <><path d="m12 3 10 5-10 5L2 8Z"/><path d="m2 12 10 5 10-5M2 16l10 5 10-5"/></>,
     pointer: <path d="m5 3 14 10-7 1-3 7Z" />,
     layout: (
@@ -344,6 +348,61 @@ function App() {
   useEffect(() => loadChanges(p?.id), [p?.id]);
   const lastChange = changes.findLast((c) => !c.undone);
   const onScreenAgent = agentOn(state.agents, p?.id);
+  // Side by side with an agent's chat, the clips it just changed, and what the user points at.
+  const [besideNotice, setBesideNotice] = useState<BesideNoticeEvent | null>(null);
+  const [glow, setGlow] = useState<{ projectId: string; ids: string[] } | null>(null);
+  const glowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flash = (projectId: string, ids: string[]) => {
+    setGlow({ projectId, ids });
+    clearTimeout(glowTimer.current);
+    glowTimer.current = setTimeout(() => setGlow(null), 2200);
+  };
+  const [reviewNotes, setReviewNotes] = useState<string[]>([]);
+  const [windowWidth, setWindowWidth] = useState(window.innerWidth);
+  useEffect(() => {
+    const resize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const beside = state.beside;
+  // Narrow windows (beside a chat, or resized by hand): side panels open one at a time in their own
+  // slot and the video shrinks; extra tools move into ⋯ menus. Text keeps its size.
+  const narrow = windowWidth < 1100;
+  const tight = windowWidth < 860;
+  const [drawer, setDrawer] = useState(false);
+  const [narrowTranscript, setNarrowTranscript] = useState(false);
+  // ⤢ on a box (video, side panel, transcript) makes it fill the editor; press again to restore.
+  const [expanded, setExpanded] = useState<"" | "viewer" | "panel" | "transcript">("");
+  const [toolsMenu, setToolsMenu] = useState(false);
+  const [viewMenu, setViewMenu] = useState(false);
+  useEffect(() => { if (!narrow) { setDrawer(false); setNarrowTranscript(false); setToolsMenu(false); setViewMenu(false); } }, [narrow]);
+  const transcriptFolded = narrow ? !narrowTranscript : transcriptCollapsed;
+  const openPanel = (id: string) => { setRight(id); if (narrow) { setDrawer(true); setNarrowTranscript(false); } if (expanded && expanded !== "panel") setExpanded(""); };
+  const closePanels = () => { setDrawer(false); setNarrowTranscript(false); setExpanded(""); };
+  // A box that is closed can't stay expanded.
+  useEffect(() => {
+    if ((expanded === "panel" && narrow && !drawer) || (expanded === "transcript" && transcriptFolded)) setExpanded("");
+  }, [expanded, narrow, drawer, transcriptFolded]);
+  const expandButton = (box: "viewer" | "panel" | "transcript") => (
+    <button
+      className={"box-expand" + (expanded === box ? " on" : "")}
+      aria-pressed={expanded === box}
+      aria-label={expanded === box ? "Restore size" : "Fill the editor"}
+      title={expanded === box ? "Restore size" : "Fill the editor"}
+      onClick={() => setExpanded(expanded === box ? "" : box)}
+    >
+      <Icon name={expanded === box ? "shrink" : "expand"} size={15} />
+    </button>
+  );
+  const pointerClips = [selected, ...multi].filter((id, i, all) => id && all.indexOf(id) === i && p?.clips.some((c) => c.id === id));
+  useEffect(() => {
+    if (!p || !state.mcpEnabled) return;
+    // Agents read this with editor_pointer when the user says "fix this". Nothing is pushed to them.
+    const t = setTimeout(() => {
+      void window.nami.call("pointerSet", { projectId: p.id, clipIds: pointerClips, wordKeys: words, noteIds: reviewNotes, playhead: 0, parts: DEFAULT_PARTS }).catch(() => {});
+    }, 200);
+    return () => clearTimeout(t);
+  }, [p?.id, pointerClips.join(","), words.join(","), reviewNotes.join(","), state.mcpEnabled]);
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
   const total = p ? duration(p) : 0;
@@ -562,6 +621,13 @@ function App() {
     void send("state");
     return window.nami.subscribe((e) => {
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
+      if (e.type === "beside") {
+        // "Show me in NamiCut" always lands in the editor on that video, even from the Projects page.
+        if (e.beside?.active && e.beside.sessionId && e.beside.sessionId !== stateRef.current.beside?.sessionId) { setHome(false); setOverview(false); }
+        setState((old: any) => { const next = { ...old, beside: e.beside }; stateRef.current = next; return next; });
+      }
+      if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
+      if (e.type === "agentTouched" && e.projectId === projectIdRef.current && e.clipIds?.length) flash(e.projectId, e.clipIds);
       if (e.type === "changes" && e.projectId === projectIdRef.current) loadChanges(e.projectId);
       if (e.type === "review-seek") { seekGeneration.current++; reviewPlaybackEnd.current=null; setPlaying(false); setTime(e.time); }
       if(e.type === "exportJobs"){const previous=stateRef.current;const completed=e.jobs.some((j:any)=>j.stage==="completed"&&j.projectId===previous.project?.id&&previous.exportJobs?.find((old:any)=>old.id===j.id)?.stage!=="completed");setState((old:any)=>{const next={...old,exportJobs:e.jobs};stateRef.current=next;return next;}); if(completed)void window.nami.call("delivery").then(setDelivery).catch(()=>{});}
@@ -864,7 +930,7 @@ function App() {
   }, [record]);
   return (
     <div
-      className={"app" + (!home && !overview && !record ? " editor-theme" : "")}
+      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (narrow ? " narrow" : "") + (tight ? " tight" : "")}
       style={
         {
           "--left-width": leftWidth + "px",
@@ -887,6 +953,8 @@ function App() {
           close={() => setContext(null)}
         />
       )}
+      {beside?.ask && <BesideAsk beside={beside} send={send} />}
+      {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {showSettings && (
         <SettingsDialog
           workspace={state.workspace}
@@ -975,6 +1043,7 @@ function App() {
           {state.busy && (
             <span className="saved" role="status">{state.busy}</span>
           )}
+          {beside?.active && beside.hostVisible && <BesideMenu beside={beside} send={send} />}
           {p && (
             <div className="project-view-tabs">
               <button
@@ -1014,6 +1083,19 @@ function App() {
               <Icon name="undo" />
             </span>
           </button>
+          {tight && p && !home && (
+            <div className="view-more">
+              <button aria-label="More" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}>⋯</button>
+              {viewMenu && (
+                <div className="view-more-menu" role="menu" onMouseLeave={() => setViewMenu(false)}>
+                  <button role="menuitemradio" aria-checked={overview} onClick={() => { setOverview(true); setPlaying(false); setViewMenu(false); }}>Overview{overview && <span>✓</span>}</button>
+                  <button role="menuitemradio" aria-checked={!overview} onClick={() => { setOverview(false); setViewMenu(false); }}>Editor{!overview && <span>✓</span>}</button>
+                  <hr />
+                  <button role="menuitem" disabled={!state.canRedo || busy} onClick={() => { setViewMenu(false); void send("history", { direction: "redo", revision: p?.revision }); }}>Redo</button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
       </header>
@@ -1040,6 +1122,7 @@ function App() {
             }}
             onWorkspace={chooseWorkspace}
             onSettings={() => setShowSettings(true)}
+            narrow={narrow}
           />
         )}
         <div className="document-area">
@@ -1132,7 +1215,8 @@ function App() {
             />
           )}
           <div
-            className={"editor-body"+(transcriptCollapsed?" transcript-collapsed":"")}
+            className={"editor-body"+(transcriptFolded?" transcript-collapsed":"")+(narrow&&drawer?" drawer-open":"")+(narrow&&!transcriptFolded?" transcript-drawer":"")+(expanded?" expand-"+expanded:"")}
+            onKeyDown={(e)=>{if(e.key!=="Escape")return;if(expanded)setExpanded("");else if(narrow)closePanels();}}
             style={{ display: home || overview ? "none" : undefined }}
           >
             <nav className="editor-rail" aria-label="Editor panels">
@@ -1147,13 +1231,20 @@ function App() {
               ].map(([id, label, icon]) => (
                 <button
                   key={id}
-                  aria-pressed={right === id}
+                  aria-pressed={right === id && (!narrow || drawer)}
                   disabled={id === "layout" && !hasVisualClips}
                   onClick={() => {
+                    if (narrow && drawer && right === id) { closePanels(); return; }
+                    if (expanded && expanded !== "panel") setExpanded("");
                     setReview(id === "review");
-                    if (id === "layout")
+                    if (id === "layout") {
                       openLayout(selectedLayout || activeLayout, time);
-                    else { setRight(id); setReview(id === "review"); if(id === "review") setPlaying(false); }
+                      if (narrow) { setDrawer(true); setNarrowTranscript(false); }
+                    }
+                    else {
+                      setRight(id); setReview(id === "review"); if(id === "review") setPlaying(false);
+                      if (narrow) { setDrawer(true); setNarrowTranscript(false); }
+                    }
                   }}
                 >
                   <Icon name={icon} />
@@ -1170,12 +1261,13 @@ function App() {
               </button>
             </nav>
             <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
-              seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptCollapsed}
-              onCollapse={value=>{setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
+              seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
+              expandButton={expandButton("transcript")}
+              onCollapse={value=>{if(value&&expanded==="transcript")setExpanded("");if(narrow){setNarrowTranscript(!value);if(!value)setDrawer(false);return;}setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
               timelineRange={rangeIn!==null?{start:Math.min(rangeIn,time),end:Math.max(rangeIn,time)}:null}/>
-            {!transcriptCollapsed && <Splitter
+            {!transcriptFolded && <Splitter
               label="Transcript panel width"
               reverse
               value={leftWidth}
@@ -1191,9 +1283,11 @@ function App() {
                 <AgentBar
                   row={onScreenAgent}
                   lastChange={lastChange?.author.kind === "agent" ? lastChange.summary : undefined}
-                  onSeeChanges={() => setRight("agent")}
+                  onSeeChanges={() => openPanel("agent")}
                   onReview={() => { setReview(true); setPlaying(false); setRight("review"); }}
                   onStop={() => send("agentStop", { id: onScreenAgent.id })}
+                  onPull={() => send("besidePull", { sessionId: onScreenAgent.id })}
+                  beside={!!beside?.active && beside.sessionId === onScreenAgent.id}
                 />
               )}
               <div className="viewer-toolbar">
@@ -1208,10 +1302,11 @@ function App() {
                       setReview(!review);
                       setPlaying(false);
                       setRight(review ? "media" : "review");
+                      if (narrow) { setDrawer(!review); setNarrowTranscript(false); }
                     }}
                     disabled={!p}
                   >
-                    <Icon name="comment" /> Review
+                    <Icon name="comment" /><span className="review-word"> Review</span>
                   </button>
                   <select
                     aria-label="Canvas preset"
@@ -1250,6 +1345,7 @@ function App() {
                       ))}
                     <option value="custom">Custom dimensions…</option>
                   </select>
+                  {p && expandButton("viewer")}
                 </div>
               </div>
               <div className={`preview-well ${review && right === "review" ? "review-open" : ""}`} ref={well}>
@@ -1366,6 +1462,7 @@ function App() {
               className="inspector"
               ref={inspectorRef}
             >
+              {expandButton("panel")}
               {!["layout", "canvas", "review"].includes(right) && (
                 <div className="panel-heading">
                   <h2>
@@ -1860,9 +1957,16 @@ function App() {
                   }}
                   onUndo={() => send("history", { direction: "undo", revision: p?.revision })}
                   onManage={() => setSettingsPanel("agents")}
+                  besideSession={beside?.active ? beside.sessionId : ""}
+                  onJump={(f) => {
+                    if (!p) return;
+                    if (f.clipIds[0]) { setSelected(f.clipIds[0]); setMulti([]); setWords([]); }
+                    if (f.start >= 0) seek(f.start);
+                    flash(p.id, f.clipIds);
+                  }}
                 />
               )}
-              {p && <ReviewWorkspace key={p.id} agents={state.agents || []} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+              {p && <ReviewWorkspace key={p.id} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>
           </div>
@@ -1947,7 +2051,7 @@ function App() {
                       : edit({ type: "split", id: selected, at: time })
                   }
                 >
-                  Split at playhead
+                  {tight ? "Split" : "Split at playhead"}
                 </button>
                 <button
                   disabled={(!clip && !selectedLayout) || busy}
@@ -1962,7 +2066,10 @@ function App() {
                   <Icon name="trash" size={15} />
                 </button>
               </div>
-              <div>
+              {narrow && (
+                <button className="timeline-more-button" aria-label="More timeline tools" aria-expanded={toolsMenu} onClick={() => setToolsMenu(!toolsMenu)}>⋯</button>
+              )}
+              <div className={"timeline-toolbar-more" + (narrow ? " as-menu" : "") + (narrow && toolsMenu ? " open" : "")}>
                 <span className="muted">Zoom</span>
                 <input
                   type="range"
@@ -2220,6 +2327,7 @@ function App() {
                                       ?.duration
                             }
                             zoom={zoom}
+                            glow={!!glow && glow.projectId === p?.id && glow.ids.includes(c.id)}
                             selected={
                               c.id === selected ||
                               multi.includes(c.id) ||
@@ -2386,7 +2494,7 @@ function App() {
             </button>
             <button
               className={`agents-status ${state.mcpEnabled ? "on" : ""}`}
-              onClick={() => { setHome(false); setOverview(false); setRight("agent"); }}
+              onClick={() => { setHome(false); setOverview(false); openPanel("agent"); }}
             >
               {state.mcpEnabled
                 ? `● Agents on · ${(state.agents || []).filter(isWorking).length} working`
@@ -2775,11 +2883,13 @@ function TimelineClipBody({
   asset,
   zoom,
   selected,
+  glow = false,
   disabled,
   onSelect,
   onSeek,
   onPatch,
 }: {
+  glow?: boolean;
   cutMode?: boolean;
   fps?: number;
   onCut?: (time: number) => unknown;
@@ -2882,7 +2992,7 @@ function TimelineClipBody({
     len = preview.duration;
   return (
     <div
-      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
+      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
       style={{
         left: 144 + seconds(startTime) * zoom,
         width: Math.max(8, seconds(len) * zoom),

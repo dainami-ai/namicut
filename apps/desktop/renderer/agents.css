@@ -38,10 +38,6 @@
 .agents-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 8px; text-align: center; color: var(--ag-muted); }
 .agents-empty strong { color: var(--ag-text); font-size: 13px; }
 .agents-empty p { margin: 0 0 6px; font-size: 12px; line-height: 1.4; }
-.agent-bar { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; background: #2a221b; border-bottom: 1px solid #4d3b2b; font-size: 12.5px; }
-.agent-bar.ready { background: #1d2633; border-color: #33445c; }
-.agent-bar strong { white-space: nowrap; }
-.agent-bar-last { color: var(--ag-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .home-agent-badge { position: absolute; left: 8px; top: 8px; display: flex; align-items: center; gap: 6px; padding: 2px 9px 2px 3px; border-radius: 12px; background: #141414e8; font-size: 11px; font-weight: 600; }
 .home-agent-badge.editing { color: #5ad18a; border: 1px solid #5ad18a55; }
 .home-agent-badge.checking { color: #e8c24a; border: 1px solid #e8c24a55; }
@@ -99,3 +95,162 @@
 .agents-panel p.agents-note { margin: 0; padding: 10px 0; }
 .agents-card p.agents-note { padding: 12px 0; }
 .agents-card.agents-scroll { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
+
+/* Side by side with an agent's chat ("show me in NamiCut"): rows, menu, first-time question, notice. */
+.agent-item.stacked { grid-template-columns: 24px minmax(0, 1fr); }
+.agent-item.stacked > .agent-actions { grid-column: 2; margin-top: 6px; }
+.agent-actions { display: flex; gap: 6px; align-items: center; }
+.agent-actions > button { padding: 4px 10px; font-size: 11.5px; }
+.agents-beside.on, .agents-beside.on:disabled { color: #ffb0ab !important; border-color: #ef6461 !important; background: #3a2a29 !important; opacity: 1; }
+.beside-menu { position: relative; -webkit-app-region: no-drag; }
+/* Same look as the Projects button next to it; a small coral dot says NamiCut is beside a chat. */
+.topbar .beside-button { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 7px; font-size: 13px; line-height: 1; white-space: nowrap; background: var(--editor-field, #303030) !important; border: 1px solid var(--editor-border, #414141) !important; color: var(--ag-text) !important; }
+.topbar .beside-button:hover { background: #454545 !important; }
+.beside-button .beside-dot { width: 7px; height: 7px; border-radius: 50%; background: #ef6461; box-shadow: 0 0 0 3px #ef646133; flex: none; }
+.beside-button .beside-caret { color: var(--ag-muted); font-size: 10px; }
+.beside-dropdown { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 220px; padding: 5px; border-radius: 10px; background: var(--ag-panel); border: 1px solid var(--ag-border); box-shadow: 0 18px 40px #000b; display: flex; flex-direction: column; align-items: stretch; }
+.beside-dropdown > button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: transparent !important; border: 0 !important; padding: 7px 10px; border-radius: 6px; color: var(--ag-text) !important; font-size: 12.5px; line-height: 1.2; }
+.beside-dropdown > button:hover { background: #3a3a3a !important; }
+.beside-dropdown > button .beside-tick { color: #ef6461; }
+.beside-dropdown hr { border: 0; border-top: 1px solid var(--ag-border); margin: 4px 2px; }
+.beside-dropdown > .beside-muted { padding: 5px 10px 6px; font-size: 11px; letter-spacing: .3px; }
+.beside-muted { color: var(--ag-muted); font-size: 11.5px; line-height: 1.45; }
+.beside-ask { display: flex; align-items: center; justify-content: center; z-index: 200; }
+.connect-sheet-box { width: min(460px, 92vw); padding: 16px; border-radius: 12px; background: var(--ag-panel); border: 1px solid var(--ag-border); color: var(--ag-text); box-shadow: 0 24px 60px #000c; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; }
+.connect-sheet-box p { margin: 0; line-height: 1.5; color: var(--ag-muted); }
+.connect-sheet-box p strong { color: var(--ag-text); }
+.beside-wait { color: #e8d98a !important; }
+.beside-notice { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 150; display: flex; align-items: center; gap: 10px; max-width: min(760px, 92vw); padding: 8px 10px 8px 14px; border-radius: 10px; background: #2b2b2b; border: 1px solid #4a4a4a; box-shadow: 0 12px 30px #000a; font-size: 12.5px; color: var(--ag-text); }
+.beside-notice > button { padding: 3px 9px; font-size: 11.5px; white-space: nowrap; }
+.beside-notice .beside-x { background: transparent !important; border: 0 !important; color: var(--ag-muted); }
+.beside-settings { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: var(--ag-field); border: 1px solid var(--ag-border); font-size: 12.5px; }
+.beside-settings p { margin: 0; }
+.beside-check { display: flex; align-items: center; gap: 8px; color: var(--ag-text); }
+.beside-sizes { display: flex; gap: 6px; flex-wrap: wrap; }
+.beside-sizes button { font-size: 12px; padding: 5px 10px; }
+.beside-sizes button.on { color: #ffb0ab !important; border-color: #ef6461 !important; background: #3a2a29 !important; }
+
+/* "⌖ Codex sees: …" in the timeline toolbar, and its popover. */
+
+/* Clips an agent just changed glow for a moment; playback is untouched. */
+.timeline-clip.agent-glow { box-shadow: 0 0 0 2px #fff, 0 0 18px 4px #e8c24a !important; transition: box-shadow .3s; z-index: 3; }
+
+/* Mini player: only the viewer (with the agent bar) stays. */
+.app.beside-mini .editor-rail,
+.app.beside-mini .inspector,
+.app.beside-mini .transcript-sidebar,
+.app.beside-mini .panel-splitter,
+.app.beside-mini .timeline,
+.app.beside-mini .statusbar,
+.app.beside-mini .topbar .brand,
+.app.beside-mini .topbar .home-button,
+.app.beside-mini .topbar .project-view-tabs,
+.app.beside-mini .topbar .export,
+.app.beside-mini [aria-label="Timeline height"] { display: none !important; }
+.app.beside-mini .topbar { padding-left: 76px; }
+.app.beside-mini .top-actions > :not(.beside-menu),
+.app.beside-mini [role="separator"] { display: none !important; }
+.app.beside-mini .editor-body > :not(.viewer) { display: none !important; }
+.app.beside-mini .editor-body { padding: 6px !important; display: flex !important; }
+.app.beside-mini .viewer { min-width: 0; flex: 1 1 auto; width: 100%; }
+.app.beside-mini .beside-notice { display: none; }
+.app.beside-mini { min-height: 0 !important; }
+/* ---------- Narrow windows (< 1100 px): same text size; one side panel at a time, in its own slot ---------- */
+.app.narrow .editor-body { grid-template-columns: 62px 0 0 minmax(0, 1fr) 0 36px !important; }
+.app.narrow .editor-body > .panel-splitter { display: none !important; }
+.app.narrow .editor-body:not(.drawer-open) > .inspector { display: none; }
+/* Opening a panel (rail icon) gives it its slot on the left; the video shrinks. Click the icon again or Esc to close. */
+.app.narrow .editor-body.drawer-open { grid-template-columns: 62px 288px 6px minmax(0, 1fr) 0 36px !important; }
+/* The transcript opens in its slot on the right. */
+.app.narrow .editor-body.transcript-drawer { grid-template-columns: 62px 0 0 minmax(0, 1fr) 6px 300px !important; }
+/* ⤢: one box fills the editor (any width). */
+.editor-body.expand-viewer, .app.narrow .editor-body.expand-viewer.expand-viewer { grid-template-columns: 62px 0 0 minmax(0, 1fr) 0 0 !important; }
+.editor-body.expand-panel, .app.narrow .editor-body.expand-panel.expand-panel { grid-template-columns: 62px minmax(0, 1fr) 0 0 0 0 !important; }
+.editor-body.expand-transcript, .app.narrow .editor-body.expand-transcript.expand-transcript { grid-template-columns: 62px 0 0 0 0 minmax(0, 1fr) !important; }
+.editor-body.expand-viewer > :is(.inspector, .transcript-library, .panel-splitter),
+.editor-body.expand-panel > :is(.viewer, .transcript-library, .panel-splitter),
+.editor-body.expand-transcript > :is(.viewer, .inspector, .panel-splitter) { display: none !important; }
+.editor-body > .inspector { position: relative; }
+.box-expand { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0 !important; border-radius: 7px; background: transparent !important; border: 1px solid transparent !important; color: var(--editor-muted, #b6b6b1) !important; }
+.box-expand:hover { background: #3a3a3a !important; color: #fff !important; }
+.box-expand.on { border-color: #ef6461 !important; color: #ffb0ab !important; background: #3a2a29 !important; }
+.inspector > .box-expand { position: absolute; top: 10px; right: 10px; z-index: 2; }
+.inspector :is(.panel-heading, .layout-panel-heading, .review-heading) { padding-right: 40px; }
+.transcript-heading .box-expand { margin-left: 2px; }
+/* Top bar */
+.app.narrow .topbar { gap: 10px; padding-right: 12px; }
+.app.narrow .topbar .brand span { display: none; }
+.app.narrow .top-actions { gap: 6px; }
+.app.tight .topbar .project-view-tabs { display: none; }
+.app.tight .topbar .top-actions > button[title="Redo"] { display: none; }
+.app.tight .export-queue-label { display: none; }
+.view-more { position: relative; -webkit-app-region: no-drag; }
+.view-more > button { padding: 7px 10px !important; background: transparent !important; border: 0 !important; font-size: 16px; line-height: 1; }
+.view-more-menu, .timeline-toolbar-more.as-menu.open {
+  position: absolute; z-index: 70; background: #2b2b2b; border: 1px solid #4a4a4a; border-radius: 10px; padding: 5px; box-shadow: 0 18px 40px #000b;
+}
+.view-more-menu { right: 0; top: calc(100% + 6px); min-width: 180px; display: flex; flex-direction: column; }
+.view-more-menu > button { display: flex; justify-content: space-between; width: 100%; text-align: left; background: transparent !important; border: 0 !important; padding: 7px 10px; border-radius: 6px; font-size: 12.5px; color: var(--ag-text) !important; }
+.view-more-menu > button:hover:not(:disabled) { background: #3a3a3a !important; }
+.view-more-menu > button span { color: #ef6461; }
+.view-more-menu hr { border: 0; border-top: 1px solid #3a3a3a; margin: 4px 2px; }
+/* Timeline toolbar: one line; the right-hand tools live in ⋯ */
+.app.narrow .timeline-toolbar { position: relative; z-index: 30; flex-wrap: nowrap !important; overflow: visible !important; }
+.app.narrow .timeline-toolbar > div:first-child { flex-wrap: nowrap !important; min-width: 0; overflow: hidden; }
+.app.narrow .timeline-toolbar > div:first-child > * { flex: none; }
+.app.narrow .timeline-toolbar > div:first-child > .muted { display: none; }
+.timeline-more-button { margin-left: auto; flex: none; font-size: 16px; line-height: 1; }
+.timeline-toolbar-more.as-menu { display: none !important; }
+.timeline-toolbar-more.as-menu.open {
+  display: flex !important; flex-direction: column; align-items: stretch !important; gap: 2px !important; right: 8px; top: calc(100% + 4px); min-width: 220px;
+}
+.timeline-toolbar-more.as-menu.open > button { justify-content: flex-start !important; width: 100%; color: var(--ag-text) !important; }
+.timeline-toolbar-more.as-menu.open > .muted { padding: 4px 8px 0; font-size: 11px; }
+.timeline-toolbar-more.as-menu.open > input[type="range"] { margin: 2px 8px 6px; }
+.timeline-toolbar-more.as-menu.open > .revision { padding: 4px 8px; font-size: 11px; color: var(--ag-muted); }
+/* Beside menu: one size row, then Mini player · Swap sides · Done */
+.beside-sizes { display: flex; gap: 4px; padding: 3px 4px 5px; }
+.beside-sizes > button { flex: 1; padding: 6px 0 !important; border-radius: 6px; font-size: 12.5px; background: transparent !important; border: 1px solid var(--ag-border) !important; color: var(--ag-text) !important; }
+.beside-sizes > button:hover { background: #3a3a3a !important; }
+.beside-sizes > button.on { border-color: #ef6461 !important; color: #ffb0ab !important; background: #3a2a29 !important; }
+.beside-sizes > button:disabled { opacity: .35; cursor: default; }
+/* Top-bar menus sit above everything in the editor, including Review's drawing layer over the video. */
+.beside-dropdown, .view-more-menu { z-index: 120 !important; }
+
+/* ---------- Agent bar over the video: quiet editor colours, one line at any width ---------- */
+.viewer { container-type: inline-size; container-name: viewer; }
+.agent-bar { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 10px 4px 12px; background: var(--editor-panel, #232323); border-bottom: 1px solid var(--editor-border, #3a3a3a); font-size: 12.5px; min-width: 0; overflow: hidden; }
+.agent-bar-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #ef6461; box-shadow: 0 0 0 3px #ef646126; animation: agent-pulse 1.6s ease-in-out infinite; }
+.agent-bar.idle .agent-bar-dot { background: #8a8a86; box-shadow: none; animation: none; }
+.agent-bar.ready .agent-bar-dot { background: #5fb27a; box-shadow: 0 0 0 3px #5fb27a26; animation: none; }
+.agent-bar.stopped .agent-bar-dot { background: #6a6a66; box-shadow: none; animation: none; }
+@keyframes agent-pulse { 50% { box-shadow: 0 0 0 5px #ef646110; } }
+.agent-bar .agent-logo { flex: none; }
+.agent-bar-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ag-muted); }
+.agent-bar-text strong { color: var(--ag-text); font-weight: 600; }
+.agent-bar-short { display: none; }
+.agent-bar-last { color: var(--ag-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+.agent-bar > button { flex: none; padding: 5px 10px; font-size: 12px; white-space: nowrap; }
+@container viewer (max-width: 640px) {
+  .agent-bar-last { display: none; }
+  .agent-bar-long { display: none; }
+  .agent-bar-short { display: inline; }
+}
+@container viewer (max-width: 420px) {
+  .agent-bar .agent-logo, .agent-bar-label, .agent-bar-short { display: none; }
+}
+/* Video box toolbar: one row; the "Edit" label and Review's word go first when the box is narrow. */
+.viewer-toolbar { flex-wrap: nowrap !important; gap: 8px; min-width: 0; }
+.viewer-toolbar > div { min-width: 0; flex-wrap: nowrap !important; }
+@container viewer (max-width: 560px) {
+  .viewer-toolbar > div:first-child { display: none; }
+  .viewer-toolbar { justify-content: flex-end; }
+}
+@container viewer (max-width: 420px) {
+  .viewer-toolbar .review-word { display: none; }
+}
+/* Video controls fit a narrow box: the speed menu shrinks instead of running past the edge. */
+@container viewer (max-width: 460px) {
+  .transport { padding: 0 12px; gap: 8px; }
+  .transport .preview-speed { flex: 0 0 72px !important; width: 72px !important; min-width: 0 !important; }
+}

@@ -3,10 +3,10 @@ import type {Project,Command} from "../../../packages/project-core/index";
 import {TranscriptWords,type TranscriptRange} from "./transcript-panel";
 import {SpeechTimingCheck,TranscriptionTools} from "./transcription-ui";
 import {CaptionTools} from "./caption-tools";
-export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send,busy,collapsed,onCollapse,onTogglePlayback,onPausePlayback,onRangeSelect,timelineRange}:{
+export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send,busy,collapsed,onCollapse,expandButton,onTogglePlayback,onPausePlayback,onRangeSelect,timelineRange}:{
   project:Project|null;time:number;selected:string[];onSelect:(v:string[])=>void;seek:(t:number)=>void;
   edit:(c:Command)=>Promise<any>;send:(method:string,args?:any)=>Promise<any>;busy:boolean;
-  collapsed:boolean;onCollapse:(v:boolean)=>void;onTogglePlayback:()=>void;onPausePlayback:()=>void;
+  collapsed:boolean;onCollapse:(v:boolean)=>void;expandButton?:React.ReactNode;onTogglePlayback:()=>void;onPausePlayback:()=>void;
   onRangeSelect:(r:TranscriptRange|null)=>void;timelineRange:TranscriptRange|null;
 }){
   const [excluded,setExcluded]=useState<string[]>([]),[formatting,setFormatting]=useState(false);
@@ -43,6 +43,7 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
           aria-label={formatting?"Finish editing spacing":"Edit transcript spacing"}
           onClick={()=>formatting?finishFormatting():changeFormatting(true)}>{formatting?"Done":"✎"}</button>
         <button aria-label="Collapse transcript" title="Collapse to the right" onClick={()=>{finishFormatting();onCollapse(true);}}>⇥</button>
+        {expandButton}
       </div>
       <div className="transcript-actions">
         <SpeechTimingCheck assetIds={assetIds} missing={sources.some(a=>!a.speech)} busy={busy} send={send}/>

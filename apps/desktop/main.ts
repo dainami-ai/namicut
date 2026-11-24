@@ -20,6 +20,10 @@ import { AgentSessions, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
 import { planFrame } from "../../packages/export/frame";
 import { listApps, connectApp, disconnectApp, AGENT_APP_IDS, type AgentAppId, type AppDeps } from "./agent-apps";
+import { WindowHelper } from "./window-helper";
+import { BesideController } from "./beside-controller";
+import { validLayout, hostLabel, type Rect } from "./beside";
+import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
@@ -85,6 +89,8 @@ import {
   shell,
   clipboard,
   Notification,
+  screen,
+  systemPreferences,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
 import { promises as fs, rmSync } from "node:fs";
@@ -227,6 +233,64 @@ function emit(event: unknown) {
 }
 store.onChange = () => emit({ type: "state", state: state() });
 agents.onChange = () => emit({ type: "agents", rows: agentRows() });
+/** "Show me in NamiCut": NamiCut sits beside the window an agent's chat is in. */
+const NORMAL_MINIMUM = { w: 720, h: 600 };
+const besideFile = () => path.join(app.getPath("userData"), "beside.json");
+const windowHelper = new WindowHelper(windowHelperPath());
+let beside: BesideController;
+async function loadBeside() {
+  let saved: any = {};
+  try { saved = JSON.parse(await fs.readFile(besideFile(), "utf8")); } catch {}
+  beside = new BesideController({
+    helper: windowHelper,
+    win: () => win,
+    workAreaFor: (r: Rect) => {
+      const a = screen.getDisplayMatching({ x: Math.round(r.x), y: Math.round(r.y), width: Math.max(1, Math.round(r.w)), height: Math.max(1, Math.round(r.h)) }).workArea;
+      return { x: a.x, y: a.y, w: a.width, h: a.height };
+    },
+    trusted: (prompt) => process.platform === "darwin" && systemPreferences.isTrustedAccessibilityClient(prompt),
+    emit,
+    namiPids: [process.pid],
+    saveLayout: (l) => atomic(besideFile(), l),
+    normalMinimum: NORMAL_MINIMUM,
+  }, { ...validLayout(saved), onlyNami: !!saved.onlyNami });
+}
+/** What the user is pointing at, per project, for editor_pointer. Kept in memory only. */
+const pointers = new Map<string, Pointer>();
+/** Clips each agent change touched (`projectId:revision`), for Jump and the glow. This run only. */
+const touched = new Map<string, { clipIds: string[]; start: number }>();
+const clipSignature = (c: any) => JSON.stringify(c);
+function touchedClips(before: any[], after: any[]) {
+  const old = new Map(before.map((c) => [c.id, clipSignature(c)]));
+  const changed = after.filter((c) => old.get(c.id) !== clipSignature(c));
+  const removed = before.filter((c) => !after.some((a) => a.id === c.id));
+  const start = Math.min(...[...changed, ...removed].map((c) => c.start));
+  return { clipIds: changed.map((c) => c.id), start: Number.isFinite(start) ? start : -1 };
+}
+/** Agents still working on videos other than `projectId`, for "Claude Code is still editing Video A". */
+function othersWorking(projectId: string) {
+  return agentRows()
+    .filter((r) => r.projectId && r.projectId !== projectId && (r.state === "editing" || r.state === "checking"))
+    .map((r) => ({ client: r.client, video: r.projectName || "another video" }));
+}
+/** Closes sessions whose connector process has ended, so their videos are free for other agents. */
+function releaseEndedSessions() {
+  for (const r of agents.rows()) {
+    const s = agents.get(r.id);
+    if (!s?.pid || s.closed) continue;
+    try { process.kill(s.pid, 0); } catch (e: any) { if (e?.code === "ESRCH") agents.close(s.id); }
+  }
+}
+/** Opens the session's video and sits beside its chat. Used by the tool and by Pull beside. */
+async function showBeside(sessionId: string) {
+  const session = agents.get(sessionId);
+  if (!session) throw new Error("That agent is no longer connected.");
+  if (!session.projectId) throw new Error(`${session.client} hasn't opened a video yet.`);
+  if (capturing) throw new Error("NamiCut is recording right now. Ask again when the recording is done.");
+  if (ui.displayedId !== session.projectId) await ui.open(session.projectId);
+  const video = ui.sessions.find((x) => x.id === session.projectId)?.project.name || "the video";
+  return beside.show({ sessionId, client: session.client, video, connectorPid: session.pid, others: othersWorking(session.projectId) });
+}
 // Every change (user or agent) goes into that project's change list, in order.
 store.onSessionChange = (session, change) => {
   if (!change) return;
@@ -238,6 +302,8 @@ store.onSessionChange = (session, change) => {
 /** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
 function agentName(raw: string) {
   const v = raw.toLowerCase();
+  // The Claude desktop app names its connections "local-agent-mode-<server>" (or "claude-ai").
+  if (v.startsWith("local-agent-mode") || v === "claude-ai") return "Claude";
   if (v.includes("claude")) return "Claude Code";
   if (v.includes("codex")) return "Codex";
   if (v.includes("antigravity") || v === "agy") return "Antigravity";
@@ -335,6 +401,7 @@ function state(s: ProjectStore = store) {
     exportJobs: exportJobs.list(store.root),
     mcpEnabled: !!mcp,
     agents: agentRows(),
+    beside: beside?.public() ?? null,
     mcpCommand: mcp ? setupText("json", agentConnector()) : "",
     templates: [...TEMPLATES, ...libraries.flatMap((l) => l.templates)],
     libraries,
@@ -391,6 +458,11 @@ function helper() {
   return app.isPackaged
     ? path.join(process.resourcesPath, "nami-capture")
     : path.join(app.getAppPath(), "native/capture-macos/bin/nami-capture");
+}
+function windowHelperPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, "nami-window")
+    : path.join(app.getAppPath(), "native/window-macos/bin/nami-window");
 }
 /** Recording blocks the screen and its project; other projects stay available to agents. */
 function ensureIdle(s: ProjectStore = store, agent = false) {
@@ -1898,10 +1970,37 @@ async function dispatch(
     case "agents":
       if (agent) throw new Error("Not available to agents");
       return agentRows();
+    case "besidePull":
+      if (agent) throw new Error("Not available to agents");
+      return (await showBeside(String(a.sessionId))).message;
+    case "besideAnswer":
+      if (agent) throw new Error("Not available to agents");
+      if (!["continue", "only", "cancel"].includes(a.choice)) throw new Error("Unknown answer");
+      return beside.answer(a.choice);
+    case "besideSet":
+      if (agent) throw new Error("Not available to agents");
+      return beside.set({
+        ratio: typeof a.ratio === "number" ? a.ratio : undefined,
+        mode: ["tiled", "mini"].includes(a.mode) ? a.mode : undefined, retile: a.retile === true,
+        swap: a.swap === true, detach: a.detach === true, undo: a.undo === true,
+        onlyNami: typeof a.onlyNami === "boolean" ? a.onlyNami : undefined,
+      });
+    case "besideStatus":
+      if (agent) throw new Error("Not available to agents");
+      await beside.checkHost();
+      return beside.public();
+    case "accessibilitySettings":
+      if (agent) throw new Error("Not available to agents");
+      return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
+    case "pointerSet":
+      if (agent) throw new Error("Not available to agents");
+      { const ptr = readPointer(a); pointers.set(ptr.projectId, ptr); }
+      return true;
     case "agentStop":
       if (agent) throw new Error("Only the user can stop an agent");
       agents.stop(String(a.id));
       frames.cancel(String(a.id));
+      beside.sessionGone(String(a.id));
       return agentRows();
     case "agentClear":
       if (agent) throw new Error("Not available to agents");
@@ -1923,9 +2022,14 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       const open = ui.sessions.find((s) => s.id === a.projectId);
       // Read after any change-list writes already queued for this project.
-      return open
-        ? open.exclusive(() => readChanges(open.directory))
-        : readChanges(await ui.directoryFor(String(a.projectId)));
+      const entries = open
+        ? await open.exclusive(() => readChanges(open.directory))
+        : await readChanges(await ui.directoryFor(String(a.projectId)));
+      // Agent changes made in this run carry the clips they touched, for Jump.
+      return entries.map((e) => {
+        const f = e.author.kind === "agent" ? touched.get(`${a.projectId}:${e.revision}`) : undefined;
+        return f ? { ...e, focus: f } : e;
+      });
     }
     case "mcp":
       if (agent) throw new Error("Enable agent access in the app");
@@ -1940,7 +2044,7 @@ async function dispatch(
   }
 }
 /** One agent tool call: identify the session, pick its project, enforce one editor per project. */
-async function agentCall(sessionId: string, client: string, name: string, args: any) {
+async function agentCall(sessionId: string, client: string, name: string, args: any, pid = 0) {
   if (name === "agent_release") {
     agents.close(sessionId);
     return { ok: true };
@@ -1949,6 +2053,12 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   if (!method) throw new Error("Unknown tool");
   const session = agents.touch(sessionId, client);
   appLastUsed.set(session.client, Date.now());
+  if (pid > 0 && session.pid !== pid) {
+    session.pid = pid;
+    // Find the app this chat is in once, for its row ("Claude Code in Terminal") and Pull beside.
+    if (windowHelper.supported)
+      void beside?.hostFor(pid).then((h) => h && agents.setHost(session, hostLabel(h))).catch(() => {});
+  }
   const meta = (summary?: unknown) => ({
     author: { kind: "agent" as const, client: session.client, sessionId: session.id },
     summary: typeof summary === "string" ? summary : undefined,
@@ -1980,19 +2090,38 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     nameOf,
   );
   const view = await ui.load(projectId, meta(args.summary));
-  if (method === "show") {
-    await ui.open(projectId);
-    return { shownProjectId: projectId };
+  // Showing a video means "let me see it": NamiCut opens it and comes beside this chat.
+  if (method === "show" || method === "showBeside") {
+    const r = await showBeside(session.id);
+    return { shownProjectId: projectId, movedAgent: r.movedAgent, waitingForPermission: !!r.waiting, message: r.message };
+  }
+  if (method === "pointer") {
+    const ptr = pointers.get(projectId);
+    if (!ptr) return { projectId, empty: true, note: `The user isn't pointing at anything in ${nameOf(projectId)}. Ask them to select clips or words in NamiCut, or say "show me in NamiCut" first.` };
+    const resolved = resolvePointer(view.project!, ptr);
+    if (resolved.frameTime === undefined) return resolved;
+    const frame = await dispatch("inspectFrame", { time: resolved.frameTime, revision: view.project!.revision }, true, { store: view, owner: session.id, client: session.client }).catch(() => null);
+    return frame?.image ? { ...resolved, image: frame.image } : resolved;
   }
   const { projectId: _target, summary, ...rest } = args;
   const checking = method === "inspectFrame" || method === "reviewResult";
   const before = { state: session.state, activity: session.activity };
   if (WRITE_METHODS.has(method)) {
+    // A chat that ended without saying goodbye (killed, or a one-shot run) must not hold a video.
+    releaseEndedSessions();
     agents.claimWrite(session, projectId, nameOf(projectId));
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
+  const clipsBefore = WRITE_METHODS.has(method) ? [...(view.project?.clips ?? [])] : null;
   try {
     const result = await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
+    if (clipsBefore && view.project) {
+      const t = touchedClips(clipsBefore, view.project.clips);
+      if (t.clipIds.length || t.start >= 0) {
+        touched.set(`${projectId}:${view.project.revision}`, t);
+        emit({ type: "agentTouched", projectId, ...t });
+      }
+    }
     // Review progress: reading a packet starts Working; answering notes finishes it.
     if (method === "reviewPacket" && result?.notes)
       agents.takeTask(session, projectId, String(rest.packetId), result.notes.map((n: { id: string }) => n.id));
@@ -2059,7 +2188,8 @@ async function enableMcp() {
         const sessionId = String(req.headers["x-namicut-session"] || "legacy").slice(0, 80);
         let client = "";
         try { client = decodeURIComponent(String(req.headers["x-namicut-client"] || "")); } catch {}
-        const result = await agentCall(sessionId, agentName(client), name, args || {});
+        const pid = Number(req.headers["x-namicut-pid"]) || 0;
+        const result = await agentCall(sessionId, agentName(client), name, args || {}, pid);
         res.setHeader("content-type", "application/json");
         // Keep large executable sources out of routine model responses; explicit source retrieval remains available.
         res.end(JSON.stringify(result, (key,value) => name!=="editor_motion_source" && key==="source" && typeof value==="string" && value.length>1000 ? `[${value.length} characters; use editor_motion_source]` : value));
@@ -2090,7 +2220,7 @@ async function disableMcp() {
   for (const row of agents.rows()) agents.close(row.id);
   await fs.rm(mcpFile, { force: true });
 }
-app.on("before-quit", () => stopPreview());
+app.on("before-quit", () => { stopPreview(); beside?.stop(); });
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
   await exportJobs.init();
@@ -2199,8 +2329,9 @@ app.whenReady().then(async () => {
   win = new BrowserWindow({
     width: 1500,
     height: 970,
-    minWidth: 1080,
-    minHeight: 700,
+    // The editor folds its panels into drawers when narrow, so it can sit beside a chat at 50/50.
+    minWidth: NORMAL_MINIMUM.w,
+    minHeight: NORMAL_MINIMUM.h,
     title: "NamiCut",
     backgroundColor: "#202020",
     titleBarStyle: "hiddenInset",
@@ -2214,6 +2345,7 @@ app.whenReady().then(async () => {
       nodeIntegration: false,
     },
   });
+  await loadBeside();
   win.webContents.on("console-message", (event) => {
     if (event.message?.includes("NAMI_MEDIA_ERROR"))
       console.error(event.message);
@@ -2285,6 +2417,14 @@ app.whenReady().then(async () => {
     }
     if (process.argv.includes("--quit-after-verify")) app.quit();
   }
+  // The Beside button only shows while the chat's app has a window on screen: check when NamiCut
+  // comes forward, and every few seconds while it is in front.
+  let hostCheck: NodeJS.Timeout | null = null;
+  win.on("focus", () => {
+    void beside?.checkHost();
+    if (!hostCheck) hostCheck = setInterval(() => { if (beside?.state) void beside.checkHost(); }, 4000);
+  });
+  win.on("blur", () => { if (hostCheck) clearInterval(hostCheck); hostCheck = null; });
   win.on("close", (e) => {
     if(exportJobs.hasActive()&&!exportQuitApproved){e.preventDefault();app.quit();return;}
     if (capturing) {

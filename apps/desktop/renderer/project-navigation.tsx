@@ -65,6 +65,7 @@ export function ProjectNavigation({
   onNew,
   onHome,
   onSettings,
+  narrow = false,
 }: {
   workspace: string;
   projects: { id: string; name: string }[];
@@ -77,6 +78,8 @@ export function ProjectNavigation({
   onHome: () => void;
   onWorkspace?: () => void;
   onSettings: () => void;
+  /** Narrow window: start folded to icons; the toggle opens it without changing the saved choice. */
+  narrow?: boolean;
 }) {
   const profileName = useLocalProfile();
   const [width, setWidth] = useState(
@@ -85,6 +88,8 @@ export function ProjectNavigation({
   const [collapsed, setCollapsed] = useState(
     localStorage.getItem("projectsCollapsed") === "true",
   );
+  const [narrowOpen, setNarrowOpen] = useState(false);
+  const folded = narrow ? !narrowOpen : collapsed;
   const [catalog, setCatalog] = useState<Catalog>({
     folders: [],
     projects: {},
@@ -418,22 +423,23 @@ export function ProjectNavigation({
   return (
     <>
       <aside
-        className={`project-navigation clean-navigation ${collapsed ? "collapsed" : ""}`}
-        style={{ width: collapsed ? 48 : width }}
+        className={`project-navigation clean-navigation ${folded ? "collapsed" : ""}`}
+        style={{ width: folded ? 48 : width }}
       >
         <div className="project-navigation-header">
           <button
             className="nav-icon-button"
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={folded ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={folded ? "Expand sidebar" : "Collapse sidebar"}
             onClick={() => {
+              if (narrow) return setNarrowOpen(!narrowOpen);
               setCollapsed(!collapsed);
               localStorage.setItem("projectsCollapsed", String(!collapsed));
             }}
           >
             <NavIcon name="sidebar" size={18} />
           </button>
-          {!collapsed && (
+          {!folded && (
             <span className="nav-workspace-name" title={workspace}>
               {workspace.split("/").at(-1) || "Workspace"}
             </span>
@@ -446,7 +452,7 @@ export function ProjectNavigation({
           onClick={() => onNew(parent)}
         >
           <NavIcon name="plus" size={18} />
-          {!collapsed && <span>New video</span>}
+          {!folded && <span>New video</span>}
         </button>
         <button
           className={`nav-primary-action ${dropTarget === null ? "drop-target" : ""}`}
@@ -458,9 +464,9 @@ export function ProjectNavigation({
           {...dropProps(null)}
         >
           <NavIcon name="home" />
-          {!collapsed && <span>All projects</span>}
+          {!folded && <span>All projects</span>}
         </button>
-        {!collapsed && (
+        {!folded && (
           <>
             <div className="nav-section-header">
               <span>Projects</span>
@@ -547,7 +553,7 @@ export function ProjectNavigation({
           onClick={onSettings}
         >
           <ProfileAvatar name={profileName} />
-          {!collapsed && (
+          {!folded && (
             <>
               <span className="nav-profile-copy">
                 <strong>{profileName || "Local profile"}</strong>
@@ -570,7 +576,7 @@ export function ProjectNavigation({
           )}
         </button>
       </aside>
-      {!collapsed && (
+      {!folded && (
         <Splitter
           label="Projects sidebar width"
           value={width}
