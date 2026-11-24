@@ -22,7 +22,7 @@ import { planFrame } from "../../packages/export/frame";
 import { listApps, connectApp, disconnectApp, AGENT_APP_IDS, type AgentAppId, type AppDeps } from "./agent-apps";
 import { WindowHelper } from "./window-helper";
 import { BesideController } from "./beside-controller";
-import { validLayout, hostLabel, type Rect, type BesideLayout } from "./beside";
+import { validLayout, hostLabel, type Rect } from "./beside";
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
@@ -234,7 +234,7 @@ function emit(event: unknown) {
 store.onChange = () => emit({ type: "state", state: state() });
 agents.onChange = () => emit({ type: "agents", rows: agentRows() });
 /** "Show me in NamiCut": NamiCut sits beside the window an agent's chat is in. */
-const NORMAL_MINIMUM = { w: 1080, h: 700 };
+const NORMAL_MINIMUM = { w: 720, h: 600 };
 const besideFile = () => path.join(app.getPath("userData"), "beside.json");
 const windowHelper = new WindowHelper(windowHelperPath());
 let beside: BesideController;
@@ -251,20 +251,9 @@ async function loadBeside() {
     trusted: (prompt) => process.platform === "darwin" && systemPreferences.isTrustedAccessibilityClient(prompt),
     emit,
     namiPids: [process.pid],
-    saveLayout: (l: BesideLayout & { onlyNami?: boolean }) => atomic(besideFile(), l),
-    changed: () => besideZoom(),
+    saveLayout: (l) => atomic(besideFile(), l),
     normalMinimum: NORMAL_MINIMUM,
   }, { ...validLayout(saved), onlyNami: !!saved.onlyNami });
-}
-/**
- * Beside a chat, NamiCut is narrower than the editor was designed for, so the whole app scales down
- * evenly (like zooming out a page) instead of cutting buttons off. Normal size again when detached.
- */
-function besideZoom() {
-  if (!win || win.isDestroyed()) return;
-  const w = win.getBounds().width;
-  const zoom = beside?.state && beside.state.mode !== "mini" ? Math.min(1, Math.max(0.8, w / 1180)) : 1;
-  if (Math.abs(win.webContents.getZoomFactor() - zoom) > 0.01) win.webContents.setZoomFactor(zoom);
 }
 /** What the user is pointing at, per project, for editor_pointer. Kept in memory only. */
 const pointers = new Map<string, Pointer>();
@@ -1990,7 +1979,7 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       return beside.set({
         ratio: typeof a.ratio === "number" ? a.ratio : undefined,
-        mode: ["snapped", "mini"].includes(a.mode) ? a.mode : undefined,
+        mode: ["tiled", "mini"].includes(a.mode) ? a.mode : undefined, retile: a.retile === true,
         swap: a.swap === true, show: a.show === true, detach: a.detach === true, undo: a.undo === true,
         onlyNami: typeof a.onlyNami === "boolean" ? a.onlyNami : undefined,
       });
@@ -2337,8 +2326,9 @@ app.whenReady().then(async () => {
   win = new BrowserWindow({
     width: 1500,
     height: 970,
-    minWidth: 1080,
-    minHeight: 700,
+    // The editor folds its panels into drawers when narrow, so it can sit beside a chat at 50/50.
+    minWidth: NORMAL_MINIMUM.w,
+    minHeight: NORMAL_MINIMUM.h,
     title: "NamiCut",
     backgroundColor: "#202020",
     titleBarStyle: "hiddenInset",
@@ -2353,10 +2343,6 @@ app.whenReady().then(async () => {
     },
   });
   await loadBeside();
-  // Side by side: resizing NamiCut's edge resizes the agent window; dragging NamiCut detaches it.
-  win.on("resize", () => { beside.namiResized(); besideZoom(); });
-  win.on("resized", () => beside.namiResizeEnded());
-  win.on("moved", () => beside.namiMoved());
   win.webContents.on("console-message", (event) => {
     if (event.message?.includes("NAMI_MEDIA_ERROR"))
       console.error(event.message);

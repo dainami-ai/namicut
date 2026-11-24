@@ -5,74 +5,39 @@
  */
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Side = "left" | "right";
-/** snapped: the two windows share the screen; attached: NamiCut follows the agent window wherever it goes; mini: a small player docked to the agent window. */
-export type BesideMode = "snapped" | "attached" | "mini";
+/** tiled: placed side by side once, then both are normal windows; mini: a small player placed next to the chat. */
+export type BesideMode = "tiled" | "mini";
 export type BesideLayout = { ratio: number; side: Side };
 
 export const RATIOS = [0.5, 0.6, 0.7] as const;
 export const DEFAULT_LAYOUT: BesideLayout = { ratio: 0.6, side: "right" };
-export const MIN_NAMI = { w: 460, h: 360 };
+/** NamiCut's layout folds its panels when narrow, so it works down to this width. */
+export const MIN_NAMI = { w: 640, h: 560 };
 export const MIN_AGENT = { w: 320, h: 300 };
 export const MINI = { w: 380, h: 460 };
 const GAP = 8;
 
 export function validLayout(value: unknown): BesideLayout {
   const v = (value ?? {}) as Partial<BesideLayout>;
-  const ratio = typeof v.ratio === "number" && v.ratio >= 0.3 && v.ratio <= 0.8 ? v.ratio : DEFAULT_LAYOUT.ratio;
+  const ratio = typeof v.ratio === "number" && RATIOS.some((r) => Math.abs(r - v.ratio!) < 0.001) ? v.ratio : DEFAULT_LAYOUT.ratio;
   return { ratio, side: v.side === "left" ? "left" : "right" };
 }
 
-/** NamiCut takes `ratio` of the usable screen area on `side`; the agent window gets the rest. */
+/** NamiCut takes `ratio` of the usable screen on `side`; the chat's window gets the rest. */
 export function splitBounds(work: Rect, layout: BesideLayout) {
-  const namiW = Math.max(MIN_NAMI.w, Math.min(work.w - MIN_AGENT.w, Math.round(work.w * layout.ratio)));
+  const namiW = Math.max(Math.min(MIN_NAMI.w, work.w - MIN_AGENT.w), Math.min(work.w - MIN_AGENT.w, Math.round(work.w * layout.ratio)));
   const agentW = work.w - namiW;
   const nami: Rect = { x: layout.side === "right" ? work.x + agentW : work.x, y: work.y, w: namiW, h: work.h };
   const agent: Rect = { x: layout.side === "right" ? work.x : work.x + namiW, y: work.y, w: agentW, h: work.h };
   return { nami, agent };
 }
 
-/** While snapped, the user resized NamiCut: the agent window fills what is left. */
-export function fillRest(work: Rect, nami: Rect, side: Side): Rect {
-  if (side === "right") {
-    const w = Math.max(MIN_AGENT.w, nami.x - work.x);
-    return { x: work.x, y: work.y, w, h: work.h };
-  }
-  const x = nami.x + nami.w;
-  return { x, y: work.y, w: Math.max(MIN_AGENT.w, work.x + work.w - x), h: work.h };
-}
-
-/** The ratio the user chose by dragging NamiCut's edge, snapped to a nearby preset. */
-export function ratioOf(work: Rect, nami: Rect) {
-  const raw = Math.min(0.8, Math.max(0.3, nami.w / work.w));
-  const near = RATIOS.find((r) => Math.abs(r - raw) < 0.02);
-  return near ?? Math.round(raw * 100) / 100;
-}
-
-/** NamiCut stuck to the agent window's side, kept on the screen. Height follows the agent window. */
-export function attachedBounds(work: Rect, agent: Rect, namiWidth: number, side: Side): Rect {
-  const h = Math.max(MIN_NAMI.h, Math.min(agent.h, work.h));
-  const y = clamp(agent.y, work.y, work.y + work.h - h);
-  if (side === "right") {
-    const x = agent.x + agent.w;
-    const w = Math.max(MIN_NAMI.w, Math.min(namiWidth, work.x + work.w - x));
-    return { x: Math.min(x, work.x + work.w - w), y, w, h };
-  }
-  const w = Math.max(MIN_NAMI.w, Math.min(namiWidth, agent.x - work.x));
-  return { x: Math.max(work.x, agent.x - w), y, w, h };
-}
-
-/** A small player docked to the agent window's outer edge, or inside its corner when there is no room. */
+/** A small player placed next to the chat window's outer edge, or inside its corner when there is no room. */
 export function miniBounds(work: Rect, agent: Rect, side: Side): Rect {
   const y = clamp(agent.y, work.y, work.y + work.h - MINI.h);
   const outside = side === "right" ? agent.x + agent.w + GAP : agent.x - MINI.w - GAP;
   const x = clamp(outside, work.x, work.x + work.w - MINI.w);
   return { x, y, w: MINI.w, h: MINI.h };
-}
-
-/** True when a window change came from us (within a few points of what we asked for). */
-export function sameRect(a: Rect | undefined, b: Rect | undefined, tolerance = 4) {
-  return !!a && !!b && Math.abs(a.x - b.x) <= tolerance && Math.abs(a.y - b.y) <= tolerance &&
-    Math.abs(a.w - b.w) <= tolerance && Math.abs(a.h - b.h) <= tolerance;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));

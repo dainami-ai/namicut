@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  splitBounds, fillRest, ratioOf, attachedBounds, miniBounds, sameRect, chooseHost, hostLabel,
-  besideMessage, validLayout, DEFAULT_LAYOUT, MIN_NAMI,
+  splitBounds, miniBounds, chooseHost, hostLabel, besideMessage, validLayout, DEFAULT_LAYOUT, MIN_NAMI,
 } from "../apps/desktop/beside";
 import { readPointer, resolvePointer, pointerLabel, clock } from "../apps/desktop/pointer";
 import { createProject } from "../packages/project-core/index";
@@ -19,27 +18,14 @@ test("beside: 60/40 puts NamiCut on the right and the agent window on the left, 
 });
 
 test("beside: a small screen still leaves both windows usable", () => {
-  const { nami, agent } = splitBounds({ x: 0, y: 25, w: 900, h: 600 }, { ratio: 0.7, side: "right" });
+  const { nami, agent } = splitBounds({ x: 0, y: 25, w: 1000, h: 600 }, { ratio: 0.5, side: "right" });
   assert.ok(nami.w >= MIN_NAMI.w && agent.w >= 320, JSON.stringify({ nami, agent }));
-  assert.equal(nami.w + agent.w, 900);
+  assert.equal(nami.w + agent.w, 1000);
+  const big = splitBounds({ x: 0, y: 25, w: 1440, h: 800 }, { ratio: 0.7, side: "left" });
+  assert.deepEqual([big.nami.w, big.agent.w, big.agent.x], [1008, 432, 1008]);
 });
 
-test("beside: resizing NamiCut's edge makes the agent window fill the rest, and the ratio snaps to presets", () => {
-  assert.deepEqual(fillRest(work, { x: 500, y: 30, w: 940, h: 812 }, "right"), { x: 0, y: 30, w: 500, h: 812 });
-  assert.deepEqual(fillRest(work, { x: 0, y: 30, w: 1000, h: 812 }, "left"), { x: 1000, y: 30, w: 440, h: 812 });
-  assert.equal(ratioOf(work, { x: 0, y: 0, w: 868, h: 1 }), 0.6);
-  assert.equal(ratioOf(work, { x: 0, y: 0, w: 950, h: 1 }), 0.66);
-});
 
-test("beside: attached NamiCut follows the agent window and stays on screen", () => {
-  const a = attachedBounds(work, { x: 100, y: 80, w: 600, h: 700 }, 800, "right");
-  assert.deepEqual(a, { x: 700, y: 80, w: 740, h: 700 });
-  // Agent dragged near the right edge: NamiCut keeps its minimum width and stays inside the screen.
-  const b = attachedBounds(work, { x: 1100, y: 80, w: 300, h: 700 }, 800, "right");
-  assert.ok(b.x + b.w <= work.x + work.w && b.w >= MIN_NAMI.w, JSON.stringify(b));
-  const c = attachedBounds(work, { x: 900, y: 40, w: 500, h: 900 }, 600, "left");
-  assert.deepEqual(c, { x: 300, y: 30, w: 600, h: 812 });
-});
 
 test("beside: mini player docks outside the agent window, or inside the screen when there is no room", () => {
   assert.deepEqual(miniBounds(work, { x: 100, y: 100, w: 600, h: 600 }, "right"), { x: 708, y: 100, w: 380, h: 460 });
@@ -47,11 +33,6 @@ test("beside: mini player docks outside the agent window, or inside the screen w
   assert.ok(tight.x + tight.w <= 1440 && tight.y + tight.h <= 842, JSON.stringify(tight));
 });
 
-test("beside: our own moves are recognised so they are not mistaken for the user dragging", () => {
-  assert.ok(sameRect({ x: 0, y: 30, w: 576, h: 812 }, { x: 0, y: 31, w: 577, h: 812 }));
-  assert.ok(!sameRect({ x: 0, y: 30, w: 576, h: 812 }, { x: 40, y: 30, w: 576, h: 812 }));
-  assert.ok(!sameRect(undefined, { x: 0, y: 0, w: 1, h: 1 }));
-});
 
 test("beside: the chat's app comes from the connector; else the app in front; never NamiCut", () => {
   const terminal = { pid: 10, name: "Terminal", bundleId: "com.apple.Terminal" };
@@ -67,6 +48,7 @@ test("beside: the chat's app comes from the connector; else the app in front; ne
 
 test("beside: saved layout is validated and messages are plain", () => {
   assert.deepEqual(validLayout({ ratio: 9, side: "up" }), DEFAULT_LAYOUT);
+  assert.deepEqual(validLayout({ ratio: 0.66, side: "right" }), DEFAULT_LAYOUT);
   assert.deepEqual(validLayout({ ratio: 0.5, side: "left" }), { ratio: 0.5, side: "left" });
   assert.equal(
     besideMessage({ host: "Codex", video: "Video B", movedAgent: true, others: [{ client: "Claude Code", video: "Video A" }] }),

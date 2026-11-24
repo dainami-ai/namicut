@@ -1,7 +1,4 @@
-import {
-  splitBounds, fillRest, ratioOf, attachedBounds, miniBounds, sameRect, chooseHost, hostLabel, besideMessage,
-  MIN_NAMI, type Rect, type BesideLayout, type BesideMode, type HostApp,
-} from "./beside";
+import { splitBounds, miniBounds, chooseHost, hostLabel, besideMessage, type Rect, type BesideLayout, type BesideMode, type HostApp } from "./beside";
 import type { WindowHelper } from "./window-helper";
 
 /** NamiCut's own window, as the controller needs it (Electron's BrowserWindow in the app). */
@@ -22,40 +19,34 @@ export type BesideDeps = {
   trusted: (prompt: boolean) => boolean;
   emit: (event: Record<string, unknown>) => void;
   namiPids: number[];
-  saveLayout: (layout: BesideLayout) => Promise<void>;
+  saveLayout: (layout: BesideLayout & { onlyNami?: boolean }) => Promise<void>;
   normalMinimum: { w: number; h: number };
-  /** Called whenever the beside state changes (mode, active), e.g. to rescale the app. */
-  changed?: () => void;
 };
 export type Target = { sessionId: string; client: string; video: string; connectorPid?: number; others?: { client: string; video: string }[] };
-type State = {
-  sessionId: string; client: string; video: string; host: HostApp; label: string;
-  mode: BesideMode; movedAgent: boolean; work: Rect; agent?: Rect;
-};
+type State = { sessionId: string; client: string; video: string; host: HostApp; label: string; mode: BesideMode; movedAgent: boolean };
 
 const toRect = (b: { x: number; y: number; width: number; height: number }): Rect => ({ x: b.x, y: b.y, w: b.width, h: b.height });
 
 /**
- * Puts NamiCut beside the window an agent's chat is in, keeps the two together, and undoes it.
- * Only acts when a chat asks ("show me in NamiCut") or the user presses Pull beside.
+ * Places NamiCut beside the window an agent's chat is in, once, then lets go: afterwards both are
+ * normal windows the user can move and resize freely. Asking again re-tiles. Only acts when a chat
+ * asks ("show me in NamiCut") or the user presses Pull beside.
  */
 export class BesideController {
+  /** The chat NamiCut was last placed beside (kept so the menu can re-tile, swap or undo). */
   state: State | null = null;
   /** A request waiting for the user's first answer about moving other apps' windows. */
   ask: (Target & { host: HostApp; label: string }) | null = null;
   layout: BesideLayout;
   /** The user chose "Only move NamiCut": never ask macOS to move the agent's window. */
   onlyNami = false;
-  private ownUntil = 0;
-  /** Where NamiCut and each agent window were before NamiCut first came beside; Undo puts them back. */
+  /** Where NamiCut and each chat window were before NamiCut was first placed; Undo puts them back. */
   private origin: { nami: Rect; agents: Map<number, Rect> } | null = null;
-  private moveTimer: NodeJS.Timeout | null = null;
   private poll: NodeJS.Timeout | null = null;
 
   constructor(private readonly d: BesideDeps, layout: BesideLayout & { onlyNami?: boolean }) {
     this.layout = { ratio: layout.ratio, side: layout.side };
     this.onlyNami = !!layout.onlyNami;
-    d.helper.onEvent = (e) => this.hostChanged(e.pid, e.frame);
   }
 
   public() {
@@ -67,8 +58,9 @@ export class BesideController {
       ask: this.ask ? { host: this.ask.label, client: this.ask.client, video: this.ask.video } : null,
     };
   }
-  private changed() { this.d.emit({ type: "beside", beside: this.public() }); this.d.changed?.(); }
+  private changed() { this.d.emit({ type: "beside", beside: this.public() }); }
   private notice(text: string, actions: Record<string, unknown> = {}) { this.d.emit({ type: "besideNotice", text, ...actions }); }
+  private save() { return this.d.saveLayout({ ...this.layout, onlyNami: this.onlyNami }); }
 
   /** The app the chat is in: walk up from the agent's connector process, else the app in front. */
   async hostFor(connectorPid?: number): Promise<HostApp | null> {
@@ -101,7 +93,7 @@ export class BesideController {
     if (choice === "only") {
       this.onlyNami = true;
       this.ask = null;
-      await this.d.saveLayout({ ...this.layout, onlyNami: true } as BesideLayout);
+      await this.save();
       await this.place(ask);
       return this.public();
     }
@@ -120,11 +112,10 @@ export class BesideController {
     return this.public();
   }
 
-  private async place(t: Target & { host: HostApp; label: string }, mode: BesideMode = "snapped") {
+  private async place(t: Target & { host: HostApp; label: string }, mode: BesideMode = "tiled") {
     const win = this.d.win();
     if (!win || win.isDestroyed()) throw new Error("NamiCut's window is closed.");
     const previous = this.state;
-    if (previous && previous.host.pid !== t.host.pid) void this.d.helper.unwatch(previous.host.pid);
     const namiNow = toRect(win.getBounds());
     const move = !this.onlyNami && this.d.trusted(false);
     let agentFrame: Rect | undefined;
@@ -135,44 +126,38 @@ export class BesideController {
       });
       if (w.fullScreen) throw new Error(`${t.label} is full screen. Leave full screen there, then ask again.`);
       agentFrame = w.frame;
-    } else {
-      const app = await this.d.helper.appForPid(t.host.pid).catch(() => null);
-      agentFrame = app?.windows?.[0]?.frame;
     }
-    const work = this.d.workAreaFor(agentFrame ?? namiNow);
     if (!this.origin) this.origin = { nami: namiNow, agents: new Map() };
     if (move && agentFrame && !this.origin.agents.has(t.host.pid)) this.origin.agents.set(t.host.pid, agentFrame);
-    this.state = { sessionId: t.sessionId, client: t.client, video: t.video, host: t.host, label: t.label, mode, movedAgent: move, work, agent: agentFrame };
-    await this.arrange();
-    if (move) await this.d.helper.watch(t.host.pid).catch(() => {});
+    this.state = { sessionId: t.sessionId, client: t.client, video: t.video, host: t.host, label: t.label, mode, movedAgent: move };
+    await this.arrange(agentFrame ?? namiNow);
     this.changed();
     const message = besideMessage({ host: t.label, video: t.video, movedAgent: move, others: t.others });
     const back = previous && previous.sessionId !== t.sessionId ? { backSessionId: previous.sessionId, backLabel: previous.label } : {};
-    this.notice(move ? message : `${message} Drag ${t.label} to the other half, or hold ⌥ and click its green button → Left & Right.`, { undo: true, ...back });
+    this.notice(move ? message : `${message} Drag ${t.label} to the other side, or hold ⌥ and click its green button → Left & Right.`, { undo: true, ...back });
     return { message, movedAgent: move };
   }
 
-  /** Lays the two windows out for the current mode and layout. */
-  private async arrange() {
+  /** Places the two windows once for the current mode. Nothing is watched or followed afterwards. */
+  private async arrange(around?: Rect) {
     const s = this.state, win = this.d.win();
     if (!s || !win) return;
-    win.setMinimumSize(Math.min(MIN_NAMI.w, 380), 360);
+    const current = s.movedAgent ? (await this.d.helper.window(s.host.pid).catch(() => null))?.frame : undefined;
+    const work = this.d.workAreaFor(current ?? around ?? toRect(win.getBounds()));
     if (s.mode === "mini") {
-      const agent = s.movedAgent ? (await this.d.helper.window(s.host.pid).catch(() => null))?.frame ?? s.agent : s.agent;
-      this.setNami(miniBounds(s.work, agent ?? s.work, this.layout.side));
+      win.setMinimumSize(320, 300);
+      this.setNami(miniBounds(work, current ?? work, this.layout.side));
       return;
     }
-    const { nami, agent } = splitBounds(s.work, this.layout);
+    win.setMinimumSize(this.d.normalMinimum.w, this.d.normalMinimum.h);
+    const { nami, agent } = splitBounds(work, this.layout);
     this.setNami(nami);
-    if (s.movedAgent) {
-      s.agent = (await this.d.helper.move(s.host.pid, agent).catch((e) => { this.notice(e.message); return null; }))?.frame ?? agent;
-    }
+    if (s.movedAgent) await this.d.helper.move(s.host.pid, agent).catch((e) => this.notice(e.message));
   }
 
   private setNami(r: Rect) {
     const win = this.d.win();
     if (!win || win.isDestroyed()) return;
-    this.ownUntil = Date.now() + 700;
     if (win.isMinimized()) win.restore();
     win.setBounds({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.w), height: Math.round(r.h) }, false);
     win.showInactive();
@@ -182,48 +167,13 @@ export class BesideController {
     if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.showInactive(); }
   }
 
-  /** The agent's window moved or resized. Ours are ignored; the user's make NamiCut follow. */
-  private hostChanged(pid: number, frame: Rect) {
-    const s = this.state, win = this.d.win();
-    if (!s || !win || pid !== s.host.pid || !frame || !("w" in frame)) return;
-    if (sameRect(frame, s.agent)) return;
-    s.agent = frame;
-    s.work = this.d.workAreaFor(frame);
-    if (s.mode === "snapped") s.mode = "attached";
-    const now = toRect(win.getBounds());
-    this.setNami(s.mode === "mini" ? miniBounds(s.work, frame, this.layout.side) : attachedBounds(s.work, frame, now.w, this.layout.side));
-    this.changed();
-  }
-
-  /** The user resized NamiCut while side by side: the agent window fills the rest. */
-  namiResized() {
-    const s = this.state, win = this.d.win();
-    if (!s || !win || Date.now() < this.ownUntil || s.mode !== "snapped") return;
-    const nami = toRect(win.getBounds());
-    this.layout.ratio = ratioOf(s.work, nami);
-    if (!s.movedAgent) return;
-    const agent = fillRest(s.work, nami, this.layout.side);
-    s.agent = agent;
-    if (this.moveTimer) return;
-    this.moveTimer = setTimeout(() => {
-      this.moveTimer = null;
-      if (this.state === s) void this.d.helper.move(s.host.pid, s.agent!).then((r) => { s.agent = r.frame; }).catch(() => {});
-    }, 60);
-  }
-  namiResizeEnded() {
-    if (this.state && Date.now() >= this.ownUntil) { void this.d.saveLayout(this.layout); this.changed(); }
-  }
-  /** The user dragged NamiCut by its title bar: it stops sitting beside the agent. */
-  namiMoved() {
-    if (!this.state || Date.now() < this.ownUntil) return;
-    this.detach("NamiCut is a normal window again.");
-  }
-
-  async set(op: { ratio?: number; mode?: BesideMode; swap?: boolean; show?: boolean; detach?: boolean; undo?: boolean; onlyNami?: boolean }) {
-    if (typeof op.onlyNami === "boolean") { this.onlyNami = op.onlyNami; await this.d.saveLayout({ ...this.layout, onlyNami: this.onlyNami } as BesideLayout); }
-    if (op.ratio && op.ratio >= 0.3 && op.ratio <= 0.8) { this.layout.ratio = op.ratio; if (this.state) this.state.mode = "snapped"; }
+  /** Menu actions: re-tile, mini player, swap sides, bring the chat forward, undo, stop. */
+  async set(op: { ratio?: number; mode?: BesideMode; retile?: boolean; swap?: boolean; show?: boolean; detach?: boolean; undo?: boolean; onlyNami?: boolean }) {
+    if (typeof op.onlyNami === "boolean") { this.onlyNami = op.onlyNami; await this.save(); }
     if (op.swap) this.layout.side = this.layout.side === "right" ? "left" : "right";
-    if (op.ratio || op.swap) await this.d.saveLayout({ ...this.layout, onlyNami: this.onlyNami } as BesideLayout);
+    if (op.ratio && op.ratio >= 0.5 && op.ratio <= 0.7) this.layout.ratio = op.ratio;
+    if (op.swap || op.ratio) await this.save();
+    if (op.ratio && this.state) this.state.mode = "tiled";
     const s = this.state;
     if (op.undo && s) {
       const origin = this.origin;
@@ -236,31 +186,27 @@ export class BesideController {
     }
     if (op.detach) { this.detach(); return this.public(); }
     if (op.show && s) await this.d.helper.activate(s.host.pid).catch(() => {});
-    if (s && (op.mode || op.ratio || op.swap)) {
+    if (s && (op.mode || op.retile || op.swap || op.ratio)) {
       if (op.mode) s.mode = op.mode;
-      if (s.mode === "attached") s.mode = "snapped";
       await this.arrange();
     }
     this.changed();
     return this.public();
   }
 
+  /** Forget the chat NamiCut was placed beside; NamiCut becomes a normal window at its normal size. */
   detach(note?: string) {
     const s = this.state;
     if (!s) return;
-    void this.d.helper.unwatch(s.host.pid);
     this.state = null;
     this.origin = null;
     const win = this.d.win();
     if (win && !win.isDestroyed()) {
-      this.ownUntil = Date.now() + 700;
-      // Lowering the minimum while beside let NamiCut be narrow; the normal minimum comes back,
-      // growing the window inside the screen it is on rather than past its edge.
       const b = toRect(win.getBounds()), work = this.d.workAreaFor(b);
       const w = Math.min(work.w, Math.max(b.w, this.d.normalMinimum.w)), h = Math.min(work.h, Math.max(b.h, this.d.normalMinimum.h));
       const x = Math.max(work.x, Math.min(b.x, work.x + work.w - w)), y = Math.max(work.y, Math.min(b.y, work.y + work.h - h));
-      if (w !== b.w || h !== b.h || x !== b.x || y !== b.y) win.setBounds({ x, y, width: w, height: h }, false);
       win.setMinimumSize(this.d.normalMinimum.w, this.d.normalMinimum.h);
+      if (w !== b.w || h !== b.h || x !== b.x || y !== b.y) win.setBounds({ x, y, width: w, height: h }, false);
     }
     if (note) this.notice(note);
     this.changed();
@@ -273,7 +219,6 @@ export class BesideController {
 
   stop() {
     if (this.poll) clearInterval(this.poll);
-    if (this.moveTimer) clearTimeout(this.moveTimer);
     this.d.helper.stop();
   }
 }

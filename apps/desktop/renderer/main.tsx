@@ -365,10 +365,17 @@ function App() {
     return () => window.removeEventListener("resize", resize);
   }, []);
   const beside = state.beside;
-  const besideCompact = !!beside?.active && windowWidth < 1100;
-  // Beside a chat the transcript starts folded away; the user can still open it.
-  const [compactTranscriptOpen, setCompactTranscriptOpen] = useState(false);
-  const transcriptFolded = transcriptCollapsed || (besideCompact && !compactTranscriptOpen);
+  // Narrow windows (beside a chat, or resized by hand): side panels become drawers over the video,
+  // and extra tools move into ⋯ menus. Text keeps its size.
+  const narrow = windowWidth < 1100;
+  const tight = windowWidth < 860;
+  const [drawer, setDrawer] = useState(false);
+  const [narrowTranscript, setNarrowTranscript] = useState(false);
+  const [toolsMenu, setToolsMenu] = useState(false);
+  const [viewMenu, setViewMenu] = useState(false);
+  useEffect(() => { if (!narrow) { setDrawer(false); setNarrowTranscript(false); setToolsMenu(false); setViewMenu(false); } }, [narrow]);
+  const transcriptFolded = narrow ? !narrowTranscript : transcriptCollapsed;
+  const openPanel = (id: string) => { setRight(id); if (narrow) setDrawer(true); };
   const pointerClips = [selected, ...multi].filter((id, i, all) => id && all.indexOf(id) === i && p?.clips.some((c) => c.id === id));
   const pointerTime = pointerParts.frame ? Math.round(time / 100_000) * 100_000 : 0;
   useEffect(() => {
@@ -906,7 +913,7 @@ function App() {
   }, [record]);
   return (
     <div
-      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (besideCompact ? " beside-compact" : "")}
+      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (narrow ? " narrow" : "") + (tight ? " tight" : "")}
       style={
         {
           "--left-width": leftWidth + "px",
@@ -1059,6 +1066,19 @@ function App() {
               <Icon name="undo" />
             </span>
           </button>
+          {tight && p && !home && (
+            <div className="view-more">
+              <button aria-label="More" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}>⋯</button>
+              {viewMenu && (
+                <div className="view-more-menu" role="menu" onMouseLeave={() => setViewMenu(false)}>
+                  <button role="menuitemradio" aria-checked={overview} onClick={() => { setOverview(true); setPlaying(false); setViewMenu(false); }}>Overview{overview && <span>✓</span>}</button>
+                  <button role="menuitemradio" aria-checked={!overview} onClick={() => { setOverview(false); setViewMenu(false); }}>Editor{!overview && <span>✓</span>}</button>
+                  <hr />
+                  <button role="menuitem" disabled={!state.canRedo || busy} onClick={() => { setViewMenu(false); void send("history", { direction: "redo", revision: p?.revision }); }}>Redo</button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
       </header>
@@ -1177,7 +1197,8 @@ function App() {
             />
           )}
           <div
-            className={"editor-body"+(transcriptFolded?" transcript-collapsed":"")}
+            className={"editor-body"+(transcriptFolded?" transcript-collapsed":"")+(narrow&&drawer?" drawer-open":"")+(narrow&&!transcriptFolded?" transcript-drawer":"")}
+            onKeyDown={(e)=>{if(narrow&&e.key==="Escape"){setDrawer(false);setNarrowTranscript(false);}}}
             style={{ display: home || overview ? "none" : undefined }}
           >
             <nav className="editor-rail" aria-label="Editor panels">
@@ -1198,7 +1219,11 @@ function App() {
                     setReview(id === "review");
                     if (id === "layout")
                       openLayout(selectedLayout || activeLayout, time);
-                    else { setRight(id); setReview(id === "review"); if(id === "review") setPlaying(false); }
+                    else {
+                      if (narrow && drawer && right === id) { setDrawer(false); return; }
+                      setRight(id); setReview(id === "review"); if(id === "review") setPlaying(false);
+                      if (narrow) { setDrawer(true); setNarrowTranscript(false); }
+                    }
                   }}
                 >
                   <Icon name={icon} />
@@ -1216,7 +1241,7 @@ function App() {
             </nav>
             <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
               seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
-              onCollapse={value=>{if(besideCompact){setCompactTranscriptOpen(!value);if(!value&&transcriptCollapsed){setTranscriptCollapsed(false);localStorage.setItem("transcriptCollapsed","false");}return;}setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
+              onCollapse={value=>{if(narrow){setNarrowTranscript(!value);if(!value)setDrawer(false);return;}setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
               timelineRange={rangeIn!==null?{start:Math.min(rangeIn,time),end:Math.max(rangeIn,time)}:null}/>
@@ -1231,12 +1256,12 @@ function App() {
                 localStorage.setItem("leftWidth", String(v));
               }}
             />}
-            <main className="viewer">
+            <main className="viewer" onMouseDownCapture={() => { if (narrow && (drawer || !transcriptFolded)) { setDrawer(false); setNarrowTranscript(false); } }}>
               {onScreenAgent && (
                 <AgentBar
                   row={onScreenAgent}
                   lastChange={lastChange?.author.kind === "agent" ? lastChange.summary : undefined}
-                  onSeeChanges={() => setRight("agent")}
+                  onSeeChanges={() => openPanel("agent")}
                   onReview={() => { setReview(true); setPlaying(false); setRight("review"); }}
                   onStop={() => send("agentStop", { id: onScreenAgent.id })}
                   onPull={() => send("besidePull", { sessionId: onScreenAgent.id })}
@@ -1411,8 +1436,10 @@ function App() {
               />
             <aside
               className="inspector"
+              onKeyDown={(e) => { if (narrow && e.key === "Escape") setDrawer(false); }}
               ref={inspectorRef}
             >
+              {narrow && <button className="drawer-close" aria-label="Close panel" title="Close (Esc)" onClick={() => setDrawer(false)}>✕</button>}
               {!["layout", "canvas", "review"].includes(right) && (
                 <div className="panel-heading">
                   <h2>
@@ -2014,7 +2041,7 @@ function App() {
                       : edit({ type: "split", id: selected, at: time })
                   }
                 >
-                  Split at playhead
+                  {tight ? "Split" : "Split at playhead"}
                 </button>
                 <button
                   disabled={(!clip && !selectedLayout) || busy}
@@ -2029,7 +2056,10 @@ function App() {
                   <Icon name="trash" size={15} />
                 </button>
               </div>
-              <div>
+              {narrow && (
+                <button className="timeline-more-button" aria-label="More timeline tools" aria-expanded={toolsMenu} onClick={() => setToolsMenu(!toolsMenu)}>⋯</button>
+              )}
+              <div className={"timeline-toolbar-more" + (narrow ? " as-menu" : "") + (narrow && toolsMenu ? " open" : "")}>
                 <span className="muted">Zoom</span>
                 <input
                   type="range"
@@ -2454,7 +2484,7 @@ function App() {
             </button>
             <button
               className={`agents-status ${state.mcpEnabled ? "on" : ""}`}
-              onClick={() => { setHome(false); setOverview(false); setRight("agent"); }}
+              onClick={() => { setHome(false); setOverview(false); openPanel("agent"); }}
             >
               {state.mcpEnabled
                 ? `● Agents on · ${(state.agents || []).filter(isWorking).length} working`
