@@ -128,6 +128,8 @@ const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
     chevron: <path d="m9 5 7 7-7 7" />,
+    expand: <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />,
+    shrink: <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />,
     layers: <><path d="m12 3 10 5-10 5L2 8Z"/><path d="m2 12 10 5 10-5M2 16l10 5 10-5"/></>,
     pointer: <path d="m5 3 14 10-7 1-3 7Z" />,
     layout: (
@@ -365,17 +367,35 @@ function App() {
     return () => window.removeEventListener("resize", resize);
   }, []);
   const beside = state.beside;
-  // Narrow windows (beside a chat, or resized by hand): side panels become drawers over the video,
-  // and extra tools move into ⋯ menus. Text keeps its size.
+  // Narrow windows (beside a chat, or resized by hand): side panels open one at a time in their own
+  // slot and the video shrinks; extra tools move into ⋯ menus. Text keeps its size.
   const narrow = windowWidth < 1100;
   const tight = windowWidth < 860;
   const [drawer, setDrawer] = useState(false);
   const [narrowTranscript, setNarrowTranscript] = useState(false);
+  // ⤢ on a box (video, side panel, transcript) makes it fill the editor; press again to restore.
+  const [expanded, setExpanded] = useState<"" | "viewer" | "panel" | "transcript">("");
   const [toolsMenu, setToolsMenu] = useState(false);
   const [viewMenu, setViewMenu] = useState(false);
   useEffect(() => { if (!narrow) { setDrawer(false); setNarrowTranscript(false); setToolsMenu(false); setViewMenu(false); } }, [narrow]);
   const transcriptFolded = narrow ? !narrowTranscript : transcriptCollapsed;
-  const openPanel = (id: string) => { setRight(id); if (narrow) setDrawer(true); };
+  const openPanel = (id: string) => { setRight(id); if (narrow) { setDrawer(true); setNarrowTranscript(false); } if (expanded && expanded !== "panel") setExpanded(""); };
+  const closePanels = () => { setDrawer(false); setNarrowTranscript(false); setExpanded(""); };
+  // A box that is closed can't stay expanded.
+  useEffect(() => {
+    if ((expanded === "panel" && narrow && !drawer) || (expanded === "transcript" && transcriptFolded)) setExpanded("");
+  }, [expanded, narrow, drawer, transcriptFolded]);
+  const expandButton = (box: "viewer" | "panel" | "transcript") => (
+    <button
+      className={"box-expand" + (expanded === box ? " on" : "")}
+      aria-pressed={expanded === box}
+      aria-label={expanded === box ? "Restore size" : "Fill the editor"}
+      title={expanded === box ? "Restore size" : "Fill the editor"}
+      onClick={() => setExpanded(expanded === box ? "" : box)}
+    >
+      <Icon name={expanded === box ? "shrink" : "expand"} size={15} />
+    </button>
+  );
   const pointerClips = [selected, ...multi].filter((id, i, all) => id && all.indexOf(id) === i && p?.clips.some((c) => c.id === id));
   const pointerTime = pointerParts.frame ? Math.round(time / 100_000) * 100_000 : 0;
   useEffect(() => {
@@ -1197,8 +1217,8 @@ function App() {
             />
           )}
           <div
-            className={"editor-body"+(transcriptFolded?" transcript-collapsed":"")+(narrow&&drawer?" drawer-open":"")+(narrow&&!transcriptFolded?" transcript-drawer":"")}
-            onKeyDown={(e)=>{if(narrow&&e.key==="Escape"){setDrawer(false);setNarrowTranscript(false);}}}
+            className={"editor-body"+(transcriptFolded?" transcript-collapsed":"")+(narrow&&drawer?" drawer-open":"")+(narrow&&!transcriptFolded?" transcript-drawer":"")+(expanded?" expand-"+expanded:"")}
+            onKeyDown={(e)=>{if(e.key!=="Escape")return;if(expanded)setExpanded("");else if(narrow)closePanels();}}
             style={{ display: home || overview ? "none" : undefined }}
           >
             <nav className="editor-rail" aria-label="Editor panels">
@@ -1213,14 +1233,17 @@ function App() {
               ].map(([id, label, icon]) => (
                 <button
                   key={id}
-                  aria-pressed={right === id}
+                  aria-pressed={right === id && (!narrow || drawer)}
                   disabled={id === "layout" && !hasVisualClips}
                   onClick={() => {
+                    if (narrow && drawer && right === id) { closePanels(); return; }
+                    if (expanded && expanded !== "panel") setExpanded("");
                     setReview(id === "review");
-                    if (id === "layout")
+                    if (id === "layout") {
                       openLayout(selectedLayout || activeLayout, time);
+                      if (narrow) { setDrawer(true); setNarrowTranscript(false); }
+                    }
                     else {
-                      if (narrow && drawer && right === id) { setDrawer(false); return; }
                       setRight(id); setReview(id === "review"); if(id === "review") setPlaying(false);
                       if (narrow) { setDrawer(true); setNarrowTranscript(false); }
                     }
@@ -1241,7 +1264,8 @@ function App() {
             </nav>
             <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
               seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
-              onCollapse={value=>{if(narrow){setNarrowTranscript(!value);if(!value)setDrawer(false);return;}setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
+              expandButton={expandButton("transcript")}
+              onCollapse={value=>{if(value&&expanded==="transcript")setExpanded("");if(narrow){setNarrowTranscript(!value);if(!value)setDrawer(false);return;}setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
               timelineRange={rangeIn!==null?{start:Math.min(rangeIn,time),end:Math.max(rangeIn,time)}:null}/>
@@ -1256,7 +1280,7 @@ function App() {
                 localStorage.setItem("leftWidth", String(v));
               }}
             />}
-            <main className="viewer" onMouseDownCapture={() => { if (narrow && (drawer || !transcriptFolded)) { setDrawer(false); setNarrowTranscript(false); } }}>
+            <main className="viewer">
               {onScreenAgent && (
                 <AgentBar
                   row={onScreenAgent}
@@ -1280,6 +1304,7 @@ function App() {
                       setReview(!review);
                       setPlaying(false);
                       setRight(review ? "media" : "review");
+                      if (narrow) { setDrawer(!review); setNarrowTranscript(false); }
                     }}
                     disabled={!p}
                   >
@@ -1322,6 +1347,7 @@ function App() {
                       ))}
                     <option value="custom">Custom dimensions…</option>
                   </select>
+                  {p && expandButton("viewer")}
                 </div>
               </div>
               <div className={`preview-well ${review && right === "review" ? "review-open" : ""}`} ref={well}>
@@ -1436,10 +1462,9 @@ function App() {
               />
             <aside
               className="inspector"
-              onKeyDown={(e) => { if (narrow && e.key === "Escape") setDrawer(false); }}
               ref={inspectorRef}
             >
-              {narrow && <button className="drawer-close" aria-label="Close panel" title="Close (Esc)" onClick={() => setDrawer(false)}>✕</button>}
+              {expandButton("panel")}
               {!["layout", "canvas", "review"].includes(right) && (
                 <div className="panel-heading">
                   <h2>

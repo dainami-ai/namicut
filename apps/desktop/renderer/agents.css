@@ -166,26 +166,28 @@
 .app.beside-mini .viewer { min-width: 0; flex: 1 1 auto; width: 100%; }
 .app.beside-mini .beside-notice { display: none; }
 .app.beside-mini { min-height: 0 !important; }
-/* ---------- Narrow windows (< 1100 px): same text size; panels become drawers; extras move into ⋯ ---------- */
-.app.narrow .editor-body { position: relative; grid-template-columns: 62px 0 0 minmax(0, 1fr) 0 36px !important; }
+/* ---------- Narrow windows (< 1100 px): same text size; one side panel at a time, in its own slot ---------- */
+.app.narrow .editor-body { grid-template-columns: 62px 0 0 minmax(0, 1fr) 0 36px !important; }
 .app.narrow .editor-body > .panel-splitter { display: none !important; }
-/* Left panel (Media, Clip, Agents…): hidden until a rail icon opens it, then it slides over the video. */
-.app.narrow .editor-body > .inspector { display: none; }
-.app.narrow .editor-body.drawer-open > .inspector {
-  display: flex; position: absolute; z-index: 40; left: 66px; top: 10px; bottom: 0; grid-area: auto;
-  width: 300px; max-width: calc(100% - 120px); box-shadow: 18px 0 40px #000b; border: 1px solid var(--editor-border, #414141); border-radius: 10px;
-}
-.app.narrow .editor-body > .inspector { position: relative; }
-.drawer-close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 28px; height: 28px; padding: 0 !important; border-radius: 7px; background: transparent !important; border: 0 !important; color: var(--editor-muted, #b6b6b1) !important; }
-.drawer-close:hover { background: #3a3a3a !important; color: #fff !important; }
-.app.narrow .editor-body.drawer-open > .inspector .panel-heading { padding-right: 44px; }
-/* Transcript: a 36 px strip on the right; opening it slides it over the video from the right. */
-.app.narrow .editor-body.transcript-drawer > .transcript-library {
-  position: absolute; z-index: 40; right: 10px; top: 10px; bottom: 0; grid-area: auto; left: auto;
-  width: 320px; max-width: calc(100% - 120px); min-width: 0;
-  box-shadow: -18px 0 40px #000b; border: 1px solid var(--editor-border, #414141); border-radius: 10px;
-}
-.app.narrow .editor-body.transcript-drawer { grid-template-columns: 62px 0 0 minmax(0, 1fr) 0 36px !important; }
+.app.narrow .editor-body:not(.drawer-open) > .inspector { display: none; }
+/* Opening a panel (rail icon) gives it its slot on the left; the video shrinks. Click the icon again or Esc to close. */
+.app.narrow .editor-body.drawer-open { grid-template-columns: 62px 288px 6px minmax(0, 1fr) 0 36px !important; }
+/* The transcript opens in its slot on the right. */
+.app.narrow .editor-body.transcript-drawer { grid-template-columns: 62px 0 0 minmax(0, 1fr) 6px 300px !important; }
+/* ⤢: one box fills the editor (any width). */
+.editor-body.expand-viewer, .app.narrow .editor-body.expand-viewer.expand-viewer { grid-template-columns: 62px 0 0 minmax(0, 1fr) 0 0 !important; }
+.editor-body.expand-panel, .app.narrow .editor-body.expand-panel.expand-panel { grid-template-columns: 62px minmax(0, 1fr) 0 0 0 0 !important; }
+.editor-body.expand-transcript, .app.narrow .editor-body.expand-transcript.expand-transcript { grid-template-columns: 62px 0 0 0 0 minmax(0, 1fr) !important; }
+.editor-body.expand-viewer > :is(.inspector, .transcript-library, .panel-splitter),
+.editor-body.expand-panel > :is(.viewer, .transcript-library, .panel-splitter),
+.editor-body.expand-transcript > :is(.viewer, .inspector, .panel-splitter) { display: none !important; }
+.editor-body > .inspector { position: relative; }
+.box-expand { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0 !important; border-radius: 7px; background: transparent !important; border: 1px solid transparent !important; color: var(--editor-muted, #b6b6b1) !important; }
+.box-expand:hover { background: #3a3a3a !important; color: #fff !important; }
+.box-expand.on { border-color: #ef6461 !important; color: #ffb0ab !important; background: #3a2a29 !important; }
+.inspector > .box-expand { position: absolute; top: 10px; right: 10px; z-index: 2; }
+.inspector :is(.panel-heading, .layout-panel-heading, .review-heading) { padding-right: 40px; }
+.transcript-heading .box-expand { margin-left: 2px; }
 /* Top bar */
 .app.narrow .topbar { gap: 10px; padding-right: 12px; }
 .app.narrow .topbar .brand span { display: none; }
