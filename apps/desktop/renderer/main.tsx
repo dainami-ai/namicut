@@ -74,8 +74,7 @@ import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
-import { PointerChip } from "./pointer-chip";
-import { DEFAULT_PARTS, type PointerParts } from "../pointer";
+import { DEFAULT_PARTS } from "../pointer";
 declare global {
   interface Window {
     nami: {
@@ -359,7 +358,6 @@ function App() {
     glowTimer.current = setTimeout(() => setGlow(null), 2200);
   };
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
-  const [pointerParts, setPointerParts] = useState<PointerParts>(DEFAULT_PARTS);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
   useEffect(() => {
     const resize = () => setWindowWidth(window.innerWidth);
@@ -397,15 +395,14 @@ function App() {
     </button>
   );
   const pointerClips = [selected, ...multi].filter((id, i, all) => id && all.indexOf(id) === i && p?.clips.some((c) => c.id === id));
-  const pointerTime = pointerParts.frame ? Math.round(time / 100_000) * 100_000 : 0;
   useEffect(() => {
     if (!p || !state.mcpEnabled) return;
     // Agents read this with editor_pointer when the user says "fix this". Nothing is pushed to them.
     const t = setTimeout(() => {
-      void window.nami.call("pointerSet", { projectId: p.id, clipIds: pointerClips, wordKeys: words, noteIds: reviewNotes, playhead: pointerTime, parts: pointerParts }).catch(() => {});
+      void window.nami.call("pointerSet", { projectId: p.id, clipIds: pointerClips, wordKeys: words, noteIds: reviewNotes, playhead: 0, parts: DEFAULT_PARTS }).catch(() => {});
     }, 200);
     return () => clearTimeout(t);
-  }, [p?.id, pointerClips.join(","), words.join(","), reviewNotes.join(","), pointerTime, pointerParts, state.mcpEnabled]);
+  }, [p?.id, pointerClips.join(","), words.join(","), reviewNotes.join(","), state.mcpEnabled]);
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
   const total = p ? duration(p) : 0;
@@ -2045,19 +2042,6 @@ function App() {
                     : "Hide captions"}
                 </button>
                 <span className="muted">{p?.clips.length || 0} clips</span>
-                {p && state.mcpEnabled && (
-                  <PointerChip
-                    project={p}
-                    clipIds={pointerClips}
-                    wordKeys={words}
-                    noteIds={reviewNotes}
-                    playhead={pointerTime}
-                    parts={pointerParts}
-                    setParts={setPointerParts}
-                    agent={onScreenAgent?.client || "Your agent"}
-                    onClear={() => { setSelected(""); setMulti([]); setWords([]); setTranscriptRange(null); setPointerParts(DEFAULT_PARTS); }}
-                  />
-                )}
                 <button
                   disabled={busy || (selectedLayout || defaultLayoutSelected ? !canSplitLayout : !clip)}
                   onClick={() =>
