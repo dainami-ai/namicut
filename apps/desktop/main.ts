@@ -273,6 +273,14 @@ function othersWorking(projectId: string) {
     .filter((r) => r.projectId && r.projectId !== projectId && (r.state === "editing" || r.state === "checking"))
     .map((r) => ({ client: r.client, video: r.projectName || "another video" }));
 }
+/** Closes sessions whose connector process has ended, so their videos are free for other agents. */
+function releaseEndedSessions() {
+  for (const r of agents.rows()) {
+    const s = agents.get(r.id);
+    if (!s?.pid || s.closed) continue;
+    try { process.kill(s.pid, 0); } catch (e: any) { if (e?.code === "ESRCH") agents.close(s.id); }
+  }
+}
 /** Opens the session's video and sits beside its chat. Used by the tool and by Pull beside. */
 async function showBeside(sessionId: string) {
   const session = agents.get(sessionId);
@@ -2099,6 +2107,8 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const checking = method === "inspectFrame" || method === "reviewResult";
   const before = { state: session.state, activity: session.activity };
   if (WRITE_METHODS.has(method)) {
+    // A chat that ended without saying goodbye (killed, or a one-shot run) must not hold a video.
+    releaseEndedSessions();
     agents.claimWrite(session, projectId, nameOf(projectId));
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
