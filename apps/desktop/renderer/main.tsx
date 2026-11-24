@@ -1122,6 +1122,7 @@ function App() {
             }}
             onWorkspace={chooseWorkspace}
             onSettings={() => setShowSettings(true)}
+            narrow={narrow}
           />
         )}
         <div className="document-area">
