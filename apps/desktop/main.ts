@@ -3,7 +3,7 @@ import { ExportJobs } from "../../packages/export/jobs";
 import { desktopExportRunner } from "../../packages/export/desktop-runner";
 import { planSnapshot } from "../../packages/export/snapshot";
 import { exportRange } from "../../packages/export/types";
-import { freemem, totalmem } from "node:os";
+import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
 import { parseHTML } from "linkedom";
 import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
@@ -208,7 +208,9 @@ let capturing = false,
   captureDirectory = "",
   captureProject = "",
   captureRevision = 0;
-const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 && freemem()>10*1024**3 ? 2 : 1);
+// Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
+// file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
+const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 ? 2 : 1);
 let exportStatus: any = null;
 const copyFolders = new Map<string, string>();
 let mcp: Server | null = null;
