@@ -24,6 +24,8 @@ export type BesideDeps = {
   namiPids: number[];
   saveLayout: (layout: BesideLayout) => Promise<void>;
   normalMinimum: { w: number; h: number };
+  /** Called whenever the beside state changes (mode, active), e.g. to rescale the app. */
+  changed?: () => void;
 };
 export type Target = { sessionId: string; client: string; video: string; connectorPid?: number; others?: { client: string; video: string }[] };
 type State = {
@@ -65,7 +67,7 @@ export class BesideController {
       ask: this.ask ? { host: this.ask.label, client: this.ask.client, video: this.ask.video } : null,
     };
   }
-  private changed() { this.d.emit({ type: "beside", beside: this.public() }); }
+  private changed() { this.d.emit({ type: "beside", beside: this.public() }); this.d.changed?.(); }
   private notice(text: string, actions: Record<string, unknown> = {}) { this.d.emit({ type: "besideNotice", text, ...actions }); }
 
   /** The app the chat is in: walk up from the agent's connector process, else the app in front. */

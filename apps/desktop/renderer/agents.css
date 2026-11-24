@@ -106,14 +106,18 @@
 .agent-actions { display: flex; gap: 6px; align-items: center; }
 .agent-actions > button { padding: 4px 10px; font-size: 11.5px; }
 .agents-beside.on, .agents-beside.on:disabled { color: #ffb0ab !important; border-color: #ef6461 !important; background: #3a2a29 !important; opacity: 1; }
-.beside-menu { position: relative; }
-.beside-button { color: #ffb0ab !important; border-color: #ef6461 !important; background: #3a2a29 !important; white-space: nowrap; }
-.beside-dropdown { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 210px; padding: 5px; border-radius: 10px; background: var(--ag-panel); border: 1px solid var(--ag-border); box-shadow: 0 18px 40px #000b; display: flex; flex-direction: column; }
-.beside-dropdown > button { text-align: left; background: transparent !important; border: 0 !important; padding: 6px 10px; border-radius: 6px; color: var(--ag-text); font-size: 12.5px; }
+.beside-menu { position: relative; -webkit-app-region: no-drag; }
+/* Same look as the Projects button next to it; a small coral dot says NamiCut is beside a chat. */
+.topbar .beside-button { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 7px; font-size: 13px; line-height: 1; white-space: nowrap; background: var(--editor-field, #303030) !important; border: 1px solid var(--editor-border, #414141) !important; color: var(--ag-text) !important; }
+.topbar .beside-button:hover { background: #454545 !important; }
+.beside-button .beside-dot { width: 7px; height: 7px; border-radius: 50%; background: #ef6461; box-shadow: 0 0 0 3px #ef646133; flex: none; }
+.beside-button .beside-caret { color: var(--ag-muted); font-size: 10px; }
+.beside-dropdown { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 220px; padding: 5px; border-radius: 10px; background: var(--ag-panel); border: 1px solid var(--ag-border); box-shadow: 0 18px 40px #000b; display: flex; flex-direction: column; align-items: stretch; }
+.beside-dropdown > button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: transparent !important; border: 0 !important; padding: 7px 10px; border-radius: 6px; color: var(--ag-text) !important; font-size: 12.5px; line-height: 1.2; }
 .beside-dropdown > button:hover { background: #3a3a3a !important; }
-.beside-dropdown > button.on { color: #ffb0ab; }
-.beside-dropdown hr { border: 0; border-top: 1px solid var(--ag-border); margin: 4px 0; }
-.beside-dropdown > .beside-muted { padding: 4px 10px 6px; }
+.beside-dropdown > button .beside-tick { color: #ef6461; }
+.beside-dropdown hr { border: 0; border-top: 1px solid var(--ag-border); margin: 4px 2px; }
+.beside-dropdown > .beside-muted { padding: 5px 10px 6px; font-size: 11px; letter-spacing: .3px; }
 .beside-muted { color: var(--ag-muted); font-size: 11.5px; line-height: 1.45; }
 .beside-ask { display: flex; align-items: center; justify-content: center; z-index: 200; }
 .connect-sheet-box { width: min(460px, 92vw); padding: 16px; border-radius: 12px; background: var(--ag-panel); border: 1px solid var(--ag-border); color: var(--ag-text); box-shadow: 0 24px 60px #000c; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; }
@@ -162,3 +166,13 @@
 .app.beside-mini .viewer { min-width: 0; flex: 1 1 auto; width: 100%; }
 .app.beside-mini .beside-notice { display: none; }
 .app.beside-mini { min-height: 0 !important; }
+
+/* Narrow while beside a chat: keep one line in the top bar and the timeline toolbar. */
+.app.beside-compact .topbar { padding-left: 80px; gap: 12px; }
+.app.beside-compact .topbar .brand span { display: none; }
+.app.beside-compact .timeline-toolbar,
+.app.beside-compact .timeline-toolbar > div { flex-wrap: nowrap !important; }
+.app.beside-compact .timeline-toolbar { overflow-x: auto; scrollbar-width: none; }
+.app.beside-compact .timeline-toolbar::-webkit-scrollbar { display: none; }
+.app.beside-compact .timeline-toolbar button,
+.app.beside-compact .timeline-toolbar .muted { white-space: nowrap; flex: none; }

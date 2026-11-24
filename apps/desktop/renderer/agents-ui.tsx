@@ -538,21 +538,30 @@ export function BesideMenu({ beside, send }: { beside: BesideState; send: Send }
   return (
     <div className="beside-menu">
       <button className="beside-button" aria-expanded={open} onClick={() => setOpen(!open)} title={`NamiCut is beside ${beside.host}`}>
-        {mini ? "⤢ Mini" : "⧉ Beside"} {beside.host} ▾
+        <span className="beside-dot" />
+        {mini ? "Mini player" : `Beside ${beside.host}`}
+        <span className="beside-caret">▾</span>
       </button>
       {open && (
         <div className="beside-dropdown" role="menu">
-          <div className="beside-muted">Beside {beside.host}{beside.client && beside.client !== beside.host ? ` (${beside.client})` : ""}</div>
-          {[0.5, 0.6, 0.7].map((r) => (
-            <button key={r} role="menuitem" className={!mini && Math.abs(beside.ratio - r) < 0.01 ? "on" : ""} onClick={() => pick({ ratio: r, mode: "snapped" })}>
-              NamiCut {Math.round(r * 100)} / {Math.round((1 - r) * 100)}
-            </button>
-          ))}
-          <button role="menuitem" className={mini ? "on" : ""} onClick={() => pick({ mode: mini ? "snapped" : "mini" })}>{mini ? "⤢ Expand" : "▣ Mini player"}</button>
+          <div className="beside-muted">{beside.client ? `${beside.client} in ${beside.host}` : beside.host} · NamiCut / chat</div>
+          {[0.5, 0.6, 0.7].map((r) => {
+            const on = !mini && Math.abs(beside.ratio - r) < 0.01;
+            return (
+              <button key={r} role="menuitemradio" aria-checked={on} onClick={() => pick({ ratio: r, mode: "snapped" })}>
+                <span>{Math.round(r * 100)} / {Math.round((1 - r) * 100)}</span>
+                {on && <span className="beside-tick">✓</span>}
+              </button>
+            );
+          })}
+          <button role="menuitemradio" aria-checked={mini} onClick={() => pick({ mode: mini ? "snapped" : "mini" })}>
+            <span>Mini player</span>
+            {mini && <span className="beside-tick">✓</span>}
+          </button>
           <hr />
-          <button role="menuitem" onClick={() => pick({ swap: true })}>⇄ Swap sides</button>
-          <button role="menuitem" onClick={() => pick({ show: true })}>↗ Show {beside.host}</button>
-          <button role="menuitem" onClick={() => pick({ detach: true })}>Detach</button>
+          <button role="menuitem" onClick={() => pick({ swap: true })}><span>Swap sides</span></button>
+          <button role="menuitem" onClick={() => pick({ show: true })}><span>Bring {beside.host} to the front</span></button>
+          <button role="menuitem" onClick={() => pick({ detach: true })}><span>Stop sitting beside</span></button>
         </div>
       )}
     </div>

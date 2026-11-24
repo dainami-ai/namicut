@@ -366,6 +366,9 @@ function App() {
   }, []);
   const beside = state.beside;
   const besideCompact = !!beside?.active && windowWidth < 1100;
+  // Beside a chat the transcript starts folded away; the user can still open it.
+  const [compactTranscriptOpen, setCompactTranscriptOpen] = useState(false);
+  const transcriptFolded = transcriptCollapsed || (besideCompact && !compactTranscriptOpen);
   const pointerClips = [selected, ...multi].filter((id, i, all) => id && all.indexOf(id) === i && p?.clips.some((c) => c.id === id));
   const pointerTime = pointerParts.frame ? Math.round(time / 100_000) * 100_000 : 0;
   useEffect(() => {
@@ -1174,7 +1177,7 @@ function App() {
             />
           )}
           <div
-            className={"editor-body"+(transcriptCollapsed||besideCompact?" transcript-collapsed":"")}
+            className={"editor-body"+(transcriptFolded?" transcript-collapsed":"")}
             style={{ display: home || overview ? "none" : undefined }}
           >
             <nav className="editor-rail" aria-label="Editor panels">
@@ -1212,12 +1215,12 @@ function App() {
               </button>
             </nav>
             <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
-              seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptCollapsed||besideCompact}
-              onCollapse={value=>{setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
+              seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
+              onCollapse={value=>{if(besideCompact){setCompactTranscriptOpen(!value);if(!value&&transcriptCollapsed){setTranscriptCollapsed(false);localStorage.setItem("transcriptCollapsed","false");}return;}setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
               timelineRange={rangeIn!==null?{start:Math.min(rangeIn,time),end:Math.max(rangeIn,time)}:null}/>
-            {!transcriptCollapsed && <Splitter
+            {!transcriptFolded && <Splitter
               label="Transcript panel width"
               reverse
               value={leftWidth}

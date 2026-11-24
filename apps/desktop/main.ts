@@ -252,8 +252,19 @@ async function loadBeside() {
     emit,
     namiPids: [process.pid],
     saveLayout: (l: BesideLayout & { onlyNami?: boolean }) => atomic(besideFile(), l),
+    changed: () => besideZoom(),
     normalMinimum: NORMAL_MINIMUM,
   }, { ...validLayout(saved), onlyNami: !!saved.onlyNami });
+}
+/**
+ * Beside a chat, NamiCut is narrower than the editor was designed for, so the whole app scales down
+ * evenly (like zooming out a page) instead of cutting buttons off. Normal size again when detached.
+ */
+function besideZoom() {
+  if (!win || win.isDestroyed()) return;
+  const w = win.getBounds().width;
+  const zoom = beside?.state && beside.state.mode !== "mini" ? Math.min(1, Math.max(0.8, w / 1180)) : 1;
+  if (Math.abs(win.webContents.getZoomFactor() - zoom) > 0.01) win.webContents.setZoomFactor(zoom);
 }
 /** What the user is pointing at, per project, for editor_pointer. Kept in memory only. */
 const pointers = new Map<string, Pointer>();
@@ -2343,7 +2354,7 @@ app.whenReady().then(async () => {
   });
   await loadBeside();
   // Side by side: resizing NamiCut's edge resizes the agent window; dragging NamiCut detaches it.
-  win.on("resize", () => beside.namiResized());
+  win.on("resize", () => { beside.namiResized(); besideZoom(); });
   win.on("resized", () => beside.namiResizeEnded());
   win.on("moved", () => beside.namiMoved());
   win.webContents.on("console-message", (event) => {
