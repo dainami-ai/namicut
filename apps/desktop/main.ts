@@ -1980,11 +1980,12 @@ async function dispatch(
       return beside.set({
         ratio: typeof a.ratio === "number" ? a.ratio : undefined,
         mode: ["tiled", "mini"].includes(a.mode) ? a.mode : undefined, retile: a.retile === true,
-        swap: a.swap === true, show: a.show === true, detach: a.detach === true, undo: a.undo === true,
+        swap: a.swap === true, detach: a.detach === true, undo: a.undo === true,
         onlyNami: typeof a.onlyNami === "boolean" ? a.onlyNami : undefined,
       });
     case "besideStatus":
       if (agent) throw new Error("Not available to agents");
+      await beside.checkHost();
       return beside.public();
     case "accessibilitySettings":
       if (agent) throw new Error("Not available to agents");
@@ -2414,6 +2415,14 @@ app.whenReady().then(async () => {
     }
     if (process.argv.includes("--quit-after-verify")) app.quit();
   }
+  // The Beside button only shows while the chat's app has a window on screen: check when NamiCut
+  // comes forward, and every few seconds while it is in front.
+  let hostCheck: NodeJS.Timeout | null = null;
+  win.on("focus", () => {
+    void beside?.checkHost();
+    if (!hostCheck) hostCheck = setInterval(() => { if (beside?.state) void beside.checkHost(); }, 4000);
+  });
+  win.on("blur", () => { if (hostCheck) clearInterval(hostCheck); hostCheck = null; });
   win.on("close", (e) => {
     if(exportJobs.hasActive()&&!exportQuitApproved){e.preventDefault();app.quit();return;}
     if (capturing) {

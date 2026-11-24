@@ -1046,7 +1046,7 @@ function App() {
           {state.busy && (
             <span className="saved" role="status">{state.busy}</span>
           )}
-          {beside?.active && <BesideMenu beside={beside} send={send} />}
+          {beside?.active && beside.hostVisible && <BesideMenu beside={beside} send={send} />}
           {p && (
             <div className="project-view-tabs">
               <button

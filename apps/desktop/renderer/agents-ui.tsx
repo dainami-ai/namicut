@@ -28,7 +28,7 @@ export type ChangeEntry = {
 /** NamiCut sitting beside an agent's chat ("show me in NamiCut"). */
 export type BesideState = {
   active: boolean; sessionId: string; host: string; client: string; mode: "" | "tiled" | "mini";
-  movedAgent: boolean; ratio: number; side: "left" | "right"; trusted: boolean; onlyNami: boolean;
+  movedAgent: boolean; hostVisible: boolean; ratio: number; side: "left" | "right"; trusted: boolean; onlyNami: boolean;
   ask: { host: string; client: string; video: string } | null;
 };
 export type BesideNoticeEvent = { text: string; undo?: boolean; backSessionId?: string; backLabel?: string };
@@ -535,34 +535,33 @@ export function BesideMenu({ beside, send }: { beside: BesideState; send: Send }
   }, [open]);
   const pick = (v: Record<string, unknown>) => { setOpen(false); void send("besideSet", v); };
   const mini = beside.mode === "mini";
+  // Opening the menu re-checks the chat's window; if it's gone the whole button hides.
+  const toggle = () => { if (!open) void send("besideStatus"); setOpen(!open); };
   return (
     <div className="beside-menu">
-      <button className="beside-button" aria-expanded={open} onClick={() => setOpen(!open)} title={`NamiCut is beside ${beside.host}`}>
+      <button className="beside-button" aria-expanded={open} onClick={toggle} title={`NamiCut is beside ${beside.host}`}>
         <span className="beside-dot" />
-        {mini ? "Mini player" : <span><span className="beside-word">Beside </span>{beside.host}</span>}
+        <span>{beside.host}</span>
         <span className="beside-caret">▾</span>
       </button>
       {open && (
         <div className="beside-dropdown" role="menu">
-          <div className="beside-muted">{beside.client ? `${beside.client} in ${beside.host}` : beside.host} · NamiCut / chat</div>
-          {[0.5, 0.6, 0.7].map((r) => {
-            const on = !mini && Math.abs(beside.ratio - r) < 0.01;
-            return (
-              <button key={r} role="menuitemradio" aria-checked={on} onClick={() => pick({ ratio: r, mode: "tiled" })}>
-                <span>{Math.round(r * 100)} / {Math.round((1 - r) * 100)}</span>
-                {on && <span className="beside-tick">✓</span>}
-              </button>
-            );
-          })}
+          <div className="beside-sizes" role="group" aria-label="Size">
+            {[0.5, 0.6, 0.7].map((r) => {
+              const on = !mini && Math.abs(beside.ratio - r) < 0.01;
+              return (
+                <button key={r} role="menuitemradio" aria-checked={on} className={on ? "on" : ""} title={`NamiCut ${Math.round(r * 100)}% · chat ${Math.round((1 - r) * 100)}%`} onClick={() => pick({ ratio: r, mode: "tiled" })}>
+                  {Math.round(r * 100)}
+                </button>
+              );
+            })}
+          </div>
           <button role="menuitemradio" aria-checked={mini} onClick={() => pick({ mode: mini ? "tiled" : "mini" })}>
             <span>Mini player</span>
             {mini && <span className="beside-tick">✓</span>}
           </button>
-          <hr />
-          <button role="menuitem" onClick={() => pick({ retile: true, mode: "tiled" })}><span>Put side by side again</span></button>
           <button role="menuitem" onClick={() => pick({ swap: true })}><span>Swap sides</span></button>
-          <button role="menuitem" onClick={() => pick({ show: true })}><span>Bring {beside.host} to the front</span></button>
-          <button role="menuitem" onClick={() => pick({ undo: true })}><span>Put windows back</span></button>
+          <hr />
           <button role="menuitem" onClick={() => pick({ detach: true })}><span>Done</span></button>
         </div>
       )}

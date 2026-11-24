@@ -195,7 +195,6 @@
 .app.tight .topbar .project-view-tabs { display: none; }
 .app.tight .topbar .top-actions > button[title="Redo"] { display: none; }
 .app.tight .export-queue-label { display: none; }
-.app.tight .topbar .beside-button .beside-word { display: none; }
 .view-more { position: relative; -webkit-app-region: no-drag; }
 .view-more > button { padding: 7px 10px !important; background: transparent !important; border: 0 !important; font-size: 16px; line-height: 1; }
 .view-more-menu, .timeline-toolbar-more.as-menu.open {
@@ -221,3 +220,8 @@
 .timeline-toolbar-more.as-menu.open > .muted { padding: 4px 8px 0; font-size: 11px; }
 .timeline-toolbar-more.as-menu.open > input[type="range"] { margin: 2px 8px 6px; }
 .timeline-toolbar-more.as-menu.open > .revision { padding: 4px 8px; font-size: 11px; color: var(--ag-muted); }
+/* Beside menu: one size row, then Mini player · Swap sides · Done */
+.beside-sizes { display: flex; gap: 4px; padding: 3px 4px 5px; }
+.beside-sizes > button { flex: 1; padding: 6px 0 !important; border-radius: 6px; font-size: 12.5px; background: transparent !important; border: 1px solid var(--ag-border) !important; color: var(--ag-text) !important; }
+.beside-sizes > button:hover { background: #3a3a3a !important; }
+.beside-sizes > button.on { border-color: #ef6461 !important; color: #ffb0ab !important; background: #3a2a29 !important; }

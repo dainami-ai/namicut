@@ -40,6 +40,8 @@ export class BesideController {
   layout: BesideLayout;
   /** The user chose "Only move NamiCut": never ask macOS to move the agent's window. */
   onlyNami = false;
+  /** False once the chat's app has no window on screen (closed, hidden or minimised); the Beside button hides. */
+  hostVisible = true;
   /** Where NamiCut and each chat window were before NamiCut was first placed; Undo puts them back. */
   private origin: { nami: Rect; agents: Map<number, Rect> } | null = null;
   private poll: NodeJS.Timeout | null = null;
@@ -53,7 +55,7 @@ export class BesideController {
     const s = this.state;
     return {
       active: !!s, sessionId: s?.sessionId ?? "", host: s?.label ?? "", client: s?.client ?? "", mode: s?.mode ?? "",
-      movedAgent: s?.movedAgent ?? false, ratio: this.layout.ratio, side: this.layout.side,
+      movedAgent: s?.movedAgent ?? false, hostVisible: !!s && this.hostVisible, ratio: this.layout.ratio, side: this.layout.side,
       trusted: this.d.trusted(false), onlyNami: this.onlyNami,
       ask: this.ask ? { host: this.ask.label, client: this.ask.client, video: this.ask.video } : null,
     };
@@ -130,12 +132,23 @@ export class BesideController {
     if (!this.origin) this.origin = { nami: namiNow, agents: new Map() };
     if (move && agentFrame && !this.origin.agents.has(t.host.pid)) this.origin.agents.set(t.host.pid, agentFrame);
     this.state = { sessionId: t.sessionId, client: t.client, video: t.video, host: t.host, label: t.label, mode, movedAgent: move };
+    this.hostVisible = true;
     await this.arrange(agentFrame ?? namiNow);
     this.changed();
     const message = besideMessage({ host: t.label, video: t.video, movedAgent: move, others: t.others });
     const back = previous && previous.sessionId !== t.sessionId ? { backSessionId: previous.sessionId, backLabel: previous.label } : {};
     this.notice(move ? message : `${message} Drag ${t.label} to the other side, or hold ⌥ and click its green button → Left & Right.`, { undo: true, ...back });
     return { message, movedAgent: move };
+  }
+
+  /** Is the chat's app still showing a window? Cheap: the window list needs no permission. */
+  async checkHost() {
+    const s = this.state;
+    if (!s) return;
+    const a = await this.d.helper.appForPid(s.host.pid).catch(() => undefined);
+    if (a === undefined || this.state !== s) return;
+    const visible = !!a.pid && (a.windows?.length ?? 0) > 0;
+    if (visible !== this.hostVisible) { this.hostVisible = visible; this.changed(); }
   }
 
   /** Places the two windows once for the current mode. Nothing is watched or followed afterwards. */
@@ -167,8 +180,8 @@ export class BesideController {
     if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.showInactive(); }
   }
 
-  /** Menu actions: re-tile, mini player, swap sides, bring the chat forward, undo, stop. */
-  async set(op: { ratio?: number; mode?: BesideMode; retile?: boolean; swap?: boolean; show?: boolean; detach?: boolean; undo?: boolean; onlyNami?: boolean }) {
+  /** Menu actions: size, mini player, swap sides, undo, done. */
+  async set(op: { ratio?: number; mode?: BesideMode; retile?: boolean; swap?: boolean; detach?: boolean; undo?: boolean; onlyNami?: boolean }) {
     if (typeof op.onlyNami === "boolean") { this.onlyNami = op.onlyNami; await this.save(); }
     if (op.swap) this.layout.side = this.layout.side === "right" ? "left" : "right";
     if (op.ratio && op.ratio >= 0.5 && op.ratio <= 0.7) this.layout.ratio = op.ratio;
@@ -185,7 +198,6 @@ export class BesideController {
       return this.public();
     }
     if (op.detach) { this.detach(); return this.public(); }
-    if (op.show && s) await this.d.helper.activate(s.host.pid).catch(() => {});
     if (s && (op.mode || op.retile || op.swap || op.ratio)) {
       if (op.mode) s.mode = op.mode;
       await this.arrange();
