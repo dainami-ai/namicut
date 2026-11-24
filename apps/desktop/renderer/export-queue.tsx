@@ -3,6 +3,7 @@ import {
   isExportTerminal,
   type ExportJob,
 } from "../../../packages/export/types";
+import { exportFraction } from "../../../packages/export/dock-status";
 import "./export-queue.css";
 const clock = (us: number) => {
   const s = us / 1e6;
@@ -88,9 +89,8 @@ export function ExportQueue({
   function row(j: ExportJob) {
     const expandedRow = expanded.includes(j.id),
       terminal = isExportTerminal(j.stage),
-      percent = j.total
-        ? Math.min(100, Math.floor(((j.completed || 0) / j.total) * 100))
-        : null;
+      percent =
+        j.stage === "queued" ? null : Math.min(100, Math.floor(exportFraction(j) * 100));
     return (
       <article key={j.id} className={`export-job export-job-${j.stage}`}>
         <button

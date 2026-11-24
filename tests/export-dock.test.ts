@@ -39,3 +39,20 @@ test("Notices fire once when an export finishes or fails, never for unchanged or
   assert.equal(notices[1].file, "/x/b.mp4");
   assert.match(notices[0].body, /Vid a: Rendered duration/);
 });
+
+test("A video export's overall percent never restarts between audio mixing and composing", () => {
+  const video = { settings: { kind: "video" } };
+  const steps = [
+    job("a", "preparing", { completed: 90, total: 90, unit: "files" }),
+    job("a", "animations", { completed: 4221, total: 4221, unit: "frames" }),
+    job("a", "assembling", { ...video, message: "Preparing captions" } as any),
+    job("a", "assembling", { ...video, completed: 51, total: 51.2, unit: "seconds" } as any),
+    job("a", "assembling", { ...video, completed: 0, total: 1537, unit: "frames" } as any),
+    job("a", "assembling", { ...video, completed: 1537, total: 1537, unit: "frames" } as any),
+    job("a", "saving"),
+  ].map(exportFraction);
+  for (let i = 1; i < steps.length; i++)
+    assert.ok(steps[i] >= steps[i - 1], `step ${i} went back from ${steps[i - 1]} to ${steps[i]}`);
+  // An audio-only export spends the whole assembling stage mixing.
+  assert.equal(exportFraction(job("b", "assembling", { completed: 10, total: 10, unit: "seconds", settings: { kind: "audio" } } as any)), 0.97);
+});
