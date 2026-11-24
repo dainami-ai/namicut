@@ -2087,11 +2087,8 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     nameOf,
   );
   const view = await ui.load(projectId, meta(args.summary));
-  if (method === "show") {
-    await ui.open(projectId);
-    return { shownProjectId: projectId };
-  }
-  if (method === "showBeside") {
+  // Showing a video means "let me see it": NamiCut opens it and comes beside this chat.
+  if (method === "show" || method === "showBeside") {
     const r = await showBeside(session.id);
     return { shownProjectId: projectId, movedAgent: r.movedAgent, waitingForPermission: !!r.waiting, message: r.message };
   }

@@ -258,7 +258,7 @@ export const TOOLS = [
   },
   {
     name: "editor_show",
-    description: "Show a project on the user's screen. Use only when the user asks to see it; editing never needs this.",
+    description: "Same as editor_show_beside: opens the video and puts NamiCut beside the window this chat is in. Use when the user asks to see it; editing never needs this.",
     inputSchema: schema({ projectId }),
   },
   {
