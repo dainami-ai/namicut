@@ -73,7 +73,9 @@ import { visualRunKeys } from "../../../packages/project-core/visual-runs";
 import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
-import { AgentsPanel, AgentBar, ConnectAgents, agentOn, isWorking, type AgentRow, type ChangeEntry } from "./agents-ui";
+import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
+import { PointerChip } from "./pointer-chip";
+import { DEFAULT_PARTS, type PointerParts } from "../pointer";
 declare global {
   interface Window {
     nami: {
@@ -94,6 +96,7 @@ type State = {
   mcpEnabled: boolean;
   mcpCommand: string;
   agents?: AgentRow[];
+  beside?: import("./agents-ui").BesideState | null;
   libraries?: { path: string; guides: { name: string; text: string }[] }[];
   pythonPath?: string;
   templates: { id: string; name: string; description: string }[];
@@ -344,6 +347,35 @@ function App() {
   useEffect(() => loadChanges(p?.id), [p?.id]);
   const lastChange = changes.findLast((c) => !c.undone);
   const onScreenAgent = agentOn(state.agents, p?.id);
+  // Side by side with an agent's chat, the clips it just changed, and what the user points at.
+  const [besideNotice, setBesideNotice] = useState<BesideNoticeEvent | null>(null);
+  const [glow, setGlow] = useState<{ projectId: string; ids: string[] } | null>(null);
+  const glowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flash = (projectId: string, ids: string[]) => {
+    setGlow({ projectId, ids });
+    clearTimeout(glowTimer.current);
+    glowTimer.current = setTimeout(() => setGlow(null), 2200);
+  };
+  const [reviewNotes, setReviewNotes] = useState<string[]>([]);
+  const [pointerParts, setPointerParts] = useState<PointerParts>(DEFAULT_PARTS);
+  const [windowWidth, setWindowWidth] = useState(window.innerWidth);
+  useEffect(() => {
+    const resize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const beside = state.beside;
+  const besideCompact = !!beside?.active && windowWidth < 1100;
+  const pointerClips = [selected, ...multi].filter((id, i, all) => id && all.indexOf(id) === i && p?.clips.some((c) => c.id === id));
+  const pointerTime = pointerParts.frame ? Math.round(time / 100_000) * 100_000 : 0;
+  useEffect(() => {
+    if (!p || !state.mcpEnabled) return;
+    // Agents read this with editor_pointer when the user says "fix this". Nothing is pushed to them.
+    const t = setTimeout(() => {
+      void window.nami.call("pointerSet", { projectId: p.id, clipIds: pointerClips, wordKeys: words, noteIds: reviewNotes, playhead: pointerTime, parts: pointerParts }).catch(() => {});
+    }, 200);
+    return () => clearTimeout(t);
+  }, [p?.id, pointerClips.join(","), words.join(","), reviewNotes.join(","), pointerTime, pointerParts, state.mcpEnabled]);
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
   const total = p ? duration(p) : 0;
@@ -562,6 +594,13 @@ function App() {
     void send("state");
     return window.nami.subscribe((e) => {
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
+      if (e.type === "beside") {
+        // "Show me in NamiCut" always lands in the editor on that video, even from the Projects page.
+        if (e.beside?.active && e.beside.sessionId && e.beside.sessionId !== stateRef.current.beside?.sessionId) { setHome(false); setOverview(false); }
+        setState((old: any) => { const next = { ...old, beside: e.beside }; stateRef.current = next; return next; });
+      }
+      if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
+      if (e.type === "agentTouched" && e.projectId === projectIdRef.current && e.clipIds?.length) flash(e.projectId, e.clipIds);
       if (e.type === "changes" && e.projectId === projectIdRef.current) loadChanges(e.projectId);
       if (e.type === "review-seek") { seekGeneration.current++; reviewPlaybackEnd.current=null; setPlaying(false); setTime(e.time); }
       if(e.type === "exportJobs"){const previous=stateRef.current;const completed=e.jobs.some((j:any)=>j.stage==="completed"&&j.projectId===previous.project?.id&&previous.exportJobs?.find((old:any)=>old.id===j.id)?.stage!=="completed");setState((old:any)=>{const next={...old,exportJobs:e.jobs};stateRef.current=next;return next;}); if(completed)void window.nami.call("delivery").then(setDelivery).catch(()=>{});}
@@ -864,7 +903,7 @@ function App() {
   }, [record]);
   return (
     <div
-      className={"app" + (!home && !overview && !record ? " editor-theme" : "")}
+      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (besideCompact ? " beside-compact" : "")}
       style={
         {
           "--left-width": leftWidth + "px",
@@ -887,6 +926,8 @@ function App() {
           close={() => setContext(null)}
         />
       )}
+      {beside?.ask && <BesideAsk beside={beside} send={send} />}
+      {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {showSettings && (
         <SettingsDialog
           workspace={state.workspace}
@@ -975,6 +1016,7 @@ function App() {
           {state.busy && (
             <span className="saved" role="status">{state.busy}</span>
           )}
+          {beside?.active && <BesideMenu beside={beside} send={send} />}
           {p && (
             <div className="project-view-tabs">
               <button
@@ -1132,7 +1174,7 @@ function App() {
             />
           )}
           <div
-            className={"editor-body"+(transcriptCollapsed?" transcript-collapsed":"")}
+            className={"editor-body"+(transcriptCollapsed||besideCompact?" transcript-collapsed":"")}
             style={{ display: home || overview ? "none" : undefined }}
           >
             <nav className="editor-rail" aria-label="Editor panels">
@@ -1170,7 +1212,7 @@ function App() {
               </button>
             </nav>
             <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
-              seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptCollapsed}
+              seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptCollapsed||besideCompact}
               onCollapse={value=>{setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
@@ -1194,6 +1236,8 @@ function App() {
                   onSeeChanges={() => setRight("agent")}
                   onReview={() => { setReview(true); setPlaying(false); setRight("review"); }}
                   onStop={() => send("agentStop", { id: onScreenAgent.id })}
+                  onPull={() => send("besidePull", { sessionId: onScreenAgent.id })}
+                  beside={!!beside?.active && beside.sessionId === onScreenAgent.id}
                 />
               )}
               <div className="viewer-toolbar">
@@ -1860,9 +1904,16 @@ function App() {
                   }}
                   onUndo={() => send("history", { direction: "undo", revision: p?.revision })}
                   onManage={() => setSettingsPanel("agents")}
+                  besideSession={beside?.active ? beside.sessionId : ""}
+                  onJump={(f) => {
+                    if (!p) return;
+                    if (f.clipIds[0]) { setSelected(f.clipIds[0]); setMulti([]); setWords([]); }
+                    if (f.start >= 0) seek(f.start);
+                    flash(p.id, f.clipIds);
+                  }}
                 />
               )}
-              {p && <ReviewWorkspace key={p.id} agents={state.agents || []} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+              {p && <ReviewWorkspace key={p.id} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>
           </div>
@@ -1939,6 +1990,19 @@ function App() {
                     : "Hide captions"}
                 </button>
                 <span className="muted">{p?.clips.length || 0} clips</span>
+                {p && state.mcpEnabled && (
+                  <PointerChip
+                    project={p}
+                    clipIds={pointerClips}
+                    wordKeys={words}
+                    noteIds={reviewNotes}
+                    playhead={pointerTime}
+                    parts={pointerParts}
+                    setParts={setPointerParts}
+                    agent={onScreenAgent?.client || "Your agent"}
+                    onClear={() => { setSelected(""); setMulti([]); setWords([]); setTranscriptRange(null); setPointerParts(DEFAULT_PARTS); }}
+                  />
+                )}
                 <button
                   disabled={busy || (selectedLayout || defaultLayoutSelected ? !canSplitLayout : !clip)}
                   onClick={() =>
@@ -2220,6 +2284,7 @@ function App() {
                                       ?.duration
                             }
                             zoom={zoom}
+                            glow={!!glow && glow.projectId === p?.id && glow.ids.includes(c.id)}
                             selected={
                               c.id === selected ||
                               multi.includes(c.id) ||
@@ -2775,11 +2840,13 @@ function TimelineClipBody({
   asset,
   zoom,
   selected,
+  glow = false,
   disabled,
   onSelect,
   onSeek,
   onPatch,
 }: {
+  glow?: boolean;
   cutMode?: boolean;
   fps?: number;
   onCut?: (time: number) => unknown;
@@ -2882,7 +2949,7 @@ function TimelineClipBody({
     len = preview.duration;
   return (
     <div
-      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
+      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
       style={{
         left: 144 + seconds(startTime) * zoom,
         width: Math.max(8, seconds(len) * zoom),

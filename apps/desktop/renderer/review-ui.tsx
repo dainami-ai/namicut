@@ -59,6 +59,8 @@ type Props = {
   seek: (time: number) => void;
   agentEnabled: boolean;
   playRange: (start: number, end: number) => void;
+  /** Ticked notes, so an agent can see them when the user says "fix this". */
+  onSelectNotes?: (ids: string[]) => void;
 };
 const paths: Record<string, string> = {
   select: "M5 3l12 10-6 1-3 6z",
@@ -98,6 +100,7 @@ export function ReviewWorkspace({
   seek,
   agentEnabled,
   playRange,
+  onSelectNotes,
 }: Props) {
   const key = `nami-review-draft-${p.id}`;
   const [draft, setDraft] = useState<Draft | null>(() => {
@@ -130,6 +133,8 @@ export function ReviewWorkspace({
     [showDone, setShowDone] = useState(false);
   const [selected, setSelected] = useState<string[]>([]),
     [view, setView] = useState<ReviewNote | null>(null);
+  // Ticked notes are part of what the user points an agent at ("fix this").
+  useEffect(() => onSelectNotes?.(selected), [selected.join(",")]);
   const [packet, setPacket] = useState<{
       packet: ReviewPacket;
       brief: string;

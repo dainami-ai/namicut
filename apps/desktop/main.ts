@@ -278,6 +278,7 @@ async function showBeside(sessionId: string) {
   const session = agents.get(sessionId);
   if (!session) throw new Error("That agent is no longer connected.");
   if (!session.projectId) throw new Error(`${session.client} hasn't opened a video yet.`);
+  if (capturing) throw new Error("NamiCut is recording right now. Ask again when the recording is done.");
   if (ui.displayedId !== session.projectId) await ui.open(session.projectId);
   const video = ui.sessions.find((x) => x.id === session.projectId)?.project.name || "the video";
   return beside.show({ sessionId, client: session.client, video, connectorPid: session.pid, others: othersWorking(session.projectId) });

@@ -99,3 +99,66 @@
 .agents-panel p.agents-note { margin: 0; padding: 10px 0; }
 .agents-card p.agents-note { padding: 12px 0; }
 .agents-card.agents-scroll { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
+
+/* Side by side with an agent's chat ("show me in NamiCut"): rows, menu, first-time question, notice. */
+.agent-item.stacked { grid-template-columns: 24px minmax(0, 1fr); }
+.agent-item.stacked > .agent-actions { grid-column: 2; margin-top: 6px; }
+.agent-actions { display: flex; gap: 6px; align-items: center; }
+.agent-actions > button { padding: 4px 10px; font-size: 11.5px; }
+.agents-beside.on, .agents-beside.on:disabled { color: #ffb0ab !important; border-color: #ef6461 !important; background: #3a2a29 !important; opacity: 1; }
+.beside-menu { position: relative; }
+.beside-button { color: #ffb0ab !important; border-color: #ef6461 !important; background: #3a2a29 !important; white-space: nowrap; }
+.beside-dropdown { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 210px; padding: 5px; border-radius: 10px; background: var(--ag-panel); border: 1px solid var(--ag-border); box-shadow: 0 18px 40px #000b; display: flex; flex-direction: column; }
+.beside-dropdown > button { text-align: left; background: transparent !important; border: 0 !important; padding: 6px 10px; border-radius: 6px; color: var(--ag-text); font-size: 12.5px; }
+.beside-dropdown > button:hover { background: #3a3a3a !important; }
+.beside-dropdown > button.on { color: #ffb0ab; }
+.beside-dropdown hr { border: 0; border-top: 1px solid var(--ag-border); margin: 4px 0; }
+.beside-dropdown > .beside-muted { padding: 4px 10px 6px; }
+.beside-muted { color: var(--ag-muted); font-size: 11.5px; line-height: 1.45; }
+.beside-ask { display: flex; align-items: center; justify-content: center; z-index: 200; }
+.connect-sheet-box { width: min(460px, 92vw); padding: 16px; border-radius: 12px; background: var(--ag-panel); border: 1px solid var(--ag-border); color: var(--ag-text); box-shadow: 0 24px 60px #000c; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; }
+.connect-sheet-box p { margin: 0; line-height: 1.5; color: var(--ag-muted); }
+.connect-sheet-box p strong { color: var(--ag-text); }
+.beside-wait { color: #e8d98a !important; }
+.beside-notice { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 150; display: flex; align-items: center; gap: 10px; max-width: min(760px, 92vw); padding: 8px 10px 8px 14px; border-radius: 10px; background: #2b2b2b; border: 1px solid #4a4a4a; box-shadow: 0 12px 30px #000a; font-size: 12.5px; color: var(--ag-text); }
+.beside-notice > button { padding: 3px 9px; font-size: 11.5px; white-space: nowrap; }
+.beside-notice .beside-x { background: transparent !important; border: 0 !important; color: var(--ag-muted); }
+.beside-settings { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: var(--ag-field); border: 1px solid var(--ag-border); font-size: 12.5px; }
+.beside-settings p { margin: 0; }
+.beside-check { display: flex; align-items: center; gap: 8px; color: var(--ag-text); }
+.beside-sizes { display: flex; gap: 6px; flex-wrap: wrap; }
+.beside-sizes button { font-size: 12px; padding: 5px 10px; }
+.beside-sizes button.on { color: #ffb0ab !important; border-color: #ef6461 !important; background: #3a2a29 !important; }
+
+/* "⌖ Codex sees: …" in the timeline toolbar, and its popover. */
+.pointer-chip { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.pointer-chip-button { background: #2a2615 !important; border: 1px solid #5a4f22 !important; color: #f3e3a0 !important; border-radius: 7px 0 0 7px !important; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.pointer-chip-clear { background: #2a2615 !important; border: 1px solid #5a4f22 !important; border-left: 0 !important; color: #a99a5a !important; border-radius: 0 7px 7px 0 !important; padding: 0 8px !important; font-size: 11px; }
+.pointer-pop { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 70; width: 340px; padding: 12px; border-radius: 12px; background: var(--ag-panel); border: 1px solid var(--ag-border); box-shadow: 0 -18px 40px #000a; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--ag-text); }
+.pointer-pop p { margin: 0 0 4px; color: var(--ag-muted); font-size: 11.5px; line-height: 1.45; }
+.pointer-part { display: grid; grid-template-columns: 18px 1fr; gap: 8px; align-items: start; padding: 6px 0; border-top: 1px solid var(--ag-border); }
+.pointer-part small { display: block; color: var(--ag-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
+
+/* Clips an agent just changed glow for a moment; playback is untouched. */
+.timeline-clip.agent-glow { box-shadow: 0 0 0 2px #fff, 0 0 18px 4px #e8c24a !important; transition: box-shadow .3s; z-index: 3; }
+
+/* Mini player: only the viewer (with the agent bar) stays. */
+.app.beside-mini .editor-rail,
+.app.beside-mini .inspector,
+.app.beside-mini .transcript-sidebar,
+.app.beside-mini .panel-splitter,
+.app.beside-mini .timeline,
+.app.beside-mini .statusbar,
+.app.beside-mini .topbar .brand,
+.app.beside-mini .topbar .home-button,
+.app.beside-mini .topbar .project-view-tabs,
+.app.beside-mini .topbar .export,
+.app.beside-mini [aria-label="Timeline height"] { display: none !important; }
+.app.beside-mini .topbar { padding-left: 76px; }
+.app.beside-mini .top-actions > :not(.beside-menu),
+.app.beside-mini [role="separator"] { display: none !important; }
+.app.beside-mini .editor-body > :not(.viewer) { display: none !important; }
+.app.beside-mini .editor-body { padding: 6px !important; display: flex !important; }
+.app.beside-mini .viewer { min-width: 0; flex: 1 1 auto; width: 100%; }
+.app.beside-mini .beside-notice { display: none; }
+.app.beside-mini { min-height: 0 !important; }

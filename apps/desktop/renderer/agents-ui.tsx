@@ -13,6 +13,8 @@ export type AgentRow = {
   stopped: boolean;
   closed: boolean;
   task?: { projectId: string; packetId: string; noteIds: string[]; since: number };
+  /** The app this agent's chat is in ("Terminal", "Codex", "Cloudroom"), when NamiCut could tell. */
+  host?: string;
 };
 export type ChangeEntry = {
   revision: number;
@@ -20,7 +22,16 @@ export type ChangeEntry = {
   author: { kind: "user" | "agent"; client?: string };
   summary: string;
   undone?: boolean;
+  /** Clips an agent change touched (this run only), for Jump. */
+  focus?: { clipIds: string[]; start: number };
 };
+/** NamiCut sitting beside an agent's chat ("show me in NamiCut"). */
+export type BesideState = {
+  active: boolean; sessionId: string; host: string; client: string; mode: "" | "snapped" | "attached" | "mini";
+  movedAgent: boolean; ratio: number; side: "left" | "right"; trusted: boolean; onlyNami: boolean;
+  ask: { host: string; client: string; video: string } | null;
+};
+export type BesideNoticeEvent = { text: string; undo?: boolean; backSessionId?: string; backLabel?: string };
 type AgentApp = {
   id: string;
   name: string;
@@ -94,9 +105,9 @@ function stateLine(r: AgentRow) {
 const tone = (r: AgentRow) => (isWorking(r) ? "editing" : r.state);
 
 /** One row shape for every list: logo, a bold line, one grey line, and an optional button. */
-function Item({ logo, title, sub, dot, action }: { logo?: string; title: React.ReactNode; sub: React.ReactNode; dot?: string; action?: React.ReactNode }) {
+function Item({ logo, title, sub, dot, action, stacked }: { logo?: string; title: React.ReactNode; sub: React.ReactNode; dot?: string; action?: React.ReactNode; stacked?: boolean }) {
   return (
-    <div className="agent-item">
+    <div className={`agent-item ${stacked ? "stacked" : ""}`}>
       <AgentLogo name={logo} />
       <div className="agent-item-text">
         <strong>{title}</strong>
@@ -121,6 +132,8 @@ export function AgentsPanel({
   onView,
   onUndo,
   onManage,
+  onJump,
+  besideSession = "",
 }: {
   enabled: boolean;
   agents: AgentRow[];
@@ -131,7 +144,17 @@ export function AgentsPanel({
   onView: (projectId: string) => void;
   onUndo: () => void;
   onManage: () => void;
+  onJump?: (focus: NonNullable<ChangeEntry["focus"]>) => void;
+  /** The session NamiCut is sitting beside, if any. */
+  besideSession?: string;
 }) {
+  const pull = (r: AgentRow) =>
+    besideSession === r.id ? (
+      <button className="agents-beside on" disabled title={`NamiCut is beside ${r.host || r.client}`}>⧉ Beside</button>
+    ) : (
+      <button className="agents-beside" disabled={r.state === "stopped"} title={`Put NamiCut beside ${r.client}${r.host ? " in " + r.host : ""} and show this video`} onClick={() => void send("besidePull", { sessionId: r.id })}>⧉ Pull beside</button>
+    );
+  const where = (r: AgentRow) => (r.host ? `in ${r.host} · ` : "");
   const [apps, setApps] = useState<AgentApp[]>([]);
   const [allChanges, setAllChanges] = useState(false);
   useEffect(() => {
@@ -149,7 +172,8 @@ export function AgentsPanel({
       </div>
     );
   const here = agents.filter((r) => r.projectId === projectId && !(r.state === "idle" && r.closed));
-  const elsewhere = agents.filter((r) => r.projectId && r.projectId !== projectId && shows(r));
+  // Connected chats on other videos are listed too (not only working ones), so Pull beside can reach them.
+  const elsewhere = agents.filter((r) => r.projectId && r.projectId !== projectId && (shows(r) || (r.state === "idle" && !r.closed)));
   // Only what agents did: the user's own edits would bury them. Newest first.
   const live = changes.filter((c) => !c.undone);
   const byAgents = live.filter((c) => c.author.kind === "agent").reverse();
@@ -170,13 +194,17 @@ export function AgentsPanel({
                 logo={r.client}
                 title={r.client}
                 dot={tone(r)}
-                sub={stateLine(r)}
+                sub={where(r) + stateLine(r)}
+                stacked
                 action={
-                  r.state === "stopped" ? (
-                    <button onClick={() => send("agentClear", { id: r.id })}>Clear</button>
-                  ) : (
-                    <button className="agents-stop" onClick={() => send("agentStop", { id: r.id })}>Stop</button>
-                  )
+                  <div className="agent-actions">
+                    {pull(r)}
+                    {r.state === "stopped" ? (
+                      <button onClick={() => send("agentClear", { id: r.id })}>Clear</button>
+                    ) : (
+                      <button className="agents-stop" onClick={() => send("agentStop", { id: r.id })}>Stop</button>
+                    )}
+                  </div>
                 }
               />
             ))
@@ -204,11 +232,19 @@ export function AgentsPanel({
                   logo={c.author.client || "Agent"}
                   title={c.summary}
                   sub={`${c.author.client || "Agent"} · ${ago(c.at)}`}
+                  stacked={!!c.focus && c === newest}
                   action={
-                    c === newest ? (
-                      <button onClick={onUndo} disabled={!canUndo} title="Undo this change">
-                        Undo
-                      </button>
+                    c.focus || c === newest ? (
+                      <div className="agent-actions">
+                        {c.focus && onJump && (
+                          <button onClick={() => onJump(c.focus!)} title="Go to this change on the timeline">Jump</button>
+                        )}
+                        {c === newest && (
+                          <button onClick={onUndo} disabled={!canUndo} title="Undo this change">
+                            Undo
+                          </button>
+                        )}
+                      </div>
                     ) : undefined
                   }
                 />
@@ -228,8 +264,14 @@ export function AgentsPanel({
               logo={r.client}
               title={r.projectName || "A video"}
               dot={tone(r)}
-              sub={`${r.client} · ${stateLine(r)}`}
-              action={<button onClick={() => onView(r.projectId)}>View</button>}
+              sub={`${r.client} ${r.host ? "in " + r.host : ""} · ${stateLine(r)}`}
+              stacked
+              action={
+                <div className="agent-actions">
+                  {pull(r)}
+                  <button onClick={() => onView(r.projectId)}>View</button>
+                </div>
+              }
             />
           ))}
         </div>
@@ -256,12 +298,17 @@ export function AgentBar({
   onSeeChanges,
   onReview,
   onStop,
+  onPull,
+  beside = false,
 }: {
   row: AgentRow;
   lastChange?: string;
   onSeeChanges: () => void;
   onReview: () => void;
   onStop: () => void;
+  onPull?: () => void;
+  /** NamiCut is already beside this agent's chat. */
+  beside?: boolean;
 }) {
   const ready = row.state === "ready";
   return (
@@ -272,6 +319,9 @@ export function AgentBar({
       </strong>
       {lastChange && <span className="agent-bar-last">Last: “{lastChange}”</span>}
       <span className="agents-space" />
+      {onPull && !beside && row.state !== "stopped" && (
+        <button onClick={onPull} title={`Put NamiCut beside ${row.client}${row.host ? " in " + row.host : ""}`}>⧉ Pull beside</button>
+      )}
       <button onClick={ready ? onReview : onSeeChanges}>{ready ? "Check results" : "See changes"}</button>
       {!ready && <button className="agents-stop" onClick={onStop}>Stop</button>}
     </div>
@@ -380,6 +430,7 @@ export function ConnectAgents({
         </div>
       </div>
       {error && <p className="connect-error" role="alert">{error}</p>}
+      <BesideSettings send={send} />
       <p className="connect-foot">
         Agents can only reach videos in <strong>{workspace ? workspace.split("/").at(-1) : "your workspace"}</strong>. NamiCut must be open while they work.
       </p>
@@ -426,6 +477,129 @@ export function ConnectAgents({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Connect window: how NamiCut sits beside an agent's chat. Nothing here moves windows by itself. */
+function BesideSettings({ send }: { send: Send }) {
+  const [b, setB] = useState<BesideState | null>(null);
+  const refresh = () => send("besideStatus").then((v) => v && setB(v));
+  useEffect(() => {
+    void refresh();
+    // macOS answers in System Settings; check again when the user comes back.
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
+  if (!b) return null;
+  const set = (v: Record<string, unknown>) => send("besideSet", v).then((x) => x && setB(x));
+  return (
+    <div className="beside-settings">
+      <strong>Side by side</strong>
+      <div className="agents-row">
+        {b.trusted ? (
+          <span className="connect-ok">✓ macOS lets NamiCut move your agent's window</span>
+        ) : (
+          <span className="beside-muted">macOS hasn't allowed NamiCut to move other apps' windows yet. It asks the first time you need it.</span>
+        )}
+        <span className="agents-space" />
+        <button onClick={() => send("accessibilitySettings")}>Open System Settings</button>
+      </div>
+      <label className="beside-check">
+        <input type="checkbox" checked={!b.onlyNami} onChange={(e) => set({ onlyNami: !e.target.checked })} />
+        Move the agent's window too (otherwise NamiCut only moves itself)
+      </label>
+      <div className="beside-muted">Size when NamiCut sits beside a chat (NamiCut / agent)</div>
+      <div className="beside-sizes">
+        {[0.5, 0.6, 0.7].map((r) => (
+          <button key={r} className={Math.abs(b.ratio - r) < 0.01 ? "on" : ""} onClick={() => set({ ratio: r })}>
+            {Math.round(r * 100)} / {Math.round((1 - r) * 100)}{r === 0.6 ? " (default)" : ""}
+          </button>
+        ))}
+      </div>
+      <p className="beside-muted">
+        In your agent, say <strong>“show me in NamiCut”</strong>. NamiCut opens that chat's video next to it. Or press Pull beside in the Agents tab.
+      </p>
+    </div>
+  );
+}
+
+/** Top bar while NamiCut sits beside a chat: sizes, mini player, swap, show the agent, detach. */
+export function BesideMenu({ beside, send }: { beside: BesideState; send: Send }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest(".beside-menu")) setOpen(false); };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+  const pick = (v: Record<string, unknown>) => { setOpen(false); void send("besideSet", v); };
+  const mini = beside.mode === "mini";
+  return (
+    <div className="beside-menu">
+      <button className="beside-button" aria-expanded={open} onClick={() => setOpen(!open)} title={`NamiCut is beside ${beside.host}`}>
+        {mini ? "⤢ Mini" : "⧉ Beside"} {beside.host} ▾
+      </button>
+      {open && (
+        <div className="beside-dropdown" role="menu">
+          <div className="beside-muted">Beside {beside.host}{beside.client && beside.client !== beside.host ? ` (${beside.client})` : ""}</div>
+          {[0.5, 0.6, 0.7].map((r) => (
+            <button key={r} role="menuitem" className={!mini && Math.abs(beside.ratio - r) < 0.01 ? "on" : ""} onClick={() => pick({ ratio: r, mode: "snapped" })}>
+              NamiCut {Math.round(r * 100)} / {Math.round((1 - r) * 100)}
+            </button>
+          ))}
+          <button role="menuitem" className={mini ? "on" : ""} onClick={() => pick({ mode: mini ? "snapped" : "mini" })}>{mini ? "⤢ Expand" : "▣ Mini player"}</button>
+          <hr />
+          <button role="menuitem" onClick={() => pick({ swap: true })}>⇄ Swap sides</button>
+          <button role="menuitem" onClick={() => pick({ show: true })}>↗ Show {beside.host}</button>
+          <button role="menuitem" onClick={() => pick({ detach: true })}>Detach</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** First time an agent asks: may NamiCut move the chat's window? (macOS then asks too.) */
+export function BesideAsk({ beside, send }: { beside: BesideState; send: Send }) {
+  const [waiting, setWaiting] = useState(false);
+  const ask = beside.ask;
+  if (!ask) return null;
+  return (
+    <div className="modal-backdrop beside-ask" role="dialog" aria-modal="true" aria-label={`Put NamiCut beside ${ask.host}?`}>
+      <div className="connect-sheet-box">
+        <div className="agents-row">
+          <AgentLogo name={ask.client} size="large" />
+          <strong>Put NamiCut beside {ask.host}?</strong>
+        </div>
+        <p>
+          {ask.client} asked to show you <strong>{ask.video}</strong>. NamiCut will sit on one side and move the {ask.host} window to the other.
+          To move another app's window, macOS asks once for <strong>Accessibility</strong>. NamiCut only uses it to move and resize the window your chat is in. It never reads your screen.
+        </p>
+        {waiting && <p className="beside-wait">Waiting for you to allow NamiCut in System Settings → Privacy &amp; Security → Accessibility…</p>}
+        <div className="connect-actions">
+          <button onClick={() => send("besideAnswer", { choice: "cancel" })}>Not now</button>
+          <button onClick={() => send("besideAnswer", { choice: "only" })}>Only move NamiCut</button>
+          <button className="primary" disabled={waiting} onClick={() => { setWaiting(true); void send("besideAnswer", { choice: "continue" }); }}>Continue</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** "Moved beside Codex · now showing Video B", with Undo and Back. Fades after a few seconds. */
+export function BesideNotice({ notice, send, onClose }: { notice: BesideNoticeEvent; send: Send; onClose: () => void }) {
+  useEffect(() => {
+    const t = setTimeout(onClose, 7000);
+    return () => clearTimeout(t);
+  }, [notice]);
+  return (
+    <div className="beside-notice" role="status">
+      <span>{notice.text}</span>
+      {notice.backSessionId && (
+        <button onClick={() => { void send("besidePull", { sessionId: notice.backSessionId }); onClose(); }}>Back to {notice.backLabel}</button>
+      )}
+      {notice.undo && <button onClick={() => { void send("besideSet", { undo: true }); onClose(); }}>Undo</button>}
+      <button className="beside-x" aria-label="Close" onClick={onClose}>✕</button>
     </div>
   );
 }
