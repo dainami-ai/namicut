@@ -958,3 +958,4 @@ import "./backgrounds.test";
 import "./export-parity.test";
 import "./export-clip-edges.test";
 import "./export-dock.test";
+import "./export-source-frames.test";

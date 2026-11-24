@@ -217,7 +217,8 @@ export async function renderVideo(
       // Bounded raw-frame blocks allow composition and encoding to overlap without
       // recompressing intermediate videos or keeping an unbounded frame queue in memory.
       const count = Math.ceil(total / step),
-        pending = new Map<number, Promise<string>>();
+        pending = new Map<number, Promise<string>>(),
+        sourceFrames = new Map<string, Promise<number[]>>();
       const compose = async (index: number) => {
         const frame = index * step,
           frames = Math.min(step, total - frame),
@@ -240,6 +241,7 @@ export async function renderVideo(
             preparedCaptions: captions,
             motionRuntime: runtime,
             signal: composeAbort.signal,
+            sourceFrames,
           });
           stream.end();
           await flushed;
