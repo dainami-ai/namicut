@@ -337,17 +337,19 @@ export async function exportProject(
             geometry = frameGeometry(c, rw, rh),
             g = geometry.content,
             m = geometry.margin;
+          // Crop and scale in the source pixel format, then convert only the fitted frame to
+          // RGBA: converting a 4K source to RGBA before scaling cost most of the composition time.
           const crop = c.crop
-            ? `crop=iw*${c.crop.width}:ih*${c.crop.height}:iw*${c.crop.x}:ih*${c.crop.y},`
+            ? `crop=iw*${c.crop.width}:ih*${c.crop.height}:iw*${c.crop.x}:ih*${c.crop.y}:exact=1,`
             : "";
           const fit =
             c.fit === "cover"
-              ? `scale=${g.width}:${g.height}:force_original_aspect_ratio=increase,crop=${g.width}:${g.height}`
-              : `scale=${g.width}:${g.height}:force_original_aspect_ratio=decrease,pad=${g.width}:${g.height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
+              ? `scale=${g.width}:${g.height}:force_original_aspect_ratio=increase,format=rgba,crop=${g.width}:${g.height}`
+              : `scale=${g.width}:${g.height}:force_original_aspect_ratio=decrease,format=rgba,pad=${g.width}:${g.height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
           const inputLabel = pieces.length > 1 ? `source${v}_${i}` : `${v}:v`;
           const noTransition = { ...c, transition: undefined };
           filters.push(
-            `[${inputLabel}]trim=start=${(elapsed-seconds(readOffset)) * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate},format=rgba,${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
+            `[${inputLabel}]trim=start=${(elapsed-seconds(readOffset)) * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
           );
           let visual = `fit${tag}`;
           const chrome = await chromeFile(c, rw, rh, cache);

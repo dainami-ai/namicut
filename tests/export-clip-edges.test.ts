@@ -68,3 +68,33 @@ test("Motion frames line up with the timeline exactly while clips keep their fin
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// Clips are cropped and scaled in the source's YUV format before RGBA. A crop at an odd pixel
+// must still land exactly, and a contain fit must still show the canvas around the picture.
+test("Video crop and contain fit keep exact geometry when scaled before RGBA", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "nami-clip-fit-"));
+  try {
+    // 64x32 black source with a 3 px white stripe starting at the odd column 21.
+    execFileSync(binary("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x32:r=30:d=1",
+      "-vf", "drawbox=x=21:y=0:w=3:h=32:color=white:t=fill", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", path.join(root, "stripe.mp4")]);
+    const p = createProject("Clip fit");
+    p.canvas = { ...p.canvas, width: 32, height: 64, fps: 30, background: "#808080", backdrop: "solid" };
+    p.assets = [{ id: "s", name: "stripe.mp4", path: "stripe.mp4", kind: "video", hasAudio: false, duration: 1_000_000, width: 64, height: 32 } as any];
+    const clip = { id: "clip", name: "Stripe", assetId: "s", trackId: p.tracks[0].id, start: 0, in: 0, duration: 1_000_000, speed: 1, volume: 0, muted: true, rect: { x: 0, y: 0, width: 1, height: 1 } };
+    // Crop starts at the stripe: x 21/64, width 32/64 → a 32x32 picture, contained in 32x64.
+    p.clips = [{ ...clip, fit: "contain", crop: { x: 21 / 64, y: 0, width: 0.5, height: 1 } } as any];
+    const range = { start: 0, end: 100_000 }, W = 32, H = 64, frameBytes = W * H * 1.5;
+    const chunks: Buffer[] = [];
+    const destination = new Writable({ write(chunk, _e, next) { chunks.push(Buffer.from(chunk)); next(); } });
+    await exportProject(p, root, () => {}, { output: path.join(root, "unused"), losslessVideoOnly: true, videoStream: destination, range });
+    destination.end();
+    const y = Buffer.concat(chunks).subarray(0, W * H), at = (x: number, row: number) => y[row * W + x];
+    // Picture rows 16..47: stripe in columns 0..2, black from column 4.
+    for (const x of [0, 1, 2]) assert.ok(at(x, 32) > 200, `column ${x} should be stripe, luma ${at(x, 32)}`);
+    for (const x of [4, 10, 31]) assert.ok(at(x, 32) < 40, `column ${x} should be black, luma ${at(x, 32)}`);
+    // Contain bands above and below show the grey canvas, not black.
+    for (const row of [2, 61]) assert.ok(Math.abs(at(16, row) - 126) < 12, `row ${row} should be canvas grey, luma ${at(16, row)}`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
