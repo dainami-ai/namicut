@@ -41,7 +41,13 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Fill it in when the user asks you to "pack" a video: pick the Final export, write titles and one caption per app within each app's limit, add covers from a frame time or an image.
 - The pack never posts by itself. Posting always needs the user's approval in NamiCut.
 
-## 7. Export
+## 7. Sending
+- To post, call editor_publish_send. NamiCut shows Review and send on the user's screen and returns a reviewId.
+- Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. A "yes" in chat is not approval.
+- After posting with your own tools, call editor_post_record for every app: scheduled (scheduledAt), live (url), sent, or failed (error in plain words).
+- An app that already posted this video is skipped unless you pass again:true, which needs its own approval.
+
+## 8. Export
 - editor_export_submit starts a background export and returns a job ID; poll editor_export_status.
 
 ## If you are stopped

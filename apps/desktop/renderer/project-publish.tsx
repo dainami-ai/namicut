@@ -7,6 +7,8 @@ import {
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
 import { PageEditor, PageNotices, usePopup, useSaved, type DocKind, type MenuItem } from "./page-blocks";
+import { usePublishing, SendCard, PostedCard, ReviewDialog, sentBadge, type ReviewView } from "./publish-review";
+import type { Post } from "../../../packages/project-core/posts";
 import "./publish-pack.css";
 
 /* ---------- The pack document ---------- */
@@ -261,7 +263,7 @@ function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: (ops: PackOp
   );
 }
 
-function Apps({ pack, vertical, edit }: { pack: Pack; vertical: boolean; edit: (ops: PackOp[]) => void }) {
+function Apps({ pack, vertical, edit, posts }: { pack: Pack; vertical: boolean; edit: (ops: PackOp[]) => void; posts: Post[] }) {
   const [open, setOpen] = useState<PageApp | null>(pack.apps[0]?.app ?? null);
   const [adding, setAdding] = useState(false);
   const ref = usePopup(adding, () => setAdding(false));
@@ -281,7 +283,7 @@ function Apps({ pack, vertical, edit }: { pack: Pack; vertical: boolean; edit: (
                 <AppIcon app={a.app} />
                 <span className="pack-app-name">{appName(a.app, vertical)}</span>
                 <span className="pack-app-preview">{preview || <i>Nothing written yet</i>}</span>
-                <span className="pack-app-count">{a.on ? `${a.text.length} / ${APP_RULES[a.app].text}` : "Off"}</span>
+                <span className="pack-app-count">{sentBadge(posts, pack.videoExportId, a.app) ?? (a.on ? `${a.text.length} / ${APP_RULES[a.app].text}` : "Off")}</span>
                 <Switch on={a.on} label={`Post to ${appName(a.app, vertical)}`} onChange={(on) => edit([{ op: "app.set", app: a.app, on }])} />
               </div>
               {isOpen && <AppBody a={a} pack={pack} edit={edit} />}
@@ -365,6 +367,21 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
   const text = () => (pack ? packText(pack, { video: video && fileName(video), vertical }) : "");
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { doc.setError(String(e).replace(/^Error: /, "")); } };
   const empty = !pack || isEmptyPack(pack);
+  // Sending: posts and reviews for this video. A review an agent asks for opens by itself.
+  const publishing = usePublishing(project.id);
+  const [showing, setShowing] = useState<string | null>(null);
+  const seen = useRef(new Set<string>());
+  useEffect(() => {
+    for (const r of publishing.reviews)
+      if (r.requestedBy === "agent" && r.status === "waiting" && !seen.current.has(r.id)) { seen.current.add(r.id); setShowing(r.id); }
+  }, [publishing.reviews]);
+  const shown = publishing.reviews.find((r) => r.id === showing);
+  const waiting = publishing.reviews.find((r) => r.status === "waiting");
+  const startReview = (sender: "agent" | "manual", when: string | null, extra: { apps?: PageApp[]; again?: boolean } = {}) => act(async () => {
+    const r: ReviewView = await window.nami.call("reviewOpen", { projectId: project.id, sender, when, ...extra });
+    seen.current.add(r.id);
+    setShowing(r.id);
+  });
   return (
     <section className="project-publish">
       <div className="home-section-heading">
@@ -413,12 +430,19 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
               <VideoPicker pack={pack} delivery={delivery} edit={doc.edit} previewURL={previewURL} />
               <Covers pack={pack} projectId={project.id} video={video} vertical={vertical} edit={doc.edit} replace={doc.replace} setError={doc.setError} previewURL={previewURL} />
               <Titles pack={pack} edit={doc.edit} />
-              <Apps key={project.id} pack={pack} vertical={vertical} edit={doc.edit} />
+              <Apps key={project.id} pack={pack} vertical={vertical} edit={doc.edit} posts={publishing.posts} />
               <More doc={doc} pack={pack} />
             </>
           )}
         </div>
         <div className="pack-side">
+          {pack && !empty && (
+            <>
+              <PostedCard posts={publishing.posts.filter((x) => x.exportId === pack.videoExportId)} vertical={vertical}
+                onRetry={(app) => void startReview(publishing.posts.find((x) => x.app === app)?.senderKind ?? "agent", null, { apps: [app] })} />
+              <SendCard pack={pack} busy={busy} waiting={waiting} onReview={(sender, when) => (waiting && waiting.requestedBy === "agent" ? setShowing(waiting.id) : void startReview(sender, when))} />
+            </>
+          )}
           <aside className="project-summary">
             <h2>Delivery checklist</h2>
             {["Final video reviewed", "Subtitles checked", "Thumbnail ready", "Description ready"].map((t) => (
@@ -431,6 +455,15 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
           </aside>
         </div>
       </div>
+      {shown && pack && (
+        <ReviewDialog review={shown} pack={pack} posts={publishing.posts} vertical={vertical} setError={doc.setError}
+          onClose={() => setShowing(null)}
+          onAgain={() => {
+            const r = shown;
+            const already = r.skipped.filter((x) => x.reason.startsWith("Already")).map((x) => x.app);
+            void startReview(r.senderKind, r.when, r.status === "stale" ? { again: r.again } : { apps: [...r.apps, ...already], again: true });
+          }} />
+      )}
     </section>
   );
 }

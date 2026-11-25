@@ -7,6 +7,8 @@ import { approvedFile, assetRoots } from "./asset-roots";
 import { readDelivery } from "./delivery";
 import { discoverLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
+import { readPosts } from "./project-home";
+import { publishState } from "./posts";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -490,6 +492,8 @@ export class ProjectStore {
           throw new Error("Project identity differs from its registry");
         const draft = await readDraft(dir);
         const delivery = await readDelivery(dir);
+        // Scheduled/Posted come from post records; a broken posts file never hides the project.
+        const publish = await readPosts(dir).then((f) => publishState(f.posts)).catch(() => ({ state: null, apps: [] }));
         const hasPreview =
           delivery.exports.some((r) => !r.kind || r.kind === "video") ||
           p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
@@ -506,6 +510,7 @@ export class ProjectStore {
           takes: p.takes.length,
           sources: p.assets.length,
           stage: draft.stage,
+          publish,
         });
       } catch (e) {
         rows.push({

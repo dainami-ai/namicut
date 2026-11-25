@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { STAGES } from "../../../packages/project-core/home-types";
 import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
+import "./publish-pack.css";
 export type ProjectRow = {
   id: string;
   name: string;
@@ -14,6 +15,12 @@ export type ProjectRow = {
   hasPreview?: boolean;
   exportCount?: number;
   hasFinal?: boolean;
+  /** Derived from post records: Scheduled beats Posted. The stage itself never changes. */
+  publish?: { state: "Scheduled" | "Posted" | null; apps: { app: string; live: boolean }[] };
+};
+const PUB_ICON: Record<string, [string, string]> = {
+  youtube: ["▶", "yt"], tiktok: ["♪", "tt"], instagram: ["◎", "ig"], facebook: ["f", "fb"],
+  linkedin: ["in", "li"], x: ["𝕏", "x"], threads: ["@", "th"], pinterest: ["P", "pi"],
 };
 export function WorkspaceHome({
   agents = [],
@@ -46,7 +53,7 @@ export function WorkspaceHome({
     .filter(
       (p) =>
         p.name.toLowerCase().includes(search.toLowerCase()) &&
-        (stage === "All stages" || p.stage === stage),
+        (stage === "All stages" || (stage === "Scheduled" || stage === "Posted" ? p.publish?.state === stage : p.stage === stage)),
     )
     .sort((a, b) =>
       sort === "name"
@@ -109,9 +116,12 @@ export function WorkspaceHome({
           onChange={(e) => setStage(e.target.value)}
         >
           <option>All stages</option>
-          {STAGES.map((s) => (
+          {STAGES.filter((s) => s !== "Archived").map((s) => (
             <option key={s}>{s}</option>
           ))}
+          <option>Scheduled</option>
+          <option>Posted</option>
+          <option>Archived</option>
         </select>
         <select
           aria-label="Sort projects"
@@ -154,8 +164,8 @@ export function WorkspaceHome({
               ) : (
                 <span>▣</span>
               )}
-              <span className="home-stage-badge">
-                {p.unavailable ? "Unavailable" : p.stage || "Planning"}
+              <span className={`home-stage-badge ${p.publish?.state ? "pub-" + p.publish.state.toLowerCase() : ""}`}>
+                {p.unavailable ? "Unavailable" : p.publish?.state || p.stage || "Planning"}
               </span>
               {(() => {
                 const a = agentOn(agents, p.id);
@@ -209,6 +219,13 @@ export function WorkspaceHome({
                   ? "Folder or project could not be read"
                   : `${p.scenes || 0} scenes · ${p.sources || 0} sources · ${p.hasFinal ? "Final selected" : p.exportCount ? `${p.exportCount} exports` : "No export yet"}`}
               </p>
+              {!!p.publish?.apps.length && (
+                <span className="home-pub-apps" aria-label={`Sent to ${p.publish.apps.map((a) => a.app).join(", ")}`}>
+                  {p.publish.apps.map((a) => (
+                    <span key={a.app} className={`pack-pic ${PUB_ICON[a.app]?.[1] ?? ""} ${a.live ? "live" : ""}`} title={`${a.app}${a.live ? " · live" : ""}`}>{PUB_ICON[a.app]?.[0] ?? "•"}</span>
+                  ))}
+                </span>
+              )}
               {p.unavailable && (
                 <button onClick={() => openFolder(p.id)}>Locate folder…</button>
               )}
