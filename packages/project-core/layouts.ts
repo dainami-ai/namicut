@@ -87,14 +87,15 @@ export function layoutBoundaries(
 /**
  * Pieces of [start, end) with fixed geometry, each with the time to evaluate it at. Inside a
  * glide there is one piece per output frame (frames at `grid.origin + i / fps`), so the export
- * draws the same geometry as the preview at that frame time.
+ * draws the same geometry as the preview at that frame time. Export draws each glide as one
+ * layer with per-frame geometry (`glide` pieces), never as one layer per frame.
  */
 export function layoutPieces(
   p: Project,
   start: number,
   end: number,
   grid: { origin: number; fps: number },
-): { start: number; end: number; at: number }[] {
+): { start: number; end: number; at: number; glide: boolean }[] {
   const cuts = new Set(layoutBoundaries(p, start, end)),
     step = 1e6 / grid.fps,
     frameAt = (i: number) => grid.origin + Math.round(i * step);
@@ -113,7 +114,7 @@ export function layoutPieces(
     const b = sorted[i + 1],
       gliding = windows.some((w) => a >= w.start && a < w.end),
       first = frameAt(Math.ceil((a - grid.origin) / step - 1e-6));
-    return { start: a, end: b, at: gliding && first < b ? first : a };
+    return { start: a, end: b, at: gliding && first < b ? first : a, glide: gliding };
   });
 }
 export function cutLayouts(
