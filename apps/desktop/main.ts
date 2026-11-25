@@ -25,6 +25,7 @@ import { BesideController } from "./beside-controller";
 import { validLayout, hostLabel, type Rect } from "./beside";
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
+import { addCover, isEmptyPack, type Pack } from "../../packages/project-core/publish-pack";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { readChanges, recordChange } from "../../packages/project-core/change-log";
@@ -56,6 +57,11 @@ import {
   editPage,
   addPageFile,
   pageFile,
+  readPack,
+  savePack,
+  editPack,
+  addPublishFile,
+  publishFile,
   renderIdentity,
   projectFiles,
 } from "../../packages/project-core/project-home";
@@ -518,6 +524,23 @@ async function addMotion(store: ProjectStore, a: any) {
     {projectId,directory},
   );
 }
+/** One still from an export, saved as a cover in publish-files/. */
+async function coverFrame(directory: string, exportId: string, seconds: number) {
+  if (!exportId) throw new Error("Pick the pack's video first");
+  if (!Number.isFinite(seconds) || seconds < 0) throw new Error("Frame time must be seconds from the start");
+  const delivery = await readDelivery(directory);
+  const record = delivery.exports.find((r) => r.id === exportId);
+  if (!record || (record.kind && record.kind !== "video")) throw new Error("That export isn't a video in this project");
+  const source = await resolveExportPath(directory, exportId);
+  const time = Math.min(seconds, Math.max(0, record.duration / 1e6 - 0.05));
+  const tmp = path.join(app.getPath("temp"), `namicut-cover-${uid()}.jpg`);
+  try {
+    await run(binary("ffmpeg"), ["-v", "error", "-ss", time.toFixed(3), "-i", source, "-frames:v", "1", "-q:v", "2", "-y", tmp]);
+    return await addPublishFile(directory, `cover-${Math.round(time * 10) / 10}s.jpg`, { from: tmp });
+  } finally {
+    await fs.rm(tmp, { force: true });
+  }
+}
 async function deliveryDestination(store: ProjectStore, file: string) {
   const parent = await fs.realpath(path.dirname(file));
   let target = path.join(parent, path.basename(file));
@@ -816,6 +839,91 @@ async function dispatch(
       if (r.canceled) return null;
       if (store.project?.id !== a.projectId) throw new Error("Project changed");
       return addPageFile(store.directory, path.basename(r.filePaths[0]), { from: r.filePaths[0] });
+    }
+    case "pack":
+    case "publishRead": {
+      if (!store.project) throw new Error("Open a project first");
+      if (!agent && a.projectId && a.projectId !== store.project.id) throw new Error("Project changed");
+      const madeFor = (await readPage(store.directory)).madeFor;
+      const { pack, migrated } = await readPack(store.directory, madeFor);
+      const delivery = await readDelivery(store.directory);
+      // An old draft shown as a pack starts on the Final video (or the newest one).
+      if (migrated && !isEmptyPack(pack) && !pack.videoExportId)
+        pack.videoExportId = delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id ?? null;
+      if (!agent) return { pack, migrated, madeFor };
+      return {
+        projectId: store.project.id, version: pack.version, migrated, madeFor, pack,
+        exports: delivery.exports.filter((r) => !r.kind || r.kind === "video").map((r) => ({
+          id: r.id, file: r.path, final: r.id === delivery.finalExportId, width: r.width, height: r.height, seconds: Math.round(r.duration / 1e4) / 100, createdAt: r.createdAt,
+        })),
+        note: migrated && !isEmptyPack(pack) ? "This pack comes from the old 4-box draft. It is saved on your first write." : undefined,
+      };
+    }
+    case "packSave": {
+      if (agent) throw new Error("Agents edit the pack with editor_publish_write");
+      const projectId = String(a.projectId || "");
+      // Like the Page: a save that lands after a video switch still goes to its own project.
+      const dir = projectId === store.project?.id ? store.directory : await store.directoryFor(projectId);
+      const pack = await savePack(dir, a.pack, a.version);
+      emit({ type: "pack", projectId, version: pack.version });
+      return pack;
+    }
+    case "packCoverFile": {
+      if (agent) throw new Error("Agents add covers with editor_publish_write");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      const r = await dialog.showOpenDialog(win, { title: "Choose a cover image (NamiCut keeps a copy)", properties: ["openFile"], filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }] });
+      if (r.canceled) return null;
+      if (store.project?.id !== a.projectId) throw new Error("Project changed");
+      return addPublishFile(store.directory, path.basename(r.filePaths[0]), { from: r.filePaths[0] });
+    }
+    case "packCoverFrame": {
+      if (agent) throw new Error("Agents add covers with editor_publish_write");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      return coverFrame(store.directory, String(a.exportId || ""), Number(a.time));
+    }
+    case "lastPack": {
+      if (agent || !store.project) throw new Error("Open a project first");
+      // The most recently saved pack of another video, for "Copy from last video".
+      let best: Pack | null = null;
+      for (const row of await store.list()) {
+        if (row.id === store.project.id) continue;
+        try {
+          const p = (await readDraft(row.directory)).pack;
+          if (p && (!best || p.updatedAt > best.updatedAt)) best = p;
+        } catch {}
+      }
+      return best;
+    }
+    case "publishWrite": {
+      if (!agent) throw new Error("Save the pack in the app");
+      if (!store.project) throw new Error("Open a project first");
+      if (!Array.isArray(a.ops)) throw new Error("ops must be a list of pack edits");
+      const projectId = store.project.id, directory = store.directory;
+      const madeFor = (await readPage(directory)).madeFor;
+      const delivery = await readDelivery(directory);
+      const roots = await assetRoots(store.root);
+      const covers = a.ops.filter((o: any) => o?.op === "cover.add");
+      const others = a.ops.filter((o: any) => o?.op !== "cover.add");
+      for (const c of covers) if ((c.source === undefined) === (c.time === undefined)) throw new Error("cover.add needs either source (an image path) or time (seconds into the pack's video)");
+      // A pack's first save starts on the Final video unless the agent picks one.
+      const firstVideo = delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id;
+      if (!(await readDraft(directory)).pack && firstVideo) others.unshift({ op: "video", exportId: firstVideo });
+      const pack = await editPack(directory, madeFor, others, a.version, { by: "agent", agent: ctx.client || "Agent" },
+        delivery.exports.map((r) => r.id),
+        async (p) => {
+          // Files are only copied once the version check has passed.
+          for (const c of covers) {
+            if (p.covers.length >= 3) throw new Error("A pack holds up to 3 covers. Remove one first.");
+            const from = c.source !== undefined ? await approvedFile(roots, String(c.source)) : "";
+            const file = from
+              ? await addPublishFile(directory, path.basename(from), { from })
+              : await coverFrame(directory, p.videoExportId || delivery.finalExportId || "", Number(c.time));
+            p = addCover(p, file.path);
+          }
+          return p;
+        });
+      emit({ type: "pack", projectId, version: pack.version });
+      return { projectId, version: pack.version, covers: pack.covers.length, titles: pack.titles.length, apps: pack.apps.map((x) => x.app) };
     }
     case "homeInfo":
       if (!store.project) throw new Error("Open a project");
@@ -2325,6 +2433,11 @@ app.whenReady().then(async () => {
         if(projectId!==store.project?.id) return new Response("Project not open",{status:404});
         const data=await evidenceImage(store.directory,id,kind);
         return new Response(new Uint8Array(data),{headers:{"content-type":"image/png","cache-control":"no-store"}});
+      }
+      if (u.hostname === "publish") {
+        const [projectId, ...rest] = u.pathname.slice(1).split("/");
+        if (projectId !== store.project?.id) return new Response("Project not open", { status: 404 });
+        return mediaResponse(await publishFile(store.directory, "publish-files/" + decodeURIComponent(rest.join("/"))), request);
       }
       if (u.hostname === "page") {
         const [projectId, ...rest] = u.pathname.slice(1).split("/");

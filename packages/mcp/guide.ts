@@ -35,7 +35,13 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Put your script, scene plans and research here instead of only in chat, so the user and other agents can use them.
 - To add a picture or file, add an image/video/file block with source set to an absolute path in an approved folder. NamiCut keeps a copy.
 
-## 6. Export
+## 6. The Publishing pack
+- Each video has a Publishing pack (the Publish tab): the video to send, covers, titles A/B/C, one caption per app and More notes.
+- editor_publish_read returns the pack, its version and the project's exports. editor_publish_write edits it with that version.
+- Fill it in when the user asks you to "pack" a video: pick the Final export, write titles and one caption per app within each app's limit, add covers from a frame time or an image.
+- The pack never posts by itself. Posting always needs the user's approval in NamiCut.
+
+## 7. Export
 - editor_export_submit starts a background export and returns a job ID; poll editor_export_status.
 
 ## If you are stopped
