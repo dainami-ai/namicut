@@ -240,7 +240,7 @@ test("cursor: exactly on every click, smooth glide between, rings, hide when sti
   assert.equal(cursorAt({ ...t, baked: true }, style, 2), null, "baked cursor is never redrawn");
 });
 
-test("Screen + camera: the bubble shrinks to 80% while zoomed; camera pieces move per frame", () => {
+test("Screen + camera: the bubble shrinks to 80% while zoomed, anchored at its corner, with the spring", () => {
   let p = createProject("bubble");
   const screen: Asset = { id: "screen", name: "screen.mov", path: "screen.mov", kind: "video", duration: us(10), width: 2880, height: 1800, hasAudio: false, takeId: "t" };
   const camera: Asset = { id: "camera", name: "camera.mov", path: "camera.mov", kind: "video", duration: us(10), width: 1920, height: 1080, hasAudio: false, takeId: "t" };
@@ -251,7 +251,10 @@ test("Screen + camera: the bubble shrinks to 80% while zoomed; camera pieces mov
   const zoomed = layoutStateAt(p, us(5))!.frame.camera;
   assert(Math.abs(zoomed.w / full.w - 0.8) < 0.01, `${zoomed.w / full.w}`);
   assert(Math.abs(zoomed.x + zoomed.w - (full.x + full.w)) < 0.5, "anchored at the outer corner");
-  const pieces = layoutPieces(p, 0, us(10), { origin: 0, fps: 30 }, "camera");
-  assert(pieces.some((v) => v.glide && v.start >= us(3) && v.start < us(4.2)), "per-frame pieces while it shrinks");
-  assert(!pieces.some((v) => v.glide && v.start > us(4.3) && v.start < us(6.9)), "fixed while settled");
+  // Export draws the bubble once and scales it per frame: no per-frame pieces for the shrink.
+  const pieces = layoutPieces(p, 0, us(10), { origin: 0, fps: 30 });
+  assert(!pieces.some((v) => v.glide), "no per-frame pieces");
+  const mid = layoutStateAt(p, us(3.15))!.frame.camera.w / full.w;
+  assert(mid < 0.99 && mid > 0.8, `shrinking with the spring: ${mid}`);
+  assert.equal(layoutStateAt(p, us(5), 0, false)!.frame.camera.w, full.w, "the unshrunk layout is still there for export");
 });

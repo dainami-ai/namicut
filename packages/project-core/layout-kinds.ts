@@ -3,7 +3,7 @@
 // glide between two layouts is the same on screen and in the exported file, frame for frame.
 import type { Clip, LayoutSegment, Project, Rect } from "./index";
 import { springResponse } from "./spring";
-import { cameraHideAt, screenClipAt, timelineCursor, zoomStateAt, zoomStyleOf, zoomedCrop, cursorTrack } from "./zooms";
+import { cameraHideAt, screenClipAt, timelineCursor, zoomStateAt, zoomTargetAt, zoomStyleOf, zoomedCrop, cursorTrack } from "./zooms";
 
 export type LayoutKind = "screen" | "bubble" | "side" | "camera";
 export const layoutKinds: LayoutKind[] = ["screen", "bubble", "side", "camera"];
@@ -224,14 +224,13 @@ const hideSampler = (p: Project) => (t: number) => {
   if (s?.kind !== "bubble" || !clip || !cursorTrack(clip.assetId)) return undefined;
   const cursor = timelineCursor(p, clip, t, true), box = s.frame.screen;
   if (!cursor) return { bubble: s.frame.camera };
-  const crop = zoomedCrop(placeClip(p, clip, box, "screen").crop || { x: 0, y: 0, width: 1, height: 1 }, zoomStateAt(p, t));
+  // 20 Hz and a 12 px margin: the view's target is close enough here (the spring is ~0.3 s behind it).
+  const crop = zoomedCrop(placeClip(p, clip, box, "screen").crop || { x: 0, y: 0, width: 1, height: 1 }, zoomTargetAt(p, t));
   return {
     bubble: s.frame.camera,
     cursor: { x: box.x + ((cursor.x - crop.x) / crop.width) * box.w, y: box.y + ((cursor.y - crop.y) / crop.height) * box.h },
   };
 };
-/** Computes when the camera hides under the cursor (cached per project revision). */
-export const prepareCameraHide = (p: Project) => void cameraHideAt(p, 0, hideSampler(p));
 function baseLayoutStateAt(p: Project, time: number, depth = 0): LayoutState | undefined {
   const screenClip = trackClip(p, "screen", time), cameraClip = trackClip(p, "camera", time);
   const aspects: Aspects = {

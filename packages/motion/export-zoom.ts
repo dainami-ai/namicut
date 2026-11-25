@@ -11,6 +11,7 @@ import { uid } from "../project-core/index";
 import { cursorStyleOf, pixelsPerPoint, ringShape, RING_SECONDS, PRESS_SCALE, type CursorTrack, type CursorType } from "../project-core/cursor-data";
 import { CURSOR_ART, ringSVG } from "../project-core/cursor-art";
 import { cursorTrack, timelineCursor, zoomStateAt, zoomedCrop } from "../project-core/zooms";
+import { layoutStateAt, defaultBubble, isPortrait } from "../project-core/layout-kinds";
 
 /** Output frame indices [first, end) of a piece on the export's frame grid (frame k at offset + k/fps). */
 export function pieceFrames(start: number, end: number, offset: number, fps: number) {
@@ -221,4 +222,55 @@ export function planCursorForGlide(o: {
   p: Project; clip: Clip; start: number; end: number; offset: number; fps: number; source: { width: number; height: number }; cache: string; folder?: string;
 }) {
   return planZoomPiece({ ...o, p: { ...o.p, zooms: [] }, base: undefined });
+}
+
+/**
+ * Screen + camera while zoomed: the bubble layer (picture, shape and shadow) is drawn once at full
+ * size and shrunk/faded per frame by sendcmd on its own branch. Its output keeps one size (FFmpeg's
+ * overlay cannot take a changing size): the layer sits on a padded canvas and a per-frame crop
+ * around the anchor (the snap spot's outer corner) is scaled back to the layer size. Null when the
+ * bubble never shrinks or fades in this piece.
+ */
+export function planCameraEffects(o: {
+  p: Project; start: number; end: number; offset: number; fps: number; cache: string;
+  /** The layer as drawn: top-left (canvas px, margin included) and size; box = the picture inside. */
+  layer: { x: number; y: number; w: number; h: number }; box: { x: number; y: number; w: number; h: number };
+}) {
+  const { p, offset, fps } = o;
+  if (!p.zooms?.length) return null;
+  const { first, end } = pieceFrames(o.start, o.end, offset, fps);
+  const state = layoutStateAt(p, o.start, 0, false);
+  const a = state?.options.position || defaultBubble(isPortrait(p.canvas));
+  const Sw = o.layer.w, Sh = o.layer.h;
+  // Anchor in layer pixels, and the padded canvas the crop moves on (room for shrinking to 0.75).
+  const Ax = o.box.x - o.layer.x + a.x * o.box.w, Ay = o.box.y - o.layer.y + a.y * o.box.h;
+  const Pw = Math.ceil(Sw / 0.75) + 2, Ph = Math.ceil(Sh / 0.75) + 2;
+  const ox = Math.round((Ax / Sw) * (Pw - Sw)), oy = Math.round((Ay / Sh) * (Ph - Sh));
+  const lines: string[] = [];
+  let changed = false, prev = "";
+  for (let k = first; k < end; k++) {
+    const t = Math.min(Math.max(frameTime(k, offset, fps), o.start), o.end - 1);
+    const full = layoutStateAt(p, t, 0, false), now = layoutStateAt(p, t);
+    if (!full || !now || full.kind !== "bubble") continue;
+    const s = Math.max(0.75, Math.min(1, now.frame.camera.w / Math.max(1e-6, full.frame.camera.w)));
+    const alpha = Math.max(0, Math.min(1, now.frame.camera.o / Math.max(1e-6, full.frame.camera.o))).toFixed(3);
+    const w = Math.min(Pw, Math.round(Sw / s)), h = Math.min(Ph, Math.round(Sh / s));
+    const x = Math.max(0, Math.min(Pw - w, Math.round(ox + Ax - (Ax * w) / Sw))), y = Math.max(0, Math.min(Ph - h, Math.round(oy + Ay - (Ay * h) / Sh)));
+    const key = `${w},${h},${x},${y},${alpha}`;
+    if (key !== prev) {
+      lines.push(`${((k - 0.5) / fps).toFixed(6)} crop@cs{TAG} w ${w}, crop@cs{TAG} h ${h}, crop@cs{TAG} x ${x}, crop@cs{TAG} y ${y}, colorchannelmixer@co{TAG} aa ${alpha};`);
+      if (w !== Sw || h !== Sh || alpha !== "1.000") changed = true;
+    }
+    prev = key;
+  }
+  if (!changed) return null;
+  return {
+    filters: (input: string, tag: string) => {
+      const file = path.join(o.cache, `camera-${uid()}-${tag}.txt`);
+      writeFileSync(file, lines.join("\n").replaceAll("{TAG}", tag) + "\n");
+      return `[${input}]pad=${Pw}:${Ph}:${ox}:${oy}:color=black@0,sendcmd=f='${escapeFile(file)}',crop@cs${tag}=${Sw}:${Sh}:${ox}:${oy}:exact=1,scale=${Sw}:${Sh}:flags=bicubic,format=rgba,colorchannelmixer@co${tag}=aa=1[camfx${tag}]`;
+    },
+    x: String(o.layer.x),
+    y: String(o.layer.y),
+  };
 }

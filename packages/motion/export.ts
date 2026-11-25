@@ -19,7 +19,7 @@ import {
 } from "./export-visuals";
 import { frameGeometry } from "../project-core/visuals";
 import { glideLayer, type GlideClip } from "./export-glide";
-import { planZoomPiece, planCursorForGlide } from "./export-zoom";
+import { planZoomPiece, planCursorForGlide, planCameraEffects } from "./export-zoom";
 import { useCursorTracks, cursorFolder } from "../project-core/cursor-file";
 import {
   evaluatedClip,
@@ -362,9 +362,9 @@ export async function exportProject(
         Math.max(rangeStart,original.start),
         Math.min(rangeEnd,original.start + original.duration),
         { origin: rangeStart, fps },
-        role,
       )) {
-        const clip = evaluatedClip(p, original, at), previous = pieces[pieces.length - 1];
+        // Fixed pieces: the camera bubble's shrink/fade for zooms is applied per frame below.
+        const clip = evaluatedClip(p, original, at, glide ? {} : { effects: false }), previous = pieces[pieces.length - 1];
         if (!glide) { pieces.push({ start, end, clip }); continue; }
         const onFrame = rangeStart + Math.round(Math.round(((at - rangeStart) * fps) / 1e6) * 1e6 / fps) === at;
         if (previous?.frames && previous.end === start) previous.end = end;
@@ -568,12 +568,19 @@ export async function exportProject(
             `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed)}${transitionFilter(c, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2${zoomPlan ? "" : `,setpts=PTS+${seconds(start-offset)}/TB`}[visual${tag}]`,
           );
           const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh);
+          // Screen + camera while zoomed: the bubble layer shrinks and fades per frame.
+          const lx = Math.round(c.rect.x * w) - m, ly = Math.round(c.rect.y * h) - m;
+          const cameraFx = role === "camera" && !c.transition ? planCameraEffects({
+            p, start, end, offset, fps, cache,
+            layer: { x: lx, y: ly, w: rw + 2 * m, h: rh + 2 * m }, box: { x: lx + m, y: ly + m, w: rw, h: rh },
+          }) : null;
+          if (cameraFx) filters.push(cameraFx.filters(`visual${tag}`, tag));
           overlay(
-            `visual${tag}`,
+            cameraFx ? `camfx${tag}` : `visual${tag}`,
             start,
             end,
-            `(${position.x})-${m}`,
-            `(${position.y})-${m}`,
+            cameraFx ? cameraFx.x : `(${position.x})-${m}`,
+            cameraFx ? cameraFx.y : `(${position.y})-${m}`,
             zoomPlan ? false : source.exact,
           );
         }

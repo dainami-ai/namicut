@@ -250,6 +250,13 @@ export function zoomStateAt(p: Project, time: number): ZoomState {
   const [level, x, y, zoomed] = springTo(from, t, targetAt(from), targetAt, spring);
   return { level: Math.max(1, level), x, y, zoomed: Math.min(1, Math.max(0, zoomed)) };
 }
+/** Where the view is heading at `time` (no spring): cheap, for coarse checks like hiding the camera. */
+export function zoomTargetAt(p: Project, time: number): ZoomState {
+  if (!p.zooms?.length) return { level: 1, x: 0.5, y: 0.5, zoomed: 0 };
+  const { events, times } = plan(p), i = sampleBefore(times, time / 1e6 + 1e-9);
+  const [level, x, y, zoomed] = i >= 0 ? events[i].v : IDENTITY;
+  return { level, x, y, zoomed };
+}
 /** True when nothing zooms at any time (fast path). */
 export const hasZooms = (p: Project) => !!p.zooms?.length;
 /** The part of `base` (0..1 of the source) shown at this zoom state, kept inside `base`. */
@@ -260,21 +267,6 @@ export function zoomedCrop(base: Rect, s: ZoomState): Rect {
     cy = Math.min(base.y + base.height - h / 2, Math.max(base.y + h / 2, s.y));
   return { x: cx - w / 2, y: cy - h / 2, width: w, height: h };
 }
-/** Timeline windows [start, end) (µs) where the zoom view moves, for export pieces. */
-export function zoomMotionWindows(p: Project, from: number, to: number) {
-  if (!p.zooms?.length) return [];
-  const { events } = plan(p), out: { start: number; end: number }[] = [];
-  const settle = 1.2e6;
-  for (const e of events) {
-    const a = Math.round(e.t * 1e6), b = e.snap ? a : a + settle;
-    if (b <= from || a >= to || b === a) continue;
-    const l = out[out.length - 1];
-    if (l && a <= l.end) l.end = Math.max(l.end, b);
-    else out.push({ start: a, end: b });
-  }
-  return out.map((w) => ({ start: Math.max(from, w.start), end: Math.min(to, w.end) })).filter((w) => w.end > w.start);
-}
-
 // ---- Camera bubble while zoomed ----
 const hides = new WeakMap<Project, { version: number; events: Event[]; times: number[] }>();
 /**
@@ -317,19 +309,6 @@ export function cameraHideAt(
   };
   const from = Math.max(0, t - SPRING_MEMORY);
   return Math.min(1, Math.max(0, springTo(from, t, targetAt(from), targetAt, SPRINGS.balanced)[0]));
-}
-
-/** Timeline windows where the camera bubble moves (shrink with a zoom, fade under the cursor). */
-export function cameraMoveWindows(p: Project, from: number, to: number) {
-  if (!p.zooms?.length) return [];
-  const style = zoomStyleOf(p);
-  const out = style.shrinkCamera ? zoomMotionWindows(p, from, to) : [];
-  const hide = hides.get(p);
-  for (const e of hide?.version === tracksVersion ? hide.events : []) {
-    const a = Math.round(e.t * 1e6), b = a + 1_200_000;
-    if (b > from && a < to) out.push({ start: Math.max(from, a), end: Math.min(to, b) });
-  }
-  return out.sort((a, b) => a.start - b.start);
 }
 
 // ---- Cursor for a timeline time ----
