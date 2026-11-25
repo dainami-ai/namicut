@@ -7,6 +7,7 @@ import {
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
 import { validateTakeCapture, type TakeCapture } from "./capture-take";
+import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -71,6 +72,8 @@ export type Clip = {
     shadow?: number;
     cornerRadius?: number;
     corners?: "all" | "top";
+    /** Computed layouts only (never stored): soft two-layer shadow and inner stroke at this pixel scale. */
+    elevation?: number;
     padding?: number;
   };
   transition?: {
@@ -129,11 +132,15 @@ export type LayoutSource = {
   appearance?: Clip["appearance"];
   visible?: boolean;
 };
-export type LayoutSegment = {
+export type LayoutSegment = LayoutOptions & {
   id: string;
   name?: string;
   start: number;
   duration: number;
+  /** Computed layout. Absent: rectangles from `screen`/`camera` (Custom), or the default if neither. */
+  kind?: LayoutKind;
+  /** How this section arrives from the previous one. Default glide. */
+  transitionIn?: "glide" | "cut";
   screen?: LayoutSource;
   camera?: LayoutSource;
   background?: string;
@@ -172,6 +179,8 @@ export type Project = {
   captions?: Caption[];
   captionsEnabled?: boolean;
   layouts?: LayoutSegment[];
+  /** Project-wide layout look: padding, camera shape and size. */
+  layoutStyle?: LayoutStyle;
   clips: Clip[];
   motions: Motion[];
   transcript: Word[];
@@ -198,6 +207,9 @@ export type Command =
   | { type: "layoutDuplicate"; id: string; start?: number }
   | { type: "layoutRemove"; id: string }
   | { type: "layoutBackgroundReset"; id: string }
+  | { type: "layoutStyle"; value: Partial<LayoutStyle> }
+  /** Copy this section's position, side and split to every section of the same kind. */
+  | { type: "layoutApplyAll"; id: string }
   | { type: "scene"; id?: string; name: string }
   | { type: "useTake"; takeId: string; start?: number }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
@@ -1225,6 +1237,11 @@ export function apply(
             "wallpaperId",
             "gradient",
             "wallpaperSet",
+            "kind",
+            "transitionIn",
+            "position",
+            "cameraFirst",
+            "split",
           ].includes(key),
           "Unsupported layout property",
         );
@@ -1237,6 +1254,9 @@ export function apply(
         delete layout.wallpaperSet;
       }
       Object.assign(layout, copy(command.value));
+      // null or undefined clears a layout option (Reset, or a Custom section becoming a kind).
+      for (const k of ["kind", "transitionIn", "position", "cameraFirst", "split", "screen", "camera"] as const)
+        if (layout[k] == null) delete layout[k];
       break;
     }
     case "layoutSplit": {
@@ -1277,6 +1297,20 @@ export function apply(
         id: uid(),
         start: command.start ?? layout.start + layout.duration,
       });
+      break;
+    }
+    case "layoutStyle":
+      p.layoutStyle = { ...p.layoutStyle, ...copy(command.value) };
+      break;
+    case "layoutApplyAll": {
+      const source = p.layouts?.find((l) => l.id === command.id);
+      assert(source?.kind, "Pick a layout for this section first");
+      for (const l of p.layouts!)
+        if (l !== source && l.kind === source.kind)
+          for (const k of ["position", "cameraFirst", "split"] as const) {
+            if (source[k] === undefined) delete l[k];
+            else (l as any)[k] = copy(source[k]);
+          }
       break;
     }
     case "layoutRemove":

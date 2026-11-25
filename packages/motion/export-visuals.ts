@@ -8,7 +8,9 @@ import type { Clip, Project } from "../project-core/index";
 import { seconds } from "../project-core/index";
 import {
   backdropColors,
+  ELEVATION_SHADOWS,
   frameGeometry,
+  frameShape,
   frameSVG,
 } from "../project-core/visuals";
 import { binary, run } from "../project-core/store";
@@ -75,36 +77,102 @@ export async function chromeFile(
   cache: string,
 ): Promise<string | null> {
   const a = clip.appearance;
-  if (!a || ((!a.frame || a.frame === "none") && !a.shadow && !a.padding))
+  if (!a || ((!a.frame || a.frame === "none") && !a.shadow && !a.padding && !a.elevation))
     return null;
   const g = frameGeometry(clip, w, h);
-  return rasterSVG(
-    frameSVG(clip, w, h),
-    w + 2 * g.margin,
-    h + 2 * g.margin,
-    cache,
-  );
+  if (!a.elevation)
+    return rasterSVG(frameSVG(clip, w, h), w + 2 * g.margin, h + 2 * g.margin, cache);
+  return elevatedChrome(clip, w, h, cache);
 }
+/**
+ * Chrome with an elevation shadow. The SVG renderer's two large blurs cost ~100 ms per 1080p
+ * picture (and a glide needs one per frame), so the sharp parts come from the SVG and the two
+ * shadow layers are blurred here: the same layers, offsets, opacities and outside-only mask.
+ */
+async function elevatedChrome(clip: Clip, w: number, h: number, cache: string): Promise<string> {
+  const g = frameGeometry(clip, w, h),
+    W = w + 2 * g.margin,
+    H = h + 2 * g.margin,
+    e = clip.appearance!.elevation!,
+    svg = frameSVG(clip, w, h, { elevationShadow: false }),
+    file = path.join(cache, createHash("sha256").update("elevated-1" + svg + e).digest("hex") + ".png");
+  if (await fs.stat(file).then((v) => v.size > 0, () => false)) return file;
+  const shape = frameShape(clip, w, h),
+    alpha = (dy: number) =>
+      sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><g fill="white" transform="translate(0 ${dy})">${shape}</g></svg>`))
+        .extractChannel(3).raw().toBuffer(),
+    blurred = async (dy: number, sigma: number) =>
+      sharp(await alpha(dy), { raw: { width: W, height: H, channels: 1 } }).blur(Math.max(0.3, sigma)).extractChannel(0).raw().toBuffer();
+  const [soft, near] = ELEVATION_SHADOWS;
+  const [rest, inside, a1, a2] = await Promise.all([
+    sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer(),
+    alpha(0),
+    blurred(soft.offset * e, soft.blur * e),
+    blurred(near.offset * e, near.blur * e),
+  ]);
+  const out = Buffer.alloc(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    // Near layer over soft layer, kept outside the picture, then the SVG's own chrome on top.
+    const s1 = (soft.opacity * a1[i]) / 255,
+      s2 = (near.opacity * a2[i]) / 255,
+      s = (s2 + s1 * (1 - s2)) * (1 - inside[i] / 255),
+      ra = rest[i * 4 + 3] / 255,
+      oa = ra + s * (1 - ra);
+    out[i * 4 + 3] = Math.round(oa * 255);
+    if (oa) for (let k = 0; k < 3; k++) out[i * 4 + k] = Math.round((rest[i * 4 + k] * ra) / oa);
+  }
+  await sharp(out, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 1 }).toFile(file);
+  return file;
+}
+/**
+ * The picture's shape (circle, or rounded corners) on a w×h box as alpha 0/255 per pixel, or null
+ * when the picture is square. Drawn once per size: evaluating it per pixel in FFmpeg on every
+ * frame cost most of a layout export's time.
+ */
+export function shapeAlpha(c: Clip, w: number, h: number): Uint8Array | null {
+  const shape = c.appearance?.shape,
+    rounded =
+      shape === "rounded" ||
+      !!c.appearance?.cornerRadius ||
+      (!!c.appearance?.frame && c.appearance.frame !== "none"),
+    r = frameGeometry(c, w, h).radius,
+    top = c.appearance?.corners === "top";
+  if (shape !== "circle" && !(rounded && r > 0)) return null;
+  const alpha = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      let inside: boolean;
+      if (shape === "circle") inside = (x + 0.5 - w / 2) ** 2 + (y + 0.5 - h / 2) ** 2 <= (Math.min(w, h) / 2) ** 2;
+      else if (top && y >= r) inside = true;
+      else {
+        const dx = Math.max(Math.abs(x + 0.5 - w / 2) - (w / 2 - r), 0),
+          dy = Math.max(Math.abs(y + 0.5 - h / 2) - (h / 2 - r), 0);
+        inside = dx * dx + dy * dy <= r * r;
+      }
+      alpha[y * w + x] = inside ? 255 : 0;
+    }
+  return alpha;
+}
+/** shapeAlpha() as a gray+alpha PNG to multiply into the picture's alpha, or null if square. */
+export async function shapeMaskFile(c: Clip, w: number, h: number, cache: string): Promise<string | null> {
+  const alpha = shapeAlpha(c, w, h);
+  if (!alpha) return null;
+  const a = c.appearance,
+    file = path.join(cache, `shape-${a?.shape}-${a?.corners}-${w}x${h}-${frameGeometry(c, w, h).radius}.png`);
+  if (await fs.stat(file).then((v) => v.size > 0, () => false)) return file;
+  const pixels = Buffer.alloc(w * h * 2, 255);
+  for (let i = 0; i < w * h; i++) pixels[i * 2 + 1] = alpha[i];
+  await sharp(pixels, { raw: { width: w, height: h, channels: 2 } }).png({ compressionLevel: 1 }).toFile(file);
+  return file;
+}
+/** Alpha of a wipe transition (the shape is applied by shapeMaskFile()). */
 export function alphaFilter(
   c: Clip,
   w: number,
   h: number,
   elapsed = 0,
-  maskShape = true,
 ): string {
-  const shape = c.appearance?.shape,
-    rounded =
-      shape === "rounded" ||
-      !!c.appearance?.cornerRadius ||
-      (!!c.appearance?.frame && c.appearance.frame !== "none");
   let mask = "1";
-  if (maskShape && shape === "circle")
-    mask = `lte(pow(X+0.5-W/2,2)+pow(Y+0.5-H/2,2),pow(min(W,H)/2,2))`;
-  else if (maskShape && rounded) {
-    const r = frameGeometry(c, w, h).radius;
-    mask = `lte(pow(max(abs(X+0.5-W/2)-(W/2-${r}),0),2)+pow(max(abs(Y+0.5-H/2)-(H/2-${r}),0),2),${r * r})`;
-    if(c.appearance?.corners==="top") mask=`if(gte(Y,${r}),1,${mask})`;
-  }
   const t = c.transition;
   if (t?.kind.startsWith("wipe")) {
     const d = seconds(Math.min(t.duration, c.duration)),
@@ -114,6 +182,11 @@ export function alphaFilter(
   return mask === "1"
     ? ""
     : `,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${mask})'`;
+}
+/** Opacity of a layer fading in or out during a layout glide. */
+export function opacityFilter(c: Clip & { layoutOpacity?: number }): string {
+  const o = c.layoutOpacity ?? 1;
+  return o < 0.999 ? `,colorchannelmixer=aa=${Math.max(0, o).toFixed(4)}` : "";
 }
 export function transitionFilter(c: Clip, elapsed = 0): string {
   if (c.transition?.kind !== "fade") return "";

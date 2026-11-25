@@ -12,14 +12,18 @@ import {
   backdropFile,
   chromeFile,
   alphaFilter,
+  shapeMaskFile,
   transitionFilter,
+  opacityFilter,
   overlayPosition,
 } from "./export-visuals";
 import { frameGeometry } from "../project-core/visuals";
+import { glideLayer, type GlideClip } from "./export-glide";
 import {
   evaluatedClip,
   evaluatedCanvas,
   layoutBoundaries,
+  layoutPieces,
 } from "../project-core/layouts";
 import { renderCaptions } from "./caption-export";
 import { promises as fs } from "node:fs";
@@ -29,7 +33,7 @@ import { pathToFileURL } from "node:url";
 import { Project, Clip, duration, seconds, uid } from "../project-core/index";
 import { binary, confined, run } from "../project-core/store";
 import { frameDocument } from "./index";
-import { exportFrameCount } from "../project-core/frames";
+import { exportFrameCount, frameTime } from "../project-core/frames";
 // A clip shows, at every moment, the newest source frame that has already started: the frame
 // the preview's <video> shows at the same source time. FFmpeg's seek instead starts at the first
 // frame at or after the seek point, so read the real frame times and start on the showing frame.
@@ -218,8 +222,32 @@ export async function exportProject(
     cacheRoot?: string;
     sourceCache?: string;
     onDetail?: (progress: import("../export/types").ExportProgress)=>void;
+    /** Compose the whole range in one FFmpeg run (set for the per-section runs below). */
+    oneRun?: boolean;
   } = {},
 ): Promise<string> {
+  // A streamed block composes one layout section at a time, back to back. FFmpeg opens every
+  // piece of a graph at once, so a block holding several sections (each glide with its picture
+  // sequences) kept all of them in memory together; this way only one section is open.
+  if (options.videoStream && options.losslessVideoOnly && options.range && !options.oneRun) {
+    const rate = options.fps ?? p.canvas.fps, range = options.range,
+      count = options.videoFrames ?? exportFrameCount(range, rate),
+      cuts = [...new Set(layoutBoundaries(p, range.start, range.end).slice(1, -1)
+        .map((t) => Math.ceil(((t - range.start) * rate) / 1e6 - 1e-6)))].filter((k) => k > 0 && k < count);
+    if (cuts.length) {
+      let from = 0;
+      for (const to of [...cuts, count]) {
+        await exportProject(p, root, onProgress, {
+          ...options,
+          oneRun: true,
+          videoFrames: to - from,
+          range: { start: frameTime(range, rate, from), end: to === count ? range.end : frameTime(range, rate, to) },
+        });
+        from = to;
+      }
+      return options.output ?? "";
+    }
+  }
   p = withCompositionAudio(structuredClone(p));
   if (options.fps) p.canvas.fps = options.fps;
   if (options.captions !== undefined) p.captionsEnabled = options.captions;
@@ -251,6 +279,9 @@ export async function exportProject(
     ],
     filters: string[] = [],
     audio: string[] = [];
+  /** Repeats a single picture for `length` seconds of frames from 0, sharing one buffer. */
+  const repeat = (length: number) =>
+    `,settb=1/${fps},loop=loop=${Math.max(0, Math.ceil(length * fps - 1e-6) - 1)}:size=1,setpts=N`;
   let layer = "0:v",
     input = 1,
     serial = 0;
@@ -270,7 +301,9 @@ export async function exportProject(
     const main = exact ? `exact${next}` : layer;
     if (exact) filters.push(`[${layer}]settb=1/1000000[${main}]`);
     filters.push(
-      `[${main}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start-offset)})*lt(t,${seconds(end-offset)})'${exact ? `,settb=1/${fps}` : ""}[${next}]`,
+      // Bounds sit half a microsecond early: a frame exactly on a piece start reads as t=2.1999…
+      // in floating point and would otherwise fall in neither piece (a blank frame).
+      `[${main}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start-offset)-5e-7})*lt(t,${seconds(end-offset)-5e-7})'${exact ? `,settb=1/${fps}` : ""}[${next}]`,
     );
     layer = next;
   };
@@ -290,17 +323,9 @@ export async function exportProject(
         if (!asset) throw new Error("Background image not found");
         file = await confined(root, path.resolve(root, asset.path));
       } else file = await backdropFile(canvas, cache);
-      if (file)
-        args.push(
-          "-loop",
-          "1",
-          "-framerate",
-          String(fps),
-          "-t",
-          String(seconds(end - start)),
-          "-i",
-          file,
-        );
+      // A still is read once and repeated by reference (repeat()); a looped input re-decodes
+      // a full canvas picture for every frame and queues several of them.
+      if (file) args.push("-i", file);
       else
         args.push(
           "-f",
@@ -309,7 +334,7 @@ export async function exportProject(
           `color=c=${canvas.background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${seconds(end - start)}`,
         );
       filters.push(
-        `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,tpad=stop_mode=clone:stop=2,setpts=PTS-STARTPTS+${seconds(start-offset)}/TB[bg${v}]`,
+        `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1${file ? repeat(seconds(end - start)) : ""},tpad=stop_mode=clone:stop=2,setpts=PTS-STARTPTS+${seconds(start-offset)}/TB[bg${v}]`,
       );
       overlay(`bg${v}`, start, end);
     }
@@ -323,32 +348,41 @@ export async function exportProject(
       if (options.signal?.aborted) throw new Error("Export canceled");
       const asset = p.assets.find((a) => a.id === original.assetId),
         track = p.tracks.find((t) => t.id === original.trackId);
-      const cuts = layoutBoundaries(
+      // Fixed geometry between layout changes. A glide is one piece holding each frame's geometry,
+      // drawn as one layer: the graph grows with sections and glides, never with frames.
+      type Piece = { start: number; end: number; clip: GlideClip; frames?: { at: number; clip: GlideClip }[] };
+      const pieces: Piece[] = [];
+      for (const { start, end, at, glide } of layoutPieces(
         p,
         Math.max(rangeStart,original.start),
         Math.min(rangeEnd,original.start + original.duration),
-      );
-      const pieces = cuts
-        .slice(0, -1)
-        .map((start, i) => ({
-          start,
-          end: cuts[i + 1],
-          clip: evaluatedClip(p, original, start),
-        }))
-        .filter((part) => part.clip.layoutVisible !== false);
+        { origin: rangeStart, fps },
+      )) {
+        const clip = evaluatedClip(p, original, at), previous = pieces[pieces.length - 1];
+        if (!glide) { pieces.push({ start, end, clip }); continue; }
+        const onFrame = rangeStart + Math.round(Math.round(((at - rangeStart) * fps) / 1e6) * 1e6 / fps) === at;
+        if (previous?.frames && previous.end === start) previous.end = end;
+        else pieces.push({ start, end, clip, frames: [] });
+        if (onFrame) pieces[pieces.length - 1].frames!.push({ at, clip });
+      }
+      for (let i = pieces.length - 1; i >= 0; i--) {
+        const frames = pieces[i].frames;
+        if (!frames) continue;
+        // A layer that keeps its geometry through the glide (or has no frame in this range) is fixed.
+        const first = frames[0]?.clip ?? pieces[i].clip;
+        if (frames.every((f) => JSON.stringify(f.clip) === JSON.stringify(first))) pieces[i] = { start: pieces[i].start, end: pieces[i].end, clip: first };
+      }
+      for (let i = pieces.length - 1; i >= 0; i--)
+        if (!pieces[i].frames && pieces[i].clip.layoutVisible === false) pieces.splice(i, 1);
       const hasAudio = !!asset?.hasAudio,
         audible =
           !options.losslessVideoOnly && hasAudio && !original.muted && !track?.muted && original.volume > 0;
       const visible =
         !track?.hidden && asset?.kind !== "audio" && pieces.length > 0;
       if (!audible && !visible) continue;
-      const v = input++;
-      const readOffset=options.losslessVideoOnly?Math.max(0,rangeStart-original.start):0;
+      const baseOffset=options.losslessVideoOnly?Math.max(0,rangeStart-original.start):0;
       let file: string;
-      let videoSeek: number | undefined,
-        videoRead: number | undefined,
-        videoTiming: ((start: number, end: number) => string) | undefined;
-      if (original.motionId) {
+      if (original.motionId)
         file = options.preparedMotion?.[original.id] || (options.cacheRoot ? await renderHyperframesMotion(p,original,root,{cacheRoot:options.cacheRoot,runtime:options.motionRuntime,sourceCache:options.sourceCache,signal:options.signal,report:options.onDetail,chromePath:process.env.NAMI_EXPORT_CHROME}) : await renderMotion(
           p,
           original,
@@ -357,16 +391,32 @@ export async function exportProject(
           options.signal,
           options.motionRuntime,
         ));
-        const motionOffset=Math.max(0,readOffset-(options.motionOffsets?.[original.id]||0));
-        // Cached motion is sampled at a known FPS. Seeking between its frame timestamps
-        // discards the containing frame and can leave the final output sample blank.
-        // Seek just before that frame boundary to survive FFmpeg's microsecond rounding.
-        const motionSeek=cachedFrameSeek(motionOffset,fps);
-        args.push(...(options.videoStream?["-threads","2"]:[]),...(motionSeek?["-ss",String(motionSeek)]:[]),"-i", file);
-      } else {
+      else {
         if (!asset) throw new Error("Missing asset");
         file = await confined(root, path.resolve(root, asset.path));
-        if (asset.kind === "image")
+      }
+      const rate =
+        original.motionId || asset?.kind === "image"
+          ? 1
+          : (original.speed ?? 1);
+      /**
+       * Opens the source read from `readOffset` (µs into the clip) for the pieces in `span`.
+       * Each piece reads its own part of the file: one stream split between pieces made FFmpeg
+       * decode ahead to the latest piece and hold every frame in between for the earlier ones.
+       */
+      const openSource = async (readOffset: number, span?: { start: number; end: number }) => {
+        const v = input++;
+        let videoSeek: number | undefined,
+          videoRead: number | undefined,
+          videoTiming: ((start: number, end: number) => string) | undefined;
+        if (original.motionId) {
+          const motionOffset=Math.max(0,readOffset-(options.motionOffsets?.[original.id]||0));
+          // Cached motion is sampled at a known FPS. Seeking between its frame timestamps
+          // discards the containing frame and can leave the final output sample blank.
+          // Seek just before that frame boundary to survive FFmpeg's microsecond rounding.
+          const motionSeek=cachedFrameSeek(motionOffset,fps);
+          args.push(...(options.videoStream?["-threads","2"]:[]),...(motionSeek?["-ss",String(motionSeek)]:[]),"-i", file);
+        } else if (asset!.kind === "image")
           args.push(
             "-loop",
             "1",
@@ -378,22 +428,22 @@ export async function exportProject(
             file,
           );
         else {
-          if (asset.kind === "video" && visible && !audible) {
+          if (asset!.kind === "video" && visible && !audible && span) {
             const speed = original.speed ?? 1, sourceAt = (t: number) => seconds(original.in) + seconds(t - original.start) * speed;
-            const from = sourceAt(pieces[0].start), starts = await sourceFrameStarts(file, from, sourceAt(pieces[pieces.length - 1].end), options.signal, options.sourceFrames);
+            const from = sourceAt(span.start), starts = await sourceFrameStarts(file, from, sourceAt(span.end), options.signal, options.sourceFrames);
             const first = showingFrame(starts, from);
             // Seek a little before the showing frame, on a point of the file's own clock, so
             // FFmpeg neither drops that frame nor rounds the times of the frames after it.
-            videoSeek = await exactSeek(file, first === undefined ? from : first - 0.0005, options.signal);
-            videoRead = sourceAt(pieces[pieces.length - 1].end) - videoSeek + 0.001;
+            const seek = (videoSeek = await exactSeek(file, first === undefined ? from : first - 0.0005, options.signal));
+            videoRead = sourceAt(span.end) - seek + 0.001;
             videoTiming = (start, end) => {
               const at = sourceAt(start), shown = showingFrame(starts, at) ?? at;
               // Keep frames from the one showing at the piece start; place each at its exact time.
-              return `trim=start=${Math.max(0, shown - videoSeek! - 0.00025)}:end=${sourceAt(end) - videoSeek!},settb=1/1000000,setpts='max(0,(T-${at - videoSeek!})/${speed})/TB'`;
+              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek})/${speed})/TB'`;
             };
           }
           args.push(
-            ...(asset.kind === "video" ? await alphaInputOptions(file) : []),
+            ...(asset!.kind === "video" ? await alphaInputOptions(file) : []),
             ...(options.videoStream ? ["-threads", "2"] : []),
             "-ss",
             String(videoSeek ?? seconds(original.in+Math.round(readOffset*(original.speed??1)))),
@@ -403,20 +453,52 @@ export async function exportProject(
             file,
           );
         }
-      }
-      const rate =
-        original.motionId || asset?.kind === "image"
-          ? 1
-          : (original.speed ?? 1);
+        return {
+          v,
+          exact: !!videoTiming,
+          timing: videoTiming ?? ((start: number, end: number) => `trim=start=${(seconds(start - original.start)-seconds(readOffset)) * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate}`),
+        };
+      };
+      const main = await openSource(baseOffset, pieces.length ? { start: pieces[0].start, end: pieces[0].end } : undefined),
+        v = main.v;
       if (visible) {
-        if (pieces.length > 1)
-          filters.push(
-            `[${v}:v]split=${pieces.length}${pieces.map((_, i) => `[source${v}_${i}]`).join("")}`,
-          );
         for (let i = 0; i < pieces.length; i++) {
           const { start, end, clip: c } = pieces[i],
-            tag = `${v}_${i}`,
-            elapsed = seconds(start - original.start),
+            source = i ? await openSource(start - original.start, pieces[i]) : main,
+            tag = `${source.v}_${i}`,
+            inputLabel = `${source.v}:v`,
+            timing = source.timing(start, end);
+          if (pieces[i].frames) {
+            const layer = await glideLayer({ frames: pieces[i].frames!, canvas: { width: w, height: h }, fps, offset, cache });
+            if (!layer) {
+              filters.push(`[${inputLabel}]nullsink`);
+              continue;
+            }
+            const mask = input++, chrome = layer.chrome ? input++ : 0,
+              sequence = (file: string) => ["-threads", "1", "-f", "image2", "-framerate", String(fps), "-start_number", "0", "-i", file];
+            args.push(...sequence(layer.mask), ...(layer.chrome ? sequence(layer.chrome) : []));
+            // Source frames land on the output frame grid by the same rule as a fixed piece (the
+            // newest frame that has started, on a microsecond clock), so each gets its own geometry.
+            filters.push(
+              `[${inputLabel}]${timing},settb=1/1000000,${layer.crop},setpts=PTS+${start - offset},settb=1/2000000,setpts=PTS-1,fps=${fps}:round=up,format=rgba,${layer.scale}[glide${tag}]`,
+              `color=c=black@0:s=${layer.width}x${layer.height}:r=${fps}:d=${(layer.count + 1) / fps},format=rgba,setpts=PTS+${layer.first}[gbase${tag}]`,
+              `[gbase${tag}][glide${tag}]overlay=x='${layer.x}':y='${layer.y}':eval=frame:format=rgb,format=gbrap[gplaced${tag}]`,
+              `[${mask}:v]format=gbrap,setpts=PTS+${layer.first}[gmask${tag}]`,
+              `[gplaced${tag}][gmask${tag}]blend=c3_mode=multiply,format=rgba[gshaped${tag}]`,
+            );
+            let shaped = `gshaped${tag}`;
+            if (layer.chrome) {
+              filters.push(
+                `[${chrome}:v]format=rgba,setpts=PTS+${layer.first}[gchrome${tag}]`,
+                `[${shaped}][gchrome${tag}]overlay=format=rgb[gchromed${tag}]`,
+              );
+              shaped = `gchromed${tag}`;
+            }
+            filters.push(`[${shaped}]tpad=stop_mode=clone:stop=2[visual${tag}]`);
+            overlay(`visual${tag}`, start, end, String(layer.left), String(layer.top));
+            continue;
+          }
+          const elapsed = seconds(start - original.start),
             rw = Math.max(2, Math.round(c.rect.width * w)),
             rh = Math.max(2, Math.round(c.rect.height * h)),
             geometry = frameGeometry(c, rw, rh),
@@ -431,32 +513,32 @@ export async function exportProject(
             c.fit === "cover"
               ? `scale=${g.width}:${g.height}:force_original_aspect_ratio=increase,format=rgba,crop=${g.width}:${g.height}`
               : `scale=${g.width}:${g.height}:force_original_aspect_ratio=decrease,format=rgba,pad=${g.width}:${g.height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
-          const inputLabel = pieces.length > 1 ? `source${v}_${i}` : `${v}:v`;
-          const noTransition = { ...c, transition: undefined };
           filters.push(
-            `[${inputLabel}]${videoTiming ? videoTiming(start, end) : `trim=start=${(elapsed-seconds(readOffset)) * rate}:duration=${seconds(end - start) * rate},setpts=(PTS-STARTPTS)/${rate}`},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
+            `[${inputLabel}]${timing},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1[boxed${tag}]`,
           );
+          // The shape is one still multiplied into the alpha (its single frame stays for every frame).
+          const shape = await shapeMaskFile(c, rw, rh, cache);
+          if (shape) {
+            const sv = input++;
+            args.push("-i", shape);
+            filters.push(`[boxed${tag}]format=gbrap[boxedp${tag}]`, `[${sv}:v]format=gbrap[shape${tag}]`, `[boxedp${tag}][shape${tag}]blend=c3_mode=multiply,format=rgba[shaped${tag}]`);
+          }
+          filters.push(`[${shape ? `shaped${tag}` : `boxed${tag}`}]pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`);
           let visual = `fit${tag}`;
           const chrome = await chromeFile(c, rw, rh, cache);
           if (chrome) {
             const cv = input++;
-            args.push(
-              "-loop",
-              "1",
-              "-framerate",
-              String(fps),
-              "-t",
-              String(seconds(end - start)),
-              "-i",
-              chrome,
-            );
+            // Two frames longer than the piece: with shortest=1 a chrome input that ends with the
+            // piece cut off its last picture frame (a blank frame where a glide or layout began).
+            args.push("-i", chrome);
             filters.push(
-              `[${visual}][${cv}:v]overlay=shortest=1:format=auto[chrome${tag}]`,
+              `[${cv}:v]${repeat(seconds(end - start) + 2 / fps).slice(1)}[chromeimage${tag}]`,
+              `[${visual}][chromeimage${tag}]overlay=shortest=1:format=auto[chrome${tag}]`,
             );
             visual = `chrome${tag}`;
           }
           filters.push(
-            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed, false)}${transitionFilter(c, elapsed)},tpad=stop_mode=clone:stop=2,setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
+            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed)}${transitionFilter(c, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2,setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
           );
           const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh);
           overlay(
@@ -465,7 +547,7 @@ export async function exportProject(
             end,
             `(${position.x})-${m}`,
             `(${position.y})-${m}`,
-            !!videoTiming,
+            source.exact,
           );
         }
       }

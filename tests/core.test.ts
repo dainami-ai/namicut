@@ -954,6 +954,7 @@ import "./transcript-gaps.test";
 import "./caption-export-timing.test";
 
 import "./layouts.test";
+import "./layout-kinds.test";
 
 import "./static-render.test";
 
