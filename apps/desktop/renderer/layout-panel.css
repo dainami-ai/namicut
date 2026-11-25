@@ -932,3 +932,40 @@
   background: #ef6a5b99;
   pointer-events: none;
 }
+/* Segmented controls in the Layout panel and Canvas > Padding: the editor theme styles every
+   inspector button alike, so the chosen option needs its own, stronger look. */
+.layout-panel.kinds .choice-tabs.compact,
+.canvas-padding .choice-tabs.compact {
+  background: #18181a;
+  border: 1px solid #333337;
+  padding: 2px;
+  gap: 2px;
+}
+.layout-panel.kinds .choice-tabs.compact button,
+.canvas-padding .choice-tabs.compact button {
+  min-height: 26px !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  color: #9a9aa3 !important;
+  box-shadow: none !important;
+}
+.layout-panel.kinds .choice-tabs.compact button:hover:not([aria-pressed="true"]),
+.canvas-padding .choice-tabs.compact button:hover:not([aria-pressed="true"]) {
+  color: #e4e4e8 !important;
+}
+.layout-panel.kinds .choice-tabs.compact button[aria-pressed="true"],
+.canvas-padding .choice-tabs.compact button[aria-pressed="true"] {
+  background: #f1f1f3 !important;
+  border-color: #f1f1f3 !important;
+  color: #141416 !important;
+  font-weight: 600;
+  box-shadow: 0 1px 3px #0006 !important;
+}
+/* Reset / Apply: clearly live when there is something to reset or copy. */
+.layout-group-actions button:not(:disabled) {
+  color: #f4f4ef !important;
+  border-color: #55555c !important;
+}
+.layout-group-actions button:disabled {
+  opacity: 0.4;
+}
