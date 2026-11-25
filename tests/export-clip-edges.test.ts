@@ -162,8 +162,8 @@ test("Glides keep the export graph the same size at any frame rate, one layer pe
     assert.deepEqual(at120, at30, "4× the frames, same graphs");
     assert.equal(at30.length, 4, "one run per layout section");
     // Per run: base + background + per picture: the glide (source, mask and shadow sequences) and the
-    // fixed rest of the section (source, shadow).
-    for (const run of at30) assert.ok(run.inputs <= 1 + 1 + 2 * 5, `${run.inputs} inputs in one run`);
+    // fixed rest of the section (source, shape, shadow).
+    for (const run of at30) assert.ok(run.inputs <= 1 + 1 + 2 * 6, `${run.inputs} inputs in one run`);
   } finally {
     if (saved === undefined) delete process.env.NAMI_FFMPEG;
     else process.env.NAMI_FFMPEG = saved;

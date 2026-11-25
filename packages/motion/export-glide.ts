@@ -5,7 +5,7 @@ import type { Clip } from "../project-core/index";
 import { seconds, uid } from "../project-core/index";
 import { frameGeometry } from "../project-core/visuals";
 import { punchScale } from "../project-core/punch";
-import { chromeFile } from "./export-visuals";
+import { chromeFile, shapeAlpha } from "./export-visuals";
 
 export type GlideClip = Clip & { layoutVisible?: boolean; layoutOpacity?: number };
 
@@ -92,9 +92,12 @@ export async function glideLayer(o: {
     values.QY.push(-(crop.height / 2 + crop.y - union.y) / union.height);
   }
   // Mask (shape × content × wipe, adjusted for opacity under the chrome) and chrome per frame.
-  // One at a time: each rasterizes a blurred shadow.
-  const chromes: (string | null)[] = [];
-  for (const f of frames) chromes.push(f.visible ? await chromeFile(f.c, f.rw, f.rh, o.cache) : null);
+  // Each rasterizes a blurred shadow (most of a glide's preparation): four at a time.
+  const chromes: (string | null)[] = new Array(frames.length).fill(null);
+  for (let i = 0; i < frames.length; i += 4)
+    await Promise.all(frames.slice(i, i + 4).map(async (f, k) => {
+      if (f.visible) chromes[i + k] = await chromeFile(f.c, f.rw, f.rh, o.cache);
+    }));
   const chromed = chromes.some(Boolean);
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i],
@@ -102,11 +105,8 @@ export async function glideLayer(o: {
       chrome = Buffer.alloc(chromed ? bw * bh * 4 : 0);
     for (let p = 0; p < bw * bh; p++) mask[p * 2] = 255;
     if (f.visible) {
-      const { content: g, margin: m, radius: r } = f.geometry,
-        a = f.c.appearance,
-        circle = a?.shape === "circle",
-        rounded = a?.shape === "rounded" || !!a?.cornerRadius || (!!a?.frame && a.frame !== "none"),
-        topOnly = a?.corners === "top",
+      const { content: g, margin: m } = f.geometry,
+        shape = shapeAlpha(f.c, f.rw, f.rh),
         kind = f.c.transition?.kind,
         wipeLeft = kind === "wipe-left",
         wipe = !!kind?.startsWith("wipe"),
@@ -140,14 +140,7 @@ export async function glideLayer(o: {
           const bx = mx - m,
             by = my - m;
           if (bx < g.x || by < g.y || bx >= g.x + g.width || by >= g.y + g.height) continue;
-          let inside = true;
-          if (circle) inside = (bx + 0.5 - f.rw / 2) ** 2 + (by + 0.5 - f.rh / 2) ** 2 <= (Math.min(f.rw, f.rh) / 2) ** 2;
-          else if (rounded && !(topOnly && by >= r)) {
-            const dx = Math.max(Math.abs(bx + 0.5 - f.rw / 2) - (f.rw / 2 - r), 0),
-              dy = Math.max(Math.abs(by + 0.5 - f.rh / 2) - (f.rh / 2 - r), 0);
-            inside = dx * dx + dy * dy <= r * r;
-          }
-          if (!inside) continue;
+          if (shape && !shape[by * f.rw + bx]) continue;
           // Chrome drawn over the picture, then both faded by o: the picture's alpha under
           // chrome of alpha ac becomes o(1-ac)/(1-o·ac) so the result equals fading the composite.
           const under = 1 - o2 * ac;

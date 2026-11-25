@@ -12,6 +12,7 @@ import {
   backdropFile,
   chromeFile,
   alphaFilter,
+  shapeMaskFile,
   transitionFilter,
   opacityFilter,
   overlayPosition,
@@ -512,10 +513,17 @@ export async function exportProject(
             c.fit === "cover"
               ? `scale=${g.width}:${g.height}:force_original_aspect_ratio=increase,format=rgba,crop=${g.width}:${g.height}`
               : `scale=${g.width}:${g.height}:force_original_aspect_ratio=decrease,format=rgba,pad=${g.width}:${g.height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
-          const noTransition = { ...c, transition: undefined };
           filters.push(
-            `[${inputLabel}]${timing},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1${alphaFilter(noTransition, rw, rh)},pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`,
+            `[${inputLabel}]${timing},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1[boxed${tag}]`,
           );
+          // The shape is one still multiplied into the alpha (its single frame stays for every frame).
+          const shape = await shapeMaskFile(c, rw, rh, cache);
+          if (shape) {
+            const sv = input++;
+            args.push("-i", shape);
+            filters.push(`[boxed${tag}]format=gbrap[boxedp${tag}]`, `[${sv}:v]format=gbrap[shape${tag}]`, `[boxedp${tag}][shape${tag}]blend=c3_mode=multiply,format=rgba[shaped${tag}]`);
+          }
+          filters.push(`[${shape ? `shaped${tag}` : `boxed${tag}`}]pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`);
           let visual = `fit${tag}`;
           const chrome = await chromeFile(c, rw, rh, cache);
           if (chrome) {
@@ -530,7 +538,7 @@ export async function exportProject(
             visual = `chrome${tag}`;
           }
           filters.push(
-            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed, false)}${transitionFilter(c, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2,setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
+            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed)}${transitionFilter(c, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2,setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
           );
           const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh);
           overlay(
