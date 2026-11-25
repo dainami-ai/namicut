@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { atomic, confined } from "./store";
 import type { Project } from "./index";
 import { STAGES, emptyDraft, type PublishDraft } from "./home-types";
+import { validatePage, emptyPage, applyPageOps, type Page, type PageOp, type Author } from "./page";
 export { STAGES, emptyDraft, type PublishDraft } from "./home-types";
 export async function readDraft(dir: string): Promise<PublishDraft> {
   try {
@@ -158,4 +159,67 @@ export async function projectFiles(dir: string, p: Project, roots:AssetRoot[]=[]
     await walk(path.join(dir, group));
   }
   return rows;
+}
+// One write at a time per project folder, so two saves can't both pass the version check.
+const pageQueue = new Map<string, Promise<unknown>>();
+function serial<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const work = (pageQueue.get(dir) ?? Promise.resolve()).then(fn);
+  const tail = work.catch(() => {});
+  pageQueue.set(dir, tail);
+  void tail.then(() => { if (pageQueue.get(dir) === tail) pageQueue.delete(dir); });
+  return work;
+}
+export async function readPage(dir: string): Promise<Page> {
+  const file = path.join(dir, "page.nami.json");
+  try {
+    return validatePage(JSON.parse(await fs.readFile(await confined(dir, file), "utf8")));
+  } catch (e: any) {
+    if (e.code === "ENOENT") return emptyPage();
+    throw e;
+  }
+}
+const STALE = "This page changed. Refresh before saving.";
+/** Replaces the page (the app's autosave). Rejects a stale version. */
+export function savePage(dir: string, next: { madeFor: unknown; blocks: unknown }, version: number): Promise<Page> {
+  return serial(dir, async () => {
+    const before = await readPage(dir);
+    if (version !== before.version) throw new Error(STALE);
+    const page = validatePage({ ...before, madeFor: next.madeFor, blocks: next.blocks, version: before.version + 1, updatedAt: new Date().toISOString() });
+    await atomic(path.join(dir, "page.nami.json"), page);
+    return page;
+  });
+}
+/** Applies block edits (agents). Rejects a stale version. */
+export function editPage(dir: string, ops: PageOp[], version: number, author: Author): Promise<Page> {
+  return serial(dir, async () => {
+    const before = await readPage(dir);
+    if (version !== before.version) throw new Error(STALE + " Call editor_page_read for the current version.");
+    const page = { ...applyPageOps(before, ops, author), version: before.version + 1, updatedAt: new Date().toISOString() };
+    await atomic(path.join(dir, "page.nami.json"), page);
+    return page;
+  });
+}
+/** Copies a file into page-files/ under a fresh name. The original is never moved or changed. */
+export async function addPageFile(dir: string, name: string, data: Uint8Array | { from: string }) {
+  const clean = path.basename(String(name)).replace(/[^\w.\- ]+/g, "_").replace(/^\.+/, "").slice(-120) || "file";
+  const folder = path.join(dir, "page-files");
+  await fs.mkdir(folder, { recursive: true });
+  await confined(dir, folder);
+  const ext = path.extname(clean), stem = clean.slice(0, clean.length - ext.length);
+  for (let n = 0; n < 1000; n++) {
+    const file = path.join(folder, n ? `${stem}-${n + 1}${ext}` : clean);
+    try {
+      if ("from" in data) await fs.copyFile(data.from, file, fs.constants.COPYFILE_EXCL);
+      else await fs.writeFile(file, data, { flag: "wx" });
+      return { path: "page-files/" + path.basename(file), name: clean };
+    } catch (e: any) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  }
+  throw new Error("Too many files with that name");
+}
+/** Resolves a page-files/ path for showing it, refusing anything outside the folder. */
+export async function pageFile(dir: string, rel: string) {
+  if (!/^page-files\/[^/\\]+$/.test(rel) || rel.includes("..")) throw new Error("Not a page file");
+  return confined(path.join(dir, "page-files"), path.join(dir, rel));
 }

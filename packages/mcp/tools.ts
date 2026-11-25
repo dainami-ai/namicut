@@ -186,11 +186,14 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_review_image: "reviewImage",
   editor_review_frame: "reviewResult",
   editor_review_report: "reviewReport",
+  editor_page_read: "pageRead",
+  editor_page_write: "pageWrite",
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
+  "pageRead", "pageWrite",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
 export const WRITE_METHODS = new Set([
@@ -216,6 +219,14 @@ const DESCRIPTIONS: Record<string, string> = {
     "Record the current composed result for a saved review note, drawn in the background like editor_frame, and mark the note Needs your review. Returns the PNG. Only the user accepts. Requires the current revision; fails if the note's target needs remapping.",
   editor_open:
     "Pin this session to a project from editor_projects. Later project tools target it even while the user looks at another video. Does not change the user's screen.",
+};
+const BLOCK_TYPES_LIST = ["text", "heading", "callout", "list", "checklist", "toggle", "table", "divider", "image", "video", "file", "link"];
+const block = {
+  type: "object",
+  description:
+    "A page block. type plus its fields: text/heading{level 1-3}/callout{icon} use text (light markdown: **bold**, *italic*, [link](url)); list {items:string[],ordered}; checklist {checks:[{text,done}]}; toggle {title,text}; table {rows:string[][] (max 50x10, row 0 is the header when header:true),header}; divider; image/video/file {path:\"page-files/…\"|\"asset:<id>\"|\"export:<id>\", caption} or, on add only, source: an absolute path in the workspace or an approved asset folder (NamiCut copies it into the project); link {url (http/https),title}. id is optional on add.",
+  properties: { type: { enum: BLOCK_TYPES_LIST } },
+  required: ["type"],
 };
 export const TOOLS = [
   {
@@ -254,6 +265,41 @@ export const TOOLS = [
         },
       },
       ["revision", "notes"],
+    ),
+  },
+  {
+    name: "editor_page_read",
+    description:
+      "Read the project's Page: the free-form notes, script, scene board, references and checklists the user and agents keep for this video. Returns version, madeFor (apps the video is for) and blocks with ids. Read it before writing.",
+    inputSchema: schema({ projectId }),
+  },
+  {
+    name: "editor_page_write",
+    description:
+      "Edit the project's Page with block edits, all-or-nothing. Needs the version from editor_page_read; a stale version is refused (\"This page changed\"): read again and retry. ops: add {block, after?: blockId | null (null = top, omitted = end)} · update {id, patch} (patch.type turns text-like blocks into another text-like type) · move {id, after} · remove {id} · madeFor {apps: youtube|tiktok|instagram|facebook|linkedin|x|threads|pinterest}. The user sees your blocks marked with your name. Doesn't touch the timeline.",
+    inputSchema: schema(
+      {
+        projectId,
+        version: number,
+        ops: {
+          type: "array",
+          minItems: 1,
+          maxItems: 200,
+          items: {
+            type: "object",
+            properties: {
+              op: { enum: ["add", "update", "move", "remove", "madeFor"] },
+              id: string,
+              after: { type: ["string", "null"] },
+              block,
+              patch: { type: "object" },
+              apps: { type: "array", items: string },
+            },
+            required: ["op"],
+          },
+        },
+      },
+      ["version", "ops"],
     ),
   },
   {

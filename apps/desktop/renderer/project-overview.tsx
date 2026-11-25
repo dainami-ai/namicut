@@ -1,5 +1,7 @@
 import { ProjectFiles } from "./project-files";
 import { ProjectPublish } from "./project-publish";
+import { ProjectPage } from "./project-page";
+import { usePage } from "./page-blocks";
 import React, { useEffect, useState, useRef } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import type {
@@ -24,6 +26,7 @@ const video = (r: ExportRecord) => !r.kind || r.kind === "video";
 export function ProjectOverview({
   project,
   exportRequest,
+  pageRequest,
   delivery,
   busy = false,
   previewURL,
@@ -37,6 +40,8 @@ export function ProjectOverview({
 }: {
   project: Project;
   exportRequest?: string;
+  /** "<projectId>:<n>" from the editor's Page panel: open the Page tab. */
+  pageRequest?: string;
   delivery: DeliveryManifest;
   busy?: boolean;
   previewURL: (r: ExportRecord) => string;
@@ -48,7 +53,8 @@ export function ProjectOverview({
   directory: string;
   send: (m: string, a?: any) => Promise<any>;
 }) {
-  const [tab, setTab] = useState("Overview"),
+  // A new project opens on Page until its first export; after that, on Overview.
+  const [picked, setTab] = useState<string | null>(null),
     [selected, setSelected] = useState(""),
     [error, setError] = useState(""),
     [info, setInfo] = useState<any>(null),
@@ -57,6 +63,8 @@ export function ProjectOverview({
     [saving, setSaving] = useState(false),
     [renaming, setRenaming] = useState(false),
     [name, setName] = useState(project.name);
+  const tab = picked ?? (delivery.exports.length ? "Overview" : "Page");
+  const doc = usePage(project.id);
   const dirtyRef = useRef(false);
   const savedDraft = useRef<PublishDraft | null>(null);
   useEffect(() => {
@@ -117,13 +125,16 @@ export function ProjectOverview({
   }, [project.id, project.revision, delivery.exports.length]);
   useEffect(() => {
     setSelected("");
-    setTab("Overview");
+    setTab(null);
     setRenaming(false);
     setName(project.name);
   }, [project.id]);
   useEffect(() => {
     if (exportRequest?.startsWith(project.id + ":")) setTab("Exports");
   }, [exportRequest, project.id]);
+  useEffect(() => {
+    if (pageRequest?.startsWith(project.id + ":")) setTab("Page");
+  }, [pageRequest, project.id]);
   const final = delivery.exports.find((r) => r.id === delivery.finalExportId),
     preview =
       delivery.exports.find((r) => r.id === selected) ||
@@ -163,6 +174,32 @@ export function ProjectOverview({
     } finally {
       setSaving(false);
     }
+  }
+  /** Stage is shared by Overview and the Page's Details card. */
+  async function setStage(stage: string) {
+    await act(async () => {
+      const v = await window.nami.call("saveDraft", {
+        projectId: project.id,
+        version: draft.version,
+        changes: { stage },
+      });
+      setDraft((local) =>
+        dirtyRef.current
+          ? { ...local, stage: v.stage, version: v.version, updatedAt: v.updatedAt }
+          : v,
+      );
+      savedDraft.current = v;
+      void send("projects");
+    });
+  }
+  /** A saved change from outside the Publish form (the linked brief) without losing unsaved Publish text. */
+  function savedElsewhere(v: PublishDraft) {
+    setDraft((local) =>
+      dirtyRef.current
+        ? { ...local, version: v.version, brief: v.brief, copyFolder: v.copyFolder, updatedAt: v.updatedAt }
+        : v,
+    );
+    savedDraft.current = v;
   }
   function change(v: Partial<PublishDraft>) {
     setDraft((d) => ({ ...d, ...v }));
@@ -316,7 +353,7 @@ export function ProjectOverview({
         </div>
       </header>
       <nav className="project-home-tabs" aria-label="Project sections">
-        {["Overview", "Exports", "Files", "Publish"].map((t) => (
+        {["Overview", "Page", "Exports", "Files", "Publish"].map((t) => (
           <button
             className={tab === t ? "active" : ""}
             key={t}
@@ -426,28 +463,7 @@ export function ProjectOverview({
               <select
                 value={draft.stage}
                 disabled={!info || busy || saving}
-                onChange={async (e) => {
-                  const stage = e.target.value;
-                  await act(async () => {
-                    const v = await window.nami.call("saveDraft", {
-                      projectId: project.id,
-                      version: draft.version,
-                      changes: { stage },
-                    });
-                    setDraft((local) =>
-                      dirtyRef.current
-                        ? {
-                            ...local,
-                            stage: v.stage,
-                            version: v.version,
-                            updatedAt: v.updatedAt,
-                          }
-                        : v,
-                    );
-                    savedDraft.current = v;
-                    void send("projects");
-                  });
-                }}
+                onChange={(e) => void setStage(e.target.value)}
               >
                 {STAGES.map((s) => (
                   <option key={s}>{s}</option>
@@ -458,6 +474,9 @@ export function ProjectOverview({
               Stage is your workflow label. Exporting does not mark a video as
               published.
             </p>
+            <button onClick={() => setTab("Page")}>
+              Open the page →
+            </button>
             <button onClick={() => setTab("Files")}>
               Browse project files →
             </button>
@@ -466,6 +485,18 @@ export function ProjectOverview({
             </button>
           </aside>
         </div>
+      )}
+      {tab === "Page" && (
+        <ProjectPage
+          project={project}
+          doc={doc}
+          draft={draft}
+          stageDisabled={!info || busy || saving}
+          onStage={(stage) => void setStage(stage)}
+          busy={busy}
+          act={act}
+          setDraft={savedElsewhere}
+        />
       )}
       {tab === "Exports" && (
         <div className="project-exports-page">

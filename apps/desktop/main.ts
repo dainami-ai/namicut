@@ -51,6 +51,11 @@ import {
 import {
   readDraft,
   saveDraft,
+  readPage,
+  savePage,
+  editPage,
+  addPageFile,
+  pageFile,
   renderIdentity,
   projectFiles,
 } from "../../packages/project-core/project-home";
@@ -750,6 +755,67 @@ async function dispatch(
         await fs.rm(tmp, { force: true });
       }
       return target;
+    }
+    case "page":
+    case "pageRead": {
+      if (!store.project) throw new Error("Open a project first");
+      if (!agent && a.projectId && a.projectId !== store.project.id) throw new Error("Project changed");
+      const page = await readPage(store.directory);
+      return agent ? { projectId: store.project.id, ...page } : page;
+    }
+    case "pageSave": {
+      if (agent) throw new Error("Agents edit the page with editor_page_write");
+      // A save can land just after the user switched videos; it still goes to its own project.
+      const projectId = String(a.projectId || "");
+      const dir = projectId === store.project?.id ? store.directory : await store.directoryFor(projectId);
+      const page = await savePage(dir, { madeFor: a.madeFor, blocks: a.blocks }, a.version);
+      emit({ type: "page", projectId, version: page.version });
+      return page;
+    }
+    case "pageWrite": {
+      if (!agent) throw new Error("Save the page in the app");
+      if (!store.project) throw new Error("Open a project first");
+      const projectId = store.project.id, directory = store.directory;
+      if (!Array.isArray(a.ops)) throw new Error("ops must be a list of page edits");
+      const roots = await assetRoots(store.root);
+      // Agents add pictures and files from approved folders; NamiCut copies them into page-files/.
+      const ops = [];
+      for (const op of a.ops) {
+        if (op?.op === "add" && op.block?.source !== undefined) {
+          if (!["image", "video", "file"].includes(op.block.type)) throw new Error("source only works on image, video and file blocks");
+          const from = await approvedFile(roots, String(op.block.source));
+          const { source: _s, ...block } = op.block;
+          const copied = await addPageFile(directory, path.basename(from), { from });
+          ops.push({ ...op, block: { ...block, ...copied } });
+        } else ops.push(op);
+      }
+      const page = await editPage(directory, ops, a.version, { by: "agent", agent: ctx.client || "Agent" });
+      emit({ type: "page", projectId, version: page.version });
+      return { projectId, version: page.version, blocks: page.blocks.length };
+    }
+    case "pageOpenLink": {
+      if (agent) throw new Error("Open links in the app");
+      const u = new URL(String(a.url || ""));
+      if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("Only web links open from the page");
+      await shell.openExternal(u.toString());
+      return true;
+    }
+    case "pageAttach": {
+      if (agent) throw new Error("Agents add files with a source path in editor_page_write");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      if (!(a.data instanceof Uint8Array) || a.data.byteLength > 200 * 1024 * 1024)
+        throw new Error("Drop files up to 200 MB. Use “Choose file…” for bigger ones.");
+      return addPageFile(store.directory, String(a.name || "file"), a.data);
+    }
+    case "pageChooseFile": {
+      if (agent) throw new Error("Choose files in the app");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      const filters = a.kind === "image" ? [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }]
+        : a.kind === "video" ? [{ name: "Video", extensions: ["mp4", "mov", "webm", "m4v"] }] : [];
+      const r = await dialog.showOpenDialog(win, { title: "Add to the page (NamiCut keeps a copy)", properties: ["openFile"], filters });
+      if (r.canceled) return null;
+      if (store.project?.id !== a.projectId) throw new Error("Project changed");
+      return addPageFile(store.directory, path.basename(r.filePaths[0]), { from: r.filePaths[0] });
     }
     case "homeInfo":
       if (!store.project) throw new Error("Open a project");
@@ -2259,6 +2325,11 @@ app.whenReady().then(async () => {
         if(projectId!==store.project?.id) return new Response("Project not open",{status:404});
         const data=await evidenceImage(store.directory,id,kind);
         return new Response(new Uint8Array(data),{headers:{"content-type":"image/png","cache-control":"no-store"}});
+      }
+      if (u.hostname === "page") {
+        const [projectId, ...rest] = u.pathname.slice(1).split("/");
+        if (projectId !== store.project?.id) return new Response("Project not open", { status: 404 });
+        return mediaResponse(await pageFile(store.directory, "page-files/" + decodeURIComponent(rest.join("/"))), request);
       }
       if (u.hostname === "thumbnail") {
         const dir = await store.directoryFor(

@@ -29,7 +29,13 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - When you finish, call editor_review_report with every note: addressed (NamiCut draws the result), blocked with a reason, or open. A chat message saying "done" does not finish the notes.
 - Only the user approves results. Never say a note is accepted.
 
-## 5. Export
+## 5. The Page
+- Every video has a Page: a free-form doc for the script, scene board, notes, references and checklists. The user sees it as the Page tab and in the editor's Page panel.
+- editor_page_read returns the blocks and a version. editor_page_write changes blocks by id (add, update, move, remove) with that version.
+- Put your script, scene plans and research here instead of only in chat, so the user and other agents can use them.
+- To add a picture or file, add an image/video/file block with source set to an absolute path in an approved folder. NamiCut keeps a copy.
+
+## 6. Export
 - editor_export_submit starts a background export and returns a job ID; poll editor_export_status.
 
 ## If you are stopped
