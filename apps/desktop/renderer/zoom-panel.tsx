@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { seconds, ticks, type Command, type Clip, type Project } from "../../../packages/project-core/index";
 import {
   cursorTrack, levelLabel, screenClipAt, toSource, timelineCursor, zoomBadge, zoomPieces, zoomStyleOf, setCursorTrack,
@@ -98,15 +98,15 @@ export function CursorOverlay({ project, clip, time }: { project: Project; clip:
 
 // ---- Panel ----
 function Choice<T extends string>({ label, value, options, onPick, note, disabled }: {
-  label: string; value: T; options: [T, string, string?][]; onPick: (v: T) => unknown; note?: string; disabled?: boolean;
+  label: string; value: T; options: [T, string, string?, boolean?][]; onPick: (v: T) => unknown; note?: string; disabled?: boolean;
 }) {
   return (
     <>
       <div className="zoom-stack">
         <span>{label}</span>
         <div className="choice-tabs compact" role="group" aria-label={label}>
-          {options.map(([v, text, title]) => (
-            <button key={v} aria-pressed={value === v} disabled={disabled} title={title} onClick={() => value !== v && onPick(v)}>{text}</button>
+          {options.map(([v, text, title, off]) => (
+            <button key={v} aria-pressed={value === v} disabled={disabled || off} title={title} onClick={() => value !== v && onPick(v)}>{text}</button>
           ))}
         </div>
       </div>
@@ -202,7 +202,7 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
           ) : (
             <>
               <Choice label="Auto zoom covers" value={cover} onPick={setCover}
-                options={[["whole", "Whole video"], ["selection", "Selection", range ? "The In/Out range on the timeline" : "Mark in on the timeline, then move the playhead"]]} />
+                options={[["whole", "Whole video"], ["selection", "Selection", range ? "The In/Out range on the timeline" : "Mark in on the timeline, then move the playhead", !range]]} />
               {selected && (
                 <section className="layout-group" aria-label="This zoom">
                   <h3>This zoom <span className={"zoom-badge " + selected.origin}>{selected.origin === "auto" && <WandIcon size={11} />}{zoomBadge(selected)}</span></h3>

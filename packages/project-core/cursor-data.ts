@@ -160,12 +160,6 @@ export function rawPosition(path: Path, s: number) {
 
 const LOOK_AHEAD = 0.22, CLICK_BEFORE = 0.1, CLICK_AFTER = 0.12, ON_CLICK = [0.03, 0.08] as const;
 export const RING_SECONDS = 0.45, PRESS_SECONDS = 0.14, PRESS_SCALE = 0.86;
-/** Click at or nearest before `s` within the window [−before, +after]. */
-function clickNear(track: CursorTrack, s: number, before: number, after: number) {
-  const times = track.clicks.map((c) => c.t);
-  const i = sampleBefore(times, s + before);
-  return i >= 0 && s - track.clicks[i].t < after ? track.clicks[i] : undefined;
-}
 const clickTimes = new WeakMap<CursorTrack, number[]>();
 function clicksIn(track: CursorTrack, from: number, to: number) {
   let times = clickTimes.get(track);
@@ -223,6 +217,7 @@ function moveMarks(track: CursorTrack, path: Path) {
   return m;
 }
 
+const typeTimesOf = new WeakMap<CursorTrack, number[]>();
 export type CursorFrame = {
   /** Hotspot position, 0..1 of the screen picture. */
   x: number;
@@ -231,6 +226,7 @@ export type CursorFrame = {
   /** 1, or 0.86 just after a click. */
   scale: number;
   opacity: number;
+  /** The newest click ring only (a new click replaces the previous ring). */
   rings: { x: number; y: number; u: number }[];
 };
 /** What to draw at source time `s` (seconds), or null when nothing is drawn. */
@@ -238,7 +234,9 @@ export function cursorAt(track: CursorTrack | undefined, style: CursorStyle, s: 
   if (!track || track.baked || !style.visible || s < 0 || s >= track.end || !track.moves.t.length) return null;
   const path = cleanPath(track, style.removeShakes);
   const pos = style.smoothing === "smooth" ? smoothPosition(track, path, s) : rawPosition(path, s);
-  const ti = sampleBefore(track.types.map((v) => v.t), s);
+  let typeTimes = typeTimesOf.get(track);
+  if (!typeTimes) typeTimesOf.set(track, (typeTimes = track.types.map((v) => v.t)));
+  const ti = sampleBefore(typeTimes, s);
   const cursor = (track.types[Math.max(0, ti)]?.cursor) ?? { type: "arrow" };
   const pressed = nearClick(track, s, 0, PRESS_SECONDS);
   let opacity = 1;
@@ -248,7 +246,7 @@ export function cursorAt(track: CursorTrack | undefined, style: CursorStyle, s: 
     if (s > idleFrom) opacity = Math.max(0, 1 - (s - idleFrom) / 0.3);
   }
   const rings = style.click === "ring"
-    ? clicksIn(track, s - RING_SECONDS, s).filter((c) => s >= c.t && s < c.t + RING_SECONDS).map((c) => ({ x: c.x, y: c.y, u: (s - c.t) / RING_SECONDS }))
+    ? clicksIn(track, s - RING_SECONDS, s).filter((c) => s >= c.t && s < c.t + RING_SECONDS).map((c) => ({ x: c.x, y: c.y, u: (s - c.t) / RING_SECONDS })).slice(-1)
     : [];
   if (opacity <= 0 && !rings.length) return null;
   return { x: pos.x, y: pos.y, cursor, scale: pressed ? PRESS_SCALE : 1, opacity, rings };
@@ -260,4 +258,3 @@ export function ringShape(u: number) {
 }
 /** Source pixels per point of the recorded area (2 on a Retina screen). */
 export const pixelsPerPoint = (track: CursorTrack) => track.px.w / track.pt.w;
-export { clickNear };
