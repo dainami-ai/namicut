@@ -156,6 +156,12 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
     return () => document.removeEventListener("keydown", key);
   }, []);
   const approved = review.status === "approved";
+  // A schedule whose time has passed can't be approved; the clock ticks so the button turns off on time.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(t); }, []);
+  const late = !approved && !!review.when && Date.parse(review.when) < now + 60_000;
+  const allPrivate = p.posts.length > 0 && p.posts.every((x) => /private|only me/i.test(x.privacy ?? ""));
+  const goes = allPrivate ? "Posts as private" : "Goes public";
   const recorded = new Map(posts.filter((x) => x.reviewId === review.id).map((x) => [x.app, x]));
   return (
     <div className="modal-backdrop pack-review-backdrop" onClick={onClose}>
@@ -217,6 +223,9 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
           {!approved && review.status === "waiting" && review.senderKind === "agent" && (
             <p className="pack-review-note">{review.agent || "Your agent"} posts this with its own tools after you approve, then reports back here. Nothing goes out before your click.</p>
           )}
+          {late && review.status === "waiting" && (
+            <p className="pack-review-note warn">This was set for {whenText(review.when!)}, which has passed (or is less than a minute away), so it can't be approved. {review.requestedBy === "agent" ? `Ask ${review.agent || "your agent"} for a new time, or cancel.` : "Cancel and pick a new time."}</p>
+          )}
           {review.status === "stale" && <p className="pack-review-note warn">The pack changed after this review opened, so it can't be approved. Review again to see the new version.</p>}
           {approved && review.senderKind === "agent" && (
             <p className="pack-review-note">
@@ -232,7 +241,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
         </div>
         <footer>
           <span className="home-muted">
-            {approved ? (review.when ? `Goes public ${whenText(review.when)}.` : "Goes public as soon as it's posted.") : review.when ? <>Goes public <b>{whenText(review.when)}</b>. This can't be undone.</> : <>Goes public <b>now</b>. This can't be undone.</>}
+            {approved ? (review.when ? `${goes} ${whenText(review.when)}.` : `${goes} as soon as it's posted.`) : review.when ? <>{goes} <b>{whenText(review.when)}</b>. This can't be undone.</> : <>{goes} <b>now</b>. This can't be undone.</>}
           </span>
           {approved ? (
             <button onClick={onClose}>Done</button>
@@ -244,7 +253,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
           ) : (
             <>
               <button disabled={busy} onClick={() => void act(async () => { await window.nami.call("reviewCancel", { reviewId: review.id }); onClose(); })}>Cancel</button>
-              <button className="home-primary" disabled={busy || !n} onClick={() => void act(() => window.nami.call("reviewApprove", { reviewId: review.id }))}>
+              <button className="home-primary" disabled={busy || !n || late} onClick={() => void act(() => window.nami.call("reviewApprove", { reviewId: review.id }))}>
                 {review.senderKind === "manual" ? `Post ${n} by hand` : review.when ? `Schedule ${n} post${n === 1 ? "" : "s"}` : `Post ${n} now`}
               </button>
             </>

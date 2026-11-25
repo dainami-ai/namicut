@@ -1017,6 +1017,8 @@ async function dispatch(
       if (agent) throw new Error("Only the user approves a send, in NamiCut");
       const r = reviewFor(a.reviewId);
       if (r.status !== "waiting") throw new Error(r.status === "stale" ? "The pack changed after this review opened. Review again." : `This review is ${r.status}`);
+      // A schedule can't be approved once its time has passed: the sender would post at a different time.
+      if (r.when && Date.parse(r.when) < Date.now() + 60_000) throw new Error("The scheduled time has passed. Ask for a new time, or start the review again.");
       const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
       if (pack.version !== r.packVersion) { r.status = "stale"; emit({ type: "review", projectId: r.projectId, review: reviewView(r) }); throw new Error("The pack changed after this review opened. Review again."); }
       r.status = "approved";
