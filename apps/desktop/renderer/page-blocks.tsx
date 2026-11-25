@@ -168,9 +168,9 @@ function Inline({ text }: { text: string }) {
 }
 
 /** A textarea that grows with its text. */
-function Grow(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { focusKey?: number }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const { focusKey, ...rest } = props;
+function Grow(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { focusKey?: number; inputRef?: (el: HTMLTextAreaElement | null) => void }) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  const { focusKey, inputRef, ...rest } = props;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -184,11 +184,11 @@ function Grow(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { focus
       ref.current.setSelectionRange(n, n);
     }
   }, [focusKey]);
-  return <textarea rows={1} ref={ref} spellCheck {...rest} />;
+  return <textarea rows={1} ref={(el) => { ref.current = el; inputRef?.(el); }} spellCheck {...rest} />;
 }
 
 /** Closes a popup on outside click or Escape. */
-function usePopup(open: boolean, close: () => void) {
+export function usePopup(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -253,35 +253,64 @@ function SlashMenu({ query, onPick, onClose }: { query: string; onPick: (t: Bloc
 
 /* ---------- The ⋮⋮ block menu ---------- */
 
-function BlockMenu({ block, first, last, onClose, run }: {
-  block: Block; first: boolean; last: boolean; onClose: () => void;
-  run: (a: "dup" | "up" | "down" | "delete" | "link" | BlockType) => void;
+type Action =
+  | "dup" | "up" | "down" | "delete" | "link"
+  | "numbers" | "header" | "row" | "col" | "-row" | "-col"
+  | BlockType;
+
+function BlockMenu({ block, first, last, who, onClose, run }: {
+  block: Block; first: boolean; last: boolean; who: string; onClose: () => void; run: (a: Action) => void;
 }) {
   const [sub, setSub] = useState(false);
   const ref = usePopup(true, onClose);
   const text = TURN_INTO.includes(block.type);
+  const rows = block.rows?.length ?? 0, cols = block.rows?.[0]?.length ?? 0;
+  const item = (a: Action, label: React.ReactNode, key?: string, on = true) =>
+    on && (
+      <button role="menuitem" onClick={() => run(a)}>
+        <span>{label}</span>
+        {key && <span className="page-menu-key">{key}</span>}
+      </button>
+    );
   return (
     <div className="page-popup page-block-menu" ref={ref} role="menu">
+      <p className="page-menu-who">{who}</p>
       {text && (
         <div className="page-menu-sub" onMouseEnter={() => setSub(true)} onMouseLeave={() => setSub(false)}>
-          <button role="menuitem" onClick={() => setSub((v) => !v)}>Turn into <span className="page-menu-key">›</span></button>
+          <button role="menuitem" aria-haspopup="menu" aria-expanded={sub} onClick={() => setSub((v) => !v)}>
+            <span>Turn into</span><span className="page-menu-key">›</span>
+          </button>
           {sub && (
             <div className="page-popup page-turn-into" role="menu">
               {TURN_INTO.map((t) => (
                 <button role="menuitemradio" aria-checked={t === block.type} key={t} onClick={() => run(t)}>
-                  {label(t)}{t === block.type && <span className="page-menu-key">✓</span>}
+                  <span>{label(t)}</span>{t === block.type && <span className="page-menu-key">✓</span>}
                 </button>
               ))}
             </div>
           )}
         </div>
       )}
-      <button role="menuitem" onClick={() => run("dup")}>Duplicate <span className="page-menu-key">⌘D</span></button>
-      {!first && <button role="menuitem" onClick={() => run("up")}>Move up</button>}
-      {!last && <button role="menuitem" onClick={() => run("down")}>Move down</button>}
-      <button role="menuitem" onClick={() => run("link")}>Copy link to block</button>
+      {block.type === "list" && item("numbers", "Numbered", block.ordered ? "✓" : "")}
+      {block.type === "table" && (
+        <>
+          {item("header", "Header row", block.header ? "✓" : "")}
+          {item("row", "Add row", "", rows < 50)}
+          {item("col", "Add column", "", cols < 10)}
+          {item("-row", "Remove last row", "", rows > 1)}
+          {item("-col", "Remove last column", "", cols > 1)}
+          <hr />
+        </>
+      )}
+      {(text || block.type === "list") && block.type !== "table" && <hr />}
+      {item("dup", "Duplicate", "⌘D")}
+      {item("up", "Move up", "", !first)}
+      {item("down", "Move down", "", !last)}
+      {item("link", "Copy link to block")}
       <hr />
-      <button role="menuitem" className="danger" onClick={() => run("delete")}>Delete <span className="page-menu-key">⌫</span></button>
+      <button role="menuitem" className="danger" onClick={() => run("delete")}>
+        <span>Delete</span><span className="page-menu-key">⌫</span>
+      </button>
     </div>
   );
 }
@@ -294,10 +323,11 @@ type BlockProps = {
   focus: number;
   edit: (patch: Partial<Block>) => void;
   /** Enter at the end of a text block: a new text block below. */
-  onEnter: (rest?: string) => void;
+  onEnter: () => void;
   /** Backspace in an empty block. */
   onEmptyBack: () => void;
-  onSlash: (query: string | null) => void;
+  /** The text as typed, so the editor can open or filter the / menu. */
+  onSlash: (text: string | null) => void;
   compact?: boolean;
 };
 
@@ -307,10 +337,11 @@ function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, compact 
   useEffect(() => { if (focus) { setEditing(true); setKey(focus); } }, [focus]);
   const text = block.text || "";
   const cls = block.type === "heading" ? `page-h${block.level}` : "";
+  const hint = block.type === "heading" ? "Heading" : compact ? "Type here" : "Type / for blocks";
   if (!editing)
     return (
       <div className={`page-text ${cls} ${text ? "" : "page-placeholder"}`} onClick={(e) => { if ((e.target as HTMLElement).tagName !== "A") { setEditing(true); setKey(Date.now()); } }}>
-        {text ? text.split("\n").map((line, i) => <p key={i}>{line ? <Inline text={line} /> : <br />}</p>) : block.type === "heading" ? "Heading" : compact ? "Type here" : "Type / for blocks"}
+        {text ? text.split("\n").map((line, i) => <p key={i}>{line ? <Inline text={line} /> : <br />}</p>) : hint}
       </div>
     );
   return (
@@ -319,12 +350,12 @@ function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, compact 
       focusKey={key}
       value={text}
       maxLength={20000}
-      placeholder={block.type === "heading" ? "Heading" : "Type / for blocks"}
+      placeholder={hint}
       onBlur={() => { setEditing(false); onSlash(null); }}
       onChange={(e) => {
         const v = e.target.value;
         edit({ text: block.type === "heading" ? v.replace(/\n/g, " ") : v });
-        onSlash(v.startsWith("/") && !v.includes(" ") && !v.includes("\n") ? v.slice(1) : null);
+        onSlash(v);
       }}
       onKeyDown={(e) => {
         const el = e.currentTarget;
@@ -340,13 +371,18 @@ function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, compact 
 function Items({ block, edit, onEmptyBack, focus }: BlockProps) {
   const check = block.type === "checklist";
   const rows: string[] = check ? block.checks!.map((c) => c.text) : block.items!;
-  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const refs = useRef<(HTMLTextAreaElement | null)[]>([]);
   const [want, setWant] = useState<number | null>(null);
   useEffect(() => { if (focus) setWant(rows.length - 1); }, [focus]);
-  useEffect(() => { if (want !== null) { refs.current[want]?.focus(); setWant(null); } }, [want, rows.length]);
+  useEffect(() => {
+    if (want === null) return;
+    const el = refs.current[want];
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    setWant(null);
+  }, [want, rows.length]);
+  const doneList = check ? block.checks!.map((c) => c.done) : [];
   const set = (next: string[], done?: boolean[]) =>
     edit(check ? { checks: next.map((text, i) => ({ text, done: done ? done[i] : block.checks![i]?.done ?? false })) } : { items: next });
-  const doneList = check ? block.checks!.map((c) => c.done) : [];
   return (
     <div className={check ? "page-checklist" : block.ordered ? "page-list ordered" : "page-list"}>
       {rows.map((v, i) => (
@@ -356,14 +392,16 @@ function Items({ block, edit, onEmptyBack, focus }: BlockProps) {
           ) : (
             <span className="page-bullet">{block.ordered ? `${i + 1}.` : "•"}</span>
           )}
-          <input
-            ref={(el) => { refs.current[i] = el; }}
+          <Grow
+            className="page-input page-item-text"
+            inputRef={(el) => { refs.current[i] = el; }}
             value={v}
             maxLength={2000}
             placeholder={check ? "To do" : "List item"}
             aria-label={check ? "Checklist item" : "List item"}
-            onChange={(e) => set(rows.map((r, n) => (n === i ? e.target.value : r)))}
+            onChange={(e) => set(rows.map((r, n) => (n === i ? e.target.value.replace(/\n/g, " ") : r)))}
             onKeyDown={(e) => {
+              const el = e.currentTarget;
               if (e.key === "Enter") {
                 e.preventDefault();
                 if (rows.length >= 500) return;
@@ -376,47 +414,72 @@ function Items({ block, edit, onEmptyBack, focus }: BlockProps) {
                 set(rows.filter((_, n) => n !== i), check ? doneList.filter((_, n) => n !== i) : undefined);
                 setWant(Math.max(0, i - 1));
               }
-              if (e.key === "ArrowUp" && i > 0) { e.preventDefault(); setWant(i - 1); }
-              if (e.key === "ArrowDown" && i < rows.length - 1) { e.preventDefault(); setWant(i + 1); }
+              if (e.key === "ArrowUp" && i > 0 && el.selectionStart === 0) { e.preventDefault(); setWant(i - 1); }
+              if (e.key === "ArrowDown" && i < rows.length - 1 && el.selectionEnd === v.length) { e.preventDefault(); setWant(i + 1); }
             }}
           />
         </div>
       ))}
-      {block.type === "list" && (
-        <button className="page-mini page-list-kind" onClick={() => edit({ ordered: !block.ordered })}>
-          {block.ordered ? "1. Numbers" : "• Bullets"}
-        </button>
-      )}
     </div>
   );
 }
 
-function Table({ block, edit, focus }: BlockProps) {
+/** A column is narrow when every cell is a short label like "#" or "12". */
+const narrowColumns = (rows: string[][]) => rows[0].map((_, c) => rows.every((r) => r[c].trim().length <= 3));
+
+function Table({ block, edit, focus, compact }: BlockProps) {
   const rows = block.rows!;
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (focus) first.current?.focus(); }, [focus]);
   const cols = rows[0].length;
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (focus) wrap.current?.querySelector("textarea")?.focus(); }, [focus]);
   const set = (r: number, c: number, v: string) => edit({ rows: rows.map((row, i) => (i === r ? row.map((x, j) => (j === c ? v : x)) : row)) });
+  const addRow = () => rows.length < 50 && edit({ rows: [...rows, Array(cols).fill("")] });
+  const narrow = narrowColumns(rows);
+  if (compact) {
+    // Beside the canvas there's no room for columns: each row is a line, the other cells sit under it.
+    const head = block.header ? rows[0] : null;
+    const body = rows.map((row, r) => ({ row, r })).filter(({ r }) => !(block.header && r === 0));
+    const num = narrow[0] ? 0 : -1;
+    const main = (row: string[]) => row.findIndex((_: string, c: number) => c !== num);
+    return (
+      <div className="page-crows" ref={wrap}>
+        {body.map(({ row, r }) => (
+          <div className="page-crow" key={r}>
+            {num === 0 && <span className="page-crow-num">{row[0] || "·"}</span>}
+            <div className="page-crow-cells">
+              {row.map((cell, c) => c === num ? null : (
+                <Grow key={c} className={`page-input ${c === main(row) ? "page-crow-main" : "page-crow-more"} ${cell ? "" : "empty"}`}
+                  value={cell} maxLength={2000} placeholder={head?.[c] || `Column ${c + 1}`} aria-label={head?.[c] || `Column ${c + 1}`}
+                  onChange={(e) => set(r, c, e.target.value.replace(/\n/g, " "))} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
-    <div className="page-table-wrap">
+    <div className="page-table-wrap" ref={wrap}>
       <table className="page-table">
+        <colgroup>{narrow.map((n, c) => <col key={c} style={n ? { width: 52 } : undefined} />)}</colgroup>
         <tbody>
           {rows.map((row, r) => (
             <tr key={r} className={r === 0 && block.header ? "head" : ""}>
               {row.map((cell, c) => (
                 <td key={c}>
-                  <input
-                    ref={r === 0 && c === 0 ? first : undefined}
+                  <Grow
+                    className="page-input page-cell"
                     value={cell}
                     maxLength={2000}
                     aria-label={`Row ${r + 1}, column ${c + 1}`}
-                    onChange={(e) => set(r, c, e.target.value)}
+                    onChange={(e) => set(r, c, e.target.value.replace(/\n/g, " "))}
                     onKeyDown={(e) => {
+                      if (e.key === "Enter") e.preventDefault();
                       // Tab on the last cell adds a row, like Notion.
                       if (e.key === "Tab" && !e.shiftKey && r === rows.length - 1 && c === cols - 1 && rows.length < 50) {
                         e.preventDefault();
-                        edit({ rows: [...rows, Array(cols).fill("")] });
-                        setTimeout(() => (e.target as HTMLElement).closest("table")?.querySelector<HTMLInputElement>("tr:last-child input")?.focus());
+                        addRow();
+                        setTimeout(() => wrap.current?.querySelector<HTMLTextAreaElement>("tr:last-child textarea")?.focus());
                       }
                     }}
                   />
@@ -426,13 +489,9 @@ function Table({ block, edit, focus }: BlockProps) {
           ))}
         </tbody>
       </table>
-      <div className="page-table-tools">
-        <button className="page-mini" disabled={rows.length >= 50} onClick={() => edit({ rows: [...rows, Array(cols).fill("")] })}>+ Row</button>
-        <button className="page-mini" disabled={cols >= 10} onClick={() => edit({ rows: rows.map((r) => [...r, ""]) })}>+ Column</button>
-        <button className="page-mini" disabled={rows.length <= 1} onClick={() => edit({ rows: rows.slice(0, -1) })}>− Row</button>
-        <button className="page-mini" disabled={cols <= 1} onClick={() => edit({ rows: rows.map((r) => r.slice(0, -1)) })}>− Column</button>
-        <label className="page-mini"><input type="checkbox" checked={!!block.header} onChange={(e) => edit({ header: e.target.checked })} /> Header row</label>
-      </div>
+      <button className="page-table-add page-table-add-row" title="Add a row" aria-label="Add a row" disabled={rows.length >= 50} onClick={addRow}>+</button>
+      <button className="page-table-add page-table-add-col" title="Add a column" aria-label="Add a column" disabled={cols >= 10}
+        onClick={() => edit({ rows: rows.map((r) => [...r, ""]) })}>+</button>
     </div>
   );
 }
@@ -500,7 +559,7 @@ function LinkBlock({ block, edit, focus }: BlockProps) {
       <span className="page-popup-icon">↗</span>
       <div>
         <input value={block.title} maxLength={500} placeholder="Title (optional)" aria-label="Link title" onChange={(e) => edit({ title: e.target.value })} />
-        <input ref={ref} className={bad ? "bad" : ""} value={url} placeholder="https://…" aria-label="Link address" onChange={(e) => setUrl(e.target.value)} onBlur={commit}
+        <input ref={ref} className={`page-link-url ${bad ? "bad" : ""}`} value={url} placeholder="https://…" aria-label="Link address" onChange={(e) => setUrl(e.target.value)} onBlur={commit}
           onKeyDown={(e) => e.key === "Enter" && commit()} />
         {bad && <small className="page-bad">Use a full web address, like https://example.com</small>}
       </div>
@@ -530,7 +589,7 @@ function Body(props: BlockProps) {
 /* ---------- The editor ---------- */
 
 const who = (b: Block) => {
-  const name = (v?: string) => (!v || v === "user" ? "You" : v);
+  const name = (v?: string) => (!v || v === "user" ? "you" : v);
   const maker = b.by === "user" ? "You" : b.agent || "Agent";
   return b.editedBy ? `${maker} · edited by ${name(b.editedBy)}` : maker;
 };
@@ -538,7 +597,8 @@ const who = (b: Block) => {
 export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; compact?: boolean; emptyHint?: React.ReactNode }) {
   const { page, edit, projectId, setError } = doc;
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
-  const [slash, setSlash] = useState<{ id: string; query: string } | null>(null);
+  // The / menu: typed as "/…", or opened by a + button (then the whole text filters it).
+  const [slash, setSlash] = useState<{ id: string; query: string; plus?: boolean } | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null);
   const [dropping, setDropping] = useState(false);
@@ -547,9 +607,12 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
   const focusOn = (id: string) => setFocus({ id, n: Date.now() });
   const id = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
-  function add(after: string | null | undefined, block: Partial<Block> & { type: BlockType }) {
+  function add(after: string | null | undefined, block: Partial<Block> & { type: BlockType }, withMenu = false) {
     const nid = id();
-    if (edit([{ op: "add", after, block: { ...block, id: nid } }])) focusOn(nid);
+    if (edit([{ op: "add", after, block: { ...block, id: nid } }])) {
+      focusOn(nid);
+      if (withMenu) setSlash({ id: nid, query: "", plus: true });
+    }
     return nid;
   }
   async function pickMedia(kind: "image" | "video" | "file") {
@@ -561,32 +624,40 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
     if (type === "image" || type === "video" || type === "file") {
       const f = await pickMedia(type);
       if (!f) return;
-      // The / was typed in an empty block: the file takes its place.
+      // The menu was opened from an empty block: the file takes its place.
       edit([{ op: "add", after: b.id, block: { type, path: f.path, name: f.name, caption: "" } }, { op: "remove", id: b.id }]);
       return;
     }
+    if (type === "text") { edit([{ op: "update", id: b.id, patch: { text: "" } }]); focusOn(b.id); return; }
     const fresh: Partial<Block> =
       type === "table" ? { rows: [["", "", ""], ["", "", ""], ["", "", ""]], header: true }
       : type === "list" ? { items: [""] } : type === "checklist" ? { checks: [{ text: "", done: false }] }
       : type === "heading" ? { text: "", level: 2 } : type === "callout" ? { text: "", icon: "💡" }
-      : type === "toggle" ? { title: "", text: "" } : type === "link" ? { url: "", title: "" } : { text: "" };
+      : type === "toggle" ? { title: "", text: "" } : type === "link" ? { url: "", title: "" } : {};
     const nid = id();
     if (edit([{ op: "add", after: b.id, block: { type, id: nid, ...fresh } }, { op: "remove", id: b.id }])) {
       if (type === "divider") add(nid, { type: "text", text: "" });
       else focusOn(nid);
     }
   }
-  function blockAction(b: Block, a: "dup" | "up" | "down" | "delete" | "link" | BlockType) {
+  function blockAction(b: Block, a: Action) {
     setMenu(null);
-    const i = blocks.indexOf(b);
+    const i = blocks.indexOf(b), rows = b.rows ?? [];
+    const patch = (p: Partial<Block>) => edit([{ op: "update", id: b.id, patch: p }]);
     if (a === "dup") { const { id: _i, by: _b, agent: _a, editedBy: _e, updatedAt: _u, ...rest } = b; add(b.id, rest); }
     else if (a === "up") edit([{ op: "move", id: b.id, after: i > 1 ? blocks[i - 2].id : null }]);
     else if (a === "down") edit([{ op: "move", id: b.id, after: blocks[i + 1].id }]);
     else if (a === "delete") edit([{ op: "remove", id: b.id }]);
+    else if (a === "numbers") patch({ ordered: !b.ordered });
+    else if (a === "header") patch({ header: !b.header });
+    else if (a === "row") patch({ rows: [...rows, Array(rows[0].length).fill("")] });
+    else if (a === "col") patch({ rows: rows.map((r) => [...r, ""]) });
+    else if (a === "-row") patch({ rows: rows.slice(0, -1) });
+    else if (a === "-col") patch({ rows: rows.map((r) => r.slice(0, -1)) });
     else if (a === "link") {
       const words = blockText(b).split("\n")[0].slice(0, 60);
       void navigator.clipboard?.writeText(`NamiCut Page block ${b.id}${words ? ` (“${words}”)` : ""} in project ${projectId}`);
-    } else edit([{ op: "update", id: b.id, patch: { type: a } }]);
+    } else patch({ type: a });
   }
   async function dropFiles(files: FileList, after: string | null | undefined) {
     for (const file of Array.from(files).slice(0, 20)) {
@@ -601,6 +672,7 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
     }
   }
   const empty = !blocks.length;
+  const cls = (b: Block) => `page-block page-block-${b.type}${b.type === "heading" ? ` page-block-h${b.level}` : ""}`;
   return (
     <div
       className={`page-editor ${compact ? "page-compact" : ""} ${dropping ? "dropping" : ""}`}
@@ -616,7 +688,7 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
       {blocks.map((b, i) => (
         <div
           key={b.id}
-          className={`page-block page-block-${b.type} ${drag?.over === b.id ? (drag.after ? "drop-after" : "drop-before") : ""} ${menu === b.id ? "menu-open" : ""}`}
+          className={`${cls(b)} ${drag?.over === b.id ? (drag.after ? "drop-after" : "drop-before") : ""} ${menu === b.id ? "menu-open" : ""}`}
           data-block-id={b.id}
           onDragOver={(e) => {
             if (!drag) return;
@@ -636,7 +708,11 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
           }}
         >
           <div className="page-gutter">
-            <button className="page-handle-add" aria-label="Add a block below" title="Add a block below" onClick={() => add(b.id, { type: "text", text: "" })}>+</button>
+            {!compact && (
+              <button className="page-handle-add" aria-label="Add a block below" title="Add a block below" onClick={() => add(b.id, { type: "text", text: "" }, true)}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg>
+              </button>
+            )}
             <button
               className="page-handle"
               aria-label="Drag to move, click for options"
@@ -645,10 +721,15 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
               onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", b.id); setDrag({ id: b.id }); }}
               onDragEnd={() => setDrag(null)}
               onClick={() => setMenu(menu === b.id ? null : b.id)}
-            >⋮⋮</button>
-            {menu === b.id && <BlockMenu block={b} first={i === 0} last={i === blocks.length - 1} onClose={() => setMenu(null)} run={(a) => blockAction(b, a)} />}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                {compact
+                  ? [4, 8, 12].map((x) => <circle key={x} cx={x} cy="8" r="1.2" />)
+                  : [5.5, 10.5].flatMap((x) => [4, 8, 12].map((y) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.2" />))}
+              </svg>
+            </button>
+            {menu === b.id && <BlockMenu block={b} who={who(b)} first={i === 0} last={i === blocks.length - 1} onClose={() => setMenu(null)} run={(a) => blockAction(b, a)} />}
           </div>
-          {!compact && <span className="page-who">{who(b)}</span>}
           <div className="page-body" onKeyDown={(e) => { if (e.metaKey && e.key.toLowerCase() === "d") { e.preventDefault(); blockAction(b, "dup"); } }}>
             <Body
               block={b}
@@ -662,14 +743,29 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
                 if (b.type !== "text") return void edit([{ op: "update", id: b.id, patch: { type: "text" } }]);
                 if (blocks.length > 1 && edit([{ op: "remove", id: b.id }]) && prev) focusOn(prev.id);
               }}
-              onSlash={(q) => setSlash(q === null ? (slash?.id === b.id ? null : slash) : { id: b.id, query: q })}
+              onSlash={(text) => {
+                if (text === null) return setSlash((s) => (s?.id === b.id ? null : s));
+                if (text.startsWith("/") && !/\s/.test(text)) return setSlash({ id: b.id, query: text.slice(1) });
+                if (slash?.id === b.id && slash.plus && !/\s/.test(text)) return setSlash({ ...slash, query: text });
+                setSlash((s) => (s?.id === b.id ? null : s));
+              }}
             />
-            {slash?.id === b.id && <SlashMenu query={slash.query} onPick={(t) => void choose(b, t)} onClose={() => setSlash(null)} />}
+            {slash?.id === b.id && (
+              <SlashMenu
+                query={slash.query}
+                onPick={(t) => void choose(b, t)}
+                onClose={() => {
+                  // A line made by + and left empty goes away with its menu.
+                  if (slash.plus && !b.text) edit([{ op: "remove", id: b.id }]);
+                  setSlash(null);
+                }}
+              />
+            )}
           </div>
         </div>
       ))}
-      <button className="page-add-end" onClick={() => add(blocks.at(-1)?.id, { type: "text", text: "" })}>
-        {empty ? "Type / for blocks" : "+ Add a block"}
+      <button className="page-add-end" onClick={() => (empty ? add(undefined, { type: "text", text: "" }) : add(blocks.at(-1)!.id, { type: "text", text: "" }, true))}>
+        {empty ? "Type / for blocks" : compact ? "+ Add" : "+ Add a block"}
       </button>
       {empty && !compact && (
         <div className="page-starters">

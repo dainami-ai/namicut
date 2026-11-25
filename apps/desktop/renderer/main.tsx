@@ -1951,7 +1951,7 @@ function App() {
               )}
               {right === "page" && p && !home && !overview && (
                 <PagePanel
-                  key={p.id}
+                  key={"page-" + p.id}
                   projectId={p.id}
                   onOpenFull={() => {
                     setPageRequest(`${p.id}:${Date.now()}`);

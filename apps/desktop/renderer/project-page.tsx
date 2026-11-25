@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import { STAGES, type PublishDraft } from "../../../packages/project-core/home-types";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
-import { PageEditor, PageNotices, type PageDoc } from "./page-blocks";
+import { PageEditor, PageNotices, usePopup, type PageDoc } from "./page-blocks";
 
 function format(p: Project) {
   const { width: w, height: h } = p.canvas;
@@ -22,6 +22,21 @@ function ago(iso: string, now: number) {
   return new Date(iso).toLocaleDateString();
 }
 
+/** "+ Add" next to the app chips: a small menu with a tick for each app. */
+function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle: (a: PageApp) => void; onClose: () => void }) {
+  const ref = usePopup(true, onClose);
+  return (
+    <div className="page-popup page-app-menu" ref={ref} role="menu">
+      {PAGE_APPS.map((a) => (
+        <button key={a} role="menuitemcheckbox" aria-checked={madeFor.includes(a)} onClick={() => onToggle(a)}>
+          <span>{APP_NAMES[a]}</span>
+          {madeFor.includes(a) && <span className="page-menu-key">✓</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Overview → Page: the free-form page on the left, the Details card on the right. */
 export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft }: {
   project: Project;
@@ -34,12 +49,16 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   setDraft: (v: PublishDraft) => void;
 }) {
   const page = doc.page;
-  const [adding, setAdding] = useState(false);
+  const [apps, setApps] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
   const mine = page?.blocks.filter((b) => b.by === "user").length ?? 0;
   const madeFor = page?.madeFor ?? [];
-  const setApps = (apps: PageApp[]) => doc.edit([{ op: "madeFor", apps }]);
+  const toggle = (a: PageApp) =>
+    doc.edit([{ op: "madeFor", apps: madeFor.includes(a) ? madeFor.filter((x) => x !== a) : PAGE_APPS.filter((x) => x === a || madeFor.includes(x)) }]);
+  const brief = draft.brief;
+  const briefName = brief.split("/").at(-1);
+  const briefFolder = brief.slice(0, brief.length - (briefName?.length ?? 0)).replace(/\/$/, "");
   return (
     <div className="project-page-grid">
       <section className="project-page-doc" aria-label="Page">
@@ -53,49 +72,55 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
       </section>
       <aside className="project-summary page-details">
         <h2>Details</h2>
-        <label className="home-label">
-          Stage
-          <select value={draft.stage} disabled={stageDisabled} onChange={(e) => onStage(e.target.value)}>
-            {STAGES.map((s) => <option key={s}>{s}</option>)}
-          </select>
-        </label>
-        <div className="home-label">
-          Made for
-          <div className="page-apps">
-            {madeFor.map((a) => (
-              <button key={a} className="page-app on" title={`Remove ${APP_NAMES[a]}`} disabled={!page} onClick={() => setApps(madeFor.filter((x) => x !== a))}>
-                {APP_NAMES[a]}
-              </button>
-            ))}
-            {madeFor.length < PAGE_APPS.length && (
-              adding ? (
-                <select autoFocus aria-label="Add an app" value="" onBlur={() => setAdding(false)} onChange={(e) => { setApps([...madeFor, e.target.value as PageApp]); setAdding(false); }}>
-                  <option value="" disabled>Add an app…</option>
-                  {PAGE_APPS.filter((a) => !madeFor.includes(a)).map((a) => <option key={a} value={a}>{APP_NAMES[a]}</option>)}
-                </select>
-              ) : (
-                <button className="page-app add" aria-label="Add an app" title="Add an app" disabled={!page} onClick={() => setAdding(true)}>+</button>
-              )
-            )}
-          </div>
-        </div>
         <dl>
+          <div className="page-details-stage">
+            <dt>Stage</dt>
+            <dd>
+              <select aria-label="Stage" value={draft.stage} disabled={stageDisabled} onChange={(e) => onStage(e.target.value)}>
+                {STAGES.map((s) => <option key={s}>{s}</option>)}
+              </select>
+            </dd>
+          </div>
           <div><dt>Format</dt><dd>{format(project)}</dd></div>
           <div><dt>Blocks</dt><dd>{page ? `${page.blocks.length}${mine && mine !== page.blocks.length ? ` · ${mine} by you` : ""}` : "…"}</dd></div>
           <div><dt>Saved</dt><dd>{doc.status === "saving" ? "Saving…" : doc.status === "unsaved" ? "Unsaved" : ago(page?.updatedAt || "", now)}</dd></div>
         </dl>
-        <hr />
-        <span className="home-eyebrow">EXISTING OS BRIEF</span>
-        <p className="file-path">{draft.brief || "Link your existing brief or script document."}</p>
-        <div className="page-brief-actions">
-          {draft.brief && (
-            <button onClick={() => void act(() => window.nami.call("fileAction", { target: "brief", action: "open" }))}>Open brief ↗</button>
+        <section className="page-details-part">
+          <span className="home-eyebrow">MADE FOR</span>
+          <div className="page-apps">
+            {madeFor.map((a) => (
+              <span key={a} className="page-app">
+                {APP_NAMES[a]}
+                <button aria-label={`Remove ${APP_NAMES[a]}`} title={`Remove ${APP_NAMES[a]}`} disabled={!page} onClick={() => toggle(a)}>×</button>
+              </span>
+            ))}
+            <span className="page-app-add-wrap">
+              <button className="page-app-add" disabled={!page} aria-haspopup="menu" aria-expanded={apps} onClick={() => setApps(!apps)}>
+                {madeFor.length ? "+ Add" : "+ Add an app"}
+              </button>
+              {apps && <AppMenu madeFor={madeFor} onToggle={toggle} onClose={() => setApps(false)} />}
+            </span>
+          </div>
+        </section>
+        <section className="page-details-part">
+          <span className="home-eyebrow">OS BRIEF</span>
+          {brief ? (
+            <div className="page-brief" title={brief}>
+              <strong>{briefName}</strong>
+              {briefFolder && <small>{briefFolder}</small>}
+            </div>
+          ) : (
+            <p className="home-muted page-brief-empty">Link the brief or script doc this video comes from. NamiCut never changes it.</p>
           )}
-          <button disabled={busy || stageDisabled} onClick={() => void act(async () => { const v = await window.nami.call("chooseBrief"); if (v) setDraft(v); })}>
-            {draft.brief ? "Change…" : "Link brief…"}
-          </button>
-        </div>
-        <p className="home-muted">Linking never changes the file.</p>
+          <div className="page-brief-actions">
+            {brief && (
+              <button onClick={() => void act(() => window.nami.call("fileAction", { target: "brief", action: "open" }))}>Open ↗</button>
+            )}
+            <button disabled={busy || stageDisabled} onClick={() => void act(async () => { const v = await window.nami.call("chooseBrief"); if (v) setDraft(v); })}>
+              {brief ? "Change…" : "Link brief…"}
+            </button>
+          </div>
+        </section>
       </aside>
     </div>
   );
