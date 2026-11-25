@@ -229,6 +229,11 @@ final class CursorRecorder: @unchecked Sendable {
     var cursorIds: [Int: Int] = [:]
     var currentCursor = -1
     var ticks = 0
+    /// NamiCut's own process: its windows (e.g. the recorder bar) are noted at each click so the
+    /// editor can ignore those clicks for auto zoom. Optional `ignoreRects` in cursor.json v2.
+    var ownPid: Int32 = -1
+    var ignoreRects: [[String: Any]] = []
+    var stoppedAt: Int?
     var lastEvent: [CGEventType: Double] = [:]
     static let buttons: [(CGEventType, String, String)] = [
         (.leftMouseDown, "left", "down"), (.leftMouseUp, "left", "up"),
@@ -287,6 +292,9 @@ final class CursorRecorder: @unchecked Sendable {
             if at > (lastEvent[type] ?? 0) + 0.0005 {
                 lastEvent[type] = at
                 clicks.append(["t": max(0, takeTime(at)), "button": button, "type": kind, "x": x, "y": y])
+                if kind == "down", let rect = ownWindow(at: p) {
+                    ignoreRects.append(["t": max(0, takeTime(at)), "x": rect.0, "y": rect.1, "width": rect.2, "height": rect.3])
+                }
             }
         }
         let keyAt = now - CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
@@ -294,6 +302,16 @@ final class CursorRecorder: @unchecked Sendable {
         // Cursor image changes are rare; check about 30 times a second.
         ticks += 1
         if ticks % max(1, rate / 30) == 1 || currentCursor < 0 { checkCursor(now) }
+    }
+    /// The NamiCut window under a global point, normalized to the capture area.
+    func ownWindow(at p: CGPoint) -> (Double, Double, Double, Double)? {
+        guard ownPid > 0, let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for w in list where (w[kCGWindowOwnerPID as String] as? Int32) == ownPid {
+            guard let b = w[kCGWindowBounds as String] as? [String: Any], let r = CGRect(dictionaryRepresentation: b as CFDictionary), r.contains(p) else { continue }
+            let r5 = { (v: Double) in (v * 100_000).rounded() / 100_000 }
+            return (r5((r.minX - origin.minX) / origin.width), r5((r.minY - origin.minY) / origin.height), r5(r.width / origin.width), r5(r.height / origin.height))
+        }
+        return nil
     }
     func checkCursor(_ now: Double) {
         autoreleasepool {
@@ -311,6 +329,7 @@ final class CursorRecorder: @unchecked Sendable {
     func finish(directory: URL) throws {
         timer?.cancel(); timer = nil
         let doc: [String: Any] = try queue.sync {
+            let end = pausedAt.map { takeTime($0) } ?? takeTime(hostNow())
             let folder = directory.appendingPathComponent("cursors")
             var table: [[String: Any]] = []
             for c in cursorImages {
@@ -324,7 +343,8 @@ final class CursorRecorder: @unchecked Sendable {
             }
             return ["version": 2, "clock": "take", "timeUnit": "microseconds", "sampleRateHz": rate, "baked": baked,
                     "area": ["x": origin.minX, "y": origin.minY, "width": origin.width, "height": origin.height],
-                    "moves": moves, "clicks": clicks, "keys": keys, "cursors": table, "cursorChanges": cursorChanges]
+                    "moves": moves, "clicks": clicks, "keys": keys, "cursors": table, "cursorChanges": cursorChanges,
+                    "ignoreRects": ignoreRects, "end": max(0, end)]
         }
         try JSONSerialization.data(withJSONObject: doc).write(to: directory.appendingPathComponent("cursor.json"), options: .atomic)
     }
@@ -446,6 +466,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     var armed = false
     var cursorRecorder: CursorRecorder?
     var cursorBaked = true
+    var ownPid = -1
     var origin: CGRect = .zero
     // Live health: last time each source delivered anything, on the capture queue.
     var watchdog: DispatchSourceTimer?
@@ -522,6 +543,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         config.width = w; config.height = h
         config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(previewing ? 30 : screenFPS))
         cursorBaked = !(c["excludeCursor"] as? Bool ?? false)
+        ownPid = c["excludePid"] as? Int ?? -1
         config.queueDepth = previewing ? 3 : 6; config.showsCursor = cursorBaked
         let systemAudio = c["systemAudio"] as? Bool ?? false
         config.capturesAudio = false // Audio has its own app filter, independent of the recorded window.
@@ -615,6 +637,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         guard canArm else { throw CaptureError(message: "Capture stopped before recording started") }
         if previewing { emit(["event":"preview-ready", "width":w,"height":h, "fps":30, "screenFPS":screenFPS]); return }
         let pointer = CursorRecorder(origin: origin, startedHost: startedHost, baked: cursorBaked)
+        pointer.ownPid = Int32(ownPid)
         cursorRecorder = pointer; pointer.start()
         let health = DispatchSource.makeTimerSource(queue: queue); health.schedule(deadline: .now() + 0.5, repeating: 0.5)
         health.setEventHandler { [weak self] in self?.checkHealth() }
@@ -753,7 +776,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         let warnings = queue.sync { warningLog }
         let manifest: [String: Any] = ["screenFPS": screenFPS, "startedHost": startedHost, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorSampleRateHz": cursorRecorder?.rate ?? 0, "cursorError": cursorError ?? NSNull(), "systemAudioError": systemAudioError ?? NSNull(), "warnings": warnings, "files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
         try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted).write(to: directory.appendingPathComponent("capture.json"), options: .atomic)
-        emit(["event": "stopped", "files": files, "directory": directory.path, "cleanup":cleanup, "screenFPS": screenFPS, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "warnings": warnings]); stream = nil; audioStream = nil
+        emit(["event": "stopped", "files": files, "directory": directory.path, "cleanup":cleanup, "screenFPS": screenFPS, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorError": cursorError ?? NSNull(), "warnings": warnings]); stream = nil; audioStream = nil
     }
 }
 

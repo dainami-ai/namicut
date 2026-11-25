@@ -89,7 +89,7 @@ function sourceStill(asset: Project["assets"][number], time: number): Promise<St
   }
   return still;
 }
-function useStill(asset: Project["assets"][number] | undefined, time: number) {
+export function useStill(asset: Project["assets"][number] | undefined, time: number) {
   const [still, setStill] = useState<Still | null>(null);
   useEffect(() => {
     let alive = true;
@@ -102,7 +102,7 @@ function useStill(asset: Project["assets"][number] | undefined, time: number) {
   return still;
 }
 /** Draws `crop` (0..1 of the source) of a still to fill a canvas of the given aspect. */
-function StillCanvas({ still, crop, aspect, className, style, width = 220 }: {
+export function StillCanvas({ still, crop, aspect, className, style, width = 220 }: {
   still: Still | null; crop?: Rect; aspect: number; className?: string; style?: React.CSSProperties; width?: number;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -167,7 +167,7 @@ function FacePicker({ still, focus, onPick }: { still: Still | null; focus: { x:
   );
 }
 /** A slider that previews while dragging and saves one undo step when released. */
-function CommitSlider({ label, value, min, max, step, onCommit }: {
+export function CommitSlider({ label, value, min, max, step, onCommit }: {
   label: string; value: number; min: number; max: number; step: number; onCommit: (v: number) => unknown;
 }) {
   const [draft, setDraft] = useState<number | null>(null);

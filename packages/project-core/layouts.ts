@@ -2,6 +2,7 @@ import { backgroundFields, validateBackground } from "./backgrounds";
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
 import { layoutKinds, layoutStateAt, placeClip, glideWindows, SIZE_RANGE, SPLIT_RANGE } from "./layout-kinds";
+import { zoomStateAt, zoomedCrop } from "./zooms";
 const clone = <T>(v: T): T => structuredClone(v);
 export function layoutGaps(p: Project, end: number) {
   let start = 0;
@@ -39,16 +40,34 @@ export function evaluatedCanvas(p: Project, time: number): Project["canvas"] {
     if (layout[k] !== undefined) (canvas as any)[k] = layout[k];
   return canvas;
 }
+/**
+ * With `zoom` (default), a screen clip shows the zoomed part of its picture at `time`; with
+ * `effects` (default), the camera bubble shrinks/fades for zooms. Export turns either off where
+ * it applies them per frame itself.
+ */
 export function evaluatedClip(
   p: Project,
   clip: Clip,
   time: number,
+  options: { zoom?: boolean; effects?: boolean } = {},
 ): Clip & { layoutVisible?: boolean; layoutOpacity?: number } {
   const role = clip.trackId === "camera" ? "camera" : clip.trackId === "video" ? "screen" : undefined;
+  const zoom = role === "screen" && options.zoom !== false && !!p.zooms?.length;
+  const full = { x: 0, y: 0, width: 1, height: 1 };
   if (role) {
-    const state = layoutStateAt(p, time);
-    if (state) return placeClip(p, clip, state.frame[role], role);
+    const state = layoutStateAt(p, time, 0, options.effects !== false);
+    if (state) {
+      const placed = placeClip(p, clip, state.frame[role], role);
+      return zoom && state.kind !== "camera" ? { ...placed, crop: zoomedCrop(placed.crop || full, zoomStateAt(p, time)) } : placed;
+    }
   }
+  if (zoom) {
+    const evaluated = legacyClip(p, clip, time);
+    return { ...evaluated, crop: zoomedCrop(evaluated.crop || full, zoomStateAt(p, time)) };
+  }
+  return legacyClip(p, clip, time);
+}
+function legacyClip(p: Project, clip: Clip, time: number): Clip & { layoutVisible?: boolean } {
   const layout = evaluateLayout(p, time),
     source =
       clip.trackId === "camera"

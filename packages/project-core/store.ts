@@ -1,4 +1,6 @@
 import type { CaptureRole, TakeCapture } from "./capture-take";
+import { buildTrack, parseCursorFile } from "./cursor-data";
+import { autoZoomCandidates, zoomStyleOf, type AutoCandidate } from "./zooms";
 import { linkedReference, resolveAssetFile } from "./linked-media";
 import { compositionAudio } from "./composition-media";
 import { approvedFile, assetRoots } from "./asset-roots";
@@ -253,6 +255,17 @@ export class ProjectSession {
         ? [{ assetId: a.id, role: c.roles[a.name], startOffset: c.startOffsets[a.name] ?? 0 }] : []),
       ...(c.cursor ? { cursor: c.cursor } : {}),
     };
+    // Opt-in: zooms from the take's clicks land in the same transaction (one undo step).
+    let zooms: AutoCandidate[] | undefined;
+    const screen = capture?.sources.find((s) => s.role === "screen"), screenAsset = assets.find((a) => a.id === screen?.assetId);
+    if (capture?.cursor && screen && screenAsset && zoomStyleOf(this.project).autoNewRecordings) {
+      try {
+        const file = parseCursorFile(JSON.parse(await fs.readFile(path.resolve(d, capture.cursor.path), "utf8")));
+        const track = buildTrack(file, { assetId: screenAsset.id, startOffset: screen.startOffset, duration: screenAsset.duration,
+          width: screenAsset.width, height: screenAsset.height, baked: capture.cursor.baked, lost: capture.cursor.lost });
+        zooms = autoZoomCandidates(track, zoomStyleOf(this.project).defaultLevel);
+      } catch {}
+    }
     return this.commit(
       {
         type: "import",
@@ -261,6 +274,7 @@ export class ProjectSession {
         takeId: options.takeId,
         sceneId: options.sceneId,
         ...(capture ? { capture } : {}),
+        ...(zooms?.length ? { zooms } : {}),
       },
       revision,
       {projectId:id,directory:d},

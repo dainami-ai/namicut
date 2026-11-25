@@ -955,6 +955,8 @@ import "./caption-export-timing.test";
 
 import "./layouts.test";
 import "./layout-kinds.test";
+import "./zooms.test";
+import "./export-zoom.test";
 
 import "./static-render.test";
 
