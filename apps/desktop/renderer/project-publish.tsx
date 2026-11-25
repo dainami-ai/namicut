@@ -46,21 +46,31 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
   );
 }
 
-/** A textarea that grows with its text, with a character count under it. */
-function Text({ value, max, label, rows = 3, onChange }: { value: string; max: number; label: string; rows?: number; onChange: (v: string) => void }) {
+/** A textarea that grows with its text. */
+function Area({ value, minRows = 1, ...rest }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string; minRows?: number }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "0";
-    el.style.height = Math.max(el.scrollHeight, rows * 20 + 18) + "px";
+    el.style.height = Math.max(el.scrollHeight + 2, minRows * 20 + 16) + "px";
   }, [value]);
+  return <textarea ref={ref} rows={minRows} value={value} {...rest} />;
+}
+
+/** The app's main text, with a footer row: an action on the left, the character count on the right. */
+function Text({ value, max, label, rows = 3, onChange, footer }: { value: string; max: number; label: string; rows?: number; onChange: (v: string) => void; footer?: React.ReactNode }) {
   return (
-    <label className="pack-field">
-      <span>{label}</span>
-      <textarea ref={ref} value={value} maxLength={max} onChange={(e) => onChange(e.target.value)} />
-      <small className={value.length > max * 0.95 ? "warn" : ""}>{value.length} / {max}</small>
-    </label>
+    <div className="pack-field">
+      <label className="pack-field-label">
+        <span>{label}</span>
+        <Area value={value} maxLength={max} minRows={rows} onChange={(e) => onChange(e.target.value)} />
+      </label>
+      <div className="pack-field-foot">
+        {footer}
+        <small className={value.length > max * 0.95 ? "warn" : ""}>{value.length} / {max}</small>
+      </div>
+    </div>
   );
 }
 
@@ -74,7 +84,7 @@ function VideoPicker({ pack, delivery, edit, previewURL }: { pack: Pack; deliver
   const chosen = videos.find((r) => r.id === pack.videoExportId);
   const row = (r: ExportRecord) => (
     <>
-      <video className="pack-thumb" src={previewURL(r) + "#t=0.5"} preload="metadata" muted />
+      <video className={`pack-thumb ${r.width >= r.height ? "wide" : ""}`} src={previewURL(r) + "#t=0.5"} preload="metadata" muted />
       <span className="pack-video-text">
         <b>{fileName(r)}</b>
         <small>{r.id === delivery.finalExportId ? "Final · " : ""}{r.width} × {r.height} · {time(r.duration)}{r.bytes ? ` · ${size(r.bytes)}` : ""}</small>
@@ -141,7 +151,7 @@ function Covers({ pack, projectId, video, vertical, edit, replace, setError, pre
                 <button role="menuitem" onClick={() => {
                   setMenu(false);
                   void navigator.clipboard?.writeText("Make 3 cover options for this video and add them to the NamiCut Publishing pack.");
-                }}><span>Ask your agent</span><span className="page-menu-key">copies a prompt</span></button>
+                }}><span className="pack-menu-two"><span>Ask your agent</span><small>Copies a prompt to paste in your chat</small></span></button>
               </div>
             )}
           </div>
@@ -202,8 +212,9 @@ function Titles({ pack, edit }: { pack: Pack; edit: (ops: PackOp[]) => void }) {
 function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: (ops: PackOp[]) => void }) {
   const rules = APP_RULES[a.app];
   const set = (v: Partial<PackApp>) => edit([{ op: "app.set", app: a.app, ...v } as PackOp]);
+  const side = !!rules.privacy || a.app === "youtube" || a.app === "pinterest" || a.app === "tiktok";
   return (
-    <div className="pack-app-body">
+    <div className={`pack-app-body ${side ? "" : "single"}`}>
       <div className="pack-app-main">
         {rules.title && (
           <label className="pack-field">
@@ -214,36 +225,38 @@ function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: (ops: PackOp
             </select>
           </label>
         )}
-        <Text label={rules.field} max={rules.text} rows={a.app === "youtube" ? 5 : 3} value={a.text} onChange={(text) => set({ text })} />
+        <Text label={rules.field} max={rules.text} rows={a.app === "youtube" ? 5 : 3} value={a.text} onChange={(text) => set({ text })}
+          footer={<button className="pack-remove-app" onClick={() => edit([{ op: "app.remove", app: a.app }])}>Remove {rules.label}</button>} />
       </div>
-      <div className="pack-app-side">
-        {rules.privacy && (
-          <label className="pack-field">
-            <span>Privacy</span>
-            <select value={a.privacy ?? rules.privacy[0]} onChange={(e) => set({ privacy: e.target.value })}>
-              {rules.privacy.map((p) => <option key={p}>{p}</option>)}
-            </select>
-          </label>
-        )}
-        {a.app === "youtube" && (
-          <label className="pack-field">
-            <span>Tags</span>
-            <input value={a.extra?.tags ?? ""} maxLength={500} placeholder="claude, email marketing" onChange={(e) => set({ extra: { ...a.extra, tags: e.target.value } })} />
-          </label>
-        )}
-        {a.app === "pinterest" && (
-          <label className="pack-field">
-            <span>Link</span>
-            <input value={a.extra?.link ?? ""} maxLength={2000} placeholder="https://…" onChange={(e) => set({ extra: { ...a.extra, link: e.target.value } })} />
-          </label>
-        )}
-        {(a.app === "youtube" || a.app === "tiktok") && (
-          <label className="home-check pack-check">
-            <input type="checkbox" checked={!!a.aiLabel} onChange={(e) => set({ aiLabel: e.target.checked })} /> Made with AI
-          </label>
-        )}
-        <button className="pack-remove-app" onClick={() => edit([{ op: "app.remove", app: a.app }])}>Remove {APP_RULES[a.app].label}</button>
-      </div>
+      {side && (
+        <div className="pack-app-side">
+          {rules.privacy && (
+            <label className="pack-field">
+              <span>Privacy</span>
+              <select value={a.privacy ?? rules.privacy[0]} onChange={(e) => set({ privacy: e.target.value })}>
+                {rules.privacy.map((p) => <option key={p}>{p}</option>)}
+              </select>
+            </label>
+          )}
+          {a.app === "youtube" && (
+            <label className="pack-field">
+              <span>Tags</span>
+              <Area value={a.extra?.tags ?? ""} maxLength={500} placeholder="claude, email marketing" onChange={(e) => set({ extra: { ...a.extra, tags: e.target.value.replace(/\n/g, " ") } })} />
+            </label>
+          )}
+          {a.app === "pinterest" && (
+            <label className="pack-field">
+              <span>Link</span>
+              <input value={a.extra?.link ?? ""} maxLength={2000} placeholder="https://…" onChange={(e) => set({ extra: { ...a.extra, link: e.target.value } })} />
+            </label>
+          )}
+          {(a.app === "youtube" || a.app === "tiktok") && (
+            <label className="home-check pack-check">
+              <input type="checkbox" checked={!!a.aiLabel} onChange={(e) => set({ aiLabel: e.target.checked })} /> Made with AI
+            </label>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -278,7 +291,9 @@ function Apps({ pack, vertical, edit }: { pack: Pack; vertical: boolean; edit: (
         {rest.length > 0 && (
           <div className="pack-menu-wrap pack-add-app-wrap" ref={ref}>
             <button className="pack-add-app" aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-              <span>+ Add app</span><small>{rest.map((x) => APP_RULES[x].label).join(" · ")}</small>
+              <span className="pack-add-plus" aria-hidden="true">+</span>
+              <span className="pack-app-name">Add app</span>
+              <small>{rest.map((x) => APP_RULES[x].label).join(" · ")}</small>
             </button>
             {adding && (
               <div className="page-popup pack-add-menu up" role="menu">
@@ -320,7 +335,7 @@ function More({ doc, pack }: { doc: PackDoc; pack: Pack }) {
     ) : null;
   return (
     <section className="pack-sec">
-      <div className="pack-sec-h"><h3>More</h3><small>Any blocks. Not sent unless tagged to an app (⋮⋮ menu).</small></div>
+      <div className="pack-sec-h"><h3>More</h3><small>Any blocks. Only sent with the apps you tag it to.</small></div>
       <div className="pack-more-box">
         <PageEditor doc={blocksDoc} starters={false} extraMenu={menu} badge={badge}
           emptyHint={<p className="home-muted page-agent-hint">A pinned comment, hashtags to reuse, notes for your agent…</p>} />
@@ -359,7 +374,7 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
         </div>
         {!empty && (
           <div className="pack-menu-wrap" ref={copyRef}>
-            <button className="pack-copy-all" aria-haspopup="menu" aria-expanded={copyMenu} onClick={() => setCopyMenu(!copyMenu)}>Copy all <span aria-hidden="true">▾</span></button>
+            <button className="pack-copy-all" aria-haspopup="menu" aria-expanded={copyMenu} onClick={() => setCopyMenu(!copyMenu)}>Copy all <span className="pack-caret small" aria-hidden="true" /></button>
             {copyMenu && (
               <div className="page-popup pack-copy-menu" role="menu">
                 <button role="menuitem" onClick={() => { setCopyMenu(false); void act(() => window.nami.call("copyPublish", { text: text() })); }}><span>Copy publishing text</span></button>

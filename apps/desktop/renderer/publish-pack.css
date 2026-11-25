@@ -623,3 +623,171 @@ button.pack-add-app:hover {
 .pack-video-text b.placeholder {
   font-family: inherit;
 }
+
+/* ---------- Alignment pass ---------- */
+/* Copy all: a small chevron, centred on the text */
+.pack-copy-all {
+  align-items: center;
+}
+.pack-caret.small {
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 3px 4px;
+}
+/* Video: the open list lines up exactly with the closed box */
+button.pack-video {
+  min-height: 66px;
+}
+.pack-thumb.wide {
+  width: 64px;
+  height: 36px;
+}
+.pack-video-menu {
+  padding: 0;
+  gap: 0;
+  overflow: hidden auto;
+}
+.page-popup button.pack-video-option {
+  min-height: 64px;
+  padding: 8px 12px 8px 8px;
+  border-radius: 0;
+}
+.pack-video-menu hr {
+  margin: 0;
+}
+.pack-video-menu > button:not(.pack-video-option) {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 0;
+}
+/* Covers: the add tile is exactly a cover's size; remove sits inside the picture */
+button.pack-cover-add {
+  aspect-ratio: auto;
+  height: 136px;
+}
+.pack-covers.wide button.pack-cover-add {
+  aspect-ratio: auto;
+  height: 78px;
+}
+.pack-cover .pack-x {
+  top: 8px;
+  right: 8px;
+  border-color: transparent;
+  background: #000a;
+  color: #eee;
+}
+.pack-cover .pack-x:hover {
+  background: #000d;
+}
+.pack-menu-two {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pack-menu-two small {
+  color: #8c8c8c;
+  font-size: 10.5px;
+}
+.pack-add-menu {
+  width: 240px;
+}
+/* Fields: one height for inputs and dropdowns */
+.pack-field input,
+.pack-field select {
+  height: 34px;
+  min-height: 34px;
+}
+.pack-field textarea {
+  min-height: 34px;
+  padding: 7px 10px;
+}
+.pack-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pack-field-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 18px;
+}
+.pack-field-foot small {
+  margin-left: auto;
+  align-self: center;
+}
+button.pack-remove-app {
+  margin: 0;
+  align-self: center;
+}
+.pack-app-body {
+  grid-template-columns: minmax(0, 1fr) 200px;
+}
+.pack-app-body.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pack-app-side {
+  gap: 12px;
+}
+.pack-check {
+  min-height: 34px;
+  align-items: center;
+}
+/* Add app: same columns as an app row */
+button.pack-add-app {
+  display: grid;
+  grid-template-columns: 22px 118px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+}
+.pack-add-plus {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed #ffffff30;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1;
+}
+button.pack-add-app .pack-app-name {
+  font-weight: 500;
+}
+/* More: text lines up with the app names above; handles sit in the box's left margin */
+.pack-more-box {
+  padding: 8px 16px 10px 48px;
+}
+.pack-more-box .page-gutter {
+  left: -45px;
+}
+/* The app tag sits on the right of the note's first line, not above it */
+.page-badge-row {
+  position: absolute;
+  right: 0;
+  top: var(--g);
+  height: 22px;
+  align-items: center;
+}
+.page-block:has(> .page-badge-row) > .page-body {
+  padding-right: 150px;
+}
+.pack-for {
+  margin: 0;
+  height: 22px;
+  padding: 0 2px 0 8px;
+}
+.pack-for .page-mini {
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+}
+@media (max-width: 1200px) {
+  .pack-app-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  button.pack-add-app {
+    grid-template-columns: 22px auto minmax(0, 1fr);
+  }
+}
