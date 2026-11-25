@@ -272,7 +272,9 @@ export async function exportProject(
     const main = exact ? `exact${next}` : layer;
     if (exact) filters.push(`[${layer}]settb=1/1000000[${main}]`);
     filters.push(
-      `[${main}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start-offset)})*lt(t,${seconds(end-offset)})'${exact ? `,settb=1/${fps}` : ""}[${next}]`,
+      // Bounds sit half a microsecond early: a frame exactly on a piece start reads as t=2.1999…
+      // in floating point and would otherwise fall in neither piece (a blank frame).
+      `[${main}][${visual}]overlay=x='${x}':y='${y}':eof_action=pass:repeatlast=0:enable='gte(t,${seconds(start-offset)-5e-7})*lt(t,${seconds(end-offset)-5e-7})'${exact ? `,settb=1/${fps}` : ""}[${next}]`,
     );
     layer = next;
   };
@@ -442,13 +444,15 @@ export async function exportProject(
           const chrome = await chromeFile(c, rw, rh, cache);
           if (chrome) {
             const cv = input++;
+            // Two frames longer than the piece: with shortest=1 a chrome input that ends with the
+            // piece cut off its last picture frame (a blank frame where a glide or layout began).
             args.push(
               "-loop",
               "1",
               "-framerate",
               String(fps),
               "-t",
-              String(seconds(end - start)),
+              String(seconds(end - start) + 2 / fps),
               "-i",
               chrome,
             );

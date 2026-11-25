@@ -1,10 +1,12 @@
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
-import { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   type Project,
   type LayoutSegment,
   type LayoutSource,
   type Command,
+  type Clip,
+  type Rect,
 } from "../../../packages/project-core/index";
 import { evaluatedCanvas } from "../../../packages/project-core/layouts";
 import {
@@ -18,13 +20,14 @@ import {
   clipAspect,
   computeLayout,
   defaultBubble,
+  DEFAULT_CAMERA_FOCUS,
+  placeClip,
   effectiveSplit,
   inheritsDefault,
   isPortrait,
   kindLabel,
   SIZE_RANGE,
   SPLIT_RANGE,
-  type Box,
   type LayoutFrame,
   type LayoutKind,
 } from "../../../packages/project-core/layout-kinds";
@@ -56,24 +59,111 @@ function thumbnailBackground(v: BackgroundValue) {
         });
 }
 const KIND_ORDER: LayoutKind[] = ["screen", "bubble", "side", "camera"];
-/** A small picture of a computed layout, drawn from the same geometry as the video. */
-function KindThumbnail({ frame, kind, width, height, background }: {
-  frame: LayoutFrame; kind: LayoutKind; width: number; height: number; background: string;
+type Still = { image: CanvasImageSource; width: number; height: number };
+const stills = new Map<string, Promise<Still>>();
+/** One decoded frame of a source, shared by every tile that shows it. */
+function sourceStill(asset: Project["assets"][number], time: number): Promise<Still> {
+  const key = `${asset.id}@${time.toFixed(2)}`;
+  let still = stills.get(key);
+  if (!still) {
+    const url = `nami-media://asset/${encodeURIComponent(asset.id)}`;
+    still = new Promise<Still>((resolve, reject) => {
+      if (asset.kind === "image") {
+        const img = new Image();
+        img.onload = () => resolve({ image: img, width: img.naturalWidth, height: img.naturalHeight });
+        img.onerror = reject;
+        img.src = url;
+        return;
+      }
+      const v = document.createElement("video");
+      v.muted = true;
+      v.preload = "auto";
+      v.onloadedmetadata = () => (v.currentTime = Math.min(time, Math.max(0, v.duration - 0.05)));
+      v.onseeked = () => resolve({ image: v, width: v.videoWidth, height: v.videoHeight });
+      v.onerror = reject;
+      v.src = url;
+    });
+    still.catch(() => stills.delete(key));
+    stills.set(key, still);
+    if (stills.size > 12) stills.delete(stills.keys().next().value!);
+  }
+  return still;
+}
+function useStill(asset: Project["assets"][number] | undefined, time: number) {
+  const [still, setStill] = useState<Still | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setStill(null);
+    if (asset && asset.kind !== "audio") void sourceStill(asset, time).then((v) => alive && setStill(v), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [asset?.id, time]);
+  return still;
+}
+/** Draws `crop` (0..1 of the source) of a still to fill a canvas of the given aspect. */
+function StillCanvas({ still, crop, aspect, className, style, width = 220 }: {
+  still: Still | null; crop?: Rect; aspect: number; className?: string; style?: React.CSSProperties; width?: number;
 }) {
-  const box = (b: Box) => ({
-    left: (b.x / width) * 100 + "%", top: (b.y / height) * 100 + "%",
-    width: (b.w / width) * 100 + "%", height: (b.h / height) * 100 + "%",
-    borderRadius: `${(b.r / b.w) * 100}% / ${(b.r / b.h) * 100}%`,
-  });
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || !still) return;
+    const r = crop || { x: 0, y: 0, width: 1, height: 1 }, scale = window.devicePixelRatio || 1;
+    c.width = Math.max(2, Math.round(width * scale));
+    c.height = Math.max(2, Math.round((width / aspect) * scale));
+    c.getContext("2d")!.drawImage(still.image, r.x * still.width, r.y * still.height, r.width * still.width, r.height * still.height, 0, 0, c.width, c.height);
+  }, [still, crop?.x, crop?.y, crop?.width, crop?.height, aspect, width]);
+  return <canvas ref={ref} className={className} style={style} />;
+}
+/** A real mini preview of a layout: the project's own frames and background, same geometry as the video. */
+function KindThumbnail({ project, frame, kind, background, sources }: {
+  project: Project; frame: LayoutFrame; kind: LayoutKind; background: string;
+  sources: Record<"screen" | "camera", { clip?: Clip; still: Still | null }>;
+}) {
+  const { width: W, height: H } = project.canvas;
+  const layer = (role: "screen" | "camera") => {
+    const b = frame[role];
+    if (b.o < 0.5 || (role === "camera" && kind === "screen") || (role === "screen" && kind === "camera")) return null;
+    const style: React.CSSProperties = {
+      left: (b.x / W) * 100 + "%", top: (b.y / H) * 100 + "%", width: (b.w / W) * 100 + "%", height: (b.h / H) * 100 + "%",
+      borderRadius: `${(b.r / b.w) * 100}% / ${(b.r / b.h) * 100}%`,
+    };
+    const { clip, still } = sources[role];
+    if (clip && still) {
+      const placed = placeClip(project, clip, b, role);
+      return <StillCanvas key={role} className={"tile-layer " + role} style={style} still={still} crop={placed.crop} aspect={b.w / b.h} width={Math.max(24, (b.w / W) * 220)} />;
+    }
+    return (
+      <i key={role} className={"tile-layer placeholder " + role} style={style}>
+        {role === "camera"
+          ? <svg viewBox="0 0 30 34" aria-hidden="true"><circle cx="15" cy="11" r="7" /><path d="M2 34v-5c0-12 26-12 26 0v5Z" /></svg>
+          : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 2 15 11-7 1-3 7Z" /></svg>}
+      </i>
+    );
+  };
   return (
-    <span className="kind-thumbnail" style={{ aspectRatio: width / height, background: `${background} center / cover no-repeat` }}>
-      {frame.screen.o > 0.5 && <i className="screen" style={box(frame.screen)} />}
-      {kind !== "screen" && frame.camera.o > 0.5 && (
-        <i className="camera" style={box(frame.camera)}>
-          <svg viewBox="0 0 30 34" aria-hidden="true"><circle cx="15" cy="11" r="7" /><path d="M2 34v-5c0-12 26-12 26 0v5Z" /></svg>
-        </i>
-      )}
+    <span className="kind-thumbnail" style={{ aspectRatio: W / H, background: `${background} center / cover no-repeat` }}>
+      {layer("screen")}
+      {layer("camera")}
     </span>
+  );
+}
+/** Click the face in the camera picture; crops keep that point in frame. */
+function FacePicker({ still, focus, onPick }: { still: Still | null; focus: { x: number; y: number }; onPick: (p: { x: number; y: number }) => unknown }) {
+  if (!still) return null;
+  const aspect = still.width / still.height;
+  return (
+    <button className="face-picker" aria-label="Camera face point" title="Click the face to keep it in frame"
+      style={{ aspectRatio: aspect }}
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        const round = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 100) / 100;
+        void onPick({ x: round((e.clientX - r.left) / r.width), y: round((e.clientY - r.top) / r.height) });
+      }}>
+      <StillCanvas still={still} aspect={aspect} width={150} />
+      <i style={{ left: focus.x * 100 + "%", top: focus.y * 100 + "%" }} />
+    </button>
   );
 }
 /** A slider that previews while dragging and saves one undo step when released. */
@@ -131,6 +221,19 @@ export function LayoutPanel({
   const frameOf = (k: LayoutKind, o: Partial<LayoutSegment> = {}) => computeLayout(k, o, style, W, H, aspects);
   const frame = kind ? frameOf(kind, options) : undefined;
   const thumbBackground = thumbnailBackground(evaluatedCanvas(project, start));
+  // One still per source at the section start, shared by the tiles and the face picker.
+  const sourceAt = (role: "screen" | "camera") => {
+    const clip = layoutSourceClip(project, role, start, end);
+    const at = clip ? clip.in + (Math.max(start, clip.start) - clip.start) * (clip.speed ?? 1) : 0;
+    return { clip, asset: project.assets.find((a) => a.id === clip?.assetId), time: Math.round(at / 1e4) / 100 };
+  };
+  const screenSource = sourceAt("screen"), cameraSource = sourceAt("camera");
+  const screenStill = useStill(screenSource.asset, screenSource.time),
+    cameraStill = useStill(cameraSource.asset, cameraSource.time);
+  const sources = {
+    screen: { clip: screenSource.clip, still: screenStill },
+    camera: { clip: cameraSource.clip, still: cameraStill },
+  };
   // Picking a kind replaces a Custom section's rectangles and keeps nothing kind-specific.
   const pick = (k: LayoutKind) => change({
     kind: k, name: kindLabel(k, portrait), screen: undefined, camera: undefined,
@@ -165,12 +268,12 @@ export function LayoutPanel({
             disabled={!can[k]}
             title={can[k] ? kindLabel(k, portrait) : k === "camera" ? "No camera in this section" : k === "screen" ? "No screen in this section" : "Needs screen and camera in this section"}
             onClick={() => (target?.kind === k ? undefined : pick(k))}>
-            <KindThumbnail frame={frameOf(k, kind === k ? options : {})} kind={k} width={W} height={H} background={thumbBackground} />
+            <KindThumbnail project={project} frame={frameOf(k, kind === k ? options : {})} kind={k} background={thumbBackground} sources={sources} />
             <span>{kindLabel(k, portrait)}</span>
           </button>
         ))}
       </div>
-      {kind && frame && (kind === "bubble" || kind === "side") && (
+      {kind && frame && kind !== "screen" && (
         <section className="layout-group" aria-label="Camera">
           <h3>Camera</h3>
           {kind === "bubble" && (
@@ -227,7 +330,13 @@ export function LayoutPanel({
               </label>
             </>
           )}
-          {target?.kind && (
+          {cameraStill && (
+            <div className="control-row face-row">
+              <span>Face<small>Click it to keep it in frame</small></span>
+              <FacePicker still={cameraStill} focus={style.cameraFocus ?? DEFAULT_CAMERA_FOCUS} onPick={(cameraFocus) => styleChange({ cameraFocus })} />
+            </div>
+          )}
+          {target?.kind && kind !== "camera" && (
             <div className="layout-group-actions">
               <button disabled={target.position === undefined && target.cameraFirst === undefined && target.split === undefined}
                 onClick={() => change({ position: undefined, cameraFirst: undefined, split: undefined })}>Reset</button>

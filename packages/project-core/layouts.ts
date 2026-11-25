@@ -232,7 +232,9 @@ export function validateLayouts(p: Project) {
   if (style !== undefined)
     ok(
       style && typeof style === "object" &&
-        Object.keys(style).every((k) => ["padded", "auto", "cameraShape", "cameraSize"].includes(k)) &&
+        Object.keys(style).every((k) => ["padded", "auto", "cameraShape", "cameraSize", "cameraFocus"].includes(k)) &&
+        (style.cameraFocus === undefined ||
+          (!!style.cameraFocus && [style.cameraFocus.x, style.cameraFocus.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1))) &&
         [undefined, true, false].includes(style.padded) &&
         [undefined, true, false].includes(style.auto) &&
         [undefined, "rounded", "circle"].includes(style.cameraShape) &&

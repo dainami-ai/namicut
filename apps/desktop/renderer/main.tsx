@@ -126,6 +126,11 @@ function canvasBackground(canvas: Project["canvas"]) {
   return backdropStyle(canvas);
 }
 const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
+/** A library wallpaper's image that no clip uses: it belongs to Canvas, not to the sources list. */
+function wallpaperOnly(p: Project, id: string) {
+  const sets = [p.canvas.wallpaperSet, ...(p.layouts || []).map((l) => l.wallpaperSet)];
+  return sets.some((w) => w && Object.values(w.assets).includes(id)) && !p.clips.some((c) => c.assetId === id);
+}
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
     chevron: <path d="m9 5 7 7-7 7" />,
@@ -1849,7 +1854,7 @@ function App() {
                     ALL SOURCES <span>{p?.takes.length || 0} takes</span>
                   </div>
                   <div className="asset-list">
-                    {p?.assets.map((a) => (
+                    {p?.assets.filter((a) => !wallpaperOnly(p, a.id)).map((a) => (
                       <button
                         className="asset-card"
                         key={a.id}

@@ -34,6 +34,7 @@ import {
   backgroundPresets,
   bundledWallpaperFile,
   importWallpaper,
+  addDefaultWallpaper,
 } from "./background-library";
 import {
   wallpaperFormats,
@@ -126,6 +127,7 @@ import {
   binary,
   confined,
   run,
+  setNewProjectSetup,
 } from "../../packages/project-core/store";
 import {
   readLibraries,
@@ -187,6 +189,8 @@ protocol.registerSchemesAsPrivileged([
 let libraries: Library[] = [];
 let pythonPath = process.env.NAMI_PYTHON || "/usr/bin/python3";
 const store = new ProjectStore();
+// Layout redesign: new projects start on the default premium wallpaper.
+setNewProjectSetup((directory, p) => addDefaultWallpaper(path.join(__dirname, "wallpapers"), directory, p));
 const agents = new AgentSessions();
 const frames = new FrameService(
   process.execPath,
@@ -430,7 +434,7 @@ function state(s: ProjectStore = store) {
       },
       crop: "normalized source rectangle",
       layout:
-        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id?,at} (omit id to split a default gap into two inherited sections atomically); layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Prefer computed layouts: kind screen|bubble|side|camera (side becomes stacked on portrait canvases) with optional position {x,y} 0..1 (bubble anchor), cameraFirst (camera left/top), split 0.2..0.75 (camera share), transitionIn glide|cut (default glide: a 0.8 s spring from the previous layout); null clears an option. layoutStyle {value:{padded?,cameraShape?:rounded|circle,cameraSize?:0.6..1.6}} is project-wide; layoutApplyAll {id} copies position/side/split to sections of the same kind. Sections with screen/camera rectangles are Custom (older). Uncovered ranges use the automatic layout when layoutStyle.auto, else base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
+        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id?,at} (omit id to split a default gap into two inherited sections atomically); layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Prefer computed layouts: kind screen|bubble|side|camera (side becomes stacked on portrait canvases) with optional position {x,y} 0..1 (bubble anchor), cameraFirst (camera left/top), split 0.2..0.75 (camera share), transitionIn glide|cut (default glide: a 0.8 s spring from the previous layout); null clears an option. layoutStyle {value:{padded?,cameraShape?:rounded|circle,cameraSize?:0.6..1.6,cameraFocus?:{x,y} 0..1 (face point kept in frame when the camera is cropped; default 0.5,0.4)}} is project-wide; layoutApplyAll {id} copies position/side/split to sections of the same kind. Sections with screen/camera rectangles are Custom (older). Uncovered ranges use the automatic layout when layoutStyle.auto, else base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
       recording: "human-controlled desktop selection",
       exports: {
         jobs:"editor_export_submit {projectId,revision,options?,range?:{start,end},idempotencyKey?}; returns durable job id immediately. editor_export_status/list/cancel/retry. Range is inclusive start, exclusive end in microseconds. Editing remains available. editor_export waits for completion for legacy callers.",

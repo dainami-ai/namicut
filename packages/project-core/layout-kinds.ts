@@ -10,8 +10,11 @@ export type LayoutStyle = {
   padded?: boolean;
   cameraShape?: "rounded" | "circle";
   cameraSize?: number;
+  /** Point of the camera picture (0..1) kept in frame when it is cropped: the face. */
+  cameraFocus?: { x: number; y: number };
   auto?: boolean;
 };
+export const DEFAULT_CAMERA_FOCUS = { x: 0.5, y: 0.4 };
 /** Per-section options. Absent means the default for the kind and canvas. */
 export type LayoutOptions = {
   /** Bubble anchor, 0..1 across the free space of the canvas. */
@@ -269,9 +272,9 @@ export function placeClip(p: Project, clip: Clip, box: Box, role: "screen" | "ca
   const aspect = clipAspect(p, clip);
   // Edge-to-edge pictures carry no shadow or stroke.
   const edge = box.r < 0.5 && (box.w >= W - 1 || box.h >= H - 1);
-  // Cameras keep the face in frame: the default focus is the upper middle.
+  // Cameras keep the face in frame: the project's face point, else the upper middle.
   const crop = aspect
-    ? coverCrop(base, aspect, box.w / box.h, role === "camera" ? { x: 0.5, y: 0.4 } : { x: 0.5, y: 0.5 })
+    ? coverCrop(base, aspect, box.w / box.h, role === "camera" ? p.layoutStyle?.cameraFocus ?? DEFAULT_CAMERA_FOCUS : { x: 0.5, y: 0.5 })
     : clip.crop;
   return {
     ...clip,

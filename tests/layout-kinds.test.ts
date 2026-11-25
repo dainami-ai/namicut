@@ -210,3 +210,54 @@ test("dragging the bubble snaps to the nearest spot and resizing changes the pro
   assert.deepEqual(bigger.position, { x: 0.5, y: 1 });
   assert.equal(bigger.size, 1.4);
 });
+
+test("the camera face point decides the crop, and stays valid", () => {
+  let p = project();
+  const camera = () => evaluatedClip(p, p.clips.find((c) => c.trackId === "camera")!, ticks(1)).crop!;
+  const centred = camera();
+  assert(near(centred.x + centred.width / 2, 0.5, 0.001), "default keeps the upper middle");
+  p = apply(p, { type: "layoutStyle", value: { cameraFocus: { x: 0.6, y: 0.3 } } }, p.revision);
+  const face = camera();
+  assert(near(face.x + face.width / 2, 0.6, 0.001), "crop centres on the face");
+  assert.throws(() => apply(p, { type: "layoutStyle", value: { cameraFocus: { x: 2, y: 0 } } }, p.revision), /style/);
+});
+
+test("new projects get the default premium wallpaper copied in", async () => {
+  const { addDefaultWallpaper } = await import("../apps/desktop/background-library");
+  const { DEFAULT_WALLPAPER, premiumWallpapers } = await import("../packages/project-core/wallpaper-library");
+  const { mkdtemp, mkdir, stat, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  assert(premiumWallpapers.some((w) => w.id === DEFAULT_WALLPAPER), "the constant names a library design");
+  const dir = await mkdtemp(path.join(tmpdir(), "namicut-wallpaper-"));
+  try {
+    await mkdir(path.join(dir, "media"));
+    const p = createProject("New");
+    await addDefaultWallpaper(path.resolve("assets/wallpapers"), dir, p);
+    validate(p);
+    assert.equal(p.canvas.wallpaperSet?.id, DEFAULT_WALLPAPER);
+    assert.equal(p.assets.length, 4);
+    for (const a of p.assets) assert((await stat(path.join(dir, a.path))).size > 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("exports take premium wallpaper images along", async () => {
+  const { planSnapshot } = await import("../packages/export/snapshot");
+  const { addDefaultWallpaper } = await import("../apps/desktop/background-library");
+  const { mkdtemp, mkdir, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const dir = await mkdtemp(path.join(tmpdir(), "namicut-snapshot-"));
+  try {
+    await mkdir(path.join(dir, "media"));
+    const p = createProject("Snapshot");
+    await addDefaultWallpaper(path.resolve("assets/wallpapers"), dir, p);
+    const { files } = await planSnapshot(p, dir, [], { start: 0, end: ticks(1) });
+    for (const id of Object.values(p.canvas.wallpaperSet!.assets))
+      assert(files.some((f) => f.target.startsWith(`media/${id}.`)), "wallpaper " + id);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

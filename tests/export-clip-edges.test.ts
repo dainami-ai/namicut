@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
-import { createProject } from "../packages/project-core/index";
+import { apply, createProject } from "../packages/project-core/index";
 import { binary } from "../packages/project-core/store";
 import { exportFrameCount } from "../packages/project-core/frames";
 import { exportProject } from "../packages/motion/export";
@@ -94,6 +94,37 @@ test("Video crop and contain fit keep exact geometry when scaled before RGBA", a
     for (const x of [4, 10, 31]) assert.ok(at(x, 32) < 40, `column ${x} should be black, luma ${at(x, 32)}`);
     // Contain bands above and below show the grey canvas, not black.
     for (const row of [2, 61]) assert.ok(Math.abs(at(16, row) - 126) < 12, `row ${row} should be canvas grey, luma ${at(16, row)}`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Computed layouts draw each picture in pieces (one per frame while gliding) with a shadow
+// overlay. A frame exactly on a section start must still show the pictures: it was exported
+// as bare background (float rounding of t at the boundary, and a shadow input that ended early).
+test("Pictures stay visible on the exact frame a layout section and its glide begin", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "nami-glide-edge-"));
+  try {
+    for (const [name, color, rate] of [["screen", "red", "30"], ["camera", "blue", "30000/1001"]])
+      execFileSync(binary("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=160x96:r=${rate}:d=5`, "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(root, name + ".mp4")]);
+    let p = createProject("Glide edge");
+    p = apply(p, { type: "import", assets: (["screen", "camera"] as const).map((id) => ({ id, name: id + ".mp4", kind: "video" as const, path: id + ".mp4", duration: 5_000_000, width: 160, height: 96, hasAudio: false })) }, 0);
+    p = apply(p, { type: "canvas", value: { width: 192, height: 108, fps: 30, background: "#000000" } } as any, p.revision);
+    p = apply(p, { type: "layoutAdd", layout: { start: 0, duration: 2_200_000, kind: "bubble" } } as any, p.revision);
+    p = apply(p, { type: "layoutAdd", layout: { start: 2_200_000, duration: 2_200_000, kind: "side" } } as any, p.revision);
+    p = apply(p, { type: "layoutAdd", layout: { start: 4_400_000, duration: 600_000, kind: "camera" } } as any, p.revision);
+    const frameBytes = 192 * 108 * 1.5, at = (raw: Buffer, i: number) => raw[i * frameBytes + 54 * 192 + 58];
+    // Ranges as export blocks: each holds a section start on a frame (2.2 s and 4.4 s).
+    for (const range of [{ start: 2_100_000, end: 2_300_000 }, { start: 4_300_000, end: 4_500_000 }]) {
+      const chunks: Buffer[] = [];
+      const destination = new Writable({ write(chunk, _e, next) { chunks.push(Buffer.from(chunk)); next(); } });
+      await exportProject(p, root, () => {}, { output: path.join(root, "unused"), losslessVideoOnly: true, videoStream: destination, range });
+      destination.end();
+      const raw = Buffer.concat(chunks);
+      // The screen (red, luma ~81) covers the probe point up to and including the section start.
+      for (let i = 0; i <= 3; i++)
+        assert.ok(at(raw, i) > 60, `${((range.start + (i * 1e6) / 30) / 1e6).toFixed(4)} s shows background only: luma ${at(raw, i)}`);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

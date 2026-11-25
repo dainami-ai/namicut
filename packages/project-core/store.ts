@@ -356,6 +356,11 @@ class Workspace {
  * Projects open in the app. The plain store follows the project on screen; `view(id)` returns a
  * store bound to one project so agents and background work never follow the screen.
  */
+/** Set by the app: fills in defaults (such as the default wallpaper) of a new project in its folder. */
+let newProjectSetup: ((directory: string, p: Project) => Promise<void>) | undefined;
+export function setNewProjectSetup(fn: typeof newProjectSetup) {
+  newProjectSetup = fn;
+}
 export class ProjectStore {
   private readonly ws: Workspace;
   private readonly pinned: string;
@@ -541,9 +546,8 @@ export class ProjectStore {
           );
       }
       const p = createProject(name);
-      // New projects use computed layouts (Screen + camera by default) on a wallpaper.
+      // New projects use computed layouts (Screen + camera by default).
       p.layoutStyle = { auto: true };
-      p.canvas.wallpaperId = "waves-purple";
       const slug =
         name
           .normalize("NFKD")
@@ -562,6 +566,8 @@ export class ProjectStore {
       await fs.mkdir(path.join(d, "media"), { recursive: true });
       await fs.mkdir(path.join(d, "motion"), { recursive: true });
       await fs.mkdir(path.join(d, "exports"), { recursive: true });
+      // The app adds its default background (copied into the project) before the first save.
+      await newProjectSetup?.(d, p);
       await atomic(path.join(d, "project.nami.json"), p);
       await registerLocation(root, p.id, d);
       const session = new ProjectSession(this.ws, d, p);

@@ -807,26 +807,69 @@
   overflow: hidden;
   background-size: cover !important;
 }
-.kind-thumbnail i {
+.kind-thumbnail .tile-layer {
   position: absolute;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
   overflow: hidden;
-  box-shadow: 0 2px 6px #0007;
-}
-.kind-thumbnail .screen {
-  background: linear-gradient(160deg, #2a2a30, #121215 70%);
-  outline: 1px solid #ffffff22;
+  box-shadow: 0 2px 6px #0008;
+  outline: 1px solid #ffffff1f;
   outline-offset: -1px;
 }
-.kind-thumbnail .camera {
-  background: linear-gradient(160deg, #e0b48c, #b78764);
+/* No media yet: neutral dark tiles with a glyph. */
+.kind-thumbnail .placeholder.screen {
+  background: #26262a;
 }
-.kind-thumbnail .camera svg {
+.kind-thumbnail .placeholder.camera {
+  background: #36363c;
+  align-items: flex-end;
+}
+.kind-thumbnail .placeholder svg {
+  fill: #8a8a92;
+}
+.kind-thumbnail .placeholder.screen svg {
+  height: 30%;
+  max-width: 30%;
+}
+.kind-thumbnail .placeholder.camera svg {
   width: 62%;
   max-height: 85%;
-  fill: #3a2d27;
+}
+.face-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.face-row small {
+  font-size: 10px;
+  color: #8f8f98;
+}
+.face-picker {
+  position: relative;
+  flex: 0 0 auto;
+  width: 120px;
+  padding: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden;
+  border-radius: 6px !important;
+  cursor: crosshair;
+}
+.face-picker canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.face-picker i {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: #ef6a5b;
+  box-shadow: 0 0 0 2px #0006;
+  pointer-events: none;
 }
 .layout-group {
   border-top: 1px solid #333337;
