@@ -188,12 +188,14 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_review_report: "reviewReport",
   editor_page_read: "pageRead",
   editor_page_write: "pageWrite",
+  editor_publish_read: "publishRead",
+  editor_publish_write: "publishWrite",
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
-  "pageRead", "pageWrite",
+  "pageRead", "pageWrite", "publishRead", "publishWrite",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
 export const WRITE_METHODS = new Set([
@@ -297,6 +299,30 @@ export const TOOLS = [
             },
             required: ["op"],
           },
+        },
+      },
+      ["version", "ops"],
+    ),
+  },
+  {
+    name: "editor_publish_read",
+    description:
+      "Read the project's Publishing pack: the video (an export id), up to 3 covers, up to 3 titles (A, B, C), one row per app (youtube, tiktok, instagram, facebook, linkedin, x, threads, pinterest) with its caption/description, privacy and settings, and More blocks (notes such as a pinned comment; `for` tags a block to apps). Also returns this project's video exports and madeFor. Read it before writing. Nothing here posts anything.",
+    inputSchema: schema({ projectId }),
+  },
+  {
+    name: "editor_publish_write",
+    description:
+      "Edit the Publishing pack, all-or-nothing, with the version from editor_publish_read (a stale version is refused: read again and retry). ops: video {exportId|null} · cover.add {source: absolute image path in an approved folder} or {time: seconds into the pack's video, NamiCut saves that frame} · cover.pick {id} · cover.remove {id} · title.set {id?, text ≤100} (no id adds one, max 3) · title.remove {id} · app.set {app, on?, text?, titleId?, privacy?, account?, aiLabel?, extra?: {tags?, link?}} (adds the app if missing; limits: youtube 5000, tiktok 2200, instagram 2200, facebook 5000, linkedin 3000, x 280, threads 500, pinterest 500; privacy: youtube Public|Unlisted|Private, tiktok Public|Friends|Only me) · app.remove {app} · for {id, apps} (tag a More block) · block edits like editor_page_write: add {block, after?} · update {id, patch} · move {id, after} · remove {id}. This only prepares the pack; it never posts.",
+    inputSchema: schema(
+      {
+        projectId,
+        version: number,
+        ops: {
+          type: "array",
+          minItems: 1,
+          maxItems: 200,
+          items: { type: "object", properties: { op: { type: "string" } }, required: ["op"] },
         },
       },
       ["version", "ops"],

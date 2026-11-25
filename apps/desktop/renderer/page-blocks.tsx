@@ -5,32 +5,42 @@ import {
 } from "../../../packages/project-core/page";
 import "./page.css";
 
-/* ---------- The page document: load, autosave, and merge when someone else saved ---------- */
+/* ---------- Saved documents (the Page, the Publishing pack): load, autosave, merge ---------- */
 
-export type PageDoc = ReturnType<typeof usePage>;
-const same = (a: Page, b: Page) => JSON.stringify([a.madeFor, a.blocks]) === JSON.stringify([b.madeFor, b.blocks]);
+/** How one kind of project document is read, saved, edited and merged. Keep these at module level. */
+export type DocKind<T extends { version: number }, Op> = {
+  event: string;
+  read: (projectId: string) => Promise<T>;
+  save: (projectId: string, version: number, doc: T) => Promise<T>;
+  apply: (doc: T, ops: Op[]) => T;
+  merge: (base: T, mine: T, theirs: T) => T | null;
+  /** The parts that matter for "is there anything unsaved?" (not version or time). */
+  key: (doc: T) => string;
+  /** Your words, copied to the clipboard before "Use theirs" replaces them. */
+  text: (doc: T) => string;
+};
 
-/** One project's page, saved about half a second after the last change. */
-export function usePage(projectId: string) {
-  const [page, setPage] = useState<Page | null>(null);
+/** One project's document, saved about half a second after the last change. */
+export function useSaved<T extends { version: number }, Op>(projectId: string, kind: DocKind<T, Op>) {
+  const [doc, setDoc] = useState<T | null>(null);
   const [status, setStatus] = useState<"saved" | "saving" | "unsaved">("saved");
   const [error, setError] = useState("");
-  const [conflict, setConflict] = useState<Page | null>(null);
-  const local = useRef<Page | null>(null), base = useRef<Page | null>(null);
+  const [conflict, setConflict] = useState<T | null>(null);
+  const local = useRef<T | null>(null), base = useRef<T | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined), busy = useRef(false), seen = useRef(0);
   const project = useRef(projectId);
-  const put = (p: Page | null) => { local.current = p; setPage(p); };
-  const dirty = () => !!local.current && !!base.current && !same(local.current, base.current);
+  const put = (p: T | null) => { local.current = p; setDoc(p); };
+  const dirty = () => !!local.current && !!base.current && kind.key(local.current) !== kind.key(base.current);
 
   const sync = useCallback(async () => {
     if (busy.current) return;
     const id = project.current;
-    const remote: Page = await window.nami.call("page", { projectId: id });
+    const remote = await kind.read(id);
     if (project.current !== id || !local.current || !base.current) return;
     seen.current = Math.max(seen.current, remote.version);
     if (remote.version === base.current.version) return;
     if (!dirty()) { base.current = remote; put(remote); setStatus("saved"); return; }
-    const merged = mergePage(base.current, local.current, remote);
+    const merged = kind.merge(base.current, local.current, remote);
     if (!merged) { setConflict(remote); return; }
     base.current = remote;
     put({ ...merged, version: remote.version });
@@ -43,9 +53,7 @@ export function usePage(projectId: string) {
     busy.current = true;
     setStatus("saving");
     try {
-      const saved: Page = await window.nami.call("pageSave", {
-        projectId: id, version: base.current.version, madeFor: sent.madeFor, blocks: sent.blocks,
-      });
+      const saved = await kind.save(id, base.current.version, sent);
       if (project.current !== id) return;
       base.current = saved;
       seen.current = Math.max(seen.current, saved.version);
@@ -74,30 +82,29 @@ export function usePage(projectId: string) {
     project.current = projectId;
     put(null); base.current = null; setConflict(null); setError(""); setStatus("saved"); seen.current = 0;
     let live = true;
-    window.nami.call("page", { projectId }).then((p: Page) => {
+    kind.read(projectId).then((p) => {
       if (!live) return;
       base.current = p; seen.current = p.version; put(p);
     }).catch((e) => live && setError(String(e)));
     const off = window.nami.subscribe((e: any) => {
-      if (e.type !== "page" || e.projectId !== project.current) return;
+      if (e.type !== kind.event || e.projectId !== project.current) return;
       seen.current = Math.max(seen.current, e.version);
       if (base.current && e.version > base.current.version) void sync().catch((x) => setError(String(x)));
     });
     return () => {
       live = false;
       off();
-      // Leaving the page: save what's left right away.
+      // Leaving: save what's left right away.
       clearTimeout(timer.current);
-      if (dirty() && base.current && local.current)
-        void window.nami.call("pageSave", { projectId, version: base.current.version, madeFor: local.current.madeFor, blocks: local.current.blocks }).catch(() => {});
+      if (dirty() && base.current && local.current) void kind.save(projectId, base.current.version, local.current).catch(() => {});
     };
   }, [projectId]);
 
   /** Applies the user's edits locally and schedules a save. Returns false if an edit was refused. */
-  function edit(ops: PageOp[]) {
+  function edit(ops: Op[]) {
     if (!local.current) return false;
     try {
-      put(applyPageOps(local.current, ops, { by: "user" }));
+      put(kind.apply(local.current, ops));
       setError("");
       schedule();
       return true;
@@ -106,10 +113,16 @@ export function usePage(projectId: string) {
       return false;
     }
   }
+  /** Replaces the whole document (e.g. "Start the pack"). */
+  function replace(next: T) {
+    if (!local.current) return;
+    put({ ...next, version: local.current.version });
+    schedule(0);
+  }
   function resolve(keep: "mine" | "theirs") {
     if (!conflict || !local.current) return;
     if (keep === "theirs") {
-      void navigator.clipboard?.writeText(local.current.blocks.map(blockText).join("\n\n")).catch(() => {});
+      void navigator.clipboard?.writeText(kind.text(local.current)).catch(() => {});
       base.current = conflict; put(conflict);
     } else {
       base.current = conflict;
@@ -118,8 +131,26 @@ export function usePage(projectId: string) {
     }
     setConflict(null);
   }
-  return { page, status, error, setError, conflict, resolve, edit, projectId };
+  return { doc, status, error, setError, conflict, resolve, edit, replace, projectId };
 }
+
+const PAGE_KIND: DocKind<Page, PageOp> = {
+  event: "page",
+  read: (projectId) => window.nami.call("page", { projectId }),
+  save: (projectId, version, p) => window.nami.call("pageSave", { projectId, version, madeFor: p.madeFor, blocks: p.blocks }),
+  apply: (p, ops) => applyPageOps(p, ops, { by: "user" }),
+  merge: mergePage,
+  key: (p) => JSON.stringify([p.madeFor, p.blocks]),
+  text: (p) => p.blocks.map(blockText).join("\n\n"),
+};
+export type PageDoc = ReturnType<typeof usePage>;
+/** One project's page. */
+export function usePage(projectId: string) {
+  const d = useSaved(projectId, PAGE_KIND);
+  return { ...d, page: d.doc };
+}
+/** What the block editor needs: the blocks, a way to edit them, and where errors go. */
+export type BlocksDoc = { page: Page | null; edit: (ops: PageOp[]) => boolean; projectId: string; setError: (s: string) => void };
 
 /* ---------- Small pieces ---------- */
 
@@ -258,8 +289,10 @@ type Action =
   | "numbers" | "header" | "row" | "col" | "-row" | "-col"
   | BlockType;
 
-function BlockMenu({ block, first, last, who, onClose, run }: {
-  block: Block; first: boolean; last: boolean; who: string; onClose: () => void; run: (a: Action) => void;
+export type MenuItem = { label: string; checked?: boolean; run: () => void; group?: string };
+
+function BlockMenu({ block, first, last, who, onClose, run, extra = [] }: {
+  block: Block; first: boolean; last: boolean; who: string; onClose: () => void; run: (a: Action) => void; extra?: MenuItem[];
 }) {
   const [sub, setSub] = useState(false);
   const ref = usePopup(true, onClose);
@@ -303,6 +336,15 @@ function BlockMenu({ block, first, last, who, onClose, run }: {
         </>
       )}
       {(text || block.type === "list") && block.type !== "table" && <hr />}
+      {extra.map((m, i) => (
+        <React.Fragment key={m.label}>
+          {m.group && (i === 0 || extra[i - 1].group !== m.group) && <span className="page-popup-group">{m.group.toUpperCase()}</span>}
+          <button role={m.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={m.checked} onClick={() => { m.run(); onClose(); }}>
+            <span>{m.label}</span>{m.checked && <span className="page-menu-key">✓</span>}
+          </button>
+        </React.Fragment>
+      ))}
+      {extra.length > 0 && <hr />}
       {item("dup", "Duplicate", "⌘D")}
       {item("up", "Move up", "", !first)}
       {item("down", "Move down", "", !last)}
@@ -594,7 +636,16 @@ const who = (b: Block) => {
   return b.editedBy ? `${maker} · edited by ${name(b.editedBy)}` : maker;
 };
 
-export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; compact?: boolean; emptyHint?: React.ReactNode }) {
+export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, starters = true }: {
+  doc: BlocksDoc;
+  compact?: boolean;
+  emptyHint?: React.ReactNode;
+  /** Extra block-menu items, e.g. "Move to Publish" or "Send to: YouTube". */
+  extraMenu?: (b: Block) => MenuItem[];
+  /** Something to show on the block, e.g. which apps a More block is for. */
+  badge?: (b: Block) => React.ReactNode;
+  starters?: boolean;
+}) {
   const { page, edit, projectId, setError } = doc;
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   // The / menu: typed as "/…", or opened by a + button (then the whole text filters it).
@@ -728,8 +779,9 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
                   : [5.5, 10.5].flatMap((x) => [4, 8, 12].map((y) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.2" />))}
               </svg>
             </button>
-            {menu === b.id && <BlockMenu block={b} who={who(b)} first={i === 0} last={i === blocks.length - 1} onClose={() => setMenu(null)} run={(a) => blockAction(b, a)} />}
+            {menu === b.id && <BlockMenu block={b} who={who(b)} first={i === 0} last={i === blocks.length - 1} onClose={() => setMenu(null)} run={(a) => blockAction(b, a)} extra={extraMenu?.(b)} />}
           </div>
+          {badge && <div className="page-badge-row">{badge(b)}</div>}
           <div className="page-body" onKeyDown={(e) => { if (e.metaKey && e.key.toLowerCase() === "d") { e.preventDefault(); blockAction(b, "dup"); } }}>
             <Body
               block={b}
@@ -767,7 +819,7 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
       <button className="page-add-end" onClick={() => (empty ? add(undefined, { type: "text", text: "" }) : add(blocks.at(-1)!.id, { type: "text", text: "" }, true))}>
         {empty ? "Type / for blocks" : compact ? "+ Add" : "+ Add a block"}
       </button>
-      {empty && !compact && (
+      {empty && !compact && starters && (
         <div className="page-starters">
           {([["script", "Script", "Numbered lines, hook first"], ["scenes", "Scene board", "Spoken, on screen, layout"], ["shots", "Shot list", "Checklist of shots to get"]] as const).map(([k, title, hint]) => (
             <button key={k} onClick={() => edit(starter(k))}>
@@ -783,7 +835,7 @@ export function PageEditor({ doc, compact = false, emptyHint }: { doc: PageDoc; 
 }
 
 /** Shown above the page when two people changed the same block. Nothing is dropped without asking. */
-export function PageNotices({ doc }: { doc: PageDoc }) {
+export function PageNotices({ doc }: { doc: { conflict: unknown; resolve: (k: "mine" | "theirs") => void; error: string; setError: (s: string) => void } }) {
   return (
     <>
       {doc.conflict && (

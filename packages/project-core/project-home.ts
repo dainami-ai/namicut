@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import { atomic, confined } from "./store";
 import type { Project } from "./index";
 import { STAGES, emptyDraft, type PublishDraft } from "./home-types";
-import { validatePage, emptyPage, applyPageOps, type Page, type PageOp, type Author } from "./page";
+import { validatePage, emptyPage, applyPageOps, type Page, type PageOp, type PageApp, type Author } from "./page";
+import { validatePack, packFromDraft, applyPackOps, type Pack, type PackOp } from "./publish-pack";
 export { STAGES, emptyDraft, type PublishDraft } from "./home-types";
 export async function readDraft(dir: string): Promise<PublishDraft> {
   try {
@@ -39,7 +40,14 @@ export async function readDraft(dir: string): Promise<PublishDraft> {
     throw e;
   }
 }
-export async function saveDraft(
+export function saveDraft(
+  dir: string,
+  changes: Partial<PublishDraft>,
+  version: number,
+) {
+  return serial(dir + "#publish", () => writeDraft(dir, changes, version));
+}
+async function writeDraft(
   dir: string,
   changes: Partial<PublishDraft>,
   version: number,
@@ -200,9 +208,16 @@ export function editPage(dir: string, ops: PageOp[], version: number, author: Au
   });
 }
 /** Copies a file into page-files/ under a fresh name. The original is never moved or changed. */
-export async function addPageFile(dir: string, name: string, data: Uint8Array | { from: string }) {
+export function addPageFile(dir: string, name: string, data: Uint8Array | { from: string }) {
+  return addFile(dir, "page-files", name, data);
+}
+/** Copies a cover image into publish-files/ under a fresh name. */
+export function addPublishFile(dir: string, name: string, data: Uint8Array | { from: string }) {
+  return addFile(dir, "publish-files", name, data);
+}
+async function addFile(dir: string, sub: "page-files" | "publish-files", name: string, data: Uint8Array | { from: string }) {
   const clean = path.basename(String(name)).replace(/[^\w.\- ]+/g, "_").replace(/^\.+/, "").slice(-120) || "file";
-  const folder = path.join(dir, "page-files");
+  const folder = path.join(dir, sub);
   await fs.mkdir(folder, { recursive: true });
   await confined(dir, folder);
   const ext = path.extname(clean), stem = clean.slice(0, clean.length - ext.length);
@@ -211,7 +226,7 @@ export async function addPageFile(dir: string, name: string, data: Uint8Array | 
     try {
       if ("from" in data) await fs.copyFile(data.from, file, fs.constants.COPYFILE_EXCL);
       else await fs.writeFile(file, data, { flag: "wx" });
-      return { path: "page-files/" + path.basename(file), name: clean };
+      return { path: sub + "/" + path.basename(file), name: clean };
     } catch (e: any) {
       if (e.code !== "EEXIST") throw e;
     }
@@ -222,4 +237,40 @@ export async function addPageFile(dir: string, name: string, data: Uint8Array | 
 export async function pageFile(dir: string, rel: string) {
   if (!/^page-files\/[^/\\]+$/.test(rel) || rel.includes("..")) throw new Error("Not a page file");
   return confined(path.join(dir, "page-files"), path.join(dir, rel));
+}
+/** Resolves a publish-files/ path (covers), refusing anything outside the folder. */
+export async function publishFile(dir: string, rel: string) {
+  if (!/^publish-files\/[^/\\]+$/.test(rel) || rel.includes("..")) throw new Error("Not a publishing file");
+  return confined(path.join(dir, "publish-files"), path.join(dir, rel));
+}
+/** The pack, or (before its first save) the old draft shown as a pack. Old fields are never changed. */
+export async function readPack(dir: string, madeFor: PageApp[]): Promise<{ pack: Pack; migrated: boolean }> {
+  const draft = await readDraft(dir);
+  if (draft.pack) return { pack: validatePack(draft.pack), migrated: false };
+  return { pack: packFromDraft(draft, madeFor), migrated: true };
+}
+const PACK_STALE = "The publishing pack changed. Refresh before saving.";
+/** Saves the whole pack (the app's autosave), checked against pack.version. */
+export function savePack(dir: string, pack: unknown, version: number): Promise<Pack> {
+  return serial(dir + "#publish", async () => {
+    const draft = await readDraft(dir);
+    const current = draft.pack ? validatePack(draft.pack).version : 0;
+    if (version !== current) throw new Error(PACK_STALE);
+    const next = validatePack({ ...(pack as object), version: current + 1, updatedAt: new Date().toISOString() });
+    await atomic(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
+    return next;
+  });
+}
+/** Applies pack edits (agents), checked against pack.version. */
+export function editPack(dir: string, madeFor: PageApp[], ops: PackOp[], version: number, author: Author, exportIds: string[], prepare?: (p: Pack) => Promise<Pack>): Promise<Pack> {
+  return serial(dir + "#publish", async () => {
+    const draft = await readDraft(dir);
+    const before = draft.pack ? validatePack(draft.pack) : packFromDraft(draft, madeFor);
+    if (version !== before.version) throw new Error(PACK_STALE + " Call editor_publish_read for the current version.");
+    let next = ops.length ? applyPackOps(before, ops, author, exportIds) : before;
+    if (prepare) next = await prepare(next);
+    next = validatePack({ ...next, version: before.version + 1, updatedAt: new Date().toISOString() });
+    await atomic(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
+    return next;
+  });
 }

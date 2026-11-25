@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import { STAGES, type PublishDraft } from "../../../packages/project-core/home-types";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
-import { PageEditor, PageNotices, usePopup, type PageDoc } from "./page-blocks";
+import { PageEditor, PageNotices, usePopup, type PageDoc, type MenuItem } from "./page-blocks";
+import type { Block } from "../../../packages/project-core/page";
 
 function format(p: Project) {
   const { width: w, height: h } = p.canvas;
@@ -38,7 +39,7 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
 }
 
 /** Overview → Page: the free-form page on the left, the Details card on the right. */
-export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft }: {
+export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu }: {
   project: Project;
   doc: PageDoc;
   draft: PublishDraft;
@@ -47,6 +48,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   busy: boolean;
   act: (fn: () => Promise<any>) => Promise<any>;
   setDraft: (v: PublishDraft) => void;
+  extraMenu?: (b: Block) => MenuItem[];
 }) {
   const page = doc.page;
   const [apps, setApps] = useState(false);
@@ -67,6 +69,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
         <p className="home-muted page-subtitle">Everything about this video. Type / for blocks.</p>
         <PageEditor
           doc={doc}
+          extraMenu={extraMenu}
           emptyHint={<p className="home-muted page-agent-hint">Or ask your agent: “Write the script and a scene board on the NamiCut Page.”</p>}
         />
       </section>

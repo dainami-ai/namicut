@@ -1,7 +1,8 @@
 import { ProjectFiles } from "./project-files";
-import { ProjectPublish } from "./project-publish";
+import { ProjectPublish, usePack } from "./project-publish";
 import { ProjectPage } from "./project-page";
 import { usePage } from "./page-blocks";
+import type { Block } from "../../../packages/project-core/page";
 import React, { useEffect, useState, useRef } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import type {
@@ -59,17 +60,13 @@ export function ProjectOverview({
     [error, setError] = useState(""),
     [info, setInfo] = useState<any>(null),
     [draft, setDraft] = useState<PublishDraft>(emptyDraft()),
-    [dirty, setDirty] = useState(false),
     [saving, setSaving] = useState(false),
     [renaming, setRenaming] = useState(false),
     [name, setName] = useState(project.name);
   const tab = picked ?? (delivery.exports.length ? "Overview" : "Page");
   const doc = usePage(project.id);
-  const dirtyRef = useRef(false);
-  const savedDraft = useRef<PublishDraft | null>(null);
+  const packDoc = usePack(project.id);
   useEffect(() => {
-    dirtyRef.current = false;
-    setDirty(false);
     setDraft(emptyDraft());
   }, [project.id]);
   useEffect(() => {
@@ -81,39 +78,7 @@ export function ProjectOverview({
       .then((v) => {
         if (active) {
           setInfo(v);
-          if (!dirtyRef.current) {
-            setDraft(v.draft);
-            savedDraft.current = v.draft;
-            setDirty(false);
-          } else {
-            const keys = [
-              "title",
-              "description",
-              "caption",
-              "tags",
-              "stage",
-              "checklist",
-            ] as const;
-            if (
-              savedDraft.current &&
-              keys.every(
-                (key) =>
-                  JSON.stringify(savedDraft.current![key]) ===
-                  JSON.stringify(v.draft[key]),
-              )
-            ) {
-              setDraft((local) => ({
-                ...local,
-                version: v.draft.version,
-                brief: v.draft.brief,
-                copyFolder: v.draft.copyFolder,
-              }));
-              savedDraft.current = v.draft;
-            } else
-              setError(
-                "The saved publishing draft changed elsewhere. Your unsaved text is retained; copy it before reloading.",
-              );
-          }
+          setDraft(v.draft);
         }
       })
       .catch((e) => {
@@ -154,27 +119,6 @@ export function ProjectOverview({
       return null;
     }
   }
-  async function save() {
-    setSaving(true);
-    try {
-      const v = await window.nami.call("saveDraft", {
-        projectId: project.id,
-        version: draft.version,
-        changes: draft,
-      });
-      setDraft(v);
-      savedDraft.current = v;
-      dirtyRef.current = false;
-      setDirty(false);
-      void send("projects");
-      return v;
-    } catch (e) {
-      setError(String(e));
-      return null;
-    } finally {
-      setSaving(false);
-    }
-  }
   /** Stage is shared by Overview and the Page's Details card. */
   async function setStage(stage: string) {
     await act(async () => {
@@ -183,28 +127,25 @@ export function ProjectOverview({
         version: draft.version,
         changes: { stage },
       });
-      setDraft((local) =>
-        dirtyRef.current
-          ? { ...local, stage: v.stage, version: v.version, updatedAt: v.updatedAt }
-          : v,
-      );
-      savedDraft.current = v;
+      setDraft(v);
       void send("projects");
     });
   }
-  /** A saved change from outside the Publish form (the linked brief) without losing unsaved Publish text. */
-  function savedElsewhere(v: PublishDraft) {
-    setDraft((local) =>
-      dirtyRef.current
-        ? { ...local, version: v.version, brief: v.brief, copyFolder: v.copyFolder, updatedAt: v.updatedAt }
-        : v,
-    );
-    savedDraft.current = v;
+  /** The Delivery checklist saves as soon as you tick it. */
+  async function setChecklist(checklist: string[]) {
+    await act(async () => {
+      setDraft(await window.nami.call("saveDraft", { projectId: project.id, version: draft.version, changes: { checklist } }));
+    });
   }
-  function change(v: Partial<PublishDraft>) {
-    setDraft((d) => ({ ...d, ...v }));
-    dirtyRef.current = true;
-    setDirty(true);
+  /** "Move to Publish" on a Page block: it moves into the pack's More section. */
+  function moveToPublish(b: Block) {
+    if (!packDoc.pack) return;
+    const { id: _i, by: _b, agent: _a, editedBy: _e, updatedAt: _u, ...rest } = b;
+    if (packDoc.edit([{ op: "add", block: rest }])) doc.edit([{ op: "remove", id: b.id }]);
+  }
+  /** A saved change from elsewhere (the linked brief). */
+  function savedElsewhere(v: PublishDraft) {
+    setDraft(v);
   }
   async function mark(id: string) {
     setSaving(true);
@@ -496,6 +437,7 @@ export function ProjectOverview({
           busy={busy}
           act={act}
           setDraft={savedElsewhere}
+          extraMenu={(b) => (packDoc.pack ? [{ label: "Move to Publish", run: () => moveToPublish(b) }] : [])}
         />
       )}
       {tab === "Exports" && (
@@ -621,17 +563,14 @@ export function ProjectOverview({
       )}
       {tab === "Publish" && (
         <ProjectPublish
+          doc={packDoc}
+          project={project}
+          delivery={delivery}
           draft={draft}
-          dirty={dirty}
-          saving={saving}
-          busy={busy}
-          info={info}
-          change={change}
-          save={save}
-          act={act}
-          final={final}
-          onReveal={onReveal}
-          setDraft={setDraft}
+          madeFor={doc.page?.madeFor ?? []}
+          busy={busy || !info}
+          onChecklist={(list) => void setChecklist(list)}
+          previewURL={previewURL}
         />
       )}
     </main>
