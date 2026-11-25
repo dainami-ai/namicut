@@ -19,6 +19,8 @@ import {
 } from "./export-visuals";
 import { frameGeometry } from "../project-core/visuals";
 import { glideLayer, type GlideClip } from "./export-glide";
+import { planZoomPiece, planCursorForGlide } from "./export-zoom";
+import { useCursorTracks, cursorFolder } from "../project-core/cursor-file";
 import {
   evaluatedClip,
   evaluatedCanvas,
@@ -250,6 +252,8 @@ export async function exportProject(
   }
   p = withCompositionAudio(structuredClone(p));
   if (options.fps) p.canvas.fps = options.fps;
+  // Recorded cursor data drives the redrawn cursor, zoom follow and the camera bubble.
+  if (p.takes.some((t) => t.capture?.cursor)) await useCursorTracks(p, root);
   if (options.captions !== undefined) p.captionsEnabled = options.captions;
   const total = seconds(options.range?.end ?? duration(p));
   const rangeStart=options.range?.start ?? 0,rangeEnd=options.range?.end ?? duration(p);
@@ -352,11 +356,13 @@ export async function exportProject(
       // drawn as one layer: the graph grows with sections and glides, never with frames.
       type Piece = { start: number; end: number; clip: GlideClip; frames?: { at: number; clip: GlideClip }[] };
       const pieces: Piece[] = [];
+      const role = original.trackId === "camera" ? "camera" : original.trackId === "video" ? "screen" : undefined;
       for (const { start, end, at, glide } of layoutPieces(
         p,
         Math.max(rangeStart,original.start),
         Math.min(rangeEnd,original.start + original.duration),
         { origin: rangeStart, fps },
+        role,
       )) {
         const clip = evaluatedClip(p, original, at), previous = pieces[pieces.length - 1];
         if (!glide) { pieces.push({ start, end, clip }); continue; }
@@ -395,6 +401,10 @@ export async function exportProject(
         if (!asset) throw new Error("Missing asset");
         file = await confined(root, path.resolve(root, asset.path));
       }
+      // Screen recordings get zooms and the redrawn cursor: full source size for both.
+      const screenSource = role === "screen" && asset?.kind === "video" && asset.width && asset.height &&
+        (p.zooms?.some((z) => z.assetId === asset.id) || p.takes.some((t) => t.capture?.cursor && t.capture.sources.some((s) => s.assetId === asset.id && s.role === "screen")))
+        ? { width: asset.width, height: asset.height } : undefined;
       const rate =
         original.motionId || asset?.kind === "image"
           ? 1
@@ -477,10 +487,16 @@ export async function exportProject(
             const mask = input++, chrome = layer.chrome ? input++ : 0,
               sequence = (file: string) => ["-threads", "1", "-f", "image2", "-framerate", String(fps), "-start_number", "0", "-i", file];
             args.push(...sequence(layer.mask), ...(layer.chrome ? sequence(layer.chrome) : []));
+            // The redrawn cursor goes on the source pixels first, so the glide crops/zooms it too.
+            const cursorPlan = screenSource ? await planCursorForGlide({ p, clip: original, start, end, offset, fps, source: screenSource, cache, folder: cursorFolder(p, root, original.assetId!) }) : null;
+            const atlasInput = cursorPlan?.atlas ? input++ : undefined;
+            if (cursorPlan?.atlas) args.push("-i", cursorPlan.atlas);
             // Source frames land on the output frame grid by the same rule as a fixed piece (the
             // newest frame that has started, on a microsecond clock), so each gets its own geometry.
+            if (cursorPlan) filters.push(...cursorPlan.filters(inputLabel, atlasInput, tag, timing), `[zfit${tag}]${layer.crop},format=rgba,${layer.scale}[glide${tag}]`);
+            else filters.push(
+              `[${inputLabel}]${timing},settb=1/1000000,${layer.crop},setpts=PTS+${start - offset},settb=1/2000000,setpts=PTS-1,fps=${fps}:round=up,format=rgba,${layer.scale}[glide${tag}]`);
             filters.push(
-              `[${inputLabel}]${timing},settb=1/1000000,${layer.crop},setpts=PTS+${start - offset},settb=1/2000000,setpts=PTS-1,fps=${fps}:round=up,format=rgba,${layer.scale}[glide${tag}]`,
               `color=c=black@0:s=${layer.width}x${layer.height}:r=${fps}:d=${(layer.count + 1) / fps},format=rgba,setpts=PTS+${layer.first}[gbase${tag}]`,
               `[gbase${tag}][glide${tag}]overlay=x='${layer.x}':y='${layer.y}':eval=frame:format=rgb,format=gbrap[gplaced${tag}]`,
               `[${mask}:v]format=gbrap,setpts=PTS+${layer.first}[gmask${tag}]`,
@@ -498,8 +514,7 @@ export async function exportProject(
             overlay(`visual${tag}`, start, end, String(layer.left), String(layer.top));
             continue;
           }
-          const elapsed = seconds(start - original.start),
-            rw = Math.max(2, Math.round(c.rect.width * w)),
+          const rw = Math.max(2, Math.round(c.rect.width * w)),
             rh = Math.max(2, Math.round(c.rect.height * h)),
             geometry = frameGeometry(c, rw, rh),
             g = geometry.content,
@@ -513,7 +528,19 @@ export async function exportProject(
             c.fit === "cover"
               ? `scale=${g.width}:${g.height}:force_original_aspect_ratio=increase,format=rgba,crop=${g.width}:${g.height}`
               : `scale=${g.width}:${g.height}:force_original_aspect_ratio=decrease,format=rgba,pad=${g.width}:${g.height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
-          filters.push(
+          // Screen recordings: zoom and the redrawn cursor, per output frame (null when neither applies here).
+          const zoomPlan = screenSource ? await planZoomPiece({
+            p, clip: original, base: evaluatedClip(p, original, start, { zoom: false }).crop, start, end, offset, fps,
+            source: screenSource, cache, folder: cursorFolder(p, root, original.assetId!),
+          }) : null;
+          // Zoom pieces sit on the output frame grid already (absolute frame times).
+          const elapsed = zoomPlan ? seconds(offset - original.start) : seconds(start - original.start);
+          if (zoomPlan) {
+            const atlasInput = zoomPlan.atlas ? input++ : undefined;
+            if (zoomPlan.atlas) args.push("-i", zoomPlan.atlas);
+            filters.push(...zoomPlan.filters(inputLabel, atlasInput, tag, timing, g, c.fit),
+              `[zfit${tag}]pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1[boxed${tag}]`);
+          } else filters.push(
             `[${inputLabel}]${timing},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1[boxed${tag}]`,
           );
           // The shape is one still multiplied into the alpha (its single frame stays for every frame).
@@ -532,13 +559,13 @@ export async function exportProject(
             // piece cut off its last picture frame (a blank frame where a glide or layout began).
             args.push("-i", chrome);
             filters.push(
-              `[${cv}:v]${repeat(seconds(end - start) + 2 / fps).slice(1)}[chromeimage${tag}]`,
+              `[${cv}:v]${repeat(seconds(end - start) + 2 / fps).slice(1)}${zoomPlan ? `,setpts=PTS+${zoomPlan.first}` : ""}[chromeimage${tag}]`,
               `[${visual}][chromeimage${tag}]overlay=shortest=1:format=auto[chrome${tag}]`,
             );
             visual = `chrome${tag}`;
           }
           filters.push(
-            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed)}${transitionFilter(c, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2,setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
+            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed)}${transitionFilter(c, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2${zoomPlan ? "" : `,setpts=PTS+${seconds(start-offset)}/TB`}[visual${tag}]`,
           );
           const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh);
           overlay(
@@ -547,7 +574,7 @@ export async function exportProject(
             end,
             `(${position.x})-${m}`,
             `(${position.y})-${m}`,
-            source.exact,
+            zoomPlan ? false : source.exact,
           );
         }
       }

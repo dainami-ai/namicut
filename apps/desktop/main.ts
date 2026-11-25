@@ -44,6 +44,7 @@ import { experimentalMotionPlayer } from "../../packages/motion/config";
 import { MOTION_CSP } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { captureImport } from "../../packages/project-core/capture-take";
+import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
 import { registerLocation } from "../../packages/project-core/project-locations";
 import {
   resolveOutput,
@@ -461,7 +462,8 @@ function state(s: ProjectStore = store) {
         "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
       audioTracks:
         "microphone and system audio are separate synchronized lanes; patch fadeIn/fadeOut in microseconds; embedded media uses the same sound mix",
-      finishing:"patch punch {at,duration,scale:1..4,originX:0..1,originY:0..1,easing:linear|power3.out,returnAt?}; source-time microseconds. patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
+      zooms:"Zoom blocks are pinned to a screen recording's own (source) time in microseconds: {id,assetId,start,end,level:1.1..4,focus:{kind:cursor}|{kind:point,x,y 0..1 of the screen picture},animation:smooth|instant,origin:auto|manual}. zoomAdd {zoom:{assetId,start,end,level,focus,animation}}; zoomUpdate {id,value:{start?,end?,level?,focus?,animation?}} (any edit makes it manual); zoomRemove {id}; zoomSplit {id,at:source µs}; zoomApplyAll {id}; zoomAuto {range?:{start,end} timeline µs} makes zooms from the recording's clicks and typing and replaces only untouched auto zooms; zoomStyle {value:{follow:steady|balanced|snappy,shrinkCamera,hideCameraUnderCursor,autoNewRecordings (default false),defaultLevel}}; cursorStyle {value:{visible,size:24..128,smoothing:off|smooth,click:none|ring,hideWhenStill,removeShakes}|null}. Zooms on one recording never overlap.",
+      finishing:"Punch in was replaced by zooms (old screen punches open as manual zooms). patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
     },
   };
 }
@@ -1443,6 +1445,13 @@ async function dispatch(
     }
     case "state":
       return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : []};
+    case "cursorTracks": {
+      // Cursor data per screen recording, cleaned once per file version, for the editor to draw.
+      const p = store.project;
+      if (!p) return [];
+      const tracks = await loadCursorTracks(p, store.directory);
+      return Promise.all(tracks.map(async (track) => ({ track, images: await cursorImages(p, store.directory, track) })));
+    }
     case "motionProject": {
       const file=await approvedFile(await assetRoots(store.root),a.path);
       const stat=await fs.stat(file);if(stat.size>8_000_000)throw new Error("Composition index too large");
@@ -1657,6 +1666,8 @@ async function dispatch(
         }
         if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
       }
+      if (a.command?.type === "zoomAuto" && store.project)
+        a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
       await store.commit(a.command as Command, a.revision,context);
       return state(store);
     }
@@ -1807,7 +1818,10 @@ async function dispatch(
               const cursorPath = path.relative(recording.directory, cursorFile);
               const cursor = e.cursor === "cursor.json" && !cursorPath.startsWith("..") &&
                 await fs.stat(cursorFile).then((s) => s.isFile(), () => false)
-                ? { path: cursorPath, version: 2 as const, baked: e.cursorBaked !== false } : undefined;
+                ? { path: cursorPath, version: 2 as const, baked: e.cursorBaked !== false, ...(e.cursorError ? { lost: true } : {}) } : undefined;
+              // The cursor was left out of the video but its data could not be saved: say so.
+              if (e.cursorBaked === false && (!cursor || cursor.lost))
+                emit({ type: "error", message: "The cursor's movement could not be saved for this take, so it won't be drawn after the last saved point." });
               if (recording.project?.id !== captureProject)
                 throw new Error(
                   "Recording saved, but project changed. Import it from the recordings folder.",
@@ -1875,8 +1889,9 @@ async function dispatch(
           action: "start",
           directory: captureDirectory,
           fps,
-          // Off by default: the editor cannot draw the cursor yet, so it stays in the video.
-          excludeCursor: a.excludeCursor === true,
+          // NamiCut draws the cursor from its recorded movement, so it stays out of the video
+          // (crisp when zoomed, restylable). The helper keeps it in when its recorder can't start.
+          excludeCursor: a.excludeCursor !== false,
         }) + "\n",
       );
       return state(store);

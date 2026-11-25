@@ -2,6 +2,8 @@
 // the real source aspect ratios. Preview and export both read geometry from `layoutStateAt`, so a
 // glide between two layouts is the same on screen and in the exported file, frame for frame.
 import type { Clip, LayoutSegment, Project, Rect } from "./index";
+import { springResponse } from "./spring";
+import { cameraHideAt, screenClipAt, timelineCursor, zoomStateAt, zoomStyleOf, zoomedCrop, cursorTrack } from "./zooms";
 
 export type LayoutKind = "screen" | "bubble" | "side" | "camera";
 export const layoutKinds: LayoutKind[] = ["screen", "bubble", "side", "camera"];
@@ -31,7 +33,6 @@ export type Aspects = { screen?: number; camera?: number };
 
 export const GLIDE_SECONDS = 0.8;
 const GLIDE = Math.round(GLIDE_SECONDS * 1e6);
-const OMEGA = 10;
 export const SIZE_RANGE = [0.6, 1.6] as const;
 export const SPLIT_RANGE = [0.2, 0.75] as const;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -153,12 +154,11 @@ export function effectiveSplit(frame: LayoutFrame, portrait: boolean) {
   return portrait ? c.h / (c.h + s.h) : c.w / (c.w + s.w);
 }
 
-/** Critically damped spring, rescaled so it lands exactly on 1 at the end of the glide. */
+/** The shared (Balanced) spring from rest, rescaled so it lands exactly on 1 at the end of the glide. */
 export function glideProgress(elapsed: number) {
   if (elapsed <= 0) return 0;
   if (elapsed >= GLIDE) return 1;
-  const p = (t: number) => 1 - (1 + OMEGA * t) * Math.exp(-OMEGA * t);
-  return p(elapsed / 1e6) / p(GLIDE_SECONDS);
+  return springResponse(elapsed / 1e6) / springResponse(GLIDE_SECONDS);
 }
 const mix = (a: Box, b: Box, p: number): Box => ({
   x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, w: a.w + (b.w - a.w) * p,
@@ -200,7 +200,39 @@ export type LayoutState = { frame: LayoutFrame; kind: LayoutKind; options: Layou
  * sections, or uncovered time in older projects) decide placement. During the first
  * GLIDE_SECONDS of a section the boxes move from the previous layout with a spring.
  */
-export function layoutStateAt(p: Project, time: number, depth = 0): LayoutState | undefined {
+export function layoutStateAt(p: Project, time: number, depth = 0, effects = true): LayoutState | undefined {
+  const state = baseLayoutStateAt(p, time, depth);
+  return state && effects && state.kind === "bubble" && p.zooms?.length ? withCameraEffects(p, time, state) : state;
+}
+/**
+ * Screen + camera while zoomed: the bubble shrinks to 80% (anchored at its snap spot's outer
+ * corner) and fades out while the drawn cursor is over it, both with the shared spring.
+ */
+function withCameraEffects(p: Project, time: number, state: LayoutState): LayoutState {
+  const style = zoomStyleOf(p);
+  const zoomed = style.shrinkCamera ? zoomStateAt(p, time).zoomed : 0;
+  const hide = cameraHideAt(p, time, hideSampler(p));
+  if (zoomed <= 1e-4 && hide >= 1 - 1e-4) return state;
+  const b = state.frame.camera, a = state.options.position || defaultBubble(isPortrait(p.canvas)), k = 1 - 0.2 * zoomed;
+  const ax = b.x + a.x * b.w, ay = b.y + a.y * b.h;
+  const camera = { x: ax - a.x * b.w * k, y: ay - a.y * b.h * k, w: b.w * k, h: b.h * k, r: b.r * k, o: b.o * hide };
+  return { ...state, frame: { ...state.frame, camera }, gliding: state.gliding };
+}
+/** Where the drawn cursor and the bubble are (canvas px) at a timeline time, for hiding the camera. */
+const hideSampler = (p: Project) => (t: number) => {
+  const s = baseLayoutStateAt(p, t), clip = screenClipAt(p, t);
+  if (s?.kind !== "bubble" || !clip || !cursorTrack(clip.assetId)) return undefined;
+  const cursor = timelineCursor(p, clip, t, true), box = s.frame.screen;
+  if (!cursor) return { bubble: s.frame.camera };
+  const crop = zoomedCrop(placeClip(p, clip, box, "screen").crop || { x: 0, y: 0, width: 1, height: 1 }, zoomStateAt(p, t));
+  return {
+    bubble: s.frame.camera,
+    cursor: { x: box.x + ((cursor.x - crop.x) / crop.width) * box.w, y: box.y + ((cursor.y - crop.y) / crop.height) * box.h },
+  };
+};
+/** Computes when the camera hides under the cursor (cached per project revision). */
+export const prepareCameraHide = (p: Project) => void cameraHideAt(p, 0, hideSampler(p));
+function baseLayoutStateAt(p: Project, time: number, depth = 0): LayoutState | undefined {
   const screenClip = trackClip(p, "screen", time), cameraClip = trackClip(p, "camera", time);
   const aspects: Aspects = {
     screen: screenClip ? clipAspect(p, screenClip) ?? 16 / 9 : undefined,
@@ -211,7 +243,7 @@ export function layoutStateAt(p: Project, time: number, depth = 0): LayoutState 
   const frame = computeLayout(s.kind, s.options, p.layoutStyle || {}, p.canvas.width, p.canvas.height, aspects);
   const elapsed = time - s.start;
   if (s.glide && s.start > 0 && elapsed < GLIDE && depth < 8) {
-    const before = layoutStateAt(p, s.start - 1, depth + 1);
+    const before = baseLayoutStateAt(p, s.start - 1, depth + 1);
     if (before) {
       const k = glideProgress(elapsed);
       return {

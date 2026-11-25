@@ -8,6 +8,10 @@ import {
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
 import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
+import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
+import type { CursorStyle } from "./cursor-data";
+export type { Zoom, ZoomStyle } from "./zooms";
+export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -181,6 +185,11 @@ export type Project = {
   layouts?: LayoutSegment[];
   /** Project-wide layout look: padding, camera shape and size. */
   layoutStyle?: LayoutStyle;
+  /** Zoom blocks, pinned to each screen recording's own time. */
+  zooms?: Zoom[];
+  zoomStyle?: Partial<ZoomStyle>;
+  /** How the redrawn cursor looks, project-wide. */
+  cursorStyle?: Partial<CursorStyle>;
   clips: Clip[];
   motions: Motion[];
   transcript: Word[];
@@ -210,6 +219,18 @@ export type Command =
   | { type: "layoutStyle"; value: Partial<LayoutStyle> }
   /** Copy this section's position, side and split to every section of the same kind. */
   | { type: "layoutApplyAll"; id: string }
+  | { type: "zoomAdd"; zoom: Omit<Zoom, "id" | "origin" | "why"> & { id?: string } }
+  /** Any change makes the zoom Manual (Auto zoom never replaces it). */
+  | { type: "zoomUpdate"; id: string; value: Partial<Pick<Zoom, "start" | "end" | "level" | "focus" | "animation">> }
+  | { type: "zoomRemove"; id: string }
+  /** `at` is microseconds of the recording (source time). */
+  | { type: "zoomSplit"; id: string; at: number }
+  /** Copy this zoom's level and animation to every zoom and make it the default level. */
+  | { type: "zoomApplyAll"; id: string }
+  /** Whole video, or a timeline range. The app fills `candidates` from the recordings' clicks. */
+  | { type: "zoomAuto"; range?: { start: number; end: number }; candidates?: AutoCandidate[] }
+  | { type: "zoomStyle"; value: Partial<ZoomStyle> }
+  | { type: "cursorStyle"; value: Partial<CursorStyle> | null }
   | { type: "scene"; id?: string; name: string }
   | { type: "useTake"; takeId: string; start?: number }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
@@ -259,6 +280,8 @@ export type Command =
       insert?: boolean;
       /** Native recording details: frame rate, per-source clock offsets, cursor data. */
       capture?: TakeCapture;
+      /** Auto zooms made on import (opt-in setting), in the same undo step. */
+      zooms?: AutoCandidate[];
     }
   | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
   /** Point every clip of each old asset at a new file. Only assetId changes; words move ("carry") or are removed ("clear"). */
@@ -394,6 +417,7 @@ export function upgradeProject(project: Project): Project {
       if (c.linkId === undefined) c.linkId = inferLink ? a.takeId : null;
     }
   }
+  migratePunches(p);
   for (const caption of p.captions) {
     if (caption.assetId) continue;
     const candidates = p.clips.filter(
@@ -498,6 +522,7 @@ function unique(rows: { id: string }[]) {
 }
 export function validate(p: Project): void {
   validateLayouts(p);
+  validateZooms(p);
   validateRemovedMedia(p);
   if (p.transcriptSpacing !== undefined) {
     assert(p.transcriptSpacing && typeof p.transcriptSpacing === "object" && !Array.isArray(p.transcriptSpacing), "Invalid transcript formatting");
@@ -1028,6 +1053,73 @@ export function apply(
       if (command.whitespace === " ") delete p.transcriptSpacing[command.key];
       else p.transcriptSpacing[command.key] = command.whitespace;
       break;
+    case "zoomAdd": {
+      const z = command.zoom, a = p.assets.find((a) => a.id === z.assetId);
+      assert(a?.kind === "video", "Add zooms to a screen recording");
+      const zoom: Zoom = { id: z.id || uid(), assetId: z.assetId, start: z.start, end: z.end, level: z.level,
+        focus: copy(z.focus), animation: z.animation || "smooth", origin: "manual" };
+      checkZoomChange(p, zoom);
+      (p.zooms ||= []).push(zoom);
+      p.zooms.sort((a, b) => a.start - b.start);
+      break;
+    }
+    case "zoomUpdate": {
+      const z = p.zooms?.find((z) => z.id === command.id);
+      assert(z, "Zoom not found");
+      for (const k of Object.keys(command.value))
+        assert(["start", "end", "level", "focus", "animation"].includes(k), "Unsupported zoom property");
+      Object.assign(z, copy(command.value));
+      z.origin = "manual";
+      delete z.why;
+      checkZoomChange(p, z);
+      p.zooms!.sort((a, b) => a.start - b.start);
+      break;
+    }
+    case "zoomRemove":
+      assert(p.zooms?.some((z) => z.id === command.id), "Zoom not found");
+      p.zooms = p.zooms!.filter((z) => z.id !== command.id);
+      break;
+    case "zoomSplit": {
+      const z = p.zooms?.find((z) => z.id === command.id);
+      assert(z, "Zoom not found");
+      assert(time(command.at) && command.at > z.start && command.at < z.end, "Split must be inside the zoom");
+      p.zooms!.push({ ...copy(z), id: uid(), start: command.at, origin: "manual" });
+      z.end = command.at;
+      z.origin = "manual";
+      for (const v of p.zooms!) if (v.origin === "manual") delete v.why;
+      p.zooms!.sort((a, b) => a.start - b.start);
+      break;
+    }
+    case "zoomApplyAll": {
+      const source = p.zooms?.find((z) => z.id === command.id);
+      assert(source, "Zoom not found");
+      for (const z of p.zooms!)
+        if (z !== source && (z.level !== source.level || z.animation !== source.animation)) {
+          z.level = source.level;
+          z.animation = source.animation;
+          z.origin = "manual";
+          delete z.why;
+        }
+      p.zoomStyle = { ...p.zoomStyle, defaultLevel: source.level };
+      break;
+    }
+    case "zoomAuto":
+      if (command.range) assert(time(command.range.start) && time(command.range.end) && command.range.end > command.range.start, "Invalid range");
+      applyAutoZooms(p, copy(command.candidates || []), uid, command.range);
+      break;
+    case "zoomStyle":
+      for (const k of Object.keys(command.value))
+        assert(["follow", "shrinkCamera", "hideCameraUnderCursor", "autoNewRecordings", "defaultLevel"].includes(k), "Unsupported zoom setting");
+      p.zoomStyle = { ...p.zoomStyle, ...copy(command.value) };
+      break;
+    case "cursorStyle":
+      if (command.value === null) delete p.cursorStyle;
+      else {
+        for (const k of Object.keys(command.value))
+          assert(["visible", "size", "smoothing", "click", "hideWhenStill", "removeShakes"].includes(k), "Unsupported cursor setting");
+        p.cursorStyle = { ...p.cursorStyle, ...copy(command.value) };
+      }
+      break;
     case "scene": {
       assert(command.name.trim().length > 0, "Scene name cannot be empty");
       const scene = p.scenes!.find((s) => s.id === command.id);
@@ -1454,6 +1546,7 @@ export function apply(
         }
         p.clips.push(clip);
       }
+      if (command.zooms?.length) applyAutoZooms(p, copy(command.zooms.filter((z) => command.assets.some((a) => a.id === z.assetId))), uid);
       if (project.assets.length === 0 && project.clips.length === 0 && command.insert !== false) {
         // Size the canvas from the screen, never the camera, whatever order files arrive in.
         const videos = command.assets.filter((a) => a.kind === "video" && a.width && a.height);
@@ -1521,6 +1614,8 @@ export function apply(
       ];
       for (const k of Object.keys(command.value))
         assert(allowed.includes(k), "Unsupported clip property");
+      // Screen recordings zoom with zoom blocks (zoomAdd/zoomAuto); Punch in stays for other clips' old values only.
+      assert(!command.value.punch || (c.trackId !== "video" && !!c.punch), "Punch in was replaced by zooms: use zoomAdd or zoomAuto");
       const group = linkedClips(p, c),
         value = { ...command.value };
       const moving =

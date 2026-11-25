@@ -41,6 +41,8 @@ import {
 import { TranscriptionTools } from "./transcription-ui";
 import { CanvasLayer } from "./canvas-tools";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
+import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
+import { screenClips, toSource } from "../../../packages/project-core/zooms";
 import {
   layoutGaps,
   bladeTime,
@@ -67,6 +69,7 @@ import "./style.css";
 import "./layout-panel.css";
 import "./transcript.css";
 import "./editor-theme.css";
+import "./zoom.css";
 import "./review.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
@@ -204,6 +207,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     ),
     check: <path d="m5 12 4 4L19 6" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
+    zoom: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.8-4.8M10.5 7.5v6M7.5 10.5h6" /></>,
   };
   return (
     <svg
@@ -274,6 +278,8 @@ function App() {
   const [overlayTrack, setOverlayTrack] = useState("motion");
   const timelineScroll = useRef<HTMLDivElement>(null);
   const layoutScroll = useRef<HTMLDivElement>(null);
+  const zoomScroll = useRef<HTMLDivElement>(null);
+  const [zoomSide, setZoomSide] = useState<"zoom" | "cursor">("zoom");
   const timelineViewport = useRef<HTMLDivElement>(null);
   const horizontalScroll = useRef<HTMLDivElement>(null);
   const timelineView = useRef({zoom: 55, scrollLeft: 0});
@@ -415,6 +421,28 @@ function App() {
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
   const total = p ? duration(p) : 0;
+  const cursorVersion = useCursorTracks(p ?? undefined, (m, a) => window.nami.call(m, a));
+  const hasScreenClips = !!p && screenClips(p).length > 0;
+  const selectedZoom = p?.zooms?.find((z) => z.id === selected);
+  const zoomLaneShown = hasScreenClips && (right === "zoom" || !!p?.zooms?.length);
+  function openZoom(id = "") {
+    setRight("zoom");
+    setZoomSide("zoom");
+    setSelected(id);
+    setMulti([]);
+    if (narrow) { setDrawer(true); setNarrowTranscript(false); }
+  }
+  function addZoomAtPlayhead() {
+    if (!p) return;
+    const next = zoomAtPlayhead(p, time);
+    if (!next) return setError("Move the playhead over a screen recording, away from other zooms, to add a zoom.");
+    if ("select" in next) return openZoom(next.select);
+    const before = new Set((p.zooms || []).map((z) => z.id));
+    void edit(next).then((r) => {
+      const added = (r?.project ?? stateRef.current.project)?.zooms?.find((z: { id: string }) => !before.has(z.id));
+      openZoom(added?.id || "");
+    });
+  }
   const hasVisualClips = !!p?.clips.some(c => c.motionId ||
     p.assets.some(a => a.id === c.assetId && a.kind !== "audio"));
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(900);
@@ -434,8 +462,8 @@ function App() {
   const timelineWidth = Math.max(timelineViewportWidth, seconds(total) * zoom + 220);
   const tickCount = Math.floor((timelineWidth - 144) / (tickSeconds * zoom)) + 1;
   useEffect(() => {
-    if (!p?.clips.length || (!hasVisualClips && right === "layout")) setRight("media");
-  }, [p?.id, p?.clips.length, hasVisualClips]);
+    if (!p?.clips.length || (!hasVisualClips && right === "layout") || (!hasScreenClips && right === "zoom")) setRight("media");
+  }, [p?.id, p?.clips.length, hasVisualClips, hasScreenClips]);
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
   const glideMarks = useMemo(() => (p ? glideStarts(p, total) : []), [p, total]);
   const activeLayout = p ? evaluateLayout(p, time) : undefined;
@@ -469,6 +497,7 @@ function App() {
   useEffect(() => {
     if (!p || !selected) return;
     const c = p.clips.find(c => c.id === selected);
+    if (p.zooms?.some((z) => z.id === selected)) return;
     const group = c ? timelineGroupForClip(p, c) : p.layouts?.some(l => l.id === selected) ? "layout" : "captions";
     setCollapsedGroups(groups => groups[group] ? { ...groups, [group]: false } : groups);
   }, [selected, p?.id]);
@@ -746,6 +775,7 @@ function App() {
     if (el && el.scrollLeft !== value) el.scrollLeft = value;
     if (timelineScroll.current) timelineScroll.current.scrollLeft = value;
     if (layoutScroll.current) layoutScroll.current.scrollLeft = value;
+    if (zoomScroll.current) zoomScroll.current.scrollLeft = value;
     timelineView.current.scrollLeft = value;
     setTimelineScrollLeft(value);
   }
@@ -857,9 +887,15 @@ function App() {
         }
         return;
       }
+      if (e.key === "z" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && hasScreenClips) {
+        e.preventDefault();
+        if (!e.repeat) addZoomAtPlayhead();
+        return;
+      }
       if ((e.key === "Backspace" || e.key === "Delete") && selected) {
         e.preventDefault();
-        if (selectedLayout) void edit({ type: "layoutRemove", id: selected });
+        if (selectedZoom) { setSelected(""); void edit({ type: "zoomRemove", id: selected }); }
+        else if (selectedLayout) void edit({ type: "layoutRemove", id: selected });
         else if (p?.captions?.some((c) => c.id === selected))
           void edit({ type: "removeCaption", id: selected });
         else void edit({ type: "remove", id: selected });
@@ -880,7 +916,11 @@ function App() {
         );
       }
       if (e.key === "s" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (selectedLayout || defaultLayoutSelected) {
+        const at = selectedZoom && p ? screenClips(p).find((c) => time >= c.start && time < c.start + c.duration) : undefined;
+        if (selectedZoom && at) {
+          const s = toSource(at, time);
+          if (at.assetId === selectedZoom.assetId && s > selectedZoom.start && s < selectedZoom.end) void edit({ type: "zoomSplit", id: selectedZoom.id, at: s });
+        } else if (selectedLayout || defaultLayoutSelected) {
           if (canSplitLayout) void splitLayout(selectedLayout, time);
         } else if (clip) void edit({ type: "split", id: selected, at: time });
       }
@@ -1249,6 +1289,7 @@ function App() {
               {[
                 ["canvas", "Canvas", "canvas"],
                 ["layout", "Layout", "layout"],
+                ["zoom", "Zoom", "zoom"],
                 ["properties", "Clip", "media"],
                 ["media", "Media", "folder"],
                 ["motion", "Overlays", "motion"],
@@ -1259,13 +1300,19 @@ function App() {
                 <button
                   key={id}
                   aria-pressed={right === id && (!narrow || drawer)}
-                  disabled={id === "layout" && !hasVisualClips}
+                  disabled={(id === "layout" && !hasVisualClips) || (id === "zoom" && !hasScreenClips)}
+                  title={id === "zoom" && !hasScreenClips ? "Zooms need a screen recording on the timeline" : undefined}
                   onClick={() => {
                     if (narrow && drawer && right === id) { closePanels(); return; }
                     if (expanded && expanded !== "panel") setExpanded("");
                     setReview(id === "review");
                     if (id === "layout") {
                       openLayout(selectedLayout || activeLayout, time);
+                      if (narrow) { setDrawer(true); setNarrowTranscript(false); }
+                    }
+                    else if (id === "zoom") {
+                      setRight("zoom");
+                      if (!selectedZoom) setSelected("");
                       if (narrow) { setDrawer(true); setNarrowTranscript(false); }
                     }
                     else {
@@ -1395,6 +1442,7 @@ function App() {
                     }}
                   >
                     <Preview
+                      cursorVersion={cursorVersion}
                       suspended={home || overview}
                       project={p}
                       time={time}
@@ -1689,17 +1737,12 @@ function App() {
                           })
                         }
                       />
-                      {!clip.motionId && <label className="checkbox"><input type="checkbox" checked={!!clip.punch} onChange={e=>edit({type:"patch",id:clip.id,value:{punch:e.target.checked?{at:clip.in,duration:ticks(.28),scale:1.12,originX:.5,originY:.38,easing:"power3.out"}:undefined}})}/>Punch in</label>}
-                      {clip.punch && <>
-                        <Field label="Punch at source (s)" value={seconds(clip.punch.at)} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,at:ticks(v)}}})}/>
-                        <Field label="Punch scale" value={clip.punch.scale} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,scale:v}}})}/>
-                        <Field label="Punch duration (s)" value={seconds(clip.punch.duration)} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,duration:ticks(v)}}})}/>
-                        <Field label="Origin X (%)" value={clip.punch.originX*100} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,originX:v/100}}})}/>
-                        <Field label="Origin Y (%)" value={clip.punch.originY*100} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,originY:v/100}}})}/>
-                        <label className="form-label">Punch easing<select value={clip.punch.easing||"power3.out"} onChange={e=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,easing:e.target.value as "linear"|"power3.out"}}})}><option value="power3.out">Ease out</option><option value="linear">Linear</option></select></label>
-                        <label className="checkbox"><input type="checkbox" checked={clip.punch.returnAt!==undefined} onChange={e=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,returnAt:e.target.checked?clip.punch!.at+clip.punch!.duration:undefined}}})}/>Return to original size</label>
-                        {clip.punch.returnAt!==undefined&&<Field label="Return at source (s)" value={seconds(clip.punch.returnAt)} onSave={v=>edit({type:"patch",id:clip.id,value:{punch:{...clip.punch!,returnAt:ticks(v)}}})}/>}
-                      </>}
+                      {clip.punch && (
+                        <p className="control-note">
+                          Old punch-in from an earlier version.{" "}
+                          <button className="link-button" onClick={() => edit({ type: "patch", id: clip.id, value: { punch: undefined } })}>Remove</button>
+                        </p>
+                      )}
                       <Field label="Fade in (s)" value={seconds(clip.fadeIn || 0)} onSave={v=>edit({type:"patch",id:clip.id,value:{fadeIn:ticks(v)}})}/>
                       <Field label="Fade out (s)" value={seconds(clip.fadeOut || 0)} onSave={v=>edit({type:"patch",id:clip.id,value:{fadeOut:ticks(v)}})}/>
                       <Field
@@ -1792,6 +1835,20 @@ function App() {
                   send={send}
                   edit={edit}
                   busy={busy}
+                />
+              )}
+              {right === "zoom" && p && hasScreenClips && (
+                <ZoomPanel
+                  project={p}
+                  time={time}
+                  selected={selectedZoom}
+                  side={zoomSide}
+                  setSide={setZoomSide}
+                  edit={edit}
+                  busy={busy}
+                  range={rangeIn !== null && time !== rangeIn ? { start: Math.min(rangeIn, time), end: Math.max(rangeIn, time) } : null}
+                  addZoom={addZoomAtPlayhead}
+                  select={setSelected}
                 />
               )}
               {right === "layout" && p && hasVisualClips && (
@@ -2515,6 +2572,23 @@ function App() {
               </div>
               </div>
             </div>}
+            {zoomLaneShown && p && <div
+              className="timeline-layout-scroll timeline-zoom-scroll"
+              style={{ width: timelineViewportWidth }}
+              ref={zoomScroll}
+            >
+              <div className="layout-timeline-content" style={{width:timelineWidth}}>
+              <div className="track track-layouts track-zooms">
+                <div className="track-label">
+                  <ZoomIcon size={14} />
+                  <span>Zoom</span>
+                  <button title="Add zoom at playhead (Z)" aria-label="Add zoom at playhead" disabled={busy} onClick={addZoomAtPlayhead}>+</button>
+                </div>
+                <ZoomLaneBlocks project={p} zoom={zoom} selected={selected} busy={busy} cutMode={timelineTool === "blade"}
+                  panelOpen={right === "zoom"} select={openZoom} edit={edit} />
+              </div>
+              </div>
+            </div>}
             <div className="timeline-playhead-layer" style={{clipPath: "inset(0 0 0 144px)", width: timelineViewportWidth}} aria-hidden="true">
               <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>
             </div>
@@ -2703,6 +2777,7 @@ function Field({
   );
 }
 function Preview({
+  cursorVersion,
   suspended,
   previewRate,
   project,
@@ -2713,6 +2788,7 @@ function Preview({
   disabled,
   patch,
 }: {
+  cursorVersion: number;
   suspended: boolean;
   previewRate: number;
   disabled: boolean;
@@ -2779,15 +2855,18 @@ function Preview({
             ) : a?.kind === "image" ? (
               <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
             ) : a ? (
-              <Media
-                assetId={a.id}
-                time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
-                // Keep a layout-hidden active source advancing silently; paused
-                // frame-by-frame seeks otherwise thrash long-GOP video decoders.
-                playing={playing && active && !track?.hidden}
-                clip={{ ...c, muted: true }}
-                previewRate={previewRate}
-              />
+              <>
+                <Media
+                  assetId={a.id}
+                  time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
+                  // Keep a layout-hidden active source advancing silently; paused
+                  // frame-by-frame seeks otherwise thrash long-GOP video decoders.
+                  playing={playing && active && !track?.hidden}
+                  clip={{ ...c, muted: true }}
+                  previewRate={previewRate}
+                />
+                {active && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} />}
+              </>
             ) : null}
           </CanvasLayer>
         );

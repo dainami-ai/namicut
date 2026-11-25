@@ -6,7 +6,8 @@ export type TakeCapture = {
   fps?: number;
   sources: { assetId: string; role: CaptureRole; startOffset: number }[];
   /** cursor.json (v2) relative to the project directory. */
-  cursor?: { path: string; version: 2; baked: boolean };
+  /** `lost`: the cursor recorder failed during the take; nothing is drawn after its last sample. */
+  cursor?: { path: string; version: 2; baked: boolean; lost?: boolean };
 };
 
 const ROLES: Record<string, CaptureRole> = {
@@ -70,6 +71,6 @@ export function validateTakeCapture(c: unknown, assetIds: string[]) {
       Number.isSafeInteger(s.startOffset) && s.startOffset >= 0) &&
     (v.cursor === undefined || (typeof v.cursor.path === "string" && v.cursor.path.length <= 1024 &&
       !v.cursor.path.startsWith("/") && !v.cursor.path.split(/[\\/]/).includes("..") &&
-      v.cursor.version === 2 && typeof v.cursor.baked === "boolean"));
+      v.cursor.version === 2 && typeof v.cursor.baked === "boolean" && (v.cursor.lost === undefined || typeof v.cursor.lost === "boolean")));
   if (!ok) throw new Error("Invalid take capture details");
 }
