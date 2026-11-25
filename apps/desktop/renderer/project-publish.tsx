@@ -128,40 +128,9 @@ export function ProjectPublish({
           {final && (
             <button onClick={() => onReveal(final)}>Show final video ↗</button>
           )}
-          <hr />
-          <span className="home-eyebrow">EXISTING OS BRIEF</span>
-          <p className="file-path">
-            {draft.brief || "Link your existing brief or publishing document."}
-          </p>
-          <button
-            disabled={busy || saving || !info}
-            onClick={() =>
-              void act(async () => {
-                if (dirty && !(await save())) return;
-                const v = await window.nami.call("chooseBrief");
-                if (v) setDraft(v);
-              })
-            }
-          >
-            {draft.brief ? "Change linked brief…" : "Link brief…"}
-          </button>
-          {draft.brief && (
-            <button
-              onClick={() =>
-                void act(() =>
-                  window.nami.call("fileAction", {
-                    target: "brief",
-                    action: "open",
-                  }),
-                )
-              }
-            >
-              Open brief ↗
-            </button>
-          )}
           <p className="home-muted">
-            Linking a brief does not modify it. Publishing and scheduling stay
-            in your existing tools.
+            The linked OS brief now lives on the Page. Publishing and scheduling
+            stay in your existing tools.
           </p>
         </aside>
       </div>

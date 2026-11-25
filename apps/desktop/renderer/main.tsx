@@ -73,6 +73,7 @@ import { visualRunKeys } from "../../../packages/project-core/visual-runs";
 import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
+import { PagePanel } from "./page-blocks";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 declare global {
@@ -175,6 +176,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     ),
     comment: <path d="M4 4h16v12H9l-5 4Z" />,
     folder: <path d="M3 6h7l2 2h9v12H3Z" />,
+    page: <><path d="M6 3h8l4 4v14H6Z" /><path d="M14 3v4h4M9 12h6M9 16h6" /></>,
     agent: (
       <>
         <rect x="4" y="6" width="16" height="14" rx="4" />
@@ -288,6 +290,7 @@ function App() {
   const [showExport, setShowExport] = useState(false);
   const [exportQueueOpen, setExportQueueOpen] = useState(false);
   const [exportRequest, setExportRequest] = useState("");
+  const [pageRequest, setPageRequest] = useState("");
   const [projectParent, setProjectParent] = useState("");
   const [leftWidth, setLeftWidth] = useState(
     Number(localStorage.getItem("leftWidth")) || 332,
@@ -1195,6 +1198,7 @@ function App() {
             <ProjectOverview
               project={p}
               exportRequest={exportRequest}
+              pageRequest={pageRequest}
               directory={state.projectDirectory}
               send={send}
               onRecord={() => {
@@ -1229,6 +1233,7 @@ function App() {
                 ["motion", "Overlays", "motion"],
                 ["review", "Review", "comment"],
                 ["agent", "Agents", "agent"],
+                ["page", "Page", "page"],
               ].map(([id, label, icon]) => (
                 <button
                   key={id}
@@ -1464,7 +1469,7 @@ function App() {
               ref={inspectorRef}
             >
               {expandButton("panel")}
-              {!["layout", "canvas", "review"].includes(right) && (
+              {!["layout", "canvas", "review", "page"].includes(right) && (
                 <div className="panel-heading">
                   <h2>
                     {
@@ -1943,6 +1948,16 @@ function App() {
                     ))}
                   </div>
                 </>
+              )}
+              {right === "page" && p && !home && !overview && (
+                <PagePanel
+                  key={"page-" + p.id}
+                  projectId={p.id}
+                  onOpenFull={() => {
+                    setPageRequest(`${p.id}:${Date.now()}`);
+                    setOverview(true);
+                  }}
+                />
               )}
               {right === "agent" && (
                 <AgentsPanel
