@@ -8,6 +8,7 @@ import type { Project } from "./index";
 import { STAGES, emptyDraft, type PublishDraft } from "./home-types";
 import { validatePage, emptyPage, applyPageOps, type Page, type PageOp, type PageApp, type Author } from "./page";
 import { validatePack, packFromDraft, applyPackOps, type Pack, type PackOp } from "./publish-pack";
+import { validPost, sentApps, POST_STATUSES, type Post, type PostsFile, type RecordInput, type ReviewRef } from "./posts";
 export { STAGES, emptyDraft, type PublishDraft } from "./home-types";
 export async function readDraft(dir: string): Promise<PublishDraft> {
   try {
@@ -272,5 +273,64 @@ export function editPack(dir: string, madeFor: PageApp[], ops: PackOp[], version
     next = validatePack({ ...next, version: before.version + 1, updatedAt: new Date().toISOString() });
     await atomic(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
     return next;
+  });
+}
+
+/* ---------- Post records (posts.nami.json) ---------- */
+export async function readPosts(dir: string): Promise<PostsFile> {
+  try {
+    const v = JSON.parse(await fs.readFile(await confined(dir, path.join(dir, "posts.nami.json")), "utf8"));
+    if (v?.schemaVersion !== 1 || !Array.isArray(v.posts)) throw new Error("Invalid posts file");
+    return { schemaVersion: 1, posts: v.posts.map(validPost) };
+  } catch (e: any) {
+    if (e.code === "ENOENT") return { schemaVersion: 1, posts: [] };
+    throw e;
+  }
+}
+/**
+ * Writes or updates the record for one app of an approved review.
+ * One live post per app and video: a second send needs its own "Post again" review.
+ */
+export function recordPost(dir: string, review: ReviewRef, input: RecordInput): Promise<Post> {
+  return serial(dir + "#posts", async () => {
+    if (!review.apps.includes(input.app)) throw new Error(`${input.app} isn't part of review ${review.id}`);
+    if (!POST_STATUSES.includes(input.status)) throw new Error(`Status must be one of ${POST_STATUSES.join(", ")}`);
+    const str = (v: unknown, max: number, what: string) => {
+      if (v === undefined) return undefined;
+      if (typeof v !== "string" || v.length > max) throw new Error(`${what} must be text up to ${max} characters`);
+      return v;
+    };
+    const url = str(input.url, 2000, "url");
+    if (url && !/^https?:\/\//.test(url)) throw new Error("url must start with http:// or https://");
+    if (input.status === "failed" && !input.error?.trim()) throw new Error("Say why it failed (error)");
+    if (input.scheduledAt !== undefined && !Number.isFinite(Date.parse(input.scheduledAt))) throw new Error("scheduledAt must be an ISO date");
+    const file = await readPosts(dir);
+    const now = new Date().toISOString();
+    const existing = file.posts.find((p) => p.reviewId === review.id && p.app === input.app);
+    if (!existing && !review.again) {
+      const other = sentApps(file.posts, review.exportId).get(input.app);
+      if (other && other.reviewId !== review.id) throw new Error(`${input.app} already has a post for this video. Use "Post again" for a second one.`);
+    }
+    const fields = {
+      status: input.status,
+      ...(input.scheduledAt ? { scheduledAt: input.scheduledAt } : {}),
+      ...(str(input.externalId, 200, "externalId") ? { externalId: input.externalId } : {}),
+      ...(url ? { url } : {}),
+      ...(input.error ? { error: str(input.error, 500, "error") } : {}),
+    };
+    let post: Post;
+    if (existing) {
+      post = { ...existing, ...fields, updatedAt: now };
+      if (input.status !== "failed") delete post.error;
+      file.posts = file.posts.map((p) => (p === existing ? post : p));
+    } else {
+      post = validPost({
+        id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4), app: input.app, reviewId: review.id, packVersion: review.packVersion, exportId: review.exportId,
+        senderKind: review.senderKind, by: review.by, ...(review.agent ? { agent: review.agent } : {}), ...fields, createdAt: now, updatedAt: now,
+      });
+      file.posts.push(post);
+    }
+    await atomic(path.join(dir, "posts.nami.json"), file);
+    return post;
   });
 }

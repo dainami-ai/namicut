@@ -25,7 +25,10 @@ import { BesideController } from "./beside-controller";
 import { validLayout, hostLabel, type Rect } from "./beside";
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
-import { addCover, isEmptyPack, type Pack } from "../../packages/project-core/publish-pack";
+import { addCover, isEmptyPack, APP_RULES, type Pack } from "../../packages/project-core/publish-pack";
+import { buildPayload, sentApps, type ReviewPayload } from "../../packages/project-core/posts";
+import { readPosts, recordPost } from "../../packages/project-core/project-home";
+import type { PageApp } from "../../packages/project-core/page";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { readChanges, recordChange } from "../../packages/project-core/change-log";
@@ -547,6 +550,70 @@ async function coverFrame(directory: string, exportId: string, seconds: number) 
     await fs.rm(tmp, { force: true });
   }
 }
+/**
+ * Review and send: the only way anything leaves NamiCut. A review freezes exactly what goes out;
+ * the user's click approves it. If the pack changes first, the review goes stale and must be opened again.
+ * Reviews live while the app runs; post records are saved in posts.nami.json.
+ */
+type Review = {
+  id: string; projectId: string; directory: string; projectName: string;
+  senderKind: "agent" | "manual"; by: "user" | "agent"; agent?: string; requestedBy: "user" | "agent";
+  apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
+  packVersion: number; exportId: string; payload: ReviewPayload; videoPath: string; coverPath: string | null;
+  status: "waiting" | "approved" | "cancelled" | "stale"; createdAt: string; approvedAt?: string;
+};
+const reviews = new Map<string, Review>();
+/** What the screen gets: everything but absolute paths. */
+const reviewView = ({ directory: _d, videoPath: _v, coverPath: _c, ...r }: Review) => r;
+function staleReviews(projectId: string, version: number) {
+  for (const r of reviews.values())
+    if (r.projectId === projectId && r.status === "waiting" && r.packVersion !== version) {
+      r.status = "stale";
+      emit({ type: "review", projectId, review: reviewView(r) });
+    }
+}
+async function openReview(s: ProjectStore, o: { senderKind: "agent" | "manual"; requestedBy: "user" | "agent"; agent?: string; apps?: PageApp[]; when?: string | null; again?: boolean }) {
+  if (!s.project) throw new Error("Open a project first");
+  const directory = s.directory, projectId = s.project.id;
+  const madeFor = (await readPage(directory)).madeFor;
+  const { pack, migrated } = await readPack(directory, madeFor);
+  const delivery = await readDelivery(directory);
+  if (migrated && !pack.videoExportId) pack.videoExportId = delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id ?? null;
+  if (!pack.videoExportId) throw new Error("Pick the pack's video on the Publish tab first");
+  const videoPath = await resolveExportPath(directory, pack.videoExportId);
+  const locked = sentApps((await readPosts(directory)).posts, pack.videoExportId);
+  if (o.apps && (!Array.isArray(o.apps) || o.apps.some((x) => !pack.apps.some((a) => a.app === x)))) throw new Error("apps must be apps that are in the pack");
+  const skipped: Review["skipped"] = [];
+  const apps: PageApp[] = [];
+  for (const a of pack.apps) {
+    if (o.apps && !o.apps.includes(a.app)) continue;
+    if (!a.on) skipped.push({ app: a.app, reason: "Off for this video" });
+    else if (locked.has(a.app) && !o.again) skipped.push({ app: a.app, reason: "Already sent for this video" });
+    else apps.push(a.app);
+  }
+  // Older reviews for this project stop here: only one can be waiting at a time.
+  for (const r of reviews.values()) if (r.projectId === projectId && r.status === "waiting") { r.status = "cancelled"; emit({ type: "review", projectId, review: reviewView(r) }); }
+  const id = uid();
+  const when = o.when ? new Date(o.when).toISOString() : null;
+  const payload = buildPayload(pack, { reviewId: id, project: s.project.name, when, apps, videoFile: path.basename(videoPath) });
+  const r: Review = {
+    id, projectId, directory, projectName: s.project.name, senderKind: o.senderKind, by: o.senderKind === "agent" ? "agent" : "user",
+    ...(o.agent ? { agent: o.agent } : {}), requestedBy: o.requestedBy, apps, skipped, when, again: !!o.again,
+    packVersion: pack.version, exportId: pack.videoExportId, payload, videoPath,
+    coverPath: payload.cover ? path.join(directory, payload.cover) : null, status: "waiting", createdAt: new Date().toISOString(),
+  };
+  reviews.set(id, r);
+  emit({ type: "review", projectId, review: reviewView(r) });
+  return r;
+}
+function reviewFor(id: unknown, projectId?: string) {
+  const r = reviews.get(String(id || ""));
+  if (!r) throw new Error("Review not found. Reviews last while NamiCut is open; start a new one with editor_publish_send.");
+  if (projectId && r.projectId !== projectId) throw new Error("That review belongs to another video");
+  return r;
+}
+const reviewRef = (r: Review, agent?: string) => ({ id: r.id, packVersion: r.packVersion, exportId: r.exportId, apps: r.apps, again: r.again, senderKind: r.senderKind, by: r.by, ...(agent || r.agent ? { agent: agent || r.agent } : {}) });
+
 async function deliveryDestination(store: ProjectStore, file: string) {
   const parent = await fs.realpath(path.dirname(file));
   let target = path.join(parent, path.basename(file));
@@ -863,6 +930,8 @@ async function dispatch(
           id: r.id, file: r.path, final: r.id === delivery.finalExportId, width: r.width, height: r.height, seconds: Math.round(r.duration / 1e4) / 100, createdAt: r.createdAt,
         })),
         note: migrated && !isEmptyPack(pack) ? "This pack comes from the old 4-box draft. It is saved on your first write." : undefined,
+        reviews: [...reviews.values()].filter((r) => r.projectId === store.project!.id && r.status === "approved" && r.senderKind === "agent")
+          .map((r) => ({ reviewId: r.id, apps: r.apps, when: r.when, note: "Approved by the user: read it with editor_publish_review_status and post it." })),
       };
     }
     case "packSave": {
@@ -872,6 +941,7 @@ async function dispatch(
       const dir = projectId === store.project?.id ? store.directory : await store.directoryFor(projectId);
       const pack = await savePack(dir, a.pack, a.version);
       emit({ type: "pack", projectId, version: pack.version });
+      staleReviews(projectId, pack.version);
       return pack;
     }
     case "packCoverFile": {
@@ -929,7 +999,86 @@ async function dispatch(
           return p;
         });
       emit({ type: "pack", projectId, version: pack.version });
+      staleReviews(projectId, pack.version);
       return { projectId, version: pack.version, covers: pack.covers.length, titles: pack.titles.length, apps: pack.apps.map((x) => x.app) };
+    }
+    case "reviewOpen": {
+      if (agent) throw new Error("Agents start a send with editor_publish_send");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      if (!["agent", "manual"].includes(a.sender)) throw new Error("Send with an agent or by hand");
+      return reviewView(await openReview(store, { senderKind: a.sender, requestedBy: "user", apps: a.apps, when: a.when || null, again: !!a.again }));
+    }
+    case "reviewList": {
+      if (agent || !store.project) throw new Error("Open a project first");
+      return [...reviews.values()].filter((r) => r.projectId === store.project!.id && r.status !== "cancelled").map(reviewView);
+    }
+    case "reviewApprove": {
+      // Only a click in NamiCut approves a send. Agents can't call this.
+      if (agent) throw new Error("Only the user approves a send, in NamiCut");
+      const r = reviewFor(a.reviewId);
+      if (r.status !== "waiting") throw new Error(r.status === "stale" ? "The pack changed after this review opened. Review again." : `This review is ${r.status}`);
+      // A schedule can't be approved once its time has passed: the sender would post at a different time.
+      if (r.when && Date.parse(r.when) < Date.now() + 60_000) throw new Error("The scheduled time has passed. Ask for a new time, or start the review again.");
+      const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
+      if (pack.version !== r.packVersion) { r.status = "stale"; emit({ type: "review", projectId: r.projectId, review: reviewView(r) }); throw new Error("The pack changed after this review opened. Review again."); }
+      r.status = "approved";
+      r.approvedAt = new Date().toISOString();
+      emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+      return reviewView(r);
+    }
+    case "reviewCancel": {
+      if (agent) throw new Error("Cancel the review in NamiCut");
+      const r = reviewFor(a.reviewId);
+      if (r.status === "waiting" || r.status === "stale" || r.status === "approved") r.status = "cancelled";
+      emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+      return true;
+    }
+    case "postManual": {
+      // By hand: the user says they posted it (optionally with the link).
+      if (agent) throw new Error("Agents record posts with editor_post_record");
+      const r = reviewFor(a.reviewId);
+      if (r.status !== "approved" || r.senderKind !== "manual") throw new Error("Approve the review first");
+      const post = await recordPost(r.directory, reviewRef(r), { app: a.app, status: "live", ...(a.url ? { url: String(a.url) } : {}) });
+      emit({ type: "posts", projectId: r.projectId });
+      return post;
+    }
+    case "posts": {
+      if (!store.project) throw new Error("Open a project first");
+      if (!agent && a.projectId && a.projectId !== store.project.id) throw new Error("Project changed");
+      const posts = (await readPosts(store.directory)).posts;
+      if (!agent) return posts;
+      const waiting = [...reviews.values()].filter((r) => r.projectId === store.project!.id && (r.status === "waiting" || (r.status === "approved" && r.senderKind === "agent")));
+      return { projectId: store.project.id, posts, reviews: waiting.map((r) => ({ reviewId: r.id, status: r.status, apps: r.apps, when: r.when, requestedBy: r.requestedBy })) };
+    }
+    case "publishSend": {
+      if (!agent) throw new Error("Use Review and send in the app");
+      if (a.sender !== undefined && a.sender !== "agent") throw new Error("In this version agents send with their own tools: sender is \"agent\". NamiCut's built-in senders come later.");
+      const r = await openReview(store, { senderKind: "agent", requestedBy: "agent", agent: ctx.client || "Agent", apps: a.apps, when: a.when || null, again: !!a.again });
+      return {
+        reviewId: r.id, status: r.status, apps: r.apps, skipped: r.skipped, when: r.when,
+        message: `Waiting for the user to approve in NamiCut (${r.projectName} → Publish). Poll editor_publish_review_status; don't post until it says approved.`,
+      };
+    }
+    case "publishReviewStatus": {
+      if (!agent) throw new Error("Agents only");
+      const r = reviewFor(a.reviewId, store.project?.id);
+      if (r.status !== "approved") return { reviewId: r.id, status: r.status, ...(r.status === "stale" ? { message: "The pack changed before approval. Call editor_publish_send again." } : {}) };
+      if (r.senderKind !== "agent") return { reviewId: r.id, status: "approved", message: "The user is posting this one by hand." };
+      return {
+        reviewId: r.id, status: "approved", approvedAt: r.approvedAt, payload: r.payload,
+        files: { video: r.videoPath, cover: r.coverPath },
+        message: "Approved. Post exactly this payload with your own tools, then call editor_post_record for every app (scheduled, live, sent or failed with error).",
+      };
+    }
+    case "postRecord": {
+      if (!agent) throw new Error("Agents only");
+      const r = reviewFor(a.reviewId, store.project?.id);
+      if (r.status !== "approved" || r.senderKind !== "agent") throw new Error("Only an approved agent review can be recorded. Call editor_publish_send and wait for the user's approval.");
+      const post = await recordPost(r.directory, reviewRef(r, ctx.client || "Agent"), {
+        app: a.app, status: a.status, externalId: a.externalId, url: a.url, error: a.error, scheduledAt: a.scheduledAt ?? (a.status === "scheduled" ? r.when ?? undefined : undefined),
+      });
+      emit({ type: "posts", projectId: r.projectId });
+      return { postId: post.id, app: post.app, status: post.status };
     }
     case "homeInfo":
       if (!store.project) throw new Error("Open a project");

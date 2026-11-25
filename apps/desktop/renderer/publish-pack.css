@@ -791,3 +791,295 @@ button.pack-add-app .pack-app-name {
     grid-template-columns: 22px auto minmax(0, 1fr);
   }
 }
+
+/* ---------- Sending: Send card, Posted card, Review and send ---------- */
+.pack-send,
+.pack-posted {
+  gap: 14px;
+}
+.pack-send > button.home-primary {
+  width: 100%;
+  justify-content: center;
+}
+.pack-send .home-muted,
+.pack-posted-foot {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.pack-send input[type="datetime-local"] {
+  color-scheme: dark;
+}
+.pack-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid #ffffff1c;
+  background: #ffffff08;
+  color: #bdbdbd;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.pack-badge.ok { color: #5ad18a; border-color: #5ad18a55; background: #5ad18a14; }
+.pack-badge.warn { color: #e8c24a; border-color: #e8c24a55; background: #e8c24a12; }
+.pack-badge.bad { color: #f3867d; border-color: #f3867d55; background: #f3867d12; }
+.pack-posted-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pack-posted-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+.pack-posted-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.pack-posted-text b {
+  font-weight: 550;
+  font-size: 12px;
+}
+.pack-posted-text small {
+  color: #8a8a8a;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+.pack-posted-text small.bad {
+  color: #f3867d;
+}
+.pack-posted-state {
+  font-size: 11px;
+}
+.pack-posted-state.ok,
+button.pack-posted-act.ok { color: #5ad18a; }
+.pack-posted-state.warn { color: #e8c24a; }
+button.pack-posted-act {
+  min-height: 0;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+button.pack-posted-act.ok {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.pack-posted-foot {
+  padding-top: 12px;
+  border-top: 1px solid #ffffff10;
+}
+/* Review and send: same build as the Export dialog */
+.pack-review-backdrop {
+  z-index: 60;
+}
+.pack-review {
+  width: min(660px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  background: #232323;
+  border: 1px solid #ffffff1f;
+  border-radius: 14px;
+  box-shadow: 0 24px 80px #0008;
+  overflow: hidden;
+}
+.pack-review header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid #ffffff0d;
+}
+.pack-review header h2 {
+  margin: 0 0 5px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pack-review header p {
+  margin: 0;
+  color: #8a8a8a;
+  font-size: 11px;
+}
+.pack-review header .mono {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+button.pack-review-x {
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #9a9a9a;
+  font-size: 18px;
+}
+button.pack-review-x:hover {
+  color: #fff;
+}
+.pack-review-body {
+  overflow: auto;
+  padding: 6px 22px 14px;
+}
+.pack-review-row {
+  display: grid;
+  grid-template-columns: 22px 130px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  padding: 13px 0;
+  border-bottom: 1px solid #ffffff0b;
+}
+.pack-review-row > .pack-pic {
+  margin-top: 1px;
+}
+.pack-review-row.off .pack-review-app b,
+.pack-review-row.off .pack-review-text {
+  color: #707070;
+}
+.pack-review-app,
+.pack-review-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pack-review-app b,
+.pack-review-text b {
+  font-weight: 550;
+  font-size: 12px;
+}
+.pack-review-app small,
+.pack-review-text small {
+  color: #8a8a8a;
+  font-size: 10.5px;
+}
+.pack-review-text span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d8d8d8;
+  white-space: pre-line;
+}
+.pack-review-text small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pack-review-side {
+  display: flex;
+  justify-content: flex-end;
+}
+.pack-review-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+button.pack-mark {
+  min-height: 0;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.pack-review-note {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #ffffff14;
+  background: #ffffff06;
+  color: #bdbdbd;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.pack-review-note.warn {
+  border-color: #e8c24a55;
+  background: #e8c24a12;
+  color: #f0d77d;
+}
+.pack-review footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 22px;
+  border-top: 1px solid #ffffff0d;
+}
+.pack-review footer .home-muted {
+  margin-right: auto;
+  font-size: 11.5px;
+}
+.pack-review footer b {
+  color: #e8e8e8;
+  font-weight: 600;
+}
+/* Projects home: Scheduled/Posted badges and the apps a video went to */
+.home-stage-badge.pub-posted { color: #5ad18a; border-color: #5ad18a55; }
+.home-stage-badge.pub-scheduled { color: #e8c24a; border-color: #e8c24a55; }
+.home-pub-apps {
+  display: flex;
+  gap: 5px;
+}
+.home-pub-apps .pack-pic {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 8.5px;
+  position: relative;
+}
+.home-pub-apps .pack-pic.live::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3ca96a;
+  border: 1.5px solid #262626;
+}
+@media (max-width: 1200px) {
+  .pack-review-row {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+  }
+  .pack-review-text {
+    grid-column: 2 / 4;
+  }
+}
+/* polish */
+.pack-review header p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  min-width: 0;
+}
+.pack-review header p.mono {
+  display: block;
+  margin-bottom: 2px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pack-review-copy {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.pack-field small.pack-hint {
+  align-self: flex-start;
+  color: #8a8a8a;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.home-pub-apps {
+  margin: 2px 0 6px;
+}

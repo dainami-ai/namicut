@@ -190,12 +190,16 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_page_write: "pageWrite",
   editor_publish_read: "publishRead",
   editor_publish_write: "publishWrite",
+  editor_publish_send: "publishSend",
+  editor_publish_review_status: "publishReviewStatus",
+  editor_post_record: "postRecord",
+  editor_posts: "posts",
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
-  "pageRead", "pageWrite", "publishRead", "publishWrite",
+  "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
 export const WRITE_METHODS = new Set([
@@ -327,6 +331,32 @@ export const TOOLS = [
       },
       ["version", "ops"],
     ),
+  },
+  {
+    name: "editor_publish_send",
+    description:
+      "Ask to send the Publishing pack. NamiCut opens Review and send on the user's screen and returns a reviewId; nothing is approved yet. apps (optional) limits which apps; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval.",
+    inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { enum: ["agent"] } }),
+  },
+  {
+    name: "editor_publish_review_status",
+    description:
+      "Status of a review: waiting (user hasn't decided), approved, cancelled or stale (the pack changed; send again). When approved it returns the exact payload (per app: title, text, privacy, tags, notes; when) and absolute file paths for the video and cover. Post exactly that with your own tools (e.g. Blotato), then call editor_post_record for each app.",
+    inputSchema: schema({ projectId, reviewId: string }, ["reviewId"]),
+  },
+  {
+    name: "editor_post_record",
+    description:
+      "Record what happened to one app of an approved review, so the user sees it on the Posted card: status scheduled (with scheduledAt), live (with url), sent (handed off, status unknown) or failed (with error in plain words). Call again to update the same app (e.g. scheduled → live). Only works for reviews the user approved.",
+    inputSchema: schema(
+      { projectId, reviewId: string, app: { enum: ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest"] }, status: { enum: ["scheduled", "live", "sent", "failed", "sending"] }, scheduledAt: string, url: string, externalId: string, error: string },
+      ["reviewId", "app", "status"],
+    ),
+  },
+  {
+    name: "editor_posts",
+    description: "List this video's post records (what was sent where and how it went) and any reviews that are waiting or approved for you to post.",
+    inputSchema: schema({ projectId }),
   },
   {
     name: "editor_show",

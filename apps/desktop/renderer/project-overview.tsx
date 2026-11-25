@@ -100,6 +100,14 @@ export function ProjectOverview({
   useEffect(() => {
     if (pageRequest?.startsWith(project.id + ":")) setTab("Page");
   }, [pageRequest, project.id]);
+  // An agent asking to send this video: show Publish, where its review opens.
+  useEffect(
+    () =>
+      window.nami.subscribe((e: any) => {
+        if (e.type === "review" && e.projectId === project.id && e.review.requestedBy === "agent" && e.review.status === "waiting") setTab("Publish");
+      }),
+    [project.id],
+  );
   const final = delivery.exports.find((r) => r.id === delivery.finalExportId),
     preview =
       delivery.exports.find((r) => r.id === selected) ||
