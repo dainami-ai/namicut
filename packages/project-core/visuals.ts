@@ -76,7 +76,10 @@ export function frameGeometry(clip: Clip, width: number, height: number) {
     x = right = Math.round(width * 0.05);
     y = bottom = Math.round(height * 0.045);
   }
-  const margin = Math.ceil(Math.min(width, height) * 0.12 * (a.shadow || 0));
+  // A computed layout's soft shadow reaches ~3 blur deviations below its 28 px offset.
+  const margin = a.elevation
+    ? Math.ceil(150 * a.elevation)
+    : Math.ceil(Math.min(width, height) * 0.12 * (a.shadow || 0));
   const radius =
     Math.min(width, height) *
     (a.cornerRadius ??
@@ -149,12 +152,23 @@ export function frameSVG(clip: Clip, w: number, h: number): string {
     chrome = `<circle cx="${m + w * 0.5}" cy="${m + c.y + Math.max(3, h * 0.016)}" r="${Math.max(2, w * 0.015)}" fill="#111216"/>`;
   if (frame === "ipad")
     chrome = `<circle cx="${m + w * 0.5}" cy="${m + c.y * 0.5}" r="${Math.max(1, w * 0.006)}" fill="#44474b"/>`;
-  const shadow = a.shadow
-    ? `<g fill="black" opacity="${a.shadow * 0.55}" filter="url(#shadow)">${shape}</g>`
-    : "";
+  const e = a.elevation || 0;
+  // Two soft layers, like `0 28px 80px rgba(0,0,0,.42), 0 6px 18px rgba(0,0,0,.28)` at 1080p.
+  const shadow = e
+    ? `<g fill="black" opacity="0.42" filter="url(#soft)" transform="translate(0 ${28 * e})">${shape}</g><g fill="black" opacity="0.28" filter="url(#near)" transform="translate(0 ${6 * e})">${shape}</g>`
+    : a.shadow
+      ? `<g fill="black" opacity="${a.shadow * 0.55}" filter="url(#shadow)">${shape}</g>`
+      : "";
+  // Thin 14% white line just inside the picture edge.
+  const lw = Math.max(1, 1.5 * e),
+    stroke = !e
+      ? ""
+      : a.shape === "circle"
+        ? `<circle cx="${m + w / 2}" cy="${m + h / 2}" r="${Math.max(0, Math.min(w, h) / 2 - lw / 2)}" fill="none" stroke="white" stroke-opacity="0.14" stroke-width="${lw}"/>`
+        : `<rect x="${m + lw / 2}" y="${m + lw / 2}" width="${Math.max(0, w - lw)}" height="${Math.max(0, h - lw)}" rx="${Math.max(0, r - lw / 2)}" fill="none" stroke="white" stroke-opacity="0.14" stroke-width="${lw}"/>`;
   const bezel =
     frame !== "none" || a.padding
       ? `<g fill="${frame === "window" || frame === "browser" ? "#292929" : "#151619"}" mask="url(#hole)">${shape}</g>`
       : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}"><defs><filter id="shadow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="${Math.max(0.1, m * 0.32)}"/></filter><mask id="hole"><rect width="100%" height="100%" fill="white"/>${bounds}</mask><mask id="outside"><rect width="100%" height="100%" fill="white"/><g fill="black">${shape}</g></mask><clipPath id="outer">${shape}</clipPath></defs><g mask="url(#outside)">${shadow}</g>${bezel}<g clip-path="url(#outer)">${chrome}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}"><defs><filter id="shadow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="${Math.max(0.1, m * 0.32)}"/></filter><filter id="soft" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="${Math.max(0.1, 40 * e)}"/></filter><filter id="near" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="${Math.max(0.1, 9 * e)}"/></filter><mask id="hole"><rect width="100%" height="100%" fill="white"/>${bounds}</mask><mask id="outside"><rect width="100%" height="100%" fill="white"/><g fill="black">${shape}</g></mask><clipPath id="outer">${shape}</clipPath></defs><g mask="url(#outside)">${shadow}</g>${bezel}<g clip-path="url(#outer)">${chrome}</g>${stroke}</svg>`;
 }

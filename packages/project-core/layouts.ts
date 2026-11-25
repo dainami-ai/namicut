@@ -1,6 +1,7 @@
 import { backgroundFields, validateBackground } from "./backgrounds";
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
+import { layoutKinds, layoutStateAt, placeClip, glideWindows, SIZE_RANGE, SPLIT_RANGE } from "./layout-kinds";
 const clone = <T>(v: T): T => structuredClone(v);
 export function layoutGaps(p: Project, end: number) {
   let start = 0;
@@ -42,7 +43,12 @@ export function evaluatedClip(
   p: Project,
   clip: Clip,
   time: number,
-): Clip & { layoutVisible?: boolean } {
+): Clip & { layoutVisible?: boolean; layoutOpacity?: number } {
+  const role = clip.trackId === "camera" ? "camera" : clip.trackId === "video" ? "screen" : undefined;
+  if (role) {
+    const state = layoutStateAt(p, time);
+    if (state) return placeClip(p, clip, state.frame[role], role);
+  }
   const layout = evaluateLayout(p, time),
     source =
       clip.trackId === "camera"
@@ -77,6 +83,38 @@ export function layoutBoundaries(
         .filter((t) => t > start && t < end),
     ]),
   ].sort((a, b) => a - b);
+}
+/**
+ * Pieces of [start, end) with fixed geometry, each with the time to evaluate it at. Inside a
+ * glide there is one piece per output frame (frames at `grid.origin + i / fps`), so the export
+ * draws the same geometry as the preview at that frame time.
+ */
+export function layoutPieces(
+  p: Project,
+  start: number,
+  end: number,
+  grid: { origin: number; fps: number },
+): { start: number; end: number; at: number }[] {
+  const cuts = new Set(layoutBoundaries(p, start, end)),
+    step = 1e6 / grid.fps,
+    frameAt = (i: number) => grid.origin + Math.round(i * step);
+  const windows = glideWindows(p, start, end);
+  for (const w of windows) {
+    for (const t of [w.start, w.end]) if (t > start && t < end) cuts.add(t);
+    // Cut halfway between frames so each frame sits inside its own piece.
+    for (let i = Math.ceil((Math.max(w.start, start) - grid.origin) / step - 0.5); ; i++) {
+      const cut = Math.round(frameAt(i) - step / 2);
+      if (cut >= Math.min(w.end, end)) break;
+      if (cut > Math.max(w.start, start)) cuts.add(cut);
+    }
+  }
+  const sorted = [...cuts].sort((a, b) => a - b);
+  return sorted.slice(0, -1).map((a, i) => {
+    const b = sorted[i + 1],
+      gliding = windows.some((w) => a >= w.start && a < w.end),
+      first = frameAt(Math.ceil((a - grid.origin) / step - 1e-6));
+    return { start: a, end: b, at: gliding && first < b ? first : a };
+  });
 }
 export function cutLayouts(
   p: Project,
@@ -190,6 +228,18 @@ export function validateLayouts(p: Project) {
   };
   background(p.canvas);
   for (const c of p.clips) appearance(c.appearance);
+  const style = p.layoutStyle;
+  if (style !== undefined)
+    ok(
+      style && typeof style === "object" &&
+        Object.keys(style).every((k) => ["padded", "auto", "cameraShape", "cameraSize"].includes(k)) &&
+        [undefined, true, false].includes(style.padded) &&
+        [undefined, true, false].includes(style.auto) &&
+        [undefined, "rounded", "circle"].includes(style.cameraShape) &&
+        (style.cameraSize === undefined ||
+          (Number.isFinite(style.cameraSize) && style.cameraSize >= SIZE_RANGE[0] && style.cameraSize <= SIZE_RANGE[1])),
+      "Invalid layout style",
+    );
   const layouts = [...(p.layouts || [])].sort((a, b) => a.start - b.start);
   for (let i = 0; i < layouts.length; i++) {
     const l = layouts[i];
@@ -211,6 +261,18 @@ export function validateLayouts(p: Project) {
         "Layout segments cannot overlap",
       );
     background(l);
+    ok(l.kind === undefined || layoutKinds.includes(l.kind), "Invalid layout kind");
+    ok([undefined, "glide", "cut"].includes(l.transitionIn), "Invalid layout transition");
+    ok(
+      l.position === undefined ||
+        (l.position && [l.position.x, l.position.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)),
+      "Invalid camera position",
+    );
+    ok([undefined, true, false].includes(l.cameraFirst), "Invalid camera side");
+    ok(
+      l.split === undefined || (Number.isFinite(l.split) && l.split >= SPLIT_RANGE[0] && l.split <= SPLIT_RANGE[1]),
+      "Invalid layout split",
+    );
     for (const s of [l.screen, l.camera])
       if (s) {
         rect(s.rect);

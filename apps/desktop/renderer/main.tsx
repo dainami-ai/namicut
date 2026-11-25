@@ -24,6 +24,7 @@ import {
   evaluatedClip,
   evaluatedCanvas,
 } from "../../../packages/project-core/layouts";
+import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
 import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
 import { SettingsDialog } from "./settings-ui";
 import { backdropStyle } from "../../../packages/project-core/visuals";
@@ -431,6 +432,7 @@ function App() {
     if (!p?.clips.length || (!hasVisualClips && right === "layout")) setRight("media");
   }, [p?.id, p?.clips.length, hasVisualClips]);
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
+  const glideMarks = useMemo(() => (p ? glideStarts(p, total) : []), [p, total]);
   const activeLayout = p ? evaluateLayout(p, time) : undefined;
   const defaultLayoutSelected = right === "layout" && !selected && hasVisualClips;
   const layoutCutRange = selectedLayout ?? (defaultLayoutSelected && p
@@ -525,7 +527,7 @@ function App() {
       seek(at);
     }
   }
-  function patchVisual(id: string, value: Partial<Clip>) {
+  async function patchVisual(id: string, value: Partial<Clip>) {
     const c = p?.clips.find((c) => c.id === id);
     const source =
       c?.trackId === "video"
@@ -533,6 +535,20 @@ function App() {
         : c?.trackId === "camera"
           ? "camera"
           : null;
+    const computed = source && p ? layoutStateAt(p, time) : undefined;
+    if (source && p && computed) {
+      // Computed layouts: the camera snaps to a spot, its size is project-wide, crop stays on the clip.
+      if (value.crop) return edit({ type: "patch", id, value: { crop: value.crop } });
+      if (value.appearance?.shape && source === "camera")
+        return edit({ type: "layoutStyle", value: { cameraShape: value.appearance.shape === "circle" ? "circle" : "rounded" } });
+      if (!value.rect || source !== "camera" || computed.kind !== "bubble") return;
+      const l = evaluateLayout(p, time);
+      const snap = snapBubble(p, computed, value.rect);
+      if (snap.size !== undefined) await edit({ type: "layoutStyle", value: { cameraSize: snap.size } });
+      const v = { position: snap.position };
+      if (l?.kind) return edit({ type: "layoutUpdate", id: l.id, value: v });
+      return changeLayout({ kind: "bubble", name: "Screen + camera", ...v }, l ?? null);
+    }
     if (source && p) {
       const l = evaluateLayout(p, time);
       const base = l?.[source] || {
@@ -1708,6 +1724,12 @@ function App() {
                       Mute clip
                     </label>
                     <div className="divider" />
+                    {clip.trackId === "video" || clip.trackId === "camera" ? (
+                      <p className="control-note">
+                        Where the {clip.trackId === "camera" ? "camera" : "screen"} appears is set in Layout.{" "}
+                        <button className="link-button" onClick={() => openLayout(activeLayout, time)}>Open Layout</button>
+                      </p>
+                    ) : (<>
                     <span className="section-label">POSITION & SIZE (%)</span>
                     <div className="field-grid">
                       {(["x", "y", "width", "height"] as const).map((key) => (
@@ -1743,6 +1765,7 @@ function App() {
                         <option value="cover">Fill & crop</option>
                       </select>
                     </label>
+                    </>)}
                     <div className="divider" />
                     <button
                       className="danger"
@@ -2432,6 +2455,7 @@ function App() {
                 {p &&
                   layoutGaps(p, total).map((g) => (
                     <DefaultLayoutClip key={g.start} range={g} zoom={zoom} fps={p.canvas.fps}
+                      label={p.layoutStyle?.auto ? autoLabel(p, g.start) : "Default layout"}
                       cutMode={timelineTool === "blade"} disabled={busy}
                       selected={defaultLayoutSelected && layoutCursor >= g.start && layoutCursor < g.start + g.duration}
                       cursor={time} onSelect={at => openLayout(undefined, at)}
@@ -2478,6 +2502,10 @@ function App() {
                       openLayout(l);
                     }}
                   />
+                ))}
+                {glideMarks.map((t) => (
+                  <i key={t} className="layout-glide-marker" title="Glides in" aria-hidden="true"
+                    style={{ left: 144 + seconds(t) * zoom }}>⟿</i>
                 ))}
               </div>
               </div>
@@ -2697,6 +2725,13 @@ function Preview({
   const keys = new Set<string>();
   const resolvedMotions=useMemo(()=>new Map(project.clips.filter(c=>c.motionId).map(c=>[c.id,resolveMotion(project,c)])),[project]);
   const caption = activeCaption(project, time, segments);
+  const layoutState = layoutStateAt(project, time);
+  // Bubble snap spots (centres) for dragging the camera in Screen + camera.
+  const bubbleSnaps = (box: { width: number }) => {
+    const { width: W, height: H } = project.canvas, portrait = isPortrait(project.canvas),
+      s = box.width * W, e = (portrait ? 0.05 : 0.022) * W;
+    return bubbleSpots(portrait).map((a) => ({ x: (e + a.x * (W - 2 * e - s) + s / 2) / W, y: (e + a.y * (H - 2 * e - s) + s / 2) / H }));
+  };
   return (
     <>
       {previewClips(project, time, experimentalMotionPlayer).filter(c => !project.assets.some(a => a.id === c.assetId && a.kind === "audio")).map((original) => {
@@ -2719,6 +2754,8 @@ function Preview({
             disabled={disabled || !active}
             select={() => select(c.id)}
             patch={(v) => patch(c.id, v)}
+            layoutControlled={!!layoutState && (c.trackId === "video" || c.trackId === "camera")}
+            snaps={layoutState?.kind === "bubble" && !layoutState.gliding && c.trackId === "camera" ? bubbleSnaps(c.rect) : undefined}
           >
             {m ? (
               experimentalMotionPlayer ? <MotionPlayer
@@ -2849,8 +2886,12 @@ function MotionFrame({ motion, time, clipId }: { motion: Motion; time: number; c
     />
   );
 }
-function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut}: {
-  range: {start: number; duration: number}; zoom: number; fps: number;
+function autoLabel(p: Project, at: number) {
+  const s = layoutStateAt(p, at);
+  return s ? "Auto · " + kindLabel(s.kind, isPortrait(p.canvas)) : "Default layout";
+}
+function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut, label = "Default layout"}: {
+  range: {start: number; duration: number}; zoom: number; fps: number; label?: string;
   cutMode: boolean; disabled: boolean; selected: boolean; cursor: number;
   onSelect: (at: number) => void; onCut: (at: number) => unknown;
 }) {
@@ -2867,7 +2908,7 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
       else onSelect(e.detail !== 0 ? atPointer(e) ?? range.start
         : cursor >= range.start && cursor < range.start + range.duration ? cursor : range.start);
     }}>
-    Default layout
+    {label}
     {cutMode && hoverCut !== null && <i className="blade-guide" style={{left: seconds(hoverCut - range.start) * zoom}} />}
   </button>;
 }

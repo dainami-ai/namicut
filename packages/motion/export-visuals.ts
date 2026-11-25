@@ -75,7 +75,7 @@ export async function chromeFile(
   cache: string,
 ): Promise<string | null> {
   const a = clip.appearance;
-  if (!a || ((!a.frame || a.frame === "none") && !a.shadow && !a.padding))
+  if (!a || ((!a.frame || a.frame === "none") && !a.shadow && !a.padding && !a.elevation))
     return null;
   const g = frameGeometry(clip, w, h);
   return rasterSVG(
@@ -114,6 +114,11 @@ export function alphaFilter(
   return mask === "1"
     ? ""
     : `,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${mask})'`;
+}
+/** Opacity of a layer fading in or out during a layout glide. */
+export function opacityFilter(c: Clip & { layoutOpacity?: number }): string {
+  const o = c.layoutOpacity ?? 1;
+  return o < 0.999 ? `,colorchannelmixer=aa=${Math.max(0, o).toFixed(4)}` : "";
 }
 export function transitionFilter(c: Clip, elapsed = 0): string {
   if (c.transition?.kind !== "fade") return "";

@@ -1,0 +1,212 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { apply, createProject, ticks, validate, type Project } from "../packages/project-core/index";
+import { evaluatedClip, layoutBoundaries, layoutPieces } from "../packages/project-core/layouts";
+import {
+  computeLayout,
+  glideProgress,
+  glideStarts,
+  layoutStateAt,
+  snapBubble,
+  bubbleSpots,
+  GLIDE_SECONDS,
+  type LayoutKind,
+} from "../packages/project-core/layout-kinds";
+import { makeLayoutPreset } from "../packages/project-core/layout-presets";
+import { frameGeometry, frameSVG } from "../packages/project-core/visuals";
+
+const SA = 1920 / 1200, CA = 16 / 9;
+function inside(b: { x: number; y: number; w: number; h: number }, W: number, H: number) {
+  return b.x >= -0.5 && b.y >= -0.5 && b.x + b.w <= W + 0.5 && b.y + b.h <= H + 0.5;
+}
+const near = (a: number, b: number, eps = 0.01) => Math.abs(a - b) < eps;
+
+test("every layout kind fits the canvas, landscape and portrait, padded and edge to edge", () => {
+  for (const [W, H] of [[1920, 1080], [1080, 1920], [1080, 1080]])
+    for (const padded of [true, false])
+      for (const kind of ["screen", "bubble", "side", "camera"] as LayoutKind[]) {
+        const f = computeLayout(kind, {}, { padded }, W, H, { screen: SA, camera: CA });
+        for (const b of [f.screen, f.camera]) {
+          assert(inside(b, W, H), `${kind} ${W}x${H} padded=${padded} ${JSON.stringify(b)}`);
+          assert(b.w > 0 && b.h > 0 && b.r >= 0 && b.r <= Math.min(b.w, b.h) / 2 + 1e-9);
+        }
+        // Shown pictures keep their true shape when padded: nothing is cropped off a screen.
+        if (padded && f.screen.o === 1) assert(near(f.screen.w / f.screen.h, SA), `${kind} screen aspect`);
+      }
+});
+
+test("golden geometry at 1920×1080: padded screen, bubble over the screen edge, aligned side by side", () => {
+  const W = 1920, H = 1080, a = { screen: SA, camera: CA };
+  const screen = computeLayout("screen", {}, {}, W, H, a).screen;
+  assert(near(screen.h, 1080 - 2 * 70) && near(screen.y, 70), "6.5% vertical margin");
+  assert(near(screen.r, 18.24), "0.95% of the long edge");
+  const bubble = computeLayout("bubble", {}, {}, W, H, a);
+  const cam = bubble.camera, scr = bubble.screen;
+  assert(near(cam.w, 291.6) && near(cam.h, 291.6), "27% of the height, square");
+  assert(near(cam.r, 0.22 * 291.6), "rounded square");
+  assert(near(cam.x + cam.w, W - 0.022 * W) && near(cam.y + cam.h, H - 0.022 * W), "inset from the canvas corner");
+  assert(cam.x < scr.x + scr.w && cam.x + cam.w > scr.x + scr.w, "bubble straddles the screen's right edge");
+  const side = computeLayout("side", {}, {}, W, H, a);
+  assert.equal(side.screen.y, side.camera.y);
+  assert.equal(side.screen.h, side.camera.h);
+  assert(near(side.camera.w / side.camera.h, 0.78), "camera tile ≈ 0.78");
+  assert(side.camera.x > side.screen.x, "camera on the right by default");
+  const left = computeLayout("side", { cameraFirst: true }, {}, W, H, a);
+  assert(left.camera.x < left.screen.x);
+  const wider = computeLayout("side", { split: 0.45 }, {}, W, H, a);
+  assert(near(wider.camera.w / (wider.camera.w + wider.screen.w), 0.45));
+  assert(near(wider.screen.w / wider.screen.h, SA), "screen keeps its aspect when the split moves");
+  const edge = computeLayout("side", {}, { padded: false }, W, H, a);
+  assert(near(edge.screen.w + edge.camera.w, W) && edge.screen.r === 0 && edge.camera.r === 0 && edge.screen.h === H, "no gaps edge to edge");
+  const circle = computeLayout("bubble", {}, { cameraShape: "circle", cameraSize: 1.3 }, W, H, a).camera;
+  assert(near(circle.r, circle.w / 2) && near(circle.w, 291.6 * 1.3));
+});
+
+test("portrait: side by side stacks with aligned edges; bubble sits under the screen", () => {
+  const W = 1080, H = 1920, a = { screen: SA, camera: CA };
+  const s = computeLayout("side", {}, {}, W, H, a);
+  assert.equal(s.screen.x, s.camera.x);
+  assert.equal(s.screen.w, s.camera.w);
+  assert(s.screen.y < s.camera.y, "screen on top by default");
+  assert(computeLayout("side", { cameraFirst: true }, {}, W, H, a).camera.y < s.screen.y + 1);
+  const b = computeLayout("bubble", {}, {}, W, H, a);
+  assert(b.screen.y + b.screen.h / 2 < H / 2, "screen in the upper part");
+  assert(b.camera.y < b.screen.y + b.screen.h && b.camera.y + b.camera.h > b.screen.y + b.screen.h, "bubble overlaps the screen's bottom edge");
+  assert(bubbleSpots(true).some((p) => p.x === 0.5 && p.y === 0.55));
+  assert.equal(bubbleSpots(false).length, 8);
+});
+
+function project(): Project {
+  let p = createProject("Kinds");
+  p = apply(p, {
+    type: "import",
+    assets: [
+      { id: "screen", name: "screen.mp4", kind: "video", path: "media/screen.mp4", duration: ticks(12), width: 1920, height: 1200, hasAudio: false },
+      { id: "camera", name: "camera.mp4", kind: "video", path: "media/camera.mp4", duration: ticks(12), width: 1280, height: 720, hasAudio: true },
+    ],
+  }, 0);
+  p = apply(p, { type: "canvas", value: { width: 1920, height: 1080 } }, p.revision);
+  p = apply(p, { type: "layoutAdd", layout: { id: "a", start: 0, duration: ticks(4), kind: "bubble" } }, p.revision);
+  p = apply(p, { type: "layoutAdd", layout: { id: "b", start: ticks(4), duration: ticks(4), kind: "side" } }, p.revision);
+  p = apply(p, { type: "layoutAdd", layout: { id: "c", start: ticks(8), duration: ticks(4), kind: "camera", transitionIn: "cut" } }, p.revision);
+  return p;
+}
+
+test("glides move from the previous layout with a settling spring; Cut is instant", () => {
+  const p = project();
+  assert.equal(glideProgress(0), 0);
+  assert.equal(glideProgress(ticks(GLIDE_SECONDS)), 1);
+  let last = 0;
+  for (let t = 0; t <= GLIDE_SECONDS; t += 0.05) {
+    const v = glideProgress(ticks(t));
+    assert(v >= last && v <= 1);
+    last = v;
+  }
+  assert(glideProgress(ticks(0.3)) > 0.8, "most of the move happens early");
+  const before = layoutStateAt(p, ticks(4) - 1)!, at = layoutStateAt(p, ticks(4))!, mid = layoutStateAt(p, ticks(4.15))!,
+    settled = layoutStateAt(p, ticks(5))!;
+  assert.deepEqual(at.frame, before.frame, "a glide starts exactly where the previous layout was");
+  assert(mid.gliding && !settled.gliding);
+  assert(mid.frame.camera.x < before.frame.camera.x && mid.frame.camera.x > settled.frame.camera.x);
+  const cut = layoutStateAt(p, ticks(8))!;
+  assert(!cut.gliding);
+  assert.deepEqual(cut.frame, layoutStateAt(p, ticks(9))!.frame);
+  assert.deepEqual(glideStarts(p, ticks(12)), [ticks(4)]);
+  // The camera grows from the bubble into the side tile; the screen of "camera" fades out at a cut.
+  const cam = evaluatedClip(p, p.clips.find((c) => c.trackId === "camera")!, ticks(4.1));
+  assert(cam.rect.width > 291.6 / 1920 && (cam as any).layoutOpacity === 1);
+  assert.equal(evaluatedClip(p, p.clips.find((c) => c.trackId === "video")!, ticks(9)).layoutVisible, false);
+});
+
+test("export pieces: one per frame while gliding, each evaluated at its own frame time", () => {
+  const p = project(), fps = 30, step = 1e6 / fps;
+  const pieces = layoutPieces(p, 0, ticks(12), { origin: 0, fps });
+  for (let i = 1; i < pieces.length; i++) assert.equal(pieces[i].start, pieces[i - 1].end, "contiguous");
+  const glide = pieces.filter((x) => x.start >= ticks(4) && x.end <= ticks(4 + GLIDE_SECONDS));
+  assert(Math.abs(glide.length - GLIDE_SECONDS * fps) <= 1, `${glide.length} pieces`);
+  for (const x of glide.filter((x) => Math.ceil(x.start / step - 1e-6) * step < x.end)) {
+    assert(x.at >= x.start && x.at < x.end, "frame inside its piece");
+    assert(Math.abs((x.at / step) - Math.round(x.at / step)) < 0.02, "on the frame grid");
+  }
+  // A block starting off the 30 fps grid uses its own frame times.
+  const block = layoutPieces(p, ticks(4.01), ticks(4.5), { origin: ticks(4.01), fps });
+  assert(block.every((x) => (x.at - ticks(4.01)) % 1 === 0));
+  assert(block.some((x) => x.at === ticks(4.01) + Math.round(step)));
+});
+
+test("older projects keep rendering exactly as before", () => {
+  let p = createProject("Old");
+  p = apply(p, { type: "import", assets: [{ id: "s", name: "screen.mp4", kind: "video", path: "media/s.mp4", duration: ticks(6), width: 640, height: 360, hasAudio: false }] }, 0);
+  const rect = { x: 0.1, y: 0.1, width: 0.5, height: 0.5 };
+  p = apply(p, { type: "layoutAdd", layout: { id: "custom", start: ticks(2), duration: ticks(2), screen: { rect, fit: "contain" } } }, p.revision);
+  const clip = p.clips[0];
+  assert.equal(layoutStateAt(p, ticks(1)), undefined);
+  assert.equal(evaluatedClip(p, clip, ticks(1)), clip, "uncovered time uses the clip's own rectangle");
+  assert.deepEqual(evaluatedClip(p, clip, ticks(3)).rect, rect, "Custom sections keep their rectangles");
+  assert.deepEqual(
+    layoutPieces(p, 0, ticks(6), { origin: 0, fps: 30 }).map((x) => x.start),
+    layoutBoundaries(p, 0, ticks(6)).slice(0, -1),
+    "no extra export pieces",
+  );
+  // Projects with the automatic default lay out uncovered time too.
+  const auto = { ...p, layoutStyle: { auto: true } };
+  assert.equal(layoutStateAt(auto, ticks(1))?.kind, "screen");
+});
+
+test("layout commands validate, round-trip and copy options to sections of the same kind", () => {
+  let p = project();
+  assert.throws(() => apply(p, { type: "layoutUpdate", id: "a", value: { split: 0.95 } }, p.revision), /split/);
+  assert.throws(() => apply(p, { type: "layoutUpdate", id: "a", value: { kind: "grid" as any } }, p.revision), /kind/);
+  assert.throws(() => apply(p, { type: "layoutStyle", value: { cameraSize: 9 } }, p.revision), /style/);
+  p = apply(p, { type: "layoutUpdate", id: "a", value: { position: { x: 0, y: 0 } } }, p.revision);
+  p = apply(p, { type: "layoutAdd", layout: { id: "d", start: ticks(12), duration: ticks(1), kind: "bubble" } }, p.revision);
+  p = apply(p, { type: "layoutApplyAll", id: "a" }, p.revision);
+  assert.deepEqual(p.layouts!.find((l) => l.id === "d")!.position, { x: 0, y: 0 });
+  p = apply(p, { type: "layoutUpdate", id: "a", value: { position: null as any } }, p.revision);
+  assert(!("position" in p.layouts!.find((l) => l.id === "a")!), "null resets an option");
+  p = apply(p, { type: "layoutStyle", value: { padded: false, cameraShape: "circle" } }, p.revision);
+  const copy = JSON.parse(JSON.stringify(p));
+  validate(copy);
+  assert.deepEqual(copy.layoutStyle, { padded: false, cameraShape: "circle" });
+  // Choosing a kind for a Custom section drops its rectangles.
+  p = apply(p, { type: "layoutUpdate", id: "b", value: { screen: { rect: { x: 0, y: 0, width: 1, height: 1 } } } }, p.revision);
+  p = apply(p, { type: "layoutUpdate", id: "b", value: { kind: "screen", screen: undefined } }, p.revision);
+  assert(!("screen" in p.layouts!.find((l) => l.id === "b")!));
+});
+
+test("older preset IDs map to the four kinds", () => {
+  const p = project();
+  for (const [id, kind] of [["auto", "bubble"], ["circle", "bubble"], ["rounded", "bubble"], ["rectangle", "bubble"], ["inset", "screen"], ["screen", "screen"], ["side", "side"], ["camera", "camera"]] as const)
+    assert.equal(makeLayoutPreset(p, id, 0, ticks(4)).kind, kind);
+  const screenOnly = { ...p, clips: p.clips.filter((c) => c.trackId !== "camera") };
+  assert.throws(() => makeLayoutPreset(screenOnly, "side", 0, ticks(4)), /needs/);
+  assert.equal(makeLayoutPreset(screenOnly, "auto", 0, ticks(4)).kind, "screen");
+});
+
+test("computed pictures carry rounded corners, a soft two-layer shadow and an inner stroke", () => {
+  const p = project();
+  const cam = evaluatedClip(p, p.clips.find((c) => c.trackId === "camera")!, ticks(1));
+  const w = cam.rect.width * 1920, h = cam.rect.height * 1080;
+  const g = frameGeometry(cam, w, h);
+  assert(near(g.radius, 0.22 * 291.6, 0.1));
+  assert.equal(g.margin, 150);
+  const svg = frameSVG(cam, w, h);
+  assert(svg.includes('id="soft"') && svg.includes('id="near"') && svg.includes('stroke-opacity="0.14"'));
+  // The camera is cover-cropped to the box with the face (upper middle) kept in frame.
+  assert(near(cam.crop!.width * 1280 / (cam.crop!.height * 720), 1, 0.001));
+  // Edge to edge: no shadow.
+  const full = apply(p, { type: "layoutStyle", value: { padded: false } }, p.revision);
+  const c = evaluatedClip(full, full.clips.find((c) => c.trackId === "camera")!, ticks(10));
+  assert.equal(c.appearance?.elevation, undefined);
+});
+
+test("dragging the bubble snaps to the nearest spot and resizing changes the project-wide size", () => {
+  const p = project(), state = layoutStateAt(p, ticks(1))!;
+  const s = 291.6 / 1920, sh = 291.6 / 1080;
+  const top = snapBubble(p, state, { x: 0.05, y: 0.02, width: s, height: sh });
+  assert.deepEqual(top.position, { x: 0, y: 0 });
+  assert.equal(top.size, undefined);
+  const bigger = snapBubble(p, state, { x: 0.4, y: 0.7, width: s * 1.4, height: sh * 1.4 });
+  assert.deepEqual(bigger.position, { x: 0.5, y: 1 });
+  assert.equal(bigger.size, 1.4);
+});

@@ -541,6 +541,9 @@ export class ProjectStore {
           );
       }
       const p = createProject(name);
+      // New projects use computed layouts (Screen + camera by default) on a wallpaper.
+      p.layoutStyle = { auto: true };
+      p.canvas.wallpaperId = "waves-purple";
       const slug =
         name
           .normalize("NFKD")

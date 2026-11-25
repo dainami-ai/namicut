@@ -13,6 +13,7 @@ import {
   chromeFile,
   alphaFilter,
   transitionFilter,
+  opacityFilter,
   overlayPosition,
 } from "./export-visuals";
 import { frameGeometry } from "../project-core/visuals";
@@ -20,6 +21,7 @@ import {
   evaluatedClip,
   evaluatedCanvas,
   layoutBoundaries,
+  layoutPieces,
 } from "../project-core/layouts";
 import { renderCaptions } from "./caption-export";
 import { promises as fs } from "node:fs";
@@ -323,17 +325,17 @@ export async function exportProject(
       if (options.signal?.aborted) throw new Error("Export canceled");
       const asset = p.assets.find((a) => a.id === original.assetId),
         track = p.tracks.find((t) => t.id === original.trackId);
-      const cuts = layoutBoundaries(
+      // Fixed geometry between layout changes; one piece per frame while a layout glides.
+      const pieces = layoutPieces(
         p,
         Math.max(rangeStart,original.start),
         Math.min(rangeEnd,original.start + original.duration),
-      );
-      const pieces = cuts
-        .slice(0, -1)
-        .map((start, i) => ({
+        { origin: rangeStart, fps },
+      )
+        .map(({ start, end, at }) => ({
           start,
-          end: cuts[i + 1],
-          clip: evaluatedClip(p, original, start),
+          end,
+          clip: evaluatedClip(p, original, at),
         }))
         .filter((part) => part.clip.layoutVisible !== false);
       const hasAudio = !!asset?.hasAudio,
@@ -456,7 +458,7 @@ export async function exportProject(
             visual = `chrome${tag}`;
           }
           filters.push(
-            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed, false)}${transitionFilter(c, elapsed)},tpad=stop_mode=clone:stop=2,setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
+            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed, false)}${transitionFilter(c, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2,setpts=PTS+${seconds(start-offset)}/TB[visual${tag}]`,
           );
           const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh);
           overlay(

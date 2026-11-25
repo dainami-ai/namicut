@@ -1,38 +1,39 @@
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
-import React, { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
-  fullRect,
   type Project,
   type LayoutSegment,
   type LayoutSource,
   type Command,
-  type Clip,
 } from "../../../packages/project-core/index";
 import { evaluatedCanvas } from "../../../packages/project-core/layouts";
 import {
-  layoutPresets,
-  makeLayoutPreset,
   resolvedLayoutSource,
   layoutSourceClip,
-  squareSource,
   hasBackgroundOverride,
-  backgroundKeys,
+  availableKinds,
 } from "../../../packages/project-core/layout-presets";
+import {
+  bubbleSpots,
+  clipAspect,
+  computeLayout,
+  defaultBubble,
+  effectiveSplit,
+  inheritsDefault,
+  isPortrait,
+  kindLabel,
+  SIZE_RANGE,
+  SPLIT_RANGE,
+  type Box,
+  type LayoutFrame,
+  type LayoutKind,
+} from "../../../packages/project-core/layout-kinds";
 import { BackgroundPicker, type BackgroundValue } from "./background-picker";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
 
 const tc = (t: number) =>
   `${String(Math.floor(t / 60e6)).padStart(2, "0")}:${((t / 1e6) % 60).toFixed(1).padStart(4, "0")}`;
-function readFavorites(): string[] {
-  try {
-    return JSON.parse(
-      localStorage.getItem("layoutFavorites") || '["circle","screen"]',
-    );
-  } catch {
-    return [];
-  }
-}
 function thumbnailBackground(v: BackgroundValue) {
   const asset = backgroundAsset({
     width: 1920,
@@ -54,97 +55,46 @@ function thumbnailBackground(v: BackgroundValue) {
           gradient: v.gradient,
         });
 }
-export function LayoutThumbnail({
-  value,
-  aspect = 16 / 9,
-}: {
-  value: Partial<LayoutSegment>;
-  aspect?: number;
+const KIND_ORDER: LayoutKind[] = ["screen", "bubble", "side", "camera"];
+/** A small picture of a computed layout, drawn from the same geometry as the video. */
+function KindThumbnail({ frame, kind, width, height, background }: {
+  frame: LayoutFrame; kind: LayoutKind; width: number; height: number; background: string;
 }) {
+  const box = (b: Box) => ({
+    left: (b.x / width) * 100 + "%", top: (b.y / height) * 100 + "%",
+    width: (b.w / width) * 100 + "%", height: (b.h / height) * 100 + "%",
+    borderRadius: `${(b.r / b.w) * 100}% / ${(b.r / b.h) * 100}%`,
+  });
   return (
-    <span
-      className="arrangement-thumbnail"
-      style={{
-        aspectRatio: aspect,
-        background: `${thumbnailBackground(value)} center / cover no-repeat`,
-      }}
-    >
-      {(["screen", "camera"] as const).map((k) => {
-        const s = value[k];
-        if (!s || s.visible === false) return null;
-        return (
-          <i
-            key={k}
-            className={k}
-            style={{
-              left: s.rect.x * 100 + "%",
-              top: s.rect.y * 100 + "%",
-              width: s.rect.width * 100 + "%",
-              height: s.rect.height * 100 + "%",
-              borderRadius:
-                s.appearance?.shape === "circle"
-                  ? "50%"
-                  : s.appearance?.shape === "rounded"
-                    ? "18%"
-                    : "2px",
-            }}
-          >
-            {k === "camera" ? (
-              <svg viewBox="0 0 30 34" aria-hidden="true">
-                <circle cx="15" cy="10" r="7" />
-                <path d="M2 33v-6c0-12 26-12 26 0v6Z" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m5 2 15 11-7 1-3 7Z" />
-              </svg>
-            )}
-          </i>
-        );
-      })}
+    <span className="kind-thumbnail" style={{ aspectRatio: width / height, background: `${background} center / cover no-repeat` }}>
+      {frame.screen.o > 0.5 && <i className="screen" style={box(frame.screen)} />}
+      {kind !== "screen" && frame.camera.o > 0.5 && (
+        <i className="camera" style={box(frame.camera)}>
+          <svg viewBox="0 0 30 34" aria-hidden="true"><circle cx="15" cy="11" r="7" /><path d="M2 34v-5c0-12 26-12 26 0v5Z" /></svg>
+        </i>
+      )}
     </span>
   );
 }
-function normalizeSaved(row: any): Partial<LayoutSegment> {
-  const source = (k: string): LayoutSource =>
-    row[k]?.rect
-      ? row[k]
-      : {
-          rect: row[k] || fullRect(),
-          fit: "cover",
-          visible: row[k + "Visible"] !== false,
-          appearance: {
-            shape: "rectangle",
-            frame: "none",
-            padding: 0,
-            shadow: 0,
-            cornerRadius: 0,
-            ...row[k + "Appearance"],
-          },
-        };
-  return {
-    name: row.name,
-    screen: source("screen"),
-    camera: source("camera"),
-    ...(row.inheritBackground
-      ? {}
-      : {
-          background: row.background,
-          backdrop: row.backdrop || "solid",
-          wallpaperId: row.wallpaperId ?? null,
-          backgroundAssetId: row.backgroundAssetId ?? null,
-          gradient: row.gradient ?? null,
-          wallpaperSet: row.wallpaperSet ?? null,
-        }),
+/** A slider that previews while dragging and saves one undo step when released. */
+function CommitSlider({ label, value, min, max, step, onCommit }: {
+  label: string; value: number; min: number; max: number; step: number; onCommit: (v: number) => unknown;
+}) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const commit = () => {
+    if (draft !== null && Math.abs(draft - value) > 1e-9) void onCommit(draft);
+    setDraft(null);
   };
+  return (
+    <input aria-label={label} type="range" min={min} max={max} step={step} value={draft ?? value}
+      onChange={(e) => setDraft(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+  );
 }
 export function LayoutPanel({
   project,
   target,
   start,
   end,
-  workspace,
-  send,
   edit,
   change,
   resetBackground,
@@ -154,8 +104,8 @@ export function LayoutPanel({
   target?: LayoutSegment;
   start: number;
   end: number;
-  workspace: string;
-  send: (m: string, a?: any) => Promise<any>;
+  workspace?: string;
+  send?: (m: string, a?: any) => Promise<any>;
   edit: (c: Command) => Promise<any>;
   change: (
     v: Partial<LayoutSegment>,
@@ -164,562 +114,156 @@ export function LayoutPanel({
   resetBackground: () => Promise<any>;
   busy: boolean;
 }) {
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
+  const { width: W, height: H } = project.canvas,
+    portrait = isPortrait(project.canvas),
+    style = project.layoutStyle || {},
+    can = availableKinds(project, start, end),
+    aspects = {
+      screen: can.screen ? clipAspect(project, layoutSourceClip(project, "screen", start, end)) ?? 16 / 9 : undefined,
+      camera: can.camera ? clipAspect(project, layoutSourceClip(project, "camera", start, end)) ?? 16 / 9 : undefined,
     };
-  }, []);
-  const [filter, setFilter] = useState("All"),
-    [source, setSource] = useState<"screen" | "camera">("camera"),
-    [saved, setSaved] = useState<any[]>([]),
-    [favorites, setFavorites] = useState(readFavorites),
-    [saving, setSaving] = useState(false),
-    [name, setName] = useState("My layout"),
-    [pending, setPending] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    void send("layouts").then((v) => {
-      if (alive) setSaved(v || []);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [workspace]);
-  const canvas = evaluatedCanvas(project, start),
-    aspect = project.canvas.width / project.canvas.height;
-  const current =
-    target?.[source] || resolvedLayoutSource(project, source, start, end);
-  const appearance = current.appearance || {};
-  const sourceChange = (v: Partial<LayoutSource>) =>
-    change({ [source]: { ...current, ...v } });
-  const appearanceChange = (v: Clip["appearance"]) =>
-    sourceChange({ appearance: { ...appearance, ...v } });
-  const actual: Partial<LayoutSegment> = {
-    screen:
-      target?.screen || resolvedLayoutSource(project, "screen", start, end),
-    camera:
-      target?.camera || resolvedLayoutSource(project, "camera", start, end),
-  };
-  const matches = (v: Partial<LayoutSegment>) =>
-    JSON.stringify(actual.screen) === JSON.stringify(v.screen) &&
-    JSON.stringify(actual.camera) === JSON.stringify(v.camera);
-  const builtins = layoutPresets.map((p) => {
-    try {
-      return {
-        ...p,
-        value: makeLayoutPreset(project, p.id, start, end),
-        unavailable: "",
-      };
-    } catch {
-      return {
-        ...p,
-        value: makeLayoutPreset(
-          {
-            ...project,
-            clips: [
-              {
-                id: "s",
-                trackId: "video",
-                start: 0,
-                duration: 1,
-                rect: fullRect(),
-                fit: "cover",
-                volume: 1,
-                muted: false,
-                in: 0,
-                name: "Screen",
-              },
-              {
-                id: "c",
-                trackId: "camera",
-                start: 0,
-                duration: 1,
-                rect: fullRect(),
-                fit: "cover",
-                volume: 1,
-                muted: false,
-                in: 0,
-                name: "Camera",
-              },
-            ],
-          },
-          p.id,
-          // Unavailable-card thumbnails use their own nonempty sample range.
-          // A split/undo can briefly leave the inspector at an empty gap.
-          0,
-          1,
-        ),
-        unavailable:
-          p.id === "camera"
-            ? "No camera in this section"
-            : p.id === "screen" || p.id === "inset"
-              ? "No screen in this section"
-              : "Needs screen and camera in this section",
-      };
-    }
+  const legacy = !!target && !target.kind && !inheritsDefault(target);
+  const automatic = !legacy && !target?.kind && style.auto
+    ? (can.bubble ? "bubble" : can.screen ? "screen" : can.camera ? "camera" : undefined)
+    : undefined;
+  const kind: LayoutKind | undefined = target?.kind || automatic;
+  const options = target?.kind ? target : {};
+  const frameOf = (k: LayoutKind, o: Partial<LayoutSegment> = {}) => computeLayout(k, o, style, W, H, aspects);
+  const frame = kind ? frameOf(kind, options) : undefined;
+  const thumbBackground = thumbnailBackground(evaluatedCanvas(project, start));
+  // Picking a kind replaces a Custom section's rectangles and keeps nothing kind-specific.
+  const pick = (k: LayoutKind) => change({
+    kind: k, name: kindLabel(k, portrait), screen: undefined, camera: undefined,
+    ...(k !== kind ? { position: undefined, cameraFirst: undefined, split: undefined } : {}),
   });
-  const cards = [
-    ...builtins.map((v) => ({ ...v, group: "Built-in", row: null as any })),
-    ...saved.map((row, i) => ({
-      id: "saved:" + row.name,
-      name: row.name,
-      value: normalizeSaved(row),
-      unavailable: "",
-      group: "Saved",
-      row,
-    })),
-    ...(project.layouts || []).map((l) => ({
-      id: "project:" + l.id,
-      name: l.name || "Layout",
-      value: l,
-      unavailable: "",
-      group: "Project",
-      row: null as any,
-    })),
-  ].filter((c) =>
-    filter === "All"
-      ? c.group !== "Project"
-      : filter === "Favorites"
-        ? favorites.includes(c.id)
-        : filter === "Project"
-          ? c.group === "Project" || c.group === "Saved"
-          : c.group === filter,
-  );
-  const activeCard =
-    cards.find((c) => matches(c.value) && c.name === target?.name) ||
-    cards.find((c) => matches(c.value));
-  async function applyCard(c: (typeof cards)[number]) {
-    setPending(true);
-    try {
-      let value = c.value;
-      if (c.row?.backgroundFile || c.row?.wallpaperFiles) {
-        const v = await send("layoutBackground", {
-          name: c.name,
-          projectId: project.id,
-          revision: project.revision,
-        });
-        if ((!v?.assetId && !v?.wallpaperSet) || !alive.current) return;
-        value = {
-          ...value,
-          backgroundAssetId: v.assetId ?? null,
-          wallpaperSet: v.wallpaperSet ?? null,
-          gradient: null,
-          wallpaperId: null,
-        };
-      }
-      // Never reuse another section's identity or timing when applying a project preset.
-      const {
-        id: _,
-        start: __,
-        duration: ___,
-        ...style
-      } = value as LayoutSegment;
-      // Saved/project styles replace background intent in the same undo transaction.
-      if (alive.current) await change(style, c.group !== "Built-in");
-    } finally {
-      setPending(false);
-    }
-  }
+  // On a gap, adjusting the automatic layout creates a section for it.
+  const adjust = (v: Partial<LayoutSegment>) => change(target?.kind ? v : { kind, name: kindLabel(kind!, portrait), ...v });
+  const styleChange = (value: Partial<NonNullable<Project["layoutStyle"]>>) => edit({ type: "layoutStyle", value });
+  const position = (options as LayoutSegment).position || defaultBubble(portrait);
+  const spots = bubbleSpots(portrait);
+  const sameKind = (project.layouts || []).filter((l) => l.kind && l.kind === target?.kind).length;
   return (
-    <fieldset className="layout-panel" disabled={busy || pending}>
+    <fieldset className="layout-panel kinds" disabled={busy}>
       <div className="layout-panel-heading">
         <h2>LAYOUT</h2>
         <span>
-          {tc(start)}–{tc(end)}
+          {tc(start)} – {tc(end)}
         </span>
       </div>
       <p className="control-note">
-        {target
-          ? "This section"
-          : "Default layout · choose a preset to create this section"}
+        {legacy
+          ? "Custom layout from an earlier version. Pick a layout to replace it."
+          : target?.kind
+            ? "What the viewer sees in this section."
+            : automatic
+              ? "Automatic: follows the sources here. Pick one to set this section."
+              : "Pick a layout for this section."}
       </p>
-      <div className="choice-tabs" aria-label="Layout library">
-        {["All", "Favorites", "Project", "Built-in"].map((v) => (
-          <button
-            key={v}
-            aria-pressed={filter === v}
-            onClick={() => setFilter(v)}
-          >
-            {v}
+      <div className="kind-tiles" role="group" aria-label="Layout">
+        {KIND_ORDER.map((k) => (
+          <button key={k} className="kind-tile" aria-pressed={kind === k && (!!target?.kind || !!automatic)}
+            disabled={!can[k]}
+            title={can[k] ? kindLabel(k, portrait) : k === "camera" ? "No camera in this section" : k === "screen" ? "No screen in this section" : "Needs screen and camera in this section"}
+            onClick={() => (target?.kind === k ? undefined : pick(k))}>
+            <KindThumbnail frame={frameOf(k, kind === k ? options : {})} kind={k} width={W} height={H} background={thumbBackground} />
+            <span>{kindLabel(k, portrait)}</span>
           </button>
         ))}
       </div>
-      <div className="arrangement-gallery">
-        {cards.map((c) => (
-          <div key={c.id} className="arrangement-card">
-            <button
-              className="arrangement-choice"
-              disabled={!!c.unavailable}
-              title={c.unavailable || c.name}
-              aria-pressed={activeCard?.id === c.id}
-              onClick={() => applyCard(c)}
-            >
-              <LayoutThumbnail value={c.value} aspect={aspect} />
-              <span>{c.name}</span>
-            </button>
-            <button
-              className="favorite-layout"
-              title={
-                favorites.includes(c.id) ? "Remove favorite" : "Add favorite"
-              }
-              aria-label={
-                (favorites.includes(c.id) ? "Unfavorite " : "Favorite ") +
-                c.name
-              }
-              onClick={() => {
-                const next = favorites.includes(c.id)
-                  ? favorites.filter((v) => v !== c.id)
-                  : [...favorites, c.id];
-                setFavorites(next);
-                localStorage.setItem("layoutFavorites", JSON.stringify(next));
-              }}
-            >
-              {favorites.includes(c.id) ? "★" : "☆"}
-            </button>
+      {kind && frame && (kind === "bubble" || kind === "side") && (
+        <section className="layout-group" aria-label="Camera">
+          <h3>Camera</h3>
+          {kind === "bubble" && (
+            <>
+              <div className="control-row">
+                Position
+                <div className={"bubble-spots" + (portrait ? " portrait" : "")} role="group" aria-label="Camera position">
+                  {[0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => {
+                    const spot = spots.find((s) => s.x === col / 2 && Math.round(s.y * 100) === Math.round([0, portrait ? 0.55 : 0.5, 1][row] * 100));
+                    const label = ["Top", portrait ? "Under the screen" : "Middle", "Bottom"][row] + " " + ["left", "centre", "right"][col];
+                    return spot ? (
+                      <button key={label} aria-label={label} title={label}
+                        aria-pressed={Math.abs(position.x - spot.x) < 0.01 && Math.abs(position.y - spot.y) < 0.01}
+                        onClick={() => adjust({ position: spot })}><i /></button>
+                    ) : <span key={label} />;
+                  }))}
+                </div>
+              </div>
+              <div className="control-row">
+                Shape
+                <div className="choice-tabs compact" role="group" aria-label="Camera shape">
+                  {(["rounded", "circle"] as const).map((v) => (
+                    <button key={v} aria-pressed={(style.cameraShape || "rounded") === v} onClick={() => styleChange({ cameraShape: v })}>
+                      {v === "rounded" ? "Rounded" : "Circle"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="control-row">
+                Size
+                <CommitSlider label="Camera size" value={style.cameraSize ?? 1} min={SIZE_RANGE[0]} max={SIZE_RANGE[1]} step={0.02}
+                  onCommit={(cameraSize) => styleChange({ cameraSize })} />
+              </label>
+              <p className="control-note">Shape and size apply to every section. Drag the camera on the preview to move it.</p>
+            </>
+          )}
+          {kind === "side" && (
+            <>
+              <div className="control-row">
+                Side
+                <div className="choice-tabs compact" role="group" aria-label="Camera side">
+                  {[true, false].map((first) => (
+                    <button key={String(first)} aria-pressed={!!(options as LayoutSegment).cameraFirst === first}
+                      onClick={() => adjust({ cameraFirst: first || undefined })}>
+                      {portrait ? (first ? "Top" : "Bottom") : first ? "Left" : "Right"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="control-row">
+                Split
+                <CommitSlider label="Camera share" value={(options as LayoutSegment).split ?? effectiveSplit(frame, portrait)}
+                  min={SPLIT_RANGE[0]} max={SPLIT_RANGE[1]} step={0.01} onCommit={(split) => adjust({ split })} />
+              </label>
+            </>
+          )}
+          {target?.kind && (
+            <div className="layout-group-actions">
+              <button disabled={target.position === undefined && target.cameraFirst === undefined && target.split === undefined}
+                onClick={() => change({ position: undefined, cameraFirst: undefined, split: undefined })}>Reset</button>
+              <button disabled={sameKind < 2} title={`Use this ${kind === "side" ? "side and split" : "position"} in every ${kindLabel(kind, portrait)} section`}
+                onClick={() => edit({ type: "layoutApplyAll", id: target.id })}>Apply to all sections</button>
+            </div>
+          )}
+        </section>
+      )}
+      {target && target.start > 0 && (target.kind || !legacy) && (
+        <section className="layout-group" aria-label="Transition in">
+          <h3>Transition in</h3>
+          <div className="control-row">
+            Move
+            <div className="choice-tabs compact" role="group" aria-label="Transition in">
+              {(["glide", "cut"] as const).map((v) => (
+                <button key={v} aria-pressed={(target.transitionIn || "glide") === v}
+                  onClick={() => change({ transitionIn: v === "glide" ? undefined : "cut" })}>
+                  {v === "glide" ? "Glide" : "Cut"}
+                </button>
+              ))}
+            </div>
           </div>
-        ))}
-      </div>
-      {!cards.length && (
+        </section>
+      )}
+      {hasBackgroundOverride(target) && (
         <p className="control-note">
-          {filter === "Favorites"
-            ? "Star a layout to keep it here."
-            : "No layouts here yet."}
+          This section has its own background from an earlier version.{" "}
+          <button className="link-button" onClick={() => resetBackground()}>Use the canvas background</button>
         </p>
       )}
-      <details className="layout-disclosure layout-properties">
-        <summary>
-          Properties{" "}
-          <span>{builtins.some((c) => matches(c.value)) ? "" : "Custom"}</span>
-        </summary>
-        <div className="choice-tabs" aria-label="Layout source">
-          {(["screen", "camera"] as const).map((v) => (
-            <button
-              key={v}
-              aria-pressed={source === v}
-              onClick={() => setSource(v)}
-            >
-              {v === "screen" ? "Screen" : "Camera"}
-            </button>
-          ))}
+      <p className="control-note layout-canvas-note">Background and padding live in Canvas and apply to every section.</p>
+      {target && (
+        <div className="layout-footer-actions">
+          <button onClick={() => edit({ type: "layoutRemove", id: target.id })}>Remove section</button>
         </div>
-        {!layoutSourceClip(project, source, start, end) && (
-          <p className="control-note">No {source} source in this section.</p>
-        )}
-        <label className="control-row">
-          Visible
-          <input
-            type="checkbox"
-            checked={current.visible !== false}
-            onChange={(e) => sourceChange({ visible: e.target.checked })}
-          />
-        </label>
-        {source === "camera" && (
-          <>
-            <label className="control-row">
-              Shape
-              <select
-                value={appearance.shape || "rectangle"}
-                onChange={(e) => {
-                  const shape = e.target.value as
-                    | "circle"
-                    | "rectangle"
-                    | "rounded";
-                  const sized =
-                    shape === "circle"
-                      ? squareSource(current, aspect)
-                      : current;
-                  void sourceChange({
-                    ...sized,
-                    appearance: {
-                      ...appearance,
-                      shape,
-                      frame: "none",
-                      cornerRadius: shape === "rounded" ? 0.18 : 0,
-                    },
-                  });
-                }}
-              >
-                <option value="rectangle">Rectangle</option>
-                <option value="rounded">Rounded rectangle</option>
-                <option value="circle">Circle</option>
-              </select>
-            </label>
-            <div className="position-controls" aria-label="Camera position">
-              {["Top left", "Top right", "Bottom left", "Bottom right"].map(
-                (v, i) => (
-                  <button
-                    key={v}
-                    title={v}
-                    aria-label={v}
-                    onClick={() =>
-                      sourceChange({
-                        rect: {
-                          ...current.rect,
-                          x: i % 2 ? 0.96 - current.rect.width : 0.04,
-                          y: i < 2 ? 0.04 : 0.96 - current.rect.height,
-                        },
-                      })
-                    }
-                  >
-                    {["↖", "↗", "↙", "↘"][i]}
-                  </button>
-                ),
-              )}
-            </div>
-            <label className="control-row">
-              Size
-              <input
-                aria-label="Camera size"
-                type="range"
-                min="0.1"
-                max="0.5"
-                step="0.01"
-                value={Math.min(0.5, current.rect.width)}
-                onChange={(e) => {
-                  const width = Number(e.target.value),
-                    height = width * (current.rect.height / current.rect.width);
-                  void sourceChange({
-                    rect: {
-                      x: Math.max(0, Math.min(1 - width, current.rect.x)),
-                      y: Math.max(0, Math.min(1 - height, current.rect.y)),
-                      width,
-                      height,
-                    },
-                  });
-                }}
-              />
-            </label>
-          </>
-        )}
-        {source === "screen" && (
-          <div className="choice-tabs">
-            <button
-              onClick={() =>
-                sourceChange({
-                  rect: fullRect(),
-                  fit: "cover",
-                  appearance: {
-                    shape: "rectangle",
-                    frame: "none",
-                    padding: 0,
-                    shadow: 0,
-                    cornerRadius: 0,
-                  },
-                })
-              }
-            >
-              Edge-to-edge
-            </button>
-            <button
-              onClick={() =>
-                sourceChange({
-                  rect: { x: 0.06, y: 0.06, width: 0.88, height: 0.88 },
-                  fit: "contain",
-                  appearance: {
-                    shape: "rounded",
-                    frame: "none",
-                    padding: 0,
-                    shadow: 0.35,
-                    cornerRadius: 0.02,
-                  },
-                })
-              }
-            >
-              Inset
-            </button>
-          </div>
-        )}
-        <label className="control-row">
-          Fit
-          <select
-            value={current.fit || "cover"}
-            onChange={(e) => sourceChange({ fit: e.target.value as any })}
-          >
-            <option value="cover">Fill and crop</option>
-            <option value="contain">Fit entire source</option>
-          </select>
-        </label>
-        {current.fit === "contain" && (
-          <p className="control-note">
-            Fit keeps the whole source. Different aspect ratios reveal the
-            background.
-          </p>
-        )}
-        <details className="layout-disclosure">
-          <summary>Advanced</summary>
-          <div className="layout-bounds">
-            {(["x", "y", "width", "height"] as const).map((k) => (
-              <label key={k}>
-                {k}
-                <input
-                  aria-label={source + " " + k}
-                  type="number"
-                  step="1"
-                  defaultValue={Math.round(current.rect[k] * 100)}
-                  key={source + target?.id + current.rect[k]}
-                  onBlur={(e) => {
-                    const v = Number(e.target.value) / 100;
-                    if (Number.isFinite(v) && v !== current.rect[k])
-                      void sourceChange({ rect: { ...current.rect, [k]: v } });
-                  }}
-                />
-                %
-              </label>
-            ))}
-          </div>
-          <label className="control-row">
-            Frame
-            <select
-              value={appearance.frame || "none"}
-              onChange={(e) =>
-                appearanceChange({
-                  frame: e.target.value as any,
-                  shape: "rounded",
-                })
-              }
-            >
-              {[
-                "none",
-                "window",
-                "browser",
-                "macbook",
-                "iphone",
-                "ipad",
-                "android",
-              ].map((v) => (
-                <option key={v} value={v}>
-                  {v === "none" ? "None" : v[0].toUpperCase() + v.slice(1)}
-                </option>
-              ))}
-            </select>
-          </label>
-          {(["shadow", "cornerRadius", "padding"] as const).map((k) => (
-            <label className="control-row" key={k}>
-              {k === "cornerRadius"
-                ? "Corners"
-                : k[0].toUpperCase() + k.slice(1)}
-              <input
-                aria-label={source + " " + k}
-                type="range"
-                min="0"
-                max={k === "shadow" ? 1 : k === "padding" ? 0.2 : 0.5}
-                step=".01"
-                value={appearance[k] || 0}
-                onChange={(e) =>
-                  appearanceChange({ [k]: Number(e.target.value) })
-                }
-              />
-            </label>
-          ))}
-          <button onClick={() => sourceChange({ crop: fullRect() })}>
-            Reset crop
-          </button>
-        </details>
-      </details>
-      <details className="layout-disclosure">
-        <summary>
-          Section background{" "}
-          <span>{hasBackgroundOverride(target) ? "Override" : "Canvas"}</span>
-        </summary>
-        <label className="control-row">
-          Use canvas background
-          <input
-            type="checkbox"
-            checked={!hasBackgroundOverride(target)}
-            onChange={(e) =>
-              e.target.checked
-                ? resetBackground()
-                : change(
-                    Object.fromEntries(
-                      backgroundKeys.map((k) => [
-                        k,
-                        canvas[k] ??
-                          (k === "wallpaperId" ||
-                          k === "backgroundAssetId" ||
-                          k === "gradient" ||
-                          k === "wallpaperSet"
-                            ? null
-                            : undefined),
-                      ]),
-                    ),
-                  )
-            }
-          />
-        </label>
-        {hasBackgroundOverride(target) && (
-          <BackgroundPicker
-            key={project.id + ":" + (target?.id || start)}
-            projectId={project.id}
-            revision={project.revision}
-            scopeKey={project.id + ":" + (target?.id || start)}
-            canvas={canvas}
-            send={send}
-            change={change}
-          />
-        )}
-      </details>
-      <div className="layout-footer-actions">
-        <button onClick={() => setSaving((v) => !v)}>Save layout…</button>
-        {target && (
-          <button
-            onClick={() =>
-              edit({
-                type: "layoutDuplicate",
-                id: target.id,
-                start: Math.max(
-                  ...(project.layouts || []).map((l) => l.start + l.duration),
-                ),
-              })
-            }
-          >
-            Duplicate
-          </button>
-        )}
-        {target && (
-          <button onClick={() => edit({ type: "layoutRemove", id: target.id })}>
-            Delete
-          </button>
-        )}
-      </div>
-      {saving && (
-        <form
-          className="save-layout-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setPending(true);
-            try {
-              const v = await send("saveLayout", {
-                name,
-                layout: {
-                  ...actual,
-                  ...(hasBackgroundOverride(target)
-                    ? Object.fromEntries(
-                        backgroundKeys.map((k) => [k, canvas[k]]),
-                      )
-                    : {}),
-                  inheritBackground: !hasBackgroundOverride(target),
-                },
-              });
-              if (v) {
-                setSaved(v);
-                setSaving(false);
-                setFilter("Project");
-              }
-            } finally {
-              setPending(false);
-            }
-          }}
-        >
-          <input
-            aria-label="Layout name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={80}
-          />
-          <button disabled={!name.trim()}>Save</button>
-        </form>
       )}
     </fieldset>
   );
@@ -894,6 +438,18 @@ export function CanvasPanel({
         change={(value) => edit({ type: "canvas", value })}
         covered={covered}
       />
+      <div className="control-row canvas-padding">
+        Padding
+        <div className="choice-tabs compact" role="group" aria-label="Padding">
+          {[true, false].map((padded) => (
+            <button key={String(padded)} aria-pressed={(project.layoutStyle?.padded !== false) === padded}
+              onClick={() => edit({ type: "layoutStyle", value: { padded } })}>
+              {padded ? "Padded" : "Edge to edge"}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="control-note">Space, rounded corners and a soft shadow around the screen and camera, in every section.</p>
       <details className="layout-disclosure">
         <summary>Output settings</summary>
         <label className="control-row">
