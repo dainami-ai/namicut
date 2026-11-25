@@ -1,3 +1,4 @@
+import type { CaptureRole, TakeCapture } from "./capture-take";
 import { linkedReference, resolveAssetFile } from "./linked-media";
 import { compositionAudio } from "./composition-media";
 import { approvedFile, assetRoots } from "./asset-roots";
@@ -224,6 +225,13 @@ export class ProjectSession {
       durations?: Record<string, number>;
       trusted?: boolean;
       mode?: "copy" | "linked";
+      /** From a native capture: per-file roles and start offsets on the shared clock. */
+      capture?: {
+        fps?: number;
+        roles: Record<string, CaptureRole>;
+        startOffsets: Record<string, number>;
+        cursor?: TakeCapture["cursor"];
+      };
     } = {},
     meta?: ChangeMeta,
   ) {
@@ -237,6 +245,14 @@ export class ProjectSession {
       assets.push(await this.readMedia(file, { trusted: options.trusted, mode: options.mode, takeId: options.takeId,
         offset: options.offsets?.[name] || 0, duration: options.durations?.[name] }));
     }
+    const c = options.capture;
+    const capture: TakeCapture | undefined = c && {
+      clock: "host",
+      ...(c.fps ? { fps: c.fps } : {}),
+      sources: assets.flatMap((a) => c.roles[a.name]
+        ? [{ assetId: a.id, role: c.roles[a.name], startOffset: c.startOffsets[a.name] ?? 0 }] : []),
+      ...(c.cursor ? { cursor: c.cursor } : {}),
+    };
     return this.commit(
       {
         type: "import",
@@ -244,6 +260,7 @@ export class ProjectSession {
         assets,
         takeId: options.takeId,
         sceneId: options.sceneId,
+        ...(capture ? { capture } : {}),
       },
       revision,
       {projectId:id,directory:d},

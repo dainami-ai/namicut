@@ -6,6 +6,7 @@ import {
   clipQuiet,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
+import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -166,7 +167,7 @@ export type Project = {
     hidden?: boolean;
   }[];
   assets: Asset[];
-  takes: { id: string; name: string; assetIds: string[]; sceneId?: string }[];
+  takes: { id: string; name: string; assetIds: string[]; sceneId?: string; capture?: TakeCapture }[];
   scenes?: Scene[];
   captions?: Caption[];
   captionsEnabled?: boolean;
@@ -244,6 +245,8 @@ export type Command =
       takeName?: string;
       sceneId?: string;
       insert?: boolean;
+      /** Native recording details: frame rate, per-source clock offsets, cursor data. */
+      capture?: TakeCapture;
     }
   | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
   /** Point every clip of each old asset at a new file. Only assetId changes; words move ("carry") or are removed ("clear"). */
@@ -548,6 +551,8 @@ export function validate(p: Project): void {
     for (const row of rows)
       assert(/^[a-zA-Z0-9_-]{1,128}$/.test(row.id), "Invalid object ID");
   }
+  const assetIds = p.assets.map((a) => a.id);
+  for (const t of p.takes) if (t.capture !== undefined) validateTakeCapture(t.capture, assetIds);
   for (const c of p.captions || [])
     assert(
       time(c.start) &&
@@ -1373,7 +1378,7 @@ export function apply(
         for(const c of clips)c.assetId=asset.id;
         // Removed pieces restore with the new file when it covers them.
         for(const r of p.removedMedia||[])for(const c of r.clips)if(c.assetId===from&&c.in+Math.round(c.duration*(c.speed??1))<=asset.duration+1)c.assetId=asset.id;
-        for(const t of p.takes)t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);
+        for(const t of p.takes){t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);for(const s of t.capture?.sources||[])if(s.assetId===from)s.assetId=asset.id;}
         if(command.transcript==="carry") {
           for(const w of p.transcript)if(w.assetId===from)w.assetId=asset.id;
           for(const c of p.captions||[])if(c.assetId===from)c.assetId=asset.id;
@@ -1402,6 +1407,7 @@ export function apply(
             `Take ${p.takes.filter((t) => t.sceneId === scene?.id).length + 1}`,
           sceneId: scene?.id,
           assetIds: command.assets.map((a) => a.id),
+          ...(command.capture ? { capture: command.capture } : {}),
         });
       if (command.takeId && insertTake && scene)
         scene.selectedTakeId = command.takeId;
@@ -1415,10 +1421,13 @@ export function apply(
         p.clips.push(clip);
       }
       if (project.assets.length === 0 && project.clips.length === 0 && command.insert !== false) {
-        const a = command.assets.find(
-          (a) => a.kind === "video" && a.width && a.height,
-        );
+        // Size the canvas from the screen, never the camera, whatever order files arrive in.
+        const videos = command.assets.filter((a) => a.kind === "video" && a.width && a.height);
+        const screenId = command.capture?.sources.find((s) => s.role === "screen")?.assetId;
+        const a = videos.find((a) => a.id === screenId) ||
+          videos.find((a) => !a.name.toLowerCase().includes("camera")) || videos[0];
         if (a) p.canvas = { ...p.canvas, width: a.width!, height: a.height! };
+        if (command.capture?.fps) p.canvas.fps = command.capture.fps;
       }
       break;
     }
