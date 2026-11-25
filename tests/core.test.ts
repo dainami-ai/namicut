@@ -7,6 +7,7 @@ import "./motion-capture-audio.test";
 import "./motion-bridge.test";
 import "./motion-preview.test";
 import "./capture-settings.test";
+import "./capture-take.test";
 import "./recording-delivery-home.test";
 import "./transcript-editing.test";
 import "./transcript-sources.test";

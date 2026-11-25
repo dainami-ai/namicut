@@ -3,6 +3,9 @@ import { validRegion } from "../../packages/project-core/capture-selection";
 import { BrowserWindow, ipcMain, screen } from "electron";
 import path from "node:path";
 let hud: BrowserWindow | null = null;
+let hudBase: Electron.Rectangle | null = null;
+const warnings = new Map<string, string>();
+const WARNING_HEIGHT = 34;
 const overlays = new Set<BrowserWindow>();
 const styles = `*{box-sizing:border-box}body{margin:0;font:13px -apple-system,sans-serif;color:#eee}button{color:inherit;background:#353535;border:1px solid #555;border-radius:8px;padding:10px 14px;cursor:pointer}button:hover{background:#494949}.coral{background:#d95452;border-color:#d95452}.bar{display:flex;gap:10px;align-items:center;padding:10px;background:#242424;border:1px solid #555;border-radius:15px}.drag{-webkit-app-region:drag;padding:8px;color:#bbb}button{-webkit-app-region:no-drag}`;
 function page(body: string, script: string) {
@@ -34,8 +37,20 @@ function options() {
 export function closeRecorderBar() {
   hud?.destroy();
   hud = null;
+  warnings.clear();
 }
+/** Live capture warnings (screen frozen, mic silent, camera busy) grow the bar upwards. */
 export function recorderEvent(e: any) {
+  if (e?.event === "warning" && typeof e.code === "string") {
+    if (e.active) warnings.set(e.code, String(e.message || e.code).slice(0, 200));
+    else warnings.delete(e.code);
+    if (hud && hudBase) {
+      const extra = warnings.size ? WARNING_HEIGHT : 0;
+      hud.setBounds({ ...hudBase, y: hudBase.y - extra, height: hudBase.height + extra });
+    }
+    hud?.webContents.send("capture:status", { event: "warnings", messages: [...warnings.values()] });
+    return;
+  }
   hud?.webContents.send("capture:status", e);
 }
 export function showRecorderBar(control: (action: string) => void) {
@@ -43,13 +58,8 @@ export function showRecorderBar(control: (action: string) => void) {
   const b = screen.getDisplayNearestPoint(
     screen.getCursorScreenPoint(),
   ).workArea;
-  const w = new BrowserWindow({
-    ...options(),
-    width: 380,
-    height: 62,
-    x: Math.round(b.x + (b.width - 380) / 2),
-    y: b.y + b.height - 90,
-  });
+  hudBase = { width: 380, height: 62, x: Math.round(b.x + (b.width - 380) / 2), y: b.y + b.height - 90 };
+  const w = new BrowserWindow({ ...options(), ...hudBase });
   hud = w;
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -67,8 +77,8 @@ export function showRecorderBar(control: (action: string) => void) {
   w.on("closed", () => ipcMain.removeListener("capture:control", handler));
   void w.loadURL(
     page(
-      `<style>.bar{width:380px;height:58px;padding:8px;gap:8px}.drag{padding:4px;white-space:nowrap}#time{font-variant-numeric:tabular-nums;min-width:43px}#pause{width:78px;margin-left:auto}#stop{width:76px}button{padding:9px 8px}button:disabled{opacity:.55}</style><div class="bar"><span class="drag">⠿ NamiCut</span><span style="color:#ef6461">●</span><b id="time">Ready…</b><button id="pause" disabled>Pause</button><button class="coral" id="stop">Finish</button></div>`,
-      `let paused=false,started=false,elapsed=0,last=Date.now();setInterval(()=>{let now=Date.now();if(started&&!paused)elapsed+=now-last;last=now;let s=Math.floor(elapsed/1000);if(started)document.getElementById('time').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},200);document.getElementById('pause').onclick=()=>{document.getElementById('pause').disabled=true;window.captureUI.control(paused?'resume':'pause')};document.getElementById('stop').onclick=()=>{document.getElementById('pause').disabled=true;document.getElementById('stop').disabled=true;document.getElementById('stop').textContent='Saving…';window.captureUI.control('stop')};window.captureUI.status(e=>{if(e.event==='countdown')document.getElementById('time').textContent=e.remaining+'…';if(e.event==='recording'){started=true;paused=false}if(e.event==='paused')paused=true;if(e.event==='recording'||e.event==='paused'){document.getElementById('pause').disabled=false;document.getElementById('pause').textContent=paused?'Resume':'Pause'}});`,
+      `<style>body{height:100vh;display:flex;flex-direction:column;justify-content:flex-end}#warn{margin:0 0 4px;padding:6px 10px;border-radius:10px;background:#5a3b12;border:1px solid #a8742a;color:#ffe2b0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:380px}.bar{width:380px;height:58px;padding:8px;gap:8px}.drag{padding:4px;white-space:nowrap}#time{font-variant-numeric:tabular-nums;min-width:43px}#pause{width:78px;margin-left:auto}#stop{width:76px}button{padding:9px 8px}button:disabled{opacity:.55}</style><div id="warn" role="status" hidden></div><div class="bar"><span class="drag">⠿ NamiCut</span><span style="color:#ef6461">●</span><b id="time">Ready…</b><button id="pause" disabled>Pause</button><button class="coral" id="stop">Finish</button></div>`,
+      `let paused=false,started=false,elapsed=0,last=Date.now();setInterval(()=>{let now=Date.now();if(started&&!paused)elapsed+=now-last;last=now;let s=Math.floor(elapsed/1000);if(started)document.getElementById('time').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},200);document.getElementById('pause').onclick=()=>{document.getElementById('pause').disabled=true;window.captureUI.control(paused?'resume':'pause')};document.getElementById('stop').onclick=()=>{document.getElementById('pause').disabled=true;document.getElementById('stop').disabled=true;document.getElementById('stop').textContent='Saving…';window.captureUI.control('stop')};window.captureUI.status(e=>{if(e.event==='warnings'){const w=document.getElementById('warn');w.textContent=e.messages.length?'⚠ '+e.messages.join(' · '):'';w.title=w.textContent;w.hidden=!e.messages.length}if(e.event==='countdown')document.getElementById('time').textContent=e.remaining+'…';if(e.event==='recording'){started=true;paused=false}if(e.event==='paused')paused=true;if(e.event==='recording'||e.event==='paused'){document.getElementById('pause').disabled=false;document.getElementById('pause').textContent=paused?'Resume':'Pause'}});`,
     ),
   );
 }

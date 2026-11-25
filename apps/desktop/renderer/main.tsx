@@ -657,7 +657,8 @@ function App() {
         setCountdown(0);
       }
       if (e.type === "capture") {
-        setCaptureStatus(e.event);
+        // Warnings go to the recorder bar; they are not a recording state.
+        if (e.event !== "warning") setCaptureStatus(e.event);
         if (e.event === "countdown") setCountdown(e.remaining);
         if (e.event === "recording") {
           setCountdown(0);

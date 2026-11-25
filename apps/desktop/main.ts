@@ -41,6 +41,7 @@ import {
 import { experimentalMotionPlayer } from "../../packages/motion/config";
 import { MOTION_CSP } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
+import { captureImport } from "../../packages/project-core/capture-take";
 import { registerLocation } from "../../packages/project-core/project-locations";
 import {
   resolveOutput,
@@ -1622,10 +1623,13 @@ async function dispatch(
               win.focus();
               capturing = false;
               capture = null;
-              const files = e.files.filter((f: any) => f.frames > 0);
-              const offsets = Object.fromEntries(
-                files.map((f: any) => [f.name, Math.max(0, f.offset)]),
-              );
+              const take = captureImport(Array.isArray(e.files) ? e.files : [], e.screenFPS);
+              const files = take.names;
+              const cursorFile = path.join(captureDirectory, "cursor.json");
+              const cursorPath = path.relative(recording.directory, cursorFile);
+              const cursor = e.cursor === "cursor.json" && !cursorPath.startsWith("..") &&
+                await fs.stat(cursorFile).then((s) => s.isFile(), () => false)
+                ? { path: cursorPath, version: 2 as const, baked: e.cursorBaked !== false } : undefined;
               if (recording.project?.id !== captureProject)
                 throw new Error(
                   "Recording saved, but project changed. Import it from the recordings folder.",
@@ -1633,36 +1637,28 @@ async function dispatch(
               if (files.length)
                 await job(recording, "Saving take…", () =>
                   recording.importFiles(
-                    files.map((f: any) => path.join(captureDirectory, f.name)),
+                    files.map((name) => path.join(captureDirectory, name)),
                     captureRevision,
                     {
                       takeId: uid(),
                       sceneId: a.sceneId,
-                      offsets,
-                      durations: Object.fromEntries(
-                        files
-                          .filter(
-                            (f: any) => f.audioRate > 0 && f.audioSamples > 0,
-                          )
-                          .map((f: any) => [
-                            f.name,
-                            ticks(f.audioSamples / f.audioRate),
-                          ]),
-                      ),
+                      offsets: take.offsets,
+                      durations: take.durations,
                       trusted: true,
+                      capture: { fps: take.fps, roles: take.roles, startOffsets: take.startOffsets, cursor },
                     },
                   ),
                 );
               store.onChange();
-              const take = recording.project?.takes.at(-1);
+              const saved = recording.project?.takes.at(-1);
               const last = recording.project?.clips
-                .filter((c) => files.some((f: any) => c.name === f.name))
+                .filter((c) => files.includes(c.name))
                 .at(-1);
               emit({
                 type: "takeReady",
                 id: last?.id || "",
                 time: last?.start || 0,
-                sceneId: take?.sceneId,
+                sceneId: saved?.sceneId,
               });
             }
           } catch (e) {
@@ -1701,6 +1697,8 @@ async function dispatch(
           action: "start",
           directory: captureDirectory,
           fps,
+          // Off by default: the editor cannot draw the cursor yet, so it stays in the video.
+          excludeCursor: a.excludeCursor === true,
         }) + "\n",
       );
       return state(store);
