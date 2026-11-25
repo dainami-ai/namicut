@@ -29,6 +29,19 @@ func cleanupWithinTwoSeconds(_ operation: (@escaping () -> Void) -> Void) async 
     }
 }
 
+enum StreamStart { case started, failed(Error), timedOut }
+/// ScreenCaptureKit can leave startCapture unanswered (seen for system audio when the
+/// launching app's capture permission is pending). Never wait for it unbounded.
+/// NAMI_CAPTURE_TEST_HANG_SYSTEM_AUDIO=1 simulates that hang for the system-audio stream.
+func startWithin(_ seconds: Double, _ stream: SCStream, simulateHang: Bool = false) async -> StreamStart {
+    await withCheckedContinuation { continuation in
+        let gate = CompletionGate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { gate.once { continuation.resume(returning: .timedOut) } }
+        if simulateHang { return }
+        stream.startCapture { error in gate.once { continuation.resume(returning: error.map { .failed($0) } ?? .started) } }
+    }
+}
+
 final class Sink {
     let writer: AVAssetWriter
     let input: AVAssetWriterInput
@@ -443,6 +456,20 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     var cameraFlags: Set<String> = []
     var observers: [NSObjectProtocol] = []
     var microphoneOn = false
+    var fixedWarnings: Set<String> = []
+    var systemAudioError: String?
+    /// Recording carries on without system sound; the user sees why.
+    func systemAudioUnavailable(_ audio: SCStream, reason: String) {
+        sinks.removeValue(forKey: "system-audio.m4a")
+        systemAudioError = reason
+        Task { _ = await cleanupWithinTwoSeconds { done in audio.stopCapture { _ in done() } } }
+        queue.sync {
+            fixedWarnings.insert("systemAudioUnavailable"); activeWarnings.insert("systemAudioUnavailable")
+            warningLog.append(["code": "systemAudioUnavailable", "active": true, "t": 0, "reason": reason])
+        }
+        stage("System sound unavailable")
+        emit(["event": "warning", "code": "systemAudioUnavailable", "active": true, "message": Self.warningText["systemAudioUnavailable"]!, "reason": reason])
+    }
     var startedHost = 0.0
     var startupHost = 0.0
     var startupMarks: [[String: Any]] = []
@@ -551,12 +578,21 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             audioConfig.capturesAudio = true; audioConfig.excludesCurrentProcessAudio = true; audioConfig.sampleRate = 48000; audioConfig.channelCount = 2
             let audio = SCStream(filter: audioFilter, configuration: audioConfig, delegate: self)
             try audio.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
-            audioStream = audio
-            stage("Starting system audio"); try await audio.startCapture(); stage("System audio ready")
+            stage("Starting system audio")
+            let hang = ProcessInfo.processInfo.environment["NAMI_CAPTURE_TEST_HANG_SYSTEM_AUDIO"] == "1"
+            switch await startWithin(3, audio, simulateHang: hang) {
+            case .started: audioStream = audio; stage("System audio ready")
+            case .failed(let error): systemAudioUnavailable(audio, reason: error.localizedDescription)
+            case .timedOut: systemAudioUnavailable(audio, reason: "System sound did not start within 3 seconds")
+            }
         }
         if config.captureMicrophone { try s.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue) }
         stream = s; stage("Starting capture streams")
-        try await s.startCapture()
+        switch await startWithin(10, s) {
+        case .started: break
+        case .failed(let error): throw error
+        case .timedOut: throw CaptureError(message: "Screen capture did not start. Check Screen Recording permission for NamiCut.")
+        }
         stage("Sources ready")
         let setupMs = Int((now() - startupHost) * 1000)
         if !previewing {
@@ -611,7 +647,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         append(sample, name: "camera.mov")
     }
     func captureOutput(_ output: AVCaptureOutput, didDrop buffer: CMSampleBuffer, from connection: AVCaptureConnection) { sinks["camera.mov"]?.dropped += 1 }
-    func stream(_ stream: SCStream, didStopWithError error: Error) { emit(["event": "error", "message": error.localizedDescription]); Task { try? await stop() } }
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        // A system-audio stream that was given up on must not end the recording.
+        guard stream === self.stream || stream === audioStream else { return }
+        emit(["event": "error", "message": error.localizedDescription]); Task { try? await stop() } }
     func pause() { let boundary = now(); queue.sync { if pausedAt == nil { pausedAt = boundary } }; cursorRecorder?.pause(at: boundary); emit(["event": "paused"]) }
     func resume() {
         let boundary = now()
@@ -641,12 +680,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         "cameraStalled": "The camera stopped sending video.",
         "cameraBusy": "The camera is being used by another app.",
         "cameraDisconnected": "The camera was disconnected.",
+        "systemAudioUnavailable": "System sound unavailable. Recording continues without it.",
     ]
     /// Runs on the capture queue. Emits a warning only when its state changes.
     func checkHealth() {
         guard armed, !previewing, !stopping, pausedAt == nil else { return }
         let t = now()
-        var active = Set<String>()
+        var active = fixedWarnings
         if t - (lastSeen["screen"] ?? t) > 2 { active.insert("screenStalled") }
         if microphoneOn && t - (lastSeen["microphoneSound"] ?? t) > 4 { active.insert("microphoneSilent") }
         if camera != nil {
@@ -711,7 +751,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             do { try cursorRecorder.finish(directory: directory); cursorFile = "cursor.json" } catch { cursorError = error.localizedDescription }
         }
         let warnings = queue.sync { warningLog }
-        let manifest: [String: Any] = ["screenFPS": screenFPS, "startedHost": startedHost, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorSampleRateHz": cursorRecorder?.rate ?? 0, "cursorError": cursorError ?? NSNull(), "warnings": warnings, "files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
+        let manifest: [String: Any] = ["screenFPS": screenFPS, "startedHost": startedHost, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorSampleRateHz": cursorRecorder?.rate ?? 0, "cursorError": cursorError ?? NSNull(), "systemAudioError": systemAudioError ?? NSNull(), "warnings": warnings, "files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
         try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted).write(to: directory.appendingPathComponent("capture.json"), options: .atomic)
         emit(["event": "stopped", "files": files, "directory": directory.path, "cleanup":cleanup, "screenFPS": screenFPS, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "warnings": warnings]); stream = nil; audioStream = nil
     }
