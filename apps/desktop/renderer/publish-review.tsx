@@ -6,7 +6,8 @@ import { latestByApp, sentApps, type Post, type ReviewPayload } from "../../../p
 /* What the main process tells the screen about a review (no file paths). */
 export type ReviewView = {
   id: string; projectId: string; projectName: string;
-  senderKind: "agent" | "manual"; agent?: string; requestedBy: "user" | "agent";
+  senderKind: "agent" | "manual" | "custom" | "webhook"; senderId?: string; senderName?: string; agent?: string; requestedBy: "user" | "agent";
+  delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
   packVersion: number; exportId: string; payload: ReviewPayload;
   status: "waiting" | "approved" | "cancelled" | "stale"; createdAt: string; approvedAt?: string;
@@ -56,9 +57,19 @@ export function sentBadge(posts: Post[], exportId: string | null, app: PageApp):
 
 export function SendCard({ pack, busy, waiting, onReview }: {
   pack: Pack; busy: boolean; waiting: ReviewView | undefined;
-  onReview: (sender: "agent" | "manual", when: string | null) => void;
+  onReview: (sender: string, when: string | null) => void;
 }) {
-  const [sender, setSender] = useState<"agent" | "manual">(() => (localStorage.getItem("namicut.sendWith") as "agent" | "manual") || "agent");
+  // Your agent, By hand, and every sender saved in Settings → Publishing.
+  const [saved, setSaved] = useState<{ id: string; name: string; kind: "custom" | "webhook"; apps: PageApp[] }[]>([]);
+  useEffect(() => {
+    const load = () => void window.nami.call("publishingList").then(setSaved).catch(() => {});
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+  const [pick, setSender] = useState<string>(() => localStorage.getItem("namicut.sendWith") || "agent");
+  const sender = pick === "agent" || pick === "manual" || saved.some((s) => s.id === pick) ? pick : "agent";
+  const chosen = saved.find((s) => s.id === sender);
   const [mode, setMode] = useState<"now" | "later">("now");
   const [at, setAt] = useState(() => {
     const d = new Date(Date.now() + 60 * 60 * 1000);
@@ -72,11 +83,15 @@ export function SendCard({ pack, busy, waiting, onReview }: {
       <h2>Send</h2>
       <label className="pack-field">
         <span>Send with</span>
-        <select value={sender} onChange={(e) => { setSender(e.target.value as "agent" | "manual"); localStorage.setItem("namicut.sendWith", e.target.value); }}>
+        <select value={sender} onChange={(e) => { setSender(e.target.value); localStorage.setItem("namicut.sendWith", e.target.value); }}>
           <option value="agent">Your agent</option>
+          {saved.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           <option value="manual">By hand</option>
         </select>
-        <small className="pack-hint">{sender === "agent" ? "It posts with its own tools after you approve." : "You copy each part and post it yourself."}</small>
+        <small className="pack-hint">
+          {chosen ? `NamiCut sends it to ${chosen.name} after you approve.` : sender === "agent" ? "It posts with its own tools after you approve." : "You copy each part and post it yourself."}
+          {" "}<button className="pack-inline-link" onClick={() => window.dispatchEvent(new CustomEvent("namicut:open-settings", { detail: "publishing" }))}>Add a sender…</button>
+        </small>
       </label>
       <label className="pack-field">
         <span>When</span>
@@ -129,7 +144,7 @@ export function PostedCard({ posts, vertical, onRetry }: { posts: Post[]; vertic
         ))}
       </div>
       <p className="home-muted pack-posted-foot">
-        {last.senderKind === "manual" ? "Posted by hand" : `Sent by ${last.agent || "your agent"}`} · {whenText(last.updatedAt)}
+        {last.senderKind === "manual" ? "Posted by hand" : `Sent by ${last.senderName || last.agent || "your agent"}`} · {whenText(last.updatedAt)}
       </p>
     </aside>
   );
@@ -145,7 +160,8 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
   const p = review.payload;
   const coverIndex = pack.covers.findIndex((c) => c.path === p.cover);
   const n = p.posts.length;
-  const who = review.senderKind === "manual" ? "by hand" : `with ${review.agent || "your agent"}`;
+  const who = review.senderKind === "manual" ? "by hand" : review.senderName ? `with ${review.senderName}` : `with ${review.agent || "your agent"}`;
+  const runs = review.senderKind === "custom" || review.senderKind === "webhook";
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     try { await fn(); } catch (e) { setError(String(e).replace(/^Error: /, "")); } finally { setBusy(false); }
@@ -168,7 +184,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
       <div className="pack-review" role="dialog" aria-modal="true" aria-label="Review and send" onClick={(e) => e.stopPropagation()}>
         <header>
           <div>
-            <h2>{approved ? (review.senderKind === "manual" ? "Post by hand" : "Approved") : "Review and send"}</h2>
+            <h2>{approved ? (review.senderKind === "manual" ? "Post by hand" : runs ? (review.delivery?.state === "sending" || !review.delivery ? "Sending…" : review.delivery.state === "done" ? "Sent" : "Send failed") : "Approved") : "Review and send"}</h2>
             <p className="mono" title={p.video.file}>{p.video.file}</p>
             <p>
               {[coverIndex >= 0 ? `Cover ${LETTERS[coverIndex]}` : "No cover", who.replace(/^w/, "W").replace(/^b/, "B"),
@@ -193,6 +209,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
                   <span>{x.text || <i>No text</i>}</span>
                   {x.tags && <small>Tags: {x.tags}</small>}
                   {x.notes?.map((note, i) => <small key={i}>Note: {note}</small>)}
+                  {approved && rec?.error && (rec.status === "failed" || rec.status === "unknown") && <small className="pack-review-why">{rec.error}</small>}
                 </span>
                 <span className="pack-review-side">
                   {approved && review.senderKind === "manual" ? (
@@ -204,7 +221,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
                       </span>
                     )
                   ) : approved && rec ? (
-                    <span className={`pack-badge ${rec.status === "live" ? "ok" : rec.status === "failed" ? "bad" : rec.status === "scheduled" ? "warn" : ""}`}>{rec.status === "live" ? "Live" : rec.status === "scheduled" ? "Scheduled" : rec.status === "failed" ? "Failed" : "Sent"}</span>
+                    <span className={`pack-badge ${rec.status === "live" ? "ok" : rec.status === "failed" ? "bad" : rec.status === "scheduled" ? "warn" : ""}`}>{rec.status === "live" ? "Live" : rec.status === "scheduled" ? "Scheduled" : rec.status === "failed" ? "Failed" : rec.status === "unknown" ? "Unknown" : rec.status === "sending" ? "Sending…" : "Sent"}</span>
                   ) : x.privacy ? <span className="pack-badge">{x.privacy}</span> : null}
                 </span>
               </div>
@@ -227,6 +244,10 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
             <p className="pack-review-note warn">This was set for {whenText(review.when!)}, which has passed (or is less than a minute away), so it can't be approved. {review.requestedBy === "agent" ? `Ask ${review.agent || "your agent"} for a new time, or cancel.` : "Cancel and pick a new time."}</p>
           )}
           {review.status === "stale" && <p className="pack-review-note warn">The pack changed after this review opened, so it can't be approved. Review again to see the new version.</p>}
+          {!approved && review.status === "waiting" && runs && (
+            <p className="pack-review-note">NamiCut sends this to {review.senderName} as soon as you approve: one request with the text, the video and the cover. Each app's result shows here.</p>
+          )}
+          {approved && runs && review.delivery?.error && <p className="pack-review-note warn">{review.delivery.error}</p>}
           {approved && review.senderKind === "agent" && (
             <p className="pack-review-note">
               Approved. {review.agent || "Your agent"} can now post it.{review.requestedBy === "user" ? " Tell it: “Post the approved NamiCut pack.”" : ""} Each app shows here as it reports back.

@@ -46,6 +46,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. A "yes" in chat is not approval.
 - After posting with your own tools, call editor_post_record for every app: scheduled (scheduledAt), live (url), sent, or failed (error in plain words).
 - An app that already posted this video is skipped unless you pass again:true, which needs its own approval.
+- The user may have saved senders in Settings → Publishing (their own API or a webhook). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change senders.
 
 ## 8. Export
 - editor_export_submit starts a background export and returns a job ID; poll editor_export_status.

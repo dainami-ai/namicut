@@ -1083,3 +1083,23 @@ button.pack-mark {
 .home-pub-apps {
   margin: 2px 0 6px;
 }
+button.pack-inline-link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f08a87;
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* Error and notes above the pack: the same 24px gap as between sections, so they don't touch "Video". */
+.project-publish > .home-error,
+.project-publish > .pack-note {
+  margin: 0 0 24px;
+  align-items: center;
+}
+.pack-review-text small.pack-review-why {
+  color: #f3867d;
+}

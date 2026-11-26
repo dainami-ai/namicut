@@ -26,6 +26,7 @@ import { validLayout, hostLabel, type Rect } from "./beside";
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
 import { addCover, isEmptyPack, APP_RULES, type Pack } from "../../packages/project-core/publish-pack";
+import { SenderStore, deliver, checkStatus, type Sender, type SendResult } from "./publishing";
 import { buildPayload, sentApps, type ReviewPayload } from "../../packages/project-core/posts";
 import { readPosts, recordPost } from "../../packages/project-core/project-home";
 import type { PageApp } from "../../packages/project-core/page";
@@ -108,6 +109,7 @@ import {
   Notification,
   screen,
   systemPreferences,
+  safeStorage,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
 import { promises as fs, rmSync } from "node:fs";
@@ -557,7 +559,9 @@ async function coverFrame(directory: string, exportId: string, seconds: number) 
  */
 type Review = {
   id: string; projectId: string; directory: string; projectName: string;
-  senderKind: "agent" | "manual"; by: "user" | "agent"; agent?: string; requestedBy: "user" | "agent";
+  senderKind: "agent" | "manual" | "custom" | "webhook"; senderId?: string; senderName?: string;
+  by: "user" | "agent"; agent?: string; requestedBy: "user" | "agent";
+  delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
   packVersion: number; exportId: string; payload: ReviewPayload; videoPath: string; coverPath: string | null;
   status: "waiting" | "approved" | "cancelled" | "stale"; createdAt: string; approvedAt?: string;
@@ -572,7 +576,7 @@ function staleReviews(projectId: string, version: number) {
       emit({ type: "review", projectId, review: reviewView(r) });
     }
 }
-async function openReview(s: ProjectStore, o: { senderKind: "agent" | "manual"; requestedBy: "user" | "agent"; agent?: string; apps?: PageApp[]; when?: string | null; again?: boolean }) {
+async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]; sender?: Sender; requestedBy: "user" | "agent"; agent?: string; apps?: PageApp[]; when?: string | null; again?: boolean }) {
   if (!s.project) throw new Error("Open a project first");
   const directory = s.directory, projectId = s.project.id;
   const madeFor = (await readPage(directory)).madeFor;
@@ -588,6 +592,7 @@ async function openReview(s: ProjectStore, o: { senderKind: "agent" | "manual"; 
   for (const a of pack.apps) {
     if (o.apps && !o.apps.includes(a.app)) continue;
     if (!a.on) skipped.push({ app: a.app, reason: "Off for this video" });
+    else if (o.sender && !o.sender.apps.includes(a.app)) skipped.push({ app: a.app, reason: `Not set up in ${o.sender.name}` });
     else if (locked.has(a.app) && !o.again) skipped.push({ app: a.app, reason: "Already sent for this video" });
     else apps.push(a.app);
   }
@@ -598,6 +603,7 @@ async function openReview(s: ProjectStore, o: { senderKind: "agent" | "manual"; 
   const payload = buildPayload(pack, { reviewId: id, project: s.project.name, when, apps, videoFile: path.basename(videoPath) });
   const r: Review = {
     id, projectId, directory, projectName: s.project.name, senderKind: o.senderKind, by: o.senderKind === "agent" ? "agent" : "user",
+    ...(o.sender ? { senderId: o.sender.id, senderName: o.sender.name } : {}),
     ...(o.agent ? { agent: o.agent } : {}), requestedBy: o.requestedBy, apps, skipped, when, again: !!o.again,
     packVersion: pack.version, exportId: pack.videoExportId, payload, videoPath,
     coverPath: payload.cover ? path.join(directory, payload.cover) : null, status: "waiting", createdAt: new Date().toISOString(),
@@ -612,7 +618,53 @@ function reviewFor(id: unknown, projectId?: string) {
   if (projectId && r.projectId !== projectId) throw new Error("That review belongs to another video");
   return r;
 }
-const reviewRef = (r: Review, agent?: string) => ({ id: r.id, packVersion: r.packVersion, exportId: r.exportId, apps: r.apps, again: r.again, senderKind: r.senderKind, by: r.by, ...(agent || r.agent ? { agent: agent || r.agent } : {}) });
+const reviewRef = (r: Review, agent?: string) => ({ id: r.id, packVersion: r.packVersion, exportId: r.exportId, apps: r.apps, again: r.again, senderKind: r.senderKind, ...(r.senderName ? { senderName: r.senderName, senderId: r.senderId } : {}), by: r.by, ...(agent || r.agent ? { agent: agent || r.agent } : {}) });
+const approving = new Set<string>();
+/** Senders NamiCut runs itself. Keys are encrypted with the Mac keychain (safeStorage) in the app's user data. */
+const senders = new SenderStore(app.getPath("userData"), {
+  available: () => safeStorage.isEncryptionAvailable(),
+  encrypt: (t) => safeStorage.encryptString(t),
+  decrypt: (b) => safeStorage.decryptString(b),
+});
+/** After the user approves a review for Your own API or Webhook, NamiCut sends it, once, and records each app. */
+async function deliverReview(r: Review) {
+  const sender = await senders.get(r.senderId!);
+  const ref = reviewRef(r);
+  r.delivery = { state: "sending" };
+  emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+  for (const app of r.apps) await recordPost(r.directory, ref, { app, status: "sending" });
+  emit({ type: "posts", projectId: r.projectId });
+  let result: SendResult;
+  try {
+    result = await deliver(sender, await senders.key(sender.id), r.payload, { video: r.videoPath, cover: r.coverPath });
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    result = { ok: false, status: 0, ms: 0, error, posts: r.apps.map((app): SendResult["posts"][number] => ({ app, status: "failed", error })) };
+  }
+  for (const p of result.posts)
+    await recordPost(r.directory, ref, { app: p.app, status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}), ...(p.status === "scheduled" && r.when ? { scheduledAt: r.when } : {}) }).catch((e) => console.error("record", e));
+  r.delivery = { state: result.ok ? "done" : "failed", status: result.status, ms: result.ms, ...(result.error ? { error: result.error } : {}) };
+  emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+  emit({ type: "posts", projectId: r.projectId });
+  if (result.statusUrl && result.posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status))) followStatus(r, sender, result.statusUrl);
+}
+/** While NamiCut is open, asks the sender's statusUrl how things are going: every minute for an hour, then every 10 minutes for a day. */
+function followStatus(r: Review, sender: Sender, statusUrl: string) {
+  const started = Date.now();
+  const tick = async () => {
+    const age = Date.now() - started;
+    if (age > 24 * 3600e3) return;
+    const posts = await checkStatus(sender, await senders.key(sender.id).catch(() => ""), statusUrl, r.apps);
+    let open = true;
+    if (posts) {
+      for (const p of posts) await recordPost(r.directory, reviewRef(r), { app: p.app, status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}) }).catch(() => {});
+      emit({ type: "posts", projectId: r.projectId });
+      open = posts.length < r.apps.length || posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status));
+    }
+    if (open) setTimeout(() => void tick(), age < 3600e3 ? 60_000 : 600_000).unref?.();
+  };
+  setTimeout(() => void tick(), 60_000).unref?.();
+}
 
 async function deliveryDestination(store: ProjectStore, file: string) {
   const parent = await fs.realpath(path.dirname(file));
@@ -930,6 +982,7 @@ async function dispatch(
           id: r.id, file: r.path, final: r.id === delivery.finalExportId, width: r.width, height: r.height, seconds: Math.round(r.duration / 1e4) / 100, createdAt: r.createdAt,
         })),
         note: migrated && !isEmptyPack(pack) ? "This pack comes from the old 4-box draft. It is saved on your first write." : undefined,
+        senders: [{ name: "agent", kind: "agent", note: "You post with your own tools" }, ...(await senders.list()).map((x) => ({ name: x.name, kind: x.kind, apps: x.apps }))],
         reviews: [...reviews.values()].filter((r) => r.projectId === store.project!.id && r.status === "approved" && r.senderKind === "agent")
           .map((r) => ({ reviewId: r.id, apps: r.apps, when: r.when, note: "Approved by the user: read it with editor_publish_review_status and post it." })),
       };
@@ -1002,11 +1055,35 @@ async function dispatch(
       staleReviews(projectId, pack.version);
       return { projectId, version: pack.version, covers: pack.covers.length, titles: pack.titles.length, apps: pack.apps.map((x) => x.app) };
     }
+    case "publishingList":
+      if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
+      return senders.list();
+    case "publishingTest":
+      if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
+      return senders.test(a.sender, a.key === undefined ? undefined : String(a.key));
+    case "publishingSave":
+      if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
+      return senders.save(a.sender, a.key === undefined ? undefined : String(a.key));
+    case "publishingDelete":
+      if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
+      await senders.remove(String(a.id || ""));
+      return true;
+    case "publishingPreview": {
+      // "See what NamiCut sends": the real payload for the open project's pack, or a sample.
+      if (agent) throw new Error("Open Settings → Publishing in the app");
+      if (!store.project) return null;
+      const { pack } = await readPack(store.directory, (await readPage(store.directory)).madeFor);
+      const apps = pack.apps.filter((x) => x.on && (!a.apps || a.apps.includes(x.app))).map((x) => x.app);
+      if (!pack.videoExportId || !apps.length) return null;
+      try {
+        return buildPayload(pack, { reviewId: "(set when you approve)", project: store.project.name, when: null, apps, videoFile: path.basename(await resolveExportPath(store.directory, pack.videoExportId)) });
+      } catch { return null; }
+    }
     case "reviewOpen": {
       if (agent) throw new Error("Agents start a send with editor_publish_send");
       if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
-      if (!["agent", "manual"].includes(a.sender)) throw new Error("Send with an agent or by hand");
-      return reviewView(await openReview(store, { senderKind: a.sender, requestedBy: "user", apps: a.apps, when: a.when || null, again: !!a.again }));
+      const saved = ["agent", "manual"].includes(a.sender) ? undefined : await senders.get(String(a.sender || ""));
+      return reviewView(await openReview(store, { senderKind: saved ? saved.kind : a.sender, sender: saved, requestedBy: "user", apps: a.apps, when: a.when || null, again: !!a.again }));
     }
     case "reviewList": {
       if (agent || !store.project) throw new Error("Open a project first");
@@ -1019,11 +1096,20 @@ async function dispatch(
       if (r.status !== "waiting") throw new Error(r.status === "stale" ? "The pack changed after this review opened. Review again." : `This review is ${r.status}`);
       // A schedule can't be approved once its time has passed: the sender would post at a different time.
       if (r.when && Date.parse(r.when) < Date.now() + 60_000) throw new Error("The scheduled time has passed. Ask for a new time, or start the review again.");
-      const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
-      if (pack.version !== r.packVersion) { r.status = "stale"; emit({ type: "review", projectId: r.projectId, review: reviewView(r) }); throw new Error("The pack changed after this review opened. Review again."); }
+      // A second click while this one is still checking must not approve (and send) again.
+      if (approving.has(r.id)) throw new Error("Already approving");
+      approving.add(r.id);
+      try {
+        const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
+        if (r.status !== "waiting") throw new Error(`This review is ${r.status}`);
+        if (pack.version !== r.packVersion) { r.status = "stale"; emit({ type: "review", projectId: r.projectId, review: reviewView(r) }); throw new Error("The pack changed after this review opened. Review again."); }
+      } finally {
+        approving.delete(r.id);
+      }
       r.status = "approved";
       r.approvedAt = new Date().toISOString();
       emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+      if (r.senderKind === "custom" || r.senderKind === "webhook") void deliverReview(r).catch((e) => console.error("delivery", e));
       return reviewView(r);
     }
     case "reviewCancel": {
@@ -1052,18 +1138,22 @@ async function dispatch(
     }
     case "publishSend": {
       if (!agent) throw new Error("Use Review and send in the app");
-      if (a.sender !== undefined && a.sender !== "agent") throw new Error("In this version agents send with their own tools: sender is \"agent\". NamiCut's built-in senders come later.");
-      const r = await openReview(store, { senderKind: "agent", requestedBy: "agent", agent: ctx.client || "Agent", apps: a.apps, when: a.when || null, again: !!a.again });
+      // sender: "agent" (you post with your own tools) or the name of a sender saved in Settings → Publishing (NamiCut posts).
+      const saved = a.sender === undefined || a.sender === "agent" ? undefined : await senders.get(String(a.sender));
+      const r = await openReview(store, { senderKind: saved ? saved.kind : "agent", sender: saved, requestedBy: "agent", agent: ctx.client || "Agent", apps: a.apps, when: a.when || null, again: !!a.again });
       return {
         reviewId: r.id, status: r.status, apps: r.apps, skipped: r.skipped, when: r.when,
-        message: `Waiting for the user to approve in NamiCut (${r.projectName} → Publish). Poll editor_publish_review_status; don't post until it says approved.`,
+        message: saved
+          ? `Waiting for the user to approve in NamiCut (${r.projectName} → Publish). Once approved, NamiCut sends it with ${saved.name}; follow it with editor_posts.`
+          : `Waiting for the user to approve in NamiCut (${r.projectName} → Publish). Poll editor_publish_review_status; don't post until it says approved.`,
       };
     }
     case "publishReviewStatus": {
       if (!agent) throw new Error("Agents only");
       const r = reviewFor(a.reviewId, store.project?.id);
       if (r.status !== "approved") return { reviewId: r.id, status: r.status, ...(r.status === "stale" ? { message: "The pack changed before approval. Call editor_publish_send again." } : {}) };
-      if (r.senderKind !== "agent") return { reviewId: r.id, status: "approved", message: "The user is posting this one by hand." };
+      if (r.senderKind === "manual") return { reviewId: r.id, status: "approved", message: "The user is posting this one by hand." };
+      if (r.senderKind !== "agent") return { reviewId: r.id, status: "approved", delivery: r.delivery, message: `${r.delivery?.state === "done" ? "NamiCut sent this" : r.delivery?.state === "failed" ? "NamiCut tried to send this" : "NamiCut is sending this"} with ${r.senderName}. Read each app's result with editor_posts.` };
       return {
         reviewId: r.id, status: "approved", approvedAt: r.approvedAt, payload: r.payload,
         files: { video: r.videoPath, cover: r.coverPath },

@@ -326,7 +326,7 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
     } else {
       post = validPost({
         id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4), app: input.app, reviewId: review.id, packVersion: review.packVersion, exportId: review.exportId,
-        senderKind: review.senderKind, by: review.by, ...(review.agent ? { agent: review.agent } : {}), ...fields, createdAt: now, updatedAt: now,
+        senderKind: review.senderKind, ...(review.senderName ? { senderName: review.senderName, senderId: review.senderId } : {}), by: review.by, ...(review.agent ? { agent: review.agent } : {}), ...fields, createdAt: now, updatedAt: now,
       });
       file.posts.push(post);
     }

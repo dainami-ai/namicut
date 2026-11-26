@@ -5,6 +5,7 @@
 import { PAGE_APPS, blockText, type PageApp } from "./page";
 import { APP_RULES, type Pack } from "./publish-pack";
 
+export type SenderKindAll = "agent" | "manual" | "custom" | "webhook";
 export const POST_STATUSES = ["sending", "scheduled", "live", "failed", "sent", "unknown"] as const;
 export type PostStatus = (typeof POST_STATUSES)[number];
 export type Post = {
@@ -13,7 +14,10 @@ export type Post = {
   reviewId: string;
   packVersion: number;
   exportId: string;
-  senderKind: "agent" | "manual";
+  senderKind: SenderKindAll;
+  /** The saved sender's name ("My n8n"), for Your own API and Webhook. */
+  senderName?: string;
+  senderId?: string;
   by: "user" | "agent";
   agent?: string;
   status: PostStatus;
@@ -91,8 +95,8 @@ export function buildPayload(pack: Pack, opts: {
 
 export function validPost(p: any): Post {
   if (!p || !ID.test(p.id) || !PAGE_APPS.includes(p.app) || !ID.test(p.reviewId) || !ID.test(p.exportId)) throw new Error("Invalid post record");
-  if (!POST_STATUSES.includes(p.status) || !["agent", "manual"].includes(p.senderKind) || !["user", "agent"].includes(p.by)) throw new Error("Invalid post record");
+  if (!POST_STATUSES.includes(p.status) || !["agent", "manual", "custom", "webhook"].includes(p.senderKind) || !["user", "agent"].includes(p.by)) throw new Error("Invalid post record");
   return p;
 }
 export type RecordInput = { app: PageApp; status: PostStatus; externalId?: string; url?: string; error?: string; scheduledAt?: string };
-export type ReviewRef = { id: string; packVersion: number; exportId: string; apps: PageApp[]; again: boolean; senderKind: "agent" | "manual"; by: "user" | "agent"; agent?: string };
+export type ReviewRef = { id: string; packVersion: number; exportId: string; apps: PageApp[]; again: boolean; senderKind: SenderKindAll; senderName?: string; senderId?: string; by: "user" | "agent"; agent?: string };

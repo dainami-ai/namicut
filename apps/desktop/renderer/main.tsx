@@ -78,6 +78,7 @@ import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { PagePanel } from "./page-blocks";
+import { PublishingSettings } from "./publishing-settings";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 declare global {
@@ -257,8 +258,14 @@ function App() {
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [settingsPanel, setSettingsPanel] = useState<
-    "models" | "agents" | null
+    "models" | "agents" | "publishing" | null
   >(null);
+  // "Add a sender…" on the Send card opens Settings → Publishing.
+  useEffect(() => {
+    const open = (e: Event) => setSettingsPanel((e as CustomEvent).detail);
+    window.addEventListener("namicut:open-settings", open);
+    return () => window.removeEventListener("namicut:open-settings", open);
+  }, []);
   const [transcriptCollapsed,setTranscriptCollapsed]=useState(localStorage.getItem("transcriptCollapsed")==="true");
   const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -1028,6 +1035,7 @@ function App() {
           onWorkspace={chooseWorkspace}
           onModels={() => setSettingsPanel("models")}
           onAgents={() => setSettingsPanel("agents")}
+          onPublishing={() => setSettingsPanel("publishing")}
         />
       )}
       {settingsPanel && (
@@ -1044,7 +1052,7 @@ function App() {
             aria-label={
               settingsPanel === "models"
                 ? "Transcription models"
-                : "Connect your agents"
+                : settingsPanel === "publishing" ? "Publishing" : "Connect your agents"
             }
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -1055,7 +1063,7 @@ function App() {
               <h2>
                 {settingsPanel === "models"
                   ? "Transcription models"
-                  : "Connect your agents"}
+                  : settingsPanel === "publishing" ? "Publishing" : "Connect your agents"}
               </h2>
               <button
                 aria-label="Close settings"
@@ -1066,6 +1074,8 @@ function App() {
             </div>
             {settingsPanel === "models" ? (
               <TranscriptionTools assetIds={[]} busy={busy} send={send} />
+            ) : settingsPanel === "publishing" ? (
+              <PublishingSettings />
             ) : (
               <ConnectAgents
                 enabled={state.mcpEnabled}
