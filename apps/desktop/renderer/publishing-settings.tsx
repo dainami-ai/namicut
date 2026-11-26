@@ -26,15 +26,18 @@ const KIND: Record<Kind, { title: string; icon: string; blurb: string }> = {
 };
 const isProvider = (k: unknown): k is Provider => k === "upload-post" || k === "blotato";
 /** Where to find the key and where to fix an expired account, per provider. */
-const WHERE: Record<Provider, { key: string; reconnect: string; keyUrl: string; accountsUrl: string; note: string }> = {
+/** signUpUrl: where a new user makes an account (NamiCut's partner links). */
+const WHERE: Record<Provider, { key: string; reconnect: string; keyUrl: string; accountsUrl: string; signUpUrl: string; note: string }> = {
   "upload-post": {
     key: "Upload-Post → API Keys", reconnect: "Upload-Post → Manage Users",
     keyUrl: "https://app.upload-post.com/api-keys", accountsUrl: "https://app.upload-post.com/manage-users",
+    signUpUrl: "https://www.upload-post.com/?linkId=lp_144414&sourceId=dainami-ai&tenantId=upload-post-app",
     note: "Make a profile there and connect your apps to it.",
   },
   blotato: {
     key: "Blotato → Settings → API", reconnect: "Blotato → Accounts",
     keyUrl: "https://my.blotato.com/settings/api", accountsUrl: "https://my.blotato.com/accounts",
+    signUpUrl: "https://blotato.com/?ref=dainamiai",
     note: "The API needs a paid Blotato plan. Making a key during the free trial starts the paid plan.",
   },
 };
@@ -290,6 +293,7 @@ function ProviderSheet({ start, onClose, onSaved }: { start: Partial<SenderView>
             <div className="pub-form-row top">
               <span>Set up</span>
               <ol className="pub-steps">
+                <li><span>No {name0} account yet? <button className="pack-inline-link" onClick={() => openLink(WHERE[kind].signUpUrl)}>Sign up ↗</button></span></li>
                 <li><span>Connect your apps in {name0}. <button className="pack-inline-link" onClick={() => openLink(WHERE[kind].accountsUrl)}>Open {name0} accounts ↗</button></span></li>
                 <li><span>Copy your API key. <button className="pack-inline-link" onClick={() => openLink(WHERE[kind].keyUrl)}>Get your key ↗</button></span></li>
                 <li><span>Paste it below and press Check key. Nothing is posted.</span></li>
