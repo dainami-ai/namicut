@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { STAGES } from "../../../packages/project-core/home-types";
 import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
 import "./publish-pack.css";
+import { AppIcon } from "./app-logos";
 export type ProjectRow = {
   id: string;
   name: string;
@@ -17,10 +18,6 @@ export type ProjectRow = {
   hasFinal?: boolean;
   /** Derived from post records: Scheduled beats Posted. The stage itself never changes. */
   publish?: { state: "Scheduled" | "Posted" | null; apps: { app: string; live: boolean }[] };
-};
-const PUB_ICON: Record<string, [string, string]> = {
-  youtube: ["▶", "yt"], tiktok: ["♪", "tt"], instagram: ["◎", "ig"], facebook: ["f", "fb"],
-  linkedin: ["in", "li"], x: ["𝕏", "x"], threads: ["@", "th"], pinterest: ["P", "pi"],
 };
 export function WorkspaceHome({
   agents = [],
@@ -222,7 +219,7 @@ export function WorkspaceHome({
               {!!p.publish?.apps.length && (
                 <span className="home-pub-apps" aria-label={`Sent to ${p.publish.apps.map((a) => a.app).join(", ")}`}>
                   {p.publish.apps.map((a) => (
-                    <span key={a.app} className={`pack-pic ${PUB_ICON[a.app]?.[1] ?? ""} ${a.live ? "live" : ""}`} title={`${a.app}${a.live ? " · live" : ""}`}>{PUB_ICON[a.app]?.[0] ?? "•"}</span>
+                    <AppIcon key={a.app} app={a.app} className={a.live ? "live" : ""} title={`${a.app}${a.live ? " · live" : ""}`} />
                   ))}
                 </span>
               )}

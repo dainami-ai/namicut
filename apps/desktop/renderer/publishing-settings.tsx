@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
+import { AppIcon, ServiceLogo } from "./app-logos";
 import "./publishing-settings.css";
 
 type Kind = "custom" | "webhook" | "upload-post" | "blotato";
@@ -60,7 +61,7 @@ export function PublishingSettings() {
         </div>
         {list.map((s) => (
           <div className="pub-row" key={s.id}>
-            <span className={`pub-icon ${s.kind}`}>{KIND[s.kind].icon}</span>
+            {isProvider(s.kind) ? <ServiceLogo kind={s.kind} /> : <span className={`pub-icon ${s.kind}`}>{KIND[s.kind].icon}</span>}
             <span className="pub-row-text">
               <b>{s.name}</b>
               <small>
@@ -88,7 +89,7 @@ export function PublishingSettings() {
         ))}
         {(["upload-post", "blotato"] as const).map((k) => (
           <button className="pub-tile" key={k} onClick={() => setEditing({ kind: k, authKind: "header", apps: [], name: KIND[k].title, url: "", targets: {} })}>
-            <span className={`pub-icon ${k}`}>{KIND[k].icon}</span>
+            <ServiceLogo kind={k} />
             <b>{KIND[k].title}</b>
             <small>{KIND[k].blurb}</small>
           </button>
@@ -281,7 +282,7 @@ function ProviderSheet({ start, onClose, onSaved }: { start: Partial<SenderView>
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" && !busy) onClose(); }}>
       <div className="pub-sheet-box">
         <header>
-          <h3>{start.id ? `Edit ${start.name}` : `Add ${name0}`}</h3>
+          <h3 className="pub-title"><ServiceLogo kind={kind} />{start.id ? `Edit ${start.name}` : `Add ${name0}`}</h3>
           <button className="pub-x" aria-label="Close" onClick={onClose}>×</button>
         </header>
         <div className="pub-form">
@@ -317,39 +318,46 @@ function ProviderSheet({ start, onClose, onSaved }: { start: Partial<SenderView>
               <span className="pub-static pub-wait">Pick a profile first.</span>
             ) : (
               <div className="pub-accts">
-                {PAGE_APPS.map((app) => {
+                {PAGE_APPS.filter((app) => accountsFor(app).length).map((app) => {
                   const list = accountsFor(app);
                   const t = targets[app];
                   const isOn = on.includes(app) && !!t;
-                  const acct = list.find((a) => a.id === t?.account);
+                  const acct = list.find((a) => a.id === t?.account) ?? (list.length === 1 ? list[0] : undefined);
                   const need = NEEDS_PAGE[app];
-                  if (!list.length) return (
-                    <div className="pub-acct off" key={app}>
-                      <span className="pub-app-name">{APP_NAMES[app]}</span>
-                      <span className="pub-acct-note">Not connected in {name0} · <button className="pack-inline-link" onClick={() => openLink(WHERE[kind].accountsUrl)}>Connect ↗</button></span>
-                    </div>
-                  );
+                  const toggle = () => { if (!t) pick(app, list[0].id); setOn((o) => (isOn ? o.filter((x) => x !== app) : [...o, app])); };
                   return (
-                    <div className={`pub-acct ${need && isOn ? "paged" : ""}`} key={app}>
-                      <button className={`pub-app ${isOn ? "on" : ""}`} aria-pressed={isOn}
-                        onClick={() => { if (!t && list.length) pick(app, list[0].id); setOn((o) => (isOn ? o.filter((x) => x !== app) : [...o, app])); }}>
-                        {APP_NAMES[app]}{isOn ? " ✓" : ""}
-                      </button>
-                      {list.length > 1 ? (
-                        <select value={t?.account ?? ""} onChange={(e) => pick(app, e.target.value)} aria-label={`${APP_NAMES[app]} account`}>
-                          {list.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-                        </select>
-                      ) : <span className="pub-acct-name" title={list[0].label}>{list[0].label}</span>}
+                    <div className={`pub-acct ${isOn ? "on" : ""}`} key={app}>
+                      <AppIcon app={app} />
+                      <span className="pub-acct-text">
+                        <b>{APP_NAMES[app]}</b>
+                        {list.length > 1 ? (
+                          <select value={t?.account ?? ""} onChange={(e) => pick(app, e.target.value)} aria-label={`${APP_NAMES[app]} account`}>
+                            {!t && <option value="">Pick an account…</option>}
+                            {list.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                          </select>
+                        ) : <small title={list[0].label}>{list[0].label}</small>}
+                        {acct?.expired && <small className="bad">Expired · <button className="pack-inline-link" onClick={() => openLink(WHERE[kind].accountsUrl)}>Reconnect in {name0} ↗</button></small>}
+                      </span>
+                      <button role="switch" aria-checked={isOn} aria-label={`Post to ${APP_NAMES[app]}`} className={`pack-switch ${isOn ? "on" : ""}`} onClick={toggle} />
                       {need && isOn && (
-                        <select value={t?.page ?? ""} onChange={(e) => pickPage(app, e.target.value)} aria-label={`${APP_NAMES[app]} ${need.what}`} className={need.required && !t?.page ? "missing" : ""}>
-                          <option value="">{need.required ? `Pick a ${need.what}…` : "Your profile"}</option>
-                          {(acct?.pages ?? []).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                        <select className={`pub-acct-page ${need.required && !t?.page ? "missing" : ""}`} value={t?.page ?? ""} onChange={(e) => pickPage(app, e.target.value)} aria-label={`${APP_NAMES[app]} ${need.what}`}>
+                          <option value="">{need.required ? `Pick a ${need.what}…` : "Your own profile"}</option>
+                          {(acct?.pages ?? []).map((p) => <option key={p.id} value={p.id}>{need.what}: {p.label}</option>)}
                         </select>
                       )}
-                      {(acct ?? (list.length === 1 ? list[0] : undefined))?.expired && <span className="pub-acct-note bad">Expired. <button className="pack-inline-link" onClick={() => openLink(WHERE[kind].accountsUrl)}>Reconnect it in {name0} ↗</button></span>}
                     </div>
                   );
                 })}
+                {(() => {
+                  const missing = PAGE_APPS.filter((app) => !accountsFor(app).length);
+                  if (!missing.length) return null;
+                  return (
+                    <div className="pub-acct-missing">
+                      <span className="pub-acct-missing-icons">{missing.map((app) => <AppIcon key={app} app={app} />)}</span>
+                      <small>{missing.map((a) => APP_NAMES[a]).join(", ")} not connected · <button className="pack-inline-link" onClick={() => openLink(WHERE[kind].accountsUrl)}>Connect in {name0} ↗</button></small>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

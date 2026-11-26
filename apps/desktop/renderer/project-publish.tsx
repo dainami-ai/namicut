@@ -10,6 +10,7 @@ import { PageEditor, PageNotices, usePopup, useSaved, type DocKind, type MenuIte
 import { usePublishing, SendCard, PostedCard, ReviewDialog, sentBadge, type ReviewView } from "./publish-review";
 import type { Post } from "../../../packages/project-core/posts";
 import "./publish-pack.css";
+import { AppIcon } from "./app-logos";
 
 /* ---------- The pack document ---------- */
 
@@ -30,11 +31,6 @@ export function usePack(projectId: string) {
 
 /* ---------- Small pieces ---------- */
 
-const ICON: Record<PageApp, [string, string]> = {
-  youtube: ["▶", "yt"], tiktok: ["♪", "tt"], instagram: ["◎", "ig"], facebook: ["f", "fb"],
-  linkedin: ["in", "li"], x: ["𝕏", "x"], threads: ["@", "th"], pinterest: ["P", "pi"],
-};
-const AppIcon = ({ app }: { app: PageApp }) => <span className={`pack-pic ${ICON[app][1]}`} aria-hidden="true">{ICON[app][0]}</span>;
 const time = (us: number) => `${Math.floor(us / 6e7)}:${String(Math.floor(us / 1e6) % 60).padStart(2, "0")}`;
 const size = (n = 0) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.ceil(n / 1000)} KB`);
 const fileName = (r: ExportRecord) => r.path.split("/").at(-1) || r.path;

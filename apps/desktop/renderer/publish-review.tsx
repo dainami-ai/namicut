@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { PageApp } from "../../../packages/project-core/page";
 import { APP_RULES, appName, LETTERS, type Pack } from "../../../packages/project-core/publish-pack";
 import { latestByApp, sentApps, type Post, type ReviewPayload } from "../../../packages/project-core/posts";
+import { AppIcon } from "./app-logos";
 
 /* What the main process tells the screen about a review (no file paths). */
 export type ReviewView = {
@@ -34,11 +35,7 @@ export function usePublishing(projectId: string) {
   return { posts, reviews };
 }
 
-const ICON: Record<PageApp, [string, string]> = {
-  youtube: ["▶", "yt"], tiktok: ["♪", "tt"], instagram: ["◎", "ig"], facebook: ["f", "fb"],
-  linkedin: ["in", "li"], x: ["𝕏", "x"], threads: ["@", "th"], pinterest: ["P", "pi"],
-};
-export const AppIcon = ({ app }: { app: PageApp }) => <span className={`pack-pic ${ICON[app][1]}`} aria-hidden="true">{ICON[app][0]}</span>;
+export { AppIcon };
 export const whenText = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const copy = (text: string) => void navigator.clipboard?.writeText(text);

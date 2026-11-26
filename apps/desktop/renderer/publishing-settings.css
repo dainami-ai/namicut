@@ -16,7 +16,6 @@
 .pub-icon.custom { background: #d8b46a; }
 .pub-icon.webhook { background: #f08a5d; }
 .pub-icon.hand { background: #3a3a3a; font-size: 11px; }
-.pub-icon.soon { background: #3a3a3a; color: #aaa; }
 .pub-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
 .pub-tile { white-space: normal; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 8px; padding: 12px; min-height: 108px; border-radius: 11px; background: var(--ag-field); border: 1px solid var(--ag-border); text-align: left; color: inherit; }
 button.pub-tile:hover { border-color: #ffffff40; }
@@ -53,20 +52,27 @@ button.pub-disclosure { display: inline-flex; align-items: center; gap: 8px; ali
 .pub-test.ok { color: #5ad18a; }
 .pub-test.bad { color: #f3867d; }
 button.pub-delete { color: #f3867d; background: transparent; border-color: transparent; }
-.pub-icon.upload-post { background: #7ad1a8; }
-.pub-icon.blotato { background: #6ea8ff; }
 .pub-test.warn { color: #e8b45a; }
-/* Upload-Post / Blotato: one line per app — on/off, the account, and a Page or board when the app needs one. */
+/* Upload-Post / Blotato: a list like the rows above. Logo, app and account, an on/off switch; a Page or board under it when needed. */
+.pub-logo { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; object-fit: cover; background: #fff; }
+.pub-tile .pub-logo { width: 22px; height: 22px; }
+h3.pub-title { display: flex; align-items: center; gap: 10px; }
 .pub-wait { line-height: 1.5; padding: 7px 0; white-space: pre-line; color: var(--ag-muted); }
-.pub-accts { display: flex; flex-direction: column; gap: 6px; }
-.pub-acct { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 34px; }
-.pub-acct.paged { grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1fr); }
-.pub-acct > button.pub-app { width: 92px; height: 34px; justify-content: center; }
-.pub-acct-name { color: #d0d0d0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pub-acct.off .pub-app-name { width: 92px; text-align: center; color: #6f6f6f; font-size: 11px; }
-.pub-acct-note { color: var(--ag-muted); font-size: 11px; }
-.pub-acct-note.bad { grid-column: 2 / -1; color: #f3867d; margin-top: -2px; }
+.pub-accts { border: 1px solid var(--ag-border); border-radius: 9px; background: #1c1c1c; overflow: hidden; }
+.pub-acct { display: grid; grid-template-columns: 22px minmax(0, 1fr) 30px; column-gap: 10px; row-gap: 8px; align-items: center; padding: 9px 12px; min-height: 48px; box-sizing: border-box; }
+.pub-acct + .pub-acct, .pub-acct-missing { border-top: 1px solid #ffffff0d; }
+.pub-acct:not(.on) .pack-pic { opacity: 0.55; }
+.pub-acct-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pub-acct-text b { font-weight: 600; font-size: 12px; color: #e8e8e8; }
+.pub-acct-text small { color: var(--ag-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pub-acct-text small.bad { color: #f3867d; }
+.pub-form .pub-acct-text select { height: 24px; min-height: 24px; padding: 0 6px; font-size: 11px; margin-top: 2px; background: #232323; }
+.pub-form select.pub-acct-page { grid-column: 2 / -1; height: 30px; min-height: 30px; font-size: 11.5px; background: #232323; }
 .pub-form select.missing { border-color: #e8b45a99; }
+.pub-acct-missing { display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-width: 0; }
+.pub-acct-missing-icons { display: flex; gap: 4px; flex: none; }
+.pub-acct-missing-icons .pack-pic { width: 16px; height: 16px; border-radius: 4px; opacity: 0.5; }
+.pub-acct-missing small { color: var(--ag-muted); font-size: 11px; line-height: 1.4; min-width: 0; }
 /* Numbers start on the controls' left edge; wrapped lines stay under the text. */
 .pub-steps { margin: 0; padding: 7px 0 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 6px; color: #d0d0d0; font-size: 12px; line-height: 1.45; }
 .pub-steps li { counter-increment: step; display: grid; grid-template-columns: 18px minmax(0, 1fr); }
