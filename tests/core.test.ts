@@ -28,6 +28,7 @@ import "./publish-pack.test";
 import "./scenes.test";
 import "./posts.test";
 import "./publishing-senders.test";
+import "./publishing-providers.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";
