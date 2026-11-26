@@ -45,7 +45,8 @@ export function resolveOutput(p: Project, options: OutputOptions) {
   const width = Math.max(16, Math.round(p.canvas.width * scale));
   const height = Math.max(16, Math.round(p.canvas.height * scale));
   if (height > 7680) throw new Error("Output height exceeds 7680 pixels");
-  const fps = options.fps ?? (preset === "best" ? p.canvas.fps : 30);
+  // Every preset keeps the project frame rate; only a frame rate the user picks changes it.
+  const fps = options.fps ?? p.canvas.fps;
   if (!Number.isInteger(fps) || fps < 1 || fps > 60)
     throw new Error("Frame rate must be 1–60 fps");
   const quality = options.quality || (preset === "fast" ? "standard" : "high");
