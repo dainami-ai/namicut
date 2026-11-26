@@ -1,3 +1,4 @@
+import { allowMotionCaptureRequest, motionConnections } from "./isolation";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { spawn } from "node:child_process";
@@ -121,6 +122,7 @@ export async function renderHyperframesMotion(
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
+          "Connection-Allowlist":motionConnections(m.package?`${origin}/${nonce}/asset/${m.package.id}/`:undefined),
         });
         res.end(pageHTML);
         return;
@@ -259,13 +261,15 @@ export async function renderHyperframesMotion(
         },
       );
       sessions.push(s);
+      const browserVersion=await s.browser.version();
+      if(Number(browserVersion.match(/(?:Chrome|HeadlessChrome)\/(\d+)/)?.[1]||0)<152)throw new Error("Secure graphics export requires Chromium 152 or newer");
       local.signal.throwIfAborted();
+      const assets = new Set(m.package?.files.map(f => `${url}/asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`) || []);
       await s.page.setRequestInterception(true);
       s.page.on("request", (req) => {
         const u = req.url();
-        void (/^(data:|blob:)/.test(u) || u.startsWith(origin + "/")
-          ? req.continue()
-          : req.abort());
+        void (allowMotionCaptureRequest(u, req.isNavigationRequest(), req.frame() === s.page.mainFrame(), `${url}/index.html`, assets)
+          ? req.continue() : req.abort());
       });
       await engine.initializeSession(s);
       await s.page.evaluate(() => (window as any).__namiReady);

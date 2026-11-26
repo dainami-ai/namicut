@@ -9,6 +9,7 @@ import { loadSourcePackage, packageAsset, validateVariables, type Variable } fro
 export type GraphicManifest = {
   schema: "namicut.graphic/1"; id: string; version: string; name: string;
   engine: "hyperframes/1"; entry: string; width: number; height: number; duration: number;
+  provenance?: {author?:string;source?:string;license?:string};
   parameters: Motion["parameters"]; variables: Variable[];
   files: { path: string; hash: string; bytes: number }[];
 };
@@ -74,7 +75,7 @@ export async function loadGraphic(folder: string, destination: string): Promise<
     motion = await loadSourcePackage({ entry: path.join(input, manifest.entry), projectRoot: input, destination,
       roots: [{ id: "graphic", name: manifest.name, path: input }], variables: manifest.parameters, duration: manifest.duration });
     if (JSON.stringify(motion.package!.variables) !== JSON.stringify(manifest.variables)) throw new Error("Graphic variable declarations differ from its manifest");
-    const pkg = { ...motion.package!, originalRoot: directory, originalEntry: path.join(directory, manifest.entry),
+    const pkg = { ...motion.package!, ...(manifest.provenance?{provenance:manifest.provenance}:{}), originalRoot: directory, originalEntry: path.join(directory, manifest.entry),
       sourceId: createHash("sha256").update(JSON.stringify([directory, manifest.entry])).digest("hex") };
     await atomic(path.join(destination, "motion-sources", pkg.id, "manifest.json"), pkg);
     return { ...motion, name: manifest.name, templateId: manifest.id, templateVersion: manifest.version, package: pkg };
@@ -163,7 +164,7 @@ export async function saveGraphic(options: {
       }
       files.push({ path: out, hash: await fileHash(target), bytes: (await fs.stat(target)).size });
     }
-    const manifest: GraphicManifest = { schema: "namicut.graphic/1", id, version: "1.0.0", name: motion.name,
+    const manifest: GraphicManifest = { ...(pkg.provenance?{provenance:pkg.provenance}:{}), schema: "namicut.graphic/1", id, version: "1.0.0", name: motion.name,
       engine: "hyperframes/1", entry: paths.get(pkg.entry)!, width, height, duration: motion.duration, parameters, variables, files };
     validateManifest(manifest);
     await fs.writeFile(path.join(stage, "graphic.json"), JSON.stringify(manifest, null, 2), { flag: "wx" });

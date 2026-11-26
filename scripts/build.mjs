@@ -75,3 +75,5 @@ await copyFile("node_modules/@hyperframes/core/LICENSE", "dist/licenses/hyperfra
 await copyFile("node_modules/@hyperframes/parsers/LICENSE", "dist/licenses/hyperframes-parsers.txt");
 
 await copyFile('node_modules/@hyperframes/engine/LICENSE','dist/licenses/hyperframes-engine.txt');
+
+await cp("assets/community", "dist/community", { recursive: true });

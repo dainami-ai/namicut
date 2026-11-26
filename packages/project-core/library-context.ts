@@ -4,6 +4,7 @@ export type Requirement = {
   label: string; required?: boolean; path?: string; provider?: string; runtime?: string;
 };
 export type GuidancePin = {
+  provenance?: {author?:string;source?:string;license?:string};
   ref: { collectionId: string; itemId: string; version: string; digest: string };
   name: string; path: string; guide: string; manifestHash: string;
   files: { path: string; hash: string; bytes: number; role: string }[];
@@ -23,6 +24,7 @@ export function validateRequirements(value: unknown): asserts value is Requireme
 }
 function validatePin(p: GuidancePin) {
   if (!p || !p.ref || typeof p.ref.collectionId!=="string" || typeof p.ref.itemId!=="string" || !/^\d+\.\d+\.\d+$/.test(p.ref.version) || !hash(p.ref.digest) || !hash(p.manifestHash) || typeof p.name!=="string" || !p.name || p.path!==`library-pins/${p.ref.digest}` || !guidanceRelative(p.guide) || !Array.isArray(p.files) || !p.files.length || p.files.length>1000) throw new Error("Invalid style pin or instruction pin");
+  if(p.provenance&&(typeof p.provenance!=="object"||Array.isArray(p.provenance)||Object.entries(p.provenance).some(([k,v])=>!["author","source","license"].includes(k)||typeof v!=="string"||v.length>4000)))throw new Error("Invalid guidance attribution");
   const paths=new Set<string>();
   for(const f of p.files) {
     if(!guidanceRelative(f.path)||paths.has(f.path)||!hash(f.hash)||!Number.isSafeInteger(f.bytes)||f.bytes<0||typeof f.role!=="string")throw new Error("Invalid pinned guidance file");

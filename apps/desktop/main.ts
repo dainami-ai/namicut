@@ -1,3 +1,5 @@
+import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
+import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
 import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
 import { loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
@@ -51,7 +53,7 @@ import {
   type WallpaperSelection,
 } from "../../packages/project-core/backgrounds";
 import { experimentalMotionPlayer } from "../../packages/motion/config";
-import { MOTION_CSP } from "../../packages/motion/index";
+import { motionCsp } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { captureImport } from "../../packages/project-core/capture-take";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
@@ -166,6 +168,15 @@ app.setPath("userData", process.env.NAMI_USER_DATA
   : path.join(app.getPath("appData"), "Nami Editor"));
 app.setName("NamiCut");
 const instructionSavePlans = new Map<string, InstructionSavePlan>();
+const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
+const communityJobs = new Map<string, AbortController>();
+async function communityEntries():Promise<CommunityEntry[]> {return JSON.parse(await fs.readFile(path.join(__dirname,"community/catalogue.json"),"utf8"));}
+async function communitySource(id:string) {
+  const imported=communityImports.get(id);
+  if(imported){if(imported.workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");return imported;}
+  const entry=(await communityEntries()).find(e=>e.id===id);if(!entry)throw new Error("Collection not found");
+  return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"))};
+}
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string }>();
 let preview: ChildProcessWithoutNullStreams | null = null;
 let previewGeneration = 0;
@@ -2089,7 +2100,7 @@ async function dispatch(
     case "libraryWriteFolder": {
       if(agent)throw new Error("Choose save folders in the app");
       const workspace=store.root;
-      const result=typeof a.path==="string"&&a.path.trim()?{canceled:false,filePaths:[a.path.trim()]}:await dialog.showOpenDialog(win,{title:"Choose a writable instruction library",properties:["openDirectory","createDirectory"]});
+      const result=typeof a.path==="string"&&a.path.trim()?{canceled:false,filePaths:[a.path.trim()]}:await dialog.showOpenDialog(win,{title:"Choose a writable library folder",properties:["openDirectory","createDirectory"]});
       if(result.canceled)return null;
       if(store.root!==workspace)throw new Error("Workspace changed. Choose the folder again.");
       return grantInstructionDestination(workspace,result.filePaths[0]);
@@ -2110,6 +2121,47 @@ async function dispatch(
     case "projectStyle": {
       if(!store.project||a.projectId!==store.project.id)throw new Error("Open the intended project first");
       return store.project.library?.style?readPinnedStyle(store.directory,store.project.library.style):null;
+    }
+    case "communityList": return communityEntries();
+    case "communityArchive": {
+      if(agent)throw new Error("Choose archives in NamiCut");
+      const workspace=store.root;
+      const picked=typeof a.path==="string"&&a.path.trim()?{canceled:false,filePaths:[a.path.trim()]}:await dialog.showOpenDialog(win,{title:"Add a collection archive",properties:["openFile"],filters:[{name:"NamiCut collection",extensions:["namicutpack"]}]});
+      if(picked.canceled)return null;
+      if(workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");
+      if((await fs.stat(picked.filePaths[0])).size>64*1024**2)throw new Error("Archive exceeds 64 MB");
+      const bytes=await fs.readFile(picked.filePaths[0]),pack=decodeCommunityArchive(bytes),id=uid();
+      const entry:CommunityEntry={id:pack.index.id,name:pack.index.name||pack.index.id,description:pack.index.description||"",version:pack.index.version,author:pack.index.provenance?.author||"Not specified",license:pack.index.provenance?.license||"Not specified",source:pack.index.provenance?.source||"Local archive",artifact:"",sha256:pack.digest,files:pack.files.map(f=>({path:f.path,bytes:f.data.length})),requirements:pack.index.items.flatMap((i:any)=>{try{const m=JSON.parse(pack.files.find(f=>f.path===i.manifest)!.data.toString());return Array.isArray(m.requirements)?m.requirements.filter((r:any)=>typeof r.label==="string").map((r:any)=>r.label):[];}catch{return [];}}),compatibility:"See the collection’s declared formats and instructions"};
+      if(communityImports.size>=10)communityImports.delete(communityImports.keys().next().value!);
+      communityImports.set(id,{workspace,bytes,entry});return {...entry,selectionId:id};
+    }
+    case "communityInspect": {
+      const {bytes}=await communitySource(a.id),pack=decodeCommunityArchive(bytes);
+      const file=typeof a.path==="string"?pack.files.find(f=>f.path===a.path):undefined;
+      if(a.path&&!file)throw new Error("File not in this collection");
+      return {index:pack.index,text:file?file.data.length<=1000000&&/\.(md|txt|json|html|js|css)$/i.test(file.path)?file.data.toString('utf8'):"Preview unavailable for this file type or size":undefined};
+    }
+    case "communityPreview": {
+      const {bytes,entry}=await communitySource(a.id),workspace=store.root;
+      const key=`community:${entry.sha256}`;
+      const cached=[...templatePreviews.values()].find(p=>p.libraryItem===key&&p.workspace===workspace);if(cached)return cached.motion;
+      const base=path.join(app.getPath("userData"),"template-previews");await fs.mkdir(base,{recursive:true});const directory=await fs.mkdtemp(path.join(base,"community-"));
+      try {const motion=await communityPreview(bytes,directory);if(!motion){await fs.rm(directory,{recursive:true,force:true});return null;}templatePreviews.set(motion.id,{motion,directory,workspace,libraryItem:key});
+        if(templatePreviews.size>100){const oldest=templatePreviews.keys().next().value!,expired=templatePreviews.get(oldest)!;templatePreviews.delete(oldest);await fs.rm(expired.directory,{recursive:true,force:true});}return motion;}
+      catch(e){await fs.rm(directory,{recursive:true,force:true});throw e;}
+    }
+    case "communityInstalled": return installedCommunity(store.root,a.rootId,a.id);
+    case "communityCancel": {if(agent)throw new Error("Manage imports in NamiCut");communityJobs.get(a.requestId)?.abort();return null;}
+    case "communityInstall": {
+      if(agent)throw new Error("Add community collections in NamiCut");
+      if(a.intent!=="install"||typeof a.requestId!=="string"||communityJobs.has(a.requestId))throw new Error("Explicit install intent and a unique request are required");
+      const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
+      try {const imported=communityImports.get(a.id),entry=imported?.entry||(await communityEntries()).find(e=>e.id===a.id);if(!entry)throw new Error("Collection not found");
+        if(imported&&imported.workspace!==workspace)throw new Error("Workspace changed. Choose the archive again.");
+        const bytes=imported?.bytes||await fetchCommunityArchive(entry,path.join(__dirname,"community"),controller.signal);
+        if(store.root!==workspace)throw new Error("Workspace changed. Reopen Community.");
+        const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);store.onChange();return result;
+      }finally{communityJobs.delete(a.requestId);}
     }
     case "libraryList":
       return {...await listLibrary(store.root, a),workspaceId:store.root};
@@ -2851,7 +2903,9 @@ app.whenReady().then(async () => {
         "content-type": "text/html; charset=utf-8",
         "cache-control":"no-store",
         "Content-Security-Policy":
-          MOTION_CSP,
+          motionCsp(m),
+        "Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined),
+        "X-DNS-Prefetch-Control":"off",
       },
     });
   });
@@ -2957,6 +3011,7 @@ app.whenReady().then(async () => {
       nodeIntegration: false,
     },
   });
+  isolateMotionFrames(win.webContents);
   await loadBeside();
   win.webContents.on("console-message", (event) => {
     if (event.message?.includes("NAMI_MEDIA_ERROR"))

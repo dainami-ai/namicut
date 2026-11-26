@@ -33,6 +33,7 @@ export type Asset = {
   speech?: SpeechAnalysis;
 };
 export type MotionSource = {
+  provenance?: {author?:string;source?:string;license?:string};
   id: string; sourceId?:string; entry: string; originalEntry: string; originalRoot: string; targetId?: string;
   variables: { id: string; type: string; label?: string; default?: string | number | boolean; options?: {value:string;label?:string}[] }[];
   files: {path:string;hash:string;bytes:number}[]; scripts: Record<string,string>;

@@ -21,7 +21,7 @@ export async function grantInstructionDestination(workspace:string,folder:string
   config.libraryWriteRoots=[...new Set([...(config.libraryWriteRoots||[]),root.id])];await atomic(file,config);
   return {...root,...await indexAt(root.path)};
 }
-async function destination(workspace:string,id:string) {
+export async function libraryDestination(workspace:string,id:string) {
   const config=JSON.parse(await fs.readFile(await confined(workspace,configFile(workspace)),"utf8"));
   const root=(await libraryRoots(workspace)).find(r=>r.id===id&&!r.hidden);
   if(!root||!config.libraryWriteRoots?.includes(id))throw new Error("Choose a writable library folder in NamiCut first");
@@ -32,7 +32,7 @@ export type InstructionSaveRequest = {destinationRootId:string;collectionId:stri
 export async function planInstructionSave(workspace:string,r:InstructionSaveRequest) {
   if(!r||![r.collectionId,r.itemId].every(v=>typeof v==="string"&&v.length<=100&&slug.test(v))||typeof r.name!=="string"||!r.name.trim()||r.name.length>200||!/^\d+\.\d+\.\d+$/.test(r.version)||typeof r.text!=="string"||!r.text.trim()||Buffer.byteLength(r.text)>1_000_000)throw new Error("Give instructions a name, text, valid IDs and a major.minor.patch version");
   validateRequirements(r.requirements);
-  const root=await destination(workspace,r.destinationRootId),current=await indexAt(root.path);
+  const root=await libraryDestination(workspace,r.destinationRootId),current=await indexAt(root.path);
   if(current.digest!==r.expectedIndexDigest)throw new Error("Collection changed. Choose the folder again and review the new version.");
   if(current.index&&current.index.id!==r.collectionId)throw new Error("Collection ID differs from the chosen folder");
   if(current.index?.items.length>=10000)throw new Error("Collection exceeds 10,000 items");
@@ -43,7 +43,7 @@ export async function planInstructionSave(workspace:string,r:InstructionSaveRequ
   const files=(source?.files||[]).filter(f=>!["guide","manifest"].includes(f.role)).map(f=>({...f,path:`materials/${f.path}`}));
   const manifest={schema:"namicut.instruction/1",id:r.itemId,version:r.version,name:r.name.trim(),entry:"SKILL.md",requirements,
     materials:files.map(f=>({path:f.path,role:f.role==="requirement"?"other":f.role})),
-    ...(source?{provenance:{sourceItem:source.item.itemId,sourceVersion:source.item.version||"0.0.0",sourceDigest:source.digest}}:{})};
+    ...(source?{provenance:{...source.item.provenance,sourceItem:source.item.itemId,sourceVersion:source.item.version||"0.0.0",sourceDigest:source.digest}}:{})};
   return {workspace,request:{...r},sourceDigest:source?.digest,files,manifest,contentDigest:hash(canonical({manifest,text:r.text,files:files.map(({source,...f})=>f)})),expiresAt:Date.now()+600000};
 }
 function compareVersion(a:string,b:string) {const x=a.split('.').map(Number),y=String(b).split('.').map(Number);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];}
@@ -51,7 +51,7 @@ export type InstructionSavePlan=Awaited<ReturnType<typeof planInstructionSave>>;
 export async function saveInstruction(plan:InstructionSavePlan,intent:string,requestId:string) {
   if(intent!=="save"||typeof requestId!=="string"||!requestId||requestId.length>200)throw new Error("Explicit save intent and a request ID are required");
   if(Date.now()>plan.expiresAt)throw new Error("Save preview expired. Review it again.");
-  const r=plan.request,root=await destination(plan.workspace,r.destinationRootId);
+  const r=plan.request,root=await libraryDestination(plan.workspace,r.destinationRootId);
   const versionPath=`skills/${r.itemId}/${r.version}`,target=path.join(root.path,versionPath),receipt={requestId,contentDigest:plan.contentDigest};
   let lock:Awaited<ReturnType<typeof fs.open>>;
   try {lock=await fs.open(path.join(root.path,".namicut-write-lock"),"wx");}catch(e:any){if(e.code==="EEXIST")throw new Error("Another save is in progress. Retry when it finishes.");throw e;}

@@ -8,6 +8,7 @@ import { ticks, uid, type Motion } from "../project-core/index";
 
 export type Variable = { id: string; type: string; label?: string; default?: string | number | boolean; options?: { value: string; label?: string }[] };
 export type SourcePackage = {
+  provenance?: {author?:string;source?:string;license?:string};
   id: string; sourceId?:string; entry: string; originalEntry: string; originalRoot: string;
   targetId?: string; variables: Variable[];
   files: { path: string; hash: string; bytes: number }[];

@@ -6,6 +6,7 @@ import { atomic, confined } from "../project-core/store";
 export type LibraryRoot = { id: string; path: string; name: string; hidden?: boolean };
 export type ItemKind = "style" | "graphic" | "scene" | "instruction" | "material";
 export type LibraryItem = {
+  provenance?: {author?:string;source?:string;license?:string};
   id: string; rootId: string; collectionId: string; itemId: string; name: string;
   kind: ItemKind; version?: string; description: string; tags: string[]; path: string;
   styles: string[]; aspect?: string; width?: number; height?: number;
@@ -82,11 +83,12 @@ async function children(root: LibraryRoot, name: string) {
   return result.sort((a,b) => a.name.localeCompare(b.name));
 }
 const join = (...parts: string[]) => parts.filter(Boolean).join("/");
+const attribution=(value:any)=>Object.fromEntries(["author","source","license"].flatMap(k=>typeof value?.[k]==="string"?[[k,value[k].slice(0,4000)]]:[]));
 function item(c: LibraryCollection, kind: ItemKind, itemPath: string, m: any = {}, itemId = itemPath): LibraryItem {
   const native = kind === "graphic" && m.engine === "hyperframes/1" && (m.schema === "namicut.graphic/1" || path.basename(itemPath) === "template.json");
   const width = Number.isSafeInteger(m.width) && m.width > 0 ? m.width : undefined;
   const height = Number.isSafeInteger(m.height) && m.height > 0 ? m.height : undefined;
-  return { id: `${c.id}:${itemId}`, rootId: c.rootId, collectionId: c.id, itemId, kind, path: itemPath,
+  return { ...(Object.keys(attribution(m.provenance)).length?{provenance:attribution(m.provenance)}:{}), id: `${c.id}:${itemId}`, rootId: c.rootId, collectionId: c.id, itemId, kind, path: itemPath,
     name: typeof m.name === "string" ? m.name : path.basename(path.dirname(itemPath)) || path.basename(itemPath),
     description: typeof m.description === "string" ? m.description : "", tags: list(m.tags), version: m.version,
     styles: [], width, height, aspect: width && height ? width === height ? "square" : width > height ? "landscape" : "portrait" : undefined,
@@ -207,7 +209,10 @@ export async function resolveLibraryItem(workspace: string, id: string) {
   if (typeof id !== "string") throw new Error("Choose a library item");
   const root=(await libraryRoots(workspace)).find(r=>id.startsWith(`${r.id}:`) && !r.hidden);
   if (!root) throw new Error("Reconnect this folder to use its items");
-  const item=(await discoverCollections(root)).flatMap(c=>c.items).find(i=>i.id===id);
+  const collections=await discoverCollections(root),collection=collections.find(c=>c.items.some(i=>i.id===id));
+  const item=collection?.items.find(i=>i.id===id);
   if (!item) throw new Error("Library item changed or is no longer available. Refresh the library.");
-  return {item,root,file:await safe(root,item.path)};
+  const index=collection&&await exists(root,join(collection.path,"collection.json"))?await json(root,join(collection.path,"collection.json"),4_000_000):null;
+  const provenance={...attribution(index?.provenance),...item.provenance};
+  return {item:Object.keys(provenance).length?{...item,provenance}:item,root,file:await safe(root,item.path),provenance};
 }

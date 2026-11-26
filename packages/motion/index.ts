@@ -45,7 +45,12 @@ export function template(id: string): Motion {
     },
   };
 }
-export const MOTION_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: nami-motion:; font-src data: nami-motion:; media-src nami-motion:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+export function motionCsp(m: Motion) {
+  const id = m.package?.id;
+  if (id && !/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid package identity");
+  const assets = id ? `nami-motion://asset/${id}/` : "'none'";
+  return `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: ${id ? assets : ""}; font-src data: ${id ? assets : ""}; media-src ${assets}; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'`;
+}
 
 let mediaRuntime = "", sharedRuntime = "";
 export function configureMotionRuntime(source:string) {sharedRuntime=source;}
@@ -159,8 +164,8 @@ export function frameDocument(m: Motion, runtime?: string): string {
     };
     void init();
   })();</script>`;
-  return `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MOTION_CSP}">` +
-    '<meta name="color-scheme" content="dark"><style>:root{color-scheme:dark}html,body{background:transparent!important;overflow:hidden}</style>' +
+  return `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${motionCsp(m)}">` +
+    '<meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="dark"><style>:root{color-scheme:dark}html,body{background:transparent!important;overflow:hidden}</style>' +
     bootstrap + source +
     (runtime && !m.package ? `<script>${runtime.replace(/<\/script/gi, "<\\/script")}</script>` : "") + (mediaRuntime ? `<script>${mediaRuntime.replace(/<\/script/gi,"<\\/script")}</script>` : "") + bridge;
 }

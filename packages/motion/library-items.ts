@@ -2,7 +2,7 @@ import { promises as fs, constants } from "node:fs";
 import path from "node:path";
 import { parseHTML } from "linkedom";
 import { createHash } from "node:crypto";
-import { confined } from "../project-core/store";
+import { atomic, confined } from "../project-core/store";
 import type { Motion } from "../project-core/index";
 import { validateLibraryContext, type GuidancePin, type Requirement } from "../project-core/library-context";
 import { resolveLibraryItem } from "./catalogue";
@@ -14,13 +14,14 @@ const relative=(v:unknown):string=>{
   return v;
 };
 export async function loadLibraryGraphic(workspace:string,id:string,destination:string) {
-  const {item,file}=await resolveLibraryItem(workspace,id);
+  const {item,file,provenance}=await resolveLibraryItem(workspace,id);
   if(item.kind!=="graphic"||!item.native)throw new Error("This source needs adaptation before it can be added as an editable graphic");
   const manifest=await fs.readFile(file,"utf8"), digest=hash(manifest);
   const folder=path.dirname(file);
   const motion:Motion=path.basename(file)==="template.json"
     ? await loadTemplate({id:item.id,name:item.name,description:item.description,directory:folder,version:item.version||"0.0.0"},destination)
     : await loadGraphic(folder,destination);
+  if(motion.package&&Object.keys(provenance).length){motion.package={...motion.package,provenance:{...provenance,...motion.package.provenance}};await atomic(path.join(destination,"motion-sources",motion.package.id,"manifest.json"),motion.package);}
   if(hash(await fs.readFile(file))!==digest)throw new Error("Graphic changed while loading. Retry its preview.");
   const root=parseHTML(motion.source).document.querySelector("[data-composition-id]");
   const width=Number(root?.getAttribute("data-width")||1920),height=Number(root?.getAttribute("data-height")||1080);
@@ -59,9 +60,9 @@ export async function pinLibraryStyle(workspace:string,id:string,projectRoot:str
 }
 export async function pinGuidance(style: Awaited<ReturnType<typeof readLibraryStyle>> & {requirements?:Requirement[]},projectRoot:string):Promise<GuidancePin> {
   const files=style.files.map(({source,...f})=>f);
-  const metadata=JSON.stringify({name:style.item.name,guide:style.guide,files,...(style.requirements?{requirements:style.requirements}:{})});
+  const metadata=JSON.stringify({name:style.item.name,guide:style.guide,files,...(style.requirements?{requirements:style.requirements}:{}),...(style.item.provenance?{provenance:style.item.provenance}:{})});
   const digest=hash(metadata), directory=`library-pins/${digest}`;
-  const pin:GuidancePin={ref:{collectionId:style.item.collectionId.slice(style.item.rootId.length+1),itemId:style.item.itemId,version:style.item.version||"0.0.0",digest},name:style.item.name,path:directory,guide:style.guide,manifestHash:hash(metadata),files,...(style.requirements?{requirements:style.requirements}:{})};
+  const pin:GuidancePin={ref:{collectionId:style.item.collectionId.slice(style.item.rootId.length+1),itemId:style.item.itemId,version:style.item.version||"0.0.0",digest},name:style.item.name,path:directory,guide:style.guide,manifestHash:hash(metadata),files,...(style.requirements?{requirements:style.requirements}:{}),...(style.item.provenance?{provenance:style.item.provenance}:{})};
   validateLibraryContext({style:pin});
   const parent=path.join(projectRoot,"library-pins");await fs.mkdir(parent,{recursive:true});await confined(projectRoot,parent);
   const target=path.join(projectRoot,directory),stage=await fs.mkdtemp(path.join(parent,".pin-"));
@@ -82,7 +83,7 @@ export async function readPinnedStyle(projectRoot:string,pin:GuidancePin) {
   validateLibraryContext({style:pin});
   const folder=await confined(projectRoot,path.join(projectRoot,pin.path));
   const metadata=await fs.readFile(await confined(folder,path.join(folder,"pin.json")),"utf8");
-  if(hash(metadata)!==pin.manifestHash||metadata!==JSON.stringify({name:pin.name,guide:pin.guide,files:pin.files,...(pin.requirements?{requirements:pin.requirements}:{})}))throw new Error("Pinned style metadata changed");
+  if(hash(metadata)!==pin.manifestHash||metadata!==JSON.stringify({name:pin.name,guide:pin.guide,files:pin.files,...(pin.requirements?{requirements:pin.requirements}:{}),...(pin.provenance?{provenance:pin.provenance}:{})}))throw new Error("Pinned style metadata changed");
   let text="";
   for(const f of pin.files) {
     const file=await confined(folder,path.join(folder,f.path));

@@ -1,3 +1,4 @@
+import "./community.test";
 import "./library-items.test";
 import "./library-catalogue.test";
 import "./portable-graphic.test";
