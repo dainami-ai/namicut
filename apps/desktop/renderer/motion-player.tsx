@@ -3,10 +3,11 @@ import { HyperframesPlayer } from "@hyperframes/player";
 import { MotionPreviewSession, parameterKey, type PreviewState, type PreviewStatus } from "../../../packages/motion/preview-session";
 
 /** NamiCut owns time, edits and media. Each motion document stays opaque and silent. */
-export function MotionPlayer(props: PreviewState) {
+export function MotionPlayer(props: PreviewState & { onStatus?: (status: PreviewStatus) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const session = useRef<MotionPreviewSession | null>(null);
   const [status, setStatus] = useState<PreviewStatus>({ kind: "loading", retained: false });
+  useEffect(()=>{props.onStatus?.(status);},[status,props.onStatus]);
   useEffect(() => {
     const controller = new MotionPreviewSession((motion, receive) => {
       const p = new HyperframesPlayer();

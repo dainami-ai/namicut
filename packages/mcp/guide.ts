@@ -21,6 +21,12 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - editor_history undoes or redoes using the same history as the user.
 - Times are integer microseconds. Never edit project files on disk.
 
+## Selected styles and instructions
+- editor_library_list discovers connected items; editor_library_get {id} reads a style or instruction without executing it.
+- editor_project_context {projectId} returns only that video's saved guidance, text, declared materials and requirement evidence. These context calls require an explicit projectId.
+- editor_select_guidance {projectId,revision,instructions:[{id,digest}]} pins a reviewed selection; retain other saved instructions with {pinDigest}. Omitted style/instructions stay unchanged. Updates are explicit and undoable.
+- Local file availability is checked; external providers and generic capabilities stay unknown. Preflight your own tools before following the method. Reading or selecting a skill never authorizes paid generation, publishing or agent configuration.
+
 ## 3. Look at the result
 - editor_frame returns a PNG of one composed frame. editor_review_frame records a result for a review note.
 

@@ -1,0 +1,95 @@
+import { promises as fs, constants } from "node:fs";
+import path from "node:path";
+import { parseHTML } from "linkedom";
+import { createHash } from "node:crypto";
+import { confined } from "../project-core/store";
+import type { Motion } from "../project-core/index";
+import { validateLibraryContext, type GuidancePin, type Requirement } from "../project-core/library-context";
+import { resolveLibraryItem } from "./catalogue";
+import { loadGraphic } from "./portable-graphic";
+import { loadTemplate } from "./library";
+const hash=(v:Buffer|string)=>createHash("sha256").update(v).digest("hex");
+const relative=(v:unknown):string=>{
+  if(typeof v!=="string"||!v||v.startsWith("/")||/[\\\x00-\x1f:]/.test(v)||v.split("/").some(p=>!p||p===".."||p==="."))throw new Error("Material must be inside the connected folder");
+  return v;
+};
+export async function loadLibraryGraphic(workspace:string,id:string,destination:string) {
+  const {item,file}=await resolveLibraryItem(workspace,id);
+  if(item.kind!=="graphic"||!item.native)throw new Error("This source needs adaptation before it can be added as an editable graphic");
+  const manifest=await fs.readFile(file,"utf8"), digest=hash(manifest);
+  const folder=path.dirname(file);
+  const motion:Motion=path.basename(file)==="template.json"
+    ? await loadTemplate({id:item.id,name:item.name,description:item.description,directory:folder,version:item.version||"0.0.0"},destination)
+    : await loadGraphic(folder,destination);
+  if(hash(await fs.readFile(file))!==digest)throw new Error("Graphic changed while loading. Retry its preview.");
+  const root=parseHTML(motion.source).document.querySelector("[data-composition-id]");
+  const width=Number(root?.getAttribute("data-width")||1920),height=Number(root?.getAttribute("data-height")||1080);
+  if(![width,height].every(n=>Number.isSafeInteger(n)&&n>0)||(item.width!==undefined&&item.width!==width)||(item.height!==undefined&&item.height!==height))throw new Error("Graphic dimensions differ from its source. Correct the package metadata, then retry.");
+  return {item:{...item,width,height,aspect:width===height?"square":width>height?"landscape":"portrait"},motion,digest};
+}
+
+/** Enumerate only a style's declared guide/materials, never a recursive folder copy. */
+export async function readLibraryStyle(workspace:string,id:string) {
+  const {item,root,file}=await resolveLibraryItem(workspace,id);
+  if(item.kind!=="style")throw new Error("Choose a style");
+  const indexed=file.endsWith(".json"), manifest=indexed?JSON.parse(await fs.readFile(file,"utf8")):undefined;
+  if(indexed&&manifest.schema!=="namicut.style/1")throw new Error("Unsupported style format");
+  const guide=indexed?path.posix.join(path.posix.dirname(item.path),relative(manifest.guide)):item.path;
+  const entries=[{path:guide,role:"guide"},...(indexed?[{path:item.path,role:"manifest"}]:[])];
+  if(manifest?.materials!==undefined&&!Array.isArray(manifest.materials))throw new Error("Invalid style materials");
+  for(const m of manifest?.materials||[]) entries.push({path:path.posix.join(path.posix.dirname(item.path),relative(m.path)),role:["reference","font","image","audio","video","other"].includes(m.role)?m.role:"other"});
+  if(entries.length>1000)throw new Error("Style exceeds 1,000 files");
+  const files:{path:string;hash:string;bytes:number;role:string;source:string}[]=[];
+  let total=0,text="";
+  for(const entry of entries) {
+    if(files.some(f=>f.path===entry.path))continue;
+    let source:string;
+    try {source=await confined(root.path,path.join(root.path,relative(entry.path)));}
+    catch {throw new Error(`Missing style ${entry.role}: ${entry.path}. Restore it, then retry.`);}
+    const stat=await fs.stat(source);
+    if(!stat.isFile()||stat.size>(entry.role==="guide"?1_000_000:64_000_000)||(total+=stat.size)>128_000_000)throw new Error(`Style file exceeds its preview/pinning limit: ${entry.path}`);
+    const data=await fs.readFile(source);
+    if(entry.role==="guide")text=data.toString("utf8");
+    files.push({...entry,hash:hash(data),bytes:data.length,source});
+  }
+  return {item,guide,text,files};
+}
+export async function pinLibraryStyle(workspace:string,id:string,projectRoot:string):Promise<GuidancePin> {
+  return pinGuidance(await readLibraryStyle(workspace,id),projectRoot);
+}
+export async function pinGuidance(style: Awaited<ReturnType<typeof readLibraryStyle>> & {requirements?:Requirement[]},projectRoot:string):Promise<GuidancePin> {
+  const files=style.files.map(({source,...f})=>f);
+  const metadata=JSON.stringify({name:style.item.name,guide:style.guide,files,...(style.requirements?{requirements:style.requirements}:{})});
+  const digest=hash(metadata), directory=`library-pins/${digest}`;
+  const pin:GuidancePin={ref:{collectionId:style.item.collectionId.slice(style.item.rootId.length+1),itemId:style.item.itemId,version:style.item.version||"0.0.0",digest},name:style.item.name,path:directory,guide:style.guide,manifestHash:hash(metadata),files,...(style.requirements?{requirements:style.requirements}:{})};
+  validateLibraryContext({style:pin});
+  const parent=path.join(projectRoot,"library-pins");await fs.mkdir(parent,{recursive:true});await confined(projectRoot,parent);
+  const target=path.join(projectRoot,directory),stage=await fs.mkdtemp(path.join(parent,".pin-"));
+  let reserved=false,published=false;
+  try {
+    for(const f of style.files) {
+      const out=path.join(stage,f.path);await fs.mkdir(path.dirname(out),{recursive:true});
+      await fs.copyFile(f.source,out,constants.COPYFILE_EXCL);
+      if(hash(await fs.readFile(out))!==f.hash)throw new Error("Style changed during copying. Retry.");
+    }
+    await fs.writeFile(path.join(stage,"pin.json"),metadata,{flag:"wx"});
+    try {await fs.mkdir(target);reserved=true;}catch(e:any){if(e.code!=="EEXIST")throw e;await readPinnedStyle(projectRoot,pin);return pin;}
+    await fs.rename(stage,target);published=true;
+    return pin;
+  } finally {if(!published){await fs.rm(stage,{recursive:true,force:true});if(reserved)await fs.rm(target,{recursive:true,force:true});}}
+}
+export async function readPinnedStyle(projectRoot:string,pin:GuidancePin) {
+  validateLibraryContext({style:pin});
+  const folder=await confined(projectRoot,path.join(projectRoot,pin.path));
+  const metadata=await fs.readFile(await confined(folder,path.join(folder,"pin.json")),"utf8");
+  if(hash(metadata)!==pin.manifestHash||metadata!==JSON.stringify({name:pin.name,guide:pin.guide,files:pin.files,...(pin.requirements?{requirements:pin.requirements}:{})}))throw new Error("Pinned style metadata changed");
+  let text="";
+  for(const f of pin.files) {
+    const file=await confined(folder,path.join(folder,f.path));
+    if((await fs.stat(file)).size!==f.bytes||f.bytes>64_000_000)throw new Error(`Pinned style file changed: ${f.path}`);
+    const data=await fs.readFile(file);
+    if(data.length!==f.bytes||hash(data)!==f.hash)throw new Error(`Pinned style file changed: ${f.path}`);
+    if(f.path===pin.guide)text=data.toString("utf8");
+  }
+  return {pin,text,files:pin.files};
+}

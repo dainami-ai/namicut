@@ -188,65 +188,73 @@ export function TemplateCard({
   const [motion, setMotion] = useState<Motion | null>(null),
     [error, setError] = useState("");
   const ref = useRef<HTMLIFrameElement>(null);
+  const host = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState(false);
   const [ready, setReady] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [natural, setNatural] = useState<{width:number;height:number} | null>(null);
+  const [box, setBox] = useState({width:0,height:0});
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setBox({width:entry.contentRect.width,height:entry.contentRect.height}));
+    observer.observe(host.current!);
+    const message = (event:MessageEvent) => {
+      if (event.source !== ref.current?.contentWindow) return;
+      if (event.data?.kind === "nami:ready") {
+        const {width,height}=event.data;
+        if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) setNatural({width,height});
+        setReady(true);
+      }
+      if (event.data?.kind === "nami:motion-error") setError("Preview could not play. Check the graphic source, then retry.");
+    };
+    window.addEventListener("message",message);
+    return () => { observer.disconnect(); window.removeEventListener("message",message); };
+  }, []);
   useEffect(() => {
     let active = true;
+    setReady(false); setNatural(null); setError(""); setMotion(null);
     window.nami
       .call("templatePreview", { id: template.id })
-      .then((m) => {
-        if (active) setMotion(m);
-      })
-      .catch(() => {
-        if (active) setError("Preview unavailable");
+      .then((m) => { if (active) setMotion(m); })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error
+          ? cause.message.replace(/^Error invoking remote method 'nami:call': (?:Error: )?/, "")
+          : "Preview could not load. Check the graphic files, then retry.");
       });
-    return () => {
-      active = false;
-    };
-  }, [template.id]);
+    return () => { active = false; };
+  }, [template.id, attempt]);
   useEffect(() => {
     if (!motion || !ready) return;
     const start = performance.now();
-    const seek = () =>
-      ref.current?.contentWindow?.postMessage(
-        {
-          kind: "nami:seek",
-          time: hover
-            ? ((performance.now() - start) / 1000) % (motion.duration / 1e6)
-            : 1,
-          parameters: motion.parameters,
-        },
-        "*",
-      );
+    const seek = () => ref.current?.contentWindow?.postMessage({
+      kind: "nami:seek",
+      time: hover ? ((performance.now() - start) / 1000) % (motion.duration / 1e6)
+        : Math.min(1, Math.max(0, motion.duration / 1e6 - 1 / 30)),
+      parameters: motion.parameters,
+    }, "*");
     seek();
     if (!hover) return;
     const timer = setInterval(seek, 33);
     return () => clearInterval(timer);
   }, [motion, ready, hover]);
+  const scale = natural ? Math.min(box.width / natural.width, box.height / natural.height) : 1;
   return (
-    <article
-      className="template-card real-template"
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-    >
-      <div className="template-visual">
-        {motion ? (
-          <iframe
-            ref={ref}
-            src={`nami-motion://composition/${motion.id}?revision=1`}
-            sandbox="allow-scripts"
+    <article className="template-card real-template" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <div className="template-visual" ref={host}>
+        {motion && !error ? (
+          <iframe ref={ref} src={`nami-motion://composition/${motion.id}?revision=1`} sandbox="allow-scripts"
             title={`${template.name} preview`}
-            onLoad={() => setReady(true)}
+            style={natural ? {position:"absolute",width:natural.width,height:natural.height,left:(box.width-natural.width*scale)/2,top:(box.height-natural.height*scale)/2,transform:`scale(${scale})`,transformOrigin:"0 0"} : {position:"absolute",inset:0}}
           />
-        ) : (
-          <span>{error || "Loading preview…"}</span>
-        )}
+        ) : error ? (
+          <div className="template-preview-error">
+            <p role="alert">{error}</p>
+            <button onClick={() => setAttempt(v => v + 1)}>Retry preview</button>
+          </div>
+        ) : <span>Loading preview…</span>}
       </div>
       <div className="template-caption">
-        <strong>{template.name}</strong>
-        <button disabled={disabled || !!error} onClick={onAdd}>
-          Add
-        </button>
+        <strong title={template.name}>{template.name}</strong>
+        <button aria-label={`Add ${template.name}`} disabled={disabled || !!error || !motion || !ready} onClick={onAdd}>Add</button>
       </div>
     </article>
   );

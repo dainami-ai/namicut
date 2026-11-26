@@ -1,16 +1,20 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { Motion, ticks, uid } from "../project-core/index";
+import { loadGraphic, readGraphic } from "./portable-graphic";
 import { atomic, confined } from "../project-core/store";
+import { connectRoot, libraryRoots } from "./catalogue";
 export type LibraryTemplate = {
   id: string;
   name: string;
   description: string;
   directory: string;
   version: string;
+  format?: "graphic";
 };
 export type Library = {
   path: string;
+  issue?: string;
   templates: LibraryTemplate[];
   guides: { name: string; text: string }[];
 };
@@ -38,6 +42,12 @@ export async function scanLibrary(folder: string): Promise<Library> {
   const guides: Library["guides"] = [];
   for (const d of dirs) {
     try {
+      if (await fs.stat(path.join(d, "graphic.json")).then(() => true, () => false)) {
+        const m = await readGraphic(d);
+        templates.push({ id: `folder:${Buffer.from(d).toString("base64url")}`, name: m.name,
+          description: "Editable graphic", directory: d, version: m.version, format: "graphic" });
+        continue;
+      }
       const file = await confined(root, path.join(d, "template.json"));
       const m = JSON.parse(await fs.readFile(file, "utf8"));
       if (m.engine !== "hyperframes/1") continue;
@@ -85,7 +95,11 @@ async function replaceAsync(
   }
   return text;
 }
-export async function loadTemplate(t: LibraryTemplate): Promise<Motion> {
+export async function loadTemplate(t: LibraryTemplate, destination?: string): Promise<Motion> {
+  if (t.format === "graphic") {
+    if (!destination) throw new Error("Choose a project or preview destination for this graphic");
+    return loadGraphic(t.directory, destination);
+  }
   const raw = JSON.parse(
     await fs.readFile(
       await confined(t.directory, path.join(t.directory, "template.json")),
@@ -157,31 +171,44 @@ export async function loadTemplate(t: LibraryTemplate): Promise<Motion> {
   };
 }
 export async function connectLibrary(root: string, folder: string) {
-  const lib = await scanLibrary(folder),
-    file = path.join(root, ".nami-editor", "workspace.json");
-  const cfg = JSON.parse(await fs.readFile(file, "utf8"));
-  cfg.libraryFolders = [...new Set([...(cfg.libraryFolders || []), lib.path])];
-  await atomic(file, cfg);
+  const lib = await scanLibrary(folder);
+  await connectRoot(root, folder);
   return lib;
 }
 export async function readLibraries(root: string) {
   if (!root) return [];
   try {
-    const cfg = JSON.parse(
-      await fs.readFile(
-        path.join(root, ".nami-editor", "workspace.json"),
-        "utf8",
-      ),
-    );
-    const results = await Promise.allSettled(
-      (cfg.libraryFolders || []).map(scanLibrary),
-    );
-    return results
-      .filter(
-        (r): r is PromiseFulfilledResult<Library> => r.status === "fulfilled",
-      )
-      .map((r) => r.value);
+    return await Promise.all((await libraryRoots(root)).filter(r => !r.hidden).map(async r => {
+      try {
+        if (await fs.realpath(r.path) !== r.path) throw new Error("Folder changed");
+        return await scanLibrary(r.path);
+      } catch { return {path:r.path, templates:[], guides:[], issue:"Folder unavailable. Locate it in My Library."}; }
+    }));
   } catch {
     return [];
+  }
+}
+
+/** Preserve the legacy inline format while publishing only a validated, complete item. */
+export async function saveInlineTemplate(motion: Motion, parent: string, beforePublish: () => void) {
+  if (motion.engine !== "hyperframes/1" || /nami-(?:motion|media):|file:\/\//i.test(motion.source))
+    throw new Error("This graphic has unresolved project resources. Import its editable source and retry.");
+  parent = await fs.realpath(parent);
+  const stage = await fs.mkdtemp(path.join(parent, ".namicut-save-"));
+  const directory = path.join(parent, `graphic-${uid()}`);
+  let claimed = false, published = false;
+  try {
+    await fs.writeFile(path.join(stage, "index.html"), motion.source);
+    await fs.writeFile(path.join(stage, "template.json"), JSON.stringify({name:motion.name,engine:motion.engine,version:"1.0.0",entry:"index.html",parameters:motion.parameters,durationSeconds:motion.duration/1e6}));
+    await loadTemplate({id:"validation",name:motion.name,description:"",directory:stage,version:"1.0.0"});
+    beforePublish();
+    await fs.mkdir(directory); claimed = true;
+    await fs.rename(stage,directory); published = true;
+    return directory;
+  } finally {
+    if (!published) {
+      await fs.rm(stage,{recursive:true,force:true});
+      if (claimed) await fs.rm(directory,{recursive:true,force:true});
+    }
   }
 }

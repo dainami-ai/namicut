@@ -26,6 +26,7 @@ import {
 } from "../../../packages/project-core/layouts";
 import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
 import { SettingsDialog } from "./settings-ui";
+import { LibraryBrowser } from "./library-browser";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { TimelineMenu } from "./timeline-menu";
 import { ProjectNavigation } from "./project-navigation";
@@ -126,6 +127,11 @@ function canvasBackground(canvas: Project["canvas"]) {
 const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
+    refresh: <><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></>,
+    position: <><rect x="5" y="5" width="14" height="14" rx="1"/><path d="M2 8V2h6M16 2h6v6M22 16v6h-6M8 22H2v-6"/></>,
+    clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
+    more: <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
+    copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M15 8V4H4v11h4"/></>,
     chevron: <path d="m9 5 7 7-7 7" />,
     expand: <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />,
     shrink: <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />,
@@ -242,6 +248,7 @@ function App() {
     stateRef = useRef(state);
   stateRef.current = state;
   const [showSettings, setShowSettings] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [settingsPanel, setSettingsPanel] = useState<
@@ -299,6 +306,7 @@ function App() {
     Number(localStorage.getItem("timelineHeight")) || 280,
   );
   const [wholeTakeSpeed, setWholeTakeSpeed] = useState(true);
+  const [clipPane, setClipPane] = useState("design");
   const [rangeIn, setRangeIn] = useState<number | null>(null);
   const well = useRef<HTMLDivElement>(null);
   const seekGeneration=useRef(0);
@@ -569,6 +577,11 @@ function App() {
   const motion = clip?.motionId
     ? p?.motions.find((m) => m.id === clip.motionId)
     : undefined;
+  const clipIsVisual = !!clip && (!!motion || p?.assets.find(a => a.id === clip.assetId)?.kind !== "audio");
+  const sourceClipCount = motion?.package ? p!.clips.filter(c =>
+    motionSourceKey(p!.motions.find(m => m.id === c.motionId)?.package) === motionSourceKey(motion.package),
+  ).length : 0;
+  useEffect(() => { setClipPane(motion ? "design" : clipIsVisual ? "position" : "timing"); }, [clip?.id]);
   const reviewPlaybackEnd = useRef<number | null>(null);
   useEffect(() => {
     if (playing && reviewPlaybackEnd.current !== null && time >= reviewPlaybackEnd.current) {
@@ -811,6 +824,10 @@ function App() {
       }
       if (busy && e.key !== " ") return;
       if (e.code === "Space") {
+        // Let focused controls perform their native Space action on keyup.
+        if (e.defaultPrevented || (e.target as HTMLElement).closest(
+          "button,summary,a[href],[role=button],[role=checkbox],[role=switch]",
+        )) return;
         e.preventDefault();
         if (!e.repeat) setPlaying((v) => !v);
       }
@@ -955,6 +972,7 @@ function App() {
       )}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
+      {showLibrary && <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}
       {showSettings && (
         <SettingsDialog
           workspace={state.workspace}
@@ -1225,7 +1243,7 @@ function App() {
                 ["layout", "Layout", "layout"],
                 ["properties", "Clip", "media"],
                 ["media", "Media", "folder"],
-                ["motion", "Overlays", "motion"],
+                ["motion", "Graphics", "motion"],
                 ["review", "Review", "comment"],
                 ["agent", "Agents", "agent"],
               ].map(([id, label, icon]) => (
@@ -1470,7 +1488,7 @@ function App() {
                       {
                         properties: "CLIP",
                         media: "PROJECT MEDIA",
-                        motion: "OVERLAYS",
+                        motion: "GRAPHICS",
                         agent: "AGENTS",
                         review: "REVIEW",
                       }[right]
@@ -1525,23 +1543,69 @@ function App() {
                     </button>
                   </div>
                 ) : clip ? (
-                  <div className="inspector-content" key={clip.id}>
-                    <span className="section-label">
-                      {motion ? "EDITABLE COMPOSITION" : "SELECTED CLIP"}
-                    </span>
-                    <h3>{clip.name}</h3>
+                  <div className="inspector-content clip-inspector" key={clip.id}>
+                    <div className="clip-heading-row">
+                      <Icon name={motion ? "motion" : clipIsVisual ? "media" : "audio"} size={17}/>
+                      <h3 title={clip.name}>{clip.name}</h3>
+                      <details
+                        className="clip-options"
+                        onClick={e => { if ((e.target as HTMLElement).closest("button")) e.currentTarget.open = false; }}
+                        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}
+                        onKeyDown={e => {
+                          if (e.key === "Escape") {
+                            e.currentTarget.open = false;
+                            e.currentTarget.querySelector("summary")?.focus();
+                            e.stopPropagation();
+                          }
+                        }}
+                      >
+                        <summary aria-label="Clip actions" title="Clip actions"><Icon name="more" size={18}/></summary>
+                        <div className="clip-options-menu">
+                          {motion && <>
+                            {motion.package && <button disabled={busy} onClick={() => void updateScene(motion.id, clip.name)}>
+                              <Icon name="refresh"/> Update source · {sourceClipCount} {sourceClipCount === 1 ? "clip" : "clips"}
+                            </button>}
+                            <button onClick={() => send("saveTemplate", { id: motion.id })}>
+                              <Icon name="motion"/> Save as template…
+                            </button>
+                          </>}
+                          <button onClick={() => edit({ type: "duplicate", id: clip.id })}>
+                            <Icon name="copy"/> Duplicate clip
+                          </button>
+                          {p && replaceTargets(p, clip.id).length > 0 && (
+                            <button disabled={busy} onClick={() => setReplaceFor(clip.id)}>
+                              <Icon name="media"/> Replace footage…
+                            </button>
+                          )}
+                          <button className="danger" onClick={() => edit({ type: "remove", id: clip.id })}>
+                            <Icon name="trash"/> Remove from timeline
+                          </button>
+                        </div>
+                      </details>
+                    </div>
+                    <nav className="clip-property-tabs" aria-label="Clip properties">
+                      {motion && <button aria-pressed={clipPane === "design"} onClick={() => setClipPane("design")}>
+                        <Icon name="motion" size={16}/>Design
+                      </button>}
+                      {clipIsVisual && <button aria-pressed={clipPane === "position"} onClick={() => setClipPane("position")}>
+                        <Icon name="position" size={16}/>Position
+                      </button>}
+                      <button aria-pressed={clipPane === "timing"} onClick={() => setClipPane("timing")}>
+                        <Icon name="clock" size={16}/>Timing
+                      </button>
+                    </nav>
                     {motion && (
-                      <section className="motion-controls" aria-label="Animation controls">
-                        <span className="section-label">ANIMATION</span>
+                      <section className="clip-property-page motion-controls" hidden={clipPane!=="design"} aria-label="Design controls"><div className="inspector-section-body">
                         {p && resolveMotion(p,clip).issues.map(issue=><p role="alert" key={issue}>{issue}. Relink this cue or remove its binding.</p>)}
                         {p && (issue=>issue && <p role="alert">{issue}</p>)(sceneLengthIssue(p,clip.id))}
                         {Object.entries(motion.parameters).map(([key,value])=>{
                           const declaration=motion.package?.variables.find(d=>d.id===key);
                           const save=(v:string|number|boolean)=>edit({type:"motionUpdate",id:motion.id,clipId:clip.id,parameters:{[key]:v}});
-                          return <label className="form-label" key={key}>
+                          return <label className={`form-label${typeof value==="boolean"?" motion-checkbox":typeof value==="number"||declaration?.type==="enum"||declaration?.type==="color"||/^#[0-9a-f]{6}$/i.test(String(value))?" motion-control-row":""}`} key={key}>
                             {declaration?.label || key.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^./,c=>c.toUpperCase())}
                             {typeof value==="boolean" ? <input type="checkbox" checked={value} onChange={e=>void save(e.target.checked)}/>
                               :declaration?.type==="enum" ? <select value={String(value)} onChange={e=>void save(e.target.value)}>{declaration.options?.map(o=><option key={o.value} value={o.value}>{o.label||o.value}</option>)}</select>
+                              :typeof value==="string" && declaration?.type!=="color" && !/^#[0-9a-f]{6}$/i.test(value) ? <textarea key={motion.id+key+motion.revision} rows={value.length>80?3:1} defaultValue={value} onBlur={e=>{if(e.target.value!==value)void save(e.target.value);}}/>
                               :<input key={motion.id+key+motion.revision} type={/^#[0-9a-f]{6}$/i.test(String(value))?"color":typeof value==="number"?"number":"text"}
                                 step="any" title={String(value)} defaultValue={String(value)} onBlur={e=>{
                                   if(typeof value==="number"&&!Number.isFinite(e.target.valueAsNumber)){e.target.value=String(value);return;}
@@ -1549,16 +1613,46 @@ function App() {
                                 }}/>}</label>;
                         })}
                         {p && <MotionBindings key={clip.id} project={p} clip={clip} motion={motion} edit={edit} disabled={busy}/>}
-                        {motion.package && <button disabled={busy} onClick={()=>void updateScene(motion.id,clip.name)}>Update source · {p!.clips.filter(c=>motionSourceKey(p!.motions.find(m=>m.id===c.motionId)?.package)===motionSourceKey(motion.package)).length} clips</button>}
-                        <button
-                          onClick={() =>
-                            send("saveTemplate", { id: motion.id })
-                          }
-                        >
-                          Save as template…
-                        </button>
+                        </div>
                       </section>
                     )}
+                    {clipIsVisual && <section className="clip-property-page" hidden={clipPane!=="position"} aria-label="Position and size"><div className="inspector-section-body">
+                    <div className="field-grid">
+                      {(["x", "y", "width", "height"] as const).map((key) => (
+                        <Field
+                          key={key}
+                          label={`${key.charAt(0).toUpperCase()+key.slice(1)} (%)`}
+                          value={Math.round(clip.rect[key] * 1000) / 10}
+                          onSave={(v) =>
+                            edit({
+                              type: "patch",
+                              id: clip.id,
+                              value: { rect: { ...clip.rect, [key]: v / 100 } },
+                            })
+                          }
+                        />
+                      ))}
+                    </div>
+                    <label className="form-label">
+                      Fit
+                      <select
+                        value={clip.fit}
+                        onChange={(e) =>
+                          edit({
+                            type: "patch",
+                            id: clip.id,
+                            value: {
+                              fit: e.target.value as "contain" | "cover",
+                            },
+                          })
+                        }
+                      >
+                        <option value="contain">Fit inside</option>
+                        <option value="cover">Fill & crop</option>
+                      </select>
+                    </label>
+                    </div></section>}
+                    <section className="clip-property-page" hidden={clipPane!=="timing"} aria-label="Timing and audio"><div className="inspector-section-body">
                     {(clip.motionId ||
                       p?.assets.find((a) => a.id === clip.assetId)?.kind !==
                         "audio") && (
@@ -1617,16 +1711,6 @@ function App() {
                         />
                         Apply speed to whole take
                       </label>
-                    )}
-                    <button
-                      onClick={() => edit({ type: "duplicate", id: clip.id })}
-                    >
-                      Duplicate clip
-                    </button>
-                    {p && replaceTargets(p, clip.id).length > 0 && (
-                      <button disabled={busy} onClick={() => setReplaceFor(clip.id)}>
-                        Replace footage…
-                      </button>
                     )}
                     <div className="field-grid">
                       <Field
@@ -1701,49 +1785,8 @@ function App() {
                       />{" "}
                       Mute clip
                     </label>
-                    <div className="divider" />
-                    <span className="section-label">POSITION & SIZE (%)</span>
-                    <div className="field-grid">
-                      {(["x", "y", "width", "height"] as const).map((key) => (
-                        <Field
-                          key={key}
-                          label={key}
-                          value={Math.round(clip.rect[key] * 1000) / 10}
-                          onSave={(v) =>
-                            edit({
-                              type: "patch",
-                              id: clip.id,
-                              value: { rect: { ...clip.rect, [key]: v / 100 } },
-                            })
-                          }
-                        />
-                      ))}
-                    </div>
-                    <label className="form-label">
-                      Fit
-                      <select
-                        value={clip.fit}
-                        onChange={(e) =>
-                          edit({
-                            type: "patch",
-                            id: clip.id,
-                            value: {
-                              fit: e.target.value as "contain" | "cover",
-                            },
-                          })
-                        }
-                      >
-                        <option value="contain">Fit inside</option>
-                        <option value="cover">Fill & crop</option>
-                      </select>
-                    </label>
-                    <div className="divider" />
-                    <button
-                      className="danger"
-                      onClick={() => edit({ type: "remove", id: clip.id })}
-                    >
-                      <Icon name="trash" /> Remove from timeline
-                    </button>
+                    </div></section>
+
                   </div>
                 ) : (
                   <div className="empty-inspector">
@@ -1870,27 +1913,14 @@ function App() {
                 </>
               )}
               {right === "motion" && (
-                <>
+                <div className="graphics-panel">
                   <div className="library-connect">
-                    <button disabled={!p || busy} onClick={()=>send("motionFile",{start:time,trackId:overlayTrack})}><Icon name="plus" size={14}/>Import component</button>
-                    <button
-                      disabled={!state.workspace || busy}
-                      onClick={async () => {
-                        const result = await send("library");
-                        if (result) {
-                          const last = result.libraries?.at(-1);
-                          if (last && !last.templates.length)
-                            setError(
-                              "Folder connected for assets and file-backed components. Built-in template cards require template.json; agents can now load HTML from this folder.",
-                            );
-                        }
-                      }}
-                    >
-                      <Icon name="folder" size={14} /> Add folder
-                    </button>
+                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary(true);}}><Icon name="folder" size={16}/>My Library</button>
+                    <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:time,trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
+
                   </div>
                   <label className="overlay-choice">
-                    Add to
+                    <span>Add to</span>
                     <select
                       value={overlayTrack}
                       onChange={(e) => setOverlayTrack(e.target.value)}
@@ -1904,6 +1934,7 @@ function App() {
                         ))}
                     </select>
                   </label>
+                  <h3 className="graphics-gallery-heading"><Icon name="motion" size={14}/>Quick add</h3>
                   <div className="template-list">
                     {state.templates.map((t) => (
                       <TemplateCard
@@ -1928,20 +1959,12 @@ function App() {
                   <details className="template-help">
                     <summary>Using templates</summary>
                     <p>
-                      Add a motion to the timeline, select it and change its
-                      text, colour or timing in Clip. Save as template keeps a
-                      reusable copy in a folder you choose. Folder templates
-                      contain template.json and index.html.
+                      Add a graphic, then select it on the timeline to edit its
+                      text, colour and timing in Clip. Use Save as template to
+                      keep a reusable copy in a folder.
                     </p>
                   </details>
-                  <div className="library-footer">
-                    {state.libraries?.map((l) => (
-                      <div key={l.path} title={l.path}>
-                        <strong>{l.path.split("/").at(-1)}</strong><div style={{fontSize:11,overflowWrap:"anywhere",marginTop:4}}>{l.path}</div>
-                      </div>
-                    ))}
-                  </div>
-                </>
+                </div>
               )}
               {right === "agent" && (
                 <AgentsPanel
