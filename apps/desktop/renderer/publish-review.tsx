@@ -2,11 +2,12 @@ import React, { useEffect, useState } from "react";
 import type { PageApp } from "../../../packages/project-core/page";
 import { APP_RULES, appName, LETTERS, type Pack } from "../../../packages/project-core/publish-pack";
 import { latestByApp, sentApps, type Post, type ReviewPayload } from "../../../packages/project-core/posts";
+import { AppIcon } from "./app-logos";
 
 /* What the main process tells the screen about a review (no file paths). */
 export type ReviewView = {
   id: string; projectId: string; projectName: string;
-  senderKind: "agent" | "manual" | "custom" | "webhook"; senderId?: string; senderName?: string; agent?: string; requestedBy: "user" | "agent";
+  senderKind: "agent" | "manual" | "custom" | "webhook" | "upload-post" | "blotato"; senderId?: string; senderName?: string; agent?: string; requestedBy: "user" | "agent";
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
   packVersion: number; exportId: string; payload: ReviewPayload;
@@ -34,11 +35,7 @@ export function usePublishing(projectId: string) {
   return { posts, reviews };
 }
 
-const ICON: Record<PageApp, [string, string]> = {
-  youtube: ["▶", "yt"], tiktok: ["♪", "tt"], instagram: ["◎", "ig"], facebook: ["f", "fb"],
-  linkedin: ["in", "li"], x: ["𝕏", "x"], threads: ["@", "th"], pinterest: ["P", "pi"],
-};
-export const AppIcon = ({ app }: { app: PageApp }) => <span className={`pack-pic ${ICON[app][1]}`} aria-hidden="true">{ICON[app][0]}</span>;
+export { AppIcon };
 export const whenText = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const copy = (text: string) => void navigator.clipboard?.writeText(text);
@@ -60,7 +57,7 @@ export function SendCard({ pack, busy, waiting, onReview }: {
   onReview: (sender: string, when: string | null) => void;
 }) {
   // Your agent, By hand, and every sender saved in Settings → Publishing.
-  const [saved, setSaved] = useState<{ id: string; name: string; kind: "custom" | "webhook"; apps: PageApp[] }[]>([]);
+  const [saved, setSaved] = useState<{ id: string; name: string; kind: "custom" | "webhook" | "upload-post" | "blotato"; apps: PageApp[] }[]>([]);
   useEffect(() => {
     const load = () => void window.nami.call("publishingList").then(setSaved).catch(() => {});
     load();
@@ -161,7 +158,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
   const coverIndex = pack.covers.findIndex((c) => c.path === p.cover);
   const n = p.posts.length;
   const who = review.senderKind === "manual" ? "by hand" : review.senderName ? `with ${review.senderName}` : `with ${review.agent || "your agent"}`;
-  const runs = review.senderKind === "custom" || review.senderKind === "webhook";
+  const runs = review.senderKind !== "agent" && review.senderKind !== "manual";
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     try { await fn(); } catch (e) { setError(String(e).replace(/^Error: /, "")); } finally { setBusy(false); }
@@ -245,7 +242,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
           )}
           {review.status === "stale" && <p className="pack-review-note warn">The pack changed after this review opened, so it can't be approved. Review again to see the new version.</p>}
           {!approved && review.status === "waiting" && runs && (
-            <p className="pack-review-note">NamiCut sends this to {review.senderName} as soon as you approve: one request with the text, the video and the cover. Each app's result shows here.</p>
+            <p className="pack-review-note">NamiCut sends this to {review.senderName} as soon as you approve: {review.senderKind === "blotato" || review.senderKind === "upload-post" ? `it uploads the video to ${review.senderKind === "blotato" ? "Blotato" : "Upload-Post"}, which posts to each app. NamiCut checks back while it's open, until each one is live.` : "one request with the text, the video and the cover."} Each app's result shows here.</p>
           )}
           {approved && runs && review.delivery?.error && <p className="pack-review-note warn">{review.delivery.error}</p>}
           {approved && review.senderKind === "agent" && (

@@ -7,10 +7,12 @@
 import { promises as fs, openAsBlob } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { PAGE_APPS, type PageApp } from "../../packages/project-core/page";
+import { PAGE_APPS, APP_NAMES, type PageApp } from "../../packages/project-core/page";
 import type { ReviewPayload, PostStatus } from "../../packages/project-core/posts";
+import { PROVIDERS, PROVIDER_APPS, PROVIDER_NAME, NEEDS_PAGE, connect, providerBase, type ProviderKind, type Target, type Found } from "./providers";
 
-export type SenderKind = "custom" | "webhook";
+export type SenderKind = "custom" | "webhook" | ProviderKind;
+export const isProvider = (k: unknown): k is ProviderKind => PROVIDERS.includes(k as ProviderKind);
 export type AuthKind = "bearer" | "header" | "none";
 export type Sender = {
   id: string;
@@ -20,13 +22,17 @@ export type Sender = {
   authKind: AuthKind;
   headerName?: string;
   apps: PageApp[];
+  /** Upload-Post: the profile name (its "user"). */
+  profile?: string;
+  /** Upload-Post and Blotato: where each app posts (account, plus a Facebook Page or Pinterest board). */
+  targets?: Partial<Record<PageApp, Target>>;
   lastTest?: { ok: boolean; status: number; ms: number; at: string };
 };
 /** What the screen and agents may see: never the key. */
 export type SenderView = Sender & { hasKey: boolean };
 /** Encrypts keys with the OS keychain (Electron safeStorage in the app; a stand-in in tests). */
 export type Vault = { available(): boolean; encrypt(text: string): Buffer; decrypt(data: Buffer): string };
-export type AppResult = { app: PageApp; status: PostStatus; id?: string; url?: string; error?: string };
+export type AppResult = { app: PageApp; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };
 export type SendResult = { ok: boolean; status: number; ms: number; posts: AppResult[]; statusUrl?: string; error?: string };
 
 export const CONTRACT_VERSION = 1;
@@ -44,11 +50,35 @@ export function checkUrl(raw: string) {
   if (u.username || u.password) throw new Error("Put the key in Sign in with, not in the address");
   return u.toString();
 }
+const TEXT_ID = /^[^\u0000-\u001f]{1,200}$/;
+/** Upload-Post / Blotato: a name, the key (stored apart) and one destination per app. Their addresses are fixed. */
+function cleanProvider(s: any, name: string): Sender {
+  const kind = s.kind as ProviderKind;
+  const targets: Partial<Record<PageApp, Target>> = {};
+  for (const [app, t] of Object.entries(s.targets ?? {}) as [PageApp, any][]) {
+    if (!PROVIDER_APPS.includes(app) || !t) continue;
+    if (!TEXT_ID.test(String(t.account ?? ""))) throw new Error(`Pick the ${APP_NAMES[app]} account`);
+    const page = t.page ? String(t.page) : undefined;
+    if (page && !TEXT_ID.test(page)) throw new Error(`Invalid ${APP_NAMES[app]} ${NEEDS_PAGE[app]?.what ?? "page"}`);
+    if (!page && NEEDS_PAGE[app]?.required && (s.apps ?? Object.keys(s.targets)).includes(app)) throw new Error(`Pick the ${APP_NAMES[app]} ${NEEDS_PAGE[app]!.what}`);
+    targets[app] = { account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}) };
+  }
+  const apps = (Array.isArray(s.apps) ? s.apps : Object.keys(targets)).filter((a: PageApp) => targets[a]);
+  if (!apps.length) throw new Error(`Pick at least one app ${PROVIDER_NAME[kind]} posts to`);
+  const profile = kind === "upload-post" ? String(s.profile ?? "") : undefined;
+  if (kind === "upload-post" && !TEXT_ID.test(profile!)) throw new Error("Pick the Upload-Post profile");
+  return {
+    id: ID.test(String(s.id ?? "")) ? s.id : randomUUID(), kind, name, url: "", authKind: "header",
+    apps: [...new Set(apps as PageApp[])], ...(profile ? { profile } : {}), targets,
+    ...(s.lastTest ? { lastTest: s.lastTest } : {}),
+  };
+}
 export function cleanSender(s: any): Sender {
   if (!s || typeof s !== "object") throw new Error("Invalid sender");
-  if (!["custom", "webhook"].includes(s.kind)) throw new Error("Sender type must be Your own API or Webhook");
+  if (!["custom", "webhook", ...PROVIDERS].includes(s.kind)) throw new Error("Sender type must be Your own API, Webhook, Upload-Post or Blotato");
   const name = String(s.name ?? "").trim();
   if (!name || name.length > 60) throw new Error("Give the sender a name (up to 60 characters)");
+  if (isProvider(s.kind)) return cleanProvider(s, name);
   if (!["bearer", "header", "none"].includes(s.authKind)) throw new Error("Sign in with must be Bearer token, Custom header or None");
   if (s.authKind === "header" && !HEADER.test(String(s.headerName ?? ""))) throw new Error("Header name must be letters, numbers or -, like X-Api-Key");
   if (!Array.isArray(s.apps) || !s.apps.length || s.apps.some((a: unknown) => !PAGE_APPS.includes(a as PageApp))) throw new Error("Pick at least one app it can post to");
@@ -61,7 +91,7 @@ export function cleanSender(s: any): Sender {
   };
 }
 /** A fingerprint of everything a test proves: where it goes, how it signs in, and the key. */
-const fingerprint = (s: Sender, key: string) => createHash("sha256").update(JSON.stringify([s.kind, s.url, s.authKind, s.headerName ?? "", key])).digest("hex");
+const fingerprint = (s: Sender, key: string) => createHash("sha256").update(JSON.stringify(isProvider(s.kind) ? [s.kind, providerBase(s.kind), key] : [s.kind, s.url, s.authKind, s.headerName ?? "", key])).digest("hex");
 
 function authHeaders(s: Sender, key: string): Record<string, string> {
   if (s.authKind === "none") return {};
@@ -172,7 +202,7 @@ export function testPayload(s: Sender): ReviewPayload {
 export class SenderStore {
   /** Passing tests, by fingerprint (address, sign-in, key): a new sender has no id until it is saved. */
   private passed = new Map<string, { at: number; status: number; ms: number }>();
-  constructor(private dir: string, private vault: Vault, private send: typeof deliver = deliver) {}
+  constructor(private dir: string, private vault: Vault, private send: typeof deliver = deliver, private connectProvider: typeof connect = connect) {}
   private file = () => path.join(this.dir, "publishing.json");
   private secretsFile = () => path.join(this.dir, "publishing-secrets.bin");
   private async readAll(): Promise<Sender[]> {
@@ -207,7 +237,16 @@ export class SenderStore {
     return this.vault.decrypt(Buffer.from(enc, "base64"));
   }
   /** Sends the dry run. A pass is remembered for 10 minutes for exactly this address, sign-in and key. */
-  async test(raw: unknown, newKey?: string): Promise<SendResult & { sample: string }> {
+  async test(raw: unknown, newKey?: string): Promise<SendResult & { sample: string; found?: Found }> {
+    if (isProvider((raw as any)?.kind)) {
+      // Upload-Post / Blotato: check the key and load the accounts. Read only: nothing is posted.
+      const r = raw as any;
+      const key = newKey ?? (ID.test(String(r.id ?? "")) ? await this.key(r.id).catch(() => "") : "");
+      if (!key) throw new Error("Paste the key first.");
+      const c = await this.connectProvider(r.kind, key);
+      if (c.ok) this.passed.set(fingerprint({ kind: r.kind } as Sender, key), { at: Date.now(), status: c.status, ms: c.ms });
+      return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { ...(c.profiles ? { profiles: c.profiles } : {}), accounts: c.accounts } };
+    }
     const s = cleanSender(raw);
     const key = newKey ?? (await this.key(s.id).catch(() => ""));
     if (s.authKind !== "none" && !key) throw new Error("Add the key first.");

@@ -26,8 +26,9 @@ import { validLayout, hostLabel, type Rect } from "./beside";
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
 import { addCover, isEmptyPack, APP_RULES, type Pack } from "../../packages/project-core/publish-pack";
-import { SenderStore, deliver, checkStatus, type Sender, type SendResult } from "./publishing";
-import { buildPayload, sentApps, type ReviewPayload } from "../../packages/project-core/posts";
+import { SenderStore, deliver, checkStatus, isProvider, type Sender, type SendResult } from "./publishing";
+import { deliverProvider, pollProvider, nextCheck, previewRequest as providerPreview } from "./providers";
+import { buildPayload, sentApps, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
 import { readPosts, recordPost } from "../../packages/project-core/project-home";
 import type { PageApp } from "../../packages/project-core/page";
 import { scenesOverview } from "../../packages/project-core/scenes";
@@ -563,7 +564,7 @@ async function coverFrame(directory: string, exportId: string, seconds: number) 
  */
 type Review = {
   id: string; projectId: string; directory: string; projectName: string;
-  senderKind: "agent" | "manual" | "custom" | "webhook"; senderId?: string; senderName?: string;
+  senderKind: SenderKindAll; senderId?: string; senderName?: string;
   by: "user" | "agent"; agent?: string; requestedBy: "user" | "agent";
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
@@ -640,17 +641,77 @@ async function deliverReview(r: Review) {
   emit({ type: "posts", projectId: r.projectId });
   let result: SendResult;
   try {
-    result = await deliver(sender, await senders.key(sender.id), r.payload, { video: r.videoPath, cover: r.coverPath });
+    const key = await senders.key(sender.id);
+    result = isProvider(sender.kind)
+      ? await deliverProvider({ kind: sender.kind, name: sender.name, profile: sender.profile, targets: sender.targets ?? {}, apps: sender.apps }, key, r.payload, { video: r.videoPath, cover: r.coverPath })
+      : await deliver(sender, key, r.payload, { video: r.videoPath, cover: r.coverPath });
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     result = { ok: false, status: 0, ms: 0, error, posts: r.apps.map((app): SendResult["posts"][number] => ({ app, status: "failed", error })) };
   }
   for (const p of result.posts)
-    await recordPost(r.directory, ref, { app: p.app, status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}), ...(p.status === "scheduled" && r.when ? { scheduledAt: r.when } : {}) }).catch((e) => console.error("record", e));
+    await recordPost(r.directory, ref, { app: p.app, status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}), ...(p.status === "scheduled" && (p.scheduledAt || r.when) ? { scheduledAt: p.scheduledAt || r.when! } : {}) }).catch((e) => console.error("record", e));
   r.delivery = { state: result.ok ? "done" : "failed", status: result.status, ms: result.ms, ...(result.error ? { error: result.error } : {}) };
   emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
   emit({ type: "posts", projectId: r.projectId });
   if (result.statusUrl && result.posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status))) followStatus(r, sender, result.statusUrl);
+  if (isProvider(sender.kind)) followProvider(r.directory, r.projectId, r.id);
+}
+/**
+ * Upload-Post / Blotato: while NamiCut is open, asks the provider about every app of a review that isn't finished yet
+ * (sending, or scheduled and its time has come). Stops once each is live or failed, or after a day.
+ */
+const following = new Set<string>();
+function followProvider(directory: string, projectId: string, reviewId: string, started = Date.now()) {
+  if (following.has(reviewId)) return;
+  following.add(reviewId);
+  const tick = async () => {
+    let delay: number | null = null;
+    try {
+      const open = (await readPosts(directory)).posts.filter((p) => p.reviewId === reviewId && p.externalId && isProvider(p.senderKind) && ["sending", "scheduled"].includes(p.status));
+      delay = await refreshProviderPosts(directory, projectId, open, started);
+    } catch (e) { console.error("follow", e); delay = 600_000; }
+    if (delay === null) following.delete(reviewId);
+    else setTimeout(() => void tick(), delay).unref?.();
+  };
+  const first = nextCheck([{ status: "sending" }], 0);
+  setTimeout(() => void tick(), first ?? 15_000).unref?.();
+}
+/** Asks the provider about these records once and saves what changed. Returns when to ask again (null = done). */
+async function refreshProviderPosts(directory: string, projectId: string, open: Post[], started: number): Promise<number | null> {
+  const due = open.filter((p) => p.status !== "scheduled" || !p.scheduledAt || Date.parse(p.scheduledAt) <= Date.now());
+  const bySender = new Map<string, Post[]>();
+  for (const p of due) bySender.set(p.senderId ?? "", [...(bySender.get(p.senderId ?? "") ?? []), p]);
+  let changed = false;
+  for (const [senderId, list] of bySender) {
+    const sender = await senders.get(senderId).catch(() => null);
+    if (!sender || !isProvider(sender.kind)) continue;
+    const key = await senders.key(sender.id).catch(() => "");
+    if (!key) continue;
+    const results = await pollProvider(sender.kind, key, list.map((p) => ({ app: p.app, id: p.externalId! }))).catch(() => []);
+    for (const x of results) {
+      const p = list.find((y) => y.app === x.app)!;
+      if (x.status === p.status && (x.url ?? p.url) === p.url && (x.scheduledAt ?? p.scheduledAt) === p.scheduledAt) continue;
+      const ref = { id: p.reviewId, packVersion: p.packVersion, exportId: p.exportId, apps: [p.app], again: true, senderKind: p.senderKind, ...(p.senderName ? { senderName: p.senderName, senderId: p.senderId } : {}), by: p.by, ...(p.agent ? { agent: p.agent } : {}) };
+      await recordPost(directory, ref, { app: x.app, status: x.status, ...(x.url ? { url: x.url } : {}), ...(x.error ? { error: x.error } : {}), ...(x.scheduledAt ? { scheduledAt: x.scheduledAt } : {}) }).catch((e) => console.error("record", e));
+      Object.assign(p, { status: x.status, ...(x.scheduledAt ? { scheduledAt: x.scheduledAt } : {}) });
+      changed = true;
+    }
+  }
+  if (changed) emit({ type: "posts", projectId });
+  return nextCheck(open.filter((p) => ["sending", "scheduled"].includes(p.status)), Date.now() - started);
+}
+/** Reopening a video's Publish tab picks up provider posts that finished while NamiCut was closed (at most once a minute). */
+const refreshedAt = new Map<string, number>();
+async function resumeProviderPosts(directory: string, projectId: string) {
+  if (Date.now() - (refreshedAt.get(projectId) ?? 0) < 60_000) return;
+  refreshedAt.set(projectId, Date.now());
+  const posts = (await readPosts(directory)).posts.filter((p) => p.externalId && isProvider(p.senderKind) && ["sending", "scheduled"].includes(p.status));
+  for (const id of new Set(posts.map((p) => p.reviewId))) if (!following.has(id)) {
+    const open = posts.filter((p) => p.reviewId === id);
+    const delay = await refreshProviderPosts(directory, projectId, open, Date.now());
+    if (delay !== null) followProvider(directory, projectId, id);
+  }
 }
 /** While NamiCut is open, asks the sender's statusUrl how things are going: every minute for an hour, then every 10 minutes for a day. */
 function followStatus(r: Review, sender: Sender, statusUrl: string) {
@@ -1075,6 +1136,20 @@ async function dispatch(
     case "publishingPreview": {
       // "See what NamiCut sends": the real payload for the open project's pack, or a sample.
       if (agent) throw new Error("Open Settings → Publishing in the app");
+      if (isProvider(a.sender?.kind)) {
+        // Upload-Post / Blotato: the request they get, for the open project's pack, or a sample.
+        const ps = { kind: a.sender.kind, name: String(a.sender.name || ""), profile: a.sender.profile ? String(a.sender.profile) : undefined, targets: a.sender.targets ?? {}, apps: (Array.isArray(a.sender.apps) ? a.sender.apps : []) as PageApp[] };
+        if (!ps.apps.length) return null;
+        let payload: ReviewPayload | null = null;
+        if (store.project) try {
+          const { pack } = await readPack(store.directory, (await readPage(store.directory)).madeFor);
+          const apps = pack.apps.filter((x) => x.on && ps.apps.includes(x.app)).map((x) => x.app);
+          if (pack.videoExportId && apps.length) payload = buildPayload(pack, { reviewId: "(set when you approve)", project: store.project.name, when: null, apps, videoFile: path.basename(await resolveExportPath(store.directory, pack.videoExportId)) });
+        } catch {}
+        payload ??= { reviewId: "(set when you approve)", project: "Sample video", when: null, video: { exportId: "sample", file: "video.mp4" }, cover: "cover.jpg",
+          posts: ps.apps.map((app) => ({ app, text: "Your caption for this app", ...(app === "youtube" || app === "pinterest" || app === "facebook" ? { title: "Your title" } : {}), ...(app === "youtube" || app === "tiktok" ? { privacy: "Public" } : {}) })) };
+        return providerPreview(ps, payload);
+      }
       if (!store.project) return null;
       const { pack } = await readPack(store.directory, (await readPage(store.directory)).madeFor);
       const apps = pack.apps.filter((x) => x.on && (!a.apps || a.apps.includes(x.app))).map((x) => x.app);
@@ -1113,7 +1188,7 @@ async function dispatch(
       r.status = "approved";
       r.approvedAt = new Date().toISOString();
       emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
-      if (r.senderKind === "custom" || r.senderKind === "webhook") void deliverReview(r).catch((e) => console.error("delivery", e));
+      if (r.senderKind !== "agent" && r.senderKind !== "manual") void deliverReview(r).catch((e) => console.error("delivery", e));
       return reviewView(r);
     }
     case "reviewCancel": {
@@ -1136,7 +1211,7 @@ async function dispatch(
       if (!store.project) throw new Error("Open a project first");
       if (!agent && a.projectId && a.projectId !== store.project.id) throw new Error("Project changed");
       const posts = (await readPosts(store.directory)).posts;
-      if (!agent) return posts;
+      if (!agent) { void resumeProviderPosts(store.directory, store.project.id).catch(() => {}); return posts; }
       const waiting = [...reviews.values()].filter((r) => r.projectId === store.project!.id && (r.status === "waiting" || (r.status === "approved" && r.senderKind === "agent")));
       return { projectId: store.project.id, posts, reviews: waiting.map((r) => ({ reviewId: r.id, status: r.status, apps: r.apps, when: r.when, requestedBy: r.requestedBy })) };
     }

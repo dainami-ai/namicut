@@ -5,7 +5,8 @@
 import { PAGE_APPS, blockText, type PageApp } from "./page";
 import { APP_RULES, type Pack } from "./publish-pack";
 
-export type SenderKindAll = "agent" | "manual" | "custom" | "webhook";
+export type SenderKindAll = "agent" | "manual" | "custom" | "webhook" | "upload-post" | "blotato";
+export const SENDER_KINDS: SenderKindAll[] = ["agent", "manual", "custom", "webhook", "upload-post", "blotato"];
 export const POST_STATUSES = ["sending", "scheduled", "live", "failed", "sent", "unknown"] as const;
 export type PostStatus = (typeof POST_STATUSES)[number];
 export type Post = {
@@ -15,7 +16,7 @@ export type Post = {
   packVersion: number;
   exportId: string;
   senderKind: SenderKindAll;
-  /** The saved sender's name ("My n8n"), for Your own API and Webhook. */
+  /** The saved sender's name ("My n8n"), for Your own API, Webhook, Upload-Post and Blotato. */
   senderName?: string;
   senderId?: string;
   by: "user" | "agent";
@@ -95,7 +96,7 @@ export function buildPayload(pack: Pack, opts: {
 
 export function validPost(p: any): Post {
   if (!p || !ID.test(p.id) || !PAGE_APPS.includes(p.app) || !ID.test(p.reviewId) || !ID.test(p.exportId)) throw new Error("Invalid post record");
-  if (!POST_STATUSES.includes(p.status) || !["agent", "manual", "custom", "webhook"].includes(p.senderKind) || !["user", "agent"].includes(p.by)) throw new Error("Invalid post record");
+  if (!POST_STATUSES.includes(p.status) || !SENDER_KINDS.includes(p.senderKind) || !["user", "agent"].includes(p.by)) throw new Error("Invalid post record");
   return p;
 }
 export type RecordInput = { app: PageApp; status: PostStatus; externalId?: string; url?: string; error?: string; scheduledAt?: string };
