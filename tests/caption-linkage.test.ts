@@ -4,6 +4,7 @@ import {
   apply,
   createProject,
   ticks,
+  duration,
   validate,
   type Project,
   type Command,
@@ -54,7 +55,7 @@ const screenClip = (p: Project) =>
 
 test("captions move with their linked source occurrence without moving another take's captions", () => {
   let p = captionedRecording();
-  p = edit(p, { type: "useTake", takeId: "recording" });
+  p = edit(p, { type: "useTake", takeId: "recording", start: duration(p) });
   p = edit(p, { type: "captions", assetId: "recording-mic" });
   const later = structuredClone(p.captions![1]);
   p = edit(p, {
@@ -119,7 +120,7 @@ test("split caption halves follow only their corresponding linked clip halves", 
 
 test("deleting a repeated take occurrence preserves captions belonging to the original", () => {
   let p = captionedRecording();
-  p = edit(p, { type: "useTake", takeId: "recording" });
+  p = edit(p, { type: "useTake", takeId: "recording", start: duration(p) });
   p = edit(p, { type: "captions", assetId: "recording-mic" });
   const original = structuredClone(p.captions![0]);
   const copy = p.clips.find(
@@ -242,7 +243,7 @@ test("take reordering carries captions for each source instance to its new posit
       },
     ],
   });
-  p = edit(p, { type: "useTake", takeId: "second-take" });
+  p = edit(p, { type: "useTake", takeId: "second-take", start: duration(p) });
   p = edit(p, {
     type: "transcript",
     assetId: "second-mic",

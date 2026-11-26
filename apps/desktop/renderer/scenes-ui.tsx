@@ -1,307 +1,362 @@
-import React, { useState, useEffect } from "react";
-import {
-  Project,
-  Command,
-  seconds,
-} from "../../../packages/project-core/index";
-import "./navigation-scenes.css";
-function Chevron({ open }: { open: boolean }) {
+import React, { useEffect, useRef, useState } from "react";
+import { type Command, type Project, type Scene, type Take, seconds } from "../../../packages/project-core/index";
+import { offBoard, sceneSpan, type SceneBoard } from "../../../packages/project-core/scenes";
+import "./scenes.css";
+
+const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
+export const clock = (us: number) => {
+  const s = Math.round(seconds(us));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+export const takeLength = (p: Project, t: Take) =>
+  Math.max(0, ...p.assets.filter((a) => t.assetIds.includes(a.id)).map((a) => (a.offset || 0) + a.duration));
+export const sceneTakes = (p: Project, scene: Scene) => p.takes.filter((t) => t.sceneId === scene.id);
+export const isActive = (p: Project, scene: Scene, t: Take) => scene.selectedTakeId === t.id && !!sceneSpan(p, scene);
+
+export const Svg = {
+  grip: <svg className="ico" width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="2.5" r="1.3"/><circle cx="7.5" cy="2.5" r="1.3"/><circle cx="2.5" cy="7" r="1.3"/><circle cx="7.5" cy="7" r="1.3"/><circle cx="2.5" cy="11.5" r="1.3"/><circle cx="7.5" cy="11.5" r="1.3"/></svg>,
+  right: <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>,
+  down: <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>,
+  out: <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 2.5h5.5V8M9.5 2.5 3 9"/></svg>,
+  pen: <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true"><path d="M2 10l.6-2.4L8 2.2 9.8 4 4.4 9.4z"/></svg>,
+  plus: <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M6 2v8M2 6h8"/></svg>,
+  more: <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="9.5" cy="6" r="1.1"/></svg>,
+};
+
+/** A take's picture: the screen recording's first frame with the camera as a small circle. */
+export function TakeThumb({ project, take }: { project: Project; take: Take }) {
+  const assets = project.assets.filter((a) => take.assetIds.includes(a.id));
+  const camera = assets.find((a) => a.kind === "video" && /camera/i.test(a.name));
+  const screen = assets.find((a) => a.kind === "video" && a !== camera) || camera;
   return (
-    <svg
-      className={open ? "is-open" : ""}
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m9 5 7 7-7 7" />
-    </svg>
+    <>
+      {screen ? <video className="s" src={media(screen.id) + "#t=0.5"} preload="metadata" muted tabIndex={-1} /> : <span className="s audio">Audio</span>}
+      {camera && camera !== screen && <video className="c" src={media(camera.id) + "#t=0.5"} preload="metadata" muted tabIndex={-1} />}
+    </>
   );
 }
-function Arrow({ right = false }: { right?: boolean }) {
+
+/** Text that becomes a field on double-click or the pencil. Enter saves, Esc cancels, an empty name is refused. */
+export function InlineName({ value, label, onSave, className = "", pencil = true, disabled = false, children }: {
+  value: string; label: string; onSave: (v: string) => unknown; className?: string; pencil?: boolean; disabled?: boolean;
+  children?: (start: () => void) => React.ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    if (editing) input.current?.select();
+  }, [editing]);
+  const start = () => {
+    if (disabled) return;
+    done.current = false;
+    setEditing(true);
+  };
+  // Enter saves, Esc and an empty name keep the old name. Saves once, whether by key or by leaving the field.
+  const finish = (v?: string) => {
+    if (done.current) return;
+    done.current = true;
+    setEditing(false);
+    const name = v?.trim();
+    if (name && name !== value) void onSave(name);
+  };
+  if (editing)
+    return (
+      <input
+        ref={input}
+        autoFocus
+        className={`inline-name ${className}`}
+        aria-label={label}
+        defaultValue={value}
+        maxLength={80}
+        title="Enter saves · Esc cancels"
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") finish(e.currentTarget.value);
+          if (e.key === "Escape") finish();
+        }}
+        onBlur={(e) => finish(e.currentTarget.value)}
+      />
+    );
   return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      style={{ transform: right ? "rotate(180deg)" : undefined }}
-    >
-      <path d="M19 12H5m6-6-6 6 6 6" />
-    </svg>
+    <>
+      <strong className={className} title={value} onDoubleClick={(e) => { e.stopPropagation(); start(); }}>{value}</strong>
+      {pencil && !disabled && (
+        <button className="pen" aria-label={`Rename ${value}`} title="Rename" onClick={(e) => { e.stopPropagation(); start(); }}>{Svg.pen}</button>
+      )}
+      {children?.(start)}
+    </>
   );
 }
-export function Scenes({
-  project,
-  selected,
-  onSelect,
-  onRecord,
-  edit,
-  busy,
-  compact = false,
-  captureSetup = false,
-}: {
+
+/** Drag a scene by its grip. Returns the props for the list items and the current drop slot. */
+export function useSceneDrag(order: Scene[], onMove: (id: string, index: number) => void, disabled: boolean) {
+  const [drag, setDrag] = useState<{ id: string; dy: number; y0: number; to: number } | null>(null);
+  const current = useRef(drag);
+  current.current = drag;
+  const items = useRef(new Map<string, HTMLElement>());
+  useEffect(() => {
+    if (!drag) return;
+    const move = (e: PointerEvent) => {
+      const rects = order.map((s) => items.current.get(s.id)?.getBoundingClientRect()).filter((r): r is DOMRect => !!r);
+      let to = rects.findIndex((r) => e.clientY < r.top + r.height / 2);
+      if (to < 0) to = rects.length;
+      setDrag((d) => d && { ...d, dy: e.clientY - d.y0, to });
+    };
+    const up = () => {
+      const d = current.current;
+      setDrag(null);
+      if (!d) return;
+      const from = order.findIndex((s) => s.id === d.id);
+      const index = d.to > from ? d.to - 1 : d.to;
+      if (index !== from) onMove(d.id, index);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [!!drag, order]);
+  const ref = (id: string) => (el: HTMLElement | null) => {
+    if (el) items.current.set(id, el);
+    else items.current.delete(id);
+  };
+  const grip = (id: string) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (disabled || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDrag({ id, dy: 0, y0: e.clientY, to: order.findIndex((s) => s.id === id) });
+    },
+  });
+  return { drag, ref, grip };
+}
+
+type ListProps = {
   project: Project;
+  board: SceneBoard | null;
   selected: string;
   onSelect: (id: string) => void;
-  onRecord: () => void;
+  /** Starts a recording of this scene now (select + countdown). */
+  onRecord: (sceneId: string) => void;
+  canRecord: boolean;
+  onRename: (scene: Scene, name: string) => void;
+  onMove: (id: string, index: number) => void;
   edit: (c: Command) => Promise<any>;
   busy: boolean;
-  compact?: boolean;
-  captureSetup?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(
-    () => !compact || localStorage.getItem("scenesExpanded") !== "false",
-  );
-  useEffect(() => {
-    if (captureSetup) setExpanded(false);
-  }, [captureSetup]);
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
-  async function addScene() {
-    const v = await edit({
-      type: "scene",
-      name: `Scene ${(project.scenes?.length || 0) + 1}`,
-    });
-    if (v?.project) {
-      const id = v.project.scenes.at(-1).id;
-      onSelect(id);
-      setClosed((c) => ({ ...c, [id]: false }));
-      setExpanded(true);
-    }
-  }
+  freshTake?: string;
+  onOpenPage: () => void;
+};
+
+/** Record window: the scenes, each with its line, a Record tile and its takes on one grid. */
+export function RecordScenes(props: ListProps) {
+  const { project, board, selected, onSelect, onRecord, canRecord, onRename, onMove, edit, busy, freshTake, onOpenPage } = props;
+  const scenes = project.scenes || [];
+  const quick = !board && scenes.length === 1;
+  const { drag, ref, grip } = useSceneDrag(scenes, onMove, busy || quick);
   return (
-    <section
-      className={`nami-scenes-panel ${compact ? "is-compact" : "is-studio"} ${expanded ? "is-expanded" : "is-collapsed"}`}
-      aria-label="Recording scenes"
-    >
-      <div className="nami-scenes-heading">
-        <button
-          className="nami-scenes-toggle"
-          aria-expanded={expanded}
-          onClick={() => {
-            setExpanded(!expanded);
-            if (compact)
-              localStorage.setItem("scenesExpanded", String(!expanded));
-          }}
-        >
-          <Chevron open={expanded} />
-          <span>Scenes</span>
-          <span className="scene-count">{project.scenes?.length || 0}</span>
-        </button>
-        <button
-          className="nami-scene-add"
-          disabled={busy}
-          onClick={() => void addScene()}
-          title="Add scene"
-          aria-label="Add scene"
-        >
-          ＋
-        </button>
+    <>
+      <div className="st-head">
+        <h2>{quick ? "Takes" : "Scenes"}</h2>
+        <span className="muted">{drag ? "Drop to move the scene" : board ? "From your Page" : quick ? "Quick recording" : "In NamiCut"}</span>
+        {!quick && <button className="lbtn push" onClick={onOpenPage}>{board ? "Edit on Page" : "Plan on Page"} {Svg.out}</button>}
       </div>
-      {expanded && (
-        <div className="nami-scene-collection">
-          {project.scenes?.map((scene) => {
-            const takes = project.takes
-              .filter((t) => t.sceneId === scene.id)
-              .map((t) => {
-                const assets = project.assets.filter((a) =>
-                  t.assetIds.includes(a.id),
-                );
-                const clips = project.clips.filter(
-                  (c) => c.assetId && t.assetIds.includes(c.assetId),
-                );
-                return {
-                  ...t,
-                  assets,
-                  used: !!clips.length,
-                  first: clips.length
-                    ? Math.min(...clips.map((c) => c.start))
-                    : Infinity,
-                };
-              })
-              .sort((a, b) => a.first - b.first);
-            const activeTakes = takes.filter((t) => t.used),
-              isOpen = !closed[scene.id];
-            return (
-              <section
-                className={`nami-scene-card ${selected === scene.id ? "is-selected" : ""}`}
-                key={scene.id}
+      <div className="st-list" data-m="scene-list">
+        {scenes.map((scene, i) => {
+          const takes = sceneTakes(project, scene).filter((t) => !t.archived);
+          const archived = sceneTakes(project, scene).length - takes.length;
+          const lifted = drag?.id === scene.id;
+          return (
+            <React.Fragment key={scene.id}>
+              {drag && drag.to === i && !lifted && <div className="st-drop" />}
+              <article
+                ref={ref(scene.id)}
+                className={`st-scene ${selected === scene.id ? "sel" : ""} ${lifted ? "lift" : ""}`}
+                style={lifted ? { transform: `translateY(${drag!.dy}px)` } : undefined}
+                aria-current={selected === scene.id ? "true" : undefined}
+                onClick={() => onSelect(scene.id)}
               >
-                <div className="nami-scene-header">
+                <span className={`st-grip ${quick ? "hidden" : ""}`} title="Drag to reorder" {...grip(scene.id)}>{Svg.grip}</span>
+                <span className="st-num">{i + 1}</span>
+                <div className="st-top">
+                  <InlineName value={scene.name} label="Scene name" disabled={busy} onSave={(v) => onRename(scene, v)} />
+                  {scene.onScreen && <span className="hint">{scene.onScreen}</span>}
+                  {offBoard(scene, board) && <span className="hint warn">Not on the Page</span>}
+                  <span className="count">
+                    {takes.length ? `${takes.length} ${takes.length > 1 ? "takes" : "take"}` : "No takes yet"}
+                    {archived ? ` · ${archived} archived` : ""}
+                  </span>
+                </div>
+                {!quick && (
+                  <p className={`st-spoken ${scene.script ? "" : "none"}`} title={scene.script}>
+                    {scene.script ? `“${scene.script}”` : "No spoken line yet. Add one on the Page."}
+                  </p>
+                )}
+                <div className="st-takes">
                   <button
-                    className="scene-disclosure"
-                    aria-label={`${isOpen ? "Collapse" : "Expand"} ${scene.name}`}
-                    aria-expanded={isOpen}
-                    onClick={() => {
-                      setClosed((c) => ({ ...c, [scene.id]: isOpen }));
-                      onSelect(scene.id);
-                    }}
-                  >
-                    <Chevron open={isOpen} />
-                  </button>
-                  <input
-                    aria-label="Scene name"
-                    key={scene.name}
-                    defaultValue={scene.name}
-                    disabled={busy}
-                    onFocus={() => onSelect(scene.id)}
-                    onKeyDown={(e) => {
+                    className="st-rec"
+                    disabled={!canRecord || busy}
+                    title={canRecord ? `Record ${scene.name} now` : "Choose a screen to record first"}
+                    onClick={(e) => {
                       e.stopPropagation();
-                      if (e.key === "Enter") e.currentTarget.blur();
-                      if (e.key === "Escape") {
-                        e.currentTarget.value = scene.name;
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    onBlur={(e) => {
-                      if (
-                        e.target.value.trim() &&
-                        e.target.value !== scene.name
-                      )
-                        void edit({
-                          type: "scene",
-                          id: scene.id,
-                          name: e.target.value,
-                        });
-                    }}
-                  />
-                  <span className="scene-count">{takes.length}</span>
-                  <button
-                    className="nami-scene-record"
-                    disabled={busy}
-                    onClick={() => {
-                      onSelect(scene.id);
-                      onRecord();
+                      onRecord(scene.id);
                     }}
                   >
-                    <span className="scene-record-dot" />
-                    Record
+                    <span className="dot" />Record
                   </button>
+                  {takes.map((t) => {
+                    const active = isActive(project, scene, t);
+                    return (
+                      <figure key={t.id} className={`st-take ${active ? "active" : ""}`}>
+                        <div className="st-thumb">
+                          <TakeThumb project={project} take={t} />
+                          {active ? <span className="st-badge">In video</span> : t.id === freshTake ? <span className="st-badge new">New</span> : null}
+                        </div>
+                        <figcaption className="st-cap">
+                          <InlineName value={t.name} label="Take name" pencil={false} disabled={busy}
+                            onSave={(name) => edit({ type: "takeRename", id: t.id, name })} />
+                          <span className="d">{clock(takeLength(project, t))}</span>
+                        </figcaption>
+                      </figure>
+                    );
+                  })}
+                </div>
+              </article>
+            </React.Fragment>
+          );
+        })}
+        {drag && drag.to === scenes.length && <div className="st-drop" />}
+        {quick ? (
+          <div className="st-card st-hintcard">
+            <div className="t">
+              <strong>Making a video with parts?</strong>
+              <span>Write a Scene board on the Page. Each row becomes a scene here.</span>
+            </div>
+            <div className="st-pair">
+              <button onClick={onOpenPage}>Open Page</button>
+              <button disabled={busy} onClick={() => void edit({ type: "scene", name: `Scene ${scenes.length + 1}` })}>Add scene</button>
+            </div>
+          </div>
+        ) : (
+          <button className="st-add" disabled={busy} onClick={() => void edit({ type: "scene", name: `Scene ${scenes.length + 1}` })}>
+            {Svg.plus}Add scene
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Editor Scenes panel: one list, the active take per scene, takes on expand, files folded away. */
+export function ScenesPanel(props: ListProps & { onImport: () => void; files: React.ReactNode; fileCount: number }) {
+  const { project, board, selected, onSelect, onRecord, onRename, onMove, edit, busy, onOpenPage, onImport, files, fileCount } = props;
+  const scenes = project.scenes || [];
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [archivedOpen, setArchivedOpen] = useState<Record<string, boolean>>({});
+  const [menu, setMenu] = useState("");
+  const [filesOpen, setFilesOpen] = useState(() => localStorage.getItem("nami.scenes.files") === "open");
+  const { drag, ref, grip } = useSceneDrag(scenes, onMove, busy);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu("");
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [menu]);
+  const expanded = (s: Scene) => open[s.id] ?? s.id === selected;
+  return (
+    <div className="layout-panel sp" data-m="panel">
+      <div className="layout-panel-heading"><h2>SCENES</h2></div>
+      <div className="sp-pair">
+        <button className="primary" disabled={busy} onClick={() => onRecord(selected)}><span className="dot" />Record</button>
+        <button disabled={busy} onClick={onImport}>{Svg.plus}Import</button>
+      </div>
+      <div className="sp-sub">
+        <span>{drag ? "Drop to move the scene" : board ? "From your Page" : "In NamiCut"}</span>
+        <button onClick={onOpenPage}>{board ? "Edit on Page" : "Plan on Page"} {Svg.out}</button>
+      </div>
+      <div className="sp-list">
+        {scenes.map((scene, i) => {
+          const all = sceneTakes(project, scene), takes = all.filter((t) => !t.archived), gone = all.filter((t) => t.archived);
+          const active = all.find((t) => isActive(project, scene, t));
+          const isOpen = expanded(scene), lifted = drag?.id === scene.id;
+          const span = sceneSpan(project, scene);
+          return (
+            <React.Fragment key={scene.id}>
+              {drag && drag.to === i && !lifted && <div className="sp-drop" />}
+              <div ref={ref(scene.id)} className={`sp-scene ${selected === scene.id ? "sel" : ""} ${lifted ? "lift" : ""}`}
+                style={lifted ? { transform: `translate(8px, ${drag!.dy}px)` } : undefined}>
+                <div className="sp-row" onClick={() => { onSelect(scene.id); setOpen((o) => ({ ...o, [scene.id]: !isOpen })); }}>
+                  <span className="g" title="Drag to reorder" {...grip(scene.id)}>{Svg.grip}</span>
+                  <span className="n">{i + 1}</span>
+                  <div className="sp-name">
+                    <span className="sp-name-row">
+                      <InlineName value={scene.name} label="Scene name" disabled={busy} onSave={(v) => onRename(scene, v)} />
+                    </span>
+                    <span>
+                      {offBoard(scene, board) ? "Not on the Page · " : ""}
+                      {active ? `${active.name}${takes.length > 1 ? ` · ${takes.length} takes` : ` · ${clock(span ? span.end - span.start : takeLength(project, active))}`}` : takes.length ? `${takes.length} spare ${takes.length > 1 ? "takes" : "take"}` : "Not recorded"}
+                    </span>
+                  </div>
+                  <button className="c" aria-label={`${isOpen ? "Collapse" : "Expand"} ${scene.name}`} aria-expanded={isOpen}
+                    onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [scene.id]: !isOpen })); }}>{isOpen ? Svg.down : Svg.right}</button>
                 </div>
                 {isOpen && (
-                  <div className="nami-takes">
-                    {takes.map((t) => {
-                      const video = t.assets.find((a) => a.kind === "video"),
-                        length = Math.max(
-                          0,
-                          ...t.assets.map((a) => a.duration + (a.offset || 0)),
-                        ),
-                        order = activeTakes.findIndex((a) => a.id === t.id);
+                  <div className="sp-takes">
+                    {[...takes, ...(archivedOpen[scene.id] ? gone : [])].map((t) => {
+                      const on = isActive(project, scene, t);
                       return (
-                        <div
-                          className={`nami-take ${t.used ? "is-used" : ""}`}
-                          key={t.id}
-                        >
-                          <div className="nami-take-preview">
-                            {video ? (
-                              <video
-                                src={`nami-media://asset/${video.id}`}
-                                preload="metadata"
-                                muted
-                              />
-                            ) : (
-                              <span>Audio</span>
-                            )}
-                            <span className="nami-take-duration">
-                              {Math.floor(seconds(length) / 60)}:
-                              {String(
-                                Math.floor(seconds(length) % 60),
-                              ).padStart(2, "0")}
+                        <div className={`sp-take ${t.archived ? "archived" : ""}`} key={t.id}>
+                          <div className="sp-th"><TakeThumb project={project} take={t} /></div>
+                          <div className="t">
+                            <span className="sp-name-row">
+                              <InlineName value={t.name} label="Take name" disabled={busy}
+                                onSave={(name) => edit({ type: "takeRename", id: t.id, name })}>
+                                {() => (
+                                  <button className="more" aria-label={`More for ${t.name}`} title="More" aria-expanded={menu === t.id}
+                                    onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setMenu(menu === t.id ? "" : t.id); }}>{Svg.more}</button>
+                                )}
+                              </InlineName>
                             </span>
-                          </div>
-                          <div className="nami-take-title">
-                            <span title={t.name}>{t.name}</span>
-                            {t.used && (
-                              <span
-                                className="take-on-timeline"
-                                title="Included on timeline"
-                              >
-                                ✓
-                              </span>
+                            <span>{clock(takeLength(project, t))}{t.edit ? " · own cuts" : ""}</span>
+                            {menu === t.id && (
+                              <div className="sp-menu" role="menu" onPointerDown={(e) => e.stopPropagation()}>
+                                {t.edit && !on && <button role="menuitem" onClick={() => { setMenu(""); void edit({ type: "takeEditReset", takeId: t.id }); }}>Start from the full take</button>}
+                                {!on && <button role="menuitem" onClick={() => { setMenu(""); void edit({ type: "takeArchive", id: t.id, archived: !t.archived }); }}>{t.archived ? "Restore" : "Archive"}</button>}
+                                {on && <span className="sp-menu-note">In the video. Use another take to archive it.</span>}
+                              </div>
                             )}
                           </div>
-                          <div className="nami-take-actions">
-                            <button
-                              className="take-add"
-                              disabled={busy}
-                              title={
-                                t.used
-                                  ? "Append another copy of this take"
-                                  : "Append this take to the timeline"
-                              }
-                              onClick={() =>
-                                void edit({ type: "useTake", takeId: t.id })
-                              }
-                            >
-                              {t.used ? "Add again" : "Add to edit"}
-                            </button>
-                            {t.used && (
-                              <>
-                                <button
-                                  disabled={busy || order <= 0}
-                                  title="Move take earlier"
-                                  aria-label={`Move ${t.name} earlier`}
-                                  onClick={() =>
-                                    void edit({
-                                      type: "moveTake",
-                                      takeId: t.id,
-                                      direction: "earlier",
-                                    })
-                                  }
-                                >
-                                  <Arrow />
-                                </button>
-                                <button
-                                  disabled={
-                                    busy || order >= activeTakes.length - 1
-                                  }
-                                  title="Move take later"
-                                  aria-label={`Move ${t.name} later`}
-                                  onClick={() =>
-                                    void edit({
-                                      type: "moveTake",
-                                      takeId: t.id,
-                                      direction: "later",
-                                    })
-                                  }
-                                >
-                                  <Arrow right />
-                                </button>
-                              </>
-                            )}
-                          </div>
+                          {on ? <span className="sp-inuse">In video</span>
+                            : t.archived ? <button disabled={busy} onClick={() => edit({ type: "takeArchive", id: t.id, archived: false })}>Restore</button>
+                            : <button disabled={busy} title="Swap this take into the scene. Each take keeps its own cuts." onClick={() => edit({ type: "useTake", takeId: t.id })}>Use</button>}
                         </div>
                       );
                     })}
-                    {!takes.length && (
-                      <button
-                        className="nami-empty-take"
-                        disabled={busy}
-                        onClick={() => {
-                          onSelect(scene.id);
-                          onRecord();
-                        }}
-                      >
-                        ＋ Record first take
+                    {!takes.length && !gone.length && (
+                      <button className="sp-arch" disabled={busy} onClick={() => onRecord(scene.id)}>Record this scene</button>
+                    )}
+                    {gone.length > 0 && (
+                      <button className="sp-arch" onClick={() => setArchivedOpen((o) => ({ ...o, [scene.id]: !o[scene.id] }))}>
+                        {archivedOpen[scene.id] ? "Hide archived" : `Show archived (${gone.length})`}
                       </button>
                     )}
                   </div>
                 )}
-              </section>
-            );
-          })}
-        </div>
-      )}
-    </section>
+              </div>
+            </React.Fragment>
+          );
+        })}
+        {drag && drag.to === scenes.length && <div className="sp-drop" />}
+      </div>
+      <div className="sp-files">
+        <button className="h" aria-expanded={filesOpen} onClick={() => { localStorage.setItem("nami.scenes.files", filesOpen ? "closed" : "open"); setFilesOpen(!filesOpen); }}>
+          <span>{filesOpen ? Svg.down : Svg.right}</span><strong>Files</strong><span className="muted">{fileCount}</span>
+        </button>
+        {filesOpen && files}
+      </div>
+    </div>
   );
 }

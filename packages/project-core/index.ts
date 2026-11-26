@@ -6,6 +6,7 @@ import {
   clipQuiet,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
+import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
 import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
 import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
@@ -128,7 +129,38 @@ export type Caption = {
   /** Present only while the cue still follows generated transcript wording. */
   wordIds?: string[];
 };
-export type Scene = { id: string; name: string; selectedTakeId?: string };
+export type Scene = {
+  id: string;
+  name: string;
+  /** The take whose clips are on the timeline for this scene. */
+  selectedTakeId?: string;
+  /** The clip instance on the timeline for this scene (its span). A user's copy elsewhere is not the scene. */
+  instanceId?: string;
+  /** Link to a Page scene-board row. Absent = a NamiCut-only scene (quick recording, older projects). */
+  board?: { blockId: string; rowId: string };
+  /** Snapshot of the row's Spoken / On screen text, refreshed from the Page. */
+  script?: string;
+  onScreen?: string;
+};
+/** A take's own edit while it is not on the timeline (option A). Times are relative to the scene start. */
+export type TakeEdit = {
+  length: number;
+  clips: Clip[];
+  layouts: LayoutSegment[];
+  captions: Caption[];
+  savedAt: string;
+};
+export type Take = {
+  id: string;
+  name: string;
+  assetIds: string[];
+  sceneId?: string;
+  capture?: TakeCapture;
+  /** Hidden under "Archived"; never deleted. */
+  archived?: boolean;
+  createdAt?: string;
+  edit?: TakeEdit;
+};
 export type LayoutSource = {
   rect: Rect;
   crop?: Rect;
@@ -178,8 +210,10 @@ export type Project = {
     hidden?: boolean;
   }[];
   assets: Asset[];
-  takes: { id: string; name: string; assetIds: string[]; sceneId?: string; capture?: TakeCapture }[];
+  takes: Take[];
   scenes?: Scene[];
+  /** Record window teleprompter. Absent = on when the scene has a Spoken line, 150 words a minute. */
+  teleprompter?: { on: boolean; wpm: number };
   captions?: Caption[];
   captionsEnabled?: boolean;
   layouts?: LayoutSegment[];
@@ -232,7 +266,15 @@ export type Command =
   | { type: "zoomStyle"; value: Partial<ZoomStyle> }
   | { type: "cursorStyle"; value: Partial<CursorStyle> | null }
   | { type: "scene"; id?: string; name: string }
+  /** Without `start`: swap this take into its scene in place. With `start`: add a copy there (old behaviour). */
   | { type: "useTake"; takeId: string; start?: number }
+  | { type: "takeRename"; id: string; name: string }
+  | { type: "takeArchive"; id: string; archived: boolean }
+  | { type: "takeEditReset"; takeId: string }
+  | { type: "moveScene"; id: string; index: number }
+  | { type: "sceneRemove"; id: string }
+  | { type: "scenesSync"; board: SceneBoard }
+  | { type: "teleprompter"; on?: boolean; wpm?: number }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
   | { type: "link"; ids: string[]; linked: boolean }
   | {
@@ -359,7 +401,7 @@ export function createProject(name = "Untitled video"): Project {
     ],
     assets: [],
     takes: [],
-    scenes: [{ id: uid(), name: "Scene 1" }],
+    scenes: [{ id: uid(), name: "Recording" }],
     captions: [],
     captionsEnabled: true,
     clips: [],
@@ -418,6 +460,8 @@ export function upgradeProject(project: Project): Project {
     }
   }
   migratePunches(p);
+  inferSceneLinks(p);
+  cleanTakeEdits(p);
   for (const caption of p.captions) {
     if (caption.assetId) continue;
     const candidates = p.clips.filter(
@@ -601,11 +645,21 @@ export function validate(p: Project): void {
           c.wordIds.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id)))),
       "Invalid caption",
     );
-  for (const scene of p.scenes || [])
+  for (const scene of p.scenes || []) {
     assert(
       typeof scene.name === "string" && scene.name.trim().length > 0,
       "Invalid scene",
     );
+    assert(scene.board === undefined || (typeof scene.board.blockId === "string" && typeof scene.board.rowId === "string"), "Invalid scene board link");
+    for (const v of [scene.script, scene.onScreen, scene.instanceId, scene.selectedTakeId])
+      assert(v === undefined || (typeof v === "string" && v.length <= 2000), "Invalid scene");
+  }
+  for (const t of p.takes) {
+    assert(t.archived === undefined || typeof t.archived === "boolean", "Invalid take");
+    assert(t.edit === undefined || (Array.isArray(t.edit.clips) && Array.isArray(t.edit.layouts) && Array.isArray(t.edit.captions) && time(t.edit.length)), "Invalid saved take edit");
+  }
+  if (p.teleprompter !== undefined)
+    assert(typeof p.teleprompter.on === "boolean" && Number.isInteger(p.teleprompter.wpm) && p.teleprompter.wpm >= 80 && p.teleprompter.wpm <= 240, "Invalid teleprompter setting");
   for (const a of p.assets) {
     assert(
       time(a.duration) &&
@@ -1121,12 +1175,70 @@ export function apply(
       }
       break;
     case "scene": {
-      assert(command.name.trim().length > 0, "Scene name cannot be empty");
+      const name = typeof command.name === "string" ? command.name.trim() : "";
+      assert(name.length > 0, "Scene name cannot be empty");
+      assert(name.length <= 80, "Scene names are up to 80 characters");
       const scene = p.scenes!.find((s) => s.id === command.id);
       if (command.id) {
         assert(scene, "Scene not found");
-        scene.name = command.name.trim();
-      } else p.scenes!.push({ id: uid(), name: command.name.trim() });
+        scene.name = name;
+      } else p.scenes!.push({ id: uid(), name });
+      break;
+    }
+    case "takeRename": {
+      const take = p.takes.find((t) => t.id === command.id);
+      assert(take, "Take not found");
+      const name = typeof command.name === "string" ? command.name.trim() : "";
+      assert(name.length > 0, "Take name cannot be empty");
+      assert(name.length <= 80, "Take names are up to 80 characters");
+      take.name = name;
+      break;
+    }
+    case "takeArchive": {
+      const take = p.takes.find((t) => t.id === command.id);
+      assert(take, "Take not found");
+      const scene = p.scenes!.find((s) => s.id === take.sceneId);
+      assert(!command.archived || scene?.selectedTakeId !== take.id || !sceneSpan(p, scene), "Use another take first");
+      if (command.archived) take.archived = true;
+      else delete take.archived;
+      break;
+    }
+    case "takeEditReset": {
+      const take = p.takes.find((t) => t.id === command.takeId);
+      assert(take, "Take not found");
+      const scene = p.scenes!.find((s) => s.id === take.sceneId);
+      assert(scene?.selectedTakeId !== take.id || !sceneSpan(p, scene), "This take is in the video; edit it on the timeline");
+      delete take.edit;
+      break;
+    }
+    case "moveScene":
+      moveScene(p, command.id, command.index);
+      break;
+    case "sceneRemove": {
+      const scene = p.scenes!.find((s) => s.id === command.id);
+      assert(scene, "Scene not found");
+      assert(!p.takes.some((t) => t.sceneId === scene.id), "Archive its takes first");
+      assert(p.scenes!.length > 1, "A video keeps at least one scene");
+      p.scenes = p.scenes!.filter((s) => s !== scene);
+      break;
+    }
+    case "scenesSync": {
+      const b = command.board;
+      assert(b && typeof b.blockId === "string" && Array.isArray(b.rows) && b.rows.length <= 50, "Invalid scene board");
+      for (const r of b.rows)
+        assert(typeof r.rowId === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(r.rowId) && typeof r.spoken === "string" && r.spoken.length <= 2000 &&
+          typeof (r.onScreen ?? "") === "string" && (r.onScreen ?? "").length <= 2000 && (r.name === undefined || (typeof r.name === "string" && r.name.length <= 2000)),
+          "Invalid scene board row");
+      // Nothing to change: no new revision, no undo step.
+      if (!syncScenes(p, { blockId: b.blockId, nameColumn: !!b.nameColumn, rows: b.rows.map((r) => ({ ...r, number: String(r.number ?? ""), onScreen: r.onScreen ?? "" })) }))
+        return project;
+      break;
+    }
+    case "teleprompter": {
+      const wpm = command.wpm ?? p.teleprompter?.wpm ?? 150;
+      assert(Number.isInteger(wpm) && wpm >= 80 && wpm <= 240, "Teleprompter speed is 80 to 240 words a minute");
+      assert(command.on === undefined || typeof command.on === "boolean", "Invalid teleprompter setting");
+      p.teleprompter = { on: command.on ?? p.teleprompter?.on ?? true, wpm };
       break;
     }
     case "useTake": {
@@ -1134,7 +1246,11 @@ export function apply(
       assert(take, "Take not found");
       const scene = p.scenes!.find((s) => s.id === take.sceneId);
       assert(scene, "Scene not found");
-      const at = command.start ?? duration(p);
+      if (command.start === undefined) {
+        useTakeInPlace(p, take, (id, start) => assetClip(p, id, start), duration(p));
+        break;
+      }
+      const at = command.start;
       assert(time(at), "Invalid insertion time");
       const instanceId = uid();
       p.clips.push(
@@ -1504,7 +1620,10 @@ export function apply(
         for(const c of clips)c.assetId=asset.id;
         // Removed pieces restore with the new file when it covers them.
         for(const r of p.removedMedia||[])for(const c of r.clips)if(c.assetId===from&&c.in+Math.round(c.duration*(c.speed??1))<=asset.duration+1)c.assetId=asset.id;
-        for(const t of p.takes){t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);for(const s of t.capture?.sources||[])if(s.assetId===from)s.assetId=asset.id;}
+        for(const t of p.takes){t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);for(const s of t.capture?.sources||[])if(s.assetId===from)s.assetId=asset.id;
+          // A spare take's saved cuts follow the new file, and are dropped where it is too short.
+          if(t.edit){for(const c of t.edit.clips)if(c.assetId===from)c.assetId=asset.id;for(const c of t.edit.captions)if(c.assetId===from)c.assetId=asset.id;
+            if(t.edit.clips.some(c=>c.assetId===asset.id&&c.in+Math.round(c.duration*(c.speed??1))>asset.duration+1))delete t.edit;}}
         if(command.transcript==="carry") {
           for(const w of p.transcript)if(w.assetId===from)w.assetId=asset.id;
           for(const c of p.captions||[])if(c.assetId===from)c.assetId=asset.id;
@@ -1523,10 +1642,11 @@ export function apply(
         ? p.scenes!.find((s) => s.id === command.sceneId)
         : p.scenes![0];
       if (command.sceneId) assert(scene, "Scene not found");
-      const insertTake =
-        !command.takeId || !p.takes.some((t) => t.sceneId === scene?.id);
+      // A recording goes into its scene's place when the scene is not on the timeline yet; otherwise it is a spare take.
+      const insertTake = !command.takeId || !scene || !sceneSpan(p, scene);
       if (command.takeId)
         p.takes.push({
+          createdAt: new Date().toISOString(),
           id: command.takeId,
           name:
             command.takeName ||
@@ -1535,10 +1655,12 @@ export function apply(
           assetIds: command.assets.map((a) => a.id),
           ...(command.capture ? { capture: command.capture } : {}),
         });
-      if (command.takeId && insertTake && scene)
-        scene.selectedTakeId = command.takeId;
+      if (command.takeId && insertTake && scene && command.insert !== false) {
+        const take = p.takes.find((t) => t.id === command.takeId)!;
+        insertTakeAt(p, scene, take, command.assets.map((a) => assetClip(p, a.id, a.offset || 0)), at);
+      } else if (command.takeId && insertTake && scene) scene.selectedTakeId = command.takeId;
       for (const a of command.assets) {
-        if (!insertTake || command.insert === false) continue;
+        if (!insertTake || command.insert === false || (command.takeId && scene)) continue;
         const clip = assetClip(p, a.id, at + (a.offset || 0));
         if (command.takeId) {
           clip.instanceId = command.takeId;

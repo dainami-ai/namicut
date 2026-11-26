@@ -31,6 +31,8 @@ export type Block = {
   title?: string; // toggle, link
   rows?: string[][]; // table
   header?: boolean; // table
+  /** table: one stable id per data row (header excluded), so scenes stay linked to their row. */
+  rowIds?: string[];
   path?: string; // image, video, file: "page-files/…", "asset:<id>" or "export:<id>"
   name?: string; // image, video, file: the original file name
   caption?: string; // image, video, file
@@ -61,7 +63,7 @@ const MEDIA_TYPES: BlockType[] = ["image", "video", "file"];
 const FIELDS: Record<BlockType, (keyof Block)[]> = {
   text: ["text"], heading: ["text", "level"], callout: ["text", "icon"],
   list: ["items", "ordered"], checklist: ["checks"], toggle: ["title", "text"],
-  table: ["rows", "header"], divider: [],
+  table: ["rows", "header", "rowIds"], divider: [],
   image: ["path", "name", "caption"], video: ["path", "name", "caption"], file: ["path", "name", "caption"],
   link: ["url", "title"],
 };
@@ -123,6 +125,10 @@ export function cleanBlock(b: any): Block {
     out.rows = rows.map((r: unknown[]) => r.map((c) => str(c, LIMITS.cell, "Table cell")));
     out.header = b.header ?? true;
     if (typeof out.header !== "boolean") throw new Error("Table header must be true or false");
+    // Row ids that no longer line up with the rows are dropped (alignRowIds re-matches them on save).
+    const ids = b.rowIds;
+    if (Array.isArray(ids) && ids.length === out.rows.length - (out.header ? 1 : 0) && new Set(ids).size === ids.length &&
+      ids.every((id: unknown) => typeof id === "string" && ID.test(id))) out.rowIds = [...ids];
   }
   if (MEDIA_TYPES.includes(t)) {
     out.path = str(b.path, 260, "Media path");
@@ -153,6 +159,30 @@ export function validatePage(v: any): Page {
   const page: Page = { schemaVersion: 1, version: v.version, updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : "", madeFor, blocks };
   if (JSON.stringify(page).length > LIMITS.bytes) throw new Error("The page is too big (max 2 MB). Move large text into a file block.");
   return page;
+}
+/**
+ * Keeps table row ids lined up after rows change. Ids that still line up are kept; otherwise each new row takes the
+ * id of an unused old row with the same cells, then the old row at the same place, else a new id.
+ */
+export function alignRowIds<T extends Partial<Block>>(before: Partial<Block> | undefined, next: T): T {
+  if (next.type !== "table" || !Array.isArray(next.rows) || !next.rows.length) return next;
+  const data = (b: Partial<Block>) => (b.rows || []).slice(b.header ?? true ? 1 : 0);
+  const rows = data(next);
+  if (Array.isArray(next.rowIds) && next.rowIds.length === rows.length && new Set(next.rowIds).size === rows.length) return next;
+  if (!before || before.type !== "table" || !before.rows?.length) return { ...next, rowIds: rows.map(() => newId()) };
+  const oldRows = data(before);
+  const oldIds = before.rowIds?.length === oldRows.length ? before.rowIds : oldRows.map((_, i) => `r${i + 1}`);
+  const used = new Set<number>(), ids: (string | undefined)[] = rows.map(() => undefined);
+  rows.forEach((r, i) => {
+    const key = JSON.stringify(r);
+    const j = oldRows.findIndex((o, k) => !used.has(k) && JSON.stringify(o) === key);
+    if (j >= 0) { used.add(j); ids[i] = oldIds[j]; }
+  });
+  rows.forEach((_, i) => {
+    if (ids[i]) return;
+    if (i < oldRows.length && !used.has(i)) { used.add(i); ids[i] = oldIds[i]; }
+  });
+  return { ...next, rowIds: ids.map((id) => id || newId()) };
 }
 /** Changes a block's type, carrying its words across where that makes sense. */
 export function convertBlock(b: Block, type: BlockType): Block {
@@ -204,7 +234,10 @@ export function applyPageOps(page: Page, ops: PageOp[], author: Author, now = ne
       const i = at(op.id);
       const { id: _id, by: _by, agent: _agent, editedBy: _ed, updatedAt: _u, type, ...patch } = op.patch || ({} as Partial<Block>);
       const base = type && type !== blocks[i].type ? convertBlock(blocks[i], type) : blocks[i];
-      blocks[i] = stamp(cleanBlock({ ...base, ...patch }), author, now, false);
+      const next = { ...base, ...patch };
+      // New rows without ids: match them to the old rows by text, then position.
+      if (patch.rows && !patch.rowIds) delete next.rowIds;
+      blocks[i] = stamp(cleanBlock(alignRowIds(blocks[i], next)), author, now, false);
     } else if (op?.op === "move") {
       const i = at(op.id);
       if (op.after === op.id) throw new Error("A block can't move after itself");

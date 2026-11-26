@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { atomic, confined } from "./store";
 import type { Project } from "./index";
 import { STAGES, emptyDraft, type PublishDraft } from "./home-types";
-import { validatePage, emptyPage, applyPageOps, type Page, type PageOp, type PageApp, type Author } from "./page";
+import { validatePage, emptyPage, applyPageOps, alignRowIds, type Page, type PageOp, type PageApp, type Author } from "./page";
 import { validatePack, packFromDraft, applyPackOps, type Pack, type PackOp } from "./publish-pack";
 import { validPost, sentApps, POST_STATUSES, type Post, type PostsFile, type RecordInput, type ReviewRef } from "./posts";
 export { STAGES, emptyDraft, type PublishDraft } from "./home-types";
@@ -193,7 +193,8 @@ export function savePage(dir: string, next: { madeFor: unknown; blocks: unknown 
   return serial(dir, async () => {
     const before = await readPage(dir);
     if (version !== before.version) throw new Error(STALE);
-    const page = validatePage({ ...before, madeFor: next.madeFor, blocks: next.blocks, version: before.version + 1, updatedAt: new Date().toISOString() });
+    const blocks = Array.isArray(next.blocks) ? next.blocks.map((b: any) => alignRowIds(before.blocks.find((o) => o.id === b?.id), b)) : next.blocks;
+    const page = validatePage({ ...before, madeFor: next.madeFor, blocks, version: before.version + 1, updatedAt: new Date().toISOString() });
     await atomic(path.join(dir, "page.nami.json"), page);
     return page;
   });
