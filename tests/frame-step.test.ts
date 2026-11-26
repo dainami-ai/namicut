@@ -37,3 +37,29 @@ test("From between two frames, Right goes to the next frame and Left to the star
   assert.equal(stepFrame(5_999_940, 30, 1), 6_000_000, "the old drifted time snaps onto the cut frame");
   assert.equal(stepFrame(0, 30, -1), 0, "never before 0");
 });
+
+test("Every fast press counts, even when the editor redraws far less often than keys repeat", async () => {
+  const { FrameSteps } = await import("../apps/desktop/renderer/frame-steps");
+  for (const fps of [24, 30, 60]) {
+    let flushes: (() => void)[] = [], shown = 0, commits = 0;
+    const steps = new FrameSteps((f) => flushes.push(f), (t) => { shown = t; commits++; });
+    const redraw = () => { const f = flushes; flushes = []; f.forEach((x) => x()); steps.sync(shown); };
+    for (let i = 1; i <= 1000; i++) {
+      steps.step(fps, 1, 60e6);
+      steps.sync(shown); // a render in between still shows an older playhead
+      if (i % 9 === 0) redraw(); // one screen frame per 9 presses
+    }
+    redraw();
+    assert.equal(shown, frameTime(grid, fps, 1000), `${fps} fps: 1000 presses, 1000 frames`);
+    assert.ok(commits <= 112, "the editor redraws once per screen frame, not once per press");
+    for (let i = 0; i < 1000; i++) { steps.step(fps, -1, 60e6); if (i % 5 === 0) redraw(); }
+    redraw();
+    assert.equal(shown, 0);
+  }
+  let last = 0;
+  const clamp = new FrameSteps((f) => f(), (t) => (last = t));
+  clamp.sync(990_000);
+  clamp.step(30, 1, 1_000_000);
+  clamp.step(30, 1, 1_000_000);
+  assert.equal(last, 1_000_000, "never past the end");
+});

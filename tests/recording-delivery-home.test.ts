@@ -188,6 +188,12 @@ test("output profiles bound both dimensions, preserve canvas ratio and pad odd p
     [odd.width, odd.height, odd.encodedWidth, odd.encodedHeight],
     [641, 361, 642, 362],
   );
+  for (const fps of [24, 25, 30, 60]) {
+    p.canvas.fps = fps;
+    for (const preset of ["fast", "balanced", "best", "custom", undefined] as const)
+      assert.equal(resolveOutput(p, { kind: "video", preset }).fps, fps, `${preset} keeps the project's ${fps} fps`);
+    assert.equal(resolveOutput(p, { kind: "video", preset: "custom", fps: 25 }).fps, 25, "a chosen frame rate wins");
+  }
   assert.throws(
     () => resolveOutput(p, { kind: "video", fps: 120 }),
     /Frame rate/,
