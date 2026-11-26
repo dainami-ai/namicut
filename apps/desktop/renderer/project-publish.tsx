@@ -377,7 +377,7 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
   }, [publishing.reviews]);
   const shown = publishing.reviews.find((r) => r.id === showing);
   const waiting = publishing.reviews.find((r) => r.status === "waiting");
-  const startReview = (sender: "agent" | "manual", when: string | null, extra: { apps?: PageApp[]; again?: boolean } = {}) => act(async () => {
+  const startReview = (sender: string, when: string | null, extra: { apps?: PageApp[]; again?: boolean } = {}) => act(async () => {
     const r: ReviewView = await window.nami.call("reviewOpen", { projectId: project.id, sender, when, ...extra });
     seen.current.add(r.id);
     setShowing(r.id);
@@ -439,7 +439,10 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
           {pack && !empty && (
             <>
               <PostedCard posts={publishing.posts.filter((x) => x.exportId === pack.videoExportId)} vertical={vertical}
-                onRetry={(app) => void startReview(publishing.posts.find((x) => x.app === app)?.senderKind ?? "agent", null, { apps: [app] })} />
+                onRetry={(app) => {
+                  const last = [...publishing.posts].reverse().find((x) => x.app === app);
+                  void startReview(last?.senderId ?? (last?.senderKind === "manual" ? "manual" : "agent"), null, { apps: [app] });
+                }} />
               <SendCard pack={pack} busy={busy} waiting={waiting} onReview={(sender, when) => (waiting && waiting.requestedBy === "agent" ? setShowing(waiting.id) : void startReview(sender, when))} />
             </>
           )}
@@ -461,7 +464,7 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
           onAgain={() => {
             const r = shown;
             const already = r.skipped.filter((x) => x.reason.startsWith("Already")).map((x) => x.app);
-            void startReview(r.senderKind, r.when, r.status === "stale" ? { again: r.again } : { apps: [...r.apps, ...already], again: true });
+            void startReview(r.senderId ?? r.senderKind, r.when, r.status === "stale" ? { again: r.again } : { apps: [...r.apps, ...already], again: true });
           }} />
       )}
     </section>

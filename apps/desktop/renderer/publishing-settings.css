@@ -1,0 +1,55 @@
+/* Settings → Publishing: same build as Agent connections (rows, tiles, a sheet over the panel). */
+.settings-tools-modal:has(.pub-settings) { width: 760px; }
+.pub-settings { position: relative; display: flex; flex-direction: column; gap: 12px; }
+.pub-label { font-size: 10px; letter-spacing: 0.12em; color: var(--ag-muted); margin-top: 4px; }
+.pub-rows { border: 1px solid var(--ag-border); border-radius: 11px; background: var(--ag-panel); }
+.pub-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; min-height: 52px; }
+.pub-row + .pub-row { border-top: 1px solid #ffffff0d; }
+.pub-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pub-row-text b { font-weight: 600; font-size: 12.5px; }
+.pub-row-text small { display: flex; align-items: center; gap: 6px; color: var(--ag-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pub-row button { min-height: 0; height: 28px; padding: 0 12px; font-size: 11.5px; }
+.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #666; }
+.dot.on { background: #3ca96a; }
+.pub-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 10px; font-weight: 800; color: #141414; flex: none; font-style: normal; }
+.pub-icon.agent { background: #e07a5f; color: #fff; }
+.pub-icon.custom { background: #d8b46a; }
+.pub-icon.webhook { background: #f08a5d; }
+.pub-icon.hand { background: #3a3a3a; font-size: 11px; }
+.pub-icon.soon { background: #3a3a3a; color: #aaa; }
+.pub-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+.pub-tile { white-space: normal; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 8px; padding: 12px; min-height: 108px; border-radius: 11px; background: var(--ag-field); border: 1px solid var(--ag-border); text-align: left; color: inherit; }
+button.pub-tile:hover { border-color: #ffffff40; }
+.pub-tile b { font-weight: 600; font-size: 12.5px; }
+.pub-tile small { color: var(--ag-muted); font-size: 11px; line-height: 1.45; font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
+.pub-tile.soon { opacity: 0.55; }
+/* The sheet: its own window over the app (portal), header and footer fixed, the form scrolls. */
+.pub-sheet { z-index: 40; padding: 24px; }
+.pub-sheet-box { width: min(520px, 100%); max-height: calc(100vh - 48px); border-radius: 13px; background: var(--ag-panel); border: 1px solid var(--ag-border); box-shadow: 0 24px 60px #000c; display: flex; flex-direction: column; color: var(--ag-text); font-size: 12.5px; }
+.pub-sheet-box header { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 12px; }
+.pub-sheet-box h3 { margin: 0; font-size: 14px; font-weight: 600; }
+button.pub-x { width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; background: transparent; color: #9a9a9a; font-size: 18px; line-height: 1; }
+.pub-form { display: flex; flex-direction: column; gap: 12px; padding: 2px 18px 16px; overflow: auto; min-height: 0; }
+.pub-form > label, .pub-form-row { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 14px; font-size: 11.5px; color: var(--ag-muted); }
+.pub-form-row.top { align-items: start; }
+.pub-form-row.top > span:first-child { line-height: 26px; }
+.pub-form input, .pub-form select { width: 100%; height: 34px; min-height: 34px; margin: 0; padding: 0 10px; font-size: 12px; border-radius: 7px; background: #1c1c1c; border: 1px solid #ffffff17; color: #e8e8e8; box-sizing: border-box; }
+.pub-form .mono { font-family: ui-monospace, SFMono-Regular, monospace; }
+.pub-auth { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 8px; }
+.pub-auth:has(.pub-header) { grid-template-columns: 132px 104px minmax(0, 1fr); }
+.pub-static { color: #d0d0d0; font-size: 12px; line-height: 34px; }
+.pub-apps { display: flex; flex-wrap: wrap; gap: 6px; }
+button.pub-app { min-height: 0; height: 26px; padding: 0 8px; font-size: 11px; border-radius: 6px; background: transparent; border: 1px solid #ffffff1f; color: #a8a8a8; }
+button.pub-app.on { color: #ffb7b3; border-color: #ef646199; background: #ef64611a; }
+button.pub-disclosure { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 0; padding: 4px 0; border: 0; background: transparent; color: #cfcfcf; font-size: 12px; }
+.pub-caret { width: 6px; height: 6px; border-right: 1.5px solid #9a9a9a; border-bottom: 1.5px solid #9a9a9a; transform: rotate(-45deg); transition: transform 0.12s; }
+.pub-caret.open { transform: rotate(45deg); }
+.pub-preview { margin: 0; padding: 12px; max-height: 260px; overflow: auto; border-radius: 8px; background: #161616; border: 1px solid #ffffff12; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px; line-height: 1.5; color: #cfcfcf; white-space: pre-wrap; }
+.pub-error { margin: 0 18px 8px; }
+.pub-sheet-box footer { display: flex; align-items: center; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid #ffffff0d; flex: none; }
+.pub-sheet-box footer button { min-height: 0; height: 32px; padding: 0 12px; font-size: 12px; }
+.pub-spacer { flex: 1; }
+.pub-test { font-size: 11.5px; max-width: 220px; line-height: 1.35; }
+.pub-test.ok { color: #5ad18a; }
+.pub-test.bad { color: #f3867d; }
+button.pub-delete { color: #f3867d; background: transparent; border-color: transparent; }
