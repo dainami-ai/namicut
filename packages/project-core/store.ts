@@ -164,6 +164,8 @@ export class ProjectSession {
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
       const before = this.project;
       const next = apply(before, command, revision);
+      // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
+      if (next === before) return this.snapshot();
       await this.persist(next);
       this.past.push(before);
       if (this.past.length > 100) this.past.shift();

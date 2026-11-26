@@ -3,6 +3,7 @@ import { validRegion } from "../../packages/project-core/capture-selection";
 import { BrowserWindow, ipcMain, screen } from "electron";
 import path from "node:path";
 let hud: BrowserWindow | null = null;
+let prompter: BrowserWindow | null = null;
 let hudBase: Electron.Rectangle | null = null;
 const warnings = new Map<string, string>();
 const WARNING_HEIGHT = 34;
@@ -38,6 +39,39 @@ export function closeRecorderBar() {
   hud?.destroy();
   hud = null;
   warnings.clear();
+  prompter?.destroy();
+  prompter = null;
+}
+const js = (v: string) => JSON.stringify(v).replace(/</g, "\\u003c");
+const escape = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/**
+ * Teleprompter: the scene's line at the top centre of the recorded display, under the camera. Content-protected,
+ * so screen capture leaves it out. Scrolls at the chosen pace, pauses with the recording, ↑/↓ scroll by hand.
+ */
+export function showTeleprompter(area: Electron.Rectangle, text: string, wpm: number, label: string) {
+  prompter?.destroy();
+  const bounds = { width: 640, height: 128, x: Math.round(area.x + (area.width - 640) / 2), y: area.y + 32 };
+  const w = new BrowserWindow({ ...options(), ...bounds, focusable: true });
+  prompter = w;
+  w.setAlwaysOnTop(true, "screen-saver");
+  w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  w.setContentProtection(true);
+  w.on("closed", () => { if (prompter === w) prompter = null; });
+  const words = text.split(/\s+/).filter(Boolean);
+  void w.loadURL(
+    page(
+      `<style>body{height:100vh;overflow:hidden}.t{height:128px;border-radius:16px;background:#141414f0;border:1px solid #ffffff1c;padding:12px 16px 16px;display:flex;flex-direction:column}.h{height:24px;flex:none;display:grid;grid-template-columns:8px minmax(0,1fr) auto 64px 64px;column-gap:8px;align-items:center;color:#a8a8a8;font-size:12px}.h b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.r{width:8px;height:8px;border-radius:50%;background:#ef6461}.h button{height:24px;padding:0;font-size:12px;border-radius:6px;background:#ffffff12;border:0;color:#ddd}.v{margin-top:8px;height:72px;overflow:hidden;position:relative}#l{margin:0;font-size:26px;line-height:36px;color:#7b7b7b;font-weight:500;transition:transform .35s ease}#l i{font-style:normal}#l i.on{color:#fff;font-weight:600}</style><div class="t"><div class="h"><span class="r"></span><b>${escape(label)}</b><span id="wpm"></span><button id="slow">Slower</button><button id="fast">Faster</button></div><div class="v"><p id="l">${words.map((v, i) => `<i data-i="${i}">${escape(v)}</i>`).join(" ")}</p></div></div>`,
+      `let wpm=${Math.round(wpm)},pos=0,running=false,last=Date.now();const n=${words.length},l=document.getElementById('l'),items=[...l.querySelectorAll('i')];
+const ends=items.map(e=>/[.!?]$/.test(e.textContent));
+function sentence(i){let a=i;while(a>0&&!ends[a-1])a--;let b=i;while(b<n-1&&!ends[b])b++;return[a,b]}
+function draw(){const i=Math.min(n-1,Math.floor(pos));const [a,b]=sentence(Math.max(0,i));items.forEach((e,k)=>e.className=k>=a&&k<=b?'on':'');const top=items[Math.max(0,a)]?.offsetTop||0;l.style.transform='translateY('+(-top)+'px)';document.getElementById('wpm').textContent=wpm+' wpm'}
+setInterval(()=>{const now=Date.now();if(running)pos=Math.min(n,pos+(now-last)/60000*wpm);last=now;draw()},100);
+document.getElementById('slow').onclick=()=>{wpm=Math.max(80,wpm-10);draw()};document.getElementById('fast').onclick=()=>{wpm=Math.min(240,wpm+10);draw()};
+addEventListener('keydown',e=>{if(e.key==='ArrowDown'){const[,b]=sentence(Math.floor(pos));pos=Math.min(n-1,b+1)}if(e.key==='ArrowUp'){const[a]=sentence(Math.floor(pos));const[p]=sentence(Math.max(0,a-1));pos=p}draw()});
+addEventListener('wheel',e=>{pos=Math.max(0,Math.min(n-1,pos+e.deltaY/40));draw()});
+window.captureUI.status(e=>{if(e.event==='countdown'){document.querySelector('.h b').textContent='Starting in '+e.remaining+'… · '+${js(label)}}if(e.event==='recording'){running=true;document.querySelector('.h b').textContent=${js(label)}}if(e.event==='paused')running=false});draw();`,
+    ),
+  );
 }
 /** Live capture warnings (screen frozen, mic silent, camera busy) grow the bar upwards. */
 export function recorderEvent(e: any) {
@@ -52,13 +86,15 @@ export function recorderEvent(e: any) {
     return;
   }
   hud?.webContents.send("capture:status", e);
+  prompter?.webContents.send("capture:status", e);
 }
-export function showRecorderBar(control: (action: string) => void) {
+export function showRecorderBar(control: (action: string) => void, scene = "") {
   closeRecorderBar();
+  const width = scene ? 470 : 380;
   const b = screen.getDisplayNearestPoint(
     screen.getCursorScreenPoint(),
   ).workArea;
-  hudBase = { width: 380, height: 62, x: Math.round(b.x + (b.width - 380) / 2), y: b.y + b.height - 90 };
+  hudBase = { width, height: 62, x: Math.round(b.x + (b.width - width) / 2), y: b.y + b.height - 90 };
   const w = new BrowserWindow({ ...options(), ...hudBase });
   hud = w;
   w.setAlwaysOnTop(true, "screen-saver");
@@ -77,7 +113,7 @@ export function showRecorderBar(control: (action: string) => void) {
   w.on("closed", () => ipcMain.removeListener("capture:control", handler));
   void w.loadURL(
     page(
-      `<style>body{height:100vh;display:flex;flex-direction:column;justify-content:flex-end}#warn{margin:0 0 4px;padding:6px 10px;border-radius:10px;background:#5a3b12;border:1px solid #a8742a;color:#ffe2b0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:380px}.bar{width:380px;height:58px;padding:8px;gap:8px}.drag{padding:4px;white-space:nowrap}#time{font-variant-numeric:tabular-nums;min-width:43px}#pause{width:78px;margin-left:auto}#stop{width:76px}button{padding:9px 8px}button:disabled{opacity:.55}</style><div id="warn" role="status" hidden></div><div class="bar"><span class="drag">⠿ NamiCut</span><span style="color:#ef6461">●</span><b id="time">Ready…</b><button id="pause" disabled>Pause</button><button class="coral" id="stop">Finish</button></div>`,
+      `<style>body{height:100vh;display:flex;flex-direction:column;justify-content:flex-end}#warn{margin:0 0 4px;padding:6px 10px;border-radius:10px;background:#5a3b12;border:1px solid #a8742a;color:#ffe2b0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:${width}px}.bar{width:${width}px;height:58px;padding:8px;gap:8px}#scene{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#ddd}.drag{padding:4px;white-space:nowrap}#time{font-variant-numeric:tabular-nums;min-width:43px}#pause{width:78px;margin-left:auto}#stop{width:76px}button{padding:9px 8px}button:disabled{opacity:.55}</style><div id="warn" role="status" hidden></div><div class="bar"><span class="drag">⠿ NamiCut</span><span style="color:#ef6461">●</span><b id="time">Ready…</b>${scene ? `<span id="scene" title="${escape(scene)}">${escape(scene)}</span>` : ""}<button id="pause" disabled>Pause</button><button class="coral" id="stop">Finish</button></div>`,
       `let paused=false,started=false,elapsed=0,last=Date.now();setInterval(()=>{let now=Date.now();if(started&&!paused)elapsed+=now-last;last=now;let s=Math.floor(elapsed/1000);if(started)document.getElementById('time').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},200);document.getElementById('pause').onclick=()=>{document.getElementById('pause').disabled=true;window.captureUI.control(paused?'resume':'pause')};document.getElementById('stop').onclick=()=>{document.getElementById('pause').disabled=true;document.getElementById('stop').disabled=true;document.getElementById('stop').textContent='Saving…';window.captureUI.control('stop')};window.captureUI.status(e=>{if(e.event==='warnings'){const w=document.getElementById('warn');w.textContent=e.messages.length?'⚠ '+e.messages.join(' · '):'';w.title=w.textContent;w.hidden=!e.messages.length}if(e.event==='countdown')document.getElementById('time').textContent=e.remaining+'…';if(e.event==='recording'){started=true;paused=false}if(e.event==='paused')paused=true;if(e.event==='recording'||e.event==='paused'){document.getElementById('pause').disabled=false;document.getElementById('pause').textContent=paused?'Resume':'Pause'}});`,
     ),
   );

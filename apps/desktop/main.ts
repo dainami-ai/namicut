@@ -30,6 +30,7 @@ import { SenderStore, deliver, checkStatus, type Sender, type SendResult } from 
 import { buildPayload, sentApps, type ReviewPayload } from "../../packages/project-core/posts";
 import { readPosts, recordPost } from "../../packages/project-core/project-home";
 import type { PageApp } from "../../packages/project-core/page";
+import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { readChanges, recordChange } from "../../packages/project-core/change-log";
@@ -95,6 +96,7 @@ import {
 import {
   pickDesktop,
   showRecorderBar,
+  showTeleprompter,
   closeRecorderBar,
   recorderEvent,
 } from "./capture-windows";
@@ -413,6 +415,8 @@ exportJobs.onChange = () => { emit({type:"exportJobs",jobs:exportJobs.list(store
 function state(s: ProjectStore = store) {
   return {
     project: s.snapshot(),
+    /** Scenes in video order with their active take and timeline span (spans are null when not on the timeline). */
+    scenes: s.project ? scenesOverview(s.project) : [],
     workspace: s.root,
     projectDirectory: s.directory,
     canUndo: s.past.length > 0,
@@ -454,7 +458,7 @@ function state(s: ProjectStore = store) {
       transcription: "local word timestamps",
       transcriptEditing: "transcriptSpacing {key,whitespace} stores display-only spaces/newlines at word:instanceId:wordId anchors. cutWords/cutRange and clip removal retain removedMedia records. restoreMedia {id} restores a removed section without reverting unrelated edits; nested sections restore outermost first. Diverged join edges or filled gaps reject restoration without overwriting media.",
       scenes:
-        "scene {name,id?}; useTake {takeId,start?} adds another independent linked take without replacing existing clips; moveTake {takeId,direction:earlier|later} reorders adjacent non-overlapping takes",
+        "Scenes come from the Page scene board (first table with a Spoken column); state.scenes lists them in video order with selectedTakeId, span {start,end}|null and takes {archived,active}. scene {name,id?} adds/renames (1-80 chars); useTake {takeId} swaps that take into its scene in place: the old take's cuts, layout sections and captions inside the scene are kept with the old take and come back when it is used again; everything after moves by the length difference (useTake {takeId,start} instead adds an independent copy at start). moveScene {id,index} reorders a scene and moves its whole span. takeArchive {id,archived} hides/restores a spare take (never the active one). takeRename {id,name}; takeEditReset {takeId} makes a spare take start uncut; sceneRemove {id} only for a scene with no takes; scenesSync {board:{blockId,rows:[{rowId,number,spoken,onScreen,name?}]}} forces a sync (NamiCut syncs when Record or Scenes opens); teleprompter {on?,wpm? 80-240}. Never delete takes. moveTake {takeId,direction} is kept for older callers.",
       captions:
         "captions {assetId?,assetIds?,wordsPerCaption?,preserveManual?}; caption {id,value:{text?,start?,duration?}}; removeCaption {id}; captionsEnabled {enabled}. Caption times are timeline microseconds.",
       overlayTracks:
@@ -2028,10 +2032,19 @@ async function dispatch(
       capturing = true;
       store.onChange();
       const child = capture;
+      // NamiCut-only options: the scene name on the bar and the teleprompter (never sent to the recorder).
+      const { teleprompter, sceneLabel, ...request } = a;
       showRecorderBar((action) => {
         if (capture === child)
           child.stdin.write(JSON.stringify({ action }) + "\n");
-      });
+      }, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
+      if (teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
+        const displays = screen.getAllDisplays();
+        const shown = (request.kind === "display" && displays.find((d) => d.id === Number(request.sourceId))) ||
+          screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+        const wpm = Math.min(240, Math.max(80, Math.round(Number(teleprompter.wpm) || 150)));
+        showTeleprompter(shown.workArea, teleprompter.text.slice(0, 2000), wpm, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
+      }
       let errors = "";
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
       const lines = createInterface({ input: child.stdout });
@@ -2087,6 +2100,7 @@ async function dispatch(
                 .at(-1);
               emit({
                 type: "takeReady",
+                takeId: saved?.id,
                 id: last?.id || "",
                 time: last?.start || 0,
                 sceneId: saved?.sceneId,
@@ -2123,7 +2137,7 @@ async function dispatch(
       });
       child.stdin.write(
         JSON.stringify({
-          ...a,
+          ...request,
           excludePid: process.pid,
           action: "start",
           directory: captureDirectory,
