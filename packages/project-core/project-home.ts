@@ -6,6 +6,9 @@ import { createHash } from "node:crypto";
 import { atomic, confined } from "./store";
 import type { Project } from "./index";
 import { STAGES, emptyDraft, type PublishDraft } from "./home-types";
+import { validatePage, emptyPage, applyPageOps, alignRowIds, type Page, type PageOp, type PageApp, type Author } from "./page";
+import { validatePack, packFromDraft, applyPackOps, type Pack, type PackOp } from "./publish-pack";
+import { validPost, sentApps, POST_STATUSES, type Post, type PostsFile, type RecordInput, type ReviewRef } from "./posts";
 export { STAGES, emptyDraft, type PublishDraft } from "./home-types";
 export async function readDraft(dir: string): Promise<PublishDraft> {
   try {
@@ -38,7 +41,14 @@ export async function readDraft(dir: string): Promise<PublishDraft> {
     throw e;
   }
 }
-export async function saveDraft(
+export function saveDraft(
+  dir: string,
+  changes: Partial<PublishDraft>,
+  version: number,
+) {
+  return serial(dir + "#publish", () => writeDraft(dir, changes, version));
+}
+async function writeDraft(
   dir: string,
   changes: Partial<PublishDraft>,
   version: number,
@@ -158,4 +168,170 @@ export async function projectFiles(dir: string, p: Project, roots:AssetRoot[]=[]
     await walk(path.join(dir, group));
   }
   return rows;
+}
+// One write at a time per project folder, so two saves can't both pass the version check.
+const pageQueue = new Map<string, Promise<unknown>>();
+function serial<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const work = (pageQueue.get(dir) ?? Promise.resolve()).then(fn);
+  const tail = work.catch(() => {});
+  pageQueue.set(dir, tail);
+  void tail.then(() => { if (pageQueue.get(dir) === tail) pageQueue.delete(dir); });
+  return work;
+}
+export async function readPage(dir: string): Promise<Page> {
+  const file = path.join(dir, "page.nami.json");
+  try {
+    return validatePage(JSON.parse(await fs.readFile(await confined(dir, file), "utf8")));
+  } catch (e: any) {
+    if (e.code === "ENOENT") return emptyPage();
+    throw e;
+  }
+}
+const STALE = "This page changed. Refresh before saving.";
+/** Replaces the page (the app's autosave). Rejects a stale version. */
+export function savePage(dir: string, next: { madeFor: unknown; blocks: unknown }, version: number): Promise<Page> {
+  return serial(dir, async () => {
+    const before = await readPage(dir);
+    if (version !== before.version) throw new Error(STALE);
+    const blocks = Array.isArray(next.blocks) ? next.blocks.map((b: any) => alignRowIds(before.blocks.find((o) => o.id === b?.id), b)) : next.blocks;
+    const page = validatePage({ ...before, madeFor: next.madeFor, blocks, version: before.version + 1, updatedAt: new Date().toISOString() });
+    await atomic(path.join(dir, "page.nami.json"), page);
+    return page;
+  });
+}
+/** Applies block edits (agents). Rejects a stale version. */
+export function editPage(dir: string, ops: PageOp[], version: number, author: Author): Promise<Page> {
+  return serial(dir, async () => {
+    const before = await readPage(dir);
+    if (version !== before.version) throw new Error(STALE + " Call editor_page_read for the current version.");
+    const page = { ...applyPageOps(before, ops, author), version: before.version + 1, updatedAt: new Date().toISOString() };
+    await atomic(path.join(dir, "page.nami.json"), page);
+    return page;
+  });
+}
+/** Copies a file into page-files/ under a fresh name. The original is never moved or changed. */
+export function addPageFile(dir: string, name: string, data: Uint8Array | { from: string }) {
+  return addFile(dir, "page-files", name, data);
+}
+/** Copies a cover image into publish-files/ under a fresh name. */
+export function addPublishFile(dir: string, name: string, data: Uint8Array | { from: string }) {
+  return addFile(dir, "publish-files", name, data);
+}
+async function addFile(dir: string, sub: "page-files" | "publish-files", name: string, data: Uint8Array | { from: string }) {
+  const clean = path.basename(String(name)).replace(/[^\w.\- ]+/g, "_").replace(/^\.+/, "").slice(-120) || "file";
+  const folder = path.join(dir, sub);
+  await fs.mkdir(folder, { recursive: true });
+  await confined(dir, folder);
+  const ext = path.extname(clean), stem = clean.slice(0, clean.length - ext.length);
+  for (let n = 0; n < 1000; n++) {
+    const file = path.join(folder, n ? `${stem}-${n + 1}${ext}` : clean);
+    try {
+      if ("from" in data) await fs.copyFile(data.from, file, fs.constants.COPYFILE_EXCL);
+      else await fs.writeFile(file, data, { flag: "wx" });
+      return { path: sub + "/" + path.basename(file), name: clean };
+    } catch (e: any) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  }
+  throw new Error("Too many files with that name");
+}
+/** Resolves a page-files/ path for showing it, refusing anything outside the folder. */
+export async function pageFile(dir: string, rel: string) {
+  if (!/^page-files\/[^/\\]+$/.test(rel) || rel.includes("..")) throw new Error("Not a page file");
+  return confined(path.join(dir, "page-files"), path.join(dir, rel));
+}
+/** Resolves a publish-files/ path (covers), refusing anything outside the folder. */
+export async function publishFile(dir: string, rel: string) {
+  if (!/^publish-files\/[^/\\]+$/.test(rel) || rel.includes("..")) throw new Error("Not a publishing file");
+  return confined(path.join(dir, "publish-files"), path.join(dir, rel));
+}
+/** The pack, or (before its first save) the old draft shown as a pack. Old fields are never changed. */
+export async function readPack(dir: string, madeFor: PageApp[]): Promise<{ pack: Pack; migrated: boolean }> {
+  const draft = await readDraft(dir);
+  if (draft.pack) return { pack: validatePack(draft.pack), migrated: false };
+  return { pack: packFromDraft(draft, madeFor), migrated: true };
+}
+const PACK_STALE = "The publishing pack changed. Refresh before saving.";
+/** Saves the whole pack (the app's autosave), checked against pack.version. */
+export function savePack(dir: string, pack: unknown, version: number): Promise<Pack> {
+  return serial(dir + "#publish", async () => {
+    const draft = await readDraft(dir);
+    const current = draft.pack ? validatePack(draft.pack).version : 0;
+    if (version !== current) throw new Error(PACK_STALE);
+    const next = validatePack({ ...(pack as object), version: current + 1, updatedAt: new Date().toISOString() });
+    await atomic(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
+    return next;
+  });
+}
+/** Applies pack edits (agents), checked against pack.version. */
+export function editPack(dir: string, madeFor: PageApp[], ops: PackOp[], version: number, author: Author, exportIds: string[], prepare?: (p: Pack) => Promise<Pack>): Promise<Pack> {
+  return serial(dir + "#publish", async () => {
+    const draft = await readDraft(dir);
+    const before = draft.pack ? validatePack(draft.pack) : packFromDraft(draft, madeFor);
+    if (version !== before.version) throw new Error(PACK_STALE + " Call editor_publish_read for the current version.");
+    let next = ops.length ? applyPackOps(before, ops, author, exportIds) : before;
+    if (prepare) next = await prepare(next);
+    next = validatePack({ ...next, version: before.version + 1, updatedAt: new Date().toISOString() });
+    await atomic(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
+    return next;
+  });
+}
+
+/* ---------- Post records (posts.nami.json) ---------- */
+export async function readPosts(dir: string): Promise<PostsFile> {
+  try {
+    const v = JSON.parse(await fs.readFile(await confined(dir, path.join(dir, "posts.nami.json")), "utf8"));
+    if (v?.schemaVersion !== 1 || !Array.isArray(v.posts)) throw new Error("Invalid posts file");
+    return { schemaVersion: 1, posts: v.posts.map(validPost) };
+  } catch (e: any) {
+    if (e.code === "ENOENT") return { schemaVersion: 1, posts: [] };
+    throw e;
+  }
+}
+/**
+ * Writes or updates the record for one app of an approved review.
+ * One live post per app and video: a second send needs its own "Post again" review.
+ */
+export function recordPost(dir: string, review: ReviewRef, input: RecordInput): Promise<Post> {
+  return serial(dir + "#posts", async () => {
+    if (!review.apps.includes(input.app)) throw new Error(`${input.app} isn't part of review ${review.id}`);
+    if (!POST_STATUSES.includes(input.status)) throw new Error(`Status must be one of ${POST_STATUSES.join(", ")}`);
+    const str = (v: unknown, max: number, what: string) => {
+      if (v === undefined) return undefined;
+      if (typeof v !== "string" || v.length > max) throw new Error(`${what} must be text up to ${max} characters`);
+      return v;
+    };
+    const url = str(input.url, 2000, "url");
+    if (url && !/^https?:\/\//.test(url)) throw new Error("url must start with http:// or https://");
+    if (input.status === "failed" && !input.error?.trim()) throw new Error("Say why it failed (error)");
+    if (input.scheduledAt !== undefined && !Number.isFinite(Date.parse(input.scheduledAt))) throw new Error("scheduledAt must be an ISO date");
+    const file = await readPosts(dir);
+    const now = new Date().toISOString();
+    const existing = file.posts.find((p) => p.reviewId === review.id && p.app === input.app);
+    if (!existing && !review.again) {
+      const other = sentApps(file.posts, review.exportId).get(input.app);
+      if (other && other.reviewId !== review.id) throw new Error(`${input.app} already has a post for this video. Use "Post again" for a second one.`);
+    }
+    const fields = {
+      status: input.status,
+      ...(input.scheduledAt ? { scheduledAt: input.scheduledAt } : {}),
+      ...(str(input.externalId, 200, "externalId") ? { externalId: input.externalId } : {}),
+      ...(url ? { url } : {}),
+      ...(input.error ? { error: str(input.error, 500, "error") } : {}),
+    };
+    let post: Post;
+    if (existing) {
+      post = { ...existing, ...fields, updatedAt: now };
+      if (input.status !== "failed") delete post.error;
+      file.posts = file.posts.map((p) => (p === existing ? post : p));
+    } else {
+      post = validPost({
+        id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4), app: input.app, reviewId: review.id, packVersion: review.packVersion, exportId: review.exportId,
+        senderKind: review.senderKind, ...(review.senderName ? { senderName: review.senderName, senderId: review.senderId } : {}), by: review.by, ...(review.agent ? { agent: review.agent } : {}), ...fields, createdAt: now, updatedAt: now,
+      });
+      file.posts.push(post);
+    }
+    await atomic(path.join(dir, "posts.nami.json"), file);
+    return post;
+  });
 }

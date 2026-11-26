@@ -7,6 +7,13 @@ import {
   clipQuiet,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
+import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
+import { validateTakeCapture, type TakeCapture } from "./capture-take";
+import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
+import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
+import type { CursorStyle } from "./cursor-data";
+export type { Zoom, ZoomStyle } from "./zooms";
+export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -71,6 +78,8 @@ export type Clip = {
     shadow?: number;
     cornerRadius?: number;
     corners?: "all" | "top";
+    /** Computed layouts only (never stored): soft two-layer shadow and inner stroke at this pixel scale. */
+    elevation?: number;
     padding?: number;
   };
   transition?: {
@@ -121,7 +130,38 @@ export type Caption = {
   /** Present only while the cue still follows generated transcript wording. */
   wordIds?: string[];
 };
-export type Scene = { id: string; name: string; selectedTakeId?: string };
+export type Scene = {
+  id: string;
+  name: string;
+  /** The take whose clips are on the timeline for this scene. */
+  selectedTakeId?: string;
+  /** The clip instance on the timeline for this scene (its span). A user's copy elsewhere is not the scene. */
+  instanceId?: string;
+  /** Link to a Page scene-board row. Absent = a NamiCut-only scene (quick recording, older projects). */
+  board?: { blockId: string; rowId: string };
+  /** Snapshot of the row's Spoken / On screen text, refreshed from the Page. */
+  script?: string;
+  onScreen?: string;
+};
+/** A take's own edit while it is not on the timeline (option A). Times are relative to the scene start. */
+export type TakeEdit = {
+  length: number;
+  clips: Clip[];
+  layouts: LayoutSegment[];
+  captions: Caption[];
+  savedAt: string;
+};
+export type Take = {
+  id: string;
+  name: string;
+  assetIds: string[];
+  sceneId?: string;
+  capture?: TakeCapture;
+  /** Hidden under "Archived"; never deleted. */
+  archived?: boolean;
+  createdAt?: string;
+  edit?: TakeEdit;
+};
 export type LayoutSource = {
   rect: Rect;
   crop?: Rect;
@@ -129,11 +169,15 @@ export type LayoutSource = {
   appearance?: Clip["appearance"];
   visible?: boolean;
 };
-export type LayoutSegment = {
+export type LayoutSegment = LayoutOptions & {
   id: string;
   name?: string;
   start: number;
   duration: number;
+  /** Computed layout. Absent: rectangles from `screen`/`camera` (Custom), or the default if neither. */
+  kind?: LayoutKind;
+  /** How this section arrives from the previous one. Default glide. */
+  transitionIn?: "glide" | "cut";
   screen?: LayoutSource;
   camera?: LayoutSource;
   background?: string;
@@ -168,11 +212,20 @@ export type Project = {
     hidden?: boolean;
   }[];
   assets: Asset[];
-  takes: { id: string; name: string; assetIds: string[]; sceneId?: string }[];
+  takes: Take[];
   scenes?: Scene[];
+  /** Record window teleprompter. Absent = on when the scene has a Spoken line, 150 words a minute. */
+  teleprompter?: { on: boolean; wpm: number };
   captions?: Caption[];
   captionsEnabled?: boolean;
   layouts?: LayoutSegment[];
+  /** Project-wide layout look: padding, camera shape and size. */
+  layoutStyle?: LayoutStyle;
+  /** Zoom blocks, pinned to each screen recording's own time. */
+  zooms?: Zoom[];
+  zoomStyle?: Partial<ZoomStyle>;
+  /** How the redrawn cursor looks, project-wide. */
+  cursorStyle?: Partial<CursorStyle>;
   clips: Clip[];
   motions: Motion[];
   transcript: Word[];
@@ -200,8 +253,31 @@ export type Command =
   | { type: "layoutDuplicate"; id: string; start?: number }
   | { type: "layoutRemove"; id: string }
   | { type: "layoutBackgroundReset"; id: string }
+  | { type: "layoutStyle"; value: Partial<LayoutStyle> }
+  /** Copy this section's position, side and split to every section of the same kind. */
+  | { type: "layoutApplyAll"; id: string }
+  | { type: "zoomAdd"; zoom: Omit<Zoom, "id" | "origin" | "why"> & { id?: string } }
+  /** Any change makes the zoom Manual (Auto zoom never replaces it). */
+  | { type: "zoomUpdate"; id: string; value: Partial<Pick<Zoom, "start" | "end" | "level" | "focus" | "animation">> }
+  | { type: "zoomRemove"; id: string }
+  /** `at` is microseconds of the recording (source time). */
+  | { type: "zoomSplit"; id: string; at: number }
+  /** Copy this zoom's level and animation to every zoom and make it the default level. */
+  | { type: "zoomApplyAll"; id: string }
+  /** Whole video, or a timeline range. The app fills `candidates` from the recordings' clicks. */
+  | { type: "zoomAuto"; range?: { start: number; end: number }; candidates?: AutoCandidate[] }
+  | { type: "zoomStyle"; value: Partial<ZoomStyle> }
+  | { type: "cursorStyle"; value: Partial<CursorStyle> | null }
   | { type: "scene"; id?: string; name: string }
+  /** Without `start`: swap this take into its scene in place. With `start`: add a copy there (old behaviour). */
   | { type: "useTake"; takeId: string; start?: number }
+  | { type: "takeRename"; id: string; name: string }
+  | { type: "takeArchive"; id: string; archived: boolean }
+  | { type: "takeEditReset"; takeId: string }
+  | { type: "moveScene"; id: string; index: number }
+  | { type: "sceneRemove"; id: string }
+  | { type: "scenesSync"; board: SceneBoard }
+  | { type: "teleprompter"; on?: boolean; wpm?: number }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
   | { type: "link"; ids: string[]; linked: boolean }
   | {
@@ -247,6 +323,10 @@ export type Command =
       takeName?: string;
       sceneId?: string;
       insert?: boolean;
+      /** Native recording details: frame rate, per-source clock offsets, cursor data. */
+      capture?: TakeCapture;
+      /** Auto zooms made on import (opt-in setting), in the same undo step. */
+      zooms?: AutoCandidate[];
     }
   | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
   /** Point every clip of each old asset at a new file. Only assetId changes; words move ("carry") or are removed ("clear"). */
@@ -324,7 +404,7 @@ export function createProject(name = "Untitled video"): Project {
     ],
     assets: [],
     takes: [],
-    scenes: [{ id: uid(), name: "Scene 1" }],
+    scenes: [{ id: uid(), name: "Recording" }],
     captions: [],
     captionsEnabled: true,
     clips: [],
@@ -382,6 +462,9 @@ export function upgradeProject(project: Project): Project {
       if (c.linkId === undefined) c.linkId = inferLink ? a.takeId : null;
     }
   }
+  migratePunches(p);
+  inferSceneLinks(p);
+  cleanTakeEdits(p);
   for (const caption of p.captions) {
     if (caption.assetId) continue;
     const candidates = p.clips.filter(
@@ -487,6 +570,7 @@ function unique(rows: { id: string }[]) {
 export function validate(p: Project): void {
   validateLibraryContext(p.library);
   validateLayouts(p);
+  validateZooms(p);
   validateRemovedMedia(p);
   if (p.transcriptSpacing !== undefined) {
     assert(p.transcriptSpacing && typeof p.transcriptSpacing === "object" && !Array.isArray(p.transcriptSpacing), "Invalid transcript formatting");
@@ -552,6 +636,8 @@ export function validate(p: Project): void {
     for (const row of rows)
       assert(/^[a-zA-Z0-9_-]{1,128}$/.test(row.id), "Invalid object ID");
   }
+  const assetIds = p.assets.map((a) => a.id);
+  for (const t of p.takes) if (t.capture !== undefined) validateTakeCapture(t.capture, assetIds);
   for (const c of p.captions || [])
     assert(
       time(c.start) &&
@@ -563,11 +649,21 @@ export function validate(p: Project): void {
           c.wordIds.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id)))),
       "Invalid caption",
     );
-  for (const scene of p.scenes || [])
+  for (const scene of p.scenes || []) {
     assert(
       typeof scene.name === "string" && scene.name.trim().length > 0,
       "Invalid scene",
     );
+    assert(scene.board === undefined || (typeof scene.board.blockId === "string" && typeof scene.board.rowId === "string"), "Invalid scene board link");
+    for (const v of [scene.script, scene.onScreen, scene.instanceId, scene.selectedTakeId])
+      assert(v === undefined || (typeof v === "string" && v.length <= 2000), "Invalid scene");
+  }
+  for (const t of p.takes) {
+    assert(t.archived === undefined || typeof t.archived === "boolean", "Invalid take");
+    assert(t.edit === undefined || (Array.isArray(t.edit.clips) && Array.isArray(t.edit.layouts) && Array.isArray(t.edit.captions) && time(t.edit.length)), "Invalid saved take edit");
+  }
+  if (p.teleprompter !== undefined)
+    assert(typeof p.teleprompter.on === "boolean" && Number.isInteger(p.teleprompter.wpm) && p.teleprompter.wpm >= 80 && p.teleprompter.wpm <= 240, "Invalid teleprompter setting");
   for (const a of p.assets) {
     assert(
       time(a.duration) &&
@@ -1023,13 +1119,138 @@ export function apply(
       if (command.whitespace === " ") delete p.transcriptSpacing[command.key];
       else p.transcriptSpacing[command.key] = command.whitespace;
       break;
+    case "zoomAdd": {
+      const z = command.zoom, a = p.assets.find((a) => a.id === z.assetId);
+      assert(a?.kind === "video", "Add zooms to a screen recording");
+      const zoom: Zoom = { id: z.id || uid(), assetId: z.assetId, start: z.start, end: z.end, level: z.level,
+        focus: copy(z.focus), animation: z.animation || "smooth", origin: "manual" };
+      checkZoomChange(p, zoom);
+      (p.zooms ||= []).push(zoom);
+      p.zooms.sort((a, b) => a.start - b.start);
+      break;
+    }
+    case "zoomUpdate": {
+      const z = p.zooms?.find((z) => z.id === command.id);
+      assert(z, "Zoom not found");
+      for (const k of Object.keys(command.value))
+        assert(["start", "end", "level", "focus", "animation"].includes(k), "Unsupported zoom property");
+      Object.assign(z, copy(command.value));
+      z.origin = "manual";
+      delete z.why;
+      checkZoomChange(p, z);
+      p.zooms!.sort((a, b) => a.start - b.start);
+      break;
+    }
+    case "zoomRemove":
+      assert(p.zooms?.some((z) => z.id === command.id), "Zoom not found");
+      p.zooms = p.zooms!.filter((z) => z.id !== command.id);
+      break;
+    case "zoomSplit": {
+      const z = p.zooms?.find((z) => z.id === command.id);
+      assert(z, "Zoom not found");
+      assert(time(command.at) && command.at > z.start && command.at < z.end, "Split must be inside the zoom");
+      p.zooms!.push({ ...copy(z), id: uid(), start: command.at, origin: "manual" });
+      z.end = command.at;
+      z.origin = "manual";
+      for (const v of p.zooms!) if (v.origin === "manual") delete v.why;
+      p.zooms!.sort((a, b) => a.start - b.start);
+      break;
+    }
+    case "zoomApplyAll": {
+      const source = p.zooms?.find((z) => z.id === command.id);
+      assert(source, "Zoom not found");
+      for (const z of p.zooms!)
+        if (z !== source && (z.level !== source.level || z.animation !== source.animation)) {
+          z.level = source.level;
+          z.animation = source.animation;
+          z.origin = "manual";
+          delete z.why;
+        }
+      p.zoomStyle = { ...p.zoomStyle, defaultLevel: source.level };
+      break;
+    }
+    case "zoomAuto":
+      if (command.range) assert(time(command.range.start) && time(command.range.end) && command.range.end > command.range.start, "Invalid range");
+      applyAutoZooms(p, copy(command.candidates || []), uid, command.range);
+      break;
+    case "zoomStyle":
+      for (const k of Object.keys(command.value))
+        assert(["follow", "shrinkCamera", "hideCameraUnderCursor", "autoNewRecordings", "defaultLevel"].includes(k), "Unsupported zoom setting");
+      p.zoomStyle = { ...p.zoomStyle, ...copy(command.value) };
+      break;
+    case "cursorStyle":
+      if (command.value === null) delete p.cursorStyle;
+      else {
+        for (const k of Object.keys(command.value))
+          assert(["visible", "size", "smoothing", "click", "hideWhenStill", "removeShakes"].includes(k), "Unsupported cursor setting");
+        p.cursorStyle = { ...p.cursorStyle, ...copy(command.value) };
+      }
+      break;
     case "scene": {
-      assert(command.name.trim().length > 0, "Scene name cannot be empty");
+      const name = typeof command.name === "string" ? command.name.trim() : "";
+      assert(name.length > 0, "Scene name cannot be empty");
+      assert(name.length <= 80, "Scene names are up to 80 characters");
       const scene = p.scenes!.find((s) => s.id === command.id);
       if (command.id) {
         assert(scene, "Scene not found");
-        scene.name = command.name.trim();
-      } else p.scenes!.push({ id: uid(), name: command.name.trim() });
+        scene.name = name;
+      } else p.scenes!.push({ id: uid(), name });
+      break;
+    }
+    case "takeRename": {
+      const take = p.takes.find((t) => t.id === command.id);
+      assert(take, "Take not found");
+      const name = typeof command.name === "string" ? command.name.trim() : "";
+      assert(name.length > 0, "Take name cannot be empty");
+      assert(name.length <= 80, "Take names are up to 80 characters");
+      take.name = name;
+      break;
+    }
+    case "takeArchive": {
+      const take = p.takes.find((t) => t.id === command.id);
+      assert(take, "Take not found");
+      const scene = p.scenes!.find((s) => s.id === take.sceneId);
+      assert(!command.archived || scene?.selectedTakeId !== take.id || !sceneSpan(p, scene), "Use another take first");
+      if (command.archived) take.archived = true;
+      else delete take.archived;
+      break;
+    }
+    case "takeEditReset": {
+      const take = p.takes.find((t) => t.id === command.takeId);
+      assert(take, "Take not found");
+      const scene = p.scenes!.find((s) => s.id === take.sceneId);
+      assert(scene?.selectedTakeId !== take.id || !sceneSpan(p, scene), "This take is in the video; edit it on the timeline");
+      delete take.edit;
+      break;
+    }
+    case "moveScene":
+      moveScene(p, command.id, command.index);
+      break;
+    case "sceneRemove": {
+      const scene = p.scenes!.find((s) => s.id === command.id);
+      assert(scene, "Scene not found");
+      assert(!p.takes.some((t) => t.sceneId === scene.id), "Archive its takes first");
+      assert(p.scenes!.length > 1, "A video keeps at least one scene");
+      p.scenes = p.scenes!.filter((s) => s !== scene);
+      break;
+    }
+    case "scenesSync": {
+      const b = command.board;
+      assert(b && typeof b.blockId === "string" && Array.isArray(b.rows) && b.rows.length <= 50, "Invalid scene board");
+      for (const r of b.rows)
+        assert(typeof r.rowId === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(r.rowId) && typeof r.spoken === "string" && r.spoken.length <= 2000 &&
+          typeof (r.onScreen ?? "") === "string" && (r.onScreen ?? "").length <= 2000 && (r.name === undefined || (typeof r.name === "string" && r.name.length <= 2000)),
+          "Invalid scene board row");
+      // Nothing to change: no new revision, no undo step.
+      if (!syncScenes(p, { blockId: b.blockId, nameColumn: !!b.nameColumn, rows: b.rows.map((r) => ({ ...r, number: String(r.number ?? ""), onScreen: r.onScreen ?? "" })) }))
+        return project;
+      break;
+    }
+    case "teleprompter": {
+      const wpm = command.wpm ?? p.teleprompter?.wpm ?? 150;
+      assert(Number.isInteger(wpm) && wpm >= 80 && wpm <= 240, "Teleprompter speed is 80 to 240 words a minute");
+      assert(command.on === undefined || typeof command.on === "boolean", "Invalid teleprompter setting");
+      p.teleprompter = { on: command.on ?? p.teleprompter?.on ?? true, wpm };
       break;
     }
     case "useTake": {
@@ -1037,7 +1258,11 @@ export function apply(
       assert(take, "Take not found");
       const scene = p.scenes!.find((s) => s.id === take.sceneId);
       assert(scene, "Scene not found");
-      const at = command.start ?? duration(p);
+      if (command.start === undefined) {
+        useTakeInPlace(p, take, (id, start) => assetClip(p, id, start), duration(p));
+        break;
+      }
+      const at = command.start;
       assert(time(at), "Invalid insertion time");
       const instanceId = uid();
       p.clips.push(
@@ -1232,6 +1457,11 @@ export function apply(
             "wallpaperId",
             "gradient",
             "wallpaperSet",
+            "kind",
+            "transitionIn",
+            "position",
+            "cameraFirst",
+            "split",
           ].includes(key),
           "Unsupported layout property",
         );
@@ -1244,6 +1474,9 @@ export function apply(
         delete layout.wallpaperSet;
       }
       Object.assign(layout, copy(command.value));
+      // null or undefined clears a layout option (Reset, or a Custom section becoming a kind).
+      for (const k of ["kind", "transitionIn", "position", "cameraFirst", "split", "screen", "camera"] as const)
+        if (layout[k] == null) delete layout[k];
       break;
     }
     case "layoutSplit": {
@@ -1284,6 +1517,20 @@ export function apply(
         id: uid(),
         start: command.start ?? layout.start + layout.duration,
       });
+      break;
+    }
+    case "layoutStyle":
+      p.layoutStyle = { ...p.layoutStyle, ...copy(command.value) };
+      break;
+    case "layoutApplyAll": {
+      const source = p.layouts?.find((l) => l.id === command.id);
+      assert(source?.kind, "Pick a layout for this section first");
+      for (const l of p.layouts!)
+        if (l !== source && l.kind === source.kind)
+          for (const k of ["position", "cameraFirst", "split"] as const) {
+            if (source[k] === undefined) delete l[k];
+            else (l as any)[k] = copy(source[k]);
+          }
       break;
     }
     case "layoutRemove":
@@ -1385,7 +1632,10 @@ export function apply(
         for(const c of clips)c.assetId=asset.id;
         // Removed pieces restore with the new file when it covers them.
         for(const r of p.removedMedia||[])for(const c of r.clips)if(c.assetId===from&&c.in+Math.round(c.duration*(c.speed??1))<=asset.duration+1)c.assetId=asset.id;
-        for(const t of p.takes)t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);
+        for(const t of p.takes){t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);for(const s of t.capture?.sources||[])if(s.assetId===from)s.assetId=asset.id;
+          // A spare take's saved cuts follow the new file, and are dropped where it is too short.
+          if(t.edit){for(const c of t.edit.clips)if(c.assetId===from)c.assetId=asset.id;for(const c of t.edit.captions)if(c.assetId===from)c.assetId=asset.id;
+            if(t.edit.clips.some(c=>c.assetId===asset.id&&c.in+Math.round(c.duration*(c.speed??1))>asset.duration+1))delete t.edit;}}
         if(command.transcript==="carry") {
           for(const w of p.transcript)if(w.assetId===from)w.assetId=asset.id;
           for(const c of p.captions||[])if(c.assetId===from)c.assetId=asset.id;
@@ -1404,21 +1654,25 @@ export function apply(
         ? p.scenes!.find((s) => s.id === command.sceneId)
         : p.scenes![0];
       if (command.sceneId) assert(scene, "Scene not found");
-      const insertTake =
-        !command.takeId || !p.takes.some((t) => t.sceneId === scene?.id);
+      // A recording goes into its scene's place when the scene is not on the timeline yet; otherwise it is a spare take.
+      const insertTake = !command.takeId || !scene || !sceneSpan(p, scene);
       if (command.takeId)
         p.takes.push({
+          createdAt: new Date().toISOString(),
           id: command.takeId,
           name:
             command.takeName ||
             `Take ${p.takes.filter((t) => t.sceneId === scene?.id).length + 1}`,
           sceneId: scene?.id,
           assetIds: command.assets.map((a) => a.id),
+          ...(command.capture ? { capture: command.capture } : {}),
         });
-      if (command.takeId && insertTake && scene)
-        scene.selectedTakeId = command.takeId;
+      if (command.takeId && insertTake && scene && command.insert !== false) {
+        const take = p.takes.find((t) => t.id === command.takeId)!;
+        insertTakeAt(p, scene, take, command.assets.map((a) => assetClip(p, a.id, a.offset || 0)), at);
+      } else if (command.takeId && insertTake && scene) scene.selectedTakeId = command.takeId;
       for (const a of command.assets) {
-        if (!insertTake || command.insert === false) continue;
+        if (!insertTake || command.insert === false || (command.takeId && scene)) continue;
         const clip = assetClip(p, a.id, at + (a.offset || 0));
         if (command.takeId) {
           clip.instanceId = command.takeId;
@@ -1426,11 +1680,15 @@ export function apply(
         }
         p.clips.push(clip);
       }
+      if (command.zooms?.length) applyAutoZooms(p, copy(command.zooms.filter((z) => command.assets.some((a) => a.id === z.assetId))), uid);
       if (project.assets.length === 0 && project.clips.length === 0 && command.insert !== false) {
-        const a = command.assets.find(
-          (a) => a.kind === "video" && a.width && a.height,
-        );
+        // Size the canvas from the screen, never the camera, whatever order files arrive in.
+        const videos = command.assets.filter((a) => a.kind === "video" && a.width && a.height);
+        const screenId = command.capture?.sources.find((s) => s.role === "screen")?.assetId;
+        const a = videos.find((a) => a.id === screenId) ||
+          videos.find((a) => !a.name.toLowerCase().includes("camera")) || videos[0];
         if (a) p.canvas = { ...p.canvas, width: a.width!, height: a.height! };
+        if (command.capture?.fps) p.canvas.fps = command.capture.fps;
       }
       break;
     }
@@ -1490,6 +1748,8 @@ export function apply(
       ];
       for (const k of Object.keys(command.value))
         assert(allowed.includes(k), "Unsupported clip property");
+      // Screen recordings zoom with zoom blocks (zoomAdd/zoomAuto); Punch in stays for other clips' old values only.
+      assert(!command.value.punch || (c.trackId !== "video" && !!c.punch), "Punch in was replaced by zooms: use zoomAdd or zoomAuto");
       const group = linkedClips(p, c),
         value = { ...command.value };
       const moving =

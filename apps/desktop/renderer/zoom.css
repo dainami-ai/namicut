@@ -1,0 +1,233 @@
+/* Zoom panel: built on the Layout panel's classes (layout-panel kinds, layout-group, control-row,
+   choice-tabs compact, control-note). Only layout glue lives here; sizes come from those classes. */
+.zoom-panel .zoom-switch {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+}
+.zoom-panel .zoom-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 10px;
+}
+.zoom-panel .zoom-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.zoom-panel .zoom-actions kbd {
+  font: inherit;
+  font-size: 10px;
+  opacity: 0.55;
+}
+.zoom-panel .zoom-actions + .control-note {
+  margin-top: 10px;
+}
+/* A label above a full-width segmented control. */
+.zoom-panel .zoom-stack {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: #c5c5ce;
+}
+.zoom-panel .zoom-stack .choice-tabs.compact {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+}
+.zoom-panel .zoom-stack + .control-note {
+  margin: 6px 0 0;
+}
+.zoom-panel .control-row {
+  min-height: 30px;
+}
+.zoom-panel .control-row + .control-note {
+  margin: 0;
+}
+.zoom-panel .zoom-slider > span {
+  flex: 0 1 60%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.zoom-panel .zoom-slider input[type="range"] {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+}
+.zoom-panel .zoom-slider output {
+  flex: 0 0 34px;
+  text-align: right;
+  font-size: 11px;
+  color: #c5c5ce;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-panel .control-row input[type="checkbox"] {
+  margin: 0;
+  flex: none;
+}
+.zoom-panel .layout-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+}
+.zoom-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  color: #c5c5ce;
+  background: #2c2c30;
+}
+.zoom-badge.auto {
+  color: #d6ccff;
+  background: #3a3160;
+}
+.zoom-panel .layout-group-actions .danger:not(:disabled) {
+  color: #f08b7b !important;
+}
+.zoom-panel .zoom-warning {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #f3dcc0;
+  background: #3a2c1b;
+  border: 1px solid #6e5232;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 0 0 4px;
+}
+.zoom-panel .zoom-switch + .zoom-warning,
+.zoom-panel .zoom-switch + .control-note {
+  margin-top: 10px;
+}
+.zoom-panel .zoom-cursor-controls {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.zoom-panel .zoom-cursor-controls:disabled > * {
+  opacity: 0.42;
+}
+.zoom-panel .face-row .face-picker {
+  width: 60%;
+  flex: 0 1 60%;
+}
+
+/* Zoom lane: the Layout lane's container and track, purple blocks. */
+.editor-theme .timeline-viewport .timeline-zoom-scroll {
+  border-top-color: #2f2a45;
+}
+.editor-theme .timeline-zoom-scroll .track-label {
+  color: #c4b9ff;
+}
+.editor-theme .timeline-zoom-scroll .timeline-clip.zoom-clip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  overflow: hidden;
+  background: #5a49c2;
+  border: 0;
+  border-radius: 7px;
+  top: 8px;
+  color: #f4f1ff;
+  font-size: 10px;
+}
+.editor-theme .timeline-zoom-scroll .timeline-clip.zoom-clip.manual {
+  background: #4b3fa0;
+}
+.editor-theme .timeline-zoom-scroll .timeline-clip.zoom-clip > svg {
+  flex: none;
+  align-self: center;
+}
+.editor-theme .timeline-zoom-scroll .timeline-clip.zoom-clip .zoom-clip-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.editor-theme .timeline-zoom-scroll .timeline-clip.zoom-clip.selected {
+  background: #6d5be0;
+  outline: 2px solid #ece8ff;
+  outline-offset: -2px;
+  color: #fff;
+}
+.editor-theme .timeline-zoom-scroll .zoom-clip.selected .trim::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: #ffffffb0;
+}
+.editor-theme .timeline-zoom-scroll .zoom-clip .trim.left::after {
+  left: 3px;
+}
+.editor-theme .timeline-zoom-scroll .zoom-clip .trim.right::after {
+  right: 3px;
+}
+.zoom-hold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  padding-left: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: repeating-linear-gradient(115deg, #ffffff26 0 4px, transparent 4px 9px);
+  border-left: 1px dashed #ffffffa0;
+  pointer-events: none;
+}
+.zoom-hold b {
+  font-weight: 600;
+  font-size: 10px;
+}
+.zoom-empty {
+  position: absolute;
+  top: 8px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 10px;
+  white-space: nowrap;
+  color: #a99ee6;
+  border: 1px dashed #4b4277;
+  border-radius: 7px;
+  background: #1c1a26;
+  pointer-events: none;
+}
+
+/* The redrawn cursor, in the screen picture's own box (it zooms and crops with the pixels). */
+.cursor-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.cursor-overlay img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+}

@@ -16,6 +16,8 @@ export type WallpaperDesign = {
   variants: Record<WallpaperFormat, WallpaperVariant>;
 };
 export const premiumWallpapers = catalogue.designs as WallpaperDesign[];
+/** Background of new projects: one design from the premium library above. */
+export const DEFAULT_WALLPAPER = "graphite-06";
 export const wallpaperFamilies = [
   "Prism",
   "Graphite",

@@ -1,9 +1,14 @@
+import type { CaptureRole, TakeCapture } from "./capture-take";
+import { buildTrack, parseCursorFile } from "./cursor-data";
+import { autoZoomCandidates, zoomStyleOf, type AutoCandidate } from "./zooms";
 import { linkedReference, resolveAssetFile } from "./linked-media";
 import { compositionAudio } from "./composition-media";
 import { approvedFile, assetRoots } from "./asset-roots";
 import { readDelivery } from "./delivery";
 import { discoverLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
+import { readPosts } from "./project-home";
+import { publishState } from "./posts";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -159,6 +164,8 @@ export class ProjectSession {
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
       const before = this.project;
       const next = apply(before, command, revision);
+      // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
+      if (next === before) return this.snapshot();
       await this.persist(next);
       this.past.push(before);
       if (this.past.length > 100) this.past.shift();
@@ -224,6 +231,13 @@ export class ProjectSession {
       durations?: Record<string, number>;
       trusted?: boolean;
       mode?: "copy" | "linked";
+      /** From a native capture: per-file roles and start offsets on the shared clock. */
+      capture?: {
+        fps?: number;
+        roles: Record<string, CaptureRole>;
+        startOffsets: Record<string, number>;
+        cursor?: TakeCapture["cursor"];
+      };
     } = {},
     meta?: ChangeMeta,
   ) {
@@ -237,6 +251,25 @@ export class ProjectSession {
       assets.push(await this.readMedia(file, { trusted: options.trusted, mode: options.mode, takeId: options.takeId,
         offset: options.offsets?.[name] || 0, duration: options.durations?.[name] }));
     }
+    const c = options.capture;
+    const capture: TakeCapture | undefined = c && {
+      clock: "host",
+      ...(c.fps ? { fps: c.fps } : {}),
+      sources: assets.flatMap((a) => c.roles[a.name]
+        ? [{ assetId: a.id, role: c.roles[a.name], startOffset: c.startOffsets[a.name] ?? 0 }] : []),
+      ...(c.cursor ? { cursor: c.cursor } : {}),
+    };
+    // Opt-in: zooms from the take's clicks land in the same transaction (one undo step).
+    let zooms: AutoCandidate[] | undefined;
+    const screen = capture?.sources.find((s) => s.role === "screen"), screenAsset = assets.find((a) => a.id === screen?.assetId);
+    if (capture?.cursor && screen && screenAsset && zoomStyleOf(this.project).autoNewRecordings) {
+      try {
+        const file = parseCursorFile(JSON.parse(await fs.readFile(path.resolve(d, capture.cursor.path), "utf8")));
+        const track = buildTrack(file, { assetId: screenAsset.id, startOffset: screen.startOffset, duration: screenAsset.duration,
+          width: screenAsset.width, height: screenAsset.height, baked: capture.cursor.baked, lost: capture.cursor.lost });
+        zooms = autoZoomCandidates(track, zoomStyleOf(this.project).defaultLevel);
+      } catch {}
+    }
     return this.commit(
       {
         type: "import",
@@ -244,6 +277,8 @@ export class ProjectSession {
         assets,
         takeId: options.takeId,
         sceneId: options.sceneId,
+        ...(capture ? { capture } : {}),
+        ...(zooms?.length ? { zooms } : {}),
       },
       revision,
       {projectId:id,directory:d},
@@ -339,6 +374,11 @@ class Workspace {
  * Projects open in the app. The plain store follows the project on screen; `view(id)` returns a
  * store bound to one project so agents and background work never follow the screen.
  */
+/** Set by the app: fills in defaults (such as the default wallpaper) of a new project in its folder. */
+let newProjectSetup: ((directory: string, p: Project) => Promise<void>) | undefined;
+export function setNewProjectSetup(fn: typeof newProjectSetup) {
+  newProjectSetup = fn;
+}
 export class ProjectStore {
   private readonly ws: Workspace;
   private readonly pinned: string;
@@ -454,6 +494,8 @@ export class ProjectStore {
           throw new Error("Project identity differs from its registry");
         const draft = await readDraft(dir);
         const delivery = await readDelivery(dir);
+        // Scheduled/Posted come from post records; a broken posts file never hides the project.
+        const publish = await readPosts(dir).then((f) => publishState(f.posts)).catch(() => ({ state: null, apps: [] }));
         const hasPreview =
           delivery.exports.some((r) => !r.kind || r.kind === "video") ||
           p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
@@ -470,6 +512,7 @@ export class ProjectStore {
           takes: p.takes.length,
           sources: p.assets.length,
           stage: draft.stage,
+          publish,
         });
       } catch (e) {
         rows.push({
@@ -524,6 +567,8 @@ export class ProjectStore {
           );
       }
       const p = createProject(name);
+      // New projects use computed layouts (Screen + camera by default).
+      p.layoutStyle = { auto: true };
       const slug =
         name
           .normalize("NFKD")
@@ -542,6 +587,8 @@ export class ProjectStore {
       await fs.mkdir(path.join(d, "media"), { recursive: true });
       await fs.mkdir(path.join(d, "motion"), { recursive: true });
       await fs.mkdir(path.join(d, "exports"), { recursive: true });
+      // The app adds its default background (copied into the project) before the first save.
+      await newProjectSetup?.(d, p);
       await atomic(path.join(d, "project.nami.json"), p);
       await registerLocation(root, p.id, d);
       const session = new ProjectSession(this.ws, d, p);

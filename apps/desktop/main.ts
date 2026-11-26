@@ -30,6 +30,12 @@ import { BesideController } from "./beside-controller";
 import { validLayout, hostLabel, type Rect } from "./beside";
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
+import { addCover, isEmptyPack, APP_RULES, type Pack } from "../../packages/project-core/publish-pack";
+import { SenderStore, deliver, checkStatus, type Sender, type SendResult } from "./publishing";
+import { buildPayload, sentApps, type ReviewPayload } from "../../packages/project-core/posts";
+import { readPosts, recordPost } from "../../packages/project-core/project-home";
+import type { PageApp } from "../../packages/project-core/page";
+import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { readChanges, recordChange } from "../../packages/project-core/change-log";
@@ -38,6 +44,7 @@ import {
   backgroundPresets,
   bundledWallpaperFile,
   importWallpaper,
+  addDefaultWallpaper,
 } from "./background-library";
 import {
   wallpaperFormats,
@@ -46,6 +53,8 @@ import {
 import { experimentalMotionPlayer } from "../../packages/motion/config";
 import { MOTION_CSP } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
+import { captureImport } from "../../packages/project-core/capture-take";
+import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
 import { registerLocation } from "../../packages/project-core/project-locations";
 import {
   resolveOutput,
@@ -55,6 +64,16 @@ import {
 import {
   readDraft,
   saveDraft,
+  readPage,
+  savePage,
+  editPage,
+  addPageFile,
+  pageFile,
+  readPack,
+  savePack,
+  editPack,
+  addPublishFile,
+  publishFile,
   renderIdentity,
   projectFiles,
 } from "../../packages/project-core/project-home";
@@ -82,6 +101,7 @@ import {
 import {
   pickDesktop,
   showRecorderBar,
+  showTeleprompter,
   closeRecorderBar,
   recorderEvent,
 } from "./capture-windows";
@@ -96,6 +116,7 @@ import {
   Notification,
   screen,
   systemPreferences,
+  safeStorage,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
 import { promises as fs, rmSync } from "node:fs";
@@ -119,6 +140,7 @@ import {
   binary,
   confined,
   run,
+  setNewProjectSetup,
 } from "../../packages/project-core/store";
 import {
   readLibraries,
@@ -182,6 +204,8 @@ protocol.registerSchemesAsPrivileged([
 let libraries: Library[] = [];
 let pythonPath = process.env.NAMI_PYTHON || "/usr/bin/python3";
 const store = new ProjectStore();
+// Layout redesign: new projects start on the default premium wallpaper.
+setNewProjectSetup((directory, p) => addDefaultWallpaper(path.join(__dirname, "wallpapers"), directory, p));
 const agents = new AgentSessions();
 const frames = new FrameService(
   process.execPath,
@@ -398,6 +422,8 @@ exportJobs.onChange = () => { emit({type:"exportJobs",jobs:exportJobs.list(store
 function state(s: ProjectStore = store) {
   return {
     project: s.snapshot(),
+    /** Scenes in video order with their active take and timeline span (spans are null when not on the timeline). */
+    scenes: s.project ? scenesOverview(s.project) : [],
     workspace: s.root,
     projectDirectory: s.directory,
     canUndo: s.past.length > 0,
@@ -425,7 +451,7 @@ function state(s: ProjectStore = store) {
       },
       crop: "normalized source rectangle",
       layout:
-        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id?,at} (omit id to split a default gap into two inherited sections atomically); layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Uncovered ranges use base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
+        "Timed layouts: layoutAdd {layout:{id?,name?,start,duration,screen?:{rect,crop?,fit?,appearance?,visible?},camera?:same,background?,backdrop?,wallpaperId?,backgroundAssetId?}}; layoutUpdate {id,value,resetBackground?}; layoutBackgroundReset {id} clears section overrides to inherit canvas; layoutSplit {id?,at} (omit id to split a default gap into two inherited sections atomically); layoutDuplicate {id,start?}; layoutRemove {id}. Non-overlapping intervals, integer microseconds. Prefer computed layouts: kind screen|bubble|side|camera (side becomes stacked on portrait canvases) with optional position {x,y} 0..1 (bubble anchor), cameraFirst (camera left/top), split 0.2..0.75 (camera share), transitionIn glide|cut (default glide: a 0.8 s spring from the previous layout); null clears an option. layoutStyle {value:{padded?,cameraShape?:rounded|circle,cameraSize?:0.6..1.6,cameraFocus?:{x,y} 0..1 (face point kept in frame when the camera is cropped; default 0.5,0.4)}} is project-wide; layoutApplyAll {id} copies position/side/split to sections of the same kind. Sections with screen/camera rectangles are Custom (older). Uncovered ranges use the automatic layout when layoutStyle.auto, else base canvas/clip settings. Nullable wallpaperId/backgroundAssetId clear those background sources.",
       recording: "human-controlled desktop selection",
       exports: {
         jobs:"editor_export_submit {projectId,revision,options?,range?:{start,end},idempotencyKey?}; returns durable job id immediately. editor_export_status/list/cancel/retry. Range is inclusive start, exclusive end in microseconds. Editing remains available. editor_export waits for completion for legacy callers.",
@@ -439,7 +465,7 @@ function state(s: ProjectStore = store) {
       transcription: "local word timestamps",
       transcriptEditing: "transcriptSpacing {key,whitespace} stores display-only spaces/newlines at word:instanceId:wordId anchors. cutWords/cutRange and clip removal retain removedMedia records. restoreMedia {id} restores a removed section without reverting unrelated edits; nested sections restore outermost first. Diverged join edges or filled gaps reject restoration without overwriting media.",
       scenes:
-        "scene {name,id?}; useTake {takeId,start?} adds another independent linked take without replacing existing clips; moveTake {takeId,direction:earlier|later} reorders adjacent non-overlapping takes",
+        "Scenes come from the Page scene board (first table with a Spoken column); state.scenes lists them in video order with selectedTakeId, span {start,end}|null and takes {archived,active}. scene {name,id?} adds/renames (1-80 chars); useTake {takeId} swaps that take into its scene in place: the old take's cuts, layout sections and captions inside the scene are kept with the old take and come back when it is used again; everything after moves by the length difference (useTake {takeId,start} instead adds an independent copy at start). moveScene {id,index} reorders a scene and moves its whole span. takeArchive {id,archived} hides/restores a spare take (never the active one). takeRename {id,name}; takeEditReset {takeId} makes a spare take start uncut; sceneRemove {id} only for a scene with no takes; scenesSync {board:{blockId,rows:[{rowId,number,spoken,onScreen,name?}]}} forces a sync (NamiCut syncs when Record or Scenes opens); teleprompter {on?,wpm? 80-240}. Never delete takes. moveTake {takeId,direction} is kept for older callers.",
       captions:
         "captions {assetId?,assetIds?,wordsPerCaption?,preserveManual?}; caption {id,value:{text?,start?,duration?}}; removeCaption {id}; captionsEnabled {enabled}. Caption times are timeline microseconds.",
       overlayTracks:
@@ -452,7 +478,8 @@ function state(s: ProjectStore = store) {
         "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
       audioTracks:
         "microphone and system audio are separate synchronized lanes; patch fadeIn/fadeOut in microseconds; embedded media uses the same sound mix",
-      finishing:"patch punch {at,duration,scale:1..4,originX:0..1,originY:0..1,easing:linear|power3.out,returnAt?}; source-time microseconds. patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
+      zooms:"Zoom blocks are pinned to a screen recording's own (source) time in microseconds: {id,assetId,start,end,level:1.1..4,focus:{kind:cursor}|{kind:point,x,y 0..1 of the screen picture},animation:smooth|instant,origin:auto|manual}. zoomAdd {zoom:{assetId,start,end,level,focus,animation}}; zoomUpdate {id,value:{start?,end?,level?,focus?,animation?}} (any edit makes it manual); zoomRemove {id}; zoomSplit {id,at:source µs}; zoomApplyAll {id}; zoomAuto {range?:{start,end} timeline µs} makes zooms from the recording's clicks and typing and replaces only untouched auto zooms; zoomStyle {value:{follow:steady|balanced|snappy,shrinkCamera,hideCameraUnderCursor,autoNewRecordings (default false),defaultLevel}}; cursorStyle {value:{visible,size:24..128,smoothing:off|smooth,click:none|ring,hideWhenStill,removeShakes}|null}. Zooms on one recording never overlap.",
+      finishing:"Punch in was replaced by zooms (old screen punches open as manual zooms). patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
     },
   };
 }
@@ -519,6 +546,137 @@ async function addMotion(store: ProjectStore, a: any) {
     {projectId,directory},
   );
 }
+/** One still from an export, saved as a cover in publish-files/. */
+async function coverFrame(directory: string, exportId: string, seconds: number) {
+  if (!exportId) throw new Error("Pick the pack's video first");
+  if (!Number.isFinite(seconds) || seconds < 0) throw new Error("Frame time must be seconds from the start");
+  const delivery = await readDelivery(directory);
+  const record = delivery.exports.find((r) => r.id === exportId);
+  if (!record || (record.kind && record.kind !== "video")) throw new Error("That export isn't a video in this project");
+  const source = await resolveExportPath(directory, exportId);
+  const time = Math.min(seconds, Math.max(0, record.duration / 1e6 - 0.05));
+  const tmp = path.join(app.getPath("temp"), `namicut-cover-${uid()}.jpg`);
+  try {
+    await run(binary("ffmpeg"), ["-v", "error", "-ss", time.toFixed(3), "-i", source, "-frames:v", "1", "-q:v", "2", "-y", tmp]);
+    return await addPublishFile(directory, `cover-${Math.round(time * 10) / 10}s.jpg`, { from: tmp });
+  } finally {
+    await fs.rm(tmp, { force: true });
+  }
+}
+/**
+ * Review and send: the only way anything leaves NamiCut. A review freezes exactly what goes out;
+ * the user's click approves it. If the pack changes first, the review goes stale and must be opened again.
+ * Reviews live while the app runs; post records are saved in posts.nami.json.
+ */
+type Review = {
+  id: string; projectId: string; directory: string; projectName: string;
+  senderKind: "agent" | "manual" | "custom" | "webhook"; senderId?: string; senderName?: string;
+  by: "user" | "agent"; agent?: string; requestedBy: "user" | "agent";
+  delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
+  apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
+  packVersion: number; exportId: string; payload: ReviewPayload; videoPath: string; coverPath: string | null;
+  status: "waiting" | "approved" | "cancelled" | "stale"; createdAt: string; approvedAt?: string;
+};
+const reviews = new Map<string, Review>();
+/** What the screen gets: everything but absolute paths. */
+const reviewView = ({ directory: _d, videoPath: _v, coverPath: _c, ...r }: Review) => r;
+function staleReviews(projectId: string, version: number) {
+  for (const r of reviews.values())
+    if (r.projectId === projectId && r.status === "waiting" && r.packVersion !== version) {
+      r.status = "stale";
+      emit({ type: "review", projectId, review: reviewView(r) });
+    }
+}
+async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]; sender?: Sender; requestedBy: "user" | "agent"; agent?: string; apps?: PageApp[]; when?: string | null; again?: boolean }) {
+  if (!s.project) throw new Error("Open a project first");
+  const directory = s.directory, projectId = s.project.id;
+  const madeFor = (await readPage(directory)).madeFor;
+  const { pack, migrated } = await readPack(directory, madeFor);
+  const delivery = await readDelivery(directory);
+  if (migrated && !pack.videoExportId) pack.videoExportId = delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id ?? null;
+  if (!pack.videoExportId) throw new Error("Pick the pack's video on the Publish tab first");
+  const videoPath = await resolveExportPath(directory, pack.videoExportId);
+  const locked = sentApps((await readPosts(directory)).posts, pack.videoExportId);
+  if (o.apps && (!Array.isArray(o.apps) || o.apps.some((x) => !pack.apps.some((a) => a.app === x)))) throw new Error("apps must be apps that are in the pack");
+  const skipped: Review["skipped"] = [];
+  const apps: PageApp[] = [];
+  for (const a of pack.apps) {
+    if (o.apps && !o.apps.includes(a.app)) continue;
+    if (!a.on) skipped.push({ app: a.app, reason: "Off for this video" });
+    else if (o.sender && !o.sender.apps.includes(a.app)) skipped.push({ app: a.app, reason: `Not set up in ${o.sender.name}` });
+    else if (locked.has(a.app) && !o.again) skipped.push({ app: a.app, reason: "Already sent for this video" });
+    else apps.push(a.app);
+  }
+  // Older reviews for this project stop here: only one can be waiting at a time.
+  for (const r of reviews.values()) if (r.projectId === projectId && r.status === "waiting") { r.status = "cancelled"; emit({ type: "review", projectId, review: reviewView(r) }); }
+  const id = uid();
+  const when = o.when ? new Date(o.when).toISOString() : null;
+  const payload = buildPayload(pack, { reviewId: id, project: s.project.name, when, apps, videoFile: path.basename(videoPath) });
+  const r: Review = {
+    id, projectId, directory, projectName: s.project.name, senderKind: o.senderKind, by: o.senderKind === "agent" ? "agent" : "user",
+    ...(o.sender ? { senderId: o.sender.id, senderName: o.sender.name } : {}),
+    ...(o.agent ? { agent: o.agent } : {}), requestedBy: o.requestedBy, apps, skipped, when, again: !!o.again,
+    packVersion: pack.version, exportId: pack.videoExportId, payload, videoPath,
+    coverPath: payload.cover ? path.join(directory, payload.cover) : null, status: "waiting", createdAt: new Date().toISOString(),
+  };
+  reviews.set(id, r);
+  emit({ type: "review", projectId, review: reviewView(r) });
+  return r;
+}
+function reviewFor(id: unknown, projectId?: string) {
+  const r = reviews.get(String(id || ""));
+  if (!r) throw new Error("Review not found. Reviews last while NamiCut is open; start a new one with editor_publish_send.");
+  if (projectId && r.projectId !== projectId) throw new Error("That review belongs to another video");
+  return r;
+}
+const reviewRef = (r: Review, agent?: string) => ({ id: r.id, packVersion: r.packVersion, exportId: r.exportId, apps: r.apps, again: r.again, senderKind: r.senderKind, ...(r.senderName ? { senderName: r.senderName, senderId: r.senderId } : {}), by: r.by, ...(agent || r.agent ? { agent: agent || r.agent } : {}) });
+const approving = new Set<string>();
+/** Senders NamiCut runs itself. Keys are encrypted with the Mac keychain (safeStorage) in the app's user data. */
+const senders = new SenderStore(app.getPath("userData"), {
+  available: () => safeStorage.isEncryptionAvailable(),
+  encrypt: (t) => safeStorage.encryptString(t),
+  decrypt: (b) => safeStorage.decryptString(b),
+});
+/** After the user approves a review for Your own API or Webhook, NamiCut sends it, once, and records each app. */
+async function deliverReview(r: Review) {
+  const sender = await senders.get(r.senderId!);
+  const ref = reviewRef(r);
+  r.delivery = { state: "sending" };
+  emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+  for (const app of r.apps) await recordPost(r.directory, ref, { app, status: "sending" });
+  emit({ type: "posts", projectId: r.projectId });
+  let result: SendResult;
+  try {
+    result = await deliver(sender, await senders.key(sender.id), r.payload, { video: r.videoPath, cover: r.coverPath });
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    result = { ok: false, status: 0, ms: 0, error, posts: r.apps.map((app): SendResult["posts"][number] => ({ app, status: "failed", error })) };
+  }
+  for (const p of result.posts)
+    await recordPost(r.directory, ref, { app: p.app, status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}), ...(p.status === "scheduled" && r.when ? { scheduledAt: r.when } : {}) }).catch((e) => console.error("record", e));
+  r.delivery = { state: result.ok ? "done" : "failed", status: result.status, ms: result.ms, ...(result.error ? { error: result.error } : {}) };
+  emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+  emit({ type: "posts", projectId: r.projectId });
+  if (result.statusUrl && result.posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status))) followStatus(r, sender, result.statusUrl);
+}
+/** While NamiCut is open, asks the sender's statusUrl how things are going: every minute for an hour, then every 10 minutes for a day. */
+function followStatus(r: Review, sender: Sender, statusUrl: string) {
+  const started = Date.now();
+  const tick = async () => {
+    const age = Date.now() - started;
+    if (age > 24 * 3600e3) return;
+    const posts = await checkStatus(sender, await senders.key(sender.id).catch(() => ""), statusUrl, r.apps);
+    let open = true;
+    if (posts) {
+      for (const p of posts) await recordPost(r.directory, reviewRef(r), { app: p.app, status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}) }).catch(() => {});
+      emit({ type: "posts", projectId: r.projectId });
+      open = posts.length < r.apps.length || posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status));
+    }
+    if (open) setTimeout(() => void tick(), age < 3600e3 ? 60_000 : 600_000).unref?.();
+  };
+  setTimeout(() => void tick(), 60_000).unref?.();
+}
+
 async function deliveryDestination(store: ProjectStore, file: string) {
   const parent = await fs.realpath(path.dirname(file));
   let target = path.join(parent, path.basename(file));
@@ -756,6 +914,272 @@ async function dispatch(
         await fs.rm(tmp, { force: true });
       }
       return target;
+    }
+    case "page":
+    case "pageRead": {
+      if (!store.project) throw new Error("Open a project first");
+      if (!agent && a.projectId && a.projectId !== store.project.id) throw new Error("Project changed");
+      const page = await readPage(store.directory);
+      return agent ? { projectId: store.project.id, ...page } : page;
+    }
+    case "pageSave": {
+      if (agent) throw new Error("Agents edit the page with editor_page_write");
+      // A save can land just after the user switched videos; it still goes to its own project.
+      const projectId = String(a.projectId || "");
+      const dir = projectId === store.project?.id ? store.directory : await store.directoryFor(projectId);
+      const page = await savePage(dir, { madeFor: a.madeFor, blocks: a.blocks }, a.version);
+      emit({ type: "page", projectId, version: page.version });
+      return page;
+    }
+    case "pageWrite": {
+      if (!agent) throw new Error("Save the page in the app");
+      if (!store.project) throw new Error("Open a project first");
+      const projectId = store.project.id, directory = store.directory;
+      if (!Array.isArray(a.ops)) throw new Error("ops must be a list of page edits");
+      const roots = await assetRoots(store.root);
+      // Agents add pictures and files from approved folders; NamiCut copies them into page-files/.
+      const ops = [];
+      for (const op of a.ops) {
+        if (op?.op === "add" && op.block?.source !== undefined) {
+          if (!["image", "video", "file"].includes(op.block.type)) throw new Error("source only works on image, video and file blocks");
+          const from = await approvedFile(roots, String(op.block.source));
+          const { source: _s, ...block } = op.block;
+          const copied = await addPageFile(directory, path.basename(from), { from });
+          ops.push({ ...op, block: { ...block, ...copied } });
+        } else ops.push(op);
+      }
+      const page = await editPage(directory, ops, a.version, { by: "agent", agent: ctx.client || "Agent" });
+      emit({ type: "page", projectId, version: page.version });
+      return { projectId, version: page.version, blocks: page.blocks.length };
+    }
+    case "pageOpenLink": {
+      if (agent) throw new Error("Open links in the app");
+      const u = new URL(String(a.url || ""));
+      if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("Only web links open from the page");
+      await shell.openExternal(u.toString());
+      return true;
+    }
+    case "pageAttach": {
+      if (agent) throw new Error("Agents add files with a source path in editor_page_write");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      if (!(a.data instanceof Uint8Array) || a.data.byteLength > 200 * 1024 * 1024)
+        throw new Error("Drop files up to 200 MB. Use “Choose file…” for bigger ones.");
+      return addPageFile(store.directory, String(a.name || "file"), a.data);
+    }
+    case "pageChooseFile": {
+      if (agent) throw new Error("Choose files in the app");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      const filters = a.kind === "image" ? [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }]
+        : a.kind === "video" ? [{ name: "Video", extensions: ["mp4", "mov", "webm", "m4v"] }] : [];
+      const r = await dialog.showOpenDialog(win, { title: "Add to the page (NamiCut keeps a copy)", properties: ["openFile"], filters });
+      if (r.canceled) return null;
+      if (store.project?.id !== a.projectId) throw new Error("Project changed");
+      return addPageFile(store.directory, path.basename(r.filePaths[0]), { from: r.filePaths[0] });
+    }
+    case "pack":
+    case "publishRead": {
+      if (!store.project) throw new Error("Open a project first");
+      if (!agent && a.projectId && a.projectId !== store.project.id) throw new Error("Project changed");
+      const madeFor = (await readPage(store.directory)).madeFor;
+      const { pack, migrated } = await readPack(store.directory, madeFor);
+      const delivery = await readDelivery(store.directory);
+      // An old draft shown as a pack starts on the Final video (or the newest one).
+      if (migrated && !isEmptyPack(pack) && !pack.videoExportId)
+        pack.videoExportId = delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id ?? null;
+      if (!agent) return { pack, migrated, madeFor };
+      return {
+        projectId: store.project.id, version: pack.version, migrated, madeFor, pack,
+        exports: delivery.exports.filter((r) => !r.kind || r.kind === "video").map((r) => ({
+          id: r.id, file: r.path, final: r.id === delivery.finalExportId, width: r.width, height: r.height, seconds: Math.round(r.duration / 1e4) / 100, createdAt: r.createdAt,
+        })),
+        note: migrated && !isEmptyPack(pack) ? "This pack comes from the old 4-box draft. It is saved on your first write." : undefined,
+        senders: [{ name: "agent", kind: "agent", note: "You post with your own tools" }, ...(await senders.list()).map((x) => ({ name: x.name, kind: x.kind, apps: x.apps }))],
+        reviews: [...reviews.values()].filter((r) => r.projectId === store.project!.id && r.status === "approved" && r.senderKind === "agent")
+          .map((r) => ({ reviewId: r.id, apps: r.apps, when: r.when, note: "Approved by the user: read it with editor_publish_review_status and post it." })),
+      };
+    }
+    case "packSave": {
+      if (agent) throw new Error("Agents edit the pack with editor_publish_write");
+      const projectId = String(a.projectId || "");
+      // Like the Page: a save that lands after a video switch still goes to its own project.
+      const dir = projectId === store.project?.id ? store.directory : await store.directoryFor(projectId);
+      const pack = await savePack(dir, a.pack, a.version);
+      emit({ type: "pack", projectId, version: pack.version });
+      staleReviews(projectId, pack.version);
+      return pack;
+    }
+    case "packCoverFile": {
+      if (agent) throw new Error("Agents add covers with editor_publish_write");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      const r = await dialog.showOpenDialog(win, { title: "Choose a cover image (NamiCut keeps a copy)", properties: ["openFile"], filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }] });
+      if (r.canceled) return null;
+      if (store.project?.id !== a.projectId) throw new Error("Project changed");
+      return addPublishFile(store.directory, path.basename(r.filePaths[0]), { from: r.filePaths[0] });
+    }
+    case "packCoverFrame": {
+      if (agent) throw new Error("Agents add covers with editor_publish_write");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      return coverFrame(store.directory, String(a.exportId || ""), Number(a.time));
+    }
+    case "lastPack": {
+      if (agent || !store.project) throw new Error("Open a project first");
+      // The most recently saved pack of another video, for "Copy from last video".
+      let best: Pack | null = null;
+      for (const row of await store.list()) {
+        if (row.id === store.project.id) continue;
+        try {
+          const p = (await readDraft(row.directory)).pack;
+          if (p && (!best || p.updatedAt > best.updatedAt)) best = p;
+        } catch {}
+      }
+      return best;
+    }
+    case "publishWrite": {
+      if (!agent) throw new Error("Save the pack in the app");
+      if (!store.project) throw new Error("Open a project first");
+      if (!Array.isArray(a.ops)) throw new Error("ops must be a list of pack edits");
+      const projectId = store.project.id, directory = store.directory;
+      const madeFor = (await readPage(directory)).madeFor;
+      const delivery = await readDelivery(directory);
+      const roots = await assetRoots(store.root);
+      const covers = a.ops.filter((o: any) => o?.op === "cover.add");
+      const others = a.ops.filter((o: any) => o?.op !== "cover.add");
+      for (const c of covers) if ((c.source === undefined) === (c.time === undefined)) throw new Error("cover.add needs either source (an image path) or time (seconds into the pack's video)");
+      // A pack's first save starts on the Final video unless the agent picks one.
+      const firstVideo = delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id;
+      if (!(await readDraft(directory)).pack && firstVideo) others.unshift({ op: "video", exportId: firstVideo });
+      const pack = await editPack(directory, madeFor, others, a.version, { by: "agent", agent: ctx.client || "Agent" },
+        delivery.exports.map((r) => r.id),
+        async (p) => {
+          // Files are only copied once the version check has passed.
+          for (const c of covers) {
+            if (p.covers.length >= 3) throw new Error("A pack holds up to 3 covers. Remove one first.");
+            const from = c.source !== undefined ? await approvedFile(roots, String(c.source)) : "";
+            const file = from
+              ? await addPublishFile(directory, path.basename(from), { from })
+              : await coverFrame(directory, p.videoExportId || delivery.finalExportId || "", Number(c.time));
+            p = addCover(p, file.path);
+          }
+          return p;
+        });
+      emit({ type: "pack", projectId, version: pack.version });
+      staleReviews(projectId, pack.version);
+      return { projectId, version: pack.version, covers: pack.covers.length, titles: pack.titles.length, apps: pack.apps.map((x) => x.app) };
+    }
+    case "publishingList":
+      if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
+      return senders.list();
+    case "publishingTest":
+      if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
+      return senders.test(a.sender, a.key === undefined ? undefined : String(a.key));
+    case "publishingSave":
+      if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
+      return senders.save(a.sender, a.key === undefined ? undefined : String(a.key));
+    case "publishingDelete":
+      if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
+      await senders.remove(String(a.id || ""));
+      return true;
+    case "publishingPreview": {
+      // "See what NamiCut sends": the real payload for the open project's pack, or a sample.
+      if (agent) throw new Error("Open Settings → Publishing in the app");
+      if (!store.project) return null;
+      const { pack } = await readPack(store.directory, (await readPage(store.directory)).madeFor);
+      const apps = pack.apps.filter((x) => x.on && (!a.apps || a.apps.includes(x.app))).map((x) => x.app);
+      if (!pack.videoExportId || !apps.length) return null;
+      try {
+        return buildPayload(pack, { reviewId: "(set when you approve)", project: store.project.name, when: null, apps, videoFile: path.basename(await resolveExportPath(store.directory, pack.videoExportId)) });
+      } catch { return null; }
+    }
+    case "reviewOpen": {
+      if (agent) throw new Error("Agents start a send with editor_publish_send");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      const saved = ["agent", "manual"].includes(a.sender) ? undefined : await senders.get(String(a.sender || ""));
+      return reviewView(await openReview(store, { senderKind: saved ? saved.kind : a.sender, sender: saved, requestedBy: "user", apps: a.apps, when: a.when || null, again: !!a.again }));
+    }
+    case "reviewList": {
+      if (agent || !store.project) throw new Error("Open a project first");
+      return [...reviews.values()].filter((r) => r.projectId === store.project!.id && r.status !== "cancelled").map(reviewView);
+    }
+    case "reviewApprove": {
+      // Only a click in NamiCut approves a send. Agents can't call this.
+      if (agent) throw new Error("Only the user approves a send, in NamiCut");
+      const r = reviewFor(a.reviewId);
+      if (r.status !== "waiting") throw new Error(r.status === "stale" ? "The pack changed after this review opened. Review again." : `This review is ${r.status}`);
+      // A schedule can't be approved once its time has passed: the sender would post at a different time.
+      if (r.when && Date.parse(r.when) < Date.now() + 60_000) throw new Error("The scheduled time has passed. Ask for a new time, or start the review again.");
+      // A second click while this one is still checking must not approve (and send) again.
+      if (approving.has(r.id)) throw new Error("Already approving");
+      approving.add(r.id);
+      try {
+        const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
+        if (r.status !== "waiting") throw new Error(`This review is ${r.status}`);
+        if (pack.version !== r.packVersion) { r.status = "stale"; emit({ type: "review", projectId: r.projectId, review: reviewView(r) }); throw new Error("The pack changed after this review opened. Review again."); }
+      } finally {
+        approving.delete(r.id);
+      }
+      r.status = "approved";
+      r.approvedAt = new Date().toISOString();
+      emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+      if (r.senderKind === "custom" || r.senderKind === "webhook") void deliverReview(r).catch((e) => console.error("delivery", e));
+      return reviewView(r);
+    }
+    case "reviewCancel": {
+      if (agent) throw new Error("Cancel the review in NamiCut");
+      const r = reviewFor(a.reviewId);
+      if (r.status === "waiting" || r.status === "stale" || r.status === "approved") r.status = "cancelled";
+      emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
+      return true;
+    }
+    case "postManual": {
+      // By hand: the user says they posted it (optionally with the link).
+      if (agent) throw new Error("Agents record posts with editor_post_record");
+      const r = reviewFor(a.reviewId);
+      if (r.status !== "approved" || r.senderKind !== "manual") throw new Error("Approve the review first");
+      const post = await recordPost(r.directory, reviewRef(r), { app: a.app, status: "live", ...(a.url ? { url: String(a.url) } : {}) });
+      emit({ type: "posts", projectId: r.projectId });
+      return post;
+    }
+    case "posts": {
+      if (!store.project) throw new Error("Open a project first");
+      if (!agent && a.projectId && a.projectId !== store.project.id) throw new Error("Project changed");
+      const posts = (await readPosts(store.directory)).posts;
+      if (!agent) return posts;
+      const waiting = [...reviews.values()].filter((r) => r.projectId === store.project!.id && (r.status === "waiting" || (r.status === "approved" && r.senderKind === "agent")));
+      return { projectId: store.project.id, posts, reviews: waiting.map((r) => ({ reviewId: r.id, status: r.status, apps: r.apps, when: r.when, requestedBy: r.requestedBy })) };
+    }
+    case "publishSend": {
+      if (!agent) throw new Error("Use Review and send in the app");
+      // sender: "agent" (you post with your own tools) or the name of a sender saved in Settings → Publishing (NamiCut posts).
+      const saved = a.sender === undefined || a.sender === "agent" ? undefined : await senders.get(String(a.sender));
+      const r = await openReview(store, { senderKind: saved ? saved.kind : "agent", sender: saved, requestedBy: "agent", agent: ctx.client || "Agent", apps: a.apps, when: a.when || null, again: !!a.again });
+      return {
+        reviewId: r.id, status: r.status, apps: r.apps, skipped: r.skipped, when: r.when,
+        message: saved
+          ? `Waiting for the user to approve in NamiCut (${r.projectName} → Publish). Once approved, NamiCut sends it with ${saved.name}; follow it with editor_posts.`
+          : `Waiting for the user to approve in NamiCut (${r.projectName} → Publish). Poll editor_publish_review_status; don't post until it says approved.`,
+      };
+    }
+    case "publishReviewStatus": {
+      if (!agent) throw new Error("Agents only");
+      const r = reviewFor(a.reviewId, store.project?.id);
+      if (r.status !== "approved") return { reviewId: r.id, status: r.status, ...(r.status === "stale" ? { message: "The pack changed before approval. Call editor_publish_send again." } : {}) };
+      if (r.senderKind === "manual") return { reviewId: r.id, status: "approved", message: "The user is posting this one by hand." };
+      if (r.senderKind !== "agent") return { reviewId: r.id, status: "approved", delivery: r.delivery, message: `${r.delivery?.state === "done" ? "NamiCut sent this" : r.delivery?.state === "failed" ? "NamiCut tried to send this" : "NamiCut is sending this"} with ${r.senderName}. Read each app's result with editor_posts.` };
+      return {
+        reviewId: r.id, status: "approved", approvedAt: r.approvedAt, payload: r.payload,
+        files: { video: r.videoPath, cover: r.coverPath },
+        message: "Approved. Post exactly this payload with your own tools, then call editor_post_record for every app (scheduled, live, sent or failed with error).",
+      };
+    }
+    case "postRecord": {
+      if (!agent) throw new Error("Agents only");
+      const r = reviewFor(a.reviewId, store.project?.id);
+      if (r.status !== "approved" || r.senderKind !== "agent") throw new Error("Only an approved agent review can be recorded. Call editor_publish_send and wait for the user's approval.");
+      const post = await recordPost(r.directory, reviewRef(r, ctx.client || "Agent"), {
+        app: a.app, status: a.status, externalId: a.externalId, url: a.url, error: a.error, scheduledAt: a.scheduledAt ?? (a.status === "scheduled" ? r.when ?? undefined : undefined),
+      });
+      emit({ type: "posts", projectId: r.projectId });
+      return { postId: post.id, app: post.app, status: post.status };
     }
     case "homeInfo":
       if (!store.project) throw new Error("Open a project");
@@ -1285,6 +1709,13 @@ async function dispatch(
     }
     case "state":
       return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : []};
+    case "cursorTracks": {
+      // Cursor data per screen recording, cleaned once per file version, for the editor to draw.
+      const p = store.project;
+      if (!p) return [];
+      const tracks = await loadCursorTracks(p, store.directory);
+      return Promise.all(tracks.map(async (track) => ({ track, images: await cursorImages(p, store.directory, track) })));
+    }
     case "motionProject": {
       const file=await approvedFile(await assetRoots(store.root),a.path);
       const stat=await fs.stat(file);if(stat.size>8_000_000)throw new Error("Composition index too large");
@@ -1500,6 +1931,8 @@ async function dispatch(
         }
         if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
       }
+      if (a.command?.type === "zoomAuto" && store.project)
+        a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
       await store.commit(a.command as Command, a.revision,context);
       return state(store);
     }
@@ -1753,10 +2186,19 @@ async function dispatch(
       capturing = true;
       store.onChange();
       const child = capture;
+      // NamiCut-only options: the scene name on the bar and the teleprompter (never sent to the recorder).
+      const { teleprompter, sceneLabel, ...request } = a;
       showRecorderBar((action) => {
         if (capture === child)
           child.stdin.write(JSON.stringify({ action }) + "\n");
-      });
+      }, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
+      if (teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
+        const displays = screen.getAllDisplays();
+        const shown = (request.kind === "display" && displays.find((d) => d.id === Number(request.sourceId))) ||
+          screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+        const wpm = Math.min(240, Math.max(80, Math.round(Number(teleprompter.wpm) || 150)));
+        showTeleprompter(shown.workArea, teleprompter.text.slice(0, 2000), wpm, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
+      }
       let errors = "";
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
       const lines = createInterface({ input: child.stdout });
@@ -1776,10 +2218,16 @@ async function dispatch(
               win.focus();
               capturing = false;
               capture = null;
-              const files = e.files.filter((f: any) => f.frames > 0);
-              const offsets = Object.fromEntries(
-                files.map((f: any) => [f.name, Math.max(0, f.offset)]),
-              );
+              const take = captureImport(Array.isArray(e.files) ? e.files : [], e.screenFPS);
+              const files = take.names;
+              const cursorFile = path.join(captureDirectory, "cursor.json");
+              const cursorPath = path.relative(recording.directory, cursorFile);
+              const cursor = e.cursor === "cursor.json" && !cursorPath.startsWith("..") &&
+                await fs.stat(cursorFile).then((s) => s.isFile(), () => false)
+                ? { path: cursorPath, version: 2 as const, baked: e.cursorBaked !== false, ...(e.cursorError ? { lost: true } : {}) } : undefined;
+              // The cursor was left out of the video but its data could not be saved: say so.
+              if (e.cursorBaked === false && (!cursor || cursor.lost))
+                emit({ type: "error", message: "The cursor's movement could not be saved for this take, so it won't be drawn after the last saved point." });
               if (recording.project?.id !== captureProject)
                 throw new Error(
                   "Recording saved, but project changed. Import it from the recordings folder.",
@@ -1787,36 +2235,29 @@ async function dispatch(
               if (files.length)
                 await job(recording, "Saving take…", () =>
                   recording.importFiles(
-                    files.map((f: any) => path.join(captureDirectory, f.name)),
+                    files.map((name) => path.join(captureDirectory, name)),
                     captureRevision,
                     {
                       takeId: uid(),
                       sceneId: a.sceneId,
-                      offsets,
-                      durations: Object.fromEntries(
-                        files
-                          .filter(
-                            (f: any) => f.audioRate > 0 && f.audioSamples > 0,
-                          )
-                          .map((f: any) => [
-                            f.name,
-                            ticks(f.audioSamples / f.audioRate),
-                          ]),
-                      ),
+                      offsets: take.offsets,
+                      durations: take.durations,
                       trusted: true,
+                      capture: { fps: take.fps, roles: take.roles, startOffsets: take.startOffsets, cursor },
                     },
                   ),
                 );
               store.onChange();
-              const take = recording.project?.takes.at(-1);
+              const saved = recording.project?.takes.at(-1);
               const last = recording.project?.clips
-                .filter((c) => files.some((f: any) => c.name === f.name))
+                .filter((c) => files.includes(c.name))
                 .at(-1);
               emit({
                 type: "takeReady",
+                takeId: saved?.id,
                 id: last?.id || "",
                 time: last?.start || 0,
-                sceneId: take?.sceneId,
+                sceneId: saved?.sceneId,
               });
             }
           } catch (e) {
@@ -1850,11 +2291,14 @@ async function dispatch(
       });
       child.stdin.write(
         JSON.stringify({
-          ...a,
+          ...request,
           excludePid: process.pid,
           action: "start",
           directory: captureDirectory,
           fps,
+          // NamiCut draws the cursor from its recorded movement, so it stays out of the video
+          // (crisp when zoomed, restylable). The helper keeps it in when its recorder can't start.
+          excludeCursor: a.excludeCursor !== false,
         }) + "\n",
       );
       return state(store);
@@ -2419,6 +2863,16 @@ app.whenReady().then(async () => {
         if(projectId!==store.project?.id) return new Response("Project not open",{status:404});
         const data=await evidenceImage(store.directory,id,kind);
         return new Response(new Uint8Array(data),{headers:{"content-type":"image/png","cache-control":"no-store"}});
+      }
+      if (u.hostname === "publish") {
+        const [projectId, ...rest] = u.pathname.slice(1).split("/");
+        if (projectId !== store.project?.id) return new Response("Project not open", { status: 404 });
+        return mediaResponse(await publishFile(store.directory, "publish-files/" + decodeURIComponent(rest.join("/"))), request);
+      }
+      if (u.hostname === "page") {
+        const [projectId, ...rest] = u.pathname.slice(1).split("/");
+        if (projectId !== store.project?.id) return new Response("Project not open", { status: 404 });
+        return mediaResponse(await pageFile(store.directory, "page-files/" + decodeURIComponent(rest.join("/"))), request);
       }
       if (u.hostname === "thumbnail") {
         const dir = await store.directoryFor(

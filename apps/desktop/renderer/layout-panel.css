@@ -759,3 +759,256 @@
   margin: 12px 0;
   max-width: 150px;
 }
+/* Layout panel: four computed layouts, then only the options for the chosen one. */
+.layout-panel.kinds {
+  overflow-y: auto;
+}
+.kind-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.kind-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 6px 6px 8px;
+  min-width: 0;
+  background: #1d1d20;
+  border: 1px solid #333337;
+  border-radius: 9px;
+  white-space: normal;
+}
+.kind-tile > span:last-child {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  padding: 0 2px;
+  color: #ececf0;
+}
+.kind-tile:hover:not(:disabled) {
+  border-color: #55555c;
+}
+.kind-tile[aria-pressed="true"] {
+  background: #2c1d1c;
+  border-color: #ef6a5b;
+  box-shadow: 0 0 0 1px #ef6a5b;
+}
+.kind-tile:disabled {
+  opacity: 0.4;
+}
+.kind-thumbnail {
+  display: block;
+  position: relative;
+  width: 100%;
+  max-height: 120px;
+  border-radius: 5px;
+  overflow: hidden;
+  background-size: cover !important;
+}
+.kind-thumbnail .tile-layer {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: 0 2px 6px #0008;
+  outline: 1px solid #ffffff1f;
+  outline-offset: -1px;
+}
+/* No media yet: neutral dark tiles with a glyph. */
+.kind-thumbnail .placeholder.screen {
+  background: #26262a;
+}
+.kind-thumbnail .placeholder.camera {
+  background: #36363c;
+  align-items: flex-end;
+}
+.kind-thumbnail .placeholder svg {
+  fill: #8a8a92;
+}
+.kind-thumbnail .placeholder.screen svg {
+  height: 30%;
+  max-width: 30%;
+}
+.kind-thumbnail .placeholder.camera svg {
+  width: 62%;
+  max-height: 85%;
+}
+.face-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.face-row small {
+  font-size: 10px;
+  color: #8f8f98;
+}
+.face-picker {
+  position: relative;
+  flex: 0 0 auto;
+  width: 120px;
+  padding: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden;
+  border-radius: 6px !important;
+  cursor: crosshair;
+}
+.face-picker canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.face-picker i {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: #ef6a5b;
+  box-shadow: 0 0 0 2px #0006;
+  pointer-events: none;
+}
+.layout-group {
+  border-top: 1px solid #333337;
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.layout-group h3 {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ececf0;
+}
+.layout-group .control-row {
+  min-height: 30px;
+}
+.choice-tabs.compact {
+  margin: 0;
+  flex: 0 1 60%;
+}
+.choice-tabs.compact button {
+  font-size: 11px;
+  padding: 5px 6px;
+}
+.bubble-spots {
+  display: grid;
+  grid-template-columns: repeat(3, 26px);
+  grid-template-rows: repeat(3, 17px);
+  gap: 3px;
+  padding: 4px;
+  background: #262629;
+  border-radius: 6px;
+}
+.bubble-spots.portrait {
+  grid-template-columns: repeat(3, 17px);
+  grid-template-rows: repeat(3, 24px);
+}
+.bubble-spots button {
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: #1a1a1d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bubble-spots button i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6c6c75;
+}
+.bubble-spots button[aria-pressed="true"] {
+  background: #4a2622;
+}
+.bubble-spots button[aria-pressed="true"] i {
+  background: #ef6a5b;
+  box-shadow: 0 0 0 2px #ef6a5b55;
+}
+.layout-group-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}
+.layout-group-actions button {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 11px;
+}
+.layout-canvas-note {
+  margin-top: 14px !important;
+}
+.link-button {
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  color: #8fb8ff;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.layout-glide-marker {
+  position: absolute;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  background: #1c1c1f;
+  border: 1px solid #6b6b73;
+  color: #e5e5ea;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  z-index: 3;
+  pointer-events: none;
+}
+.canvas-object .snap-spot {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  border: 2px solid #fffd;
+  background: #ef6a5b99;
+  pointer-events: none;
+}
+/* Segmented controls in the Layout panel and Canvas > Padding: the editor theme styles every
+   inspector button alike, so the chosen option needs its own, stronger look. */
+.layout-panel.kinds .choice-tabs.compact,
+.canvas-padding .choice-tabs.compact {
+  background: #18181a;
+  border: 1px solid #333337;
+  padding: 2px;
+  gap: 2px;
+}
+.layout-panel.kinds .choice-tabs.compact button,
+.canvas-padding .choice-tabs.compact button {
+  min-height: 26px !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  color: #9a9aa3 !important;
+  box-shadow: none !important;
+}
+.layout-panel.kinds .choice-tabs.compact button:hover:not([aria-pressed="true"]),
+.canvas-padding .choice-tabs.compact button:hover:not([aria-pressed="true"]) {
+  color: #e4e4e8 !important;
+}
+.layout-panel.kinds .choice-tabs.compact button[aria-pressed="true"],
+.canvas-padding .choice-tabs.compact button[aria-pressed="true"] {
+  background: #f1f1f3 !important;
+  border-color: #f1f1f3 !important;
+  color: #141416 !important;
+  font-weight: 600;
+  box-shadow: 0 1px 3px #0006 !important;
+}
+/* Reset / Apply: clearly live when there is something to reset or copy. */
+.layout-group-actions button:not(:disabled) {
+  color: #f4f4ef !important;
+  border-color: #55555c !important;
+}
+.layout-group-actions button:disabled {
+  opacity: 0.4;
+}

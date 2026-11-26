@@ -35,7 +35,28 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - When you finish, call editor_review_report with every note: addressed (NamiCut draws the result), blocked with a reason, or open. A chat message saying "done" does not finish the notes.
 - Only the user approves results. Never say a note is accepted.
 
-## 5. Export
+## 5. The Page
+- Every video has a Page: a free-form doc for the script, scene board, notes, references and checklists. The user sees it as the Page tab and in the editor's Page panel.
+- editor_page_read returns the blocks and a version. editor_page_write changes blocks by id (add, update, move, remove) with that version.
+- Put your script, scene plans and research here instead of only in chat, so the user and other agents can use them.
+- To add a picture or file, add an image/video/file block with source set to an absolute path in an approved folder. NamiCut keeps a copy.
+- Scenes come from the Page scene board: the first table with a Spoken column (e.g. #, Spoken, On screen, Layout). Each row is a scene in Record and the Scenes panel. Table blocks carry rowIds (one per data row); keep them when you edit rows of a scene board so scenes stay linked.
+- In the video, use editor_edit useTake {takeId} to switch the take of a scene (it replaces in place and each take keeps its own cuts), moveScene to reorder. Never delete takes; takeArchive hides spare ones.
+
+## 6. The Publishing pack
+- Each video has a Publishing pack (the Publish tab): the video to send, covers, titles A/B/C, one caption per app and More notes.
+- editor_publish_read returns the pack, its version and the project's exports. editor_publish_write edits it with that version.
+- Fill it in when the user asks you to "pack" a video: pick the Final export, write titles and one caption per app within each app's limit, add covers from a frame time or an image.
+- The pack never posts by itself. Posting always needs the user's approval in NamiCut.
+
+## 7. Sending
+- To post, call editor_publish_send. NamiCut shows Review and send on the user's screen and returns a reviewId.
+- Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. A "yes" in chat is not approval.
+- After posting with your own tools, call editor_post_record for every app: scheduled (scheduledAt), live (url), sent, or failed (error in plain words).
+- An app that already posted this video is skipped unless you pass again:true, which needs its own approval.
+- The user may have saved senders in Settings → Publishing (their own API or a webhook). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change senders.
+
+## 8. Export
 - editor_export_submit starts a background export and returns a job ID; poll editor_export_status.
 
 ## If you are stopped

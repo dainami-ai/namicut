@@ -16,6 +16,8 @@ export type PublishDraft = {
   brief: string;
   copyFolder: string;
   updatedAt: string;
+  /** The publishing pack (new). Older builds keep it when they save, and ignore it otherwise. */
+  pack?: import("./publish-pack").Pack;
 };
 export function emptyDraft(): PublishDraft {
   return {

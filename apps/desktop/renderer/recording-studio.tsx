@@ -7,7 +7,8 @@ import {
   CAPTURE_FRAME_RATES,
   type CaptureSelection,
 } from "../../../packages/project-core/capture-selection";
-import { Scenes } from "./scenes-ui";
+import { RecordScenes, clock, takeLength, sceneTakes, isActive } from "./scenes-ui";
+import type { SceneBoard } from "../../../packages/project-core/scenes";
 import "./recording-studio.css";
 type Props = {
   open: boolean;
@@ -23,6 +24,13 @@ type Props = {
   send: (method: string, args?: any) => Promise<any>;
   edit: (command: any) => Promise<any>;
   start: (config: any) => void;
+  board: SceneBoard | null;
+  /** The take just recorded (shown for review when it is a spare). */
+  review: string;
+  onReviewDone: () => void;
+  onRename: (scene: NonNullable<Project["scenes"]>[number], name: string) => void;
+  onMove: (id: string, index: number) => void;
+  onOpenPage: () => void;
 };
 export function RecordingStudio({
   open,
@@ -38,6 +46,12 @@ export function RecordingStudio({
   send,
   edit,
   start,
+  board,
+  review,
+  onReviewDone,
+  onRename,
+  onMove,
+  onOpenPage,
 }: Props) {
   const dialog = useRef<HTMLElement>(null);
   useDialogFocus(dialog, open);
@@ -58,6 +72,7 @@ export function RecordingStudio({
     [microphone, setMic] = useState(false),
     [microphoneId, setMicId] = useState(""),
     [systemAudio, setSystem] = useState(false),
+    [cameraSize, setCameraSize] = useState<{ width: number; height: number } | null>(null),
     [appPid, setAppPid] = useState("");
   const screenImage = useRef<HTMLImageElement>(null);
   const cameraImage = useRef<HTMLImageElement>(null);
@@ -73,6 +88,8 @@ export function RecordingStudio({
       const v = await window.nami.call("sources");
       if (v.event === "error") throw new Error(v.message);
       setSources(v);
+      // Start with the main display so the preview and Record are ready; Window and Area are one click away.
+      if (v.displays?.[0]) setSelection((s) => s || { kind: "display", sourceId: v.displays[0].id });
     } catch (e) {
       setFailure(String(e));
     }
@@ -245,16 +262,40 @@ export function RecordingStudio({
   }
   const mode = selection?.region ? "area" : selection?.kind;
   const locked = !!countdown || capturing || busy;
-  const scene = project.scenes?.find((s) => s.id === sceneId);
+  const scenes = project.scenes || [];
+  const scene = scenes.find((s) => s.id === sceneId) || scenes[0];
+  const sceneIndex = scene ? scenes.indexOf(scene) : -1;
+  const label = (s = scene) => (s ? `${scenes.indexOf(s) + 1} · ${s.name}` : "Recording");
+  const setting = project.teleprompter;
+  const wpm = setting?.wpm ?? 150;
+  const prompter = (s = scene) => !!s?.script && (setting?.on ?? true);
+  const canRecord = ready && !locked && !picking && !!selection;
+  function recordScene(id: string) {
+    const s = scenes.find((v) => v.id === id);
+    if (!s || !config || !canRecord) return;
+    onScene(id);
+    start({
+      ...config, sceneId: id, countdownSeconds: 3, sceneLabel: label(s),
+      teleprompter: prompter(s) ? { text: s.script, wpm } : null,
+    });
+  }
+  const reviewTake = project.takes.find((t) => t.id === review && !t.archived);
+  const reviewScene = reviewTake && scenes.find((s) => s.id === reviewTake.sceneId);
+  const reviewing = !!reviewTake && !!reviewScene && !isActive(project, reviewScene, reviewTake) && !capturing && !countdown;
+  const sourceList = [
+    ...(sources?.displays || []).map((s: any) => ({ ...s, kind: "display" })),
+    ...(sources?.windows || []).map((s: any) => ({ ...s, kind: "window" })),
+  ];
+  const takeNumber = scene ? sceneTakes(project, scene).length + 1 : 1;
   if (!open) return null;
   return (
     <div className="modal-backdrop studio-backdrop">
       <section
-        className="recording-studio"
+        className="recording-studio st"
         ref={dialog}
         role="dialog"
         aria-modal="true"
-        aria-label="Recording studio"
+        aria-label="Record"
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape" && !locked && !picking) close();
@@ -262,343 +303,277 @@ export function RecordingStudio({
       >
         <header className="studio-header">
           <div className="studio-title">
-            <h1>Recording Studio</h1>
+            <h1>Record</h1>
             <span title={project.name}>{project.name}</span>
           </div>
           <div className="studio-header-actions">
-            <button disabled={locked || picking} onClick={continueEditing}>
-              Continue to editing <span aria-hidden="true">→</span>
-            </button>
-            <button
-              className="studio-close"
-              aria-label="Close recording studio"
-              title="Close"
-              disabled={locked || picking}
-              onClick={close}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                aria-hidden="true"
-              >
+            <button className="studio-close" aria-label="Close Record" title="Close" disabled={locked || picking} onClick={close}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
                 <path d="m6 6 12 12M18 6 6 18" />
               </svg>
             </button>
           </div>
         </header>
-        <div className="studio-scenes">
-          <Scenes
-            project={project}
-            selected={sceneId}
-            onSelect={onScene}
-            onRecord={() => {}}
-            edit={edit}
-            busy={locked}
-            captureSetup
-          />
-        </div>
-        <div className="studio-body">
-          <section className="studio-source">
-            <div className="studio-panel-heading">
-              <h2>Screen</h2>
-              <label className="studio-fps">
-                Frame rate
-                <select
-                  aria-label="Screen recording frame rate"
-                  value={fps}
-                  disabled={locked || picking}
-                  onChange={(e) => setFps(Number(e.target.value))}
-                >
-                  {CAPTURE_FRAME_RATES.map((rate) => (
-                    <option key={rate} value={rate}>
-                      {rate} FPS
-                    </option>
-                  ))}
-                </select>
-              </label>
+        <div className="st-body">
+          <div className="st-col st-sources" data-m="col-sources">
+            <div className="st-head">
+              <h2>Sources</h2>
+              <span className="muted">Recorded every take</span>
             </div>
-            <div className="studio-source-toolbar">
-              <div className="studio-segments">
-                {["display", "window", "area"].map((m) => (
-                  <button
-                    key={m}
+            <div className="st-list st-src-list" data-m="src-list">
+              <div className="st-card">
+                <div className="st-src">
+                  <span className={`sw ${selection ? "on" : ""}`} role="img" aria-label={selection ? "Screen is recorded" : "No screen chosen"} />
+                  <strong>Screen</strong>
+                  <select
+                    aria-label="Screen to record"
+                    title={selection?.region ? `Area of ${source?.name || "display"}` : source?.name || "Choose a screen"}
                     disabled={locked || picking}
-                    className={mode === m ? "active" : ""}
-                    onClick={() => void choose(m)}
-                  >
-                    {m === "display"
-                      ? "▣ Display"
-                      : m === "window"
-                        ? "▤ Window"
-                        : "⌗ Area"}
-                  </button>
-                ))}
-              </div>
-              <button
-                disabled={!selection || locked || picking}
-                onClick={() => void choose(mode || "display")}
-              >
-                {selection?.region ? "Adjust area" : "Change selection"}
-              </button>
-            </div>
-            <div className="studio-preview">
-              <img
-                ref={screenImage}
-                hidden={!screen}
-                alt="Selected recording source live preview"
-              />
-              {!screen && (
-                <div className="studio-preview-empty">
-                  <span className="studio-preview-symbol">▣</span>
-                  <h2>
-                    {picking
-                      ? "Choose what to record"
-                      : selection
-                        ? "Opening source preview…"
-                        : "What would you like to record?"}
-                  </h2>
-                  <p>
-                    {selection
-                      ? "Your selected source will appear here."
-                      : "Choose a display, window or area above."}
-                  </p>
-                </div>
-              )}
-              {screen && (
-                <span className="studio-live-badge">
-                  {ready ? "● Live preview" : "Preparing devices"}
-                </span>
-              )}
-            </div>
-            <div className="studio-source-meta">
-              <span>{source?.name || "No source selected"}</span>
-              <span>
-                {selection
-                  ? `${dimensions.width} × ${dimensions.height} px${selection.region ? " · selected area" : ""}`
-                  : "Capture size is independent of your editing canvas"}
-              </span>
-            </div>
-            <details className="studio-source-list">
-              <summary>Choose a source from a list</summary>
-              <div>
-                {[
-                  ...(sources?.displays || []).map((s: any) => ({
-                    ...s,
-                    kind: "display",
-                  })),
-                  ...(sources?.windows || []).map((s: any) => ({
-                    ...s,
-                    kind: "window",
-                  })),
-                ].map((s: any) => (
-                  <button
-                    key={`${s.kind}-${s.id}`}
-                    disabled={locked}
-                    onClick={() => {
-                      setSelection({ kind: s.kind, sourceId: s.id });
+                    value={selection ? `${selection.kind}:${selection.sourceId}${selection.region ? ":area" : ""}` : ""}
+                    onChange={(e) => {
+                      const [kind, id] = e.target.value.split(":");
+                      if (!kind) return;
+                      setSelection({ kind: kind as any, sourceId: Number(id) });
                       setEpoch((v) => v + 1);
                     }}
                   >
-                    {s.name}
-                  </button>
-                ))}
-              </div>
-            </details>
-          </section>
-          <section className="studio-source studio-camera-panel">
-            <div className="studio-panel-heading">
-              <h2>Camera</h2>
-              <label className="studio-toggle">
-                <input
-                  type="checkbox"
-                  disabled={locked || !cameraId}
-                  checked={mirror}
-                  onChange={(e) => {
-                    const mirrored = e.target.checked;
-                    setMirror(mirrored);
-                    try {
-                      localStorage.setItem(
-                        "nami.recording.cameraMirrored",
-                        String(mirrored),
-                      );
-                    } catch {
-                      /* The current session still uses the chosen value. */
-                    }
-                  }}
-                />
-                Mirror
-              </label>
-            </div>
-            <label className="studio-field">
-              <select
-                aria-label="Camera device"
-                disabled={locked}
-                value={cameraId}
-                onChange={(e) => setCamera(e.target.value)}
-              >
-                <option value="">Camera off</option>
-                {sources?.cameras?.map((s: any) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="studio-preview studio-camera">
-              <img
-                ref={cameraImage}
-                hidden={!camera}
-                alt="Camera live preview"
-              />
-              {!camera && (
-                <div className="studio-preview-empty">
-                  <svg
-                    width="40"
-                    height="40"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                    aria-hidden="true"
-                  >
-                    <rect x="3" y="5" width="13" height="14" rx="3" />
-                    <path d="m16 9 5-3v12l-5-3" />
-                  </svg>
-                  <h2>{cameraId ? "Opening camera…" : "Camera off"}</h2>
-                  <p>
-                    {cameraId
-                      ? selection
-                        ? "Your camera will appear here."
-                        : "Choose a screen source to preview."
-                      : "Choose a camera above to include yourself."}
-                  </p>
-                </div>
-              )}
-              {camera && (
-                <span className="studio-live-badge">● Live preview</span>
-              )}
-            </div>
-            <div className="studio-source-meta">
-              <span>
-                {sources?.cameras?.find((s: any) => s.id === cameraId)?.name ||
-                  "No camera selected"}
-              </span>
-              <span>{cameraId ? "Separate camera track" : "Optional"}</span>
-            </div>
-          </section>
-          {(previewError || failure) && (
-            <div role="alert" className="studio-error">
-              <span>{previewError || failure}</span>
-              <button
-                onClick={() => {
-                  setEpoch((v) => v + 1);
-                  void refresh();
-                }}
-              >
-                Retry
-              </button>
-            </div>
-          )}
-          <div className="studio-audio">
-            <div className="studio-device-group studio-system-audio">
-              <label className="studio-toggle">
-                <input
-                  type="checkbox"
-                  disabled={locked}
-                  checked={systemAudio}
-                  onChange={(e) => setSystem(e.target.checked)}
-                />
-                <strong>System audio</strong>
-              </label>
-              {systemAudio && (
-                <>
-                  <select
-                    aria-label="System audio source"
-                    disabled={locked}
-                    value={appPid}
-                    onChange={(e) => setAppPid(e.target.value)}
-                  >
-                    <option value="">All applications</option>
-                    {sources?.applications?.map((s: any) => (
-                      <option key={s.pid} value={s.pid}>
-                        {s.name}
-                      </option>
+                    {!selection && <option value="">Choose a screen</option>}
+                    {selection?.region && <option value={`${selection.kind}:${selection.sourceId}:area`}>Area of {source?.name || "display"}</option>}
+                    {sourceList.map((s: any) => (
+                      <option key={`${s.kind}-${s.id}`} value={`${s.kind}:${s.id}`}>{s.name}</option>
                     ))}
                   </select>
-                  <meter
-                    aria-label="System audio input level"
-                    min="0"
-                    max="1"
-                    value={systemLevel}
-                  />
-                  <small>
-                    {systemLevel > 0.001 ? "Receiving audio" : "Silent"}
-                  </small>
-                </>
-              )}
-            </div>
-            <div className="studio-device-group studio-microphone">
-              <label className="studio-toggle">
-                <input
-                  type="checkbox"
-                  disabled={locked}
-                  checked={microphone}
-                  onChange={(e) => setMic(e.target.checked)}
-                />
-                <strong>Microphone</strong>
-              </label>
-              {microphone && (
-                <>
-                  <select
-                    aria-label="Microphone device"
-                    disabled={locked}
-                    value={microphoneId}
-                    onChange={(e) => setMicId(e.target.value)}
-                  >
+                </div>
+                <div className="st-pv" style={{ aspectRatio: selection ? `${dimensions.width} / ${dimensions.height}` : "16 / 10" }}>
+                  <img ref={screenImage} hidden={!screen} alt="Screen live preview" />
+                  {!screen && (
+                    <div className="st-pv-empty">
+                      {picking ? "Choose what to record" : selection ? "Opening preview…" : "Choose a display, window or area"}
+                    </div>
+                  )}
+                  {screen && selection && <span className="st-chip">{dimensions.width} × {dimensions.height}</span>}
+                </div>
+                <div className="st-row">
+                  <div className="st-seg" role="group" aria-label="What to record">
+                    {(["display", "window", "area"] as const).map((m) => (
+                      <button key={m} className={mode === m ? "on" : ""} aria-pressed={mode === m} disabled={locked || picking} onClick={() => void choose(m)}>
+                        {m === "display" ? "Display" : m === "window" ? "Window" : "Area"}
+                      </button>
+                    ))}
+                  </div>
+                  <select aria-label="Screen recording frame rate" value={fps} disabled={locked || picking} onChange={(e) => setFps(Number(e.target.value))}>
+                    {CAPTURE_FRAME_RATES.map((rate) => (
+                      <option key={rate} value={rate}>{rate} fps</option>
+                    ))}
+                  </select>
+                </div>
+                {(previewError || failure) && (
+                  <div role="alert" className="st-error">
+                    <span>{previewError || failure}</span>
+                    <button onClick={() => { setEpoch((v) => v + 1); void refresh(); }}>Retry</button>
+                  </div>
+                )}
+              </div>
+              <div className="st-card">
+                <div className="st-src">
+                  <button role="switch" aria-checked={!!cameraId} aria-label="Camera" className={`sw ${cameraId ? "on" : ""}`} disabled={locked || !sources?.cameras?.length}
+                    onClick={() => setCamera(cameraId ? "" : sources?.cameras?.[0]?.id || "")} />
+                  <strong>Camera</strong>
+                  <select aria-label="Camera device" title={sources?.cameras?.find((s: any) => s.id === cameraId)?.name || "Off"} disabled={locked} value={cameraId} onChange={(e) => setCamera(e.target.value)}>
+                    <option value="">Off</option>
+                    {sources?.cameras?.map((s: any) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                {cameraId && (
+                  <div className={`st-pv ${mirror ? "mirror" : ""}`} style={{ aspectRatio: cameraSize ? `${cameraSize.width} / ${cameraSize.height}` : "16 / 9" }}>
+                    <img ref={cameraImage} hidden={!camera} alt="Camera live preview"
+                      onLoad={(e) => {
+                        const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
+                        if (width && height && (width !== cameraSize?.width || height !== cameraSize?.height)) setCameraSize({ width, height });
+                      }} />
+                    {!camera && <div className="st-pv-empty">{selection ? "Opening camera…" : "Choose a screen to preview"}</div>}
+                    <button className="st-mirror" aria-label="Mirror camera" aria-pressed={mirror} title="Mirror" disabled={locked}
+                      onClick={() => {
+                        setMirror(!mirror);
+                        try { localStorage.setItem("nami.recording.cameraMirrored", String(!mirror)); } catch { /* this session keeps it */ }
+                      }}>
+                      <svg className="ico" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true"><path d="M7 1.5v11M4.5 4 1.5 7l3 3M9.5 4l3 3-3 3" /></svg>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="st-card">
+                <div className="st-src">
+                  <button role="switch" aria-checked={microphone} aria-label="Microphone" className={`sw ${microphone ? "on" : ""}`} disabled={locked} onClick={() => setMic(!microphone)} />
+                  <strong>Microphone</strong>
+                  <select aria-label="Microphone device" title={sources?.microphones?.find((s: any) => s.id === microphoneId)?.name || "System default"} disabled={locked || !microphone} value={microphoneId} onChange={(e) => setMicId(e.target.value)}>
                     <option value="">System default</option>
                     {sources?.microphones?.map((s: any) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
+                      <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </select>
-                  <meter
-                    aria-label="Microphone input level"
-                    min="0"
-                    max="1"
-                    value={micLevel}
-                  />
-                  <small>
-                    {micLevel > 0.001 ? "Receiving audio" : "No input detected"}
-                  </small>
-                </>
-              )}
+                </div>
+                {microphone && <div className="st-meter" role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={1} aria-valuenow={micLevel}><i style={{ width: `${Math.round(Math.min(1, micLevel) * 100)}%` }} /></div>}
+                <div className={`st-src ${systemAudio ? "" : "st-off"}`}>
+                  <button role="switch" aria-checked={systemAudio} aria-label="System sound" className={`sw ${systemAudio ? "on" : ""}`} disabled={locked} onClick={() => setSystem(!systemAudio)} />
+                  <strong>System sound</strong>
+                  <select aria-label="System sound source" disabled={locked || !systemAudio} value={appPid} onChange={(e) => setAppPid(e.target.value)}>
+                    <option value="">All apps</option>
+                    {sources?.applications?.map((s: any) => (
+                      <option key={s.pid} value={s.pid}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                {systemAudio && <div className="st-meter" role="meter" aria-label="System sound level" aria-valuemin={0} aria-valuemax={1} aria-valuenow={systemLevel}><i style={{ width: `${Math.round(Math.min(1, systemLevel) * 100)}%` }} /></div>}
+              </div>
             </div>
           </div>
-        </div>
-        <footer className="studio-footer">
-          <div className="studio-save-location" title={directory}>
-            <strong>{scene?.name || "Current scene"}</strong>
-            <span>Saved to your project</span>
+          <div className="st-col st-scenes" data-m="col-scenes">
+            {reviewing ? (
+              <Review
+                project={project}
+                take={reviewTake!}
+                scene={reviewScene!}
+                label={label(reviewScene)}
+                busy={locked}
+                canRecord={canRecord}
+                back={onReviewDone}
+                use={async () => { if (await edit({ type: "useTake", takeId: reviewTake!.id })) onReviewDone(); }}
+                again={() => recordScene(reviewScene!.id)}
+                archive={async () => { if (await edit({ type: "takeArchive", id: reviewTake!.id, archived: true })) onReviewDone(); }}
+              />
+            ) : (
+              <>
+                <RecordScenes
+                  project={project}
+                  board={board}
+                  selected={scene?.id || ""}
+                  onSelect={onScene}
+                  onRecord={recordScene}
+                  canRecord={canRecord}
+                  onRename={onRename}
+                  onMove={onMove}
+                  edit={edit}
+                  busy={locked}
+                  freshTake={review}
+                  onOpenPage={onOpenPage}
+                />
+                <div className={`st-tp ${prompter() ? "" : "off"}`} data-m="tp">
+                  <div className="st-tp-head">
+                    <button role="switch" aria-checked={prompter()} aria-label="Teleprompter" className={`sw ${prompter() ? "on" : ""}`}
+                      disabled={locked || !scene?.script} title={scene?.script ? undefined : "This scene has no spoken line"}
+                      onClick={() => void edit({ type: "teleprompter", on: !prompter() })} />
+                    <strong>Teleprompter</strong>
+                    <span className="why">{scene?.script ? "Shows your line while you record. It isn't recorded." : "No spoken line yet. Add one on the Page."}</span>
+                    {prompter() && (
+                      <>
+                        <span className="muted">Speed</span>
+                        <select aria-label="Teleprompter speed" value={wpm} disabled={locked} onChange={(e) => void edit({ type: "teleprompter", wpm: Number(e.target.value) })}>
+                          {[...new Set([100, 120, 150, 180, 210, wpm])].sort((a, b) => a - b).map((v) => (
+                            <option key={v} value={v}>{v} wpm</option>
+                          ))}
+                        </select>
+                      </>
+                    )}
+                  </div>
+                  {prompter() && <p title={scene!.script}>“{scene!.script}”</p>}
+                </div>
+              </>
+            )}
           </div>
-          <button
-            className="studio-record"
-            disabled={!ready || locked || picking || !selection}
-            onClick={() => start({ ...config, sceneId, countdownSeconds: 3 })}
-          >
-            <span className="studio-record-icon" aria-hidden="true">
-              <span />
-            </span>
-            <span>
-              {countdown ? `Starting in ${countdown}…` : "Record scene"}
-            </span>
+        </div>
+        <footer className="st-foot">
+          <div className="st-target" title={directory}>
+            <span>Recording into</span>
+            <strong>{label(reviewing ? reviewScene : scene)}</strong>
+          </div>
+          {reviewing ? <span /> : (
+            <button className="primary st-recbtn" disabled={!canRecord || !scene} onClick={() => scene && recordScene(scene.id)}>
+              <span className="dot" />
+              {countdown ? `Starting in ${countdown}…` : capturing ? "Recording…" : `Record take ${takeNumber}`}
+            </button>
+          )}
+          <button className="end" disabled={locked || picking} onClick={continueEditing}>
+            Continue to editing
+            <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 6h8M7 3l3 3-3 3" /></svg>
           </button>
         </footer>
       </section>
     </div>
+  );
+}
+
+const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
+/** Plays the new take right in the Record window: screen, camera bubble and sound together. */
+function Review({ project, take, scene, label, busy, canRecord, back, use, again, archive }: {
+  project: Project; take: Project["takes"][number]; scene: NonNullable<Project["scenes"]>[number]; label: string;
+  busy: boolean; canRecord: boolean; back: () => void; use: () => void; again: () => void; archive: () => void;
+}) {
+  const assets = project.assets.filter((a) => take.assetIds.includes(a.id));
+  const camera = assets.find((a) => a.kind === "video" && /camera/i.test(a.name));
+  const screen = assets.find((a) => a.kind === "video" && a !== camera);
+  const sounds = assets.filter((a) => a.kind === "audio");
+  const refs = useRef<(HTMLMediaElement | null)[]>([]);
+  const [t, setT] = useState(0), [playing, setPlaying] = useState(false);
+  const length = takeLength(project, take);
+  const active = sceneTakes(project, scene).find((v) => isActive(project, scene, v));
+  const all = () => refs.current.filter((m): m is HTMLMediaElement => !!m);
+  const seek = (s: number) => {
+    for (const m of all()) m.currentTime = Math.max(0, s - ((assets.find((a) => m.dataset.asset === a.id)?.offset || 0) / 1e6));
+    setT(s);
+  };
+  const toggle = () => {
+    if (playing) all().forEach((m) => m.pause());
+    else {
+      seek(t >= length / 1e6 - 0.05 ? 0 : t);
+      all().forEach((m) => void m.play().catch(() => {}));
+    }
+    setPlaying(!playing);
+  };
+  useEffect(() => () => all().forEach((m) => m.pause()), []);
+  const ref = (i: number) => (m: HTMLMediaElement | null) => { refs.current[i] = m; };
+  return (
+    <>
+      <div className="st-head">
+        <button className="lbtn back" onClick={back}>
+          <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 6H2M5 3 2 6l3 3" /></svg>Scenes
+        </button>
+        <span className="muted">{label}</span>
+      </div>
+      <section className="st-review" data-m="review" aria-label={`Review ${take.name}`}>
+        <div className="st-head">
+          <h2>{take.name}</h2>
+          <span className="muted">{clock(length)} · just recorded</span>
+          <span className="muted push">{active ? `${active.name} is in the video now` : ""}</span>
+        </div>
+        <div className="st-player">
+          {screen && <video ref={ref(0)} data-asset={screen.id} className="s" src={media(screen.id)} preload="auto" muted
+            onTimeUpdate={(e) => setT(e.currentTarget.currentTime + (screen.offset || 0) / 1e6)} onEnded={() => setPlaying(false)} />}
+          {camera && <video ref={ref(1)} data-asset={camera.id} className={`c ${screen ? "" : "solo"}`} src={media(camera.id)} preload="auto" muted />}
+          {sounds.map((a, i) => <audio key={a.id} ref={ref(2 + i)} data-asset={a.id} src={media(a.id)} preload="auto" />)}
+          <div className="st-pbar">
+            <button className="pl" aria-label={playing ? "Pause" : "Play"} onClick={toggle}>
+              {playing
+                ? <svg className="ico" width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><path d="M2 1.5h2v7H2zM6 1.5h2v7H6z" /></svg>
+                : <svg className="ico" width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><path d="M2.5 1.5v7l6-3.5z" /></svg>}
+            </button>
+            <span>{clock(t * 1e6)}</span>
+            <span className="tr" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * length / 1e6); }}>
+              <i style={{ width: `${Math.min(100, (t * 1e6 / Math.max(1, length)) * 100)}%` }} />
+            </span>
+            <span>{clock(length)}</span>
+          </div>
+        </div>
+        {scene.script && <p className="st-line" title={scene.script}>“{scene.script}”</p>}
+        <div className="st-act">
+          <button className="primary" disabled={busy} onClick={use}>Use this take</button>
+          <button disabled={busy || !canRecord} onClick={again}>Record again</button>
+          <button disabled={busy} onClick={archive}>Archive</button>
+          <span className="muted">Each take keeps its own cuts.</span>
+        </div>
+      </section>
+    </>
   );
 }

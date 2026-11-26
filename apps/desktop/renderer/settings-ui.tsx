@@ -56,6 +56,7 @@ export function SettingsDialog({
   onWorkspace,
   onModels,
   onAgents,
+  onPublishing,
 }: {
   workspace: string;
   busy?: boolean;
@@ -63,6 +64,7 @@ export function SettingsDialog({
   onWorkspace: () => void;
   onModels: () => void;
   onAgents: () => void;
+  onPublishing: () => void;
 }) {
   const name = useLocalProfile();
   const [draft, setDraft] = useState(name),
@@ -224,6 +226,17 @@ export function SettingsDialog({
               <span>
                 <strong>Agent connections</strong>
                 <span>Connect your AI agent through MCP</span>
+              </span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button
+              className="nami-settings-link"
+              disabled={busy}
+              onClick={() => go(onPublishing)}
+            >
+              <span>
+                <strong>Publishing</strong>
+                <span>Where finished videos go: your API, a webhook, or your agent</span>
               </span>
               <span aria-hidden="true">›</span>
             </button>

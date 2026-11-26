@@ -10,6 +10,7 @@ import "./motion-capture-audio.test";
 import "./motion-bridge.test";
 import "./motion-preview.test";
 import "./capture-settings.test";
+import "./capture-take.test";
 import "./recording-delivery-home.test";
 import "./transcript-editing.test";
 import "./transcript-sources.test";
@@ -25,6 +26,11 @@ import "./smooth-playback.test";
 import "./replace-media.test";
 import "./motion-still.test";
 import "./beside.test";
+import "./page.test";
+import "./publish-pack.test";
+import "./scenes.test";
+import "./posts.test";
+import "./publishing-senders.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -597,7 +603,7 @@ test("scene takes append independently and can be reordered without replacing or
     },
     p.revision,
   );
-  p = apply(p, { type: "useTake", takeId: "two" }, p.revision);
+  p = apply(p, { type: "useTake", takeId: "two", start: duration(p) }, p.revision);
   assert.equal(
     p.clips.find((c) => c.assetId === "two-mic")!.start,
     ticks(20) + 20000,
@@ -787,7 +793,7 @@ test("linked recording split, move, trim, speed and unlink preserve source offse
 });
 test("repeated take instances have independent link groups and transcript cuts", () => {
   let p = recording();
-  p = apply(p, { type: "useTake", takeId: "take" }, p.revision);
+  p = apply(p, { type: "useTake", takeId: "take", start: duration(p) }, p.revision);
   const second = p.clips.find(
     (c) => c.assetId === "s" && c.start === ticks(10),
   )!;
@@ -954,6 +960,9 @@ import "./transcript-gaps.test";
 import "./caption-export-timing.test";
 
 import "./layouts.test";
+import "./layout-kinds.test";
+import "./zooms.test";
+import "./export-zoom.test";
 
 import "./static-render.test";
 

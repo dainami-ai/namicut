@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { editPage, readPage, editPack, readPack } from "../packages/project-core/project-home";
 import { ProjectStore } from "../packages/project-core/store";
 import { connectRoot, listLibrary } from "../packages/motion/catalogue";
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext, requirementResults } from "../packages/motion/library-instructions";
@@ -122,4 +123,34 @@ test('changed pinned metadata or material bytes cannot masquerade as verified pr
   await assert.rejects(readProjectContext(f.store.project!,f.store.directory),/file changed/);
   await fs.writeFile(notes,original);
   assert.equal((await readProjectContext(f.store.project!,f.store.directory)).instructions[0].text,f.text);
+});
+
+test('library guidance coexists with scenes, take swaps, computed layouts, zooms, Page and publishing drafts',async t=>{
+  const f=await fixture(t),store=f.store,dir=store.directory;
+  const commit=(command:any)=>store.commit(command,store.project!.revision);
+  const sceneId=store.project!.scenes![0].id;
+  for(const takeId of ['one','two'])await commit({type:'import',sceneId,takeId,assets:[{
+    id:takeId+'-screen',takeId,name:'screen.mov',path:takeId+'/screen.mov',kind:'video',duration:6_000_000,width:1280,height:720,hasAudio:false,
+  }]});
+  await commit({type:'layoutAdd',layout:{start:0,duration:6_000_000,kind:'screen'}});
+  await commit({type:'zoomAdd',zoom:{assetId:'one-screen',start:1_000_000,end:4_000_000,level:2,focus:{kind:'point',x:.5,y:.5},animation:'smooth'}});
+  const page=await editPage(dir,[{op:'add',block:{type:'text',text:'Keep the scene script'}}],0,{by:'user'});
+  const pack=await editPack(dir,[],[{op:'title.set',text:'Keep the publishing title'}],0,{by:'user'},[]);
+  const before=structuredClone(store.project!);
+  const pin=await pinLibraryInstruction(f.workspace,f.item.id,dir);
+  await commit({type:'guidanceSelect',instructions:[pin]});
+  for(const field of ['clips','scenes','takes','layouts','zooms'] as const)assert.deepEqual(store.project![field],before[field]);
+  await commit({type:'useTake',takeId:'two'});
+  assert.equal(store.project!.scenes![0].selectedTakeId,'two');
+  assert.equal((await readProjectContext(store.project!,dir)).instructions[0].text,f.text);
+  await store.history('undo',store.project!.revision);
+  assert.deepEqual(store.project!.clips,before.clips);
+  assert.deepEqual(store.project!.zooms,before.zooms);
+  assert.deepEqual(store.project!.layouts,before.layouts);
+  assert.deepEqual(await readPage(dir),page);
+  assert.deepEqual((await readPack(dir,[])).pack,pack);
+  const id=store.project!.id;await store.open(id);
+  assert.equal((await readProjectContext(store.project!,dir)).instructions[0].text,f.text);
+  assert.deepEqual(await readPage(dir),page);
+  assert.deepEqual((await readPack(dir,[])).pack,pack);
 });

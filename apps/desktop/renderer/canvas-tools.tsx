@@ -27,6 +27,8 @@ export function CanvasLayer({
   patch,
   children,
   time = clip.start + clip.duration,
+  layoutControlled = false,
+  snaps,
 }: {
   clip: Clip;
   asset?: Project["assets"][number];
@@ -39,6 +41,10 @@ export function CanvasLayer({
   patch: (v: Partial<Clip>) => void;
   children: React.ReactNode;
   time?: number;
+  /** Placed by a computed layout: only the camera bubble moves (snapping to `snaps`). */
+  layoutControlled?: boolean;
+  /** Snap spots (bubble centres, 0..1 of the canvas) shown while dragging. */
+  snaps?: { x: number; y: number }[];
 }) {
   const ref = useRef<HTMLDivElement>(null),
     cleanup = useRef<(() => void) | null>(null);
@@ -96,6 +102,7 @@ export function CanvasLayer({
   useEffect(() => {
     if (!selected) setCropping(false);
   }, [selected]);
+  const layoutOpacity = (clip as Clip & { layoutOpacity?: number }).layoutOpacity ?? 1;
   const rect = draft || clip.rect,
     crop = cropping ? fullRect() : clip.crop || fullRect();
   const aw = asset?.width || canvas.width,
@@ -129,6 +136,10 @@ export function CanvasLayer({
   };
   function start(e: React.MouseEvent, handle: string) {
     if (disabled || e.button !== 0) return;
+    if (layoutControlled && !snaps && !cropping) {
+      select();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     select();
@@ -232,7 +243,17 @@ export function CanvasLayer({
                 {cropping ? "Drag to crop · Cancel" : "Crop"}
               </button>
             )}
-            {asset?.kind !== "audio" && (
+            {asset?.kind !== "audio" && layoutControlled && snaps && (
+              <label className="object-tool-field">
+                {inMenu && <span>Shape</span>}
+                <select aria-label="Camera shape" value={clip.appearance?.cornerRadius === 0.5 ? "circle" : "rounded"}
+                  onChange={(e) => patch({ appearance: { ...clip.appearance, shape: e.target.value as "rounded" | "circle" } })}>
+                  <option value="rounded">Rounded</option>
+                  <option value="circle">Circle</option>
+                </select>
+              </label>
+            )}
+            {asset?.kind !== "audio" && !layoutControlled && (
               <>
                 <label className="object-tool-field">
                 {inMenu && <span>Shape</span>}
@@ -316,6 +337,7 @@ export function CanvasLayer({
         height: rect.height * 100 + "%",
         pointerEvents: hidden || asset?.kind === "audio" ? "none" : undefined,
         ...transitionStyle(clip, time),
+        ...(layoutOpacity < 1 ? { opacity: layoutOpacity * (transitionStyle(clip, time).opacity ?? 1) } : {}),
         visibility: hidden && !warm ? "hidden" : undefined,
         ...(warm ? { opacity: 0 } : {}),
       }}
@@ -415,7 +437,13 @@ export function CanvasLayer({
             </div>,
             document.body,
           )}
-          {!cropping &&
+          {draft && snaps?.map((s, i) => (
+            <i key={i} className="snap-spot" style={{
+              left: ((s.x - rect.x) / rect.width) * 100 + "%",
+              top: ((s.y - rect.y) / rect.height) * 100 + "%",
+            }} />
+          ))}
+          {!cropping && (!layoutControlled || snaps) &&
             ["nw", "ne", "sw", "se"].map((h) => (
               <button
                 key={h}

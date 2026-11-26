@@ -4,9 +4,9 @@ import {
   type Project,
   type LayoutSegment,
   type LayoutSource,
-  type Clip,
 } from "./index";
 import { evaluatedClip } from "./layouts";
+import { kindLabel, isPortrait, type LayoutKind } from "./layout-kinds";
 
 export const layoutPresets = [
   { id: "auto", name: "Auto" },
@@ -56,100 +56,47 @@ export function resolvedLayoutSource(
     visible: v?.layoutVisible !== false,
   };
 }
-const plain: Clip["appearance"] = {
-  shape: "rectangle",
-  frame: "none",
-  padding: 0,
-  shadow: 0,
-  cornerRadius: 0,
+/** Older preset IDs map onto the four computed kinds. */
+const presetKinds: Record<LayoutPresetId, LayoutKind | "auto"> = {
+  auto: "auto",
+  camera: "camera",
+  screen: "screen",
+  inset: "screen",
+  rectangle: "bubble",
+  circle: "bubble",
+  rounded: "bubble",
+  side: "side",
 };
+/** Which kinds this time range can show, by the sources present. */
+export function availableKinds(p: Project, at: number, end: number) {
+  const screen = !!layoutSourceClip(p, "screen", at, end),
+    camera = !!layoutSourceClip(p, "camera", at, end);
+  return {
+    screen,
+    bubble: screen && camera,
+    side: screen && camera,
+    camera,
+  } satisfies Record<LayoutKind, boolean>;
+}
 export function makeLayoutPreset(
   p: Project,
-  requested: LayoutPresetId,
+  requested: LayoutPresetId | LayoutKind,
   at: number,
   end: number,
 ): Partial<LayoutSegment> {
-  const hasScreen = !!layoutSourceClip(p, "screen", at, end),
-    hasCamera = !!layoutSourceClip(p, "camera", at, end);
-  const id =
-    requested === "auto"
-      ? hasScreen && hasCamera
-        ? "circle"
-        : hasScreen
-          ? "screen"
-          : "camera"
-      : requested;
-  if (
-    (id !== "camera" && !hasScreen) ||
-    (!["screen", "inset"].includes(id) && !hasCamera)
-  )
+  const can = availableKinds(p, at, end);
+  const mapped = requested in presetKinds ? presetKinds[requested as LayoutPresetId] : (requested as LayoutKind);
+  const kind: LayoutKind =
+    mapped === "auto" ? (can.bubble ? "bubble" : can.screen ? "screen" : "camera") : mapped;
+  if (!can[kind])
     throw new Error(
-      id === "camera"
+      kind === "camera"
         ? "No camera in this section"
-        : "This layout needs its screen and camera sources in this section",
+        : kind === "screen"
+          ? "No screen in this section"
+          : "This layout needs its screen and camera sources in this section",
     );
-  const screen: LayoutSource = {
-    ...resolvedLayoutSource(p, "screen", at, end),
-    rect: fullRect(),
-    fit: "cover",
-    visible: id !== "camera",
-    appearance: { ...plain },
-  };
-  const camera: LayoutSource = {
-    ...resolvedLayoutSource(p, "camera", at, end),
-    rect: fullRect(),
-    fit: "cover",
-    visible: !["screen", "inset"].includes(id),
-    appearance: { ...plain },
-  };
-  if (!["screen", "camera"].includes(id)) {
-    screen.rect = { x: 0.06, y: 0.06, width: 0.88, height: 0.88 };
-    screen.fit = "contain";
-    screen.appearance = {
-      ...plain,
-      shape: "rounded",
-      cornerRadius: 0.02,
-      shadow: 0.35,
-    };
-  }
-  if (["rectangle", "circle", "rounded"].includes(id)) {
-    const aspect = p.canvas.width / p.canvas.height,
-      width = Math.min(0.26, 0.32 / aspect),
-      height = width * aspect;
-    camera.rect = { x: 0.96 - width, y: 0.94 - height, width, height };
-    camera.appearance = {
-      ...plain,
-      shape: id as "rectangle" | "circle" | "rounded",
-      cornerRadius: id === "rounded" ? 0.18 : 0,
-      shadow: 0.3,
-    };
-  }
-  if (id === "side") {
-    screen.rect = { x: 0.04, y: 0.08, width: 0.59, height: 0.84 };
-    camera.rect = { x: 0.67, y: 0.08, width: 0.29, height: 0.84 };
-    camera.appearance = { ...plain, shape: "rounded", cornerRadius: 0.03 };
-  }
-  return {
-    name: layoutPresets.find((v) => v.id === requested)!.name,
-    screen,
-    camera,
-  };
-}
-export function squareSource(
-  source: LayoutSource,
-  aspect: number,
-): LayoutSource {
-  const r = source.rect,
-    size = Math.min(r.width, r.height / aspect);
-  return {
-    ...source,
-    rect: {
-      x: r.x + (r.width - size) / 2,
-      y: r.y + (r.height - size * aspect) / 2,
-      width: size,
-      height: size * aspect,
-    },
-  };
+  return { name: kindLabel(kind, isPortrait(p.canvas)), kind };
 }
 /** Snap to a real project frame; reject edges instead of emitting zero-length cuts. */
 export function bladeTime(

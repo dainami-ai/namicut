@@ -57,7 +57,7 @@ const BASE_TOOLS = [
     {
       name: "editor_edit",
       description:
-        "Apply one atomic revision-checked command. Commands: layoutAdd/layoutUpdate/layoutSplit/layoutDuplicate/layoutRemove/layoutBackgroundReset (timed non-overlapping layout sections; layoutSplit accepts {id?,at}, omitting id splits the default gap atomically; read editor_state capabilities for schema), canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, restoreMedia (id from state.removedMedia; restores removed fragments, outer cuts before nested cuts), transcriptSpacing (key,whitespace; display-only whitespace), motionUpdate, comment (legacy text notes only; user resolves), scene (name,id? to rename), useTake (takeId,start?; appends independently, never replaces), moveTake (takeId,direction:earlier|later), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?,preserveManual?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts fadeIn/fadeOut (microseconds), punch {at,duration,scale:1..4,originX:0..1,originY:0..1,easing:linear|power3.out,returnAt?} in source time, and bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}] for graphics without embedded media; index is a zero-based CSV cue index, offset is timeline microseconds. motionUpdate {id,clipId,parameters} isolates one instance. patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
+        "Apply one atomic revision-checked command. Commands: layoutAdd/layoutUpdate/layoutSplit/layoutDuplicate/layoutRemove/layoutBackgroundReset (timed non-overlapping layout sections; prefer kind screen|bubble|side|camera with position/cameraFirst/split/transitionIn glide|cut; layoutStyle {value:{padded,cameraShape,cameraSize,cameraFocus:{x,y} 0..1 face point kept in frame}} is project-wide, layoutApplyAll {id}; layoutSplit accepts {id?,at}, omitting id splits the default gap atomically; read editor_state capabilities for schema), zoomAdd/zoomUpdate/zoomRemove/zoomSplit/zoomApplyAll/zoomAuto {range?}/zoomStyle/cursorStyle (zoom blocks pinned to a screen recording's source time in microseconds; zoomAuto makes zooms from recorded clicks and typing and replaces only untouched auto zooms; see capabilities.zooms), canvas, layout (screen/camera normalized rectangles, optional background hex), rename, insert, split, duplicate, speed (id,speed 0.25–4, optional wholeTake to retime all take tracks together; preserves source range), patch (start/in/duration in microseconds; rect destination and crop source normalized), remove, cutRange, cutWords, restoreMedia (id from state.removedMedia; restores removed fragments, outer cuts before nested cuts), transcriptSpacing (key,whitespace; display-only whitespace), motionUpdate, comment (legacy text notes only; user resolves), scene (name,id? to rename), useTake (takeId; swaps the take into its scene in place, each take keeps its own cuts; with start it adds a copy there instead), moveScene (id,index; moves the scene with its whole span), takeArchive (id,archived; never the active take), takeRename (id,name), takeEditReset (takeId), sceneRemove (id; scene with no takes), scenesSync (board), teleprompter (on?,wpm?), moveTake (takeId,direction:earlier|later; older), link (ids,linked; grouping/unlinking), track (id,value:{name?,muted?,hidden?},index?), removeTrack (id; overlay only), wordText (id,text; preserves timing), overlayTrack (name?), captions (assetId? or assetIds?,wordsPerCaption?,preserveManual?; omitted sources combine all audible timeline audio and replace captions from the edited transcript), caption (id,value:{text?,start?,duration?}), removeCaption (id), captionsEnabled (enabled). patch also accepts fadeIn/fadeOut (microseconds) and bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}] for graphics without embedded media; index is a zero-based CSV cue index, offset is timeline microseconds. motionUpdate {id,clipId,parameters} isolates one instance. patch also accepts trackId, appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5}, transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration} for entrances. Linked sources move/split/trim/delete together; property edits target the exact clip. Read state first. Motion source follows window.__timelines with paused seek(seconds); no network access or native APIs.",
       inputSchema: schema({ revision: number, command: { type: "object" } }, [
         "revision",
         "command",
@@ -195,11 +195,20 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_review_image: "reviewImage",
   editor_review_frame: "reviewResult",
   editor_review_report: "reviewReport",
+  editor_page_read: "pageRead",
+  editor_page_write: "pageWrite",
+  editor_publish_read: "publishRead",
+  editor_publish_write: "publishWrite",
+  editor_publish_send: "publishSend",
+  editor_publish_review_status: "publishReviewStatus",
+  editor_post_record: "postRecord",
+  editor_posts: "posts",
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
+  "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
 export const WRITE_METHODS = new Set([
@@ -225,6 +234,14 @@ const DESCRIPTIONS: Record<string, string> = {
     "Record the current composed result for a saved review note, drawn in the background like editor_frame, and mark the note Needs your review. Returns the PNG. Only the user accepts. Requires the current revision; fails if the note's target needs remapping.",
   editor_open:
     "Pin this session to a project from editor_projects. Later project tools target it even while the user looks at another video. Does not change the user's screen.",
+};
+const BLOCK_TYPES_LIST = ["text", "heading", "callout", "list", "checklist", "toggle", "table", "divider", "image", "video", "file", "link"];
+const block = {
+  type: "object",
+  description:
+    "A page block. type plus its fields: text/heading{level 1-3}/callout{icon} use text (light markdown: **bold**, *italic*, [link](url)); list {items:string[],ordered}; checklist {checks:[{text,done}]}; toggle {title,text}; table {rows:string[][] (max 50x10, row 0 is the header when header:true),header}; divider; image/video/file {path:\"page-files/…\"|\"asset:<id>\"|\"export:<id>\", caption} or, on add only, source: an absolute path in the workspace or an approved asset folder (NamiCut copies it into the project); link {url (http/https),title}. id is optional on add.",
+  properties: { type: { enum: BLOCK_TYPES_LIST } },
+  required: ["type"],
 };
 export const TOOLS = [
   {
@@ -264,6 +281,91 @@ export const TOOLS = [
       },
       ["revision", "notes"],
     ),
+  },
+  {
+    name: "editor_page_read",
+    description:
+      "Read the project's Page: the free-form notes, script, scene board, references and checklists the user and agents keep for this video. Returns version, madeFor (apps the video is for) and blocks with ids. Read it before writing.",
+    inputSchema: schema({ projectId }),
+  },
+  {
+    name: "editor_page_write",
+    description:
+      "Edit the project's Page with block edits, all-or-nothing. Needs the version from editor_page_read; a stale version is refused (\"This page changed\"): read again and retry. ops: add {block, after?: blockId | null (null = top, omitted = end)} · update {id, patch} (patch.type turns text-like blocks into another text-like type) · move {id, after} · remove {id} · madeFor {apps: youtube|tiktok|instagram|facebook|linkedin|x|threads|pinterest}. The user sees your blocks marked with your name. Table blocks may carry rowIds (one id per data row, header excluded): keep them when you edit a scene board's rows so its scenes stay linked; rows you add without ids get new ones. Doesn't touch the timeline.",
+    inputSchema: schema(
+      {
+        projectId,
+        version: number,
+        ops: {
+          type: "array",
+          minItems: 1,
+          maxItems: 200,
+          items: {
+            type: "object",
+            properties: {
+              op: { enum: ["add", "update", "move", "remove", "madeFor"] },
+              id: string,
+              after: { type: ["string", "null"] },
+              block,
+              patch: { type: "object" },
+              apps: { type: "array", items: string },
+            },
+            required: ["op"],
+          },
+        },
+      },
+      ["version", "ops"],
+    ),
+  },
+  {
+    name: "editor_publish_read",
+    description:
+      "Read the project's Publishing pack: the video (an export id), up to 3 covers, up to 3 titles (A, B, C), one row per app (youtube, tiktok, instagram, facebook, linkedin, x, threads, pinterest) with its caption/description, privacy and settings, and More blocks (notes such as a pinned comment; `for` tags a block to apps). Also returns this project's video exports and madeFor. Read it before writing. Nothing here posts anything.",
+    inputSchema: schema({ projectId }),
+  },
+  {
+    name: "editor_publish_write",
+    description:
+      "Edit the Publishing pack, all-or-nothing, with the version from editor_publish_read (a stale version is refused: read again and retry). ops: video {exportId|null} · cover.add {source: absolute image path in an approved folder} or {time: seconds into the pack's video, NamiCut saves that frame} · cover.pick {id} · cover.remove {id} · title.set {id?, text ≤100} (no id adds one, max 3) · title.remove {id} · app.set {app, on?, text?, titleId?, privacy?, account?, aiLabel?, extra?: {tags?, link?}} (adds the app if missing; limits: youtube 5000, tiktok 2200, instagram 2200, facebook 5000, linkedin 3000, x 280, threads 500, pinterest 500; privacy: youtube Public|Unlisted|Private, tiktok Public|Friends|Only me) · app.remove {app} · for {id, apps} (tag a More block) · block edits like editor_page_write: add {block, after?} · update {id, patch} · move {id, after} · remove {id}. This only prepares the pack; it never posts.",
+    inputSchema: schema(
+      {
+        projectId,
+        version: number,
+        ops: {
+          type: "array",
+          minItems: 1,
+          maxItems: 200,
+          items: { type: "object", properties: { op: { type: "string" } }, required: ["op"] },
+        },
+      },
+      ["version", "ops"],
+    ),
+  },
+  {
+    name: "editor_publish_send",
+    description:
+      "Ask to send the Publishing pack. NamiCut opens Review and send on the user's screen and returns a reviewId; nothing is approved yet. sender picks who posts: you (\"agent\") or a saved sender by name. apps (optional) limits which apps; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval.",
+    inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { type: "string", description: "\"agent\" (default: you post with your own tools) or the name of a sender the user saved in Settings → Publishing (NamiCut posts it after approval). editor_publish_read lists them." } }),
+  },
+  {
+    name: "editor_publish_review_status",
+    description:
+      "Status of a review: waiting (user hasn't decided), approved, cancelled or stale (the pack changed; send again). When approved it returns the exact payload (per app: title, text, privacy, tags, notes; when) and absolute file paths for the video and cover. Post exactly that with your own tools (e.g. Blotato), then call editor_post_record for each app.",
+    inputSchema: schema({ projectId, reviewId: string }, ["reviewId"]),
+  },
+  {
+    name: "editor_post_record",
+    description:
+      "Record what happened to one app of an approved review, so the user sees it on the Posted card: status scheduled (with scheduledAt), live (with url), sent (handed off, status unknown) or failed (with error in plain words). Call again to update the same app (e.g. scheduled → live). Only works for reviews the user approved.",
+    inputSchema: schema(
+      { projectId, reviewId: string, app: { enum: ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest"] }, status: { enum: ["scheduled", "live", "sent", "failed", "sending"] }, scheduledAt: string, url: string, externalId: string, error: string },
+      ["reviewId", "app", "status"],
+    ),
+  },
+  {
+    name: "editor_posts",
+    description: "List this video's post records (what was sent where and how it went) and any reviews that are waiting or approved for you to post.",
+    inputSchema: schema({ projectId }),
   },
   {
     name: "editor_show",

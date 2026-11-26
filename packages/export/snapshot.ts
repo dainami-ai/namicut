@@ -27,6 +27,9 @@ export async function planSnapshot(
     if (!v || typeof v !== "object") return;
     for (const [k, x] of Object.entries(v)) {
       if (k === "backgroundAssetId" && typeof x === "string") used.add(x);
+      // Premium wallpapers: every format's image (the export may resize the canvas).
+      else if (k === "wallpaperSet" && x && typeof x === "object")
+        for (const id of Object.values((x as { assets?: Record<string, string> }).assets || {})) used.add(id);
       else if (typeof x === "object") scan(x);
     }
   };

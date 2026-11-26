@@ -1,0 +1,907 @@
+/*
+ * The project Page.
+ * Alignment rule: every block's handles (+ ⋮⋮) line up with the block's first line of text.
+ * Each block type sets --g (the handles' top) to match its own padding and line height.
+ */
+
+/* ---------- Overview → Page: the page on the left, the Details card on the right ---------- */
+.project-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 255px;
+  gap: 26px;
+  align-items: start;
+}
+.project-page-doc {
+  min-width: 0;
+  max-width: 740px;
+  padding-left: 52px; /* room for the + and ⋮⋮ handles */
+}
+.page-title {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 28px;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.page-subtitle {
+  margin: 0 0 18px;
+  font-size: 11px;
+}
+.page-agent-hint {
+  margin: 14px 0 0;
+  font-size: 11px;
+}
+.page-conflict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.page-conflict span {
+  flex: 1 1 220px;
+}
+.page-loading {
+  color: #888;
+  padding: 20px 0;
+}
+
+/* ---------- Details card ---------- */
+.page-details {
+  gap: 18px;
+}
+.page-details dl {
+  gap: 12px;
+}
+.page-details dl > div {
+  align-items: center;
+  min-height: 20px;
+}
+.page-details dd {
+  text-align: right;
+}
+.page-details-stage select {
+  width: auto;
+  min-width: 0;
+  max-width: 130px;
+  padding: 4px 26px 4px 9px;
+  font-size: 11px;
+  border-radius: 6px;
+  background-color: #2e2e2e;
+  color: #e8e8e8;
+}
+.page-details-part {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid #ffffff10;
+}
+.page-details-part .home-eyebrow {
+  font-size: 9px;
+}
+.page-apps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.page-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 4px 0 9px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: #303030;
+  border: 1px solid #ffffff14;
+  color: #dcdcdc;
+}
+.page-app button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #8a8a8a;
+  font-size: 13px;
+  line-height: 1;
+}
+.page-app button:hover {
+  background: #ffffff12;
+  color: #fff;
+}
+.page-app-add-wrap {
+  position: relative;
+}
+button.page-app-add {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px dashed #ffffff24;
+  color: #a8a8a8;
+}
+button.page-app-add:hover:not(:disabled) {
+  color: #fff;
+  border-color: #ffffff40;
+}
+.page-app-menu {
+  top: calc(100% + 4px);
+  right: 0;
+  width: 170px;
+}
+.page-brief {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.page-brief strong {
+  font-size: 12px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-brief small {
+  font-size: 10px;
+  color: #8a8a8a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-brief-empty {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.page-brief-actions {
+  display: flex;
+  gap: 8px;
+}
+.page-brief-actions button {
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+/* ---------- Blocks ---------- */
+.page-editor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 22px;
+  color: #e6e6e6;
+}
+.page-editor.dropping {
+  outline: 1px dashed #ef646180;
+  outline-offset: 6px;
+  border-radius: 8px;
+}
+.page-block {
+  position: relative;
+  padding: 3px 0;
+  --g: 3px;
+}
+.page-block-callout,
+.page-block-table,
+.page-block-image,
+.page-block-video,
+.page-block-file,
+.page-block-link {
+  margin: 6px 0;
+}
+.page-block-heading { padding-top: 14px; --g: 14px; }
+.page-block-h1 { padding-top: 18px; --g: 21px; }
+.page-block-h3 { padding-top: 10px; --g: 10px; }
+.page-block-callout { --g: 16px; }
+.page-block-table { --g: 10px; padding-bottom: 20px; }
+.page-block-link { --g: 12px; }
+.page-block-divider { --g: 4px; }
+.page-block.drop-before { box-shadow: inset 0 2px 0 #ef6461; }
+.page-block.drop-after { box-shadow: inset 0 -2px 0 #ef6461; }
+
+/* The + and ⋮⋮ handles sit left of the text, on its first line. */
+.page-gutter {
+  position: absolute;
+  left: -48px;
+  top: var(--g);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.page-block:hover > .page-gutter,
+.page-block.menu-open > .page-gutter,
+.page-block:focus-within > .page-gutter {
+  opacity: 1;
+}
+.page-gutter > button {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #7d7d7d;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.page-gutter > button.page-handle {
+  cursor: grab;
+}
+.page-gutter > button:hover,
+.page-block.menu-open .page-handle {
+  background: #ffffff12;
+  color: #e6e6e6;
+}
+.page-gutter svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  stroke: currentColor;
+}
+.page-handle-add svg {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.page-handle svg {
+  stroke: none;
+}
+.page-body {
+  position: relative;
+  min-width: 0;
+}
+
+/* Text */
+.page-text {
+  min-height: 22px;
+  cursor: text;
+  overflow-wrap: anywhere;
+}
+.page-text p {
+  margin: 0;
+}
+.page-editor a {
+  color: #f08a87;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.page-placeholder {
+  color: #666;
+}
+.page-editor textarea.page-input {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+}
+.page-editor input:not([type="checkbox"]) {
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  line-height: 22px;
+  width: 100%;
+  min-width: 0;
+}
+.page-editor :is(textarea, input)::placeholder {
+  color: #666;
+}
+.page-editor :is(textarea, input):focus-visible {
+  outline: none;
+}
+/* Headings keep their size while you type in them (the textarea rule above resets fonts). */
+.page-editor .page-text.page-h1 { font-size: 20px; font-weight: 650; line-height: 28px; }
+.page-editor .page-text.page-h2 { font-size: 15px; font-weight: 600; line-height: 22px; }
+.page-editor .page-text.page-h3 { font-size: 13px; font-weight: 600; line-height: 22px; }
+
+/* Callout */
+.page-callout {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  background: #262626;
+  border: 1px solid #ffffff10;
+  border-radius: 8px;
+}
+.page-callout > .page-text {
+  flex: 1;
+  min-width: 0;
+}
+.page-callout-icon {
+  width: 18px;
+  flex: none;
+  text-align: center;
+}
+
+/* Lists and checklists: the marker sits on the first line, wrapped lines line up with the text */
+.page-list,
+.page-checklist {
+  display: flex;
+  flex-direction: column;
+}
+.page-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.page-bullet {
+  flex: none;
+  width: 20px;
+  text-align: right;
+  color: #9a9a9a;
+}
+.page-list:not(.ordered) .page-bullet {
+  text-align: center;
+}
+.page-item > input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 4px 3px 0;
+}
+.page-item-text {
+  flex: 1;
+  min-width: 0;
+}
+.page-item.done .page-item-text {
+  color: #808080;
+  text-decoration: line-through;
+}
+
+/* Tables: a thin + bar below adds a row, one on the right adds a column (on hover) */
+.page-table-wrap {
+  position: relative;
+  padding-right: 24px;
+}
+.page-table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+  font-size: 12px;
+  line-height: 18px;
+}
+.page-table td {
+  border: 1px solid #ffffff17;
+  padding: 7px 10px;
+  vertical-align: top;
+}
+.page-table td:focus-within {
+  box-shadow: inset 0 0 0 1px #ef646199;
+}
+.page-table tr.head td {
+  background: #ffffff06;
+  color: #a8a8a8;
+}
+.page-table .page-cell {
+  overflow-wrap: anywhere;
+}
+.page-table-add {
+  position: absolute;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: #ffffff08;
+  color: #8a8a8a;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.page-table-add:hover:not(:disabled) {
+  background: #ffffff14;
+  color: #fff;
+}
+.page-table-add-row {
+  left: 0;
+  right: 24px;
+  top: calc(100% + 3px);
+  height: 14px;
+}
+.page-table-add-col {
+  top: 0;
+  bottom: 0;
+  right: 4px;
+  width: 16px;
+}
+.page-block-table:hover .page-table-add,
+.page-block-table:focus-within .page-table-add {
+  opacity: 1;
+}
+
+/* Toggle */
+.page-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.page-caret {
+  flex: none;
+  width: 20px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #9a9a9a;
+  font-size: 11px;
+  transition: transform 0.12s;
+}
+.page-toggle.open .page-caret {
+  transform: rotate(90deg);
+}
+.page-toggle-body {
+  margin: 2px 0 0 24px;
+  color: #cfcfcf;
+}
+
+/* Divider */
+.page-divider {
+  border: 0;
+  border-top: 1px solid #ffffff1c;
+  margin: 11px 0;
+}
+
+/* Media: the caption field only shows once it has words, or while you point at the block */
+.page-media {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.page-media img {
+  display: block;
+  max-width: min(100%, 360px);
+  max-height: 360px;
+  border-radius: 6px;
+  border: 1px solid #ffffff10;
+}
+.page-media video {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: 6px;
+  background: #000;
+}
+.page-editor .page-caption {
+  font-size: 11px;
+  line-height: 18px;
+  color: #8c8c8c;
+}
+.page-editor .page-caption:placeholder-shown {
+  display: none;
+}
+.page-block:hover .page-caption:placeholder-shown,
+.page-block:focus-within .page-caption:placeholder-shown {
+  display: block;
+}
+.page-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid #ffffff17;
+  background: #242424;
+  font-size: 12px;
+}
+
+/* Link */
+.page-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid #ffffff14;
+  border-radius: 8px;
+}
+.page-link > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page-editor .page-link-url {
+  font-size: 11px;
+  line-height: 18px;
+  color: #9a9a9a;
+}
+.page-editor .page-link-url.bad {
+  color: #f08a87;
+}
+.page-bad {
+  color: #f08a87;
+  font-size: 10px;
+}
+.page-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #000c;
+  display: grid;
+  place-items: center;
+  cursor: zoom-out;
+}
+.page-lightbox img {
+  max-width: 90vw;
+  max-height: 90vh;
+}
+
+/* Small text buttons */
+.page-mini {
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: #8a8a8a;
+  border-radius: 4px;
+}
+.page-mini:hover:not(:disabled) {
+  background: #ffffff0d;
+  color: #ddd;
+}
+
+/* The end of the page: add a block, or the starters on an empty page */
+.page-add-end {
+  align-self: flex-start;
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  padding: 3px 0;
+  margin-top: 4px;
+  line-height: 22px;
+  color: #666;
+  font-size: 13px;
+}
+.page-add-end:hover {
+  color: #bbb;
+}
+.page-starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.page-starters button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+}
+.page-starters small {
+  color: #8c8c8c;
+  font-size: 10px;
+}
+
+/* ---------- Popups: the / menu, the block menu, the app menu ---------- */
+.page-popup {
+  position: absolute;
+  z-index: 30;
+  background: #262626;
+  border: 1px solid #ffffff17;
+  border-radius: 9px;
+  box-shadow: 0 12px 32px #0009;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+}
+.page-popup button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  text-align: left;
+  color: #e6e6e6;
+  font-size: 12px;
+}
+.page-popup button:hover,
+.page-popup button.active {
+  background: #ffffff0f;
+}
+.page-popup button:disabled {
+  color: #666;
+}
+.page-popup hr {
+  border: 0;
+  border-top: 1px solid #ffffff12;
+  margin: 4px 3px;
+}
+.page-menu-key {
+  color: #808080;
+  font-size: 11px;
+}
+.page-menu-who {
+  margin: 0 0 4px;
+  padding: 5px 8px 6px;
+  font-size: 10px;
+  color: #808080;
+  border-bottom: 1px solid #ffffff12;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.page-slash {
+  top: 100%;
+  left: -6px;
+  margin-top: 4px;
+  width: 252px;
+  max-height: 340px;
+  overflow: auto;
+}
+.page-slash.up {
+  top: auto;
+  bottom: 100%;
+  margin: 0 0 4px;
+}
+.page-slash button {
+  justify-content: flex-start;
+  min-height: 40px;
+}
+.page-slash button > span:last-child {
+  display: flex;
+  flex-direction: column;
+}
+.page-slash strong {
+  font-weight: 500;
+}
+.page-slash small {
+  color: #8c8c8c;
+  font-size: 10px;
+}
+.page-popup-group {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: #808080;
+  padding: 8px 8px 4px;
+}
+.page-popup-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid #ffffff17;
+  border-radius: 6px;
+  color: #bbb;
+  font-size: 12px;
+  background: #2c2c2c;
+}
+.page-popup-empty {
+  margin: 6px 8px;
+  color: #888;
+}
+.page-block-menu {
+  top: calc(100% + 4px);
+  left: 0;
+  width: 210px;
+}
+.page-menu-sub {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.page-turn-into {
+  top: -5px;
+  left: calc(100% + 6px);
+  width: 160px;
+}
+
+/* ---------- The editor's Page panel: a reading-first view, no handle column ---------- */
+.page-open-full {
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  color: #aaa;
+  font-size: 11px;
+}
+.page-open-full:hover {
+  color: #fff;
+}
+.page-panel {
+  padding: 12px 16px 20px;
+}
+.page-compact {
+  font-size: 12px;
+  line-height: 19px;
+}
+/* One quiet ⋯ on the right of the block you point at; it moves the block and opens its menu. */
+.page-compact .page-gutter {
+  left: auto;
+  right: -10px;
+  height: 19px;
+}
+.page-compact .page-gutter > button {
+  width: 20px;
+  height: 19px;
+  background: #222;
+}
+.page-compact .page-block-heading { padding-top: 12px; --g: 12px; }
+.page-compact .page-block-callout { --g: 11px; }
+.page-compact .page-block-table { padding-bottom: 3px; --g: 3px; }
+.page-compact .page-block-link { --g: 8px; }
+.page-compact .page-block-callout,
+.page-compact .page-block-table,
+.page-compact .page-block-image,
+.page-compact .page-block-video,
+.page-compact .page-block-file,
+.page-compact .page-block-link {
+  margin: 4px 0;
+}
+.page-editor.page-compact .page-text:is(.page-h1, .page-h2, .page-h3) {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 19px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #a0a0a0;
+}
+.page-compact .page-callout {
+  padding: 10px 12px;
+  gap: 8px;
+}
+.page-compact .page-bullet {
+  width: 16px;
+}
+.page-compact .page-caret {
+  height: 19px;
+}
+.page-compact .page-item > input[type="checkbox"] {
+  margin-top: 3px;
+}
+/* Tables beside the canvas: one line per row, the other cells under it */
+.page-crows {
+  display: flex;
+  flex-direction: column;
+}
+.page-crow {
+  display: flex;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #ffffff0d;
+}
+.page-crow:first-child {
+  border-top: 1px solid #ffffff0d;
+}
+.page-crow-num {
+  flex: none;
+  width: 16px;
+  text-align: right;
+  color: #8a8a8a;
+}
+.page-crow-cells {
+  flex: 1;
+  min-width: 0;
+}
+.page-editor .page-crow-more {
+  font-size: 11px;
+  line-height: 17px;
+  color: #8f8f8f;
+}
+.page-crow:not(:focus-within) .page-crow-more.empty {
+  display: none;
+}
+.page-compact .page-media img.thumb {
+  max-width: 120px;
+  max-height: 120px;
+  cursor: zoom-in;
+}
+.page-compact .page-media video {
+  max-height: 150px;
+}
+.page-compact .page-slash {
+  left: 0;
+  width: 100%;
+  max-width: 250px;
+}
+.page-compact .page-block-menu {
+  left: auto;
+  right: 0;
+}
+.page-compact .page-turn-into {
+  left: auto;
+  right: 0;
+  top: 100%;
+  margin-top: 4px;
+}
+.page-compact .page-add-end {
+  font-size: 12px;
+  line-height: 19px;
+}
+
+/* The editor's panels style every input and button as a boxed field; page content stays plain. */
+.editor-theme .inspector .page-editor :is(input:not([type="checkbox"]):not([type="color"]):not([type="range"]), textarea) {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  font-size: inherit;
+  border-radius: 0;
+}
+.editor-theme .inspector .page-editor :is(.page-gutter > button, .page-mini, .page-add-end, .page-caret) {
+  min-height: 0;
+  border: 0;
+}
+.editor-theme .inspector .page-editor :is(.page-mini, .page-add-end, .page-caret) {
+  background: transparent;
+}
+.editor-theme .inspector .page-editor .page-gutter > button,
+.editor-theme .inspector .page-editor .page-caret {
+  padding: 0;
+}
+.editor-theme .inspector .page-editor .page-add-end {
+  padding: 3px 0;
+}
+.editor-theme .inspector .page-editor .page-popup button {
+  min-height: 30px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.editor-theme .inspector .page-editor .page-slash button {
+  min-height: 40px;
+}
+.editor-theme .inspector .page-open-full {
+  background: transparent;
+  border: 0;
+  min-height: 0;
+  padding: 4px 0;
+}
+
+/* ---------- Narrow windows (beside a chat): one column, the card under the page ---------- */
+@media (max-width: 1200px) {
+  .project-page-grid {
+    gap: 18px;
+    grid-template-columns: minmax(0, 1fr) 225px;
+  }
+}
+.app.narrow .project-page-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app.narrow .project-page-doc {
+  max-width: none;
+  padding-left: 48px;
+}
+.app.narrow .page-details {
+  max-width: 520px;
+}

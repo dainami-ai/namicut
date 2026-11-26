@@ -1,5 +1,8 @@
 import { ProjectFiles } from "./project-files";
-import { ProjectPublish } from "./project-publish";
+import { ProjectPublish, usePack } from "./project-publish";
+import { ProjectPage } from "./project-page";
+import { usePage } from "./page-blocks";
+import type { Block } from "../../../packages/project-core/page";
 import React, { useEffect, useState, useRef } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import type {
@@ -24,6 +27,7 @@ const video = (r: ExportRecord) => !r.kind || r.kind === "video";
 export function ProjectOverview({
   project,
   exportRequest,
+  pageRequest,
   delivery,
   busy = false,
   previewURL,
@@ -37,6 +41,8 @@ export function ProjectOverview({
 }: {
   project: Project;
   exportRequest?: string;
+  /** "<projectId>:<n>" from the editor's Page panel: open the Page tab. */
+  pageRequest?: string;
   delivery: DeliveryManifest;
   busy?: boolean;
   previewURL: (r: ExportRecord) => string;
@@ -48,20 +54,19 @@ export function ProjectOverview({
   directory: string;
   send: (m: string, a?: any) => Promise<any>;
 }) {
-  const [tab, setTab] = useState("Overview"),
+  // A new project opens on Page until its first export; after that, on Overview.
+  const [picked, setTab] = useState<string | null>(null),
     [selected, setSelected] = useState(""),
     [error, setError] = useState(""),
     [info, setInfo] = useState<any>(null),
     [draft, setDraft] = useState<PublishDraft>(emptyDraft()),
-    [dirty, setDirty] = useState(false),
     [saving, setSaving] = useState(false),
     [renaming, setRenaming] = useState(false),
     [name, setName] = useState(project.name);
-  const dirtyRef = useRef(false);
-  const savedDraft = useRef<PublishDraft | null>(null);
+  const tab = picked ?? (delivery.exports.length ? "Overview" : "Page");
+  const doc = usePage(project.id);
+  const packDoc = usePack(project.id);
   useEffect(() => {
-    dirtyRef.current = false;
-    setDirty(false);
     setDraft(emptyDraft());
   }, [project.id]);
   useEffect(() => {
@@ -73,39 +78,7 @@ export function ProjectOverview({
       .then((v) => {
         if (active) {
           setInfo(v);
-          if (!dirtyRef.current) {
-            setDraft(v.draft);
-            savedDraft.current = v.draft;
-            setDirty(false);
-          } else {
-            const keys = [
-              "title",
-              "description",
-              "caption",
-              "tags",
-              "stage",
-              "checklist",
-            ] as const;
-            if (
-              savedDraft.current &&
-              keys.every(
-                (key) =>
-                  JSON.stringify(savedDraft.current![key]) ===
-                  JSON.stringify(v.draft[key]),
-              )
-            ) {
-              setDraft((local) => ({
-                ...local,
-                version: v.draft.version,
-                brief: v.draft.brief,
-                copyFolder: v.draft.copyFolder,
-              }));
-              savedDraft.current = v.draft;
-            } else
-              setError(
-                "The saved publishing draft changed elsewhere. Your unsaved text is retained; copy it before reloading.",
-              );
-          }
+          setDraft(v.draft);
         }
       })
       .catch((e) => {
@@ -117,13 +90,24 @@ export function ProjectOverview({
   }, [project.id, project.revision, delivery.exports.length]);
   useEffect(() => {
     setSelected("");
-    setTab("Overview");
+    setTab(null);
     setRenaming(false);
     setName(project.name);
   }, [project.id]);
   useEffect(() => {
     if (exportRequest?.startsWith(project.id + ":")) setTab("Exports");
   }, [exportRequest, project.id]);
+  useEffect(() => {
+    if (pageRequest?.startsWith(project.id + ":")) setTab("Page");
+  }, [pageRequest, project.id]);
+  // An agent asking to send this video: show Publish, where its review opens.
+  useEffect(
+    () =>
+      window.nami.subscribe((e: any) => {
+        if (e.type === "review" && e.projectId === project.id && e.review.requestedBy === "agent" && e.review.status === "waiting") setTab("Publish");
+      }),
+    [project.id],
+  );
   const final = delivery.exports.find((r) => r.id === delivery.finalExportId),
     preview =
       delivery.exports.find((r) => r.id === selected) ||
@@ -143,31 +127,33 @@ export function ProjectOverview({
       return null;
     }
   }
-  async function save() {
-    setSaving(true);
-    try {
+  /** Stage is shared by Overview and the Page's Details card. */
+  async function setStage(stage: string) {
+    await act(async () => {
       const v = await window.nami.call("saveDraft", {
         projectId: project.id,
         version: draft.version,
-        changes: draft,
+        changes: { stage },
       });
       setDraft(v);
-      savedDraft.current = v;
-      dirtyRef.current = false;
-      setDirty(false);
       void send("projects");
-      return v;
-    } catch (e) {
-      setError(String(e));
-      return null;
-    } finally {
-      setSaving(false);
-    }
+    });
   }
-  function change(v: Partial<PublishDraft>) {
-    setDraft((d) => ({ ...d, ...v }));
-    dirtyRef.current = true;
-    setDirty(true);
+  /** The Delivery checklist saves as soon as you tick it. */
+  async function setChecklist(checklist: string[]) {
+    await act(async () => {
+      setDraft(await window.nami.call("saveDraft", { projectId: project.id, version: draft.version, changes: { checklist } }));
+    });
+  }
+  /** "Move to Publish" on a Page block: it moves into the pack's More section. */
+  function moveToPublish(b: Block) {
+    if (!packDoc.pack) return;
+    const { id: _i, by: _b, agent: _a, editedBy: _e, updatedAt: _u, ...rest } = b;
+    if (packDoc.edit([{ op: "add", block: rest }])) doc.edit([{ op: "remove", id: b.id }]);
+  }
+  /** A saved change from elsewhere (the linked brief). */
+  function savedElsewhere(v: PublishDraft) {
+    setDraft(v);
   }
   async function mark(id: string) {
     setSaving(true);
@@ -316,7 +302,7 @@ export function ProjectOverview({
         </div>
       </header>
       <nav className="project-home-tabs" aria-label="Project sections">
-        {["Overview", "Exports", "Files", "Publish"].map((t) => (
+        {["Overview", "Page", "Exports", "Files", "Publish"].map((t) => (
           <button
             className={tab === t ? "active" : ""}
             key={t}
@@ -426,28 +412,7 @@ export function ProjectOverview({
               <select
                 value={draft.stage}
                 disabled={!info || busy || saving}
-                onChange={async (e) => {
-                  const stage = e.target.value;
-                  await act(async () => {
-                    const v = await window.nami.call("saveDraft", {
-                      projectId: project.id,
-                      version: draft.version,
-                      changes: { stage },
-                    });
-                    setDraft((local) =>
-                      dirtyRef.current
-                        ? {
-                            ...local,
-                            stage: v.stage,
-                            version: v.version,
-                            updatedAt: v.updatedAt,
-                          }
-                        : v,
-                    );
-                    savedDraft.current = v;
-                    void send("projects");
-                  });
-                }}
+                onChange={(e) => void setStage(e.target.value)}
               >
                 {STAGES.map((s) => (
                   <option key={s}>{s}</option>
@@ -458,6 +423,9 @@ export function ProjectOverview({
               Stage is your workflow label. Exporting does not mark a video as
               published.
             </p>
+            <button onClick={() => setTab("Page")}>
+              Open the page →
+            </button>
             <button onClick={() => setTab("Files")}>
               Browse project files →
             </button>
@@ -466,6 +434,19 @@ export function ProjectOverview({
             </button>
           </aside>
         </div>
+      )}
+      {tab === "Page" && (
+        <ProjectPage
+          project={project}
+          doc={doc}
+          draft={draft}
+          stageDisabled={!info || busy || saving}
+          onStage={(stage) => void setStage(stage)}
+          busy={busy}
+          act={act}
+          setDraft={savedElsewhere}
+          extraMenu={(b) => (packDoc.pack ? [{ label: "Move to Publish", run: () => moveToPublish(b) }] : [])}
+        />
       )}
       {tab === "Exports" && (
         <div className="project-exports-page">
@@ -590,17 +571,14 @@ export function ProjectOverview({
       )}
       {tab === "Publish" && (
         <ProjectPublish
+          doc={packDoc}
+          project={project}
+          delivery={delivery}
           draft={draft}
-          dirty={dirty}
-          saving={saving}
-          busy={busy}
-          info={info}
-          change={change}
-          save={save}
-          act={act}
-          final={final}
-          onReveal={onReveal}
-          setDraft={setDraft}
+          madeFor={doc.page?.madeFor ?? []}
+          busy={busy || !info}
+          onChecklist={(list) => void setChecklist(list)}
+          previewURL={previewURL}
         />
       )}
     </main>
