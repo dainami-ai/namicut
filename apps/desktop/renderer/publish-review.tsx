@@ -122,7 +122,8 @@ const commentByHand = (kind: string, app: PageApp) => kind === "manual" ? false 
 const footer = (senders: string[]) => {
   const named = senders.filter((x) => x !== "by hand");
   if (!named.length) return "Posted by hand";
-  return `Sent by ${named.join(" and ")}${named.length < senders.length ? " and by hand" : ""}`;
+  const parts = [...named, ...(named.length < senders.length ? ["by hand"] : [])];
+  return `Sent by ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}`;
 };
 
 /* ---------- Posted card ---------- */
