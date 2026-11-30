@@ -167,6 +167,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
       </>
     ),
     play: <path d="m8 5 11 7-11 7Z" />,
+    skipStart: <><path d="M6 5v14" /><path d="m18 5-9 7 9 7Z" /></>,
     pause: (
       <>
         <path d="M8 5v14M16 5v14" />
@@ -1720,7 +1721,7 @@ function App() {
                     disabled={!total}
                     aria-label="Back to start" data-tip="Back to start"
                   >
-                    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="2.5" width="1.8" height="9" rx=".6" fill="currentColor"/><path d="M12 2.9v8.2a.6.6 0 0 1-.93.5L5.2 7.5a.6.6 0 0 1 0-1l5.87-4.1a.6.6 0 0 1 .93.5z" fill="currentColor"/></svg>
+                    <Icon name="skipStart" />
                   </button>
                   <button
                     className="play"

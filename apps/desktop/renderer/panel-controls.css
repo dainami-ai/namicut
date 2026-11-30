@@ -376,8 +376,15 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .transcript-library .transcript-sources[open] > summary { padding: 0 10px !important; color: var(--editor-text, #ededed) !important; border: 1px solid var(--editor-border, #3b3b3b) !important; background: var(--editor-field, #292929) !important; max-width: none; }
 /* B11 — transcript menus: same space above the first row and below the last. */
 .editor-theme .transcript-popover-body > :last-child { margin-bottom: 0 !important; }
+/* B4 — Back to start: the 18 px outline icon, same style as Play. */
+.editor-theme .transport .playback button.skip-start svg { width: 18px; height: 18px; }
 /* B6 — the Audio lane keeps an empty ◉ slot, so its M sits in the M column. */
 .editor-theme .track-buttons .track-slot { display: inline-block; width: 24px; height: 24px; flex: none; }
+/* N11 — the Playback select is 30 tall, like the 30×30 transport buttons beside it. */
+.editor-theme .transport .preview-speed { box-sizing: border-box; height: 30px !important; min-height: 30px !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+/* B3 — video toolbar: its content box is the panel header's (1 px off the top balances the 1 px bottom border), so
+   both centre lines match. */
+.editor-theme .viewer-toolbar { padding-top: 1px; }
 /* B9 — group rows: the count ends on the ◉ / + right edge. */
 .editor-theme .timeline-group-header button.timeline-group-toggle { padding-right: 2px; }
 /* B5 — the last lane's few extra pixels (lit-lane scroll, main.tsx): label and clip keep their place; the lane's own
