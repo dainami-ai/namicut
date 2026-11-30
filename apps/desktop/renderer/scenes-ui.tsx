@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { type Command, type Project, type Scene, type Take, seconds } from "../../../packages/project-core/index";
 import { offBoard, sceneSpan, type SceneBoard } from "../../../packages/project-core/scenes";
 import "./scenes.css";
+import { Panel } from "./panel-controls";
 
 const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 export const clock = (us: number) => {
@@ -267,17 +268,16 @@ export function ScenesPanel(props: ListProps & { onImport: () => void; files: Re
   }, [menu]);
   const expanded = (s: Scene) => open[s.id] ?? s.id === selected;
   return (
-    <div className="layout-panel sp" data-m="panel">
-      <div className="layout-panel-heading"><h2>SCENES</h2></div>
-      <div className="sp-pair">
+    <Panel title="Scenes" chip={`${scenes.length} ${scenes.length === 1 ? "scene" : "scenes"}`} className="sp">
+      <div className="pc-btns sp-pair">
         <button className="primary" disabled={busy} onClick={() => onRecord(selected)}><span className="dot" />Record</button>
         <button disabled={busy} onClick={onImport}>{Svg.plus}Import</button>
       </div>
-      <div className="sp-sub">
+      <div className="sp-sub pc-block">
         <span>{drag ? "Drop to move the scene" : board ? "From your Page" : "In NamiCut"}</span>
         <button onClick={onOpenPage}>{board ? "Edit on Page" : "Plan on Page"} {Svg.out}</button>
       </div>
-      <div className="sp-list">
+      <div className="sp-list pc-block">
         {scenes.map((scene, i) => {
           const all = sceneTakes(project, scene), takes = all.filter((t) => !t.archived), gone = all.filter((t) => t.archived);
           const active = all.find((t) => isActive(project, scene, t));
@@ -351,12 +351,12 @@ export function ScenesPanel(props: ListProps & { onImport: () => void; files: Re
         })}
         {drag && drag.to === scenes.length && <div className="sp-drop" />}
       </div>
-      <div className="sp-files">
+      <div className="sp-files pc-block">
         <button className="h" aria-expanded={filesOpen} onClick={() => { localStorage.setItem("nami.scenes.files", filesOpen ? "closed" : "open"); setFilesOpen(!filesOpen); }}>
           <span>{filesOpen ? Svg.down : Svg.right}</span><strong>Files</strong><span className="muted">{fileCount}</span>
         </button>
         {filesOpen && files}
       </div>
-    </div>
+    </Panel>
   );
 }

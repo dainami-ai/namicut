@@ -74,6 +74,7 @@ import "./transcript.css";
 import "./editor-theme.css";
 import "./zoom.css";
 import "./review.css";
+import "./panel-controls.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
@@ -82,6 +83,7 @@ import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { PagePanel } from "./page-blocks";
+import { Panel, PanelExpand, PageTabs, FieldRow, Section, type PageTab } from "./panel-controls";
 import { PublishingSettings } from "./publishing-settings";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -654,6 +656,13 @@ function App() {
     motionSourceKey(p!.motions.find(m => m.id === c.motionId)?.package) === motionSourceKey(motion.package),
   ).length : 0;
   useEffect(() => { setClipPane(motion ? "design" : clipIsVisual ? "position" : "timing"); }, [clip?.id]);
+  const clipChip = clip && p ? (() => {
+    const asset = p.assets.find((a) => a.id === clip.assetId);
+    const role = motion ? "Graphic" : clip.trackId === "video" ? "Screen" : clip.trackId === "camera" ? "Camera" : asset?.kind === "audio" ? "Audio" : "Overlay";
+    const take = asset?.takeId ? p.takes?.find((t) => t.id === asset.takeId)?.name : undefined;
+    const track = p.tracks.find((t) => t.id === clip.trackId)?.name;
+    return [role, take || (track !== role ? track : undefined)].filter(Boolean).join(" · ");
+  })() : undefined;
   const reviewPlaybackEnd = useRef<number | null>(null);
   useEffect(() => {
     if (playing && reviewPlaybackEnd.current !== null && time >= reviewPlaybackEnd.current) {
@@ -1593,27 +1602,13 @@ function App() {
               className="inspector"
               ref={inspectorRef}
             >
-              {expandButton("panel")}
-              {!["layout", "canvas", "review", "page", "media"].includes(right) && (
-                <div className="panel-heading">
-                  <h2>
-                    {
-                      {
-                        properties: "CLIP",
-                        media: "PROJECT MEDIA",
-                        motion: "GRAPHICS",
-                        agent: "AGENTS",
-                        review: "REVIEW",
-                      }[right]
-                    }
-                  </h2>
-                </div>
-              )}
+              {right === "review" && expandButton("panel")}
+              <PanelExpand.Provider value={expandButton("panel")}>
               {right === "properties" &&
                 (selectedCaption ? (
-                  <div className="inspector-content" key={selectedCaption.id}>
-                    <h3>Caption</h3>
-                    <textarea
+                  <Panel title="Clip" chip="Caption" key={selectedCaption.id}>
+                    <label className="pc-row pc-field"><span className="pc-l1"><span className="pc-label">Caption text</span></span>
+                    <textarea className="pc-textarea"
                       aria-label="Caption text"
                       defaultValue={selectedCaption.text}
                       onBlur={(e) => {
@@ -1624,7 +1619,8 @@ function App() {
                             value: { text: e.target.value },
                           });
                       }}
-                    />
+                    /></label>
+                    <div className="field-grid pc-grid">
                     <Field
                       label="Start (s)"
                       value={seconds(selectedCaption.start)}
@@ -1647,6 +1643,8 @@ function App() {
                         })
                       }
                     />
+                    </div>
+                    <div className="pc-btns one">
                     <button
                       onClick={() =>
                         edit({ type: "removeCaption", id: selectedCaption.id })
@@ -1654,9 +1652,11 @@ function App() {
                     >
                       Remove caption
                     </button>
-                  </div>
+                    </div>
+                  </Panel>
                 ) : clip ? (
-                  <div className="inspector-content clip-inspector" key={clip.id}>
+                  <Panel title="Clip" chip={clipChip} key={clip.id}>
+                  <div className="clip-inspector">
                     <div className="clip-heading-row">
                       <Icon name={motion ? "motion" : clipIsVisual ? "media" : "audio"} size={17}/>
                       <h3 title={clip.name}>{clip.name}</h3>
@@ -1696,17 +1696,11 @@ function App() {
                         </div>
                       </details>
                     </div>
-                    <nav className="clip-property-tabs" aria-label="Clip properties">
-                      {motion && <button aria-pressed={clipPane === "design"} onClick={() => setClipPane("design")}>
-                        <Icon name="motion" size={16}/>Design
-                      </button>}
-                      {clipIsVisual && <button aria-pressed={clipPane === "position"} onClick={() => setClipPane("position")}>
-                        <Icon name="position" size={16}/>Position
-                      </button>}
-                      <button aria-pressed={clipPane === "timing"} onClick={() => setClipPane("timing")}>
-                        <Icon name="clock" size={16}/>Timing
-                      </button>
-                    </nav>
+                    <PageTabs label="Clip properties" value={clipPane} onPick={setClipPane} tabs={[
+                      ...(motion ? [["design", <Icon name="motion" size={16}/>, "Design"] as PageTab<string>] : []),
+                      ...(clipIsVisual ? [["position", <Icon name="position" size={16}/>, "Position"] as PageTab<string>] : []),
+                      ["timing", <Icon name="clock" size={16}/>, "Timing"],
+                    ]} />
                     {motion && (
                       <section className="clip-property-page motion-controls" hidden={clipPane!=="design"} aria-label="Design controls"><div className="inspector-section-body">
                         {p && resolveMotion(p,clip).issues.map(issue=><p role="alert" key={issue}>{issue}. Relink this cue or remove its binding.</p>)}
@@ -1902,11 +1896,11 @@ function App() {
                     </label>
                     </div></section>
                   </div>
+                  </Panel>
                 ) : (
-                  <div className="empty-inspector">
-                    <Icon name="media" size={28} />
-                    <p>Select a clip to adjust it.</p>
-                  </div>
+                  <Panel title="Clip">
+                    <div className="pc-empty">Select a clip to adjust it.</div>
+                  </Panel>
                 ))}
               {right === "canvas" && p && (
                 <CanvasPanel
@@ -2031,14 +2025,13 @@ function App() {
                 />
               )}
               {right === "motion" && (
-                <div className="graphics-panel">
-                  <div className="library-connect">
+                <Panel title="Graphics" className="graphics-panel">
+                  <div className="library-connect graphics-library-row">
                     <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary(true);}}><Icon name="folder" size={16}/>My Library</button>
                     <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:time,trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
 
                   </div>
-                  <label className="overlay-choice">
-                    <span>Add to</span>
+                  <FieldRow label="Add to" className="overlay-choice">
                     <select
                       value={overlayTrack}
                       onChange={(e) => setOverlayTrack(e.target.value)}
@@ -2051,9 +2044,9 @@ function App() {
                           </option>
                         ))}
                     </select>
-                  </label>
-                  <h3 className="graphics-gallery-heading"><Icon name="motion" size={14}/>Quick add</h3>
-                  <div className="template-list">
+                  </FieldRow>
+                  <Section title="Quick add">
+                  <div className="template-list pc-block">
                     {state.templates.map((t) => (
                       <TemplateCard
                         key={t.id}
@@ -2074,7 +2067,7 @@ function App() {
                       />
                     ))}
                   </div>
-                  <details className="template-help">
+                  <details className="template-help pc-block">
                     <summary>Using templates</summary>
                     <p>
                       Add a graphic, then select it on the timeline to edit its
@@ -2082,7 +2075,8 @@ function App() {
                       keep a reusable copy in a folder.
                     </p>
                   </details>
-                </div>
+                  </Section>
+                </Panel>
               )}
               {right === "page" && p && !home && !overview && (
                 <PagePanel
@@ -2095,6 +2089,7 @@ function App() {
                 />
               )}
               {right === "agent" && (
+                <Panel title="Agents"><div className="pc-block">
                 <AgentsPanel
                   enabled={state.mcpEnabled}
                   agents={state.agents || []}
@@ -2116,7 +2111,9 @@ function App() {
                     flash(p.id, f.clipIds);
                   }}
                 />
+                </div></Panel>
               )}
+              </PanelExpand.Provider>
               {p && <ReviewWorkspace key={p.id} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>

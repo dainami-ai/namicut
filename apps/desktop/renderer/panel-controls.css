@@ -1,0 +1,120 @@
+/* Shared panel parts (spec §5). Sizes are CSS px at every window width. !important only where the older
+   blanket `.editor-theme .inspector button/input` rules would otherwise win. */
+.editor-body > .inspector:has(> .pc-panel) { overflow: hidden; display: flex; flex-direction: column; }
+.pc-panel { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; background: transparent; color: #ddd; font-size: 12px; }
+.pc-head { flex: none; box-sizing: border-box; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-bottom: 1px solid #ffffff0d; min-width: 0; }
+.pc-head h2 { margin: 0; font-size: 11px; font-weight: 650; letter-spacing: .7px; color: #bdbdc5; text-transform: uppercase; white-space: nowrap; line-height: 16px; }
+.pc-chip { font-size: 10px; line-height: 14px; color: #eab568; background: #32271b; border-radius: 4px; padding: 3px 5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pc-head-end { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; }
+.pc-head-end .box-expand { position: static !important; }
+.editor-theme .inspector .pc-head-end > button:not(.box-expand) { height: 24px !important; min-height: 0 !important; padding: 0 8px !important; font-size: 11px; border-radius: 5px; white-space: nowrap; }
+.pc-body { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 24px; }
+.pc-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+.pc-fields > :first-child { margin-top: 12px; }
+.pc-sec { margin: 0; padding: 12px 0 0; border: 0; background: transparent; }
+.pc-sec + .pc-sec { border-top: 1px solid #ffffff12; margin-top: 16px; }
+.pc-fields > .pc-sec:first-child { padding-top: 0; }
+.pc-sec > h3 { height: 24px; margin: 0; font-size: 11px; line-height: 24px; font-weight: 650; letter-spacing: .7px; color: #9a9aa2; text-transform: uppercase; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pc-sec > h3 small { font-size: 10px; letter-spacing: 0; text-transform: none; color: #8a8a92; font-weight: 500; background: #26262a; border-radius: 4px; padding: 1px 5px; line-height: 16px; }
+.pc-why { font-size: 11px; line-height: 15px; color: #8a8a92; margin: 2px 0 0; }
+.pc-fields > .pc-why { margin-top: 8px; }
+.pc-grey { opacity: .4; }
+.pc-grey .pc-grey { opacity: 1; }
+.pc-row { margin-top: 8px; min-width: 0; }
+.pc-l1 { height: 24px; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pc-label { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: #cfcfd4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-l1 small { font-size: 11px; color: #8a8a92; flex: none; }
+.editor-theme .inspector .pc-reset { flex: none; box-sizing: border-box; width: 22px; height: 22px; min-height: 0 !important; padding: 0 !important; border: 0; border-radius: 5px; background: transparent; color: #9a9aa2; display: flex; align-items: center; justify-content: center; }
+.editor-theme .inspector .pc-reset:hover:not(:disabled) { background: #ffffff14; color: #fff; }
+.pc-reset.pc-default { visibility: hidden; }
+.editor-theme .inspector input.pc-box { flex: none; box-sizing: border-box; width: 56px; height: 24px; min-height: 0 !important; margin: 0; border-radius: 5px; background: #101012; border: 1px solid #ffffff1f; color: #eee; font-size: 12px; line-height: 22px; text-align: right; padding: 0 6px !important; font-variant-numeric: tabular-nums; cursor: ew-resize; }
+.editor-theme .inspector input.pc-box:focus { cursor: text; border-color: #ef6461; outline: none; }
+/* Slider: track 4, thumb 14, thumb always inside the track (Chromium keeps the thumb box inside the input). */
+.inspector input.pc-range { display: block; box-sizing: border-box; width: 100%; height: 20px; margin: 4px 0 0; padding: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.inspector input.pc-range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, #ef6461 calc(7px + var(--pc-fill, 0) * (100% - 14px)), #3a3a3e 0); }
+.inspector input.pc-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 3px #0008; }
+.inspector input.pc-range:focus-visible { outline: none; }
+.inspector input.pc-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px #ef646166; }
+/* Choice row: today's compact segmented look, 30 px. */
+.pc-choice .choice-tabs { margin: 4px 0 0 !important; height: 30px; box-sizing: border-box; padding: 2px !important; gap: 2px !important; display: grid !important; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: #18181a !important; border: 1px solid #333337 !important; border-radius: 6px; }
+.editor-theme .inspector .pc-choice .choice-tabs button { height: 24px; min-height: 0 !important; padding: 0 4px !important; font-size: 11px; background: transparent !important; border: 1px solid transparent !important; color: #9a9aa3 !important; box-shadow: none !important; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-theme .inspector .pc-choice .choice-tabs button[aria-pressed="true"] { background: #f1f1f3 !important; border-color: #f1f1f3 !important; color: #141416 !important; font-weight: 600; box-shadow: 0 1px 3px #0006 !important; }
+.pc-choice .choice-tabs button.pc-opt-off { opacity: .4; cursor: default; }
+/* Toggle row */
+.pc-toggle { height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.editor-theme .inspector .pc-sw { flex: none; box-sizing: border-box; width: 28px; height: 16px; min-height: 0 !important; padding: 0 !important; border: 0; border-radius: 999px; background: #3a3a3a; position: relative; display: block; }
+.pc-sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #bdbdbd; transition: left .12s; }
+.editor-theme .inspector .pc-sw.on { background: #ef6461; }
+.pc-sw.on::after { left: 14px; background: #fff; }
+/* Buttons and plain fields: 30 px */
+.pc-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.pc-btns.one { grid-template-columns: 1fr; }
+.editor-theme .inspector .pc-btns > button, .editor-theme .inspector button.pc-btn { box-sizing: border-box; height: 30px; min-height: 0 !important; margin: 0; padding: 0 8px !important; font-size: 12px; border-radius: 6px; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; min-width: 0; overflow: hidden; }
+.pc-btns kbd, .pc-btn kbd { font: inherit; font-size: 10px; color: #9a9aa2; border: 1px solid #ffffff24; border-radius: 4px; padding: 0 4px; line-height: 14px; }
+.editor-theme .inspector .pc-field select, .editor-theme .inspector select.pc-select { display: block; width: 100%; box-sizing: border-box; height: 30px !important; min-height: 0 !important; margin: 4px 0 0; padding-top: 0 !important; padding-bottom: 0 !important; }
+.pc-field { display: block; }
+.pc-tc { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.pc-tcbox { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #cfcfd4; min-width: 0; }
+.editor-theme .inspector .pc-tcbox input { box-sizing: border-box; width: 100%; height: 30px; min-height: 0 !important; padding: 0 8px !important; font-variant-numeric: tabular-nums; }
+/* Page tabs: G's icon tabs, exactly 44 px including the 3 px track. */
+.editor-theme .inspector .pc-ptabs { box-sizing: border-box; height: 44px; margin-top: 12px; padding: 3px; gap: 4px; display: flex; border-radius: 7px; background: #191919; }
+.editor-theme .inspector .pc-ptabs > button { box-sizing: border-box; height: 38px; min-height: 0 !important; padding: 3px 3px !important; gap: 2px; font-size: 11px; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: transparent; color: var(--editor-muted, #b6b6b1); }
+.editor-theme .inspector .pc-ptabs > button svg { width: 15px; height: 15px; }
+.editor-theme .inspector .pc-ptabs > button[aria-pressed=true] { background: #3c3c3c; color: #fff0ec; }
+.editor-theme .inspector .pc-ptabs > button[aria-pressed=true] svg { color: #efaaa0; }
+.editor-theme .inspector .pc-ptabs > button.pc-tab-off { opacity: .4; }
+/* Existing content placed inside a panel body as one block (lists, pickers, editors). */
+.pc-block { margin-top: 8px; min-width: 0; }
+.pc-empty { margin-top: 12px; padding: 12px; border-radius: 8px; background: #232326; font-size: 12px; line-height: 17px; color: #cfcfd4; }
+
+/* ---- Glue: older panel content placed inside the shared frame (one scroller, 14 px edges, 30 px controls). */
+.inspector .pc-panel:is(.layout-panel, .canvas-panel, .sp, .graphics-panel) { padding: 0; margin: 0; border: 0; overflow: hidden; gap: 0; height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.inspector .pc-body { margin: 0; border: 0; min-width: 0; }
+.inspector .pc-body .pc-btns { gap: 8px; margin-top: 8px; display: grid; }
+.inspector .pc-body .pc-btns.one { grid-template-columns: 1fr; }
+.inspector .pc-body .pc-btns > button { flex: initial; }
+.inspector .pc-body .clip-inspector { padding: 0; display: block; overflow: visible; scrollbar-gutter: auto; }
+.inspector .pc-body .clip-heading-row { height: 30px; margin: 0; }
+.editor-theme .inspector .pc-body .clip-options > summary { box-sizing: border-box; height: 30px; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.inspector .pc-body .clip-property-page > .inspector-section-body { gap: 8px; margin-top: 8px; }
+.editor-theme .inspector .pc-body .clip-inspector :is(select, input:not([type=checkbox]):not([type=color]):not([type=range]):not(.pc-box)) { box-sizing: border-box; height: 30px; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+.editor-theme .inspector .pc-body .clip-inspector input[type=color] { box-sizing: border-box; height: 30px; min-height: 0; padding: 4px; }
+.editor-theme .inspector .pc-body .clip-inspector textarea { min-height: 30px; box-sizing: border-box; }
+.editor-theme .inspector .pc-body .clip-inspector .field-grid { gap: 8px; }
+.inspector .pc-body .pc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.editor-theme .inspector .pc-body .pc-grid input { box-sizing: border-box; height: 30px; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+.inspector .pc-body textarea.pc-textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60px; margin-top: 4px; }
+/* Graphics */
+.inspector .pc-body .graphics-library-row { display: flex; gap: 8px; margin: 0; padding: 0; }
+.editor-theme .inspector .pc-body .graphics-library-row .graphics-library-button { flex: 1; height: 30px; min-height: 0 !important; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+.editor-theme .inspector .pc-body .graphics-library-row .graphics-import-button { flex: 0 0 30px; width: 30px; height: 30px; min-height: 0 !important; padding: 0 !important; display: flex; align-items: center; justify-content: center; }
+.editor-theme .inspector .pc-body .overlay-choice { display: block; padding: 0; margin: 8px 0 0; gap: 0; color: inherit; }
+.inspector .pc-body .template-list { overflow: visible; padding: 0; flex: none; max-height: none; }
+.editor-theme .inspector .pc-body .template-help { margin: 8px 0 0; padding: 0; max-height: none; overflow: visible; }
+/* Layout / Zoom content */
+.inspector .pc-body .pc-spots .bubble-spots { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: none; gap: 4px; width: 100%; box-sizing: border-box; margin-top: 4px; }
+.editor-theme .inspector .pc-body .pc-spots .bubble-spots > * { width: auto; height: 24px; min-height: 0 !important; padding: 0 !important; }
+.inspector .pc-body .pc-face { display: block; }
+.inspector .pc-body .pc-face .face-picker { display: block; width: 100%; margin-top: 4px; }
+.inspector .pc-body .pc-legacy-slider { display: block; }
+.inspector .pc-body .pc-legacy-slider input[type=range] { display: block; width: 100%; margin: 4px 0 0; }
+.inspector .pc-body .zoom-slider > span { display: flex; align-items: center; gap: 8px; }
+.inspector .pc-body .zoom-slider > span input[type=range] { flex: 1; min-width: 0; margin: 0; }
+.inspector .pc-body .zoom-check { font-size: 12px; color: #cfcfd4; }
+.inspector .pc-body .zoom-cursor-controls { margin: 0; padding: 0; border: 0; min-width: 0; }
+.inspector .pc-body .zoom-cursor-controls.pc-grey { opacity: .4; }
+.inspector .pc-body .zoom-warning { margin-top: 12px; }
+.editor-theme .inspector .pc-body .zoom-actions button.primary:disabled { background: #2a2a2d; border-color: #ffffff14; color: #cfcfd4; }
+.inspector .pc-body .zoom-badge { text-transform: none; letter-spacing: 0; }
+/* Scenes / Page / Agents */
+.inspector .pc-body .sp-sub { margin-top: 8px; }
+.inspector .pc-body.sp-body { gap: 0; }
+.inspector .pc-panel.sp .pc-fields > .sp-pair { margin-top: 12px; }
+.inspector .pc-body .page-panel { padding: 0; }
+.inspector .pc-body .agents-panel { padding: 0; }
+.inspector .pc-body .canvas-format-grid, .inspector .pc-body .kind-tiles { margin-top: 8px; }
+.inspector .pc-body .layout-bounds { margin-top: 8px; }
+.inspector .pc-body .pc-face > .pc-l1 { flex-direction: row; gap: 4px; }
+.inspector .pc-body .pc-face > .pc-l1 small { flex: none; }
+/* Two buttons with long labels share a row only when both fit; otherwise they stack. */
+.inspector .pc-body .pc-btns.fit { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }

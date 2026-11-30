@@ -34,6 +34,7 @@ import {
 import { BackgroundPicker, type BackgroundValue } from "./background-picker";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
+import { Panel, Section, ChoiceRow, FieldRow } from "./panel-controls";
 
 const tc = (t: number) =>
   `${String(Math.floor(t / 60e6)).padStart(2, "0")}:${((t / 1e6) % 60).toFixed(1).padStart(4, "0")}`;
@@ -246,14 +247,8 @@ export function LayoutPanel({
   const spots = bubbleSpots(portrait);
   const sameKind = (project.layouts || []).filter((l) => l.kind && l.kind === target?.kind).length;
   return (
-    <fieldset className="layout-panel kinds" disabled={busy}>
-      <div className="layout-panel-heading">
-        <h2>LAYOUT</h2>
-        <span>
-          {tc(start)} – {tc(end)}
-        </span>
-      </div>
-      <p className="control-note">
+    <Panel title="Layout" chip={`${tc(start)} – ${tc(end)}`} className="layout-panel kinds" disabled={busy}>
+      <p className="pc-why">
         {legacy
           ? "Custom layout from an earlier version. Pick a layout to replace it."
           : target?.kind
@@ -262,7 +257,7 @@ export function LayoutPanel({
               ? "Automatic: follows the sources here. Pick one to set this section."
               : "Pick a layout for this section."}
       </p>
-      <div className="kind-tiles" role="group" aria-label="Layout">
+      <div className="kind-tiles pc-block" role="group" aria-label="Layout">
         {KIND_ORDER.map((k) => (
           <button key={k} className="kind-tile" aria-pressed={kind === k && (!!target?.kind || !!automatic)}
             disabled={!can[k]}
@@ -274,12 +269,11 @@ export function LayoutPanel({
         ))}
       </div>
       {kind && frame && kind !== "screen" && (
-        <section className="layout-group" aria-label="Camera">
-          <h3>Camera</h3>
+        <Section title="Camera">
           {kind === "bubble" && (
             <>
-              <div className="control-row">
-                Position
+              <div className="pc-row pc-spots">
+                <span className="pc-l1"><span className="pc-label">Position</span></span>
                 <div className={"bubble-spots" + (portrait ? " portrait" : "")} role="group" aria-label="Camera position">
                   {[0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => {
                     const spot = spots.find((s) => s.x === col / 2 && Math.round(s.y * 100) === Math.round([0, portrait ? 0.55 : 0.5, 1][row] * 100));
@@ -292,89 +286,63 @@ export function LayoutPanel({
                   }))}
                 </div>
               </div>
-              <div className="control-row">
-                Shape
-                <div className="choice-tabs compact" role="group" aria-label="Camera shape">
-                  {(["rounded", "circle"] as const).map((v) => (
-                    <button key={v} aria-pressed={(style.cameraShape || "rounded") === v} onClick={() => styleChange({ cameraShape: v })}>
-                      {v === "rounded" ? "Rounded" : "Circle"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <label className="control-row">
-                Size
+              <ChoiceRow label="Shape" value={style.cameraShape || "rounded"} options={[["rounded", "Rounded"], ["circle", "Circle"]]}
+                onPick={(cameraShape) => styleChange({ cameraShape })} />
+              <label className="pc-row pc-legacy-slider">
+                <span className="pc-l1"><span className="pc-label">Size</span></span>
                 <CommitSlider label="Camera size" value={style.cameraSize ?? 1} min={SIZE_RANGE[0]} max={SIZE_RANGE[1]} step={0.02}
                   onCommit={(cameraSize) => styleChange({ cameraSize })} />
               </label>
-              <p className="control-note">Shape and size apply to every section. Drag the camera on the preview to move it.</p>
+              <p className="pc-why">Shape and size apply to every section. Drag the camera on the preview to move it.</p>
             </>
           )}
           {kind === "side" && (
             <>
-              <div className="control-row">
-                Side
-                <div className="choice-tabs compact" role="group" aria-label="Camera side">
-                  {[true, false].map((first) => (
-                    <button key={String(first)} aria-pressed={!!(options as LayoutSegment).cameraFirst === first}
-                      onClick={() => adjust({ cameraFirst: first || undefined })}>
-                      {portrait ? (first ? "Top" : "Bottom") : first ? "Left" : "Right"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <label className="control-row">
-                Split
+              <ChoiceRow label="Side" value={!!(options as LayoutSegment).cameraFirst}
+                options={[true, false].map((first) => [first, portrait ? (first ? "Top" : "Bottom") : first ? "Left" : "Right"] as [boolean, string])}
+                onPick={(first) => adjust({ cameraFirst: first || undefined })} />
+              <label className="pc-row pc-legacy-slider">
+                <span className="pc-l1"><span className="pc-label">Split</span></span>
                 <CommitSlider label="Camera share" value={(options as LayoutSegment).split ?? effectiveSplit(frame, portrait)}
                   min={SPLIT_RANGE[0]} max={SPLIT_RANGE[1]} step={0.01} onCommit={(split) => adjust({ split })} />
               </label>
             </>
           )}
           {cameraStill && (
-            <div className="control-row face-row">
-              <span>Face<small>Click it to keep it in frame</small></span>
+            <div className="pc-row pc-face face-row">
+              <span className="pc-l1"><span className="pc-label">Face</span><small>Click it to keep it in frame</small></span>
               <FacePicker still={cameraStill} focus={style.cameraFocus ?? DEFAULT_CAMERA_FOCUS} onPick={(cameraFocus) => styleChange({ cameraFocus })} />
             </div>
           )}
           {target?.kind && kind !== "camera" && (
-            <div className="layout-group-actions">
+            <div className="pc-btns layout-group-actions">
               <button disabled={target.position === undefined && target.cameraFirst === undefined && target.split === undefined}
                 onClick={() => change({ position: undefined, cameraFirst: undefined, split: undefined })}>Reset</button>
               <button disabled={sameKind < 2} title={`Use this ${kind === "side" ? "side and split" : "position"} in every ${kindLabel(kind, portrait)} section`}
                 onClick={() => edit({ type: "layoutApplyAll", id: target.id })}>Apply to all sections</button>
             </div>
           )}
-        </section>
+        </Section>
       )}
       {target && target.start > 0 && (target.kind || !legacy) && (
-        <section className="layout-group" aria-label="Transition in">
-          <h3>Transition in</h3>
-          <div className="control-row">
-            Move
-            <div className="choice-tabs compact" role="group" aria-label="Transition in">
-              {(["glide", "cut"] as const).map((v) => (
-                <button key={v} aria-pressed={(target.transitionIn || "glide") === v}
-                  onClick={() => change({ transitionIn: v === "glide" ? undefined : "cut" })}>
-                  {v === "glide" ? "Glide" : "Cut"}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
+        <Section title="Transition in">
+          <ChoiceRow label="Move" value={target.transitionIn || "glide"} options={[["glide", "Glide"], ["cut", "Cut"]]}
+            onPick={(v) => change({ transitionIn: v === "glide" ? undefined : "cut" })} />
+        </Section>
       )}
       {hasBackgroundOverride(target) && (
-        <p className="control-note">
+        <p className="pc-why">
           This section has its own background from an earlier version.{" "}
           <button className="link-button" onClick={() => resetBackground()}>Use the canvas background</button>
         </p>
       )}
-      <p className="control-note layout-canvas-note">Background and padding live in Canvas and apply to every section.</p>
+      <p className="pc-why layout-canvas-note">Background and padding live in Canvas and apply to every section.</p>
       {target && (
-        <div className="layout-footer-actions">
+        <div className="pc-btns one layout-footer-actions">
           <button onClick={() => edit({ type: "layoutRemove", id: target.id })}>Remove section</button>
         </div>
       )}
-    </fieldset>
+    </Panel>
   );
 }
 
@@ -423,12 +391,9 @@ export function CanvasPanel({
     (!!layoutSourceClip(project, "screen", time) && covers(screen)) ||
     (!!layoutSourceClip(project, "camera", time) && covers(camera));
   return (
-    <fieldset className="canvas-panel" disabled={busy}>
-      <div className="layout-panel-heading">
-        <h2>VIDEO FORMAT</h2>
-        <span>Whole video</span>
-      </div>
-      <div className="canvas-format-grid">
+    <Panel title="Canvas" chip="Whole video" className="canvas-panel" disabled={busy}>
+      <Section title="Video format" tag={`${value.width} × ${value.height} px`}>
+      <div className="canvas-format-grid pc-block">
         {formats.map(([name, width, height]) => (
           <button
             key={name}
@@ -484,8 +449,7 @@ export function CanvasPanel({
         </button>
       </div>
       {fitScreen && sources.length > 1 && (
-        <label className="control-row">
-          Screen source
+        <FieldRow label="Screen source">
           <select
             aria-label="Canvas screen source"
             defaultValue=""
@@ -507,13 +471,10 @@ export function CanvasPanel({
               </option>
             ))}
           </select>
-        </label>
+        </FieldRow>
       )}
-      <p className="control-note">
-        {value.width} × {value.height} pixels
-      </p>
       {custom && (
-        <div className="layout-bounds">
+        <div className="layout-bounds pc-block">
           {(["width", "height"] as const).map((k) => (
             <label key={k}>
               {k}
@@ -534,9 +495,9 @@ export function CanvasPanel({
           ))}
         </div>
       )}
-      <div className="layout-panel-heading background-heading">
-        <h2>BACKGROUND</h2>
-      </div>
+      </Section>
+      <Section title="Background">
+      <div className="pc-block">
       <BackgroundPicker
         key={project.id}
         projectId={project.id}
@@ -547,22 +508,14 @@ export function CanvasPanel({
         change={(value) => edit({ type: "canvas", value })}
         covered={covered}
       />
-      <div className="control-row canvas-padding">
-        Padding
-        <div className="choice-tabs compact" role="group" aria-label="Padding">
-          {[true, false].map((padded) => (
-            <button key={String(padded)} aria-pressed={(project.layoutStyle?.padded !== false) === padded}
-              onClick={() => edit({ type: "layoutStyle", value: { padded } })}>
-              {padded ? "Padded" : "Edge to edge"}
-            </button>
-          ))}
-        </div>
       </div>
-      <p className="control-note">Space, rounded corners and a soft shadow around the screen and camera, in every section.</p>
-      <details className="layout-disclosure">
-        <summary>Output settings</summary>
-        <label className="control-row">
-          Frames / second
+      <ChoiceRow label="Padding" className="canvas-padding" value={project.layoutStyle?.padded !== false}
+        options={[[true, "Padded"], [false, "Edge to edge"]]}
+        onPick={(padded) => edit({ type: "layoutStyle", value: { padded } })}
+        note="Space, rounded corners and a soft shadow around the screen and camera, in every section." />
+      </Section>
+      <Section title="Output">
+        <FieldRow label="Frames per second">
           <select
             value={value.fps}
             onChange={(e) =>
@@ -575,8 +528,8 @@ export function CanvasPanel({
                 <option key={v}>{v}</option>
               ))}
           </select>
-        </label>
-      </details>
-    </fieldset>
+        </FieldRow>
+      </Section>
+    </Panel>
   );
 }
