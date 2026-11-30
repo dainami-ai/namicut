@@ -33,7 +33,7 @@ import { TimelineMenu } from "./timeline-menu";
 import { ProjectNavigation } from "./project-navigation";
 import { ScenesPanel } from "./scenes-ui";
 import { useSceneBoard } from "./scene-board";
-import { sceneSpans } from "../../../packages/project-core/scenes";
+import { sceneSpans, sceneBoard } from "../../../packages/project-core/scenes";
 import { TranscriptSidebar } from "./transcript-sidebar";
 import type { TranscriptRange } from "./transcript-panel";
 import {
@@ -748,6 +748,15 @@ function App() {
   const edit = (command: Command) =>
     send("edit", { command, revision: stateRef.current.project?.revision });
   const scenesBoard = useSceneBoard(p ?? null, !!p && (record || right === "media"), edit);
+  // Status bar path: Script is done once the Page has a scene board (read only; never syncs scenes).
+  const [hasScript, setHasScript] = useState(false);
+  useEffect(() => {
+    const id = p?.id; setHasScript(false);
+    if (!id) return;
+    const read = () => void window.nami.call("pageRead", { projectId: id }).then((page) => { if (projectIdRef.current === id) setHasScript(!!sceneBoard(page)); }).catch(() => {});
+    read();
+    return window.nami.subscribe((e: any) => { if (e.type === "page" && e.projectId === id) read(); });
+  }, [p?.id]);
   const renameScene = async (scene: NonNullable<Project["scenes"]>[number], name: string) => {
     if (await edit({ type: "scene", id: scene.id, name })) await scenesBoard.renameRow(scene, name);
   };
@@ -2620,15 +2629,26 @@ function App() {
             className="statusbar"
             style={{ display: home || overview ? "none" : undefined }}
           >
-            <span>
+            <span className="status-workspace">
               <span className="status-dot" />
-              {state.workspace
+              <span className="status-workspace-name">{state.workspace
                 ? state.workspace.split("/").at(-1)
-                : "No workspace selected"}
+                : "No workspace selected"}</span>
+              {p && (
+                <button className="status-folder" aria-label="Show project folder" title="Show project folder" onClick={() => send("reveal")}>
+                  <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 3.5v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H6.2L5 2.5H2.5a1 1 0 0 0-1 1z" /></svg>
+                </button>
+              )}
             </span>
-            <button onClick={() => send("reveal")} disabled={!p}>
-              Show project folder ↗
-            </button>
+            {p ? (
+              <nav className="status-path" aria-label="Script, record, edit">
+                <button title="Script — open the Page beside the video (⌘7)" onClick={() => railOpen("page")}>Script{hasScript ? " ✓" : ""}</button>
+                <em aria-hidden="true">›</em>
+                <button title="Record — open the Recording Studio" onClick={() => { setPlaying(false); setReviewTake(""); setRecord(true); }}>Record{p.takes.length ? " ✓" : ""}</button>
+                <em aria-hidden="true">›</em>
+                <b aria-current="step">Edit</b>
+              </nav>
+            ) : <span />}
             <button
               className={`agents-status ${state.mcpEnabled ? "on" : ""}`}
               onClick={() => { setHome(false); setOverview(false); openPanel("agent"); }}

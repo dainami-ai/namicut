@@ -154,3 +154,14 @@
 .editor-theme .sp .sp-row button.sp-rec-dot { position: absolute; right: 32px; top: calc(50% - 21px); }
 .editor-theme .sp .sp-takes button.sp-arch.sp-rec-take { align-self: stretch; width: auto; border: 1px solid #ffffff1a; background-color: #1c1c1f; margin: 4px 8px 8px; color: #eee; }
 .editor-theme .sp .sp-takes button.sp-arch.sp-rec-take:hover:not(:disabled) { background-color: #26262a; }
+/* Status bar: workspace name + folder icon on the left; Script › Record › Edit in the middle. */
+.statusbar .status-workspace { display: flex; align-items: center; gap: 0; min-width: 0; }
+.statusbar .status-workspace-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.editor-theme .statusbar .status-folder { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; min-height: 0; padding: 0; margin-left: 6px; border: 0; border-radius: 5px; background: transparent; color: #a8a8b0; }
+.editor-theme .statusbar .status-folder:hover { background: #ffffff14; color: #fff; }
+.statusbar .status-folder svg { display: block; }
+.statusbar .status-path { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8a8a92; }
+.editor-theme .statusbar .status-path button, .statusbar .status-path b { font: inherit; font-size: 11px; font-weight: 500; color: #a8a8b0; padding: 1px 6px; border-radius: 4px; background: transparent; border: 0; line-height: 16px; }
+.editor-theme .statusbar .status-path button:hover { color: #fff; background: #ffffff10; }
+.statusbar .status-path b { background: #ef646129; color: #fff; }
+.statusbar .status-path em { font-style: normal; color: #5c5c63; }
