@@ -119,3 +119,8 @@
 /* Two buttons with long labels share a row only when both fit; otherwise they stack. */
 .inspector .pc-body .pc-btns.fit { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
 .editor-theme .inspector input.pc-range { border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0; outline: none; min-height: 0 !important; padding: 0 !important; }
+/* Canvas › Video format: six compact tiles, 3 per row, 52 tall (keeps Padding above the fold at 1100×760). */
+.inspector .pc-body .canvas-format-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.editor-theme .inspector .pc-body .canvas-format-grid button { box-sizing: border-box; height: 52px; min-height: 0 !important; padding: 4px 2px !important; gap: 2px; font-size: 11px; }
+.inspector .pc-body .canvas-format-grid button i { transform: scale(.7); }
+.inspector .pc-body .canvas-format-grid button small { font-size: 10px; }

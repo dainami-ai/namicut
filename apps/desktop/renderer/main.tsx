@@ -342,6 +342,8 @@ function App() {
     Number(localStorage.getItem("timelineHeight")) || 280,
   );
   const [wholeTakeSpeed, setWholeTakeSpeed] = useState(true);
+  // Canvas › Padding while its slider is dragged: the preview follows before the edit is saved.
+  const [paddingDraft, setPaddingDraft] = useState<number | null>(null);
   const [clipPane, setClipPane] = useState("design");
   const [rangeIn, setRangeIn] = useState<number | null>(null);
   const well = useRef<HTMLDivElement>(null);
@@ -380,6 +382,7 @@ function App() {
     return () => observer.disconnect();
   }, [home, overview]);
   const p = state.project;
+  const previewProject = useMemo(() => p && paddingDraft !== null ? { ...p, layoutStyle: { ...p.layoutStyle, padding: paddingDraft } } : p, [p, paddingDraft]);
   const [changes, setChanges] = useState<ChangeEntry[]>([]);
   const projectIdRef = useRef<string | undefined>(undefined);
   projectIdRef.current = p?.id;
@@ -1510,7 +1513,7 @@ function App() {
                     <Preview
                       cursorVersion={cursorVersion}
                       suspended={home || overview}
-                      project={p}
+                      project={previewProject!}
                       time={time}
                       playing={playing && playbackReady}
                       previewRate={previewRate}
@@ -1851,6 +1854,7 @@ function App() {
                 ))}
               {right === "canvas" && p && (
                 <CanvasPanel
+                  onPaddingDraft={setPaddingDraft}
                   project={p}
                   time={time}
                   send={send}

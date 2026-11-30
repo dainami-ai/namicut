@@ -28,6 +28,9 @@ import {
   kindLabel,
   SIZE_RANGE,
   SPLIT_RANGE,
+  PADDING_RANGE,
+  DEFAULT_PADDING,
+  paddingOf,
   type LayoutFrame,
   type LayoutKind,
 } from "../../../packages/project-core/layout-kinds";
@@ -319,7 +322,6 @@ export function LayoutPanel({
           <button className="link-button" onClick={() => resetBackground()}>Use the canvas background</button>
         </p>
       )}
-      <p className="pc-why layout-canvas-note">Background and padding live in Canvas and apply to every section.</p>
       {target && (
         <div className="pc-btns one layout-footer-actions">
           <button onClick={() => edit({ type: "layoutRemove", id: target.id })}>Remove section</button>
@@ -335,12 +337,15 @@ export function CanvasPanel({
   send,
   edit,
   busy,
+  onPaddingDraft,
 }: {
   project: Project;
   time: number;
   send: (m: string, a?: any) => Promise<any>;
   edit: (c: Command) => Promise<any>;
   busy: boolean;
+  /** The padding being dragged (null when released), so the preview follows live. */
+  onPaddingDraft?: (v: number | null) => void;
 }) {
   const formats = [
     ["Landscape", 1920, 1080],
@@ -479,6 +484,12 @@ export function CanvasPanel({
         </div>
       )}
       </Section>
+      <Section title="Padding">
+        <NumberRow label="Padding" value={paddingOf(project.layoutStyle)} def={DEFAULT_PADDING} {...units.percent(1)}
+          spec={{ min: PADDING_RANGE[0], max: PADDING_RANGE[1], step: 0.005 }} onDraft={onPaddingDraft}
+          onCommit={(padding) => edit({ type: "layoutStyle", value: { padding } })}
+          hint="0 = edge to edge. Corners and shadow fade in with the first 2 %." />
+      </Section>
       <Section title="Background">
       <div className="pc-block">
       <BackgroundPicker
@@ -492,10 +503,6 @@ export function CanvasPanel({
         covered={covered}
       />
       </div>
-      <ChoiceRow label="Padding" className="canvas-padding" value={project.layoutStyle?.padded !== false}
-        options={[[true, "Padded"], [false, "Edge to edge"]]}
-        onPick={(padded) => edit({ type: "layoutStyle", value: { padded } })}
-        note="Space, rounded corners and a soft shadow around the screen and camera, in every section." />
       </Section>
       <Section title="Output">
         <FieldRow label="Frames per second">

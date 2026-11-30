@@ -9,6 +9,9 @@ export type LayoutKind = "screen" | "bubble" | "side" | "camera";
 export const layoutKinds: LayoutKind[] = ["screen", "bubble", "side", "camera"];
 /** Project-wide look. `auto`: time not covered by a section uses the automatic layout. */
 export type LayoutStyle = {
+  /** Space around the screen/camera, 0…0.25 of the canvas. Absent: read from `padded` (older projects). */
+  padding?: number;
+  /** Older on/off padding. Still written beside `padding` so older builds show roughly the right look. */
   padded?: boolean;
   cameraShape?: "rounded" | "circle";
   cameraSize?: number;
@@ -26,8 +29,8 @@ export type LayoutOptions = {
   /** Side by side / stacked: the camera's share of the space. */
   split?: number;
 };
-/** Canvas pixels; r = corner radius in pixels; o = opacity. */
-export type Box = { x: number; y: number; w: number; h: number; r: number; o: number };
+/** Canvas pixels; r = corner radius in pixels; o = opacity; e = shadow strength (absent = full). */
+export type Box = { x: number; y: number; w: number; h: number; r: number; o: number; e?: number };
 export type LayoutFrame = { screen: Box; camera: Box };
 export type Aspects = { screen?: number; camera?: number };
 
@@ -35,6 +38,14 @@ export const GLIDE_SECONDS = 0.8;
 const GLIDE = Math.round(GLIDE_SECONDS * 1e6);
 export const SIZE_RANGE = [0.6, 1.6] as const;
 export const SPLIT_RANGE = [0.2, 0.75] as const;
+export const PADDING_RANGE = [0, 0.25] as const;
+/** Today's "Padded" look, pixel for pixel. */
+export const DEFAULT_PADDING = 0.065;
+/** The padding in effect: `padding`, else the older `padded` switch (absent = padded). Below 0.5 % is 0. */
+export function paddingOf(style: LayoutStyle = {}) {
+  const p = style.padding ?? (style.padded === false ? 0 : DEFAULT_PADDING);
+  return p < 0.005 ? 0 : Math.min(PADDING_RANGE[1], p);
+}
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 export function kindLabel(kind: LayoutKind, portrait = false) {
@@ -60,14 +71,20 @@ export function computeLayout(
   aspects: Aspects = {},
 ): LayoutFrame {
   const portrait = H > W,
-    pad = style.padded !== false,
+    padding = paddingOf(style),
+    pad = padding > 0,
+    // t: padding relative to today's Padded; k: corners and shadow fade in over the first 2 %.
+    t = padding / DEFAULT_PADDING,
+    k = Math.min(1, padding / 0.02),
+    // Shadow strength travels on the box only while it is fading in (absent = full).
+    fade = k < 1 && padding > 0 ? { e: k } : {},
     sa = aspects.screen || 16 / 9,
     R = 0.0095 * Math.max(W, H);
   const fitted = (aspect: number, r: number): Box => {
-    let h = H - 2 * Math.round(0.065 * H), w = h * aspect;
-    const maxW = W - 2 * Math.round(0.06 * W);
+    let h = H - 2 * Math.round(padding * H), w = h * aspect;
+    const maxW = W - 2 * Math.round((padding * W * 12) / 13);
     if (w > maxW) { w = maxW; h = w / aspect; }
-    return { x: (W - w) / 2, y: (H - h) / 2, w, h, r, o: 1 };
+    return { x: (W - w) / 2, y: (H - h) / 2, w, h, r, o: 1, ...fade };
   };
   const full = (): Box => ({ x: 0, y: 0, w: W, h: H, r: 0, o: 1 });
   // Edge to edge. A screen far from the canvas shape fits inside instead of losing its edges.
@@ -77,7 +94,7 @@ export function computeLayout(
     const w = Math.min(W, H * sa), h = w / sa;
     return { x: (W - w) / 2, y: (H - h) / 2, w, h, r: 0, o: 1 };
   };
-  const screenBox = () => (pad ? fitted(sa, R) : screenFull());
+  const screenBox = () => (pad ? fitted(sa, R * k) : screenFull());
   const bubble = (): Box => {
     const size = clamp(style.cameraSize ?? 1, SIZE_RANGE[0], SIZE_RANGE[1]);
     const s = Math.min(0.9 * Math.min(W, H), (portrait ? 0.42 * W : 0.27 * H) * size);
@@ -93,20 +110,20 @@ export function computeLayout(
   if (kind === "screen") return { screen: screenBox(), camera: hide(bubble()) };
   // The camera fills the canvas inside an even margin; cover-cropped around the face.
   const inset = (r: number): Box => {
-    const m = Math.round(0.065 * Math.min(W, H));
-    return { x: m, y: m, w: W - 2 * m, h: H - 2 * m, r, o: 1 };
+    const m = Math.round(padding * Math.min(W, H));
+    return { x: m, y: m, w: W - 2 * m, h: H - 2 * m, r, o: 1, ...fade };
   };
-  if (kind === "camera") return { screen: hide(screenBox()), camera: pad ? inset(R * 1.6) : full() };
+  if (kind === "camera") return { screen: hide(screenBox()), camera: pad ? inset(R * 1.6 * k) : full() };
   if (kind === "bubble") {
     const screen = screenBox();
     if (portrait && screen.h < H - 1) screen.y = clamp(0.3 * H - screen.h / 2, 0, H - screen.h);
     return { screen, camera: bubble() };
   }
   // Side by side (landscape) or stacked (portrait): equal widths/heights, edges aligned.
-  const g = pad ? 0.02 * Math.max(W, H) : 0,
-    m = pad ? Math.round(0.045 * Math.min(W, H)) : 0,
-    rs = pad ? R : 0,
-    rc = pad ? R * 1.6 : 0,
+  const g = pad ? 0.02 * Math.max(W, H) * Math.min(t, 1.5) : 0,
+    m = pad ? Math.round(0.045 * Math.min(W, H) * t) : 0,
+    rs = pad ? R * k : 0,
+    rc = pad ? R * 1.6 * k : 0,
     split = options.split === undefined ? undefined : clamp(options.split, SPLIT_RANGE[0], SPLIT_RANGE[1]),
     first = !!options.cameraFirst;
   if (portrait) {
@@ -124,8 +141,8 @@ export function computeLayout(
     }
     const top = (H - (scrH + camH + g)) / 2, x = (W - width) / 2;
     return {
-      screen: { x, y: first ? top + camH + g : top, w: width, h: scrH, r: rs, o: 1 },
-      camera: { x, y: first ? top : top + scrH + g, w: width, h: camH, r: rc, o: 1 },
+      screen: { x, y: first ? top + camH + g : top, w: width, h: scrH, r: rs, o: 1, ...fade },
+      camera: { x, y: first ? top : top + scrH + g, w: width, h: camH, r: rc, o: 1, ...fade },
     };
   }
   let h: number, y: number, scrW: number, camW: number;
@@ -143,8 +160,8 @@ export function computeLayout(
   }
   const x0 = (W - (scrW + camW + g)) / 2;
   return {
-    screen: { x: first ? x0 + camW + g : x0, y, w: scrW, h, r: rs, o: 1 },
-    camera: { x: first ? x0 : x0 + scrW + g, y, w: camW, h, r: rc, o: 1 },
+    screen: { x: first ? x0 + camW + g : x0, y, w: scrW, h, r: rs, o: 1, ...fade },
+    camera: { x: first ? x0 : x0 + scrW + g, y, w: camW, h, r: rc, o: 1, ...fade },
   };
 }
 
@@ -160,10 +177,15 @@ export function glideProgress(elapsed: number) {
   if (elapsed >= GLIDE) return 1;
   return springResponse(elapsed / 1e6) / springResponse(GLIDE_SECONDS);
 }
-const mix = (a: Box, b: Box, p: number): Box => ({
-  x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, w: a.w + (b.w - a.w) * p,
-  h: a.h + (b.h - a.h) * p, r: a.r + (b.r - a.r) * p, o: a.o + (b.o - a.o) * p,
-});
+const mix = (a: Box, b: Box, p: number): Box => {
+  const box: Box = {
+    x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, w: a.w + (b.w - a.w) * p,
+    h: a.h + (b.h - a.h) * p, r: a.r + (b.r - a.r) * p, o: a.o + (b.o - a.o) * p,
+  };
+  const ea = a.e ?? 1, eb = b.e ?? 1;
+  if (ea !== 1 || eb !== 1) box.e = ea + (eb - ea) * p;
+  return box;
+};
 
 function trackClip(p: Project, role: "screen" | "camera", time: number) {
   const track = role === "screen" ? "video" : "camera";
@@ -318,7 +340,7 @@ export function placeClip(p: Project, clip: Clip, box: Box, role: "screen" | "ca
       padding: 0,
       shadow: 0,
       cornerRadius: Math.min(0.5, box.r / Math.max(1e-6, Math.min(box.w, box.h))),
-      ...(edge ? {} : { elevation: Math.max(W, H) / 1920 }),
+      ...(edge || box.e === 0 ? {} : { elevation: (Math.max(W, H) / 1920) * (box.e ?? 1) }),
     },
     layoutVisible: box.o > 0.002,
     layoutOpacity: Math.min(1, Math.max(0, box.o)),
