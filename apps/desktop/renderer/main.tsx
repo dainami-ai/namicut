@@ -1980,13 +1980,13 @@ function App() {
               {right === "zoom" && p && !hasScreenClips && (
                 <Panel title="Zoom" chip="No screen recording">
                   <div className="pc-empty">Zooms need a screen recording on the timeline. Record your screen, or import a screen recording.</div>
-                  <div className="pc-btns"><button onClick={() => setRecord(true)}>● Record</button><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button></div>
+                  <div className="pc-btns"><button onClick={() => setRecord(true)}><i className="pc-rec-dot" aria-hidden="true" />Record</button><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button></div>
                 </Panel>
               )}
               {right === "layout" && p && !hasVisualClips && (
                 <Panel title="Layout" chip="No screen or camera">
                   <div className="pc-empty">Layout places the screen and camera. Add a screen or camera clip first.</div>
-                  <div className="pc-btns"><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button><button onClick={() => setRecord(true)}>● Record</button></div>
+                  <div className="pc-btns"><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button><button onClick={() => setRecord(true)}><i className="pc-rec-dot" aria-hidden="true" />Record</button></div>
                 </Panel>
               )}
               {right === "zoom" && p && hasScreenClips && (
@@ -2089,7 +2089,7 @@ function App() {
                               {timecode(a.duration)}
                             </span>
                           </div>
-                          <strong>{a.name}</strong>
+                          <strong title={a.name}>{a.name}</strong>
                           <small>
                             {a.width
                               ? `${a.width} × ${a.height}`

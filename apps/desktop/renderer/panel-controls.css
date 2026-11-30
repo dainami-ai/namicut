@@ -331,3 +331,37 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .topbar .project-view-tabs { display: flex; align-items: center; }
 /* N16 — "Agent access" is a 24 px tall target. */
 .editor-theme .statusbar .agents-status { height: 24px; display: inline-flex; align-items: center; }
+/* M1 Scenes › Files: file cards keep their natural height; the grid runs edge to edge. */
+.editor-theme .inspector .sp .asset-card { height: auto; min-height: 0; padding: 6px; display: flex; flex-direction: column; align-items: stretch; text-align: left; }
+.editor-theme .inspector .pc-body .asset-list { padding: 0; margin-top: 8px; }
+/* M8 — Background type: two columns of 30 px buttons on the content edges, 8 px gaps, today's white selected fill. */
+.editor-theme .inspector .pc-body .background-picker > .choice-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px; padding: 0; margin: 8px 0 0; background: transparent; border: 0; }
+.editor-theme .inspector .pc-body .background-picker > .choice-tabs > button { box-sizing: border-box; height: 30px; min-height: 0 !important; padding: 0 8px !important; line-height: 28px; white-space: nowrap; border-radius: 6px; box-shadow: none; }
+.editor-theme .inspector .pc-body .background-picker > .choice-tabs > button[aria-pressed="true"] { background: #f1f1f3; border-color: #f1f1f3; color: #141416; font-weight: 600; box-shadow: 0 1px 3px #0006; }
+.editor-theme .inspector .pc-body .background-picker { margin-top: 0; padding-top: 0; }
+.editor-theme .inspector .pc-body .background-picker > :first-child { margin-top: 8px; }
+/* N11 — selects are 30 tall in panels and their menus. */
+.editor-theme .inspector select { min-height: 30px; height: 30px; padding-top: 0; padding-bottom: 0; }
+/* M9 — narrow panel (1100): tile text 10 px with 4 px side padding. */
+@media (max-width: 1279px) {
+  .editor-theme .inspector .pc-body .canvas-format-grid button { font-size: 10px; padding-left: 4px !important; padding-right: 4px !important; }
+  .editor-theme .inspector .pc-body .canvas-format-grid button small { font-size: 9px; }
+}
+/* b — the selected video-format tile uses the Layout tiles' selected look (coral border + ring), no white ring. */
+.editor-theme .inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { background: #2c1d1c; border-color: #ef6a5b !important; box-shadow: 0 0 0 1px #ef6a5b; }
+/* N7 — Layout tiles all leave room for a two-line name, so tiles and names line up. */
+.inspector .pc-body .kind-tiles .kind-tile > span:last-child { min-height: 2.5em; line-height: 1.25; display: block; }
+/* N8 — the camera position grid runs on the content edges. */
+.inspector .pc-body .pc-spots .bubble-spots { padding: 0; background: transparent; }
+/* N9 — disclosure chevrons start on the content edge. */
+.editor-theme .sp .sp-files > button.h { grid-template-columns: auto auto minmax(0, 1fr); padding: 0; }
+.editor-theme .sp .sp-files > button.h > span:first-child { justify-content: flex-start; }
+.editor-theme :is(.template-help, .layout-disclosure, .agent-setup) > summary { padding-left: 0; }
+.editor-theme :is(.template-help, .layout-disclosure, .agent-setup) > summary::before { margin: 0 2px 0 0; }
+/* N10 — empty/greyed notes sit on the content edge like titles and buttons (no near-invisible card). */
+.pc-empty { padding: 0; background: transparent; border-radius: 0; }
+/* N12 — at narrow widths the Z keycap hides (the tooltip names it) and the label is centred. */
+.editor-theme .inspector .pc-body .zoom-actions > button { justify-content: center; }
+@media (max-width: 1279px) { .editor-theme .inspector .pc-body .zoom-actions kbd { display: none; } }
+/* N17 — Record buttons use the coral dot. */
+.pc-rec-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ef6461; margin-right: 6px; flex: none; }

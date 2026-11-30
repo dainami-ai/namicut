@@ -160,17 +160,17 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
               title={anyClicks ? "Make zooms from your clicks and typing" : "No clicks recorded for this video. Add zooms by hand."}
               onClick={() => void auto()}><WandIcon /> Auto zoom</button>
           </div>
-          {!zooms.length ? (
+          {!zooms.length && (
             <p className="pc-why">
               {anyClicks
                 ? "Zoom in on part of the screen, or let Auto zoom make zooms from your clicks and typing."
                 : "No clicks recorded for this video. Add zooms by hand."}
             </p>
-          ) : (
-            <>
+          )}
+          <>
               <Choice label="Auto zoom covers" value={cover} onPick={setCover}
                 options={[["whole", "Whole video"], ["selection", "Selection", range ? "The In/Out range on the timeline" : "Mark in on the timeline, then move the playhead", !range]]} />
-              {selected && (
+              {selected ? (
                 <Section title="This zoom" tag={<span className={"zoom-badge " + selected.origin}>{selected.origin === "auto" && <WandIcon size={11} />}{zoomBadge(selected)}</span>}>
                   <NumberRow label="Level" value={selected.level} def={style.defaultLevel} show={(v) => v.toFixed(1) + "×"}
                     spec={{ min: 1.25, max: ZOOM_LEVEL_RANGE[1], step: 0.05 }} onCommit={(level) => update({ level: Math.round(level * 100) / 100 })} />
@@ -189,6 +189,15 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
                     <button className="danger" onClick={() => { select(""); void edit({ type: "zoomRemove", id: selected.id }); }}>Delete</button>
                   </div>
                 </Section>
+              ) : (
+                // Sections never hide (spec §4): with no zoom picked, This zoom stays, greyed, with the way to pick one.
+                <Section title="This zoom" reason="Select a zoom block or press Z">
+                  <NumberRow label="Level" value={style.defaultLevel} def={style.defaultLevel} show={(v) => v.toFixed(1) + "×"}
+                    spec={{ min: 1.25, max: ZOOM_LEVEL_RANGE[1], step: 0.05 }} onCommit={() => {}} />
+                  <ChoiceRow label="Focus" value={null} options={[["cursor", "Follow cursor"], ["point", "Fixed point"]]} onPick={() => {}} />
+                  <ChoiceRow label="Animation" value={null} options={[["smooth", "Smooth"], ["instant", "Instant"]]} onPick={() => {}} />
+                  <div className="pc-btns fit layout-group-actions"><button disabled>Use for all zooms</button><button disabled className="danger">Delete</button></div>
+                </Section>
               )}
               <Section title="All zooms">
                 <Choice label="Follow style" value={style.follow}
@@ -199,8 +208,7 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
                 <Check label="Auto zoom new recordings" checked={style.autoNewRecordings} onChange={(autoNewRecordings) => edit({ type: "zoomStyle", value: { autoNewRecordings } })} />
                 <p className="pc-why">{style.autoNewRecordings ? "New takes arrive with zooms from their clicks." : "Off: nothing zooms until you press Auto zoom."}</p>
               </Section>
-            </>
-          )}
+          </>
         </>
       ) : (
         <>
@@ -219,8 +227,8 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
           )}
           <fieldset className={"zoom-cursor-controls" + (support.baked || !support.data ? " pc-grey" : "")} disabled={busy || support.baked || !support.data}>
             <Check label="Show cursor" checked={cursor.visible} onChange={(visible) => edit({ type: "cursorStyle", value: { visible } })} />
-            <NumberRow label="Size" value={cursor.size} def={DEFAULT_CURSOR_STYLE.size} show={(v) => String(Math.round(v))}
-              spec={{ min: CURSOR_SIZE_RANGE[0], max: CURSOR_SIZE_RANGE[1], step: 2 }}
+            <NumberRow label="Size" value={cursor.size} def={DEFAULT_CURSOR_STYLE.size} show={(v) => `${Math.round(v)} px`}
+              spec={{ min: CURSOR_SIZE_RANGE[0], max: CURSOR_SIZE_RANGE[1], step: 2 }} scale={1}
               onCommit={(size) => edit({ type: "cursorStyle", value: { size: Math.round(size) } })} />
             <Choice label="Smoothing" value={cursor.smoothing} options={[["off", "Off"], ["smooth", "Smooth"]]}
               onPick={(smoothing) => edit({ type: "cursorStyle", value: { smoothing } })}
