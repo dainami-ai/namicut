@@ -287,7 +287,8 @@ function App() {
     window.addEventListener("namicut:open-settings", open);
     return () => window.removeEventListener("namicut:open-settings", open);
   }, []);
-  const [transcriptCollapsed,setTranscriptCollapsed]=useState(localStorage.getItem("transcriptCollapsed")==="true");
+  // Per project: folded by default when the project has a screen recording (set once the project is known, below).
+  const [transcriptCollapsed,setTranscriptCollapsed]=useState(false);
   const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [compactTimeline, setCompactTimeline] = useState(localStorage.getItem("compactTimeline") === "true");
@@ -763,6 +764,17 @@ function App() {
     const l = lane.getBoundingClientRect(), b = box.getBoundingClientRect(), top = b.top + 30;
     if (l.top < top) box.scrollTop -= top - l.top; else if (l.bottom > b.bottom) box.scrollTop += l.bottom - b.bottom;
   }, [right, zoomSide, clip?.trackId]);
+  useEffect(() => {
+    if (!p) return;
+    const saved = localStorage.getItem("transcriptCollapsed:" + p.id);
+    setTranscriptCollapsed(saved === null ? screenClips(p).length > 0 : saved === "true");
+  }, [p?.id]);
+  function foldTranscript(value: boolean) {
+    if (value && expanded === "transcript") setExpanded("");
+    if (narrow) { setNarrowTranscript(!value); if (!value) setDrawer(false); return; }
+    setTranscriptCollapsed(value);
+    if (p) localStorage.setItem("transcriptCollapsed:" + p.id, String(value));
+  }
   const scenesBoard = useSceneBoard(p ?? null, !!p && (record || right === "media"), edit);
   // Status bar path: Script is done once the Page has a scene board (read only; never syncs scenes).
   const [hasScript, setHasScript] = useState(false);
@@ -994,6 +1006,11 @@ function App() {
         e.preventDefault();
         if (!e.repeat) setPlaying((v) => !v);
       }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        foldTranscript(!transcriptFolded);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && /^[1-8]$/.test(e.key)) {
         e.preventDefault();
         railOpen(RAIL[Number(e.key) - 1][0]);
@@ -1078,6 +1095,8 @@ function App() {
     drawer,
     expanded,
     activeLayout,
+    transcriptFolded,
+    p?.id,
   ]);
   useEffect(() => {
     if (state.workspace)
@@ -1472,7 +1491,7 @@ function App() {
             <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
               seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
               expandButton={expandButton("transcript")}
-              onCollapse={value=>{if(value&&expanded==="transcript")setExpanded("");if(narrow){setNarrowTranscript(!value);if(!value)setDrawer(false);return;}setTranscriptCollapsed(value);localStorage.setItem("transcriptCollapsed",String(value));}}
+              onCollapse={foldTranscript}
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
               timelineRange={rangeIn!==null?{start:Math.min(rangeIn,time),end:Math.max(rangeIn,time)}:null}/>

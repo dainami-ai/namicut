@@ -1,11 +1,14 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { timelineTranscript, type Command, type Project } from "../../../packages/project-core/index";
-export function CaptionTools({project,assetIds,busy,edit}:{
+export function CaptionTools({project,assetIds,busy,edit,openRequest=0}:{
   project:Project;assetIds:string[];busy:boolean;edit:(c:Command)=>Promise<any>;
+  /** Bumped by the folded transcript strip's CC button: open this menu. */
+  openRequest?:number;
 }) {
   const [size,setSize]=useState(1),[replaceManual,setReplaceManual]=useState(false);
   const ref=useRef<HTMLDetailsElement>(null),manual=project.captions?.some(c=>!c.wordIds);
   const label=project.captions?.length?"Update captions":"Create captions";
+  useEffect(()=>{if(openRequest&&ref.current)ref.current.open=true;},[openRequest]);
   return <details className="transcript-popover caption-popover" ref={ref}>
     <summary aria-label={label}>CC <span>{label}</span></summary>
     <div className="transcript-popover-body">

@@ -33,9 +33,15 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
     window.addEventListener("mousedown",close);window.addEventListener("keydown",key);
     return()=>{window.removeEventListener("mousedown",close);window.removeEventListener("keydown",key);};
   },[]);
+  const [captionsRequest,setCaptionsRequest]=useState(0);
   function finishFormatting(){const active=document.activeElement as HTMLElement;if(active?.isContentEditable)active.blur();setFormatting(false);}
   return <aside className={"library transcript-library"+(collapsed?" collapsed":"")} ref={root}>
-    <div className="transcript-collapsed-rail"><button aria-label="Open transcript" title="Open transcript" onClick={()=>onCollapse(false)}>◧</button></div>
+    <div className="transcript-collapsed-rail">
+      <button aria-label="Open transcript" title="Open transcript (⌘T)" onClick={()=>onCollapse(false)}>◧</button>
+      <button className="transcript-cc" aria-label="Create captions" title="Create captions — opens the transcript with the captions menu"
+        onClick={()=>{onCollapse(false);setCaptionsRequest(n=>n+1);}}>CC</button>
+      <span className="transcript-strip-label" aria-hidden="true">Transcript ⌘T</span>
+    </div>
     <div className="transcript-expanded" hidden={collapsed}>
       <div className="transcript-heading">
         <h2>Transcript</h2>
@@ -69,7 +75,7 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
             {!sources.length&&<span>No timeline audio</span>}
           </div>
         </details>
-        {project&&<CaptionTools project={project} assetIds={assetIds} busy={busy} edit={transcriptEdit}/>}
+        {project&&<CaptionTools project={project} assetIds={assetIds} busy={busy} edit={transcriptEdit} openRequest={captionsRequest}/>}
       </div>
       {!collapsed&&project&&<TranscriptWords project={project} assetIds={assetIds} time={time} selected={selected}
         onSelect={onSelect} seek={seek} edit={transcriptEdit} disabled={busy} formatting={formatting}
