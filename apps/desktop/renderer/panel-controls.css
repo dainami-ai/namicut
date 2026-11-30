@@ -165,3 +165,6 @@
 .editor-theme .statusbar .status-path button:hover { color: #fff; background: #ffffff10; }
 .statusbar .status-path b { background: #ef646129; color: #fff; }
 .statusbar .status-path em { font-style: normal; color: #5c5c63; }
+/* Transport: "Playback 1×" (the preview's speed, not the clip's) fits its menu at every width. */
+.editor-theme .transport .preview-speed { flex: 0 0 128px; width: 128px !important; }
+@container viewer (max-width: 460px) { .editor-theme .transport .preview-speed { flex: 0 0 116px !important; width: 116px !important; } }

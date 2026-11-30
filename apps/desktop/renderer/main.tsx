@@ -1602,13 +1602,13 @@ function App() {
                 <select
                   className="preview-speed"
                   aria-label="Preview playback speed"
-                  title="Preview speed (does not change the export)"
+                  title="Playback speed of the preview — not the clip speed, does not change the export"
                   value={previewRate}
                   onChange={(e) => setPreviewRate(Number(e.target.value))}
                 >
                   {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => (
                     <option key={v} value={v}>
-                      {v}×
+                      Playback {v}×
                     </option>
                   ))}
                 </select>
