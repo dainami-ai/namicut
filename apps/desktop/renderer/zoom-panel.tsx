@@ -6,9 +6,9 @@ import {
 } from "../../../packages/project-core/zooms";
 import { CURSOR_SIZE_RANGE, DEFAULT_CURSOR_STYLE, cursorStyleOf, ringShape, type CursorTrack, type CursorType } from "../../../packages/project-core/cursor-data";
 import { CURSOR_ART, ringSVG } from "../../../packages/project-core/cursor-art";
-import { CommitSlider, StillCanvas, useStill } from "./layout-panel";
+import { StillCanvas, useStill } from "./layout-panel";
 import { trimGesture } from "../../../packages/project-core/gestures";
-import { Panel, PageTabs, ChoiceRow, Section } from "./panel-controls";
+import { Panel, PageTabs, ChoiceRow, Section, NumberRow } from "./panel-controls";
 const CursorIcon = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 3l14 8-6 1.5L10 19z"/></svg>;
 
 const tc = (t: number) => `${String(Math.floor(t / 60e6)).padStart(2, "0")}:${((t / 1e6) % 60).toFixed(1).padStart(4, "0")}`;
@@ -112,19 +112,7 @@ function Check({ label, checked, onChange }: { label: string; checked: boolean; 
     </label>
   );
 }
-function Slider({ label, value, min, max, step, format, onCommit }: {
-  label: string; value: number; min: number; max: number; step: number; format: (v: number) => string; onCommit: (v: number) => unknown;
-}) {
-  return (
-    <label className="pc-row zoom-slider pc-legacy-slider">
-      <span className="pc-l1"><span className="pc-label">{label}</span></span>
-      <span>
-        <CommitSlider label={label} value={value} min={min} max={max} step={step} onCommit={onCommit} />
-        <output>{format(value)}</output>
-      </span>
-    </label>
-  );
-}
+
 /** Click the screen picture to choose where a Fixed point zoom looks. */
 function PointPicker({ project, zoom, onPick }: { project: Project; zoom: Zoom; onPick: (p: { x: number; y: number }) => unknown }) {
   const asset = project.assets.find((a) => a.id === zoom.assetId);
@@ -189,8 +177,8 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
                 options={[["whole", "Whole video"], ["selection", "Selection", range ? "The In/Out range on the timeline" : "Mark in on the timeline, then move the playhead", !range]]} />
               {selected && (
                 <Section title="This zoom" tag={<span className={"zoom-badge " + selected.origin}>{selected.origin === "auto" && <WandIcon size={11} />}{zoomBadge(selected)}</span>}>
-                  <Slider label="Level" value={selected.level} min={1.25} max={ZOOM_LEVEL_RANGE[1]} step={0.05}
-                    format={(v) => v.toFixed(1) + "×"} onCommit={(level) => update({ level: Math.round(level * 100) / 100 })} />
+                  <NumberRow label="Level" value={selected.level} def={style.defaultLevel} show={(v) => v.toFixed(1) + "×"}
+                    spec={{ min: 1.25, max: ZOOM_LEVEL_RANGE[1], step: 0.05 }} onCommit={(level) => update({ level: Math.round(level * 100) / 100 })} />
                   {selected.why?.adaptedFrom && (
                     <p className="pc-why">Lowered from {levelLabel(selected.why.adaptedFrom)} so {selected.why.clicks === 2 ? "both clicks" : "all clicks"} fit.</p>
                   )}
@@ -236,7 +224,8 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
           )}
           <fieldset className={"zoom-cursor-controls" + (support.baked || !support.data ? " pc-grey" : "")} disabled={busy || support.baked || !support.data}>
             <Check label="Show cursor" checked={cursor.visible} onChange={(visible) => edit({ type: "cursorStyle", value: { visible } })} />
-            <Slider label="Size" value={cursor.size} min={CURSOR_SIZE_RANGE[0]} max={CURSOR_SIZE_RANGE[1]} step={2} format={(v) => String(Math.round(v))}
+            <NumberRow label="Size" value={cursor.size} def={DEFAULT_CURSOR_STYLE.size} show={(v) => String(Math.round(v))}
+              spec={{ min: CURSOR_SIZE_RANGE[0], max: CURSOR_SIZE_RANGE[1], step: 2 }}
               onCommit={(size) => edit({ type: "cursorStyle", value: { size: Math.round(size) } })} />
             <Choice label="Smoothing" value={cursor.smoothing} options={[["off", "Off"], ["smooth", "Smooth"]]}
               onPick={(smoothing) => edit({ type: "cursorStyle", value: { smoothing } })}

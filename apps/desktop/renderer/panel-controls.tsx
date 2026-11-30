@@ -64,6 +64,8 @@ export function NumberRow({ label, value, def, spec, show, scale = 1, onCommit, 
   const scrub = useRef<{ x: number; v: number; moved: boolean } | null>(null);
   const off = !!reason;
   const changed = Math.abs(value - def) > 1e-9;
+  // Typed text commits once (Enter or leaving the box); the box then shows the saved value again.
+  const typed = () => { if (text !== null) { const n = parseTyped(text); if (n !== null) commit(n / scale); } setText(null); };
   return (
     <div className={"pc-row pc-num " + (off ? "pc-grey " : "") + className} title={reason}>
       <div className="pc-l1">
@@ -74,9 +76,9 @@ export function NumberRow({ label, value, def, spec, show, scale = 1, onCommit, 
           value={text ?? show(shown)}
           onFocus={(e) => { setText(show(value)); requestAnimationFrame(() => e.target.select()); }}
           onChange={(e) => setText(e.target.value)}
-          onBlur={() => { if (text !== null) { const n = parseTyped(text); if (n !== null) commit(n / scale); } setText(null); }}
+          onBlur={typed}
           onKeyDown={(e) => {
-            if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); }
+            if (e.key === "Enter") { e.preventDefault(); typed(); (e.target as HTMLInputElement).blur(); }
             else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setText(null); requestAnimationFrame(() => (e.target as HTMLInputElement).blur()); }
             else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
               e.preventDefault();
@@ -165,15 +167,16 @@ export function TimecodeBox({ label, value, format, parse, onCommit, disabled }:
   label: string; value: number; format: (v: number) => string; parse: (s: string) => number | null; onCommit: (v: number) => unknown; disabled?: boolean;
 }) {
   const [text, setText] = useState<string | null>(null);
+  const typed = () => { if (text !== null) { const n = parse(text); if (n !== null && n !== value) void onCommit(n); } setText(null); };
   return (
     <label className="pc-tcbox">
       <span>{label}</span>
       <input aria-label={label} value={text ?? format(value)} disabled={disabled} spellCheck={false}
         onFocus={(e) => { setText(format(value)); requestAnimationFrame(() => e.target.select()); }}
         onChange={(e) => setText(e.target.value)}
-        onBlur={() => { if (text !== null) { const n = parse(text); if (n !== null && n !== value) void onCommit(n); } setText(null); }}
+        onBlur={typed}
         onKeyDown={(e) => {
-          if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); }
+          if (e.key === "Enter") { e.preventDefault(); typed(); (e.target as HTMLInputElement).blur(); }
           if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setText(null); requestAnimationFrame(() => (e.target as HTMLInputElement).blur()); }
         }} />
     </label>

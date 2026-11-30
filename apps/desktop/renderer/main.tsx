@@ -83,7 +83,8 @@ import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { PagePanel } from "./page-blocks";
-import { Panel, PanelExpand, PageTabs, FieldRow, Section, type PageTab } from "./panel-controls";
+import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, type PageTab } from "./panel-controls";
+import { units } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -1796,26 +1797,35 @@ function App() {
                         </select>
                       </label>
                     )}
-                    <label className="form-label">
-                      Speed
-                      <select
-                        value={clip.speed ?? 1}
-                        onChange={(e) =>
-                          edit({
-                            type: "speed",
-                            id: clip.id,
-                            speed: Number(e.target.value),
-                            wholeTake: wholeTakeSpeed,
-                          })
-                        }
-                      >
-                        {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => (
-                          <option key={v} value={v}>
-                            {v}×
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <Section title="Timing">
+                    <div className="field-grid pc-grid">
+                      <Field
+                        label="Start (s)"
+                        value={seconds(clip.start)}
+                        onSave={(v) => edit({ type: "patch", id: clip.id, value: { start: ticks(v) } })}
+                      />
+                      <Field
+                        label="Duration (s)"
+                        value={seconds(clip.duration)}
+                        onSave={(v) => edit({ type: "patch", id: clip.id, value: { duration: ticks(v) } })}
+                      />
+                      <Field
+                        label="Source in (s)"
+                        value={seconds(clip.in)}
+                        onSave={(v) => edit({ type: "patch", id: clip.id, value: { in: ticks(v) } })}
+                      />
+                    </div>
+                    {clip.punch && (
+                      <p className="pc-why">
+                        Old punch-in from an earlier version.{" "}
+                        <button className="link-button" onClick={() => edit({ type: "patch", id: clip.id, value: { punch: undefined } })}>Remove</button>
+                      </p>
+                    )}
+                    </Section>
+                    <Section title="Speed">
+                    <NumberRow label="Speed" value={clip.speed ?? 1} def={1} show={(v) => v.toFixed(2) + "×"}
+                      spec={{ min: 0.25, max: 4, step: 0.05, snaps: [0.5, 1, 1.5, 2] }}
+                      onCommit={(speed) => edit({ type: "speed", id: clip.id, speed, wholeTake: wholeTakeSpeed })} />
                     {p?.assets.find((a) => a.id === clip.assetId)?.takeId && (
                       <label className="checkbox">
                         <input
@@ -1826,74 +1836,25 @@ function App() {
                         Apply speed to whole take
                       </label>
                     )}
-                    <div className="field-grid">
-                      <Field
-                        label="Start (s)"
-                        value={seconds(clip.start)}
-                        onSave={(v) =>
-                          edit({
-                            type: "patch",
-                            id: clip.id,
-                            value: { start: ticks(v) },
-                          })
-                        }
-                      />
-                      <Field
-                        label="Duration (s)"
-                        value={seconds(clip.duration)}
-                        onSave={(v) =>
-                          edit({
-                            type: "patch",
-                            id: clip.id,
-                            value: { duration: ticks(v) },
-                          })
-                        }
-                      />
-                      <Field
-                        label="Source in (s)"
-                        value={seconds(clip.in)}
-                        onSave={(v) =>
-                          edit({
-                            type: "patch",
-                            id: clip.id,
-                            value: { in: ticks(v) },
-                          })
-                        }
-                      />
-                      {clip.punch && (
-                        <p className="control-note">
-                          Old punch-in from an earlier version.{" "}
-                          <button className="link-button" onClick={() => edit({ type: "patch", id: clip.id, value: { punch: undefined } })}>Remove</button>
-                        </p>
-                      )}
-                      <Field label="Fade in (s)" value={seconds(clip.fadeIn || 0)} onSave={v=>edit({type:"patch",id:clip.id,value:{fadeIn:ticks(v)}})}/>
-                      <Field label="Fade out (s)" value={seconds(clip.fadeOut || 0)} onSave={v=>edit({type:"patch",id:clip.id,value:{fadeOut:ticks(v)}})}/>
-                      <Field
-                        label="Volume"
-                        value={clip.volume}
-                        onSave={(v) =>
-                          edit({
-                            type: "patch",
-                            id: clip.id,
-                            value: { volume: v },
-                          })
-                        }
-                      />
-                    </div>
+                    </Section>
+                    <Section title="Fades">
+                    <NumberRow label="Fade in" value={seconds(clip.fadeIn || 0)} def={0} {...units.seconds()} spec={{ min: 0, max: 5, step: 0.05 }}
+                      onCommit={(v) => edit({ type: "patch", id: clip.id, value: { fadeIn: ticks(v) } })} />
+                    <NumberRow label="Fade out" value={seconds(clip.fadeOut || 0)} def={0} {...units.seconds()} spec={{ min: 0, max: 5, step: 0.05 }}
+                      onCommit={(v) => edit({ type: "patch", id: clip.id, value: { fadeOut: ticks(v) } })} />
+                    </Section>
+                    <Section title="Audio">
+                    <NumberRow label="Volume" value={clip.volume} def={1} {...units.percent()} spec={{ min: 0, max: 2, step: 0.01 }}
+                      onCommit={(volume) => edit({ type: "patch", id: clip.id, value: { volume } })} />
                     <label className="checkbox">
                       <input
                         type="checkbox"
                         checked={clip.muted}
-                        onChange={(e) =>
-                          edit({
-                            type: "patch",
-                            id: clip.id,
-                            value: { muted: e.target.checked },
-                          })
-                        }
+                        onChange={(e) => edit({ type: "patch", id: clip.id, value: { muted: e.target.checked } })}
                       />{" "}
                       Mute clip
                     </label>
+                    </Section>
                     </div></section>
                   </div>
                   </Panel>

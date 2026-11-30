@@ -34,7 +34,8 @@ import {
 import { BackgroundPicker, type BackgroundValue } from "./background-picker";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
-import { Panel, Section, ChoiceRow, FieldRow } from "./panel-controls";
+import { Panel, Section, ChoiceRow, FieldRow, NumberRow } from "./panel-controls";
+import { units } from "./panel-values";
 
 const tc = (t: number) =>
   `${String(Math.floor(t / 60e6)).padStart(2, "0")}:${((t / 1e6) % 60).toFixed(1).padStart(4, "0")}`;
@@ -167,20 +168,6 @@ function FacePicker({ still, focus, onPick }: { still: Still | null; focus: { x:
     </button>
   );
 }
-/** A slider that previews while dragging and saves one undo step when released. */
-export function CommitSlider({ label, value, min, max, step, onCommit }: {
-  label: string; value: number; min: number; max: number; step: number; onCommit: (v: number) => unknown;
-}) {
-  const [draft, setDraft] = useState<number | null>(null);
-  const commit = () => {
-    if (draft !== null && Math.abs(draft - value) > 1e-9) void onCommit(draft);
-    setDraft(null);
-  };
-  return (
-    <input aria-label={label} type="range" min={min} max={max} step={step} value={draft ?? value}
-      onChange={(e) => setDraft(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
-  );
-}
 export function LayoutPanel({
   project,
   target,
@@ -221,6 +208,7 @@ export function LayoutPanel({
   const options = target?.kind ? target : {};
   const frameOf = (k: LayoutKind, o: Partial<LayoutSegment> = {}) => computeLayout(k, o, style, W, H, aspects);
   const frame = kind ? frameOf(kind, options) : undefined;
+  const defaultSplit = kind === "side" ? effectiveSplit(frameOf("side", { ...options, split: undefined }), portrait) : 0.5;
   const thumbBackground = thumbnailBackground(evaluatedCanvas(project, start));
   // One still per source at the section start, shared by the tiles and the face picker.
   const sourceAt = (role: "screen" | "camera") => {
@@ -288,12 +276,9 @@ export function LayoutPanel({
               </div>
               <ChoiceRow label="Shape" value={style.cameraShape || "rounded"} options={[["rounded", "Rounded"], ["circle", "Circle"]]}
                 onPick={(cameraShape) => styleChange({ cameraShape })} />
-              <label className="pc-row pc-legacy-slider">
-                <span className="pc-l1"><span className="pc-label">Size</span></span>
-                <CommitSlider label="Camera size" value={style.cameraSize ?? 1} min={SIZE_RANGE[0]} max={SIZE_RANGE[1]} step={0.02}
-                  onCommit={(cameraSize) => styleChange({ cameraSize })} />
-              </label>
-              <p className="pc-why">Shape and size apply to every section. Drag the camera on the preview to move it.</p>
+              <NumberRow label="Size" value={style.cameraSize ?? 1} def={1} {...units.percent()} spec={{ min: SIZE_RANGE[0], max: SIZE_RANGE[1], step: 0.01 }}
+                onCommit={(cameraSize) => styleChange({ cameraSize })}
+                hint="Shape and size apply to every section. Drag the camera on the preview to move it." />
             </>
           )}
           {kind === "side" && (
@@ -301,11 +286,9 @@ export function LayoutPanel({
               <ChoiceRow label="Side" value={!!(options as LayoutSegment).cameraFirst}
                 options={[true, false].map((first) => [first, portrait ? (first ? "Top" : "Bottom") : first ? "Left" : "Right"] as [boolean, string])}
                 onPick={(first) => adjust({ cameraFirst: first || undefined })} />
-              <label className="pc-row pc-legacy-slider">
-                <span className="pc-l1"><span className="pc-label">Split</span></span>
-                <CommitSlider label="Camera share" value={(options as LayoutSegment).split ?? effectiveSplit(frame, portrait)}
-                  min={SPLIT_RANGE[0]} max={SPLIT_RANGE[1]} step={0.01} onCommit={(split) => adjust({ split })} />
-              </label>
+              <NumberRow label="Split" value={(options as LayoutSegment).split ?? defaultSplit} def={defaultSplit} {...units.percent()}
+                spec={{ min: SPLIT_RANGE[0], max: SPLIT_RANGE[1], step: 0.01 }}
+                onCommit={(split) => adjust({ split: Math.abs(split - defaultSplit) < 1e-9 ? undefined : split })} />
             </>
           )}
           {cameraStill && (
@@ -315,7 +298,7 @@ export function LayoutPanel({
             </div>
           )}
           {target?.kind && kind !== "camera" && (
-            <div className="pc-btns layout-group-actions">
+            <div className="pc-btns fit layout-group-actions">
               <button disabled={target.position === undefined && target.cameraFirst === undefined && target.split === undefined}
                 onClick={() => change({ position: undefined, cameraFirst: undefined, split: undefined })}>Reset</button>
               <button disabled={sameKind < 2} title={`Use this ${kind === "side" ? "side and split" : "position"} in every ${kindLabel(kind, portrait)} section`}
