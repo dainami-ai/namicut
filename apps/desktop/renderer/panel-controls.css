@@ -168,3 +168,28 @@
 /* Transport: "Playback 1×" (the preview's speed, not the clip's) fits its menu at every width. */
 .editor-theme .transport .preview-speed { flex: 0 0 128px; width: 128px !important; }
 @container viewer (max-width: 460px) { .editor-theme .transport .preview-speed { flex: 0 0 116px !important; width: 116px !important; } }
+/* Timeline (spec §7): compact lanes so Screen, Camera, Layout and Zoom are all visible at 1100×760. */
+.editor-theme .timeline .track, .editor-theme .timeline .track:nth-child(even) { height: 48px; }
+.editor-theme .timeline .track.track-motion { height: 46px; }
+.editor-theme .timeline .track.track-audio { height: 48px; }
+.editor-theme .timeline .track.track-with-words { height: 56px; }
+.editor-theme .timeline .timeline-clip.has-word-strip .real-waveform { height: 12px !important; bottom: 2px !important; }
+.editor-theme .timeline-group-header { height: 28px; }
+.editor-theme .timeline-group-header .track-label { padding: 0 6px; }
+.editor-theme .timeline-group-header button.timeline-group-toggle { height: 24px; padding: 2px 6px; }
+.editor-theme button.scene-label { top: 2px; }
+.editor-theme .timeline-viewport .timeline-layout-scroll { flex: 0 0 36px; min-height: 36px; }
+.editor-theme .timeline-layout-scroll .track-layouts { height: 36px !important; }
+.editor-theme .timeline-layout-scroll .timeline-clip, .editor-theme .timeline-layout-scroll .layout-gap { top: 5px !important; height: 26px !important; }
+/* Lane highlight: the open panel's lane. */
+.editor-theme .timeline .track.lane-lit, .editor-theme .timeline .track.lane-lit:nth-child(even) { background: #ef64610d; }
+.editor-theme .timeline .track.lane-lit > .track-label { box-shadow: inset 2px 0 #ef6461; color: #fff; }
+.editor-theme .timeline .scenes-lit button.scene-label { border-color: #ef6461; color: #fff; }
+/* A cut is a small notch on the ruler (10×12); its hit area is 24 px wide and the ruler's full height. */
+.editor-theme .timeline .ruler .timeline-cut-marker { position: absolute; top: 0; bottom: 0; width: 24px; height: auto; min-height: 0; margin-left: -12px; transform: none; padding: 0; border: 0; border-radius: 0; background: transparent; z-index: 7; cursor: pointer; }
+.editor-theme .timeline .ruler .timeline-cut-marker::after { content: none; }
+.editor-theme .timeline .ruler .timeline-cut-marker:hover { background: transparent; }
+.timeline-cut-marker .cut-notch { position: absolute; left: 7px; bottom: 2px; width: 10px; height: 12px; }
+.timeline-cut-marker .cut-notch::before { content: ""; position: absolute; left: 0; top: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid #ef6461; }
+.timeline-cut-marker .cut-notch::after { content: ""; position: absolute; left: 4.5px; top: 6px; width: 1px; height: 6px; background: #ef6461; }
+.timeline-cut-marker:hover .cut-notch { filter: brightness(1.25); }

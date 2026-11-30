@@ -240,13 +240,13 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
 }
 type GroupItem = { id: string; name: string; start: number; duration: number; kind: string };
 type SceneLabel = { id: string; n: number; name: string; start: number; end: number; selected: boolean };
-function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onChoose, children, scenes, onScene }: {
+function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onChoose, children, scenes, onScene, lit }: {
   id: string; name: string; icon: string; items: GroupItem[]; collapsed: boolean; zoom: number;
   onToggle: () => void; onChoose: (id: string) => void; children: React.ReactNode;
   /** Scene names over each scene's span (read-only; a click selects the scene). */
-  scenes?: SceneLabel[]; onScene?: (id: string) => void;
+  scenes?: SceneLabel[]; onScene?: (id: string) => void; lit?: boolean;
 }) {
-  return <div className={`timeline-group ${collapsed ? "is-collapsed" : ""}`} data-group-id={id}>
+  return <div className={`timeline-group ${collapsed ? "is-collapsed" : ""} ${lit ? "scenes-lit" : ""}`} data-group-id={id}>
     <div className="timeline-group-header">
       <div className="track-label">
         <button className="timeline-group-toggle" aria-expanded={!collapsed} aria-controls={`timeline-group-${id}`}
@@ -339,7 +339,7 @@ function App() {
     Number(localStorage.getItem("rightWidth")) || 270,
   );
   const [timelineHeight, setTimelineHeight] = useState(
-    Number(localStorage.getItem("timelineHeight")) || 280,
+    Number(localStorage.getItem("timelineHeight")) || 290,
   );
   const [wholeTakeSpeed, setWholeTakeSpeed] = useState(false);
   // Canvas › Padding while its slider is dragged: the preview follows before the edit is saved.
@@ -747,6 +747,22 @@ function App() {
   }
   const edit = (command: Command) =>
     send("edit", { command, revision: stateRef.current.project?.revision });
+  // The open panel tints the lane(s) it edits (Canvas and Agents edit none).
+  const litTracks = new Set<string>(
+    right === "properties" ? (clip ? [clip.trackId] : selectedCaption ? ["captions"] : [])
+    : right === "zoom" && zoomSide === "cursor" ? ["video"]
+    : right === "motion" ? (p?.tracks.filter((t) => t.kind === "motion").map((t) => t.id) ?? [])
+    : [],
+  );
+  const litLayout = right === "layout", litZoom = right === "zoom" && zoomSide === "zoom", litScenes = right === "media";
+  useEffect(() => {
+    // A lit lane that is scrolled out of view scrolls in.
+    const lane = timelineRef.current?.querySelector<HTMLElement>(".timeline-scroll .lane-lit");
+    const box = timelineScroll.current;
+    if (!lane || !box) return;
+    const l = lane.getBoundingClientRect(), b = box.getBoundingClientRect(), top = b.top + 30;
+    if (l.top < top) box.scrollTop -= top - l.top; else if (l.bottom > b.bottom) box.scrollTop += l.bottom - b.bottom;
+  }, [right, zoomSide, clip?.trackId]);
   const scenesBoard = useSceneBoard(p ?? null, !!p && (record || right === "media"), edit);
   // Status bar path: Script is done once the Page has a scene board (read only; never syncs scenes).
   const [hasScript, setHasScript] = useState(false);
@@ -1449,7 +1465,7 @@ function App() {
             </nav>
             {railTip && (
               <div className="rail-tip" role="tooltip" style={{ left: railTip.x, top: railTip.y }}>
-                <b>{railTip.label}</b> <kbd>{railTip.key}</kbd>
+                <b>{railTip.label}</b>{railTip.key && <> <kbd>{railTip.key}</kbd></>}
                 <small>{railTip.text}</small>
               </div>
             )}
@@ -2279,6 +2295,13 @@ function App() {
                       </span>
                     ),
                   )}
+                  {p?.removedMedia?.filter(c=>!c.parentId).map(c=><button key={c.id} className="timeline-cut-marker"
+                    style={{left:144+seconds(c.at)*zoom}} aria-label="Cut here. Click to jump, right-click to restore"
+                    onMouseEnter={e=>{const r=e.currentTarget.getBoundingClientRect();setRailTip({x:Math.round(r.right+6),y:Math.round(r.top),label:"Cut here",key:"",text:"Click to jump · Right-click to restore"});}}
+                    onMouseLeave={()=>setRailTip(null)}
+                    onClick={e=>{e.stopPropagation();setRailTip(null);seek(c.at);}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();setRailTip(null);setContext({x:e.clientX,y:e.clientY,cutId:c.id});}}>
+                    <i className="cut-notch" aria-hidden="true"/>
+                  </button>)}
                   {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
                 </div>
                 {!!p?.captions?.length && (
@@ -2286,7 +2309,7 @@ function App() {
                     items={p.captions.map(c => ({...c, name:c.text, kind:"caption"}))}
                     collapsed={!!collapsedGroups.captions} onToggle={() => toggleGroup("captions")}
                     onChoose={id => revealGroupedClip(id, "captions")}>
-                  <div className="track track-captions">
+                  <div className={"track track-captions" + (litTracks.has("captions") ? " lane-lit" : "")}>
                     <div className="track-label">CC Captions</div>
                     {p.captions.map((c) => (
                       <TimelineClip
@@ -2342,6 +2365,7 @@ function App() {
                     collapsed={!!collapsedGroups[group]} onToggle={() => toggleGroup(group)} onChoose={id => revealGroupedClip(id, group)}
                     scenes={group === "visual" && p && (p.scenes?.length || 0) > 1 ? sceneSpans(p).map(sp => ({ id: sp.scene.id, n: p.scenes!.indexOf(sp.scene) + 1,
                       name: sp.scene.name, start: sp.start, end: sp.end, selected: sp.scene.id === activeScene })) : undefined}
+                    lit={group === "visual" && litScenes}
                     onScene={(id) => { setSceneId(id); const sp = p && sceneSpans(p).find(v => v.scene.id === id); if (sp) seek(sp.start); }}>
                 {(
                   tracks
@@ -2353,7 +2377,7 @@ function App() {
                   )
                   .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
                     <div
-                      className={`track track-${track.kind} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length) ? "track-with-words" : ""}`}
+                      className={`track track-${track.kind} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
                       key={`${track.id}-${rowIndex}`}
                       data-track-id={track.id}
                       onContextMenu={(e) => {
@@ -2496,12 +2520,7 @@ function App() {
                 })}
                 {transcriptRange && rangeIn===null && <div className="timeline-range transcript-timeline-range"
                   style={{left:144+seconds(transcriptRange.start)*zoom,width:seconds(transcriptRange.end-transcriptRange.start)*zoom}}/>}
-                {p?.removedMedia?.filter(c=>!c.parentId).map(c=><button key={c.id} className="timeline-cut-marker"
-                  style={{left:144+seconds(c.at)*zoom}} aria-label="Deleted media. Right-click to restore"
-                  title="Deleted media · Right-click to restore"
-                  onClick={()=>seek(c.at)} onContextMenu={e=>{e.preventDefault();setContext({x:e.clientX,y:e.clientY,cutId:c.id});}}>
-                  <span className="join-dots" aria-hidden="true"><i/><i/><i/></span>
-                </button>)}
+
                 {rangeIn !== null && (
                   <div
                     className="timeline-range"
@@ -2520,7 +2539,7 @@ function App() {
               ref={layoutScroll}
             >
               <div className="layout-timeline-content" style={{width:timelineWidth}}>
-              <div className="track track-layouts">
+              <div className={"track track-layouts" + (litLayout ? " lane-lit" : "")}>
                 <div className="track-label">
                   <Icon name="layout" size={14} />
                   <span>Layout</span>
@@ -2601,7 +2620,7 @@ function App() {
               ref={zoomScroll}
             >
               <div className="layout-timeline-content" style={{width:timelineWidth}}>
-              <div className="track track-layouts track-zooms">
+              <div className={"track track-layouts track-zooms" + (litZoom ? " lane-lit" : "")}>
                 <div className="track-label">
                   <ZoomIcon size={14} />
                   <span>Zoom</span>
