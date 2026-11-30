@@ -414,3 +414,12 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
    colours fill the rest, so no empty strip shows. */
 .editor-theme .timeline .track[data-lane-tail] > .track-label { box-sizing: border-box; padding-bottom: var(--lane-tail); }
 .editor-theme .timeline .track[data-lane-tail]:not(.track-with-words) .timeline-clip { height: calc(100% - 12px - var(--lane-tail)) !important; }
+/* A3 — rail: 56 px wide at every size (fits 1100×760 without scrolling); pills fill it (2 px side padding, no side
+   border) and labels centre in the space right of the 3 px coral bar, so every label keeps ≥ 3 px clear. */
+.editor-theme .editor-rail { width: 56px; box-sizing: border-box; padding-left: 2px !important; padding-right: 2px !important; }
+.editor-theme .editor-rail > button { border-left-width: 0 !important; border-right-width: 0 !important; padding-left: 3px !important; padding-right: 0 !important; }
+.editor-theme .editor-rail > button.rail-settings { padding-left: 0 !important; }
+@media (max-width: 1250px) {
+  .editor-theme .editor-body { grid-template-columns: 62px minmax(210px, 240px) 5px minmax(180px, 1fr) 5px minmax(280px, var(--left-width)); }
+  .editor-theme .editor-body.transcript-collapsed { grid-template-columns: 62px minmax(210px, 240px) 5px minmax(180px, 1fr) 0 36px; }
+}
