@@ -10,14 +10,15 @@ export function Panel({ title, chip, actions, className = "", children, label, d
   title: string; chip?: React.ReactNode; actions?: React.ReactNode; className?: string; children: React.ReactNode; label?: string; disabled?: boolean;
 }) {
   const expand = useContext(PanelExpand);
+  const [scrolled, setScrolled] = useState(false);
   return (
-    <section className={"pc-panel " + className} aria-label={label || title}>
+    <section className={"pc-panel " + className + (scrolled ? " pc-scrolled" : "")} aria-label={label || title}>
       <div className="pc-head">
         <h2>{title}</h2>
         {chip !== undefined && chip !== null && chip !== "" && <span className="pc-chip">{chip}</span>}
         <span className="pc-head-end">{actions}{expand}</span>
       </div>
-      <div className="pc-body"><fieldset className="pc-fields" disabled={disabled}>{children}</fieldset></div>
+      <div className="pc-body" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}><fieldset className="pc-fields" disabled={disabled}>{children}</fieldset></div>
     </section>
   );
 }
