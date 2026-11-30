@@ -347,6 +347,9 @@ function App() {
   const [paddingDraft, setPaddingDraft] = useState<number | null>(null);
   const [clipPane, setClipPane] = useState("design");
   const [rangeIn, setRangeIn] = useState<number | null>(null);
+  // O marks out; without it the range runs from I to the playhead (as before).
+  const [rangeOut, setRangeOut] = useState<number | null>(null);
+  const clearRange = () => { setRangeIn(null); setRangeOut(null); };
   const well = useRef<HTMLDivElement>(null);
   const seekGeneration=useRef(0);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
@@ -455,6 +458,12 @@ function App() {
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
   const total = p ? duration(p) : 0;
+  const markRange = rangeIn === null ? null : { start: Math.min(rangeIn, rangeOut ?? time), end: Math.max(rangeIn, rangeOut ?? time) };
+  async function cutMarked() {
+    if (!markRange || markRange.end <= markRange.start) return;
+    const r = await edit({ type: "cutRange", start: markRange.start, end: markRange.end, ripple: true });
+    if (r) { clearRange(); seek(markRange.start); }
+  }
   const cursorVersion = useCursorTracks(p ?? undefined, (m, a) => window.nami.call(m, a));
   const hasScreenClips = !!p && screenClips(p).length > 0;
   const selectedZoom = p?.zooms?.find((z) => z.id === selected);
@@ -511,10 +520,37 @@ function App() {
     : id === "zoom" && !hasScreenClips ? "Needs a screen recording on the timeline. Click to see how to add one."
     : undefined;
   const [railTip, setRailTip] = useState<{ x: number; y: number; label: string; key: string; text: string } | null>(null);
-  const showRailTip = (el: HTMLElement, label: string, key: string, text: string) => {
-    const r = el.getBoundingClientRect();
-    setRailTip({ x: Math.round(r.right + 8), y: Math.round(r.top + r.height / 2 - 18), label, key, text });
-  };
+  // One tooltip look for the rail and every [data-tip] control: name, key, one line.
+  useEffect(() => {
+    let shown: Element | null = null;
+    const over = (e: MouseEvent) => {
+      const el = (e.target as HTMLElement).closest?.("[data-tip]") as HTMLElement | null;
+      if (el === shown) return;
+      shown = el;
+      if (!el) { setRailTip(null); return; }
+      const r = el.getBoundingClientRect(), below = r.top < 120, side = el.dataset.tipSide === "right";
+      setRailTip({
+        x: Math.round(side ? r.right + 8 : Math.min(r.left, innerWidth - 280)),
+        y: Math.round(side ? r.top + r.height / 2 - 18 : below ? r.bottom + 6 : r.top - 52),
+        label: el.dataset.tip!, key: el.dataset.keys || "", text: el.dataset.more || "",
+      });
+    };
+    const leave = () => { shown = null; setRailTip(null); };
+    const focus = (e: FocusEvent) => { const el = e.target as HTMLElement; if (el.matches?.("[data-tip]:focus-visible")) over({ target: el } as unknown as MouseEvent); else if (shown) leave(); };
+    // A mouse click doesn't leave focus on a button, switch, tab or slider, so Space and the shortcuts keep working.
+    const click = (e: MouseEvent) => {
+      if (e.detail === 0) return;
+      const a = document.activeElement as HTMLElement | null;
+      if (a && a.matches("button, [role=button], [role=switch], [role=tab], input[type=range], input[type=checkbox], input[type=radio]")
+        && !a.closest("details, [role=menu], [role=dialog], .modal, .st, .export-queue, .sp-menu, .editor-context-menu, .view-more-menu")) a.blur();
+    };
+    document.addEventListener("mouseover", over);
+    document.addEventListener("mouseleave", leave);
+    document.addEventListener("mousedown", leave, true);
+    document.addEventListener("click", click);
+    document.addEventListener("focusin", focus);
+    return () => { document.removeEventListener("focusin", focus); document.removeEventListener("mouseover", over); document.removeEventListener("mouseleave", leave); document.removeEventListener("mousedown", leave, true); document.removeEventListener("click", click); };
+  }, []);
   function railOpen(id: string) {
     if (narrow && drawer && right === id) { closePanels(); return; }
     if (expanded && expanded !== "panel") setExpanded("");
@@ -976,12 +1012,10 @@ function App() {
         settingsPanel
       )
         return;
-      if (
-        (e.target as HTMLElement).matches(
-          "input,textarea,select,[role=separator],[contenteditable=true]",
-        )
-      )
-        return;
+      // Typing in a field keeps every key. A focused slider keeps its arrows; switches and checkboxes keep Space.
+      const target = e.target as HTMLElement;
+      if (typingIn(target)) return;
+      if (target.matches("input[type=range]") && /^(Arrow|Home|End|Page)/.test(e.key)) return;
       if (
         (e.target as HTMLElement).closest(
           "[contenteditable=true],.modal,[role=dialog],[data-review-ui]",
@@ -999,12 +1033,37 @@ function App() {
       }
       if (busy && e.key !== " ") return;
       if (e.code === "Space") {
-        // Let focused controls perform their native Space action on keyup.
-        if (e.defaultPrevented || (e.target as HTMLElement).closest(
-          "button,summary,a[href],[role=button],[role=checkbox],[role=switch]",
-        )) return;
+        // Space plays, unless a switch or checkbox has keyboard focus (it toggles that).
+        if (e.defaultPrevented || target.closest("[role=switch],[role=checkbox],input[type=checkbox],a[href]")) return;
         e.preventDefault();
         if (!e.repeat) setPlaying((v) => !v);
+        return;
+      }
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+      if (plain && !e.shiftKey && (e.key === "i" || e.key === "o" || e.key === "x" || e.key === "q" || e.key === "w")) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (e.key === "i") { setRangeIn(time); setRangeOut(null); }
+        else if (e.key === "o") { setRangeOut(time); if (rangeIn === null) setRangeIn(0); }
+        else if (e.key === "x") clearRange();
+        else if (clip && time > clip.start && time < clip.start + clip.duration) {
+          // Q / W: trim the selected clip's start / end to the playhead (linked tracks follow).
+          const speed = clip.speed ?? 1;
+          void edit({ type: "patch", id: clip.id, value: e.key === "q"
+            ? { start: time, in: clip.in + Math.round((time - clip.start) * speed), duration: clip.start + clip.duration - time }
+            : { duration: time - clip.start } });
+        }
+        return;
+      }
+      if ((e.key === "Backspace" || e.key === "Delete") && markRange && markRange.end > markRange.start && !words.length) {
+        e.preventDefault();
+        if (!e.repeat) void cutMarked();
+        return;
+      }
+      if (e.shiftKey && plain && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        seek(time + (e.key === "ArrowLeft" ? -1_000_000 : 1_000_000));
+        return;
       }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "t") {
         e.preventDefault();
@@ -1097,6 +1156,10 @@ function App() {
     activeLayout,
     transcriptFolded,
     p?.id,
+    rangeIn,
+    rangeOut,
+    markRange?.start,
+    markRange?.end,
   ]);
   useEffect(() => {
     if (state.workspace)
@@ -1290,7 +1353,7 @@ function App() {
               send("history", { direction: "undo", revision: p?.revision })
             }
             disabled={!state.canUndo || busy}
-            title={lastChange ? `Undo “${lastChange.summary}” (${lastChange.author.kind === "agent" ? lastChange.author.client : "you"})` : "Undo"}
+            aria-label="Undo" data-tip="Undo" data-keys="⌘Z" data-more={lastChange ? `“${lastChange.summary}” (${lastChange.author.kind === "agent" ? lastChange.author.client : "you"})` : undefined}
           >
             <Icon name="undo" />
           </button>
@@ -1299,7 +1362,7 @@ function App() {
               send("history", { direction: "redo", revision: p?.revision })
             }
             disabled={!state.canRedo || busy}
-            title="Redo"
+            aria-label="Redo" data-tip="Redo" data-keys="⇧⌘Z"
           >
             <span className="flip">
               <Icon name="undo" />
@@ -1461,11 +1524,8 @@ function App() {
                       aria-label={label}
                       aria-keyshortcuts={`Meta+${index + 1}`}
                       data-shortcut={key}
-                      onMouseEnter={(e) => showRailTip(e.currentTarget, label, key, why || what)}
-                      onMouseLeave={() => setRailTip(null)}
-                      onFocus={(e) => e.currentTarget.matches(":focus-visible") && showRailTip(e.currentTarget, label, key, why || what)}
-                      onBlur={() => setRailTip(null)}
-                      onClick={() => { setRailTip(null); railOpen(id); }}
+                      data-tip={label} data-keys={key} data-more={why || what} data-tip-side="right"
+                      onClick={() => railOpen(id)}
                     >
                       <Icon name={icon} />
                       <span>{label}</span>
@@ -1485,7 +1545,7 @@ function App() {
             {railTip && (
               <div className="rail-tip" role="tooltip" style={{ left: railTip.x, top: railTip.y }}>
                 <b>{railTip.label}</b>{railTip.key && <> <kbd>{railTip.key}</kbd></>}
-                <small>{railTip.text}</small>
+                {railTip.text && <small>{railTip.text}</small>}
               </div>
             )}
             <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
@@ -1494,7 +1554,7 @@ function App() {
               onCollapse={foldTranscript}
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
-              timelineRange={rangeIn!==null?{start:Math.min(rangeIn,time),end:Math.max(rangeIn,time)}:null}/>
+              timelineRange={markRange}/>
             {!transcriptFolded && <Splitter
               label="Transcript panel width"
               reverse
@@ -1621,6 +1681,7 @@ function App() {
                   </button>
                   <button
                     className="play"
+                    data-tip="Play / pause" data-keys="Space" data-more="← → one frame · ⇧← ⇧→ one second"
                     disabled={!total}
                     onClick={() => {
                       if (time >= total) setTime(0);
@@ -1921,7 +1982,7 @@ function App() {
                   setSide={setZoomSide}
                   edit={edit}
                   busy={busy}
-                  range={rangeIn !== null && time !== rangeIn ? { start: Math.min(rangeIn, time), end: Math.max(rangeIn, time) } : null}
+                  range={markRange && markRange.end > markRange.start ? markRange : null}
                   addZoom={addZoomAtPlayhead}
                   select={setSelected}
                 />
@@ -2162,7 +2223,7 @@ function App() {
                   aria-label="Timeline tool"
                 >
                   <button
-                    title="Select (Ctrl+A)"
+                    data-tip="Select" data-keys="Esc" data-more="Pick, move and trim clips"
                     aria-label="Select tool"
                     aria-pressed={timelineTool === "select"}
                     onClick={() => setTimelineTool("select")}
@@ -2170,7 +2231,7 @@ function App() {
                     <Icon name="pointer" size={16} />
                   </button>
                   <button
-                    title="Blade (Ctrl+B or ⌘B)"
+                    data-tip="Blade" data-keys="⌘B" data-more="Click a clip to cut it there"
                     aria-label="Blade tool"
                     aria-pressed={timelineTool === "blade"}
                     onClick={() => setTimelineTool("blade")}
@@ -2201,6 +2262,7 @@ function App() {
                 <span className="muted">{p?.clips.length || 0} clips</span>
                 <button
                   disabled={busy || (selectedLayout || defaultLayoutSelected ? !canSplitLayout : !clip)}
+                  data-tip="Split at playhead" data-keys="S" data-more="Mark in I · Mark out O · cut the range ⌫ · trim to playhead Q W"
                   onClick={() =>
                     selectedLayout || defaultLayoutSelected
                       ? splitLayout(selectedLayout, time)
@@ -2211,6 +2273,7 @@ function App() {
                 </button>
                 <button
                   disabled={(!clip && !selectedLayout) || busy}
+                  aria-label="Delete" data-tip="Delete" data-keys="⌫" data-more="Duplicate ⌘D · undo ⌘Z"
                   onClick={() =>
                     edit(
                       selectedLayout
@@ -2239,27 +2302,20 @@ function App() {
                 <button
                   disabled={!p || busy}
                   className={rangeIn !== null ? "active" : ""}
-                  onClick={() => setRangeIn(time)}
+                  data-tip="Mark in" data-keys="I" data-more="Mark out O · X clears the range"
+                  onClick={() => { setRangeIn(time); setRangeOut(null); }}
                 >
                   Mark in
                 </button>
                 <button
-                  disabled={rangeIn === null || time <= rangeIn || busy}
-                  onClick={() => {
-                    if (rangeIn !== null)
-                      void edit({
-                        type: "cutRange",
-                        start: rangeIn,
-                        end: time,
-                        ripple: true,
-                      });
-                    setRangeIn(null);
-                  }}
+                  disabled={!markRange || markRange.end <= markRange.start || busy}
+                  data-tip="Cut the range" data-keys="⌫" data-more="Removes I…O and closes the gap"
+                  onClick={() => void cutMarked()}
                 >
-                  Cut to playhead
+                  Cut range
                 </button>
                 {rangeIn !== null && (
-                  <button title="Clear range" onClick={() => setRangeIn(null)}>
+                  <button aria-label="Clear range" data-tip="Clear range" data-keys="X" onClick={clearRange}>
                     ×
                   </button>
                 )}
@@ -2316,11 +2372,11 @@ function App() {
                   )}
                   {p?.removedMedia?.filter(c=>!c.parentId).map(c=><button key={c.id} className="timeline-cut-marker"
                     style={{left:144+seconds(c.at)*zoom}} aria-label="Cut here. Click to jump, right-click to restore"
-                    onMouseEnter={e=>{const r=e.currentTarget.getBoundingClientRect();setRailTip({x:Math.round(r.right+6),y:Math.round(r.top),label:"Cut here",key:"",text:"Click to jump · Right-click to restore"});}}
-                    onMouseLeave={()=>setRailTip(null)}
-                    onClick={e=>{e.stopPropagation();setRailTip(null);seek(c.at);}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();setRailTip(null);setContext({x:e.clientX,y:e.clientY,cutId:c.id});}}>
+                    data-tip="Cut here" data-more="Click to jump · Right-click to restore" data-tip-side="right"
+                    onClick={e=>{e.stopPropagation();seek(c.at);}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();setContext({x:e.clientX,y:e.clientY,cutId:c.id});}}>
                     <i className="cut-notch" aria-hidden="true"/>
                   </button>)}
+                  {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
                 </div>
                 {!!p?.captions?.length && (
@@ -2540,12 +2596,12 @@ function App() {
                 {transcriptRange && rangeIn===null && <div className="timeline-range transcript-timeline-range"
                   style={{left:144+seconds(transcriptRange.start)*zoom,width:seconds(transcriptRange.end-transcriptRange.start)*zoom}}/>}
 
-                {rangeIn !== null && (
+                {markRange && (
                   <div
                     className="timeline-range"
                     style={{
-                      left: 144 + seconds(Math.min(rangeIn, time)) * zoom,
-                      width: seconds(Math.abs(time - rangeIn)) * zoom,
+                      left: 144 + seconds(markRange.start) * zoom,
+                      width: seconds(markRange.end - markRange.start) * zoom,
                     }}
                   />
                 )}
@@ -2643,7 +2699,7 @@ function App() {
                 <div className="track-label">
                   <ZoomIcon size={14} />
                   <span>Zoom</span>
-                  <button title="Add zoom at playhead (Z)" aria-label="Add zoom at playhead" disabled={busy} onClick={addZoomAtPlayhead}>+</button>
+                  <button data-tip="Add zoom at playhead" data-keys="Z" aria-label="Add zoom at playhead" disabled={busy} onClick={addZoomAtPlayhead}>+</button>
                 </div>
                 <ZoomLaneBlocks project={p} zoom={zoom} selected={selected} busy={busy} cutMode={timelineTool === "blade"}
                   panelOpen={right === "zoom"} select={openZoom} edit={edit} />
@@ -2825,6 +2881,12 @@ function App() {
       )}
     </div>
   );
+}
+/** Typing in a field: every key belongs to it (sliders, switches and checkboxes are not fields). */
+function typingIn(el: HTMLElement) {
+  if (el.closest("[contenteditable=true], .modal, [role=dialog], [data-review-ui]")) return true;
+  if (el.matches("textarea, select, [role=separator]")) return true;
+  return el.matches("input") && !el.matches("input[type=range], input[type=checkbox], input[type=radio], input[type=button], input[type=color]");
 }
 /** Clip › Transitions: In = None / Fade / Slide / Wipe (+ direction, duration); Fade out. Fade writes fadeIn. */
 function ClipTransitions({ clip, patch }: { clip: Clip; patch: (v: Partial<Clip>) => unknown }) {

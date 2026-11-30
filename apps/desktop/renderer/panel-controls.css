@@ -198,3 +198,5 @@
 .editor-theme .transcript-collapsed-rail button.transcript-cc { box-sizing: border-box; width: 28px; height: 22px; min-height: 0; padding: 0; margin: 0; font-size: 9px; font-weight: 700; letter-spacing: .3px; border-radius: 5px; background: transparent; border: 1px solid #ffffff2a; color: #cfcfd4; display: flex; align-items: center; justify-content: center; }
 .editor-theme .transcript-collapsed-rail button.transcript-cc:hover { border-color: #ffffff55; color: #fff; }
 .transcript-collapsed-rail .transcript-strip-label { writing-mode: vertical-rl; font-size: 11px; color: #a8a8b0; letter-spacing: .3px; margin-top: 8px; white-space: nowrap; }
+/* The I…O range on the ruler. */
+.timeline .ruler .ruler-range { position: absolute; top: 0; bottom: 0; background: #ef646133; border-left: 1px solid #ef6461; border-right: 1px solid #ef6461; pointer-events: none; z-index: 1; }
