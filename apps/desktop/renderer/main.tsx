@@ -1275,6 +1275,12 @@ function App() {
             </div>
           )}
         </div>
+        {p && !home && !overview && (
+          <button className="topbar-record" disabled={busy} title="Record a take for the selected scene"
+            onClick={() => { setPlaying(false); setReviewTake(""); setRecord(true); }}>
+            <i aria-hidden="true" />Record
+          </button>
+        )}
         <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
       </header>
       <div className="workspace-shell">

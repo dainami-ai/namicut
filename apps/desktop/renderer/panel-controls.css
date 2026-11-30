@@ -137,3 +137,20 @@
 .rail-tip kbd { font: inherit; font-size: 10px; color: #9a9aa2; border: 1px solid #ffffff24; border-radius: 4px; padding: 0 4px; line-height: 14px; }
 .rail-tip small { display: block; color: #a8a8b0; font-size: 11px; margin-top: 2px; }
 .editor-theme .inspector .pc-btns > button kbd { margin-left: 2px; }
+/* Top bar: ● Record beside Export (same height; the top bar's own gap on both sides). */
+.topbar .topbar-record { flex: none; box-sizing: border-box; height: 34px; padding: 0 14px; border-radius: 9px; background: #2a2a2d; border: 1px solid #ffffff1a; color: #fff; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.topbar .topbar-record:hover:not(:disabled) { background: #343438; }
+.topbar .topbar-record i { width: 9px; height: 9px; border-radius: 50%; background: #ef6461; }
+/* Scenes: the scene's spoken line and "+ Record a take" in every scene. */
+.sp .sp-line { margin: 0 8px 8px 34px; padding: 6px 8px; border-left: 2px solid #ef646166; font-size: 11px; line-height: 15px; color: #bdbdc5; background: #1f1f22; border-radius: 0 6px 6px 0; }
+.sp .sp-takes .sp-rec-take { width: 100%; }
+/* Scenes: a record button on every scene row (open or closed), left of the chevron. */
+.editor-theme .sp .sp-row button.sp-rec-dot { flex: none; box-sizing: border-box; width: 24px; height: 24px; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 6px; background: transparent; display: flex; align-items: center; justify-content: center; }
+.editor-theme .sp .sp-row button.sp-rec-dot:hover:not(:disabled) { background: #ffffff14; }
+.sp .sp-row .sp-rec-dot i { width: 8px; height: 8px; border-radius: 50%; background: #ef6461; }
+/* It sits on the title line (level with the title, left of the chevron), so the take count below keeps the full width. */
+.sp .sp-row { position: relative; }
+.sp .sp-row .sp-name-row { padding-right: 32px; }
+.editor-theme .sp .sp-row button.sp-rec-dot { position: absolute; right: 32px; top: calc(50% - 21px); }
+.editor-theme .sp .sp-takes button.sp-arch.sp-rec-take { align-self: stretch; width: auto; border: 1px solid #ffffff1a; background-color: #1c1c1f; margin: 4px 8px 8px; color: #eee; }
+.editor-theme .sp .sp-takes button.sp-arch.sp-rec-take:hover:not(:disabled) { background-color: #26262a; }
