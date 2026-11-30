@@ -505,16 +505,19 @@ function App() {
     ? layoutGaps(p, total).find(g => time >= g.start && time < g.start + g.duration)
     : undefined);
   const canSplitLayout = !!layoutCutRange && time > layoutCutRange.start && time < layoutCutRange.start + layoutCutRange.duration;
-  const layoutTarget = selectedLayout;
+  // The Layout panel shows the selected section; with a screen/camera picked on the video it shows the section there.
+  const pickedSource = !!p && right === "layout" && !!selected && p.clips.some((c) => c.id === selected && (c.trackId === "video" || c.trackId === "camera"));
+  const panelLayout = selectedLayout ?? (pickedSource ? p!.layouts?.find((l) => layoutCursor >= l.start && layoutCursor < l.start + l.duration) : undefined);
+  const layoutTarget = panelLayout;
   const canvas = p ? evaluatedCanvas(p, time) : undefined;
   const gap = p
     ? layoutGaps(p, total).find(
         (g) => layoutCursor >= g.start && layoutCursor < g.start + g.duration,
       )
     : undefined;
-  const layoutStart = selectedLayout?.start ?? gap?.start ?? layoutCursor;
-  const layoutEnd = selectedLayout
-    ? selectedLayout.start + selectedLayout.duration
+  const layoutStart = panelLayout?.start ?? gap?.start ?? layoutCursor;
+  const layoutEnd = panelLayout
+    ? panelLayout.start + panelLayout.duration
     : gap
       ? gap.start + gap.duration
       : layoutStart;
@@ -559,7 +562,7 @@ function App() {
     resetBackground = false,
   ) {
     if (!p) return;
-    const target = override === undefined ? selectedLayout : override;
+    const target = override === undefined ? panelLayout : override;
     if (target) {
       if (time < target.start || time >= target.start + target.duration)
         seek(target.start);
@@ -1488,7 +1491,12 @@ function App() {
                       disabled={review || playing || busy}
                       patch={patchVisual}
                       select={(id) => {
-                        if (!review) setSelected(id);
+                        if (review) return;
+                        setSelected(id); setMulti([]); setWords([]);
+                        // Screen/camera are placed by Layout; graphics and overlays are edited in Clip.
+                        const c = p.clips.find((c) => c.id === id);
+                        if (c && (c.trackId === "video" || c.trackId === "camera")) { setLayoutCursor(time); openPanel("layout"); }
+                        else if (c) openPanel("properties");
                       }}
                     />
                   </div>
@@ -1845,7 +1853,14 @@ function App() {
               )}
               {right === "layout" && p && hasVisualClips && (
                 <LayoutPanel
-                  key={p.id + ":" + (selectedLayout?.id || layoutStart)}
+                  key={p.id + ":" + (panelLayout?.id || layoutStart)}
+                  onCrop={(id) => {
+                    const c = p.clips.find((c) => c.id === id);
+                    if (!c) return;
+                    setSelected(id); setMulti([]); setPlaying(false);
+                    if (time < c.start || time >= c.start + c.duration) seek(Math.max(c.start, layoutStart));
+                    requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("namicut:crop", { detail: id }))));
+                  }}
                   project={p}
                   target={layoutTarget}
                   start={layoutStart}
@@ -1858,10 +1873,10 @@ function App() {
                     changeLayout(value, undefined, reset)
                   }
                   resetBackground={async () => {
-                    if (selectedLayout)
+                    if (panelLayout)
                       return edit({
                         type: "layoutBackgroundReset",
-                        id: selectedLayout.id,
+                        id: panelLayout.id,
                       });
                   }}
                 />

@@ -180,6 +180,7 @@ export function LayoutPanel({
   change,
   resetBackground,
   busy,
+  onCrop,
 }: {
   project: Project;
   target?: LayoutSegment;
@@ -194,6 +195,8 @@ export function LayoutPanel({
   ) => Promise<any>;
   resetBackground: () => Promise<any>;
   busy: boolean;
+  /** Start the on-video crop for this clip (Crop screen / Crop camera). */
+  onCrop?: (clipId: string) => void;
 }) {
   const { width: W, height: H } = project.canvas,
     portrait = isPortrait(project.canvas),
@@ -237,6 +240,15 @@ export function LayoutPanel({
   const position = (options as LayoutSegment).position || defaultBubble(portrait);
   const spots = bubbleSpots(portrait);
   const sameKind = (project.layouts || []).filter((l) => l.kind && l.kind === target?.kind).length;
+  // Reset and Apply to all, on a chosen Screen + camera or Side by side section.
+  const optionButtons = target?.kind && (
+    <div className="pc-btns fit layout-group-actions">
+      <button disabled={target.position === undefined && target.cameraFirst === undefined && target.split === undefined}
+        onClick={() => change({ position: undefined, cameraFirst: undefined, split: undefined })}>Reset</button>
+      <button disabled={sameKind < 2} title={`Use this ${kind === "side" ? "side and split" : "position"} in every ${kindLabel(target.kind, portrait)} section`}
+        onClick={() => edit({ type: "layoutApplyAll", id: target.id })}>Apply to all sections</button>
+    </div>
+  );
   return (
     <Panel title="Layout" chip={`${tc(start)} – ${tc(end)}`} className="layout-panel kinds" disabled={busy}>
       <p className="pc-why">
@@ -259,63 +271,59 @@ export function LayoutPanel({
           </button>
         ))}
       </div>
-      {kind && frame && kind !== "screen" && (
-        <Section title="Camera">
-          {kind === "bubble" && (
-            <>
-              <div className="pc-row pc-spots">
-                <span className="pc-l1"><span className="pc-label">Position</span></span>
-                <div className={"bubble-spots" + (portrait ? " portrait" : "")} role="group" aria-label="Camera position">
-                  {[0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => {
-                    const spot = spots.find((s) => s.x === col / 2 && Math.round(s.y * 100) === Math.round([0, portrait ? 0.55 : 0.5, 1][row] * 100));
-                    const label = ["Top", portrait ? "Under the screen" : "Middle", "Bottom"][row] + " " + ["left", "centre", "right"][col];
-                    return spot ? (
-                      <button key={label} aria-label={label} title={label}
-                        aria-pressed={Math.abs(position.x - spot.x) < 0.01 && Math.abs(position.y - spot.y) < 0.01}
-                        onClick={() => adjust({ position: spot })}><i /></button>
-                    ) : <span key={label} />;
-                  }))}
-                </div>
+      <Section title="Camera" reason={!kind || kind === "screen" || !can.camera ? "No camera in this layout" : undefined}>
+        {kind === "bubble" && (
+          <>
+            <div className="pc-row pc-spots">
+              <span className="pc-l1"><span className="pc-label">Position</span></span>
+              <div className={"bubble-spots" + (portrait ? " portrait" : "")} role="group" aria-label="Camera position">
+                {[0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => {
+                  const spot = spots.find((s) => s.x === col / 2 && Math.round(s.y * 100) === Math.round([0, portrait ? 0.55 : 0.5, 1][row] * 100));
+                  const label = ["Top", portrait ? "Under the screen" : "Middle", "Bottom"][row] + " " + ["left", "centre", "right"][col];
+                  return spot ? (
+                    <button key={label} aria-label={label} title={label}
+                      aria-pressed={Math.abs(position.x - spot.x) < 0.01 && Math.abs(position.y - spot.y) < 0.01}
+                      onClick={() => adjust({ position: spot })}><i /></button>
+                  ) : <span key={label} />;
+                }))}
               </div>
-              <ChoiceRow label="Shape" value={style.cameraShape || "rounded"} options={[["rounded", "Rounded"], ["circle", "Circle"]]}
-                onPick={(cameraShape) => styleChange({ cameraShape })} />
-              <NumberRow label="Size" value={style.cameraSize ?? 1} def={1} {...units.percent()} spec={{ min: SIZE_RANGE[0], max: SIZE_RANGE[1], step: 0.01 }}
-                onCommit={(cameraSize) => styleChange({ cameraSize })}
-                hint="Shape and size apply to every section. Drag the camera on the preview to move it." />
-            </>
-          )}
-          {kind === "side" && (
-            <>
-              <ChoiceRow label="Side" value={!!(options as LayoutSegment).cameraFirst}
-                options={[true, false].map((first) => [first, portrait ? (first ? "Top" : "Bottom") : first ? "Left" : "Right"] as [boolean, string])}
-                onPick={(first) => adjust({ cameraFirst: first || undefined })} />
-              <NumberRow label="Split" value={(options as LayoutSegment).split ?? defaultSplit} def={defaultSplit} {...units.percent()}
-                spec={{ min: SPLIT_RANGE[0], max: SPLIT_RANGE[1], step: 0.01 }}
-                onCommit={(split) => adjust({ split: Math.abs(split - defaultSplit) < 1e-9 ? undefined : split })} />
-            </>
-          )}
-          {cameraStill && (
-            <div className="pc-row pc-face face-row">
-              <span className="pc-l1"><span className="pc-label">Face</span><small>Click it to keep it in frame</small></span>
-              <FacePicker still={cameraStill} focus={style.cameraFocus ?? DEFAULT_CAMERA_FOCUS} onPick={(cameraFocus) => styleChange({ cameraFocus })} />
             </div>
-          )}
-          {target?.kind && kind !== "camera" && (
-            <div className="pc-btns fit layout-group-actions">
-              <button disabled={target.position === undefined && target.cameraFirst === undefined && target.split === undefined}
-                onClick={() => change({ position: undefined, cameraFirst: undefined, split: undefined })}>Reset</button>
-              <button disabled={sameKind < 2} title={`Use this ${kind === "side" ? "side and split" : "position"} in every ${kindLabel(kind, portrait)} section`}
-                onClick={() => edit({ type: "layoutApplyAll", id: target.id })}>Apply to all sections</button>
-            </div>
-          )}
-        </Section>
-      )}
-      {target && target.start > 0 && (target.kind || !legacy) && (
-        <Section title="Transition in">
-          <ChoiceRow label="Move" value={target.transitionIn || "glide"} options={[["glide", "Glide"], ["cut", "Cut"]]}
-            onPick={(v) => change({ transitionIn: v === "glide" ? undefined : "cut" })} />
-        </Section>
-      )}
+            <ChoiceRow label="Shape" value={style.cameraShape || "rounded"} options={[["rounded", "Rounded"], ["circle", "Circle"]]}
+              onPick={(cameraShape) => styleChange({ cameraShape })} />
+            <NumberRow label="Size" value={style.cameraSize ?? 1} def={1} {...units.percent()} spec={{ min: SIZE_RANGE[0], max: SIZE_RANGE[1], step: 0.01 }}
+              onCommit={(cameraSize) => styleChange({ cameraSize })}
+              hint="Shape and size apply to every section. Drag the camera on the preview to move it." />
+          </>
+        )}
+        {cameraStill && kind && kind !== "screen" && (
+          <div className="pc-row pc-face face-row">
+            <span className="pc-l1"><span className="pc-label">Face</span><small>Click it to keep it in frame</small></span>
+            <FacePicker still={cameraStill} focus={style.cameraFocus ?? DEFAULT_CAMERA_FOCUS} onPick={(cameraFocus) => styleChange({ cameraFocus })} />
+          </div>
+        )}
+        {target?.kind === "bubble" && kind === "bubble" && optionButtons}
+      </Section>
+      <Section title="Crop">
+        <div className="pc-btns">
+          <button disabled={!screenSource.clip || !onCrop} title={screenSource.clip ? "Drag on the video to crop the screen" : "No screen in this section"}
+            onClick={() => screenSource.clip && onCrop?.(screenSource.clip.id)}>Crop screen</button>
+          <button disabled={!cameraSource.clip || !onCrop} title={cameraSource.clip ? "Drag on the video to crop the camera" : "No camera in this section"}
+            onClick={() => cameraSource.clip && onCrop?.(cameraSource.clip.id)}>Crop camera</button>
+        </div>
+      </Section>
+      <Section title={portrait ? "Stacked" : "Side by side"} reason={kind === "side" ? undefined : `Only for ${kindLabel("side", portrait)} sections.`}>
+        <ChoiceRow label={portrait ? "Camera position" : "Camera side"} value={kind === "side" ? !!(options as LayoutSegment).cameraFirst : null}
+          options={[true, false].map((first) => [first, portrait ? (first ? "Top" : "Bottom") : first ? "Left" : "Right"] as [boolean, string])}
+          onPick={(first) => adjust({ cameraFirst: first || undefined })} />
+        <NumberRow label="Split" value={kind === "side" ? (options as LayoutSegment).split ?? defaultSplit : defaultSplit} def={defaultSplit} {...units.percent()}
+          spec={{ min: SPLIT_RANGE[0], max: SPLIT_RANGE[1], step: 0.01 }}
+          onCommit={(split) => adjust({ split: Math.abs(split - defaultSplit) < 1e-9 ? undefined : split })} />
+        {target?.kind === "side" && optionButtons}
+      </Section>
+      <Section title="Transition in" reason={!target || legacy ? "Pick a layout for this section first." : target.start === 0 ? "First section: nothing to move from." : undefined}>
+        <ChoiceRow value={target && target.start > 0 ? target.transitionIn || "glide" : null} options={[["glide", "Glide"], ["cut", "Cut"]]}
+          onPick={(v) => change({ transitionIn: v === "glide" ? undefined : "cut" })} />
+      </Section>
       {hasBackgroundOverride(target) && (
         <p className="pc-why">
           This section has its own background from an earlier version.{" "}
