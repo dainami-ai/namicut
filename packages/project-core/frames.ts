@@ -22,6 +22,22 @@ export function frameTime(range: FrameRange, fps: number, index: number): number
   return range.start + Math.round((index * 1e6) / fps);
 }
 
+/** Index of the frame on the timeline's fps grid that is showing at `time`: the last n with frameTime(n) ≤ time. */
+export function frameIndexAt(time: number, fps: number): number {
+  let n = Math.max(0, Math.floor((time * fps) / 1e6));
+  while (n > 0 && Math.round((n * 1e6) / fps) > time) n--;
+  while (Math.round(((n + 1) * 1e6) / fps) <= time) n++;
+  return n;
+}
+
+/** Move `delta` whole frames on the grid (frame n at round(n × 1e6 / fps)), never by adding a rounded frame length,
+ * which drifts. Between two frames, -1 goes to the start of the frame showing. Never before 0. */
+export function stepFrame(time: number, fps: number, delta: number): number {
+  const n = frameIndexAt(time, fps),
+    onFrame = Math.round((n * 1e6) / fps) === time;
+  return Math.round((Math.max(0, n + delta + (delta < 0 && !onFrame ? 1 : 0)) * 1e6) / fps);
+}
+
 /** Exact bytes of `frames` raw yuv420p frames at width×height. */
 export function rawFrameBytes(width: number, height: number, frames: number): number {
   return width * height * 1.5 * frames;

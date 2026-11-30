@@ -145,7 +145,12 @@ test("saved senders: Save needs a passing test of these exact settings; keys are
   assert.equal((await store.get("renamed")).apps.length, 2, "renaming or changing apps needs no new test");
   await assert.rejects(store.save({ ...s, url: good.url.replace("publish", "other") }), /Send a test first/, "a new address needs a new test");
   const offline: Vault = { ...vault, available: () => false };
-  await assert.rejects(new SenderStore(await fs.mkdtemp(path.join(os.tmpdir(), "nami-s2-")), offline).test(s, "k").then(() => new SenderStore(dir, offline).save({ ...s, id: "s9" }, "k")), /Send a test first|keychain/);
+  // No keychain: the test may pass, but Save refuses in plain words and nothing is written.
+  const offDir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-s2-"));
+  const offStore = new SenderStore(offDir, offline);
+  assert.equal((await offStore.test({ ...s, id: "s9" }, "very-secret")).ok, true);
+  await assert.rejects(offStore.save({ ...s, id: "s9" }, "very-secret"), /The Mac keychain isn't available, so NamiCut can't store the key safely/);
+  assert.deepEqual(await offStore.list(), [], "nothing saved without the keychain");
   // A brand-new sender has no id: the test and the save must still match up.
   const fresh = { kind: "custom", name: "New one", url: good.url, authKind: "bearer", apps: ["tiktok"] };
   assert.equal((await store.test(fresh, "other-key")).ok, true);

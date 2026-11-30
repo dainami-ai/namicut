@@ -3,13 +3,14 @@ import type { PublishDraft } from "../../../packages/project-core/home-types";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { PAGE_APPS, blockText, type Block, type PageApp } from "../../../packages/project-core/page";
 import {
-  APP_RULES, LETTERS, addCover, appName, applyPackOps, isEmptyPack, mergePack, packText, shapeFrom, startPack,
+  APP_RULES, COMMENT_MAX, LETTERS, addCover, appName, applyPackOps, isEmptyPack, mergePack, packText, shapeFrom, startPack,
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
 import { PageEditor, PageNotices, usePopup, useSaved, type DocKind, type MenuItem } from "./page-blocks";
 import { usePublishing, SendCard, PostedCard, ReviewDialog, sentBadge, type ReviewView } from "./publish-review";
 import type { Post } from "../../../packages/project-core/posts";
 import "./publish-pack.css";
+import { AppIcon } from "./app-logos";
 
 /* ---------- The pack document ---------- */
 
@@ -30,11 +31,6 @@ export function usePack(projectId: string) {
 
 /* ---------- Small pieces ---------- */
 
-const ICON: Record<PageApp, [string, string]> = {
-  youtube: ["▶", "yt"], tiktok: ["♪", "tt"], instagram: ["◎", "ig"], facebook: ["f", "fb"],
-  linkedin: ["in", "li"], x: ["𝕏", "x"], threads: ["@", "th"], pinterest: ["P", "pi"],
-};
-const AppIcon = ({ app }: { app: PageApp }) => <span className={`pack-pic ${ICON[app][1]}`} aria-hidden="true">{ICON[app][0]}</span>;
 const time = (us: number) => `${Math.floor(us / 6e7)}:${String(Math.floor(us / 1e6) % 60).padStart(2, "0")}`;
 const size = (n = 0) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.ceil(n / 1000)} KB`);
 const fileName = (r: ExportRecord) => r.path.split("/").at(-1) || r.path;
@@ -250,6 +246,12 @@ function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: (ops: PackOp
             <label className="pack-field">
               <span>Link</span>
               <input value={a.extra?.link ?? ""} maxLength={2000} placeholder="https://…" onChange={(e) => set({ extra: { ...a.extra, link: e.target.value } })} />
+            </label>
+          )}
+          {COMMENT_MAX[a.app] && (
+            <label className="pack-field">
+              <span>First comment</span>
+              <Area value={a.extra?.comment ?? ""} maxLength={COMMENT_MAX[a.app]} placeholder={a.app === "youtube" ? "Comment LIST and I'll send you the guide" : "Posted under it once it's live"} onChange={(e) => set({ extra: { ...a.extra, comment: e.target.value } })} />
             </label>
           )}
           {(a.app === "youtube" || a.app === "tiktok") && (

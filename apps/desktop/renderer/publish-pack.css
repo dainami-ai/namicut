@@ -390,6 +390,8 @@ button.pack-add-line:hover {
   font-weight: 800;
   flex: none;
 }
+.pack-pic svg { width: 60%; height: 60%; display: block; }
+.pack-pic.yt svg, .pack-pic.pi svg { width: 64%; height: 64%; }
 .pack-pic.yt { background: #e62117; }
 .pack-pic.tt { background: #111; border: 1px solid #444; }
 .pack-pic.ig { background: linear-gradient(45deg, #f9a03f, #d62976, #962fbf); }
@@ -1103,3 +1105,4 @@ button.pack-inline-link {
 .pack-review-text small.pack-review-why {
   color: #f3867d;
 }
+.pack-review-text small em.pack-review-yours { font-style: normal; color: #e8b45a; }

@@ -76,6 +76,7 @@ import "./zoom.css";
 import "./review.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
+import { FrameSteps } from "./frame-steps";
 import { visualRunKeys } from "../../../packages/project-core/visual-runs";
 import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
@@ -876,6 +877,10 @@ function App() {
     setPlaying(false);
     setTime(Math.max(0, Math.min(total, t)));
   }
+  const seekRef = useRef(seek);
+  seekRef.current = seek;
+  const frameSteps = useMemo(() => new FrameSteps((flush) => requestAnimationFrame(flush), (t) => seekRef.current(t)), []);
+  useLayoutEffect(() => frameSteps.sync(time), [time]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -952,10 +957,7 @@ function App() {
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        seek(
-          time +
-            ticks((e.key === "ArrowLeft" ? -1 : 1) / (p?.canvas.fps || 30)),
-        );
+        frameSteps.step(p?.canvas.fps || 30, e.key === "ArrowLeft" ? -1 : 1, total);
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "d" && selected) {
         e.preventDefault();
@@ -2964,6 +2966,27 @@ function Media({
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
   const lastCorrection = useRef(0);
+  // `requested` is the last source time asked of the <video>. A seek is `busy` until its frame is on screen:
+  // seeking again before that can leave an older frame showing while currentTime reads the new time.
+  const target = useRef({ time, playing }), requested = useRef(NaN), busy = useRef(0), seeks = useRef(0);
+  target.current = { time, playing };
+  // Like export, a frame that starts within 1 µs after `time` is showing. Chromium cuts seek times down to whole
+  // microseconds and rounds frame times, so a seek to a frame's exact start could show the frame before it.
+  const seekTo = (v: HTMLVideoElement, s: number) => {
+    const id = (busy.current = ++seeks.current);
+    requested.current = s; v.currentTime = s + 1.5e-6;
+    setTimeout(() => { if (busy.current === id) { busy.current = 0; settle(v); } }, 1000); // a seek that never ends
+  };
+  // Then catch up if the playhead moved while this seek ran (fast arrow presses).
+  const settle = (v: HTMLVideoElement) => {
+    const { time, playing } = target.current;
+    if (!playing && !busy.current && Number.isFinite(time) && requested.current !== time) seekTo(v, time);
+  };
+  const seeked = (v: HTMLVideoElement) => {
+    const id = seeks.current, done = () => { if (busy.current === id) { busy.current = 0; settle(v); } };
+    v.requestVideoFrameCallback?.(done);
+    setTimeout(done, 250); // in case no new frame is drawn
+  };
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
@@ -2972,11 +2995,12 @@ function Media({
     v.volume = Math.min(1, clip.volume);
     if (
       Number.isFinite(time) &&
-      Math.abs(v.currentTime - time) > (playing ? 0.04 : 0.015) &&
+      // Paused, any difference can be another frame (one frame at 60 fps is under 17 ms).
+      Math.abs(v.currentTime - time) > (playing ? 0.04 : 0.0005) &&
       (!playing || performance.now() - lastCorrection.current > 250)
     )
-      if (!v.seeking) {
-        v.currentTime = time;
+      if (!busy.current) {
+        seekTo(v, time);
         lastCorrection.current = performance.now();
       }
     if (playing && v.paused) void v.play().catch(() => {});
@@ -2990,9 +3014,10 @@ function Media({
       muted
       style={{ objectFit: clip.fit }}
       onLoadedMetadata={(e) => {
-        e.currentTarget.currentTime = time;
+        seekTo(e.currentTarget, time);
         e.currentTarget.playbackRate = (clip.speed ?? 1) * previewRate;
       }}
+      onSeeked={(e) => seeked(e.currentTarget)}
       onError={(e) =>
         console.error(
           "NAMI_MEDIA_ERROR",

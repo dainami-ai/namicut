@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { applyPackOps, startPack } from "../packages/project-core/publish-pack";
+import { applyPackOps, packText, startPack } from "../packages/project-core/publish-pack";
 import { buildPayload, sentApps, publishState, latestByApp, type ReviewRef } from "../packages/project-core/posts";
 import { recordPost, readPosts } from "../packages/project-core/project-home";
 import { TOOLS, TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
@@ -89,4 +89,16 @@ test("send tools: agents ask, poll and record; the guide says chat yeses don't c
   }
   assert.ok(!Object.values(TOOL_METHODS).includes("reviewApprove"), "no tool can approve a send");
   assert.match(AGENT_GUIDE, /"yes" in chat is not approval/);
+});
+
+test("first comment: kept per app with each app's limit, carried in the payload and the text copy; Pinterest has none", () => {
+  const p = applyPackOps(pack(), [{ op: "app.set", app: "youtube", extra: { tags: "claude", comment: "Comment LIST for the guide" } }], user);
+  assert.equal(p.apps.find((a) => a.app === "youtube")!.extra?.comment, "Comment LIST for the guide");
+  const pay = buildPayload(p, { reviewId: "r1", project: "p", when: null, apps: ["youtube", "tiktok"], videoFile: "f.mp4" });
+  assert.equal(pay.posts[0].comment, "Comment LIST for the guide");
+  assert.equal(pay.posts[1].comment, undefined);
+  assert.match(packText(p, { vertical: false }), /First comment: Comment LIST for the guide/);
+  assert.throws(() => applyPackOps(p, [{ op: "app.set", app: "x", text: "hi", extra: { comment: "x".repeat(281) } }], user), /X first comment is too long/);
+  assert.throws(() => applyPackOps(p, [{ op: "app.set", app: "pinterest", text: "hi", extra: { comment: "nice" } }], user), /Pinterest has no first comment/);
+  assert.match(TOOLS.find((t) => t.name === "editor_publish_write")!.description, /comment\?/);
 });
