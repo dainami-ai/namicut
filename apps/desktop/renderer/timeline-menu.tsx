@@ -2,10 +2,8 @@ import React, { useEffect, useRef } from "react";
 import {
   Project,
   Command,
-  Clip,
-  ticks,
 } from "../../../packages/project-core/index";
-import { layerChoices } from "./panel-values";
+import { clipSettings, layerChoices } from "./panel-values";
 export function TimelineMenu({
   context,
   project,
@@ -13,6 +11,7 @@ export function TimelineMenu({
   time,
   edit,
   close,
+  openClip,
 }: {
   context: { x: number; y: number; clipId?: string; trackId?: string; cutId?: string };
   project: Project;
@@ -20,6 +19,8 @@ export function TimelineMenu({
   time: number;
   edit: (c: Command) => Promise<any>;
   close: () => void;
+  /** Open Clip › Timing on this clip, scrolled to the section (Speed… / Transition…). */
+  openClip: (clipId: string, section: "speed" | "transitions") => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -39,20 +40,13 @@ export function TimelineMenu({
   const clip = project.clips.find((c) => c.id === context.clipId),
     track = project.tracks.find((t) => t.id === context.trackId);
   // Same rule as Clip › Track: screen, camera and audio clips stay on their lane.
+  // Same rules as the Clip panel: no Speed… on graphics, no Mute on clips without sound.
+  const settings = clip ? clipSettings(clip, project.assets, project.motions) : { speed: false, transitions: false, sound: false };
   const layers = clip ? layerChoices(clip, project.tracks, project.assets.find((a) => a.id === clip.assetId)?.kind) : null;
   const run = (c: Command) => {
     close();
     void edit(c);
   };
-  const transitions: [NonNullable<Clip["transition"]>["kind"], string][] = [
-    ["fade", "Fade in"],
-    ["slide-left", "Slide from right"],
-    ["slide-right", "Slide from left"],
-    ["slide-up", "Slide from bottom"],
-    ["slide-down", "Slide from top"],
-    ["wipe-left", "Reveal from right"],
-    ["wipe-right", "Reveal from left"],
-  ];
   return (
     <div
       className="editor-context-menu"
@@ -98,27 +92,11 @@ export function TimelineMenu({
           >
             Unlink recording sources
           </button>
-          <label>
-            Clip speed
-            <select
-              aria-label="Clip speed"
-              value={clip.speed ?? 1}
-              onChange={(e) =>
-                run({
-                  type: "speed",
-                  id: clip.id,
-                  speed: Number(e.target.value),
-                  wholeTake: true,
-                })
-              }
-            >
-              {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((v) => (
-                <option value={v} key={v}>
-                  {v}×
-                </option>
-              ))}
-            </select>
-          </label>
+          {settings.speed && (
+            <button role="menuitem" onClick={() => { close(); openClip(clip.id, "speed"); }}>
+              Speed…
+            </button>
+          )}
           {layers && (
             <label>
               Move to layer
@@ -141,75 +119,21 @@ export function TimelineMenu({
               </select>
             </label>
           )}
-          {(clip.motionId ||
-            project.assets.find((a) => a.id === clip.assetId)?.kind !==
-              "audio") && (
-            <>
-              <label>
-                Entrance
-                <select
-                  aria-label="Clip entrance transition"
-                  value={clip.transition?.kind || ""}
-                  onChange={(e) =>
-                    run({
-                      type: "patch",
-                      id: clip.id,
-                      value: {
-                        transition: e.target.value
-                          ? {
-                              kind: e.target.value as any,
-                              duration: clip.transition?.duration || ticks(0.4),
-                            }
-                          : undefined,
-                      },
-                    })
-                  }
-                >
-                  <option value="">None</option>
-                  {transitions.map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {clip.transition && (
-                <label>
-                  Duration
-                  <select
-                    aria-label="Transition duration"
-                    value={clip.transition.duration}
-                    onChange={(e) =>
-                      run({
-                        type: "patch",
-                        id: clip.id,
-                        value: {
-                          transition: {
-                            ...clip.transition!,
-                            duration: Number(e.target.value),
-                          },
-                        },
-                      })
-                    }
-                  >
-                    {[0.2, 0.4, 0.6, 1, 1.5, 2].map((v) => (
-                      <option key={v} value={ticks(v)}>
-                        {v}s
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </>
+          {settings.transitions && (
+            <button role="menuitem" onClick={() => { close(); openClip(clip.id, "transitions"); }}>
+              Transition…
+            </button>
           )}
-          <button
-            role="menuitem"
-            onClick={() =>
-              run({ type: "patch", id: clip.id, value: { muted: !clip.muted } })
-            }
-          >
-            {clip.muted ? "Unmute clip" : "Mute clip"}
-          </button>
+          {settings.sound && (
+            <button
+              role="menuitem"
+              onClick={() =>
+                run({ type: "patch", id: clip.id, value: { muted: !clip.muted } })
+              }
+            >
+              {clip.muted ? "Unmute clip" : "Mute clip"}
+            </button>
+          )}
           <button
             role="menuitem"
             className="danger"

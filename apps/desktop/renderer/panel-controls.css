@@ -423,3 +423,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
   .editor-theme .editor-body { grid-template-columns: 62px minmax(210px, 240px) 5px minmax(180px, 1fr) 5px minmax(280px, var(--left-width)); }
   .editor-theme .editor-body.transcript-collapsed { grid-template-columns: 62px minmax(210px, 240px) 5px minmax(180px, 1fr) 0 36px; }
 }
+/* ===== Fix round 4 (right-click Speed… / Transition…, review ROUND3 C1 C2) ===== */
+/* Speed… / Transition… — the section the right-click menu opened glows softly once. */
+@keyframes pc-flash { 0% { background: #ef646129; box-shadow: 0 0 0 6px #ef646129; } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
+.pc-sec.pc-flash { border-radius: 6px; animation: pc-flash 1.3s ease-out; }

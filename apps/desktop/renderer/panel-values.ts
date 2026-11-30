@@ -87,3 +87,17 @@ export function layerChoices<T extends { id: string; kind: string }>(
   if (!clip.motionId && assetKind === "audio") return null;
   return tracks.filter((t) => (clip.motionId ? t.kind === "motion" : t.kind !== "audio"));
 }
+
+/**
+ * Which Clip › Timing sections apply to a clip — the same rules as the Clip panel's greyed sections, used by the
+ * timeline's right-click menu too: Speed is greyed for graphics, Transitions always applies, Mute needs sound.
+ */
+export function clipSettings(
+  clip: { motionId?: string; assetId?: string },
+  assets: { id: string; hasAudio?: boolean }[],
+  motions: { id: string; media?: { hasAudio?: boolean }[] }[],
+) {
+  const motion = clip.motionId ? motions.find((m) => m.id === clip.motionId) : undefined;
+  const sound = !!assets.find((a) => a.id === clip.assetId)?.hasAudio || !!motion?.media?.some((m) => m.hasAudio);
+  return { speed: !clip.motionId, transitions: true, sound };
+}

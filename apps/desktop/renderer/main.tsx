@@ -84,7 +84,7 @@ import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
-import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, type InKind, type InDir } from "./panel-values";
+import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -739,8 +739,34 @@ function App() {
   // Screen/camera are placed by Layout; Clip opens on the first tab that does something for this clip.
   const layoutPlaced = !!clip && !motion && (clip.trackId === "video" || clip.trackId === "camera");
   const clipLayers = clip && p ? layerChoices(clip, p.tracks, p.assets.find(a => a.id === clip.assetId)?.kind) : null;
-  const clipHasSound = !!clip && (!!p?.assets.find((a) => a.id === clip.assetId)?.hasAudio || !!motion?.media?.some((m) => m.hasAudio));
+  const clipHasSound = !!clip && !!p && clipSettings(clip, p.assets, p.motions).sound;
   useEffect(() => { setClipPane(motion ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
+  // Right-click › Speed… / Transition…: Clip opens on Timing, scrolled so the section is fully in view (8 px under the
+  // header), with a short soft highlight and the keyboard in the speed box / the In choice.
+  const [clipJump, setClipJump] = useState<{ id: string; section: "speed" | "transitions"; n: number; ready?: boolean } | null>(null);
+  const openClipSection = (id: string, section: "speed" | "transitions") => {
+    setSelected(id); setRight("properties"); setClipJump({ id, section, n: Date.now() });
+  };
+  useEffect(() => {
+    if (!clipJump || clip?.id !== clipJump.id || right !== "properties") return;
+    // First pass: pick Timing after the clip's default tab is chosen (same commit, so this one wins).
+    if (!clipJump.ready || clipPane !== "timing") { setClipPane("timing"); setClipJump({ ...clipJump, ready: true }); return; }
+    const jump = clipJump; setClipJump(null);
+    requestAnimationFrame(() => {
+      const body = document.querySelector<HTMLElement>("aside.inspector .pc-body");
+      const sec = body?.querySelector<HTMLElement>(`.pc-sec[aria-label="${jump.section === "speed" ? "Speed" : "Transitions"}"]`);
+      if (!body || !sec) return;
+      body.scrollTop += sec.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+      sec.classList.remove("pc-flash"); void sec.offsetWidth; sec.classList.add("pc-flash");
+      window.setTimeout(() => sec.classList.remove("pc-flash"), 1400);
+      const target = jump.section === "speed"
+        ? sec.querySelector<HTMLElement>('input.pc-box[aria-label="Speed value"]')
+        : sec.querySelector<HTMLElement>('[role="group"][aria-label="In"] button[aria-pressed="true"]');
+      target?.focus({ preventScroll: true });
+      // The value is selected, so typing replaces it (the box's own select can lose to the click that opened it).
+      if (target instanceof HTMLInputElement) window.setTimeout(() => { if (document.activeElement === target) target.select(); }, 60);
+    });
+  }, [clipJump, clip?.id, clipPane, right]);
   const clipChip = clip && p ? (() => {
     const asset = p.assets.find((a) => a.id === clip.assetId);
     const role = motion ? "Graphic" : clip.trackId === "video" ? "Screen" : clip.trackId === "camera" ? "Camera" : asset?.kind === "audio" ? "Audio" : "Overlay";
@@ -1275,6 +1301,7 @@ function App() {
           time={time}
           edit={edit}
           close={() => setContext(null)}
+          openClip={openClipSection}
         />
       )}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}

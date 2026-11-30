@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fit, fraction, nudge, parseTyped, snap, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices } from "../apps/desktop/renderer/panel-values";
+import { fit, fraction, nudge, parseTyped, snap, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings } from "../apps/desktop/renderer/panel-values";
 
 const padding = { min: 0, max: 0.25, step: 0.005 };
 const speed = { min: 0.25, max: 4, step: 0.05, snaps: [0.5, 1, 1.5, 2] };
@@ -72,4 +72,13 @@ test("Move to layer / Track: only overlay and graphic clips get lane choices", (
   assert.equal(layerChoices({ trackId: "audio", assetId: "a" }, tracks, "audio"), null);
   assert.deepEqual(layerChoices({ trackId: "motion", motionId: "m" }, tracks)!.map((t) => t.id), ["motion", "motion-2"]);
   assert.deepEqual(layerChoices({ trackId: "overlay-1", assetId: "i" }, tracks, "image")!.map((t) => t.id), ["video", "camera", "overlay-1", "motion", "motion-2"]);
+});
+
+test("right-click Speed… / Mute follow the Clip panel: no Speed… on graphics, no Mute without sound", () => {
+  const assets = [{ id: "s", hasAudio: false }, { id: "c", hasAudio: true }];
+  const motions = [{ id: "m", media: [] }, { id: "mv", media: [{ hasAudio: true }] }];
+  assert.deepEqual(clipSettings({ assetId: "s" }, assets, motions), { speed: true, transitions: true, sound: false });
+  assert.deepEqual(clipSettings({ assetId: "c" }, assets, motions), { speed: true, transitions: true, sound: true });
+  assert.deepEqual(clipSettings({ motionId: "m" }, assets, motions), { speed: false, transitions: true, sound: false });
+  assert.deepEqual(clipSettings({ motionId: "mv" }, assets, motions), { speed: false, transitions: true, sound: true });
 });
