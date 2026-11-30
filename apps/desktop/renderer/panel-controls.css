@@ -365,3 +365,8 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 @media (max-width: 1279px) { .editor-theme .inspector .pc-body .zoom-actions kbd { display: none; } }
 /* N17 — Record buttons use the coral dot. */
 .pc-rec-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ef6461; margin-right: 6px; flex: none; }
+/* N13 — rail items have a 2 px gap so hover and selected pills never merge. */
+.editor-theme .editor-rail { gap: 2px; }
+/* N13 — rail pills are inset by a 1 px transparent border: a 2 px gap between hover and selected, same 40 px items. */
+.editor-theme .editor-rail { gap: 0; }
+.editor-theme .editor-rail > button { border: 1px solid transparent !important; background-clip: padding-box !important; }
