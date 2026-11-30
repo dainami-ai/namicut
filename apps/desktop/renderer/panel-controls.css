@@ -279,3 +279,21 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 /* The reset button keeps its 22×22 box; its hit area is 24 px tall. */
 .editor-theme .inspector .pc-reset { position: relative; }
 .editor-theme .inspector .pc-reset::after { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; bottom: -1px; }
+
+/* ===== Fix round 2 (independent review M1–M12, N1–N18; Calvin a, b) ===== */
+/* M2 M3 a — camera lane: words left-aligned with an ellipsis (first word whole); no icon over the name; the name sits on
+   the clip colour (solid backing) and the waveform behind it is dimmed. */
+.editor-theme .timeline .track-with-words .timeline-word-strip button { display: block; text-align: left; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip > .clip-icon { display: none !important; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip > span:not(.trim):not(.clip-icon) { right: auto; max-width: calc(100% - 12px); left: 6px; padding: 0 6px; background: inherit; background-color: var(--timeline-video, #cdb65e); color: #2a2414; border-radius: 3px; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip .real-waveform { opacity: .25 !important; }
+/* N5 — clip names are centred in their lane (the camera clip with words keeps its name in the lower half). */
+.editor-theme .timeline .track:not(.track-with-words) .timeline-clip > span:not(.trim):not(.clip-icon) { align-self: center; }
+/* N5 (cont.) — clips without words have no top padding, so the name centres in the clip. */
+.editor-theme .timeline .track:not(.track-with-words) .timeline-clip { padding-top: 0; padding-bottom: 0; }
+.editor-theme .timeline .track:not(.track-with-words) .timeline-clip > span:not(.trim):not(.clip-icon) { margin-top: 0; margin-bottom: 0; }
+/* M7 — lane "+" buttons end on the same right edge as M / ◉. */
+.editor-theme .timeline .track-label > button { margin-left: auto; margin-right: 0; }
+.editor-theme .timeline-layout-scroll .track-label { padding-right: 9px; }
+/* N6 — room under the last lane, so scrolling can always land on a lane edge (no lane left half under the ruler). */
+.editor-theme .timeline-scroll > .timeline-content { padding-bottom: 56px; box-sizing: content-box; }

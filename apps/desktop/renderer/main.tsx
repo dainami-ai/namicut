@@ -593,6 +593,14 @@ function App() {
     setTimelineTool("select");
     setCollapsedGroups({});
   }, [p?.id]);
+  // A project opens with its lanes at the top (not the last project's scroll, which can leave a lane half under the ruler).
+  // Done once the editor is visible: a hidden timeline ignores scrollTop.
+  const lanesReset = useRef("");
+  useEffect(() => {
+    if (!p || home || overview || lanesReset.current === p.id) return;
+    lanesReset.current = p.id;
+    requestAnimationFrame(() => { if (timelineScroll.current) timelineScroll.current.scrollTop = 0; });
+  }, [p?.id, home, overview]);
   useEffect(() => {
     if (!p || !selected) return;
     const c = p.clips.find(c => c.id === selected);
@@ -799,6 +807,11 @@ function App() {
     if (!lane || !box) return;
     const l = lane.getBoundingClientRect(), b = box.getBoundingClientRect(), top = b.top + 30;
     if (l.top < top) box.scrollTop -= top - l.top; else if (l.bottom > b.bottom) box.scrollTop += l.bottom - b.bottom;
+    else return;
+    // Land on a lane boundary: no lane is left half under the ruler.
+    const rows = [...box.querySelectorAll<HTMLElement>(".track, .timeline-group-header")];
+    const cut = rows.find((r) => { const q = r.getBoundingClientRect(); return q.top < top - 0.5 && q.bottom > top + 0.5; });
+    if (cut) { const q = cut.getBoundingClientRect(), lit = lane.getBoundingClientRect(); box.scrollTop += lit.bottom + (top - q.top) <= b.bottom + 0.5 ? -(top - q.top) : q.bottom - top; }
   }, [right, zoomSide, clip?.trackId]);
   useEffect(() => {
     if (!p) return;
@@ -2706,7 +2719,7 @@ function App() {
               </div>
               </div>
             </div>}
-            <div className="timeline-playhead-layer" style={{clipPath: "inset(0 0 0 144px)", width: timelineViewportWidth}} aria-hidden="true">
+            <div className="timeline-playhead-layer" style={{clipPath: "inset(0 0 0 137px)", width: timelineViewportWidth}} aria-hidden="true">
               <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>
             </div>
             </div>
