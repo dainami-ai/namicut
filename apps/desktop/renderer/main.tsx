@@ -83,7 +83,7 @@ import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { PagePanel } from "./page-blocks";
-import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, type PageTab } from "./panel-controls";
+import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, type PageTab } from "./panel-controls";
 import { units } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
@@ -1711,7 +1711,7 @@ function App() {
                           const save=(v:string|number|boolean)=>edit({type:"motionUpdate",id:motion.id,clipId:clip.id,parameters:{[key]:v}});
                           return <label className={`form-label${typeof value==="boolean"?" motion-checkbox":typeof value==="number"||declaration?.type==="enum"||declaration?.type==="color"||/^#[0-9a-f]{6}$/i.test(String(value))?" motion-control-row":""}`} key={key}>
                             {declaration?.label || key.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^./,c=>c.toUpperCase())}
-                            {typeof value==="boolean" ? <input type="checkbox" checked={value} onChange={e=>void save(e.target.checked)}/>
+                            {typeof value==="boolean" ? <button type="button" role="switch" aria-checked={value} aria-label={declaration?.label || key} className={"pc-sw"+(value?" on":"")} onClick={e=>{e.preventDefault();void save(!value);}}/>
                               :declaration?.type==="enum" ? <select value={String(value)} onChange={e=>void save(e.target.value)}>{declaration.options?.map(o=><option key={o.value} value={o.value}>{o.label||o.value}</option>)}</select>
                               :typeof value==="string" && declaration?.type!=="color" && !/^#[0-9a-f]{6}$/i.test(value) ? <textarea key={motion.id+key+motion.revision} rows={value.length>80?3:1} defaultValue={value} onBlur={e=>{if(e.target.value!==value)void save(e.target.value);}}/>
                               :<input key={motion.id+key+motion.revision} type={/^#[0-9a-f]{6}$/i.test(String(value))?"color":typeof value==="number"?"number":"text"}
@@ -1827,14 +1827,7 @@ function App() {
                       spec={{ min: 0.25, max: 4, step: 0.05, snaps: [0.5, 1, 1.5, 2] }}
                       onCommit={(speed) => edit({ type: "speed", id: clip.id, speed, wholeTake: wholeTakeSpeed })} />
                     {p?.assets.find((a) => a.id === clip.assetId)?.takeId && (
-                      <label className="checkbox">
-                        <input
-                          type="checkbox"
-                          checked={wholeTakeSpeed}
-                          onChange={(e) => setWholeTakeSpeed(e.target.checked)}
-                        />
-                        Apply speed to whole take
-                      </label>
+                      <ToggleRow label="Whole take" checked={wholeTakeSpeed} onChange={setWholeTakeSpeed} />
                     )}
                     </Section>
                     <Section title="Fades">
@@ -1846,14 +1839,7 @@ function App() {
                     <Section title="Audio">
                     <NumberRow label="Volume" value={clip.volume} def={1} {...units.percent()} spec={{ min: 0, max: 2, step: 0.01 }}
                       onCommit={(volume) => edit({ type: "patch", id: clip.id, value: { volume } })} />
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={clip.muted}
-                        onChange={(e) => edit({ type: "patch", id: clip.id, value: { muted: e.target.checked } })}
-                      />{" "}
-                      Mute clip
-                    </label>
+                    <ToggleRow label="Mute" checked={clip.muted} onChange={(muted) => edit({ type: "patch", id: clip.id, value: { muted } })} />
                     </Section>
                     </div></section>
                   </div>

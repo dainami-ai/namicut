@@ -8,7 +8,7 @@ import { CURSOR_SIZE_RANGE, DEFAULT_CURSOR_STYLE, cursorStyleOf, ringShape, type
 import { CURSOR_ART, ringSVG } from "../../../packages/project-core/cursor-art";
 import { StillCanvas, useStill } from "./layout-panel";
 import { trimGesture } from "../../../packages/project-core/gestures";
-import { Panel, PageTabs, ChoiceRow, Section, NumberRow } from "./panel-controls";
+import { Panel, PageTabs, ChoiceRow, Section, NumberRow, ToggleRow } from "./panel-controls";
 const CursorIcon = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 3l14 8-6 1.5L10 19z"/></svg>;
 
 const tc = (t: number) => `${String(Math.floor(t / 60e6)).padStart(2, "0")}:${((t / 1e6) % 60).toFixed(1).padStart(4, "0")}`;
@@ -105,12 +105,7 @@ function Choice<T extends string>({ label, value, options, onPick, note }: {
   return <ChoiceRow label={label} value={value} options={options} onPick={onPick} note={note} />;
 }
 function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => unknown }) {
-  return (
-    <label className="pc-toggle zoom-check">
-      {label}
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-    </label>
-  );
+  return <ToggleRow label={label} checked={checked} onChange={onChange} />;
 }
 
 /** Click the screen picture to choose where a Fixed point zoom looks. */
