@@ -371,6 +371,11 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .editor-rail { gap: 0; }
 .editor-theme .editor-rail > button { border: 1px solid transparent !important; background-clip: padding-box !important; }
 /* ===== Fix round 3 (review ROUND2: A1–A3, B1–B11, N11) ===== */
+/* A1 — "All audio" keeps its boxed padding and white text when its menu is open. */
+.editor-theme .transcript-library .transcript-sources > summary,
+.editor-theme .transcript-library .transcript-sources[open] > summary { padding: 0 10px !important; color: var(--editor-text, #ededed) !important; border: 1px solid var(--editor-border, #3b3b3b) !important; background: var(--editor-field, #292929) !important; max-width: none; }
+/* B11 — transcript menus: same space above the first row and below the last. */
+.editor-theme .transcript-popover-body > :last-child { margin-bottom: 0 !important; }
 /* B6 — the Audio lane keeps an empty ◉ slot, so its M sits in the M column. */
 .editor-theme .track-buttons .track-slot { display: inline-block; width: 24px; height: 24px; flex: none; }
 /* B9 — group rows: the count ends on the ◉ / + right edge. */
