@@ -2112,11 +2112,11 @@ function App() {
                             </span>
                           </div>
                           <strong title={a.name}>{a.name}</strong>
-                          <small>
+                          <small title={(a.width ? `${a.width} × ${a.height}` : "Audio source") + (a.takeId ? " · Take" : "")}>
                             {a.width
                               ? `${a.width} × ${a.height}`
                               : "Audio source"}
-                            {a.takeId ? " · Take" : ""}
+                            {a.takeId ? <span className="asset-take"> · Take</span> : ""}
                           </small>
                         </button>
                       ))}

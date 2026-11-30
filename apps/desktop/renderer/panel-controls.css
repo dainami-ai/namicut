@@ -376,17 +376,40 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .transcript-library .transcript-sources[open] > summary { padding: 0 10px !important; color: var(--editor-text, #ededed) !important; border: 1px solid var(--editor-border, #3b3b3b) !important; background: var(--editor-field, #292929) !important; max-width: none; }
 /* B11 — transcript menus: same space above the first row and below the last. */
 .editor-theme .transcript-popover-body > :last-child { margin-bottom: 0 !important; }
+/* B1 — Background: 8 px from the title to the buttons, like every other section. */
+.editor-theme .inspector .pc-body .background-picker > .choice-tabs { margin-top: 0; }
+.editor-theme .inspector .pc-body .background-picker > :first-child { margin-top: 0; }
+/* B10 — "Show all 180" is a 30 px button like the rest of the panel. */
+.editor-theme .inspector .pc-body .background-show-more { box-sizing: border-box; height: 30px; min-height: 30px; padding-top: 0; padding-bottom: 0; display: flex; align-items: center; justify-content: center; }
+/* B2 — Files cards: the size line stays on one line (ellipsis when narrow). */
+.editor-theme .inspector .sp .asset-card > small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* B4 — Back to start: the 18 px outline icon, same style as Play. */
 .editor-theme .transport .playback button.skip-start svg { width: 18px; height: 18px; }
 /* B6 — the Audio lane keeps an empty ◉ slot, so its M sits in the M column. */
 .editor-theme .track-buttons .track-slot { display: inline-block; width: 24px; height: 24px; flex: none; }
+/* B7 — ⋯ clip menu: shortcuts in one right-aligned column, 11 px keycaps like the tooltips. */
+.editor-theme .clip-options-menu > button { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; min-height: 0; padding-top: 0; padding-bottom: 0; }
+.editor-theme .clip-options-menu > button > kbd { margin-left: auto; flex: none; font: inherit; font-size: 11px; line-height: 16px; min-width: 22px; text-align: center; color: #9a9aa2; border: 1px solid #ffffff24; border-radius: 4px; padding: 0 4px; box-sizing: border-box; }
 /* N11 — the Playback select is 30 tall, like the 30×30 transport buttons beside it. */
 .editor-theme .transport .preview-speed { box-sizing: border-box; height: 30px !important; min-height: 30px !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+/* B2 (cont.) — at narrow widths "· Take" drops (the tooltip keeps it), so the size never cuts or wraps. */
+@media (max-width: 1279px) { .editor-theme .inspector .sp .asset-card .asset-take { display: none; } }
 /* B3 — video toolbar: its content box is the panel header's (1 px off the top balances the 1 px bottom border), so
    both centre lines match. */
 .editor-theme .viewer-toolbar { padding-top: 1px; }
 /* B9 — group rows: the count ends on the ◉ / + right edge. */
 .editor-theme .timeline-group-header button.timeline-group-toggle { padding-right: 2px; }
+/* B8 — disclosure chevrons: the ink starts on the content edge (no glyph side bearing). Files keeps its SVG and slides
+   it by its bearing; the summary chevrons are one SVG mask whose ink starts at x 0. */
+.editor-theme .sp .sp-files > button.h > span:first-child > svg { transform: translateX(-3.75px); }
+.editor-theme .sp .sp-files > button.h[aria-expanded="true"] > span:first-child > svg { transform: translateX(-1.75px); }
+.editor-theme :is(.template-help, .layout-disclosure, .agent-setup) > summary::before {
+  content: ""; box-sizing: border-box; width: 12px; height: 12px; flex: 0 0 12px; margin: 0 2px 0 0 !important; border: 0 !important; transform: none !important;
+  background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M.75 2.5 4.25 6 .75 9.5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat 0 0 / 12px 12px;
+}
+.editor-theme :is(.template-help, .layout-disclosure, .agent-setup)[open] > summary::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M.75 4.5 4.25 8 7.75 4.5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat 0 0 / 12px 12px;
+}
 /* B5 — the last lane's few extra pixels (lit-lane scroll, main.tsx): label and clip keep their place; the lane's own
    colours fill the rest, so no empty strip shows. */
 .editor-theme .timeline .track[data-lane-tail] > .track-label { box-sizing: border-box; padding-bottom: var(--lane-tail); }
