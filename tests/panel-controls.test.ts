@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fit, fraction, nudge, parseTyped, snap, transitionIn, transitionInPatch, timecodeText, parseTimecode } from "../apps/desktop/renderer/panel-values";
+import { fit, fraction, nudge, parseTyped, snap, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed } from "../apps/desktop/renderer/panel-values";
 
 const padding = { min: 0, max: 0.25, step: 0.005 };
 const speed = { min: 0.25, max: 4, step: 0.05, snaps: [0.5, 1, 1.5, 2] };
@@ -53,4 +53,11 @@ test("timecode boxes show mm:ss.cc and read timecodes or seconds", () => {
   assert.equal(parseTimecode("01:15.5"), 75_500_000);
   assert.equal(parseTimecode("2.25"), 2_250_000);
   assert.equal(parseTimecode("abc"), null);
+});
+
+test("screen and camera clips can't be dragged onto another lane; overlays can", () => {
+  assert.equal(laneMoveAllowed("video", "camera"), false);
+  assert.equal(laneMoveAllowed("camera", "video"), false);
+  assert.equal(laneMoveAllowed("camera", "camera"), true);
+  assert.equal(laneMoveAllowed("motion", "motion-2"), true);
 });

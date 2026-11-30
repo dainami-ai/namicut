@@ -200,3 +200,5 @@
 .transcript-collapsed-rail .transcript-strip-label { writing-mode: vertical-rl; font-size: 11px; color: #a8a8b0; letter-spacing: .3px; margin-top: 8px; white-space: nowrap; }
 /* The I…O range on the ruler. */
 .timeline .ruler .ruler-range { position: absolute; top: 0; bottom: 0; background: #ef646133; border-left: 1px solid #ef6461; border-right: 1px solid #ef6461; pointer-events: none; z-index: 1; }
+/* Dragging a screen/camera clip over another lane shows it can't go there. */
+html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }

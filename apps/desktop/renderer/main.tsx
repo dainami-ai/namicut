@@ -84,7 +84,7 @@ import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
-import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, type InKind, type InDir } from "./panel-values";
+import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, type InKind, type InDir } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -3264,10 +3264,16 @@ function TimelineClipBody({
       ticks((e.clientX - element.getBoundingClientRect().left) / zoom);
     setMode(kind);
     setDelta(0);
+    // Screen and camera clips stay on their own lane (layouts place them by role); overlays move freely.
+    const laneUnder = (event: MouseEvent) => document.elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>("[data-track-id]")?.dataset.trackId;
+    const blocked = (target?: string) => kind === "move" && !!target && target !== clip.trackId && !laneMoveAllowed(clip.trackId, target);
     function move(event: MouseEvent) {
       setDelta(ticks((event.clientX - origin) / zoom));
+      document.documentElement.classList.toggle("lane-blocked", blocked(laneUnder(event)));
     }
     function clear() {
+      document.documentElement.classList.remove("lane-blocked");
       window.removeEventListener("mousemove", move, true);
       window.removeEventListener("mouseup", finish, true);
       window.removeEventListener("blur", cancel);
@@ -3289,9 +3295,8 @@ function TimelineClipBody({
         Math.abs(event.clientY - e.clientY) < 3
       )
         return;
-      const target = document
-        .elementFromPoint(event.clientX, event.clientY)
-        ?.closest<HTMLElement>("[data-track-id]")?.dataset.trackId;
+      const target = laneUnder(event);
+      if (blocked(target)) return; // dropped on a lane it can't go to: snaps back
       onPatch({
         ...trimGesture(
           clip,

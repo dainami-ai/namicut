@@ -68,3 +68,8 @@ export function parseTimecode(text: string): number | null {
   if (!m) return null;
   return Math.round(((m[1] ? +m[1] * 60 : 0) + +m[2]) * 1e6);
 }
+
+/** Dragging a clip to another lane: screen and camera clips stay on their lane (layouts place them by role); overlays move freely. */
+export function laneMoveAllowed(from: string, to: string) {
+  return from === to || (from !== "video" && from !== "camera");
+}
