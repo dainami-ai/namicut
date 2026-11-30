@@ -2,14 +2,14 @@
   {
     "id": "studio-starter",
     "name": "Studio starter",
-    "description": "An animated focus card and editing guide.",
+    "description": "Developer example: an animated focus card and editing guide.",
     "author": "NamiCut",
     "version": "1.0.0",
     "license": "CC0-1.0",
-    "source": "Bundled original example",
-    "artifact": "studio-starter.namicutpack",
+    "source": "https://github.com/mrdainami/namicut-packs/tree/examples-v1.0.0/examples/studio-starter",
+    "artifact": "https://github.com/mrdainami/namicut-packs/releases/download/examples-v1.0.0/studio-starter.namicutpack",
     "sha256": "5509fc8f4cadff718e526f3f4f8b630891f9c2414a7be58b6703b0927c58a9d9",
-    "bundled": true,
+    "bundled": false,
     "files": [
       {
         "path": "LICENSE.txt",
@@ -37,19 +37,20 @@
       }
     ],
     "requirements": [],
-    "compatibility": "Editable graphics + instructions"
+    "compatibility": "Editable graphics + instructions",
+    "fallbackArtifact": "studio-starter.namicutpack"
   },
   {
     "id": "shorts-method",
     "name": "Shorts editing method",
-    "description": "A reusable editing method for your agent.",
+    "description": "Developer example: a reusable editing method for your agent.",
     "author": "NamiCut",
     "version": "1.0.0",
     "license": "CC0-1.0",
-    "source": "Bundled original example",
-    "artifact": "shorts-method.namicutpack",
+    "source": "https://github.com/mrdainami/namicut-packs/tree/examples-v1.0.0/examples/shorts-method",
+    "artifact": "https://github.com/mrdainami/namicut-packs/releases/download/examples-v1.0.0/shorts-method.namicutpack",
     "sha256": "09795aeb05c2a13f65de438d69a9773438e596816c1a1516c147b41e62f188d8",
-    "bundled": true,
+    "bundled": false,
     "files": [
       {
         "path": "LICENSE.txt",
@@ -69,19 +70,20 @@
       }
     ],
     "requirements": [],
-    "compatibility": "Instructions for your agent"
+    "compatibility": "Instructions for your agent",
+    "fallbackArtifact": "shorts-method.namicutpack"
   },
   {
     "id": "source-reference",
     "name": "Source reference example",
-    "description": "Learn how unsupported sources are handled.",
+    "description": "Developer example: learn how unsupported sources are handled.",
     "author": "NamiCut",
     "version": "1.0.0",
     "license": "CC0-1.0",
-    "source": "Bundled original example",
-    "artifact": "source-reference.namicutpack",
+    "source": "https://github.com/mrdainami/namicut-packs/tree/examples-v1.0.0/examples/source-reference",
+    "artifact": "https://github.com/mrdainami/namicut-packs/releases/download/examples-v1.0.0/source-reference.namicutpack",
     "sha256": "5a4da72700af3818722bcd2422b516b407f83aabe50c630a4211df9560c86284",
-    "bundled": true,
+    "bundled": false,
     "files": [
       {
         "path": "LICENSE.txt",
@@ -111,6 +113,7 @@
     "requirements": [
       "External video generation: check the provider in your agent."
     ],
-    "compatibility": "Instructions + source requiring adaptation"
+    "compatibility": "Instructions + source requiring adaptation",
+    "fallbackArtifact": "source-reference.namicutpack"
   }
 ]

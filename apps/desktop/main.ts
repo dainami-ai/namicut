@@ -175,7 +175,7 @@ async function communitySource(id:string) {
   const imported=communityImports.get(id);
   if(imported){if(imported.workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");return imported;}
   const entry=(await communityEntries()).find(e=>e.id===id);if(!entry)throw new Error("Collection not found");
-  return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"))};
+  return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string }>();
 let preview: ChildProcessWithoutNullStreams | null = null;

@@ -58,10 +58,18 @@ The `.namicutpack` format is gzip-compressed UTF-8 JSON:
 hash mismatches and unknown envelope/file fields are rejected. ZIP, tar, Git and
 package-manager installation are not supported.
 
-The app includes a static catalogue of original CC0 examples and works offline.
-The download service supports checksum-pinned HTTPS artifacts; publishing a public
-catalogue or hosting artifacts is a separate operation. No public hosting is
-configured by this implementation.
+The app's static catalogue points to original CC0 developer examples in
+[namicut-packs](https://github.com/mrdainami/namicut-packs). Versioned GitHub Releases
+hold the `.namicutpack` downloads; the app verifies their pinned SHA-256 hashes.
+Only GitHub release redirects to its release-asset host are followed. Included
+copies provide previews and offline first use when the network is unavailable;
+HTTP, checksum and validation failures remain visible.
+
+The public repository separates `examples/` from `packs/` for future polished
+launch collections. Adding a pack folder does not automatically list it in the
+app: its catalogue metadata and pinned artifact must also be reviewed and added.
+Creator-owned packs may live in separate repositories. Public sharing is explicit;
+connecting a personal folder never publishes it.
 
 Graphics run in opaque sandboxed frames without a native bridge. CSP scopes assets
 to their pinned pack. Chromium's Connection-Allowlist and navigation/request guards

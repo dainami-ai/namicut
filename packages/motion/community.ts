@@ -11,7 +11,7 @@ export const archiveLimits={compressed:64*1024**2,expanded:256*1024**2,files:150
 const hash=(v:Buffer|string)=>createHash("sha256").update(v).digest("hex");
 const slug=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const version=/^\d+\.\d+\.\d+$/;
-export type CommunityEntry={id:string;name:string;description:string;author:string;version:string;license:string;source:string;artifact:string;sha256:string;files:{path:string;bytes:number}[];requirements:string[];compatibility:string;bundled?:boolean};
+export type CommunityEntry={id:string;name:string;description:string;author:string;version:string;license:string;source:string;artifact:string;sha256:string;files:{path:string;bytes:number}[];requirements:string[];compatibility:string;bundled?:boolean;fallbackArtifact?:string};
 function safePath(value:unknown):asserts value is string {
   if(typeof value!=="string"||!value||value.length>1000||/[\\:\x00-\x1f]/.test(value)||value.split('/').some(p=>!p||p==='.'||p==='..')||value.startsWith('/')||value.split('/').some(p=>p.startsWith('.namicut')))throw new Error("Unsafe archive path");
 }
@@ -44,19 +44,46 @@ export function encodeCommunityArchive(files:{path:string;data:Buffer}[]) {
   const bytes=gzipSync(JSON.stringify({schema:'namicut.archive/1',files:files.map(f=>({path:f.path,encoding:'base64',bytes:f.data.length,hash:hash(f.data),data:f.data.toString('base64')}))}));
   decodeCommunityArchive(bytes);return bytes;
 }
-export async function fetchCommunityArchive(entry:CommunityEntry,bundledRoot:string,signal?:AbortSignal) {
+export function communityRedirectAllowed(from:URL,to:URL) {
+  if(to.protocol!=='https:'||to.username||to.password||to.port)return false;
+  const release=from.origin==='https://github.com'&&/^\/[^/]+\/[^/]+\/releases\/download\/[^/]+\/[^/]+$/.test(from.pathname);
+  return (release||from.origin==='https://release-assets.githubusercontent.com')&&to.hostname==='release-assets.githubusercontent.com';
+}
+export async function fetchCommunityArchive(entry:CommunityEntry,bundledRoot:string,signal?:AbortSignal,preferIncluded=false) {
   signal?.throwIfAborted();
   let bytes:Buffer;
-  if(entry.bundled){safePath(entry.artifact);bytes=await fs.readFile(await confined(bundledRoot,path.join(bundledRoot,entry.artifact)));}
+  const included=async(name:string)=>{safePath(name);return fs.readFile(await confined(bundledRoot,path.join(bundledRoot,name)));};
+  if(entry.bundled||preferIncluded&&entry.fallbackArtifact){bytes=await included(entry.bundled?entry.artifact:entry.fallbackArtifact!);}
   else {
-    const url=new URL(entry.artifact);if(url.protocol!=='https:')throw new Error("Community downloads require HTTPS");
-    const response=await fetch(url,{signal,redirect:'error'});if(!response.ok||!response.body)throw new Error(`Download failed (${response.status}). Retry when connected.`);
+    let url=new URL(entry.artifact);if(url.protocol!=='https:'||url.username||url.password)throw new Error("Community downloads require HTTPS without credentials");
+    let response:Response|undefined;
+    try {
+      for(let redirects=0;;redirects++){
+        response=await fetch(url,{signal,redirect:'manual',cache:'no-store'});
+        if(![301,302,303,307,308].includes(response.status))break;
+        const location=response.headers.get('location');await response.body?.cancel();
+        let next:URL|null=null;
+        try {next=location?new URL(location,url):null;}catch{throw new Error('Download redirect is not permitted');}
+        if(redirects>=3||!next||!communityRedirectAllowed(url,next))throw new Error('Download redirect is not permitted');
+        url=next;
+      }
+    } catch(error) {
+      signal?.throwIfAborted();
+      // Only unavailable transport uses the identical included starter copy.
+      // HTTP, redirect, checksum and archive failures must remain visible.
+      if(!(error instanceof TypeError)||!entry.fallbackArtifact)throw error;
+      response=undefined;
+      bytes=await included(entry.fallbackArtifact);
+    }
+    if(response){
+    if(!response.ok||!response.body)throw new Error(`Download failed (${response.status}). Retry when connected.`);
     const chunks:Buffer[]=[];let count=0;
     for await(const chunk of response.body as any){signal?.throwIfAborted();count+=chunk.length;if(count>archiveLimits.compressed)throw new Error("Archive exceeds 64 MB compressed limit");chunks.push(Buffer.from(chunk));}bytes=Buffer.concat(chunks);
+    }
   }
-  signal?.throwIfAborted();const decoded=decodeCommunityArchive(bytes,entry.sha256);
+  signal?.throwIfAborted();const decoded=decodeCommunityArchive(bytes!,entry.sha256);
   if(decoded.index.id!==entry.id||decoded.index.version!==entry.version)throw new Error("Catalogue and archive identity differ");
-  return bytes;
+  return bytes!;
 }
 export async function installedCommunity(workspace:string,rootId:string,id:string) {
   if(!slug.test(id))throw new Error("Invalid collection ID");
