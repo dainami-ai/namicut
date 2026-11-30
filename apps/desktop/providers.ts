@@ -336,11 +336,14 @@ async function sendUploadPost(s: ProviderSender, key: string, payload: ReviewPay
   return done(res.status);
 }
 function readUploadPostResult(app: PageApp, x: any, id: string): ProviderResult {
+  // Each app's own status decides. `success` is false while a post is still queued, so it never means "failed" alone.
   if (!x) return { app, status: "sending", id };
-  if (x.skipped) return { app, status: "failed", id, error: `${APP_NAMES[app]} isn't connected in that Upload-Post profile. Connect it in Upload-Post → Manage Users, then press Retry.` };
-  if (x.success === false || x.status === "failed") return { app, status: "failed", id, error: plainError("upload-post", app, String(x.error ?? x.message ?? ""), x.error_code) };
-  if (x.status === "queued" || x.status === "processing" || x.status === "retryable") return { app, status: "sending", id };
+  if (x.skipped || x.status === "skipped") return { app, status: "failed", id, error: `${APP_NAMES[app]} isn't connected in that Upload-Post profile. Connect it in Upload-Post → Manage Users, then press Retry.` };
+  if (["queued", "processing", "retryable", "pending", "in_progress"].includes(x.status)) return { app, status: "sending", id };
+  const why = String(x.error_message ?? x.error ?? x.message ?? "");
+  if (x.status === "failed" || (x.success === false && (why || x.error_code))) return { app, status: "failed", id, error: plainError("upload-post", app, why, x.error_code) };
   if (x.fallback_to_inbox) return { app, status: "sent", id, error: "TikTok put it in your inbox (drafts) because of a daily limit. Open TikTok to publish it." };
+  if (x.success !== true && x.status !== "completed") return { app, status: "sending", id };
   const url = typeof (x.post_url ?? x.url) === "string" && /^https?:\/\//.test(x.post_url ?? x.url) ? (x.post_url ?? x.url) : undefined;
   return { app, status: "live", id, ...(url ? { url } : {}) };
 }
@@ -419,7 +422,8 @@ export async function pollProvider(kind: ProviderKind, key: string, items: { app
       const results: any[] = Array.isArray(r.body?.results) ? r.body.results : [];
       for (const app of apps) {
         const x = results.find((y) => y?.platform === app);
-        if (x) out.push(readUploadPostResult(app, x, id));
+        const waiting = type === "job" && ["pending", "queued"].includes(r.body?.status);
+        if (x && !(waiting && readUploadPostResult(app, x, id).status === "sending")) out.push(readUploadPostResult(app, x, id));
         else if (r.body?.status === "failed") out.push({ app, status: "failed", id, error: plainError(kind, app, String(r.body?.message ?? "")) });
         else if (type === "job" && (r.body?.status === "pending" || r.body?.status === "queued")) out.push({ app, status: "scheduled", id });
         else out.push({ app, status: "sending", id });

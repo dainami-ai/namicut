@@ -336,3 +336,21 @@ test("first comment: Upload-Post gets <app>_first_comment on the apps it support
   assert.equal((blotatoBody(b, pay, pay.posts[1], { video: "v" }).post.target as any).firstComment, "Link in bio");
   assert.equal((blotatoBody(b, pay, pay.posts[0], { video: "v" }).post.target as any).firstComment, undefined);
 });
+
+test("Upload-Post status: a queued app (success:false) is still waiting, not failed; completed → Live with its link; a real failure keeps its reason", async (t) => {
+  // Shapes from a real scheduled Instagram post on 2026-11-30.
+  let phase = 0;
+  const { base } = await api(t, uploadPostRoute({ status: () => [
+    { body: { status: "queued", results: [{ platform: "instagram", status: "queued", attempts: 0, success: false }] } },
+    { body: { status: "processing", results: [{ platform: "instagram", status: "processing", success: false }] } },
+    { body: { status: "completed", results: [{ platform: "instagram", success: true, post_url: "https://www.instagram.com/reel/DgW69S_BbkH/", error_message: null, error_code: null }] } },
+    { body: { status: "failed", results: [{ platform: "instagram", success: false, error_message: "Media upload failed: unsupported aspect ratio", error_code: null }] } },
+  ][phase++] }));
+  const ask = () => pollProvider("upload-post", "good-key", [{ app: "instagram", id: "job:2308e1a0" }], { base });
+  assert.deepEqual((await ask()).map((r) => r.status), ["scheduled"], "queued before its time stays Scheduled");
+  assert.deepEqual((await ask()).map((r) => r.status), ["sending"]);
+  assert.deepEqual(await ask(), [{ app: "instagram", status: "live", id: "job:2308e1a0", url: "https://www.instagram.com/reel/DgW69S_BbkH/" }]);
+  const [f] = await ask();
+  assert.equal(f.status, "failed");
+  assert.match(f.error!, /unsupported aspect ratio/);
+});
