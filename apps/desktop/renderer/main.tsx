@@ -519,7 +519,7 @@ function App() {
     : id === "layout" && !hasVisualClips ? "Needs a screen or camera clip on the timeline. Click to see how to add one."
     : id === "zoom" && !hasScreenClips ? "Needs a screen recording on the timeline. Click to see how to add one."
     : undefined;
-  const [railTip, setRailTip] = useState<{ x: number; y: number; label: string; key: string; text: string } | null>(null);
+  const [railTip, setRailTip] = useState<{ x: number; y: number; bottom?: number; label: string; key: string; text: string } | null>(null);
   // One tooltip look for the rail and every [data-tip] control: name, key, one line.
   useEffect(() => {
     let shown: Element | null = null;
@@ -528,10 +528,12 @@ function App() {
       if (el === shown) return;
       shown = el;
       if (!el) { setRailTip(null); return; }
+      // Beside (rail), below (top of the window) or above by its bottom edge, so a 2-line tip never covers its own control.
       const r = el.getBoundingClientRect(), below = r.top < 120, side = el.dataset.tipSide === "right";
       setRailTip({
         x: Math.round(side ? r.right + 8 : Math.min(r.left, innerWidth - 280)),
-        y: Math.round(side ? r.top + r.height / 2 - 18 : below ? r.bottom + 6 : r.top - 52),
+        y: Math.round(side ? r.top + r.height / 2 - 18 : below ? r.bottom + 6 : 0),
+        bottom: side || below ? undefined : Math.round(innerHeight - r.top + 6),
         label: el.dataset.tip!, key: el.dataset.keys || "", text: el.dataset.more || "",
       });
     };
@@ -1556,7 +1558,7 @@ function App() {
               </button>
             </nav>
             {railTip && (
-              <div className="rail-tip" role="tooltip" style={{ left: railTip.x, top: railTip.y }}>
+              <div className="rail-tip" role="tooltip" style={railTip.bottom !== undefined ? { left: railTip.x, bottom: railTip.bottom } : { left: railTip.x, top: railTip.y }}>
                 <b>{railTip.label}</b>{railTip.key && <> <kbd>{railTip.key}</kbd></>}
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
@@ -1686,11 +1688,12 @@ function App() {
                 </span>
                 <div className="playback">
                   <button
+                    className="skip-start"
                     onClick={() => seek(0)}
                     disabled={!total}
-                    title="Back to start"
+                    aria-label="Back to start" data-tip="Back to start"
                   >
-                    |◀
+                    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="2.5" width="1.8" height="9" rx=".6" fill="currentColor"/><path d="M12 2.9v8.2a.6.6 0 0 1-.93.5L5.2 7.5a.6.6 0 0 1 0-1l5.87-4.1a.6.6 0 0 1 .93.5z" fill="currentColor"/></svg>
                   </button>
                   <button
                     className="play"

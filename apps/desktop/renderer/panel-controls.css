@@ -316,3 +316,18 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-body > .transcript-library.collapsed .transcript-collapsed-rail { padding-top: 7.5px; }
 /* Transcript source checkboxes: the whole label row is a 24 px target. */
 .transcript-popover-body .transcript-check { min-height: 24px; }
+/* M10 N3 — one top row: panel header, video toolbar and transcript heading are all 44 px with centred content and the panel
+   title style; every ⤢ is 28×28. */
+.editor-theme .viewer-toolbar { box-sizing: border-box; height: 44px; min-height: 44px; align-items: center; }
+.editor-theme .transcript-heading { box-sizing: border-box; height: 44px; min-height: 44px; }
+.editor-theme .transcript-heading h2 { font-size: 11px; font-weight: 650; letter-spacing: .7px; text-transform: uppercase; color: #bdbdc5; }
+.editor-theme .box-expand, .editor-theme .inspector .pc-head-end .box-expand, .editor-theme .transcript-heading .box-expand { width: 28px; height: 28px; min-height: 0 !important; min-width: 0; }
+/* M11 — the right-hand toolbar group stays on the right when "Edit" hides. */
+.editor-theme .viewer-toolbar > div:last-child { margin-left: auto; }
+/* N1 — skip to start: a 30×30 SVG button like Play. */
+.editor-theme .transport .playback button.skip-start { box-sizing: border-box; width: 30px; height: 30px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+/* N4 — top bar controls are all 34 tall (Export's height). */
+.editor-theme .topbar :is(.home-button, .top-actions > button, .project-view-tabs) { box-sizing: border-box; height: 34px; min-height: 34px; }
+.editor-theme .topbar .project-view-tabs { display: flex; align-items: center; }
+/* N16 — "Agent access" is a 24 px tall target. */
+.editor-theme .statusbar .agents-status { height: 24px; display: inline-flex; align-items: center; }
