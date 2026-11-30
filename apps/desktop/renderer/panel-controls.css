@@ -124,3 +124,6 @@
 .editor-theme .inspector .pc-body .canvas-format-grid button { box-sizing: border-box; height: 52px; min-height: 0 !important; padding: 4px 2px !important; gap: 2px; font-size: 11px; }
 .inspector .pc-body .canvas-format-grid button i { transform: scale(.7); }
 .inspector .pc-body .canvas-format-grid button small { font-size: 10px; }
+/* Preview toolbar: the video size is a label that opens Canvas (its one home). */
+.editor-theme .viewer-toolbar .size-label { box-sizing: border-box; height: 32px; min-height: 0; padding: 0 10px; border-radius: 7px; background: transparent; border: 1px solid #ffffff1a; color: #cfcfd4; font-size: 12px; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.editor-theme .viewer-toolbar .size-label:hover { border-color: #ffffff40; color: #fff; }

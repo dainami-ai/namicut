@@ -1451,43 +1451,10 @@ function App() {
                   >
                     <Icon name="comment" /><span className="review-word"> Review</span>
                   </button>
-                  <select
-                    aria-label="Canvas preset"
-                    disabled={!p || busy}
-                    value={p ? `${p.canvas.width}x${p.canvas.height}` : ""}
-                    onChange={(e) => {
-                      if (e.target.value === "custom") {
-                        setRight("canvas");
-                        return;
-                      }
-                      const [width, height] = e.target.value
-                        .split("x")
-                        .map(Number);
-                      void edit({ type: "canvas", value: { width, height } });
-                    }}
-                  >
-                    <option
-                      value={p ? `${p.canvas.width}x${p.canvas.height}` : ""}
-                    >
-                      {p ? `${p.canvas.width} × ${p.canvas.height}` : "Canvas"}
-                    </option>
-                    {[
-                      "1920x1080",
-                      "1080x1920",
-                      "1080x1080",
-                      "1080x1350",
-                      "2560x1440",
-                    ]
-                      .filter(
-                        (v) => v !== `${p?.canvas.width}x${p?.canvas.height}`,
-                      )
-                      .map((v) => (
-                        <option key={v} value={v}>
-                          {v.replace("x", " × ")}
-                        </option>
-                      ))}
-                    <option value="custom">Custom dimensions…</option>
-                  </select>
+                  {p && (
+                    <button className="size-label" title="Video size · change it in Canvas" aria-label={`Video size ${p.canvas.width} × ${p.canvas.height}. Change it in Canvas`}
+                      onClick={() => openPanel("canvas")}>{p.canvas.width} × {p.canvas.height}</button>
+                  )}
                   {p && expandButton("viewer")}
                 </div>
               </div>

@@ -331,6 +331,7 @@ export function LayoutPanel({
   );
 }
 
+const LANDSCAPE_SIZES = [1920, 2560];
 export function CanvasPanel({
   project,
   time,
@@ -362,6 +363,8 @@ export function CanvasPanel({
   const [custom, setCustom] = useState(false),
     [fitScreen, setFitScreen] = useState(false);
   const value = project.canvas;
+  // Landscape comes in two sizes; any other size (custom, fit screen) lights no Landscape tile.
+  const landscapeSize = LANDSCAPE_SIZES.find((w) => value.width === w && value.height === (w * 9) / 16);
   const screen = resolvedLayoutSource(project, "screen", time),
     camera = resolvedLayoutSource(project, "camera", time);
   const covers = (s: LayoutSource) =>
@@ -385,7 +388,7 @@ export function CanvasPanel({
         {formats.map(([name, width, height]) => (
           <button
             key={name}
-            aria-pressed={value.width === width && value.height === height}
+            aria-pressed={name === "Landscape" ? landscapeSize !== undefined : value.width === width && value.height === height}
             onClick={() => {
               setCustom(false);
               setFitScreen(false);
@@ -436,6 +439,10 @@ export function CanvasPanel({
           Custom<small>Dimensions</small>
         </button>
       </div>
+      {landscapeSize !== undefined && (
+        <ChoiceRow className="canvas-landscape-size" value={landscapeSize} options={LANDSCAPE_SIZES.map((w) => [w, `${w} × ${(w * 9) / 16}`] as [number, string])}
+          onPick={(width) => edit({ type: "canvas", value: { width, height: (width * 9) / 16 } })} />
+      )}
       {fitScreen && sources.length > 1 && (
         <FieldRow label="Screen source">
           <select
