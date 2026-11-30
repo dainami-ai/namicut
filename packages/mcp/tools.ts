@@ -317,7 +317,7 @@ export const TOOLS = [
   {
     name: "editor_publish_write",
     description:
-      "Edit the Publishing pack, all-or-nothing, with the version from editor_publish_read (a stale version is refused: read again and retry). ops: video {exportId|null} · cover.add {source: absolute image path in an approved folder} or {time: seconds into the pack's video, NamiCut saves that frame} · cover.pick {id} · cover.remove {id} · title.set {id?, text ≤100} (no id adds one, max 3) · title.remove {id} · app.set {app, on?, text?, titleId?, privacy?, account?, aiLabel?, extra?: {tags?, link?}} (adds the app if missing; limits: youtube 5000, tiktok 2200, instagram 2200, facebook 5000, linkedin 3000, x 280, threads 500, pinterest 500; privacy: youtube Public|Unlisted|Private, tiktok Public|Friends|Only me) · app.remove {app} · for {id, apps} (tag a More block) · block edits like editor_page_write: add {block, after?} · update {id, patch} · move {id, after} · remove {id}. This only prepares the pack; it never posts.",
+      "Edit the Publishing pack, all-or-nothing, with the version from editor_publish_read (a stale version is refused: read again and retry). ops: video {exportId|null} · cover.add {source: absolute image path in an approved folder} or {time: seconds into the pack's video, NamiCut saves that frame} · cover.pick {id} · cover.remove {id} · title.set {id?, text ≤100} (no id adds one, max 3) · title.remove {id} · app.set {app, on?, text?, titleId?, privacy?, account?, aiLabel?, extra?: {tags?, link?, comment?}} (adds the app if missing; comment = the first comment to post under the video, ≤2200, x ≤280, threads ≤500, none for pinterest; limits: youtube 5000, tiktok 2200, instagram 2200, facebook 5000, linkedin 3000, x 280, threads 500, pinterest 500; privacy: youtube Public|Unlisted|Private, tiktok Public|Friends|Only me) · app.remove {app} · for {id, apps} (tag a More block) · block edits like editor_page_write: add {block, after?} · update {id, patch} · move {id, after} · remove {id}. This only prepares the pack; it never posts.",
     inputSchema: schema(
       {
         projectId,
@@ -341,7 +341,7 @@ export const TOOLS = [
   {
     name: "editor_publish_review_status",
     description:
-      "Status of a review: waiting (user hasn't decided), approved, cancelled or stale (the pack changed; send again). When approved it returns the exact payload (per app: title, text, privacy, tags, notes; when) and absolute file paths for the video and cover. Post exactly that with your own tools (e.g. Blotato), then call editor_post_record for each app.",
+      "Status of a review: waiting (user hasn't decided), approved, cancelled or stale (the pack changed; send again). When approved it returns the exact payload (per app: title, text, privacy, tags, comment, notes; when) and absolute file paths for the video and cover. Post exactly that with your own tools (e.g. Blotato), post `comment` as the first comment where your tools can, then call editor_post_record for each app.",
     inputSchema: schema({ projectId, reviewId: string }, ["reviewId"]),
   },
   {

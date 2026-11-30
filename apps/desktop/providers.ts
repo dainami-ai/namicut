@@ -151,6 +151,12 @@ export async function connect(kind: ProviderKind, key: string, opts: Opts = {}):
 
 const YT_PRIVACY: Record<string, string> = { Public: "public", Unlisted: "unlisted", Private: "private" };
 const TT_PRIVACY: Record<string, string> = { Public: "PUBLIC_TO_EVERYONE", Friends: "MUTUAL_FOLLOW_FRIENDS", "Only me": "SELF_ONLY" };
+/** Apps where each service posts the first comment for you (their docs, 2026-11-30). Elsewhere you post it yourself. */
+const COMMENTS: Record<ProviderKind, PageApp[]> = {
+  "upload-post": ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads"],
+  blotato: ["instagram", "facebook"],
+};
+export const postsComment = (kind: ProviderKind, app: PageApp) => COMMENTS[kind].includes(app);
 /** Checks each app has what its provider requires. Returns the reason an app can't be sent, or null. */
 export function missing(s: ProviderSender, p: PayloadPost): string | null {
   const t = s.targets[p.app];
@@ -190,6 +196,7 @@ export function uploadPostFields(s: ProviderSender, payload: ReviewPayload, apps
         break;
     }
   }
+  for (const p of apps) if (p.comment && postsComment("upload-post", p.app)) f.push([`${p.app}_first_comment`, p.comment]);
   // A time → Upload-Post schedules it (202 + job id). Now → it posts in the background (request id), so a big upload never times out.
   if (payload.when) f.push(["scheduled_date", new Date(payload.when).toISOString()]);
   else f.push(["async_upload", "true"]);
@@ -215,6 +222,7 @@ export function blotatoBody(s: ProviderSender, payload: ReviewPayload, p: Payloa
     case "linkedin": if (t.page) target = { ...target, pageId: t.page }; break;
     case "pinterest": target = { ...target, boardId: t.page, ...(p.title ? { title: p.title } : {}), ...(p.link ? { link: p.link } : {}) }; break;
   }
+  if (p.comment && postsComment("blotato", p.app)) target.firstComment = p.comment;
   return {
     post: { accountId: t.account, content: { text: p.text, mediaUrls: [media.video], platform }, target },
     ...(payload.when ? { scheduledTime: new Date(payload.when).toISOString() } : {}),
@@ -328,11 +336,14 @@ async function sendUploadPost(s: ProviderSender, key: string, payload: ReviewPay
   return done(res.status);
 }
 function readUploadPostResult(app: PageApp, x: any, id: string): ProviderResult {
+  // Each app's own status decides. `success` is false while a post is still queued, so it never means "failed" alone.
   if (!x) return { app, status: "sending", id };
-  if (x.skipped) return { app, status: "failed", id, error: `${APP_NAMES[app]} isn't connected in that Upload-Post profile. Connect it in Upload-Post → Manage Users, then press Retry.` };
-  if (x.success === false || x.status === "failed") return { app, status: "failed", id, error: plainError("upload-post", app, String(x.error ?? x.message ?? ""), x.error_code) };
-  if (x.status === "queued" || x.status === "processing" || x.status === "retryable") return { app, status: "sending", id };
+  if (x.skipped || x.status === "skipped") return { app, status: "failed", id, error: `${APP_NAMES[app]} isn't connected in that Upload-Post profile. Connect it in Upload-Post → Manage Users, then press Retry.` };
+  if (["queued", "processing", "retryable", "pending", "in_progress"].includes(x.status)) return { app, status: "sending", id };
+  const why = String(x.error_message ?? x.error ?? x.message ?? "");
+  if (x.status === "failed" || (x.success === false && (why || x.error_code))) return { app, status: "failed", id, error: plainError("upload-post", app, why, x.error_code) };
   if (x.fallback_to_inbox) return { app, status: "sent", id, error: "TikTok put it in your inbox (drafts) because of a daily limit. Open TikTok to publish it." };
+  if (x.success !== true && x.status !== "completed") return { app, status: "sending", id };
   const url = typeof (x.post_url ?? x.url) === "string" && /^https?:\/\//.test(x.post_url ?? x.url) ? (x.post_url ?? x.url) : undefined;
   return { app, status: "live", id, ...(url ? { url } : {}) };
 }
@@ -411,7 +422,8 @@ export async function pollProvider(kind: ProviderKind, key: string, items: { app
       const results: any[] = Array.isArray(r.body?.results) ? r.body.results : [];
       for (const app of apps) {
         const x = results.find((y) => y?.platform === app);
-        if (x) out.push(readUploadPostResult(app, x, id));
+        const waiting = type === "job" && ["pending", "queued"].includes(r.body?.status);
+        if (x && !(waiting && readUploadPostResult(app, x, id).status === "sending")) out.push(readUploadPostResult(app, x, id));
         else if (r.body?.status === "failed") out.push({ app, status: "failed", id, error: plainError(kind, app, String(r.body?.message ?? "")) });
         else if (type === "job" && (r.body?.status === "pending" || r.body?.status === "queued")) out.push({ app, status: "scheduled", id });
         else out.push({ app, status: "sending", id });

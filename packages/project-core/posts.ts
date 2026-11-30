@@ -32,7 +32,7 @@ export type Post = {
 export type PostsFile = { schemaVersion: 1; posts: Post[] };
 
 /** What one app receives. Notes are More blocks tagged to that app (e.g. a pinned comment). */
-export type PayloadPost = { app: PageApp; title?: string; text: string; privacy?: string; aiLabel?: boolean; tags?: string; link?: string; notes?: string[] };
+export type PayloadPost = { app: PageApp; title?: string; text: string; privacy?: string; aiLabel?: boolean; tags?: string; link?: string; comment?: string; notes?: string[] };
 export type ReviewPayload = {
   reviewId: string;
   test?: true;
@@ -88,6 +88,7 @@ export function buildPayload(pack: Pack, opts: {
     if (a.aiLabel !== undefined) out.aiLabel = a.aiLabel;
     if (a.extra?.tags) out.tags = a.extra.tags;
     if (a.extra?.link) out.link = a.extra.link;
+    if (a.extra?.comment?.trim()) out.comment = a.extra.comment;
     if (notes.length) out.notes = notes;
     return out;
   });

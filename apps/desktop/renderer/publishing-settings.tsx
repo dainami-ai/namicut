@@ -376,7 +376,7 @@ function ProviderSheet({ start, onClose, onSaved }: { start: Partial<SenderView>
           {test && (
             <span className={`pub-test ${test.ok ? (expired.length ? "warn" : "ok") : "bad"}`}>
               {test.ok
-                ? expired.length ? `✓ Key works · ${expired.map((a) => APP_NAMES[a.app]).join(", ")} expired` : `✓ Key works · ${found?.accounts.filter((a) => kind !== "upload-post" || !profile || a.profile === profile).length ?? 0} accounts in ${ms(test.ms)}`
+                ? expired.length ? `✓ Key works · ${expired.map((a) => APP_NAMES[a.app]).join(", ")} expired` : ((n) => `✓ Key works · ${n} account${n === 1 ? "" : "s"} in ${ms(test.ms)}`)(found?.accounts.filter((a) => kind !== "upload-post" || !profile || a.profile === profile).length ?? 0)
                 : `✕ ${test.error ?? "Failed"}`}
             </span>
           )}

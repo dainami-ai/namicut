@@ -4,7 +4,7 @@ import http from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { connect, deliverProvider, pollProvider, nextCheck, previewRequest, providerBase, type ProviderSender } from "../apps/desktop/providers";
+import { connect, deliverProvider, pollProvider, nextCheck, previewRequest, providerBase, uploadPostFields, blotatoBody, type ProviderSender } from "../apps/desktop/providers";
 import { SenderStore, cleanSender, type Vault } from "../apps/desktop/publishing";
 import type { ReviewPayload } from "../packages/project-core/posts";
 
@@ -321,4 +321,36 @@ test("the preview shows the real request, and real addresses are used unless a m
   assert.equal(providerBase("blotato", undefined), "https://backend.blotato.com/v2");
   assert.equal(providerBase("blotato", "http://127.0.0.1:5800/v2"), "http://127.0.0.1:5800/v2");
   assert.equal(providerBase("upload-post", "http://evil.example.com/api"), "https://api.upload-post.com/api");
+});
+
+test("first comment: Upload-Post gets <app>_first_comment on the apps it supports; Blotato only on Instagram and Facebook", () => {
+  const pay: ReviewPayload = { ...payload(), posts: [
+    { app: "youtube", title: "T", text: "d", privacy: "Private", comment: "Comment LIST" },
+    { app: "instagram", text: "c", comment: "Link in bio" },
+    { app: "pinterest", title: "P", text: "p", comment: "ignored" } as any,
+  ] };
+  const s: ProviderSender = { ...up, apps: ["youtube", "instagram", "pinterest"], targets: { ...up.targets, instagram: { account: "ig", label: "ig" }, pinterest: { account: "pi", label: "pi", page: "b1" } } };
+  const f = uploadPostFields(s, pay, pay.posts);
+  assert.deepEqual(f.filter(([k]) => k.endsWith("_first_comment")), [["youtube_first_comment", "Comment LIST"], ["instagram_first_comment", "Link in bio"]]);
+  const b = { ...bl, targets: { ...bl.targets, instagram: { account: "52738", label: "ig" } } };
+  assert.equal((blotatoBody(b, pay, pay.posts[1], { video: "v" }).post.target as any).firstComment, "Link in bio");
+  assert.equal((blotatoBody(b, pay, pay.posts[0], { video: "v" }).post.target as any).firstComment, undefined);
+});
+
+test("Upload-Post status: a queued app (success:false) is still waiting, not failed; completed → Live with its link; a real failure keeps its reason", async (t) => {
+  // Shapes from a real scheduled Instagram post on 2026-11-30.
+  let phase = 0;
+  const { base } = await api(t, uploadPostRoute({ status: () => [
+    { body: { status: "queued", results: [{ platform: "instagram", status: "queued", attempts: 0, success: false }] } },
+    { body: { status: "processing", results: [{ platform: "instagram", status: "processing", success: false }] } },
+    { body: { status: "completed", results: [{ platform: "instagram", success: true, post_url: "https://www.instagram.com/reel/DgW69S_BbkH/", error_message: null, error_code: null }] } },
+    { body: { status: "failed", results: [{ platform: "instagram", success: false, error_message: "Media upload failed: unsupported aspect ratio", error_code: null }] } },
+  ][phase++] }));
+  const ask = () => pollProvider("upload-post", "good-key", [{ app: "instagram", id: "job:2308e1a0" }], { base });
+  assert.deepEqual((await ask()).map((r) => r.status), ["scheduled"], "queued before its time stays Scheduled");
+  assert.deepEqual((await ask()).map((r) => r.status), ["sending"]);
+  assert.deepEqual(await ask(), [{ app: "instagram", status: "live", id: "job:2308e1a0", url: "https://www.instagram.com/reel/DgW69S_BbkH/" }]);
+  const [f] = await ask();
+  assert.equal(f.status, "failed");
+  assert.match(f.error!, /unsupported aspect ratio/);
 });

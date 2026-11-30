@@ -13,8 +13,8 @@ export type PackApp = {
   privacy?: string;
   account?: string;
   aiLabel?: boolean;
-  /** App-specific extras: YouTube tags, Pinterest link. */
-  extra?: { tags?: string; link?: string };
+  /** App-specific extras: YouTube tags, Pinterest link, and the first comment to post under the video. */
+  extra?: { tags?: string; link?: string; comment?: string };
 };
 export type Pack = {
   /** Bumped on every save. 0 means nothing saved yet (an empty or migrated pack). */
@@ -39,6 +39,8 @@ export const APP_RULES: Record<PageApp, { text: number; title?: number; privacy?
   threads: { text: 500, label: "Threads", field: "Post" },
   pinterest: { text: 500, title: 100, label: "Pinterest", field: "Description" },
 };
+/** Longest first comment each app takes (X and Threads replies are short). Pinterest has none. */
+export const COMMENT_MAX: Partial<Record<PageApp, number>> = { youtube: 2200, tiktok: 2200, instagram: 2200, facebook: 2200, linkedin: 2200, x: 280, threads: 500 };
 /** Vertical videos post as Shorts and Reels. */
 export function appName(app: PageApp, vertical: boolean) {
   if (!vertical) return APP_NAMES[app];
@@ -77,6 +79,11 @@ function cleanApp(a: any): PackApp {
     if (a.extra.link !== undefined) {
       e.link = str(a.extra.link, 2000, "Link");
       if (e.link && !/^https?:\/\//.test(e.link)) throw new Error("Link must start with http:// or https://");
+    }
+    if (a.extra.comment !== undefined && a.extra.comment !== "") {
+      const max = COMMENT_MAX[a.app as PageApp];
+      if (!max) throw new Error(`${rules.label} has no first comment`);
+      e.comment = str(a.extra.comment, max, `${rules.label} first comment`);
     }
     out.extra = e;
   }
@@ -253,6 +260,7 @@ export function packText(p: Pack, opts: { video?: string; vertical: boolean }): 
     if (a.text) lines.push(a.text);
     if (a.extra?.tags) lines.push(`Tags: ${a.extra.tags}`);
     if (a.extra?.link) lines.push(`Link: ${a.extra.link}`);
+    if (a.extra?.comment) lines.push(`First comment: ${a.extra.comment}`);
     if (a.privacy) lines.push(`Privacy: ${a.privacy}`);
     out.push(lines.join("\n"));
   }
