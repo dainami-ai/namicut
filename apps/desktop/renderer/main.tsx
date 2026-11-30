@@ -803,18 +803,44 @@ function App() {
     : [],
   );
   const litLayout = right === "layout", litZoom = right === "zoom" && zoomSide === "zoom", litScenes = right === "media";
+  // Lanes end on a lane edge: when the lanes are taller than the timeline, the last lane grows by the few pixels needed so
+  // that scrolling to the end leaves no lane part-way under the ruler (and no empty strip below the last lane).
   useEffect(() => {
-    // A lit lane that is scrolled out of view scrolls in.
-    const lane = timelineRef.current?.querySelector<HTMLElement>(".timeline-scroll .lane-lit");
-    const box = timelineScroll.current;
-    if (!lane || !box) return;
-    const l = lane.getBoundingClientRect(), b = box.getBoundingClientRect(), top = b.top + 30;
-    if (l.top < top) box.scrollTop -= top - l.top; else if (l.bottom > b.bottom) box.scrollTop += l.bottom - b.bottom;
-    else return;
-    // Land on a lane boundary: no lane is left half under the ruler.
-    const rows = [...box.querySelectorAll<HTMLElement>(".track, .timeline-group-header")];
-    const cut = rows.find((r) => { const q = r.getBoundingClientRect(); return q.top < top - 0.5 && q.bottom > top + 0.5; });
-    if (cut) { const q = cut.getBoundingClientRect(), lit = lane.getBoundingClientRect(); box.scrollTop += lit.bottom + (top - q.top) <= b.bottom + 0.5 ? -(top - q.top) : q.bottom - top; }
+    const box = timelineScroll.current, content = box?.querySelector<HTMLElement>(".timeline-content");
+    if (!box || !content) return;
+    let frame = 0;
+    const fit = () => {
+      const ruler = box.querySelector<HTMLElement>(".ruler")?.offsetHeight ?? 30, view = box.clientHeight - ruler;
+      const rows = [...box.querySelectorAll<HTMLElement>(".track, .timeline-group-header")].filter((r) => r.offsetParent);
+      const last = rows[rows.length - 1];
+      for (const r of box.querySelectorAll<HTMLElement>("[data-lane-tail]")) if (r !== last) { r.removeAttribute("data-lane-tail"); r.style.removeProperty("--lane-tail"); r.style.removeProperty("height"); }
+      if (!last || view <= 0) return;
+      const had = parseFloat(last.style.getPropertyValue("--lane-tail")) || 0, top0 = box.getBoundingClientRect().top - box.scrollTop + ruler;
+      const at = (e: Element) => e.getBoundingClientRect().top - top0;
+      const over = at(last) + last.offsetHeight - had - view, edge = rows.map(at).find((e) => e >= over - 0.5);
+      const tail = over > 0 && edge !== undefined ? Math.round(edge - over) : 0;
+      if (tail === had) return;
+      if (tail > 0) { last.dataset.laneTail = ""; last.style.setProperty("--lane-tail", tail + "px"); last.style.height = last.offsetHeight - had + tail + "px"; }
+      else { last.removeAttribute("data-lane-tail"); last.style.removeProperty("--lane-tail"); last.style.removeProperty("height"); }
+    };
+    const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
+    const watch = new ResizeObserver(later); watch.observe(box); watch.observe(content);
+    const rowsChange = new MutationObserver(later); rowsChange.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
+    later();
+    return () => { cancelAnimationFrame(frame); watch.disconnect(); rowsChange.disconnect(); };
+  }, [p?.id, home, overview]);
+  useEffect(() => {
+    // A lit lane that is out of view scrolls in by the least amount (like scrollIntoView "nearest"), landing on a lane
+    // edge so no lane sits part-way under the ruler. A lane already fully in view never scrolls.
+    const box = timelineScroll.current, lane = box?.querySelector<HTMLElement>(".lane-lit");
+    if (!box || !lane) return;
+    const ruler = box.querySelector<HTMLElement>(".ruler")?.offsetHeight ?? 30;
+    const view = box.clientHeight - ruler, st = box.scrollTop, top0 = box.getBoundingClientRect().top - st + ruler;
+    const at = (e: Element) => e.getBoundingClientRect().top - top0;
+    const top = at(lane), bottom = top + lane.offsetHeight;
+    if (top >= st - 0.5 && bottom <= st + view + 0.5) return;
+    const edges = [...box.querySelectorAll<HTMLElement>(".track, .timeline-group-header")].filter((r) => r.offsetParent).map(at).sort((x, y) => x - y);
+    box.scrollTop = top < st ? top : (edges.find((e) => e >= bottom - view - 0.5 && e <= top + 0.5) ?? top);
   }, [right, zoomSide, clip?.trackId]);
   useEffect(() => {
     if (!p) return;
@@ -2513,6 +2539,7 @@ function App() {
                           >
                             M
                           </button>
+                          {track.kind === "audio" && <span className="track-slot" aria-hidden="true" />}
                           {track.kind !== "audio" && (
                             <button
                               title={track.hidden ? "Show track" : "Hide track"}

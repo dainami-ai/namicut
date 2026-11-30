@@ -295,8 +295,8 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 /* M7 — lane "+" buttons end on the same right edge as M / ◉. */
 .editor-theme .timeline .track-label > button { margin-left: auto; margin-right: 0; }
 .editor-theme .timeline-layout-scroll .track-label { padding-right: 9px; }
-/* N6 — room under the last lane, so scrolling can always land on a lane edge (no lane left half under the ruler). */
-.editor-theme .timeline-scroll > .timeline-content { padding-bottom: 56px; box-sizing: content-box; }
+/* N6 B5 — no fixed room under the last lane: the lit-lane scroll adds only the few pixels it needs (main.tsx). */
+.editor-theme .timeline-scroll > .timeline-content { box-sizing: content-box; }
 /* M4 N18 — transcript actions: one 2×2 grid, every control the same bordered 28 px box, radius 6, chevrons 10 px from the right;
    All audio's menu opens under its own button, inside the transcript. */
 .transcript-library .transcript-secondary-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; align-items: center; }
@@ -370,3 +370,12 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 /* N13 — rail pills are inset by a 1 px transparent border: a 2 px gap between hover and selected, same 40 px items. */
 .editor-theme .editor-rail { gap: 0; }
 .editor-theme .editor-rail > button { border: 1px solid transparent !important; background-clip: padding-box !important; }
+/* ===== Fix round 3 (review ROUND2: A1–A3, B1–B11, N11) ===== */
+/* B6 — the Audio lane keeps an empty ◉ slot, so its M sits in the M column. */
+.editor-theme .track-buttons .track-slot { display: inline-block; width: 24px; height: 24px; flex: none; }
+/* B9 — group rows: the count ends on the ◉ / + right edge. */
+.editor-theme .timeline-group-header button.timeline-group-toggle { padding-right: 2px; }
+/* B5 — the last lane's few extra pixels (lit-lane scroll, main.tsx): label and clip keep their place; the lane's own
+   colours fill the rest, so no empty strip shows. */
+.editor-theme .timeline .track[data-lane-tail] > .track-label { box-sizing: border-box; padding-bottom: var(--lane-tail); }
+.editor-theme .timeline .track[data-lane-tail]:not(.track-with-words) .timeline-clip { height: calc(100% - 12px - var(--lane-tail)) !important; }
