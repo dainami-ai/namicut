@@ -830,25 +830,25 @@ function App() {
     : [],
   );
   const litLayout = right === "layout", litZoom = right === "zoom" && zoomSide === "zoom", litScenes = right === "media";
-  // Lanes end on a lane edge: when the lanes are taller than the timeline, the last lane grows by the few pixels needed so
-  // that scrolling to the end leaves no lane part-way under the ruler (and no empty strip below the last lane).
+  // Lanes end on a lane edge. Every lane keeps its own height; a plain filler under the last lane (the timeline background
+  // and the lane-label column, no border) takes the leftover space: the few pixels that let scrolling to the end land on a
+  // lane edge (no lane part-way under the ruler), or the empty space when all lanes fit.
   useEffect(() => {
     const box = timelineScroll.current, content = box?.querySelector<HTMLElement>(".timeline-content");
     if (!box || !content) return;
     let frame = 0;
     const fit = () => {
+      const filler = content.querySelector<HTMLElement>(":scope > .lane-filler");
+      if (!filler) return;
       const ruler = box.querySelector<HTMLElement>(".ruler")?.offsetHeight ?? 30, view = box.clientHeight - ruler;
       const rows = [...box.querySelectorAll<HTMLElement>(".track, .timeline-group-header")].filter((r) => r.offsetParent);
-      const last = rows[rows.length - 1];
-      for (const r of box.querySelectorAll<HTMLElement>("[data-lane-tail]")) if (r !== last) { r.removeAttribute("data-lane-tail"); r.style.removeProperty("--lane-tail"); r.style.removeProperty("height"); }
-      if (!last || view <= 0) return;
-      const had = parseFloat(last.style.getPropertyValue("--lane-tail")) || 0, top0 = box.getBoundingClientRect().top - box.scrollTop + ruler;
+      const last = rows[rows.length - 1], had = filler.offsetHeight;
+      if (!last || view <= 0) { if (had) filler.style.height = "0px"; return; }
+      const top0 = box.getBoundingClientRect().top - box.scrollTop + ruler;
       const at = (e: Element) => e.getBoundingClientRect().top - top0;
-      const over = at(last) + last.offsetHeight - had - view, edge = rows.map(at).find((e) => e >= over - 0.5);
-      const tail = over > 0 && edge !== undefined ? Math.round(edge - over) : 0;
-      if (tail === had) return;
-      if (tail > 0) { last.dataset.laneTail = ""; last.style.setProperty("--lane-tail", tail + "px"); last.style.height = last.offsetHeight - had + tail + "px"; }
-      else { last.removeAttribute("data-lane-tail"); last.style.removeProperty("--lane-tail"); last.style.removeProperty("height"); }
+      const over = at(last) + last.offsetHeight - view, edge = rows.map(at).find((e) => e >= over - 0.5);
+      const h = over > 0 ? (edge !== undefined ? Math.round(edge - over) : 0) : Math.floor(-over);
+      if (h !== had) filler.style.height = h + "px";
     };
     const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
     const watch = new ResizeObserver(later); watch.observe(box); watch.observe(content);
@@ -2659,6 +2659,7 @@ function App() {
                   )))}
                   </TimelineGroup>;
                 })}
+                <div className="lane-filler" aria-hidden="true"><i /></div>
                 {transcriptRange && rangeIn===null && <div className="timeline-range transcript-timeline-range"
                   style={{left:144+seconds(transcriptRange.start)*zoom,width:seconds(transcriptRange.end-transcriptRange.start)*zoom}}/>}
 
