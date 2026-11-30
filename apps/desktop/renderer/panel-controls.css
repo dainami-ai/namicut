@@ -232,3 +232,15 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .inspector .pc-body .clip-inspector textarea[rows="1"] { resize: none; }
 .editor-theme .inspector .pc-body .clip-inspector .motion-control-row { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; }
 .editor-theme .inspector .pc-body .clip-inspector .motion-control-row > :is(input, select) { flex: none; width: 100%; }
+/* Folded transcript strip: its first button is level with the video toolbar row (Review, size). */
+.editor-body > .transcript-library.collapsed .transcript-collapsed-rail { padding-top: 6px; }
+/* Every select uses the same chevron: 12 px, 10 px from the right edge, centred (the panels' style). */
+.editor-theme select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23b6b6b1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 12px; padding-right: 28px; }
+/* Dropdown buttons (Transcribe, Create captions, All audio) put their chevron 10 px from the right, centred, like selects. */
+.editor-theme .transcript-popover > summary { justify-content: space-between; padding-right: 10px; }
+.editor-theme .transcript-popover > summary .dd-chevron { flex: none; display: block; margin-left: auto; }
+.editor-theme .transcript-popover:not(.transcript-sources) > summary::after { content: none; }
+.editor-theme .transcript-popover[open] > summary .dd-chevron { transform: rotate(180deg); }
+/* Dropdowns: forced over older rules that reset the background or padding. */
+.editor-theme select, .editor-theme .preview-speed { appearance: none !important; -webkit-appearance: none !important; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23b6b6b1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important; background-repeat: no-repeat !important; background-position: right 10px center !important; background-size: 12px !important; }
+.editor-theme .transcript-popover > summary { padding-right: 10px !important; }

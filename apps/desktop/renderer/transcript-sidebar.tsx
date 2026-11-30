@@ -54,7 +54,7 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
       <div className="transcript-actions">
         <SpeechTimingCheck assetIds={assetIds} missing={sources.some(a=>!a.speech)} busy={busy} send={send}/>
         <details className="transcript-popover transcribe-popover">
-          <summary>{project?.transcript.length?"Transcribe again":"Transcribe"}</summary>
+          <summary><span>{project?.transcript.length?"Transcribe again":"Transcribe"}</span><svg className="dd-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></summary>
           <div className="transcript-popover-body">
             <TranscriptionTools assetIds={assetIds} busy={busy} send={send}/>
             {assetIds.length===1&&<button disabled={busy} onClick={()=>void send("transcriptImport",{assetId:assetIds[0],revision:project?.revision})}>Import transcript JSON</button>}
@@ -65,7 +65,7 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
         <details className="transcript-popover transcript-sources">
           <summary>
             <span className="transcript-source-label">{assetIds.length===sources.length?"All audio":assetIds.length===1?sources.find(a=>a.id===assetIds[0])?.name.replace(/\.[^.]+$/,""):"Selected audio"}</span>
-            <svg className="transcript-source-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+            <svg className="transcript-source-chevron dd-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
           </summary>
           <div className="transcript-popover-body">
             {sources.map(a=><label key={a.id} className="transcript-check">

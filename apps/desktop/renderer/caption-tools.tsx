@@ -10,7 +10,7 @@ export function CaptionTools({project,assetIds,busy,edit,openRequest=0}:{
   const label=project.captions?.length?"Update captions":"Create captions";
   useEffect(()=>{if(openRequest&&ref.current)ref.current.open=true;},[openRequest]);
   return <details className="transcript-popover caption-popover" ref={ref}>
-    <summary aria-label={label}>CC <span>{label}</span></summary>
+    <summary aria-label={label}><span>CC <span>{label}</span></span><svg className="dd-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></summary>
     <div className="transcript-popover-body">
       <label>Display<select aria-label="Words per caption" value={size} onChange={e=>setSize(Number(e.target.value))}>
         <option value={1}>One word at a time</option><option value={3}>Up to 3 words</option><option value={5}>Up to 5 words</option>
