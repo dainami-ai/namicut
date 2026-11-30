@@ -297,3 +297,22 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline-layout-scroll .track-label { padding-right: 9px; }
 /* N6 — room under the last lane, so scrolling can always land on a lane edge (no lane left half under the ruler). */
 .editor-theme .timeline-scroll > .timeline-content { padding-bottom: 56px; box-sizing: content-box; }
+/* M4 N18 — transcript actions: one 2×2 grid, every control the same bordered 28 px box, radius 6, chevrons 10 px from the right;
+   All audio's menu opens under its own button, inside the transcript. */
+.transcript-library .transcript-secondary-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; align-items: center; }
+.transcript-library :is(.transcript-actions, .transcript-secondary-actions) > :is(button, details) { min-width: 0; width: 100%; }
+.editor-theme .transcript-library :is(.transcript-actions > button, .transcript-popover > summary) { box-sizing: border-box; height: 28px; min-height: 28px; width: 100%; border: 1px solid var(--editor-border, #3b3b3b) !important; background: var(--editor-field, #292929); border-radius: 6px; padding: 0 10px; font-size: 12px; justify-content: space-between; gap: 6px; }
+.editor-theme .transcript-library .transcript-actions > button { justify-content: center; }
+.editor-theme .transcript-library .transcript-popover > summary > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-theme .transcript-library .transcript-sources .transcript-popover-body { left: 0; right: auto; }
+.editor-theme .transcript-library .transcript-popover-body select { height: 30px; min-height: 30px; padding-top: 0; padding-bottom: 0; }
+/* N2 — folded strip: both buttons 28×28 in one bordered style; "⌘T" set as one unit. */
+.editor-theme .transcript-collapsed-rail button { box-sizing: border-box; width: 28px; height: 28px !important; min-height: 0; padding: 0 !important; margin: 0; border: 1px solid #ffffff2a !important; border-radius: 6px; background: transparent !important; color: #cfcfd4 !important; display: flex; align-items: center; justify-content: center; }
+.editor-theme .transcript-collapsed-rail button:hover { border-color: #ffffff55 !important; color: #fff !important; }
+.transcript-collapsed-rail .transcript-strip-label kbd { font: inherit; text-combine-upright: all; letter-spacing: 0; }
+/* M12 — a word keeps its trailing space, so wrapped lines start flush with the paragraph. */
+.transcript-library .transcript .transcript-pair { white-space: nowrap; }
+/* Fix round 1 strip: first button level with the 44 px video toolbar. */
+.editor-body > .transcript-library.collapsed .transcript-collapsed-rail { padding-top: 7.5px; }
+/* Transcript source checkboxes: the whole label row is a 24 px target. */
+.transcript-popover-body .transcript-check { min-height: 24px; }

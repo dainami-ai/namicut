@@ -37,10 +37,10 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
   function finishFormatting(){const active=document.activeElement as HTMLElement;if(active?.isContentEditable)active.blur();setFormatting(false);}
   return <aside className={"library transcript-library"+(collapsed?" collapsed":"")} ref={root}>
     <div className="transcript-collapsed-rail">
-      <button aria-label="Open transcript" title="Open transcript (⌘T)" onClick={()=>onCollapse(false)}>◧</button>
+      <button aria-label="Open transcript" title="Open transcript (⌘T)" onClick={()=>onCollapse(false)}><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><rect x="1.5" y="2" width="11" height="10" rx="1.5"/><path d="M8.5 2v10" /><path d="M8.5 2h2.5a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H8.5z" fill="currentColor"/></svg></button>
       <button className="transcript-cc" aria-label="Create captions" title="Create captions — opens the transcript with the captions menu"
         onClick={()=>{onCollapse(false);setCaptionsRequest(n=>n+1);}}>CC</button>
-      <span className="transcript-strip-label" aria-hidden="true">Transcript ⌘T</span>
+      <span className="transcript-strip-label" aria-hidden="true">Transcript <kbd>⌘T</kbd></span>
     </div>
     <div className="transcript-expanded" hidden={collapsed}>
       <div className="transcript-heading">

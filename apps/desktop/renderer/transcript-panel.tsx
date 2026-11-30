@@ -136,6 +136,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         && /[.!?]$/.test((entries[n-1] as Extract<Entry,{kind:"word"}>).word.text)&&word.start-entries[n-1].start>2_000_000;
       return <React.Fragment key={entry.kind==="word"?entry.word.key:entry.key}>
         {paragraph&&<span className="transcript-paragraph-break"/>}
+        <span className="transcript-pair">
         {word&&editing===word.key?<input autoFocus className="transcript-word-edit" aria-label="Correct transcript word"
           defaultValue={word.text} onKeyDown={e=>{e.stopPropagation();if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape"){cancelCorrection.current=true;e.currentTarget.blur();}}}
           onBlur={e=>{setEditing(null);if(!cancelCorrection.current&&e.currentTarget.value.trim()&&e.currentTarget.value.trim()!==word.text)void edit({type:"wordText",id:word.id,text:e.currentTarget.value.trim()});cancelCorrection.current=false;}}/>
@@ -176,6 +177,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
             else drafts.current.delete(entry.key);
             if(!(e.relatedTarget as HTMLElement)?.closest(".transcript-spacing,[data-format-toggle]"))onFormattingChange(false);
           }}>{spacing||"\u200b"}</span>
+        </span>
       </React.Fragment>;
     })}
     {!list.length&&<div className="transcript-empty">{assetIds.some(id=>project.assets.find(a=>a.id===id)?.speech)?"No speech detected in the selected audio.":"Transcribe your timeline audio to get started."}</div>}
