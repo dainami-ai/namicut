@@ -1105,3 +1105,4 @@ button.pack-inline-link {
 .pack-review-text small.pack-review-why {
   color: #f3867d;
 }
+.pack-review-text small em.pack-review-yours { font-style: normal; color: #e8b45a; }

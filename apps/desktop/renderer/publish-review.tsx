@@ -114,12 +114,26 @@ export function SendCard({ pack, busy, waiting, onReview }: {
   );
 }
 
+/** Built-in senders post the first comment only on some apps (see providers.ts); there, and by hand, you post it. */
+const COMMENT_APPS: Record<string, PageApp[]> = { "upload-post": ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads"], blotato: ["instagram", "facebook"] };
+const commentByHand = (kind: string, app: PageApp) => kind === "manual" ? false : COMMENT_APPS[kind] ? !COMMENT_APPS[kind].includes(app) : false;
+
+/** "Sent by A and B", "Sent by A and by hand", or "Posted by hand". */
+const footer = (senders: string[]) => {
+  const named = senders.filter((x) => x !== "by hand");
+  if (!named.length) return "Posted by hand";
+  return `Sent by ${named.join(" and ")}${named.length < senders.length ? " and by hand" : ""}`;
+};
+
 /* ---------- Posted card ---------- */
 
 export function PostedCard({ posts, vertical, onRetry }: { posts: Post[]; vertical: boolean; onRetry: (app: PageApp) => void }) {
   const rows = latestByApp(posts);
   if (!rows.length) return null;
-  const last = [...posts].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  // Who sent what: from each app's latest record. Apps sent by different senders each say which one.
+  const who = (p: Post) => (p.senderKind === "manual" ? "by hand" : p.senderName || p.agent || "your agent");
+  const senders = [...new Set(rows.map(who))];
+  const last = [...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   return (
     <aside className="project-summary pack-posted">
       <h2>Posted</h2>
@@ -131,6 +145,7 @@ export function PostedCard({ posts, vertical, onRetry }: { posts: Post[]; vertic
               <b>{appName(p.app, vertical)}</b>
               <small className={p.status === "failed" ? "bad" : ""}>
                 {p.status === "live" ? (p.senderKind === "manual" ? "Posted by hand" : "Posted") : p.status === "scheduled" ? (p.scheduledAt ? whenText(p.scheduledAt) : "Time not reported") : p.status === "failed" ? p.error || "Failed" : p.status === "sending" ? "Sending…" : "Sent · status unknown"}
+                {senders.length > 1 && p.status !== "failed" ? ` · ${p.senderKind === "manual" ? "by hand" : who(p)}` : ""}
               </small>
             </span>
             {p.status === "live" && p.url ? <button className="pack-posted-act ok" onClick={() => openLink(p.url!)}>Open ↗</button>
@@ -141,7 +156,7 @@ export function PostedCard({ posts, vertical, onRetry }: { posts: Post[]; vertic
         ))}
       </div>
       <p className="home-muted pack-posted-foot">
-        {last.senderKind === "manual" ? "Posted by hand" : `Sent by ${last.senderName || last.agent || "your agent"}`} · {whenText(last.updatedAt)}
+        {footer(senders)} · {whenText(last.updatedAt)}
       </p>
     </aside>
   );
@@ -181,7 +196,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
       <div className="pack-review" role="dialog" aria-modal="true" aria-label="Review and send" onClick={(e) => e.stopPropagation()}>
         <header>
           <div>
-            <h2>{approved ? (review.senderKind === "manual" ? "Post by hand" : runs ? (review.delivery?.state === "sending" || !review.delivery ? "Sending…" : review.delivery.state === "done" ? "Sent" : "Send failed") : "Approved") : "Review and send"}</h2>
+            <h2>{approved ? (review.senderKind === "manual" ? "Post by hand" : runs ? (review.delivery?.state === "sending" || !review.delivery ? "Sending…" : review.delivery.state === "done" ? "Sent" : p.posts.some((x) => recorded.get(x.app)?.status === "failed") ? "Send failed" : "Not sure it sent") : "Approved") : "Review and send"}</h2>
             <p className="mono" title={p.video.file}>{p.video.file}</p>
             <p>
               {[coverIndex >= 0 ? `Cover ${LETTERS[coverIndex]}` : "No cover", who.replace(/^w/, "W").replace(/^b/, "B"),
@@ -205,6 +220,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
                   {x.title && <b>{x.title}</b>}
                   <span>{x.text || <i>No text</i>}</span>
                   {x.tags && <small>Tags: {x.tags}</small>}
+                  {x.comment && <small>First comment: {x.comment}{commentByHand(review.senderKind, x.app) ? <em className="pack-review-yours"> · post it yourself once it's live</em> : null}</small>}
                   {x.notes?.map((note, i) => <small key={i}>Note: {note}</small>)}
                   {approved && rec?.error && (rec.status === "failed" || rec.status === "unknown") && <small className="pack-review-why">{rec.error}</small>}
                 </span>
@@ -214,6 +230,7 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
                       <span className="pack-review-copy">
                         {x.title && <button className="page-mini" onClick={() => copy(x.title!)}>Copy title</button>}
                         <button className="page-mini" onClick={() => copy([x.text, ...(x.notes ?? [])].join("\n\n"))}>Copy text</button>
+                        {x.comment && <button className="page-mini" onClick={() => copy(x.comment!)}>Copy comment</button>}
                         <button className="pack-mark" disabled={busy} onClick={() => void act(() => window.nami.call("postManual", { reviewId: review.id, app: x.app }))}>Mark posted</button>
                       </span>
                     )

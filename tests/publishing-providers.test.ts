@@ -4,7 +4,7 @@ import http from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { connect, deliverProvider, pollProvider, nextCheck, previewRequest, providerBase, type ProviderSender } from "../apps/desktop/providers";
+import { connect, deliverProvider, pollProvider, nextCheck, previewRequest, providerBase, uploadPostFields, blotatoBody, type ProviderSender } from "../apps/desktop/providers";
 import { SenderStore, cleanSender, type Vault } from "../apps/desktop/publishing";
 import type { ReviewPayload } from "../packages/project-core/posts";
 
@@ -321,4 +321,18 @@ test("the preview shows the real request, and real addresses are used unless a m
   assert.equal(providerBase("blotato", undefined), "https://backend.blotato.com/v2");
   assert.equal(providerBase("blotato", "http://127.0.0.1:5800/v2"), "http://127.0.0.1:5800/v2");
   assert.equal(providerBase("upload-post", "http://evil.example.com/api"), "https://api.upload-post.com/api");
+});
+
+test("first comment: Upload-Post gets <app>_first_comment on the apps it supports; Blotato only on Instagram and Facebook", () => {
+  const pay: ReviewPayload = { ...payload(), posts: [
+    { app: "youtube", title: "T", text: "d", privacy: "Private", comment: "Comment LIST" },
+    { app: "instagram", text: "c", comment: "Link in bio" },
+    { app: "pinterest", title: "P", text: "p", comment: "ignored" } as any,
+  ] };
+  const s: ProviderSender = { ...up, apps: ["youtube", "instagram", "pinterest"], targets: { ...up.targets, instagram: { account: "ig", label: "ig" }, pinterest: { account: "pi", label: "pi", page: "b1" } } };
+  const f = uploadPostFields(s, pay, pay.posts);
+  assert.deepEqual(f.filter(([k]) => k.endsWith("_first_comment")), [["youtube_first_comment", "Comment LIST"], ["instagram_first_comment", "Link in bio"]]);
+  const b = { ...bl, targets: { ...bl.targets, instagram: { account: "52738", label: "ig" } } };
+  assert.equal((blotatoBody(b, pay, pay.posts[1], { video: "v" }).post.target as any).firstComment, "Link in bio");
+  assert.equal((blotatoBody(b, pay, pay.posts[0], { video: "v" }).post.target as any).firstComment, undefined);
 });

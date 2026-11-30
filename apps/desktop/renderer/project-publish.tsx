@@ -3,7 +3,7 @@ import type { PublishDraft } from "../../../packages/project-core/home-types";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { PAGE_APPS, blockText, type Block, type PageApp } from "../../../packages/project-core/page";
 import {
-  APP_RULES, LETTERS, addCover, appName, applyPackOps, isEmptyPack, mergePack, packText, shapeFrom, startPack,
+  APP_RULES, COMMENT_MAX, LETTERS, addCover, appName, applyPackOps, isEmptyPack, mergePack, packText, shapeFrom, startPack,
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
 import { PageEditor, PageNotices, usePopup, useSaved, type DocKind, type MenuItem } from "./page-blocks";
@@ -246,6 +246,12 @@ function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: (ops: PackOp
             <label className="pack-field">
               <span>Link</span>
               <input value={a.extra?.link ?? ""} maxLength={2000} placeholder="https://…" onChange={(e) => set({ extra: { ...a.extra, link: e.target.value } })} />
+            </label>
+          )}
+          {COMMENT_MAX[a.app] && (
+            <label className="pack-field">
+              <span>First comment</span>
+              <Area value={a.extra?.comment ?? ""} maxLength={COMMENT_MAX[a.app]} placeholder={a.app === "youtube" ? "Comment LIST and I'll send you the guide" : "Posted under it once it's live"} onChange={(e) => set({ extra: { ...a.extra, comment: e.target.value } })} />
             </label>
           )}
           {(a.app === "youtube" || a.app === "tiktok") && (

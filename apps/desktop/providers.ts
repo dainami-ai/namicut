@@ -151,6 +151,12 @@ export async function connect(kind: ProviderKind, key: string, opts: Opts = {}):
 
 const YT_PRIVACY: Record<string, string> = { Public: "public", Unlisted: "unlisted", Private: "private" };
 const TT_PRIVACY: Record<string, string> = { Public: "PUBLIC_TO_EVERYONE", Friends: "MUTUAL_FOLLOW_FRIENDS", "Only me": "SELF_ONLY" };
+/** Apps where each service posts the first comment for you (their docs, 2026-11-30). Elsewhere you post it yourself. */
+const COMMENTS: Record<ProviderKind, PageApp[]> = {
+  "upload-post": ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads"],
+  blotato: ["instagram", "facebook"],
+};
+export const postsComment = (kind: ProviderKind, app: PageApp) => COMMENTS[kind].includes(app);
 /** Checks each app has what its provider requires. Returns the reason an app can't be sent, or null. */
 export function missing(s: ProviderSender, p: PayloadPost): string | null {
   const t = s.targets[p.app];
@@ -190,6 +196,7 @@ export function uploadPostFields(s: ProviderSender, payload: ReviewPayload, apps
         break;
     }
   }
+  for (const p of apps) if (p.comment && postsComment("upload-post", p.app)) f.push([`${p.app}_first_comment`, p.comment]);
   // A time → Upload-Post schedules it (202 + job id). Now → it posts in the background (request id), so a big upload never times out.
   if (payload.when) f.push(["scheduled_date", new Date(payload.when).toISOString()]);
   else f.push(["async_upload", "true"]);
@@ -215,6 +222,7 @@ export function blotatoBody(s: ProviderSender, payload: ReviewPayload, p: Payloa
     case "linkedin": if (t.page) target = { ...target, pageId: t.page }; break;
     case "pinterest": target = { ...target, boardId: t.page, ...(p.title ? { title: p.title } : {}), ...(p.link ? { link: p.link } : {}) }; break;
   }
+  if (p.comment && postsComment("blotato", p.app)) target.firstComment = p.comment;
   return {
     post: { accountId: t.account, content: { text: p.text, mediaUrls: [media.video], platform }, target },
     ...(payload.when ? { scheduledTime: new Date(payload.when).toISOString() } : {}),
