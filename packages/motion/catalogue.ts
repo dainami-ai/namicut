@@ -1,0 +1,218 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { atomic, confined } from "../project-core/store";
+
+export type LibraryRoot = { id: string; path: string; name: string; hidden?: boolean };
+export type ItemKind = "style" | "graphic" | "scene" | "instruction" | "material";
+export type LibraryItem = {
+  provenance?: {author?:string;source?:string;license?:string};
+  id: string; rootId: string; collectionId: string; itemId: string; name: string;
+  kind: ItemKind; version?: string; description: string; tags: string[]; path: string;
+  styles: string[]; aspect?: string; width?: number; height?: number;
+  compatibility: string; native: boolean; contentPath?: string;
+};
+export type LibraryCollection = { id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
+export type LibraryListing = {
+  roots: (LibraryRoot & { available: boolean; issue?: string })[];
+  collections: (Omit<LibraryCollection, "items"> & { kinds: ItemKind[] })[];
+  items: LibraryItem[]; total: number; nextCursor?: number;
+  styles: { id: string; name: string }[];
+};
+export type LibraryFile = { path: string; name: string; directory: boolean; bytes: number; issue?: string };
+export type LibraryFileResult = { path: string; files?: LibraryFile[]; text?: string; media?: string; mediaKind?: "image" | "audio" | "video"; issue?: string };
+const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const kinds: ItemKind[] = ["style", "graphic", "scene", "instruction", "material"];
+const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+const configFile = (workspace: string) => path.join(workspace, ".nami-editor", "workspace.json");
+const list = (v: unknown, limit = 100): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, limit) : [];
+function relative(value: string, allowEmpty = false) {
+  if (typeof value !== "string" || (!value && !allowEmpty) || value.length > 4000 || value.startsWith("/") || /[\\\x00-\x1f:]/.test(value) || value.split("/").some(p => p === ".." || p === ".")) throw new Error("Choose a file inside the connected folder");
+  return value;
+}
+async function config(workspace: string) {
+  return JSON.parse(await fs.readFile(await confined(workspace, configFile(workspace)), "utf8"));
+}
+function rootsFrom(c: any): LibraryRoot[] {
+  const known: LibraryRoot[] = c.libraryConnections || [];
+  const roots = [...known];
+  for (const p of c.libraryFolders || []) if (!roots.some(r => r.path === p)) roots.push({ id: digest(p), path: p, name: path.basename(p) });
+  return roots;
+}
+export async function libraryRoots(workspace: string): Promise<LibraryRoot[]> { return rootsFrom(await config(workspace)); }
+async function writeRoots(workspace: string, roots: LibraryRoot[]) {
+  const c = await config(workspace);
+  c.libraryConnections = roots;
+  c.libraryFolders = roots.filter(r => !r.hidden).map(r => r.path);
+  await atomic(configFile(workspace), c);
+}
+/** Only called after a UI folder choice. A relink keeps root identity and never moves source files. */
+export async function connectRoot(workspace: string, folder: string, replaceId?: string) {
+  const resolved = await fs.realpath(folder);
+  if (!(await fs.stat(resolved)).isDirectory()) throw new Error("Choose a folder");
+  const roots = await libraryRoots(workspace);
+  const previous = replaceId ? roots.find(r => r.id === replaceId) : undefined;
+  if (replaceId && !previous) throw new Error("Connected folder no longer exists. Refresh the library.");
+  const duplicate = roots.find(r => r.path === resolved && r.id !== replaceId);
+  if (previous && duplicate) throw new Error("That folder is already connected. Choose its existing entry instead.");
+  const root = { id: previous?.id || duplicate?.id || randomUUID(), path: resolved, name: path.basename(resolved), hidden: false };
+  await writeRoots(workspace, [...roots.filter(r => r.id !== root.id), root]);
+  return root;
+}
+export async function updateRoot(workspace: string, id: string, action: "hide" | "show" | "disconnect") {
+  const roots = await libraryRoots(workspace);
+  if (!roots.some(r => r.id === id)) throw new Error("Connected folder no longer exists. Refresh the library.");
+  await writeRoots(workspace, action === "disconnect" ? roots.filter(r => r.id !== id) : roots.map(r => r.id === id ? { ...r, hidden: action === "hide" } : r));
+}
+async function available(root: LibraryRoot) {
+  if (await fs.realpath(root.path) !== root.path || !(await fs.stat(root.path)).isDirectory()) throw new Error("Folder moved or changed. Locate the folder to reconnect it.");
+}
+async function safe(root: LibraryRoot, name: string) {
+  await available(root);
+  return confined(root.path, path.join(root.path, relative(name, true)));
+}
+async function json(root: LibraryRoot, name: string, limit = 1_000_000): Promise<any> {
+  const f = await safe(root, name), stat = await fs.stat(f);
+  if (!stat.isFile() || stat.size > limit) throw new Error(`File exceeds the ${limit / 1_000_000} MB limit: ${name}`);
+  return JSON.parse(await fs.readFile(f, "utf8"));
+}
+async function exists(root: LibraryRoot, name: string) { try { await safe(root, name); return true; } catch { return false; } }
+async function children(root: LibraryRoot, name: string) {
+  const result = await fs.readdir(await safe(root, name), { withFileTypes: true });
+  if (result.length > 10000) throw new Error("Folder exceeds 10,000 entries. Connect a smaller folder.");
+  return result.sort((a,b) => a.name.localeCompare(b.name));
+}
+const join = (...parts: string[]) => parts.filter(Boolean).join("/");
+const attribution=(value:any)=>Object.fromEntries(["author","source","license"].flatMap(k=>typeof value?.[k]==="string"?[[k,value[k].slice(0,4000)]]:[]));
+function item(c: LibraryCollection, kind: ItemKind, itemPath: string, m: any = {}, itemId = itemPath): LibraryItem {
+  const native = kind === "graphic" && m.engine === "hyperframes/1" && (m.schema === "namicut.graphic/1" || path.basename(itemPath) === "template.json");
+  const width = Number.isSafeInteger(m.width) && m.width > 0 ? m.width : undefined;
+  const height = Number.isSafeInteger(m.height) && m.height > 0 ? m.height : undefined;
+  return { ...(Object.keys(attribution(m.provenance)).length?{provenance:attribution(m.provenance)}:{}), id: `${c.id}:${itemId}`, rootId: c.rootId, collectionId: c.id, itemId, kind, path: itemPath,
+    name: typeof m.name === "string" ? m.name : path.basename(path.dirname(itemPath)) || path.basename(itemPath),
+    description: typeof m.description === "string" ? m.description : "", tags: list(m.tags), version: m.version,
+    styles: [], width, height, aspect: width && height ? width === height ? "square" : width > height ? "landscape" : "portrait" : undefined,
+    native, compatibility: native ? "Editable graphic" : kind === "graphic" ? "Source only · import or adapt before adding" : kind === "scene" ? "Scene source" : kind === "instruction" ? "Instructions for your agent" : "Readable source" };
+}
+/** Discovery reads metadata only. HTML, scripts and instructions are never executed. */
+export async function discoverCollections(root: LibraryRoot): Promise<LibraryCollection[]> {
+  await available(root);
+  const collections: LibraryCollection[] = [];
+  async function discover(directory: string) {
+    const c: LibraryCollection = { id: `${root.id}:${directory || "root"}`, rootId: root.id, path: directory, name: directory ? path.basename(directory) : root.name, description: "", tags: [], issues: [], items: [] };
+    const indexPath = join(directory, "collection.json");
+    if (await exists(root, indexPath)) {
+      try {
+        const index = await json(root, indexPath, 4_000_000);
+        if (index.schema !== "namicut.collection/1" || typeof index.id !== "string" || !slug.test(index.id) || !Array.isArray(index.items) || index.items.length > 10000) throw new Error("Unsupported or invalid collection index");
+        c.id = `${root.id}:${index.id}`; c.name = String(index.name || index.id); c.description = String(index.description || ""); c.tags = list(index.tags);
+        const ids = new Set<string>(), styles: { id: string; members: string[] }[] = [];
+        for (const entry of index.items) {
+          try {
+            if (!entry || typeof entry.id !== "string" || entry.id.length > 100 || !slug.test(entry.id) || ids.has(entry.id) || !kinds.includes(entry.kind) || typeof entry.version !== "string" || !/^\d+\.\d+\.\d+$/.test(entry.version)) throw new Error("Duplicate or invalid collection item");
+            ids.add(entry.id);
+            const manifestPath = join(directory, relative(entry.manifest));
+            const m = await json(root, manifestPath);
+            if (m.id !== entry.id || m.version !== entry.version) throw new Error(`Item identity differs from index: ${entry.id}`);
+            const i = item(c, entry.kind, manifestPath, m, entry.id);
+            if (m.schema !== `namicut.${entry.kind}/1`) { i.native = false; i.compatibility = "Unsupported format · files remain readable"; }
+            if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
+            c.items.push(i);
+            const content = entry.kind === "instruction" ? m.entry : entry.kind === "style" ? m.guide : undefined;
+            if (typeof content === "string") i.contentPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath), relative(content));
+            for (const material of Array.isArray(m.materials) ? m.materials.slice(0,1000) : []) {
+              if (!material || typeof material.path !== "string") continue;
+              const materialPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath),relative(material.path));
+              const existing = c.items.find(x=>x.kind==="material" && x.path===materialPath);
+              if (existing) { if (entry.kind === "style" && !existing.styles.includes(i.id)) existing.styles.push(i.id); continue; }
+              if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
+              const asset = item(c,"material",materialPath,{name:path.posix.basename(materialPath),description:material.role || "Supporting material"});
+              if (entry.kind === "style") asset.styles=[i.id];
+              c.items.push(asset);
+            }
+            if (entry.kind === "style") styles.push({ id: i.id, members: [...list(m.graphics,10000), ...list(m.scenes,10000), ...list(m.instructions,10000)] });
+          } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
+        }
+        for (const s of styles) for (const i of c.items) if (s.members.includes(i.itemId)) i.styles.push(s.id);
+      } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
+      collections.push(c); return true;
+    }
+    for (const [file,kind] of [["graphic.json","graphic"],["template.json","graphic"],["STYLE.md","style"],["SKILL.md","instruction"]] as const) {
+      const name = join(directory, file);
+      if (!await exists(root, name)) continue;
+      try { c.items.push(item(c, kind, name, file.endsWith(".json") ? await json(root, name) : { name:c.name })); }
+      catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
+    }
+    if (c.items.some(i => i.kind === "style")) {
+      const compositions = join(directory,"graphics/compositions");
+      if (await exists(root, compositions)) for (const e of await children(root, compositions)) if (e.isFile() && e.name.endsWith(".html")) {
+        const i = item(c,"graphic",join(compositions,e.name),{ name:e.name.replace(/\.html$/, "") });
+        i.styles = c.items.filter(i=>i.kind==="style").map(i=>i.id); c.items.push(i);
+      }
+    }
+    if (c.items.length || c.issues.length) { collections.push(c); return true; }
+    return false;
+  }
+  const indexed = await exists(root,"collection.json");
+  await discover("");
+  if (!indexed) {
+    for (const e of await children(root,"")) if (e.isDirectory() && !e.name.startsWith(".")) await discover(e.name);
+    for (const base of [".claude/skills", "motion-styles"]) if (await exists(root,base)) {
+      for (const e of await children(root,base)) if (e.isDirectory() && !e.name.startsWith(".")) await discover(join(base,e.name));
+    }
+  }
+  if (!collections.length) collections.push({ id:`${root.id}:root`, rootId:root.id, path:"", name:root.name, description:"", tags:[], issues:[], items:[] });
+  const seen = new Set<string>();
+  for (const c of collections) { if (seen.has(c.id)) { c.issues.push("Duplicate collection identity. Give each collection a unique ID."); const oldId = c.id; c.id += `:${c.path}`; for (const i of c.items) { i.collectionId=c.id; i.id=`${c.id}:${i.itemId}`; i.styles=i.styles.map(id=>id.startsWith(`${oldId}:`)?`${c.id}${id.slice(oldId.length)}`:id); } } seen.add(c.id); }
+  return collections;
+}
+export async function listLibrary(workspace: string, query: { query?: string; kind?: string; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}): Promise<LibraryListing> {
+  const roots: LibraryListing["roots"] = [], collections: LibraryCollection[] = [];
+  for (const root of await libraryRoots(workspace)) {
+    try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); roots.push({...root,available:true}); }
+    catch (error) { roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
+  }
+  const all = collections.flatMap(c=>c.items).sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const search = String(query.query || "").toLocaleLowerCase();
+  const matches = all.filter(i => (!search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search)) && (!query.kind || i.kind === query.kind) && (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) && (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
+  const cursor = Number.isSafeInteger(query.cursor) && query.cursor! >= 0 ? query.cursor! : 0;
+  const limit = Number.isSafeInteger(query.limit) ? Math.min(200,Math.max(1,query.limit!)) : 50;
+  return { roots, collections:collections.map(({items,...c})=>({...c,kinds:[...new Set(items.map(i=>i.kind))]})), items:matches.slice(cursor,cursor+limit), total:matches.length, nextCursor:cursor+limit<matches.length?cursor+limit:undefined, styles:all.filter(i=>i.kind==="style").map(i=>({id:i.id,name:i.name})) };
+}
+export async function readLibraryFile(workspace: string, rootId: string, name = ""): Promise<LibraryFileResult> {
+  const root = (await libraryRoots(workspace)).find(r=>r.id===rootId);
+  if (!root) throw new Error("Connect this folder before opening its files");
+  const file = await safe(root,name), stat = await fs.stat(file);
+  if (stat.isDirectory()) {
+    const entries = await children(root,name), files: LibraryFile[] = [];
+    for (const e of entries) {
+      if ([".git", ".nami-editor", "node_modules"].includes(e.name) || e.name.startsWith(".namicut-")) continue;
+      const relativePath=join(name,e.name);
+      try { const s=await fs.stat(await safe(root,relativePath)); files.push({path:relativePath,name:e.name,directory:s.isDirectory(),bytes:s.size}); }
+      catch { files.push({path:relativePath,name:e.name,directory:false,bytes:0,issue:"Unavailable or outside this connected folder"}); }
+    }
+    return {path:name,files};
+  }
+  if (!stat.isFile()) throw new Error("Only regular files can be opened");
+  const ext = path.extname(file).toLowerCase();
+  if (/\.(md|txt|json|html|css|js|ts|jsx|tsx|svg|csv|yaml|yml)$/i.test(ext) || !ext) {
+    if (stat.size > 1_000_000) return {path:name,issue:"Text exceeds the 1 MB preview limit. Open it in your own editor."};
+    return {path:name,text:await fs.readFile(file,"utf8")};
+  }
+  const media: Record<string,[string,"image"|"audio"|"video"]>={".png":["image/png","image"],".jpg":["image/jpeg","image"],".jpeg":["image/jpeg","image"],".webp":["image/webp","image"],".wav":["audio/wav","audio"],".mp3":["audio/mpeg","audio"],".mp4":["video/mp4","video"]};
+  if (media[ext] && stat.size <= 8_000_000) return {path:name,media:`data:${media[ext][0]};base64,${(await fs.readFile(file)).toString("base64")}`,mediaKind:media[ext][1]};
+  return {path:name,issue:"This file has no built-in preview. It remains in your connected folder."};
+}
+
+/** Resolve against today's approved connections; a renderer item ID is not a path grant. */
+export async function resolveLibraryItem(workspace: string, id: string) {
+  if (typeof id !== "string") throw new Error("Choose a library item");
+  const root=(await libraryRoots(workspace)).find(r=>id.startsWith(`${r.id}:`) && !r.hidden);
+  if (!root) throw new Error("Reconnect this folder to use its items");
+  const collections=await discoverCollections(root),collection=collections.find(c=>c.items.some(i=>i.id===id));
+  const item=collection?.items.find(i=>i.id===id);
+  if (!item) throw new Error("Library item changed or is no longer available. Refresh the library.");
+  const index=collection&&await exists(root,join(collection.path,"collection.json"))?await json(root,join(collection.path,"collection.json"),4_000_000):null;
+  const provenance={...attribution(index?.provenance),...item.provenance};
+  return {item:Object.keys(provenance).length?{...item,provenance}:item,root,file:await safe(root,item.path),provenance};
+}

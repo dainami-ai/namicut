@@ -1,3 +1,4 @@
+import { isolateMotionFrames, motionConnections } from "./isolation";
 import { BrowserWindow } from "electron";
 import { frameDocument } from "./index";
 import { packageAsset } from "./source-package";
@@ -17,11 +18,12 @@ export async function prepareCompositionMedia(m:Motion, root:string):Promise<Mot
   const cached=prepared.get(key);
   if(cached)return {...m,media:structuredClone(cached)};
   const win=new BrowserWindow({show:false,width:32,height:32,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,partition:`prepare-${uid()}`}});
+  isolateMotionFrames(win.webContents);
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   win.webContents.session.setPermissionRequestHandler((_w,_p,cb)=>cb(false));
   let preparationPage="";
   win.webContents.session.protocol.handle("nami-motion",async request=>{
-    try {const u=new URL(request.url);if(u.hostname==="prepare")return new Response(preparationPage,{headers:{"content-type":"text/html; charset=utf-8"}});if(u.hostname!=="asset")throw new Error("Unknown resource");const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
+    try {const u=new URL(request.url);if(u.hostname==="prepare")return new Response(preparationPage,{headers:{"content-type":"text/html; charset=utf-8","Connection-Allowlist":motionConnections(`nami-motion://asset/${m.package!.id}/`)}});if(u.hostname!=="asset")throw new Error("Unknown resource");const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
       return await mediaResponse(await packageAsset(root,[m.package!],id,parts.join("/")),request);
     }catch{return new Response(null,{status:404});}
   });

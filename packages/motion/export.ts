@@ -1,3 +1,4 @@
+import { isolateMotionFrames, motionConnections } from "./isolation";
 import {pipeVideo} from '../export/video-pipe';
 import { renderHyperframesMotion } from "./hyperframes-export";
 import { resolveMotion } from "../project-core/motion-bindings";
@@ -31,7 +32,6 @@ import { renderCaptions } from "./caption-export";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
-import { pathToFileURL } from "node:url";
 import { Project, Clip, duration, seconds, uid } from "../project-core/index";
 import { binary, confined, run } from "../project-core/store";
 import { frameDocument } from "./index";
@@ -136,24 +136,23 @@ export async function renderMotion(
       partition: `motion-${uid()}`,
     },
   });
+  isolateMotionFrames(win.webContents);
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.session.setPermissionRequestHandler((_w, _p, cb) =>
     cb(false),
   );
+  let exportPage="";
   win.webContents.session.protocol.handle("nami-motion",async request=>{
-    try {const u=new URL(request.url); if(u.hostname!=="asset")return new Response(null,{status:404});
+    try {const u=new URL(request.url); if(u.hostname==="render")return new Response(exportPage,{headers:{"content-type":"text/html; charset=utf-8","Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined)}});if(u.hostname!=="asset")return new Response(null,{status:404});
       const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
       const root=path.dirname(path.dirname(cache));
       return mediaResponse(await packageAsset(root,m.package?[m.package]:[],id,parts.join("/")),request);
     }catch{return new Response(null,{status:404});}
   });
-  const file = path.join(dir, "frame.html");
-  await fs.writeFile(
-    file,
-    `<!doctype html><html style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden;color-scheme:dark"><meta charset="utf-8"><body style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden"><iframe id="motion" sandbox="allow-scripts" style="display:block;border:0;width:100%;height:100%;background:transparent"></iframe><script>const f=document.querySelector('iframe');let sequence=0;const pending=new Map();window.ready=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Composition did not initialize')),5000);window.addEventListener('message',e=>{if(e.source!==f.contentWindow)return;if(e.data.kind==='nami:ready'){const {width,height}=e.data;if(Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0&&width<=16384&&height<=16384){const scale=Math.min(innerWidth/width,innerHeight/height);Object.assign(f.style,{position:'absolute',width:width+'px',height:height+'px',left:(innerWidth-width*scale)/2+'px',top:(innerHeight-height*scale)/2+'px',transformOrigin:'top left',transform:'scale('+scale+')'});}clearTimeout(timer);resolve()}if(e.data.kind==='nami:motion-error'){clearTimeout(timer);reject(new Error(e.data.message));pending.get(e.data.requestId)?.reject(new Error(e.data.message))}if(e.data.kind==='nami:frame'){const p=pending.get(e.data.requestId);if(p){clearTimeout(p.timer);pending.delete(e.data.requestId);p.resolve()}}});});f.srcdoc=${JSON.stringify(doc).replace(/</g, "\\u003c")};window.seek=async(time)=>{await window.ready;return new Promise((resolve,reject)=>{const requestId=++sequence;const timer=setTimeout(()=>reject(new Error('Composition seek timed out')),5000);pending.set(requestId,{resolve,reject,timer});f.contentWindow.postMessage({kind:'nami:seek',requestId,time,parameters:${JSON.stringify(m.parameters).replace(/</g, "\\u003c")}},'*');});};</script></body></html>`,
-  );
+  exportPage =
+    `<!doctype html><html style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden;color-scheme:dark"><meta charset="utf-8"><body style="margin:0;width:100%;height:100%;background:transparent;overflow:hidden"><iframe id="motion" sandbox="allow-scripts" style="display:block;border:0;width:100%;height:100%;background:transparent"></iframe><script>const f=document.querySelector('iframe');let sequence=0;const pending=new Map();window.ready=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Composition did not initialize')),5000);window.addEventListener('message',e=>{if(e.source!==f.contentWindow)return;if(e.data.kind==='nami:ready'){const {width,height}=e.data;if(Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0&&width<=16384&&height<=16384){const scale=Math.min(innerWidth/width,innerHeight/height);Object.assign(f.style,{position:'absolute',width:width+'px',height:height+'px',left:(innerWidth-width*scale)/2+'px',top:(innerHeight-height*scale)/2+'px',transformOrigin:'top left',transform:'scale('+scale+')'});}clearTimeout(timer);resolve()}if(e.data.kind==='nami:motion-error'){clearTimeout(timer);reject(new Error(e.data.message));pending.get(e.data.requestId)?.reject(new Error(e.data.message))}if(e.data.kind==='nami:frame'){const p=pending.get(e.data.requestId);if(p){clearTimeout(p.timer);pending.delete(e.data.requestId);p.resolve()}}});});f.srcdoc=${JSON.stringify(doc).replace(/</g, "\\u003c")};window.seek=async(time)=>{await window.ready;return new Promise((resolve,reject)=>{const requestId=++sequence;const timer=setTimeout(()=>reject(new Error('Composition seek timed out')),5000);pending.set(requestId,{resolve,reject,timer});f.contentWindow.postMessage({kind:'nami:seek',requestId,time,parameters:${JSON.stringify(m.parameters).replace(/</g, "\\u003c")}},'*');});};</script></body></html>`;
   try {
-    await win.loadURL(pathToFileURL(file).href);
+    await win.loadURL("nami-motion://render/index.html");
     await win.webContents.executeJavaScript("window.ready");
     const frames = Math.ceil(seconds(c.duration) * p.canvas.fps);
     for (let i = 0; i < frames; i++) {

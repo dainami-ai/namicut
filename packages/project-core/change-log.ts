@@ -18,6 +18,7 @@ export const changeLogFile = (directory: string) =>
   path.join(directory, ".namicut", "changes.json");
 
 const USER_SUMMARIES: Record<string, string> = {
+  guidanceSelect: "Selected project style",
   rename: "Renamed the video",
   split: "Split a clip",
   cutWords: "Cut words",

@@ -1,3 +1,7 @@
+import "./community.test";
+import "./library-items.test";
+import "./library-catalogue.test";
+import "./portable-graphic.test";
 import "./export-jobs.test";
 import "./style-compatibility.test";
 import "./review.test";
@@ -969,4 +973,5 @@ import "./export-parity.test";
 import "./export-clip-edges.test";
 import "./export-dock.test";
 import "./export-source-frames.test";
+import './library-instructions.test';
 import "./frame-step.test";

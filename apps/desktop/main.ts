@@ -1,3 +1,9 @@
+import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
+import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
+import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
+import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
+import { loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
+import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
 import { desktopExportRunner } from "../../packages/export/desktop-runner";
@@ -12,6 +18,7 @@ import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
+import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
@@ -47,7 +54,7 @@ import {
   type WallpaperSelection,
 } from "../../packages/project-core/backgrounds";
 import { experimentalMotionPlayer } from "../../packages/motion/config";
-import { MOTION_CSP } from "../../packages/motion/index";
+import { motionCsp } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { captureImport } from "../../packages/project-core/capture-take";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
@@ -142,6 +149,7 @@ import {
   readLibraries,
   connectLibrary,
   loadTemplate,
+  saveInlineTemplate,
   Library,
 } from "../../packages/motion/library";
 import {
@@ -160,7 +168,17 @@ app.setPath("userData", process.env.NAMI_USER_DATA
   ? path.resolve(process.env.NAMI_USER_DATA)
   : path.join(app.getPath("appData"), "Nami Editor"));
 app.setName("NamiCut");
-const templatePreviews = new Map<string, Motion>();
+const instructionSavePlans = new Map<string, InstructionSavePlan>();
+const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
+const communityJobs = new Map<string, AbortController>();
+async function communityEntries():Promise<CommunityEntry[]> {return JSON.parse(await fs.readFile(path.join(__dirname,"community/catalogue.json"),"utf8"));}
+async function communitySource(id:string) {
+  const imported=communityImports.get(id);
+  if(imported){if(imported.workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");return imported;}
+  const entry=(await communityEntries()).find(e=>e.id===id);if(!entry)throw new Error("Collection not found");
+  return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
+}
+const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string }>();
 let preview: ChildProcessWithoutNullStreams | null = null;
 let previewGeneration = 0;
 let previewRequest = 0;
@@ -519,7 +537,7 @@ async function addMotion(store: ProjectStore, a: any) {
   let motion: Motion = a.path
     ? await loadSourcePackage({entry:a.path,projectRoot:a.projectRoot || roots.find(r=>r.id===a.rootId)?.path || path.dirname(a.path),destination:directory,roots,variables:a.variables || a.parameters,duration:a.duration,scripts:a.scripts})
     : linked
-    ? await loadTemplate(linked)
+    ? await loadTemplate(linked, directory)
     : a.source
       ? {
           id: uid(),
@@ -1720,38 +1738,52 @@ async function dispatch(
       const linked = libraries
         .flatMap((l) => l.templates)
         .find((t) => t.id === a.id);
-      const motion = linked ? await loadTemplate(linked) : template(a.id);
-      templatePreviews.set(motion.id, motion);
-      if (templatePreviews.size > 100)
-        templatePreviews.delete(templatePreviews.keys().next().value!);
+      const cache = path.join(app.getPath("userData"), "graphic-previews");
+      await fs.mkdir(cache, {recursive:true});
+      const directory = await fs.mkdtemp(path.join(cache, "preview-"));
+      let motion: Motion;
+      try { motion = linked ? await loadTemplate(linked, directory) : template(a.id); }
+      catch (error) { await fs.rm(directory, {recursive:true,force:true}); throw error; }
+      templatePreviews.set(motion.id, {motion, directory});
+      if (templatePreviews.size > 100) {
+        const oldest = templatePreviews.keys().next().value!;
+        const expired = templatePreviews.get(oldest)!;
+        templatePreviews.delete(oldest);
+        await fs.rm(expired.directory, {recursive:true,force:true});
+      }
       return motion;
     }
     case "saveTemplate": {
       if (agent) throw new Error("Save a template in the app");
-      const motion = store.project?.motions.find((m) => m.id === a.id);
-      if (!motion) throw new Error("Select a motion clip first");
+      const snapshot = store.snapshot(), projectRoot = store.directory, workspace = store.root;
+      const motion = snapshot?.motions.find((m) => m.id === a.id);
+      if (!motion || !snapshot) throw new Error("Select a motion clip first");
+      const unchanged = () => {
+        if (store.project?.id !== snapshot.id || store.project.revision !== snapshot.revision || store.directory !== projectRoot)
+          throw new Error("Project changed while saving. Review the graphic and retry.");
+      };
+      let values: "current" | "source" = "current";
+      if (motion.package) {
+        const choice = await dialog.showMessageBox(win, {
+          type: "question", title: "Save reusable graphic",
+          message: "Which values should the saved graphic start with?",
+          buttons: ["Current values", "Source defaults", "Cancel"], defaultId: 0, cancelId: 2,
+        });
+        if (choice.response === 2) return state(store);
+        values = choice.response === 1 ? "source" : "current";
+      }
       const result = await dialog.showOpenDialog(win, {
-        title: "Save reusable template in folder",
+        title: "Save reusable graphic in folder",
+        defaultPath: libraries[0]?.path || workspace,
         properties: ["openDirectory", "createDirectory"],
       });
       if (result.canceled) return state(store);
+      unchanged();
       const parent = result.filePaths[0];
-      const folder = path.join(
-        parent,
-        `${motion.name.replace(/[^a-z0-9-]/gi, "-")}-${uid().slice(0, 8)}`,
-      );
-      await fs.mkdir(folder, { recursive: true });
-      await fs.writeFile(path.join(folder, "index.html"), motion.source);
-      await atomic(path.join(folder, "template.json"), {
-        name: motion.name,
-        engine: motion.engine,
-        version: "1.0.0",
-        entry: "index.html",
-        parameters: motion.parameters,
-        durationSeconds: motion.duration / 1e6,
-      });
-      await connectLibrary(store.root, parent);
-      libraries = await readLibraries(store.root);
+      if (motion.package) await saveGraphic({motion,projectRoot,parent,values,beforePublish:unchanged});
+      else await saveInlineTemplate(motion,parent,unchanged);
+      await connectLibrary(workspace, parent);
+      if (store.root === workspace) libraries = await readLibraries(workspace);
       return state(store);
     }
     case "agentConfig": {
@@ -1968,6 +2000,7 @@ async function dispatch(
         throw new Error("Only the user can accept or reopen feedback; use editor_review_frame to present a result");
       if (a.command?.type === "reviewStatus" && !["open", "accepted"].includes(a.command.status))
         throw new Error("Use Prepare for agent or Compare current result to verify the evidence first");
+      if(a.command?.type === "guidanceSelect")throw new Error("Select a style through the library to pin its files");
       if (["assetRelink"].includes(a.command?.type)) throw new Error("Use Locate original to relink media");
       if (a.command?.type === "replaceMedia") throw new Error("Use Replace footage (editor_replace_media) to swap a file");
       if (agent && ["import", "transcript", "motion"].includes(a.command?.type))
@@ -2058,14 +2091,187 @@ async function dispatch(
       ensureIdle(store, agent);
       await addMotion(store, a);
       return state(store);
+    case "libraryGraphicPreview": {
+      if(agent)throw new Error("Preview library graphics in the app");
+      const workspace=store.root, cache=path.join(app.getPath("userData"),"graphic-previews");
+      await fs.mkdir(cache,{recursive:true});const directory=await fs.mkdtemp(path.join(cache,"library-"));
+      try {
+        const result=await loadLibraryGraphic(workspace,a.id,directory);
+        if(store.root!==workspace)throw new Error("Workspace changed. Reopen the library.");
+        templatePreviews.set(result.motion.id,{motion:result.motion,directory,workspace,libraryItem:a.id,digest:result.digest});
+        // Cards load only when visible. Keep cache bounded without touching project pins.
+        if(templatePreviews.size>100){const key=templatePreviews.keys().next().value!,old=templatePreviews.get(key)!;templatePreviews.delete(key);await fs.rm(old.directory,{recursive:true,force:true});}
+        return result;
+      } catch(e){await fs.rm(directory,{recursive:true,force:true});throw e;}
+    }
+    case "libraryPreviewValues": {
+      if(agent)throw new Error("Edit library previews in the app");
+      const preview=templatePreviews.get(a.previewId);
+      if(!preview?.libraryItem||preview.workspace!==store.root)throw new Error("Preview expired. Reopen the graphic.");
+      if(!a.parameters||typeof a.parameters!=="object"||Array.isArray(a.parameters))throw new Error("Invalid graphic controls");
+      const values={...preview.motion.parameters,...a.parameters};
+      if(preview.motion.package)validateVariables(preview.motion.package.variables,values);
+      else if(Object.entries(a.parameters).some(([k,v])=>!(k in preview.motion.parameters)||typeof v!==typeof preview.motion.parameters[k]))throw new Error("Invalid graphic controls");
+      preview.motion={...preview.motion,parameters:values,revision:preview.motion.revision+1};
+      return preview.motion;
+    }
+    case "libraryGraphicAdd": {
+      ensureIdle(store,agent);
+      const project=store.project,directory=store.directory,workspace=store.root;
+      if(!project||a.projectId!==project.id||a.revision!==project.revision)throw new Error("Project changed. Review the target video and retry.");
+      const preview=templatePreviews.get(a.previewId);
+      if(!preview?.libraryItem||preview.workspace!==workspace)throw new Error("Preview expired. Reopen the graphic.");
+      const result=await loadLibraryGraphic(workspace,preview.libraryItem,directory);
+      if(result.digest!==preview.digest)throw new Error("Graphic changed since preview. Reopen it before adding.");
+      if(result.item.width&&result.item.height&&Math.abs(result.item.width/result.item.height-project.canvas.width/project.canvas.height)>.01&&!a.fitToCanvas)throw new Error("Graphic and video formats differ. Choose Fit to video to continue.");
+      let motion={...result.motion,parameters:{...preview.motion.parameters}};
+      if(motion.package){validateVariables(motion.package.variables,motion.parameters);motion=await pinVariableAssets(motion,motion.parameters,directory,await assetRoots(workspace));}
+      motion=await prepareCompositionMedia(motion,directory);
+      await store.commit({type:"motion",motion,start:a.start??0,trackId:a.trackId},a.revision,{projectId:project.id,directory});
+      return state(store);
+    }
+    case "libraryStyle": {
+      const result=await readLibraryStyle(store.root,a.id);
+      return {...result,files:result.files.map(({source,...file})=>file)};
+    }
+    case "libraryItem": {
+      const {item}=await resolveLibraryItem(store.root,a.id);
+      if(item.kind!=="style"&&item.kind!=="instruction")throw new Error("Choose a style or instruction for guidance context");
+      return dispatch(item.kind==="style"?"libraryStyle":"libraryInstruction",a,agent,ctx);
+    }
+    case "libraryInstruction": {
+      const result=await readLibraryInstruction(store.root,a.id);
+      return {...result,files:result.files.map(({source,...file})=>file)};
+    }
+    case "projectContext": {
+      const project=store.project;
+      if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
+      return readProjectContext(project,store.directory);
+    }
+    case "selectGuidance": {
+      ensureIdle(store,agent);
+      const project=store.project,directory=store.directory;
+      if(!project||(!agent&&a.projectId!==project.id)||a.revision!==project.revision)throw new Error("Project changed. Read current context and retry.");
+      const command: Extract<Command,{type:"guidanceSelect"}>={type:"guidanceSelect"};
+      if(a.style!==undefined)command.style=a.style===null?null:await pinLibraryStyle(store.root,a.style,directory);
+      if(a.instructions!==undefined) {
+        if(!Array.isArray(a.instructions)||a.instructions.length>50)throw new Error("Select up to 50 instructions");
+        command.instructions=[];
+        for(const ref of a.instructions) {
+          if(ref?.pinDigest) {
+            const pin=project.library?.instructions?.find(p=>p.ref.digest===ref.pinDigest);
+            if(!pin)throw new Error("Saved instructions are not selected in this project");
+            await readPinnedStyle(directory,pin);command.instructions.push(pin);
+          } else {
+            if(typeof ref?.id!=="string"||typeof ref.digest!=="string")throw new Error("Preview instructions before selecting them");
+            command.instructions.push(await pinLibraryInstruction(store.root,ref.id,directory,ref.digest));
+          }
+        }
+      }
+      if(a.style===undefined&&a.instructions===undefined)throw new Error("Choose style or instructions to update");
+      await store.commit(command,a.revision,{projectId:project.id,directory});
+      return agent?readProjectContext(store.project!,directory):state(store);
+    }
+    case "libraryWriteFolder": {
+      if(agent)throw new Error("Choose save folders in the app");
+      const workspace=store.root;
+      const result=typeof a.path==="string"&&a.path.trim()?{canceled:false,filePaths:[a.path.trim()]}:await dialog.showOpenDialog(win,{title:"Choose a writable library folder",properties:["openDirectory","createDirectory"]});
+      if(result.canceled)return null;
+      if(store.root!==workspace)throw new Error("Workspace changed. Choose the folder again.");
+      return grantInstructionDestination(workspace,result.filePaths[0]);
+    }
+    case "librarySavePlan": {
+      const plan=await planInstructionSave(store.root,a);
+      for(const [id,p] of instructionSavePlans)if(p.expiresAt<Date.now())instructionSavePlans.delete(id);
+      if(instructionSavePlans.size>=100)instructionSavePlans.delete(instructionSavePlans.keys().next().value!);
+      const planId=uid();instructionSavePlans.set(planId,plan);
+      return {planId,expiresAt:plan.expiresAt,name:plan.manifest.name,version:plan.request.version,files:["SKILL.md","instruction.json",...plan.files.map(f=>f.path)],requirements:plan.manifest.requirements};
+    }
+    case "librarySave": {
+      const plan=instructionSavePlans.get(a.planId);
+      if(!plan||plan.workspace!==store.root)throw new Error("Save preview expired. Review it again.");
+      const result=await saveInstruction(plan,a.intent,a.requestId);
+      store.onChange();return result;
+    }
+    case "projectStyle": {
+      if(!store.project||a.projectId!==store.project.id)throw new Error("Open the intended project first");
+      return store.project.library?.style?readPinnedStyle(store.directory,store.project.library.style):null;
+    }
+    case "communityList": return communityEntries();
+    case "communityArchive": {
+      if(agent)throw new Error("Choose archives in NamiCut");
+      const workspace=store.root;
+      const picked=typeof a.path==="string"&&a.path.trim()?{canceled:false,filePaths:[a.path.trim()]}:await dialog.showOpenDialog(win,{title:"Add a collection archive",properties:["openFile"],filters:[{name:"NamiCut collection",extensions:["namicutpack"]}]});
+      if(picked.canceled)return null;
+      if(workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");
+      if((await fs.stat(picked.filePaths[0])).size>64*1024**2)throw new Error("Archive exceeds 64 MB");
+      const bytes=await fs.readFile(picked.filePaths[0]),pack=decodeCommunityArchive(bytes),id=uid();
+      const entry:CommunityEntry={id:pack.index.id,name:pack.index.name||pack.index.id,description:pack.index.description||"",version:pack.index.version,author:pack.index.provenance?.author||"Not specified",license:pack.index.provenance?.license||"Not specified",source:pack.index.provenance?.source||"Local archive",artifact:"",sha256:pack.digest,files:pack.files.map(f=>({path:f.path,bytes:f.data.length})),requirements:pack.index.items.flatMap((i:any)=>{try{const m=JSON.parse(pack.files.find(f=>f.path===i.manifest)!.data.toString());return Array.isArray(m.requirements)?m.requirements.filter((r:any)=>typeof r.label==="string").map((r:any)=>r.label):[];}catch{return [];}}),compatibility:"See the collection’s declared formats and instructions"};
+      if(communityImports.size>=10)communityImports.delete(communityImports.keys().next().value!);
+      communityImports.set(id,{workspace,bytes,entry});return {...entry,selectionId:id};
+    }
+    case "communityInspect": {
+      const {bytes}=await communitySource(a.id),pack=decodeCommunityArchive(bytes);
+      const file=typeof a.path==="string"?pack.files.find(f=>f.path===a.path):undefined;
+      if(a.path&&!file)throw new Error("File not in this collection");
+      return {index:pack.index,text:file?file.data.length<=1000000&&/\.(md|txt|json|html|js|css)$/i.test(file.path)?file.data.toString('utf8'):"Preview unavailable for this file type or size":undefined};
+    }
+    case "communityPreview": {
+      const {bytes,entry}=await communitySource(a.id),workspace=store.root;
+      const key=`community:${entry.sha256}`;
+      const cached=[...templatePreviews.values()].find(p=>p.libraryItem===key&&p.workspace===workspace);if(cached)return cached.motion;
+      const base=path.join(app.getPath("userData"),"template-previews");await fs.mkdir(base,{recursive:true});const directory=await fs.mkdtemp(path.join(base,"community-"));
+      try {const motion=await communityPreview(bytes,directory);if(!motion){await fs.rm(directory,{recursive:true,force:true});return null;}templatePreviews.set(motion.id,{motion,directory,workspace,libraryItem:key});
+        if(templatePreviews.size>100){const oldest=templatePreviews.keys().next().value!,expired=templatePreviews.get(oldest)!;templatePreviews.delete(oldest);await fs.rm(expired.directory,{recursive:true,force:true});}return motion;}
+      catch(e){await fs.rm(directory,{recursive:true,force:true});throw e;}
+    }
+    case "communityInstalled": return installedCommunity(store.root,a.rootId,a.id);
+    case "communityCancel": {if(agent)throw new Error("Manage imports in NamiCut");communityJobs.get(a.requestId)?.abort();return null;}
+    case "communityInstall": {
+      if(agent)throw new Error("Add community collections in NamiCut");
+      if(a.intent!=="install"||typeof a.requestId!=="string"||communityJobs.has(a.requestId))throw new Error("Explicit install intent and a unique request are required");
+      const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
+      try {const imported=communityImports.get(a.id),entry=imported?.entry||(await communityEntries()).find(e=>e.id===a.id);if(!entry)throw new Error("Collection not found");
+        if(imported&&imported.workspace!==workspace)throw new Error("Workspace changed. Choose the archive again.");
+        const bytes=imported?.bytes||await fetchCommunityArchive(entry,path.join(__dirname,"community"),controller.signal);
+        if(store.root!==workspace)throw new Error("Workspace changed. Reopen Community.");
+        const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);store.onChange();return result;
+      }finally{communityJobs.delete(a.requestId);}
+    }
+    case "libraryList":
+      return {...await listLibrary(store.root, a),workspaceId:store.root};
+    case "libraryGet":
+      return readLibraryFile(store.root, a.rootId, a.path);
+    case "libraryFolders": {
+      if (agent) throw new Error("Manage connected folders in the app");
+      const workspace = store.root;
+      if (a.action === "locate") {
+        const result = typeof a.path === "string" && a.path.trim()
+          ? {canceled:false,filePaths:[a.path.trim()]}
+          : await dialog.showOpenDialog(win, {title:"Locate connected folder",properties:["openDirectory"]});
+        if (result.canceled) return state(store);
+        if (store.root !== workspace) throw new Error("Workspace changed. Reopen its library.");
+        await connectRoot(workspace,result.filePaths[0],a.id);
+        await grantAssetRoot(workspace,result.filePaths[0]);
+      } else if (["hide","show","disconnect"].includes(a.action)) {
+        await updateRoot(workspace,a.id,a.action);
+      } else if (a.action !== "retry") throw new Error("Unknown folder action");
+      if (store.root === workspace) libraries = await readLibraries(workspace);
+      return state(store);
+    }
     case "library": {
       if (agent) throw new Error("Connect folders in the app");
       if (!store.root) throw new Error("Choose a workspace first");
-      const result = await dialog.showOpenDialog(win, {
+      const workspace = store.root;
+      const result = typeof a.path === "string" && a.path.trim()
+        ? {canceled:false,filePaths:[a.path.trim()]}
+        : await dialog.showOpenDialog(win, {
         title: "Connect an approved asset, template or brand folder",
+        defaultPath: workspace,
         properties: ["openDirectory"],
       });
       if (!result.canceled) {
+        if (store.root !== workspace) throw new Error("Workspace changed. Reopen its library.");
         await grantAssetRoot(store.root, result.filePaths[0]);
         await connectLibrary(store.root, result.filePaths[0]);
         libraries = await readLibraries(store.root);
@@ -2569,6 +2775,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     return { ok: true };
   }
   const method = TOOL_METHODS[name];
+  if (["projectContext","selectGuidance"].includes(method)&&typeof args.projectId!=="string")throw new Error("An explicit projectId is required");
   if (!method) throw new Error("Unknown tool");
   const session = agents.touch(sessionId, client);
   appLastUsed.set(session.client, Date.now());
@@ -2751,12 +2958,15 @@ app.whenReady().then(async () => {
     if (u.hostname === "asset") {
       try {
         const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
-        return await mediaResponse(await packageAsset(store.directory,store.project?.motions.flatMap(m=>m.package?[m.package]:[])||[],id,parts.join("/")),request);
+        const preview = [...templatePreviews.values()].find(p => p.motion.package?.id === id);
+        const directory = preview?.directory || store.directory;
+        const packages = preview ? [preview.motion.package!] : store.project?.motions.flatMap(m=>m.package?[m.package]:[]) || [];
+        return await mediaResponse(await packageAsset(directory,packages,id,parts.join("/")),request);
       } catch { return new Response("Composition asset unavailable",{status:404}); }
     }
     let m =
       store.project?.motions.find((m) => m.id === u.pathname.slice(1)) ||
-      templatePreviews.get(u.pathname.slice(1));
+      templatePreviews.get(u.pathname.slice(1))?.motion;
     if (u.hostname !== "composition" || !m)
       return new Response("", { status: 404 });
     const clip=store.project?.clips.find(c=>c.id===u.searchParams.get("clipId")&&c.motionId===m!.id);
@@ -2768,7 +2978,9 @@ app.whenReady().then(async () => {
         "content-type": "text/html; charset=utf-8",
         "cache-control":"no-store",
         "Content-Security-Policy":
-          MOTION_CSP,
+          motionCsp(m),
+        "Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined),
+        "X-DNS-Prefetch-Control":"off",
       },
     });
   });
@@ -2874,6 +3086,7 @@ app.whenReady().then(async () => {
       nodeIntegration: false,
     },
   });
+  isolateMotionFrames(win.webContents);
   await loadBeside();
   win.webContents.on("console-message", (event) => {
     if (event.message?.includes("NAMI_MEDIA_ERROR"))

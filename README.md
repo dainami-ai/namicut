@@ -104,7 +104,7 @@ as guidance and made available to connected agents. They are guidance, not guara
 
 A template package has `template.json`, `index.html`, and optional local scripts, CSS, images or
 fonts. Dependencies must stay inside the package. Images/fonts are inlined for isolated playback.
-Network requests are blocked. This original template.json route remains compatible. For folders containing nested compositions or media, use Import component or the file-backed agent route described below.
+Network requests are blocked. This original template.json route remains compatible. File-backed graphics saved from the Clip inspector use graphic.json, editable source and hashed local dependencies. Choose current values or source defaults when saving. The saved folder can be connected and inserted into another project without the original source or project. Video dependencies must be replaced with explicit scene slots; this save path rejects them. Scene-template slot creation is not implemented yet. For importing existing nested compositions or media, use Import component or the file-backed agent route described below.
 
 ```json
 {
@@ -327,7 +327,7 @@ This repository and application are currently local-only. There is no GitHub rep
 
 The integrated HyperFrames compiler/player is the default; a separate HyperFrames app or CLI is not required. `NAMI_MOTION_PLAYER=legacy npm run build` retains the older preview path for diagnostics. These features extend NamiCut's existing timeline, Canvas, transcript and review system.
 
-Use **Overlays → Add folder** to approve an asset folder; its resolved location is shown below the templates. **Import component** asks for the project folder, HTML entry and, when needed, a local GSAP file. Agent tools can read approved roots but cannot create grants. Symlinks are checked against their actual targets, so an external Dropbox target must also be approved. Cloud-only files must be downloaded before use.
+Use **Graphics → My Library → Connect folder** to approve an asset folder; connected locations are listed in the library. **Import component** asks for the project folder, HTML entry and, when needed, a local GSAP file. Agent tools can read approved roots but cannot create grants. Symlinks are checked against their actual targets, so an external Dropbox target must also be approved. Cloud-only files must be downloaded before use.
 
 `editor_add_motion` accepts exactly one of `path`, `source` or `templateId`. The file route takes `projectRoot`, `variables` (or legacy `parameters`), `start`, optional `duration` and `trackId`, plus the current `revision`. The root is explicit because components often reference project-root assets while CSS uses paths relative to its own file. `scripts` maps exact HTTPS script URLs to approved local files. Nothing is fetched from a CDN during playback or export; NamiCut does not silently install GSAP or substitute a different version.
 
@@ -379,3 +379,28 @@ Local jobs require the app to stay open. Quitting offers to stop them; unfinishe
 `npm run pack` bundles the pinned capture browser as well as the HyperFrames engine: the standalone HyperFrames app is not required. Development builds use the engine’s installed Puppeteer browser. FFmpeg/ffprobe remain prerequisites as documented above. Final compression currently uses libx264 for predictable quality; hardware encoding is not silently selected. Completed-job source copies are cleaned up; failed/interrupted snapshots and shared animation caches are retained for retries and currently require manual cleanup when no jobs are active. Production signing/notarization and broad-device performance validation remain release work.
 
 Performance limits: background isolation removes the export editing lock; it does not make HTML animation capture instantaneous. Animation frames still need first-use capture, with unchanged motion reused from versioned caches. Large projects can still have slow command persistence. The bounded composition path has not demonstrated a repeatable speed improvement over the previous whole-project cached assembly; further profiling and controlled device benchmarks remain necessary.
+
+
+The **Graphics → My Library** browser reads remembered connected folders, indexed collections, legacy graphics, style folders and plain skills. Search and type/style/format filters operate across those folders. Files are read without executing scripts; source files stay in place. Missing folders remain visible with Locate and Retry, and hiding/disconnecting a folder does not remove project copies. This browser does not run skills or connect model providers. Native graphics have visual cards and a silent animated detail preview with play/scrub, declared text, number, colour, boolean and choice controls. Add to video pins an independent editable copy; aspect mismatches require an explicit Fit choice. Style selection saves declared rules and materials with the project and defaults browsing to that style, without restyling existing clips. The Files view exposes source and dependencies; long copy still needs to fit the graphic’s authored design. Structured data can be exposed as a text control by its author; arbitrary source structure is not converted into a generated form. Community downloads versioned original examples or adds explicitly chosen `.namicutpack` archives through file inspection and a writable folder choice; identical included examples remain available offline. Skill handoff and scene instantiation remain later Package D gates.
+
+Selected instructions are saved with each video alongside its style. **My Library → Instructions** reads ordinary `SKILL.md` files or indexed instruction packages, includes reviewed copies in project context, and creates/edits copies as plain Markdown plus metadata. **Project context** shows the saved versions and allows removal; changes use project revision checks and undo. Source edits/removal do not change saved selections. Local declared file checks are distinct from external provider/capability requirements, which remain unverified; reading/selecting instructions never runs their scripts. New copies and versions require an explicitly chosen writable library and a reviewed save. Original folders and earlier versions stay intact.
+
+Agents use `editor_library_list`, `editor_library_get`, `editor_project_context` and `editor_select_guidance`. Context and selection require an explicit `projectId`; a different video on screen never redirects them. Context contains only selected pinned guides and declared materials, not arbitrary neighboring files. Metadata-free skills have no declared requirements; this does not mean their prose needs no external setup. There is still no in-app skill runner or provider connection wizard.
+
+
+Community archives validate paths, sizes and checksums before atomic installation.
+Instructions and unsupported runtime sources remain readable without executing their
+scripts. Updates preserve earlier source versions and existing project copies;
+source and licence metadata travel with imported graphics. The included catalogue
+uses original CC0 developer examples hosted in versioned releases of
+[namicut-packs](https://github.com/mrdainami/namicut-packs), with identical included
+copies for offline use. Polished launch collections belong in that repository's
+`packs/` folder and require a reviewed catalogue entry. See
+[Sharing a collection](docs/community-collections.md) for archive creation and limits.
+
+Motion execution requires Chromium 152+ for enforced connection allowlists,
+including WebRTC blocking, alongside opaque iframes, scoped CSP, navigation guards,
+manifest-confined assets and denied native access. `npm run test:community` exercises
+real preview documents, media preparation and both export capture paths with hostile
+fixtures, plus local HTTPS download/corruption/cancellation tests. It requires a
+completed app build and the system OpenSSL for ephemeral test certificates.

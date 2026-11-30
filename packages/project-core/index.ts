@@ -1,3 +1,4 @@
+import { validateLibraryContext, type LibraryContext, type GuidancePin } from "./library-context";
 import type { MotionBinding } from "./motion-bindings";
 import { applyReview, remapReviews, validateReview, type ReviewNote, type ReviewCommand } from "./review";
 import type { Gradient, WallpaperSelection } from "./backgrounds";
@@ -32,6 +33,7 @@ export type Asset = {
   speech?: SpeechAnalysis;
 };
 export type MotionSource = {
+  provenance?: {author?:string;source?:string;license?:string};
   id: string; sourceId?:string; entry: string; originalEntry: string; originalRoot: string; targetId?: string;
   variables: { id: string; type: string; label?: string; default?: string | number | boolean; options?: {value:string;label?:string}[] }[];
   files: {path:string;hash:string;bytes:number}[]; scripts: Record<string,string>;
@@ -188,6 +190,7 @@ export type LayoutSegment = LayoutOptions & {
 };
 export type Project = {
   schemaVersion: 1;
+  library?: LibraryContext;
   id: string;
   name: string;
   revision: number;
@@ -236,6 +239,7 @@ export type Project = {
   updatedAt: string;
 };
 export type Command =
+  | { type: "guidanceSelect"; style?: GuidancePin | null; instructions?: GuidancePin[] }
   | ReviewCommand
   | { type: "restoreMedia"; id: string }
   | { type: "transcriptSpacing"; key: string; whitespace: string }
@@ -565,6 +569,7 @@ function unique(rows: { id: string }[]) {
   return new Set(rows.map((x) => x.id)).size === rows.length;
 }
 export function validate(p: Project): void {
+  validateLibraryContext(p.library);
   validateLayouts(p);
   validateZooms(p);
   validateRemovedMedia(p);
@@ -1091,6 +1096,14 @@ export function apply(
   const beforeClips = copy(p.clips);
   const captionLineage = new Map<string, string[]>();
   switch (command.type) {
+    case "guidanceSelect":
+      p.library = { ...p.library };
+      if (command.style !== undefined) {
+        if (command.style) p.library.style = copy(command.style);
+        else delete p.library.style;
+      }
+      if (command.instructions !== undefined) p.library.instructions = copy(command.instructions);
+      break;
     case "reviewSave":
     case "reviewStatus":
       applyReview(p, command);

@@ -180,7 +180,7 @@
 .editor-theme .editor-rail button svg { width: 17px; height: 17px; }
 .editor-theme .editor-rail .rail-settings { height: 36px; min-height: 36px; font-size: 18px; }
 .editor-theme .inspector button:not(.asset-card):not(.background-swatches button):not(.canvas-format-grid button):not(.gradient-swatches button):not(.background-picker button):not(.sp button) { min-height: 30px; padding: 6px 9px; font-size: 11px; }
-.editor-theme .inspector :is(input:not([type="color"]):not([type="checkbox"]):not([type="range"]):not(.inline-name), select) { padding: 7px 9px; min-height: 32px; font-size: 12px; }
+.editor-theme .inspector input:not([type="color"]):not([type="checkbox"]):not([type="range"]):not(.inline-name) { padding: 7px 9px; min-height: 32px; font-size: 12px; }
 .editor-theme .inspector .form-label { font-size: 11px; gap: 6px; }
 .editor-theme .inspector-content { padding: 14px; }
 .editor-theme .motion-controls { padding: 10px; margin: 12px 0; }
@@ -338,3 +338,98 @@
 .editor-theme .background-picker > .choice-tabs > button[aria-pressed="true"] { background: #4a403b; color: #fff4ef; box-shadow: inset 0 0 0 1px #ef6461; }
 
 .editor-theme .timeline-layout-scroll button.layout-gap:hover:not(:disabled) { background: #44739f; color: #fff; }
+
+/* Reusable graphics: aligned controls and room for the content at narrow widths. */
+.editor-theme .library-connect { padding: 0 14px 8px; gap: 8px; flex-shrink: 0; }
+.editor-theme .library-connect button { min-height: 34px; font-size: 12px; gap: 8px; }
+.editor-theme .library-connect button svg { flex: 0 0 auto; }
+.editor-theme .overlay-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 8px 14px 12px; margin: 0; flex-shrink: 0; font-size: 12px; }
+.editor-theme .overlay-choice > span { white-space: nowrap; }
+.editor-theme .inspector select {
+  appearance: none;
+  min-height: 34px;
+  padding: 7px 32px 7px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23b6b6b1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px;
+}
+.editor-theme .template-list { flex: 1 1 0; min-height: 0; gap: 12px; }
+.editor-theme .template-caption { padding: 10px 12px; gap: 12px; min-width: 0; }
+.editor-theme .template-caption strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--editor-text); line-height: 1.4; }
+.editor-theme .template-caption button { flex: 0 0 auto; min-height: 32px; min-width: 48px; padding: 6px 10px; }
+.editor-theme :is(.template-help, .library-folder) > summary { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0; list-style: none; cursor: pointer; border-radius: 5px; }
+.editor-theme :is(.template-help, .library-folder) > summary::-webkit-details-marker { display: none; }
+.editor-theme :is(.template-help, .library-folder) > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); flex: 0 0 auto; margin: 0 2px; }
+.editor-theme :is(.template-help, .library-folder)[open] > summary::before { transform: rotate(45deg); }
+.editor-theme :is(.template-help, .library-folder) > summary:focus-visible { outline: 2px solid var(--editor-accent); outline-offset: 2px; }
+.editor-theme .inspector > .template-help { flex: 0 0 auto; min-height: 40px; max-height: 150px; overflow: auto; padding: 4px 14px; }
+.editor-theme .motion-controls .template-help { padding: 8px 0; margin-top: 8px; }
+.editor-theme .motion-controls > button { width: 100%; min-height: 34px; padding: 8px 10px; font-size: 12px; white-space: normal; text-align: center; }
+.editor-theme .motion-controls .form-label { font-size: 12px; gap: 8px; }
+.editor-theme .motion-controls .form-label > :is(input:not([type="checkbox"]), select) { min-height: 34px; font-size: 12px; }
+.editor-theme .motion-controls .form-label > input[type="checkbox"] { align-self: center; margin: 0; }
+.editor-theme .library-footer { flex: 0 0 auto; max-height: 100px; overflow: auto; padding: 8px 14px; margin-top: 0; font-size: 12px; color: var(--editor-muted); }
+.editor-theme .library-folder > summary { gap: 8px; }
+.editor-theme .library-folder > summary svg { flex: 0 0 auto; }
+.editor-theme .library-folder > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-theme .library-folder p { margin: 6px 0 8px; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.editor-theme .template-preview-error { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; text-align: left; }
+.editor-theme .template-preview-error p { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; margin: 0; font-size: 12px; line-height: 1.5; }
+.editor-theme .template-preview-error button { flex: 0 0 auto; align-self: flex-start; min-height: 32px; font-size: 12px; }
+
+/* Compact property tabs keep the selected controls close to the canvas. */
+.editor-theme .clip-inspector { scrollbar-gutter:stable; display:flex; flex-direction:column; gap:12px; padding:0 12px 14px; }
+.editor-theme .clip-inspector > * { flex-shrink:0; }
+.editor-theme .clip-heading-row { display:flex; align-items:center; gap:8px; min-width:0; }
+.editor-theme .clip-heading-row > svg { flex-shrink:0; color:var(--editor-muted); }
+.editor-theme .clip-heading-row h3 { flex:1; min-width:0; margin:0; font-size:13px; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.editor-theme .clip-options { position:relative; flex-shrink:0; }
+.editor-theme .clip-options > summary { display:grid; place-items:center; width:30px; height:30px; border-radius:5px; list-style:none; cursor:pointer; }
+.editor-theme .clip-options > summary::-webkit-details-marker { display:none; }
+.editor-theme .clip-options[open] > summary,.editor-theme .clip-options > summary:hover { background:var(--editor-field); }
+.editor-theme .clip-options-menu { position:absolute; right:0; top:34px; z-index:30; width:210px; padding:6px; background:#303030; border:1px solid #555; border-radius:8px; box-shadow:0 8px 24px #0007; display:flex; flex-direction:column; gap:4px; }
+.editor-theme .clip-options-menu > button { width:100%; justify-content:flex-start; text-align:left; min-height:34px; margin:0; background:transparent; border-color:transparent; white-space:normal; }
+.editor-theme .clip-options-menu > button:hover { background:#414141; }
+.editor-theme .clip-property-tabs { display:flex; gap:4px; padding:3px; border-radius:7px; background:#191919; }
+.editor-theme .clip-property-tabs > button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; flex:1; min-width:0; padding:6px 3px !important; min-height:44px; border:0; border-radius:5px; background:transparent; color:var(--editor-muted); font-size:11px; }
+.editor-theme .clip-property-tabs > button[aria-pressed=true] { background:#3c3c3c; color:#fff0ec; }
+.editor-theme .clip-property-tabs > button[aria-pressed=true] svg { color:#efaaa0; }
+.editor-theme .clip-property-page { margin:0; padding:0; border:0; border-radius:0; background:transparent; }
+.editor-theme .clip-property-page[hidden] { display:none; }
+.editor-theme .inspector-section-body { display:flex; flex-direction:column; gap:10px; }
+.editor-theme .clip-inspector .form-label { margin:0; gap:5px; text-transform:none; font-size:11px; min-width:0; }
+.editor-theme .clip-inspector .form-label :is(input,select,textarea) { width:100%; min-width:0; font:inherit; }
+.editor-theme .clip-inspector .form-label textarea { padding:8px; line-height:1.5; resize:vertical; min-height:36px; background:var(--editor-field); }
+.editor-theme .clip-inspector .field-grid { grid-template-columns:repeat(2,minmax(0,1fr)); margin:0; gap:10px; }
+.editor-theme .clip-inspector .checkbox { font-size:11px; margin:0; align-items:center; line-height:1.5; }
+.editor-theme .clip-inspector .field-grid > .checkbox { grid-column:1/-1; }
+.editor-theme .clip-inspector :is(.motion-checkbox,.motion-control-row) { display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:10px; min-height:32px; }
+.editor-theme .clip-inspector .motion-control-row > :is(input,select) { flex:0 1 58%; width:58%; }
+.editor-theme .clip-inspector .motion-checkbox input { width:16px; height:16px; min-height:16px; margin:0; }
+.editor-theme .clip-inspector .template-help { padding:0; margin:4px 0 0; }
+.editor-theme .clip-inspector .template-help > :not(summary) { margin-top:10px; }
+.editor-theme .clip-inspector button { margin:0; line-height:1.4; }
+.editor-theme .clip-options > summary:focus-visible { outline:2px solid var(--editor-accent); outline-offset:2px; }
+/* One toolbar and one scrolling gallery, without a fixed footer squeezing cards. */
+.editor-theme .graphics-panel { flex:1; min-height:0; overflow:auto; padding:0 12px 14px; display:flex; flex-direction:column; gap:12px; }
+.editor-theme .graphics-panel > * { flex-shrink:0; }
+.editor-theme .graphics-panel .library-connect { display:flex; flex-direction:row; padding:0; gap:6px; }
+.editor-theme .graphics-panel .library-connect button { min-height:34px; font-size:12px; }
+.editor-theme .graphics-panel .graphics-library-button { flex:1; background:#493333; border-color:#98635d; color:#ffe3dc; }
+.editor-theme .graphics-panel .graphics-import-button { flex:0 0 34px; width:34px; padding:0 !important; }
+.editor-theme .graphics-panel .overlay-choice { padding:0; gap:10px; font-size:11px; }
+.editor-theme .graphics-gallery-heading { display:flex; align-items:center; gap:6px; margin:0; color:var(--editor-muted); font-size:11px; font-weight:500; }
+.editor-theme .graphics-panel .template-list { flex:none; overflow:visible; padding:0; gap:12px; }
+.editor-theme .graphics-panel .template-visual { aspect-ratio:16/9; }
+.editor-theme .graphics-panel .template-caption { padding:8px; gap:8px; }
+.editor-theme .graphics-panel .template-caption strong { white-space:normal; overflow-wrap:anywhere; font-size:12px; }
+.editor-theme .graphics-panel .template-help { margin:0; padding:0; }
+.editor-theme .library-actions { display:flex; flex-wrap:wrap; flex-shrink:0; }
+.editor-theme .library-actions > button { flex:1 1 90px; min-width:0; white-space:normal; }
+
+.editor-theme .clip-options-menu > button > svg { flex:0 0 16px; width:16px; height:16px; }
+.editor-theme .clip-inspector .checkbox input { flex:0 0 16px; width:16px; height:16px; margin:0; }

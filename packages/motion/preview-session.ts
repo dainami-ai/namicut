@@ -142,6 +142,7 @@ export class MotionPreviewSession {
 
   private fail(slot: Slot, message: string) {
     if (this.disposed || (slot !== this.pending && slot !== this.front)) return;
+    console.error("NAMI_MEDIA_ERROR Preview failed", JSON.stringify({ready:slot.ready,bridge:slot.bridge,painted:slot.painted,pendingFrame:!!slot.request,message}));
     this.failedSource = this.state && identity(this.state.motion);
     if (slot === this.pending) this.dropPending();
     else { slot.port.destroy(); this.front = undefined; }
