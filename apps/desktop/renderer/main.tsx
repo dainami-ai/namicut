@@ -83,8 +83,8 @@ import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { PagePanel } from "./page-blocks";
-import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, type PageTab } from "./panel-controls";
-import { units } from "./panel-values";
+import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
+import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, type InKind, type InDir } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -341,7 +341,7 @@ function App() {
   const [timelineHeight, setTimelineHeight] = useState(
     Number(localStorage.getItem("timelineHeight")) || 280,
   );
-  const [wholeTakeSpeed, setWholeTakeSpeed] = useState(true);
+  const [wholeTakeSpeed, setWholeTakeSpeed] = useState(false);
   // Canvas › Padding while its slider is dragged: the preview follows before the edit is saved.
   const [paddingDraft, setPaddingDraft] = useState<number | null>(null);
   const [clipPane, setClipPane] = useState("design");
@@ -662,7 +662,10 @@ function App() {
   const sourceClipCount = motion?.package ? p!.clips.filter(c =>
     motionSourceKey(p!.motions.find(m => m.id === c.motionId)?.package) === motionSourceKey(motion.package),
   ).length : 0;
-  useEffect(() => { setClipPane(motion ? "design" : clipIsVisual ? "position" : "timing"); }, [clip?.id]);
+  // Screen/camera are placed by Layout; Clip opens on the first tab that does something for this clip.
+  const layoutPlaced = !!clip && !motion && (clip.trackId === "video" || clip.trackId === "camera");
+  const clipHasSound = !!clip && (!!p?.assets.find((a) => a.id === clip.assetId)?.hasAudio || !!motion?.media?.some((m) => m.hasAudio));
+  useEffect(() => { setClipPane(motion ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
   const clipChip = clip && p ? (() => {
     const asset = p.assets.find((a) => a.id === clip.assetId);
     const role = motion ? "Graphic" : clip.trackId === "video" ? "Screen" : clip.trackId === "camera" ? "Camera" : asset?.kind === "audio" ? "Audio" : "Overlay";
@@ -1662,24 +1665,26 @@ function App() {
                             </button>
                           </>}
                           <button onClick={() => edit({ type: "duplicate", id: clip.id })}>
-                            <Icon name="copy"/> Duplicate clip
+                            <Icon name="copy"/> Duplicate <kbd>⌘D</kbd>
                           </button>
                           {p && replaceTargets(p, clip.id).length > 0 && (
-                            <button disabled={busy} onClick={() => setReplaceFor(clip.id)}>
-                              <Icon name="media"/> Replace footage…
+                            <button disabled={busy} title="Replace footage" onClick={() => setReplaceFor(clip.id)}>
+                              <Icon name="media"/> Replace…
                             </button>
                           )}
                           <button className="danger" onClick={() => edit({ type: "remove", id: clip.id })}>
-                            <Icon name="trash"/> Remove from timeline
+                            <Icon name="trash"/> Remove from timeline <kbd>⌫</kbd>
                           </button>
                         </div>
                       </details>
                     </div>
                     <PageTabs label="Clip properties" value={clipPane} onPick={setClipPane} tabs={[
-                      ...(motion ? [["design", <Icon name="motion" size={16}/>, "Design"] as PageTab<string>] : []),
-                      ...(clipIsVisual ? [["position", <Icon name="position" size={16}/>, "Position"] as PageTab<string>] : []),
+                      ["design", <Icon name="motion" size={16}/>, "Design", motion ? undefined : "Only for graphics"],
+                      ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? "Set in Layout" : undefined],
                       ["timing", <Icon name="clock" size={16}/>, "Timing"],
                     ]} />
+                    {!motion && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
+                    {!clipIsVisual && clipPane === "position" && <div className="pc-empty">Audio has no picture, so it has no position or size.</div>}
                     {motion && (
                       <section className="clip-property-page motion-controls" hidden={clipPane!=="design"} aria-label="Design controls"><div className="inspector-section-body">
                         {p && resolveMotion(p,clip).issues.map(issue=><p role="alert" key={issue}>{issue}. Relink this cue or remove its binding.</p>)}
@@ -1702,14 +1707,12 @@ function App() {
                         </div>
                       </section>
                     )}
-                    {clipIsVisual && <section className="clip-property-page" hidden={clipPane!=="position"} aria-label="Position and size"><div className="inspector-section-body">
-                    {clip.trackId === "video" || clip.trackId === "camera" ? (
-                      <p className="control-note">
-                        Where the {clip.trackId === "camera" ? "camera" : "screen"} appears is set in Layout.{" "}
-                        <button className="link-button" onClick={() => openLayout(activeLayout, time)}>Open Layout</button>
-                      </p>
-                    ) : (<>
-                    <div className="field-grid">
+                    {clipIsVisual && <section className="clip-property-page" hidden={clipPane!=="position"} aria-label="Position and size">
+                    {layoutPlaced ? (<>
+                      <div className="pc-empty">Where the {clip.trackId === "camera" ? "camera" : "screen"} appears is set in Layout.</div>
+                      <div className="pc-btns one"><button onClick={() => openLayout(activeLayout, time)}>Open Layout</button></div>
+                    </>) : (<Section title="Position and size">
+                    <div className="field-grid pc-grid">
                       {(["x", "y", "width", "height"] as const).map((key) => (
                         <Field
                           key={key}
@@ -1725,8 +1728,8 @@ function App() {
                         />
                       ))}
                     </div>
-                    <label className="form-label">
-                      Fit
+                    <label className="pc-row pc-field">
+                      <span className="pc-l1"><span className="pc-label">Fit</span></span>
                       <select
                         value={clip.fit}
                         onChange={(e) =>
@@ -1743,14 +1746,12 @@ function App() {
                         <option value="cover">Fill & crop</option>
                       </select>
                     </label>
-                    </>)}
-                    </div></section>}
-                    <section className="clip-property-page" hidden={clipPane!=="timing"} aria-label="Timing and audio"><div className="inspector-section-body">
-                    {(clip.motionId ||
-                      p?.assets.find((a) => a.id === clip.assetId)?.kind !==
-                        "audio") && (
-                      <label className="form-label">
-                        Track
+                    </Section>)}
+                    </section>}
+                    <section className="clip-property-page" hidden={clipPane!=="timing"} aria-label="Timing and audio">
+                    {!layoutPlaced && clipIsVisual && (
+                      <label className="pc-row pc-field">
+                        <span className="pc-l1"><span className="pc-label">Track</span></span>
                         <select
                           value={clip.trackId}
                           onChange={(e) =>
@@ -1776,22 +1777,10 @@ function App() {
                       </label>
                     )}
                     <Section title="Timing">
-                    <div className="field-grid pc-grid">
-                      <Field
-                        label="Start (s)"
-                        value={seconds(clip.start)}
-                        onSave={(v) => edit({ type: "patch", id: clip.id, value: { start: ticks(v) } })}
-                      />
-                      <Field
-                        label="Duration (s)"
-                        value={seconds(clip.duration)}
-                        onSave={(v) => edit({ type: "patch", id: clip.id, value: { duration: ticks(v) } })}
-                      />
-                      <Field
-                        label="Source in (s)"
-                        value={seconds(clip.in)}
-                        onSave={(v) => edit({ type: "patch", id: clip.id, value: { in: ticks(v) } })}
-                      />
+                    <div className="pc-tc">
+                      <TimecodeBox label="Start" value={clip.start} format={timecodeText} parse={parseTimecode} onCommit={(start) => edit({ type: "patch", id: clip.id, value: { start } })} />
+                      <TimecodeBox label="Duration" value={clip.duration} format={timecodeText} parse={parseTimecode} onCommit={(duration) => edit({ type: "patch", id: clip.id, value: { duration } })} />
+                      <TimecodeBox label="Source in" value={clip.in} format={timecodeText} parse={parseTimecode} onCommit={(v) => edit({ type: "patch", id: clip.id, value: { in: v } })} />
                     </div>
                     {clip.punch && (
                       <p className="pc-why">
@@ -1800,7 +1789,7 @@ function App() {
                       </p>
                     )}
                     </Section>
-                    <Section title="Speed">
+                    <Section title="Speed" reason={motion ? "Graphics play at their own speed." : undefined}>
                     <NumberRow label="Speed" value={clip.speed ?? 1} def={1} show={(v) => v.toFixed(2) + "×"}
                       spec={{ min: 0.25, max: 4, step: 0.05, snaps: [0.5, 1, 1.5, 2] }}
                       onCommit={(speed) => edit({ type: "speed", id: clip.id, speed, wholeTake: wholeTakeSpeed })} />
@@ -1808,23 +1797,18 @@ function App() {
                       <ToggleRow label="Whole take" checked={wholeTakeSpeed} onChange={setWholeTakeSpeed} />
                     )}
                     </Section>
-                    <Section title="Fades">
-                    <NumberRow label="Fade in" value={seconds(clip.fadeIn || 0)} def={0} {...units.seconds()} spec={{ min: 0, max: 5, step: 0.05 }}
-                      onCommit={(v) => edit({ type: "patch", id: clip.id, value: { fadeIn: ticks(v) } })} />
-                    <NumberRow label="Fade out" value={seconds(clip.fadeOut || 0)} def={0} {...units.seconds()} spec={{ min: 0, max: 5, step: 0.05 }}
-                      onCommit={(v) => edit({ type: "patch", id: clip.id, value: { fadeOut: ticks(v) } })} />
-                    </Section>
-                    <Section title="Audio">
+                    <ClipTransitions clip={clip} patch={(value) => edit({ type: "patch", id: clip.id, value })} />
+                    <Section title="Audio" reason={clipHasSound ? undefined : motion ? "Graphics have no sound." : "This clip has no sound."}>
                     <NumberRow label="Volume" value={clip.volume} def={1} {...units.percent()} spec={{ min: 0, max: 2, step: 0.01 }}
                       onCommit={(volume) => edit({ type: "patch", id: clip.id, value: { volume } })} />
                     <ToggleRow label="Mute" checked={clip.muted} onChange={(muted) => edit({ type: "patch", id: clip.id, value: { muted } })} />
                     </Section>
-                    </div></section>
+                    </section>
                   </div>
                   </Panel>
                 ) : (
                   <Panel title="Clip">
-                    <div className="pc-empty">Select a clip to adjust it.</div>
+                    <div className="pc-empty">Click a clip on the timeline to change it.</div>
                   </Panel>
                 ))}
               {right === "canvas" && p && (
@@ -2735,6 +2719,26 @@ function App() {
         />
       )}
     </div>
+  );
+}
+/** Clip › Transitions: In = None / Fade / Slide / Wipe (+ direction, duration); Fade out. Fade writes fadeIn. */
+function ClipTransitions({ clip, patch }: { clip: Clip; patch: (v: Partial<Clip>) => unknown }) {
+  const now = transitionIn(clip), moves = now.kind === "slide" || now.kind === "wipe";
+  const set = (kind: InKind, dir: InDir | null, duration: number) => patch(transitionInPatch(kind, dir, duration) as Partial<Clip>);
+  const dirs: [InDir, string, string][] = [["left", "←", "Slide or wipe in towards the left"], ["right", "→", "Towards the right"], ["up", "↑", "Towards the top"], ["down", "↓", "Towards the bottom"]];
+  return (
+    <Section title="Transitions">
+      <ChoiceRow label="In" value={now.kind} options={[["none", "None"], ["fade", "Fade"], ["slide", "Slide"], ["wipe", "Wipe"]]}
+        onPick={(kind) => set(kind, now.dir || "left", now.kind === "none" ? 400_000 : now.duration)} />
+      <NumberRow label="In duration" value={now.kind === "none" ? 0.4 : seconds(now.duration)} def={0.4} {...units.seconds()} spec={{ min: 0.1, max: 2, step: 0.05 }}
+        reason={now.kind === "none" ? "Pick Fade, Slide or Wipe first" : undefined}
+        onCommit={(v) => set(now.kind, now.dir, ticks(v))} />
+      <ChoiceRow label="Direction" value={moves ? now.dir : null} reason={moves ? undefined : "Only for Slide and Wipe"}
+        options={dirs.map(([d, arrow, why]) => [d, arrow, now.kind === "wipe" && (d === "up" || d === "down") ? "Wipe goes left or right" : why, now.kind === "wipe" && (d === "up" || d === "down")])}
+        onPick={(d) => set(now.kind, d, now.duration)} note={moves ? undefined : "Only for Slide and Wipe."} />
+      <NumberRow label="Fade out" value={seconds(clip.fadeOut || 0)} def={0} {...units.seconds()} spec={{ min: 0, max: 5, step: 0.05 }}
+        onCommit={(v) => patch({ fadeOut: v > 0 ? ticks(v) : undefined })} />
+    </Section>
   );
 }
 function Field({

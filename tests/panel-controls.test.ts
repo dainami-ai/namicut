@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fit, fraction, nudge, parseTyped, snap } from "../apps/desktop/renderer/panel-values";
+import { fit, fraction, nudge, parseTyped, snap, transitionIn, transitionInPatch, timecodeText, parseTimecode } from "../apps/desktop/renderer/panel-values";
 
 const padding = { min: 0, max: 0.25, step: 0.005 };
 const speed = { min: 0.25, max: 4, step: 0.05, snaps: [0.5, 1, 1.5, 2] };
@@ -35,4 +35,22 @@ test("the slider thumb stays inside the track at both ends", () => {
   assert.equal(fraction(0, padding), 0);
   assert.equal(fraction(0.25, padding), 1);
   assert.equal(fraction(9, padding), 1);
+});
+
+test("Clip › Transitions › In reads and writes the existing fadeIn / transition fields", () => {
+  assert.deepEqual(transitionIn({}), { kind: "none", dir: null, duration: 400_000 });
+  assert.equal(transitionIn({ fadeIn: 250_000 }).kind, "fade");
+  assert.deepEqual(transitionIn({ fadeIn: 250_000, transition: { kind: "slide-up", duration: 300_000 } }), { kind: "slide", dir: "up", duration: 300_000 });
+  assert.deepEqual(transitionInPatch("fade", null, 400_000), { fadeIn: 400_000, transition: undefined });
+  assert.deepEqual(transitionInPatch("slide", "right", 500_000), { fadeIn: undefined, transition: { kind: "slide-right", duration: 500_000 } });
+  assert.deepEqual(transitionInPatch("wipe", "up", 500_000).transition, { kind: "wipe-left", duration: 500_000 }, "wipe only goes left or right");
+  assert.deepEqual(transitionInPatch("none", "left", 1), { fadeIn: undefined, transition: undefined });
+});
+
+test("timecode boxes show mm:ss.cc and read timecodes or seconds", () => {
+  assert.equal(timecodeText(10_300_000), "00:10.30");
+  assert.equal(timecodeText(75_500_000), "01:15.50");
+  assert.equal(parseTimecode("01:15.5"), 75_500_000);
+  assert.equal(parseTimecode("2.25"), 2_250_000);
+  assert.equal(parseTimecode("abc"), null);
 });

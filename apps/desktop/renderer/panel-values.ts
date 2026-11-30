@@ -38,3 +38,33 @@ export const units = {
   seconds: (digits = 2) => ({ show: (v: number) => `${v.toFixed(digits)} s`, scale: 1 }),
   plain: (digits = 0, suffix = "") => ({ show: (v: number) => `${v.toFixed(digits)}${suffix}`, scale: 1 }),
 };
+
+/** Clip › Transitions › In: what the clip's fadeIn / transition fields mean, and the patch for a choice. */
+export type InKind = "none" | "fade" | "slide" | "wipe";
+export type InDir = "left" | "right" | "up" | "down";
+type Transition = { kind: string; duration: number };
+export function transitionIn(clip: { fadeIn?: number; transition?: Transition }) {
+  const t = clip.transition;
+  if (t && /^(slide|wipe)-/.test(t.kind)) { const [k, d] = t.kind.split("-"); return { kind: k as InKind, dir: d as InDir, duration: t.duration }; }
+  if (t?.kind === "fade") return { kind: "fade" as InKind, dir: null, duration: t.duration };
+  if (clip.fadeIn) return { kind: "fade" as InKind, dir: null, duration: clip.fadeIn };
+  return { kind: "none" as InKind, dir: null, duration: 400_000 };
+}
+/** Fade writes the clip's fadeIn (as before); Slide and Wipe write `transition`. Durations in microseconds. */
+export function transitionInPatch(kind: InKind, dir: InDir | null, duration: number) {
+  if (kind === "none") return { fadeIn: undefined, transition: undefined };
+  if (kind === "fade") return { fadeIn: duration, transition: undefined };
+  const d = kind === "wipe" && (dir === "up" || dir === "down") ? "left" : dir || "left";
+  return { fadeIn: undefined, transition: { kind: `${kind}-${d}`, duration } };
+}
+/** "00:12.40" ↔ microseconds for timecode boxes (also accepts plain seconds). */
+export function timecodeText(us: number) {
+  const s = Math.max(0, us) / 1e6, m = Math.floor(s / 60);
+  return `${String(m).padStart(2, "0")}:${(s - m * 60).toFixed(2).padStart(5, "0")}`;
+}
+export function parseTimecode(text: string): number | null {
+  const t = text.trim().replace(",", ".");
+  const m = t.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  return Math.round(((m[1] ? +m[1] * 60 : 0) + +m[2]) * 1e6);
+}
