@@ -494,9 +494,35 @@ function App() {
   const tickSeconds = zoom >= 80 ? 1 : zoom >= 35 ? 2 : 5;
   const timelineWidth = Math.max(timelineViewportWidth, seconds(total) * zoom + 220);
   const tickCount = Math.floor((timelineWidth - 144) / (tickSeconds * zoom)) + 1;
-  useEffect(() => {
-    if (!p?.clips.length || (!hasVisualClips && right === "layout") || (!hasScreenClips && right === "zoom")) setRight("media");
-  }, [p?.id, p?.clips.length, hasVisualClips, hasScreenClips]);
+  // Rail: 8 panels, ⌘1–⌘8 in this order. An item that can't act is greyed and still opens to say why.
+  const RAIL: [string, string, string, string, string][] = [
+    ["canvas", "Canvas", "canvas", "⌘1", "Video size, padding and background"],
+    ["layout", "Layout", "layout", "⌘2", "Where the screen and camera sit"],
+    ["zoom", "Zoom", "zoom", "⌘3", "Zoom blocks and the cursor"],
+    ["properties", "Clip", "media", "⌘4", "Timing, speed, audio and transitions"],
+    ["motion", "Graphics", "motion", "⌘5", "Titles, graphics and My Library"],
+    ["media", "Scenes", "folder", "⌘6", "Scenes, takes and script lines"],
+    ["page", "Page", "page", "⌘7", "Your script beside the video"],
+    ["agent", "Agents", "agent", "⌘8", "Let AI agents edit"],
+  ];
+  const railWhy = (id: string) => !p ? undefined
+    : id === "layout" && !hasVisualClips ? "Needs a screen or camera clip on the timeline. Click to see how to add one."
+    : id === "zoom" && !hasScreenClips ? "Needs a screen recording on the timeline. Click to see how to add one."
+    : undefined;
+  const [railTip, setRailTip] = useState<{ x: number; y: number; label: string; key: string; text: string } | null>(null);
+  const showRailTip = (el: HTMLElement, label: string, key: string, text: string) => {
+    const r = el.getBoundingClientRect();
+    setRailTip({ x: Math.round(r.right + 8), y: Math.round(r.top + r.height / 2 - 18), label, key, text });
+  };
+  function railOpen(id: string) {
+    if (narrow && drawer && right === id) { closePanels(); return; }
+    if (expanded && expanded !== "panel") setExpanded("");
+    setReview(false);
+    if (id === "layout" && hasVisualClips) openLayout(selectedLayout || activeLayout, time);
+    else if (id === "zoom") { setRight("zoom"); if (!selectedZoom) setSelected(""); }
+    else setRight(id);
+    if (narrow) { setDrawer(true); setNarrowTranscript(false); }
+  }
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
   const glideMarks = useMemo(() => (p ? glideStarts(p, total) : []), [p, total]);
   const activeLayout = p ? evaluateLayout(p, time) : undefined;
@@ -943,6 +969,11 @@ function App() {
         e.preventDefault();
         if (!e.repeat) setPlaying((v) => !v);
       }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && /^[1-8]$/.test(e.key)) {
+        e.preventDefault();
+        railOpen(RAIL[Number(e.key) - 1][0]);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === "z") {
         e.preventDefault();
         void send("history", {
@@ -1015,6 +1046,13 @@ function App() {
     replaceFor,
     showSettings,
     settingsPanel,
+    right,
+    hasVisualClips,
+    hasScreenClips,
+    narrow,
+    drawer,
+    expanded,
+    activeLayout,
   ]);
   useEffect(() => {
     if (state.workspace)
@@ -1361,45 +1399,30 @@ function App() {
             style={{ display: home || overview ? "none" : undefined }}
           >
             <nav className="editor-rail" aria-label="Editor panels">
-              {[
-                ["canvas", "Canvas", "canvas"],
-                ["layout", "Layout", "layout"],
-                ["zoom", "Zoom", "zoom"],
-                ["properties", "Clip", "media"],
-                ["media", "Scenes", "folder"],
-                ["motion", "Graphics", "motion"],
-                ["review", "Review", "comment"],
-                ["agent", "Agents", "agent"],
-                ["page", "Page", "page"],
-              ].map(([id, label, icon]) => (
-                <button
-                  key={id}
-                  aria-pressed={right === id && (!narrow || drawer)}
-                  disabled={(id === "layout" && !hasVisualClips) || (id === "zoom" && !hasScreenClips)}
-                  title={id === "zoom" && !hasScreenClips ? "Zooms need a screen recording on the timeline" : undefined}
-                  onClick={() => {
-                    if (narrow && drawer && right === id) { closePanels(); return; }
-                    if (expanded && expanded !== "panel") setExpanded("");
-                    setReview(id === "review");
-                    if (id === "layout") {
-                      openLayout(selectedLayout || activeLayout, time);
-                      if (narrow) { setDrawer(true); setNarrowTranscript(false); }
-                    }
-                    else if (id === "zoom") {
-                      setRight("zoom");
-                      if (!selectedZoom) setSelected("");
-                      if (narrow) { setDrawer(true); setNarrowTranscript(false); }
-                    }
-                    else {
-                      setRight(id); setReview(id === "review"); if(id === "review") setPlaying(false);
-                      if (narrow) { setDrawer(true); setNarrowTranscript(false); }
-                    }
-                  }}
-                >
-                  <Icon name={icon} />
-                  <span>{label}</span>
-                </button>
-              ))}
+              {RAIL.map(([id, label, icon, key, what], index) => {
+                const why = railWhy(id);
+                return (
+                  <React.Fragment key={id}>
+                    {id === "agent" && <span className="rail-spacer" aria-hidden="true" />}
+                    <button
+                      data-rail={label}
+                      className={why ? "rail-off" : undefined}
+                      aria-pressed={right === id && (!narrow || drawer)}
+                      aria-label={label}
+                      aria-keyshortcuts={`Meta+${index + 1}`}
+                      data-shortcut={key}
+                      onMouseEnter={(e) => showRailTip(e.currentTarget, label, key, why || what)}
+                      onMouseLeave={() => setRailTip(null)}
+                      onFocus={(e) => e.currentTarget.matches(":focus-visible") && showRailTip(e.currentTarget, label, key, why || what)}
+                      onBlur={() => setRailTip(null)}
+                      onClick={() => { setRailTip(null); railOpen(id); }}
+                    >
+                      <Icon name={icon} />
+                      <span>{label}</span>
+                    </button>
+                  </React.Fragment>
+                );
+              })}
               <button
                 className="rail-settings"
                 aria-label="Settings"
@@ -1409,6 +1432,12 @@ function App() {
                 ⚙
               </button>
             </nav>
+            {railTip && (
+              <div className="rail-tip" role="tooltip" style={{ left: railTip.x, top: railTip.y }}>
+                <b>{railTip.label}</b> <kbd>{railTip.key}</kbd>
+                <small>{railTip.text}</small>
+              </div>
+            )}
             <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
               seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
               expandButton={expandButton("transcript")}
@@ -1458,7 +1487,7 @@ function App() {
                     <Icon name="comment" /><span className="review-word"> Review</span>
                   </button>
                   {p && (
-                    <button className="size-label" title="Video size · change it in Canvas" aria-label={`Video size ${p.canvas.width} × ${p.canvas.height}. Change it in Canvas`}
+                    <button className="size-label" title="Video size · change it in Canvas (⌘1)" aria-label={`Video size ${p.canvas.width} × ${p.canvas.height}. Change it in Canvas`}
                       onClick={() => openPanel("canvas")}>{p.canvas.width} × {p.canvas.height}</button>
                   )}
                   {p && expandButton("viewer")}
@@ -1680,7 +1709,7 @@ function App() {
                     </div>
                     <PageTabs label="Clip properties" value={clipPane} onPick={setClipPane} tabs={[
                       ["design", <Icon name="motion" size={16}/>, "Design", motion ? undefined : "Only for graphics"],
-                      ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? "Set in Layout" : undefined],
+                      ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? "Set in Layout (⌘2)" : undefined],
                       ["timing", <Icon name="clock" size={16}/>, "Timing"],
                     ]} />
                     {!motion && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
@@ -1710,7 +1739,7 @@ function App() {
                     {clipIsVisual && <section className="clip-property-page" hidden={clipPane!=="position"} aria-label="Position and size">
                     {layoutPlaced ? (<>
                       <div className="pc-empty">Where the {clip.trackId === "camera" ? "camera" : "screen"} appears is set in Layout.</div>
-                      <div className="pc-btns one"><button onClick={() => openLayout(activeLayout, time)}>Open Layout</button></div>
+                      <div className="pc-btns one"><button onClick={() => openLayout(activeLayout, time)}>Open Layout <kbd>⌘2</kbd></button></div>
                     </>) : (<Section title="Position and size">
                     <div className="field-grid pc-grid">
                       {(["x", "y", "width", "height"] as const).map((key) => (
@@ -1820,6 +1849,18 @@ function App() {
                   edit={edit}
                   busy={busy}
                 />
+              )}
+              {right === "zoom" && p && !hasScreenClips && (
+                <Panel title="Zoom" chip="No screen recording">
+                  <div className="pc-empty">Zooms need a screen recording on the timeline. Record your screen, or import a screen recording.</div>
+                  <div className="pc-btns"><button onClick={() => setRecord(true)}>● Record</button><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button></div>
+                </Panel>
+              )}
+              {right === "layout" && p && !hasVisualClips && (
+                <Panel title="Layout" chip="No screen or camera">
+                  <div className="pc-empty">Layout places the screen and camera. Add a screen or camera clip first.</div>
+                  <div className="pc-btns"><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button><button onClick={() => setRecord(true)}>● Record</button></div>
+                </Panel>
               )}
               {right === "zoom" && p && hasScreenClips && (
                 <ZoomPanel
