@@ -144,16 +144,13 @@
 /* Scenes: the scene's spoken line and "+ Record a take" in every scene. */
 .sp .sp-line { margin: 0 8px 8px 34px; padding: 6px 8px; border-left: 2px solid #ef646166; font-size: 11px; line-height: 15px; color: #bdbdc5; background: #1f1f22; border-radius: 0 6px 6px 0; }
 .sp .sp-takes .sp-rec-take { width: 100%; }
-/* Scenes: a record button on every scene row (open or closed), left of the chevron. */
-.editor-theme .sp .sp-row button.sp-rec-dot { flex: none; box-sizing: border-box; width: 24px; height: 24px; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 6px; background: transparent; display: flex; align-items: center; justify-content: center; }
-.editor-theme .sp .sp-row button.sp-rec-dot:hover:not(:disabled) { background: #ffffff14; }
+/* Scenes row: the record button and the chevron share one right-side group, both 24×24 and centred on the row, 4 px apart. */
+.sp .sp-row { grid-template-columns: 12px 20px minmax(0, 1fr) auto; column-gap: 4px; padding: 0 6px; }
+.sp .sp-row-end { display: flex; align-items: center; gap: 4px; }
+.editor-theme .sp .sp-row .sp-row-end > button { flex: none; box-sizing: border-box; width: 24px; height: 24px; min-height: 0; padding: 0; margin: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; display: flex; align-items: center; justify-content: center; color: #999; }
+.editor-theme .sp .sp-row .sp-row-end > button:hover:not(:disabled) { border-color: #ffffff38; background: #ffffff10; color: #fff; }
+.editor-theme .sp .sp-row .sp-row-end > button:focus-visible { outline: 2px solid #ef646199; outline-offset: 1px; }
 .sp .sp-row .sp-rec-dot i { width: 8px; height: 8px; border-radius: 50%; background: #ef6461; }
-/* It sits on the title line (level with the title, left of the chevron), so the take count below keeps the full width. */
-.sp .sp-row { position: relative; }
-.sp .sp-row .sp-name-row { padding-right: 32px; }
-.editor-theme .sp .sp-row button.sp-rec-dot { position: absolute; right: 32px; top: calc(50% - 21px); }
-.editor-theme .sp .sp-takes button.sp-arch.sp-rec-take { align-self: stretch; width: auto; border: 1px solid #ffffff1a; background-color: #1c1c1f; margin: 4px 8px 8px; color: #eee; }
-.editor-theme .sp .sp-takes button.sp-arch.sp-rec-take:hover:not(:disabled) { background-color: #26262a; }
 /* Status bar: workspace name + folder icon on the left; Script › Record › Edit in the middle. */
 .statusbar .status-workspace { display: flex; align-items: center; gap: 0; min-width: 0; }
 .statusbar .status-workspace-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -202,3 +199,7 @@
 .timeline .ruler .ruler-range { position: absolute; top: 0; bottom: 0; background: #ef646133; border-left: 1px solid #ef6461; border-right: 1px solid #ef6461; pointer-events: none; z-index: 1; }
 /* Dragging a screen/camera clip over another lane shows it can't go there. */
 html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
+
+/* "+ Record a take": a full-width box with the same left/right edges as the take rows. */
+.editor-theme .sp .sp-takes button.sp-arch.sp-rec-take { align-self: stretch; width: auto; margin: 4px 0 0; border: 1px solid #ffffff1a; background-color: #1c1c1f; color: #eee; }
+.editor-theme .sp .sp-takes button.sp-arch.sp-rec-take:hover:not(:disabled) { background-color: #26262a; }

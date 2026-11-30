@@ -306,10 +306,12 @@ export function ScenesPanel(props: ListProps & { onImport: () => void; files: Re
                       {active ? `${active.name}${takes.length > 1 ? ` · ${takes.length} takes` : ` · ${clock(span ? span.end - span.start : takeLength(project, active))}`}` : takes.length ? `${takes.length} spare ${takes.length > 1 ? "takes" : "take"}` : "Not recorded"}
                     </span>
                   </div>
-                  <button className="sp-rec-dot" disabled={busy} aria-label={`Record a take for ${scene.name}`} title="Record a take for this scene"
-                    onClick={(e) => { e.stopPropagation(); onRecord(scene.id); }}><i aria-hidden="true" /></button>
-                  <button className="c" aria-label={`${isOpen ? "Collapse" : "Expand"} ${scene.name}`} aria-expanded={isOpen}
-                    onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [scene.id]: !isOpen })); }}>{isOpen ? Svg.down : Svg.right}</button>
+                  <span className="sp-row-end">
+                    <button className="sp-rec-dot" disabled={busy} aria-label={`Record a take for ${scene.name}`} data-tip="Record a take for this scene"
+                      onClick={(e) => { e.stopPropagation(); setOpen(Object.fromEntries(scenes.map((s) => [s.id, expanded(s)]))); onRecord(scene.id); }}><i aria-hidden="true" /></button>
+                    <button className="c" aria-label={`${isOpen ? "Collapse" : "Expand"} ${scene.name}`} aria-expanded={isOpen}
+                      onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [scene.id]: !isOpen })); }}>{isOpen ? Svg.down : Svg.right}</button>
+                  </span>
                 </div>
                 {isOpen && spokenLine(project, active) && <p className="sp-line">“{spokenLine(project, active)}”</p>}
                 {isOpen && (
