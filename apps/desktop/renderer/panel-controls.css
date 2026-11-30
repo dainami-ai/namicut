@@ -228,3 +228,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .inspector .pc-body .canvas-format-grid .tile-icon { height: 14px; }
 .inspector .pc-body .canvas-format-grid .tile-icon i { transform: scale(.8); }
 .inspector .pc-body .canvas-format-grid button small { line-height: 12px; }
+/* Clip › Design: single-line text fields don't resize; colour, number and choice fields stack full width like text fields. */
+.editor-theme .inspector .pc-body .clip-inspector textarea[rows="1"] { resize: none; }
+.editor-theme .inspector .pc-body .clip-inspector .motion-control-row { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; }
+.editor-theme .inspector .pc-body .clip-inspector .motion-control-row > :is(input, select) { flex: none; width: 100%; }
