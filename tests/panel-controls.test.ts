@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fit, fraction, nudge, parseTyped, snap, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed } from "../apps/desktop/renderer/panel-values";
+import { fit, fraction, nudge, parseTyped, snap, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices } from "../apps/desktop/renderer/panel-values";
 
 const padding = { min: 0, max: 0.25, step: 0.005 };
 const speed = { min: 0.25, max: 4, step: 0.05, snaps: [0.5, 1, 1.5, 2] };
@@ -60,4 +60,16 @@ test("screen and camera clips can't be dragged onto another lane; overlays can",
   assert.equal(laneMoveAllowed("camera", "video"), false);
   assert.equal(laneMoveAllowed("camera", "camera"), true);
   assert.equal(laneMoveAllowed("motion", "motion-2"), true);
+});
+
+test("Move to layer / Track: only overlay and graphic clips get lane choices", () => {
+  const tracks = [
+    { id: "video", kind: "video" }, { id: "camera", kind: "video" }, { id: "overlay-1", kind: "video" },
+    { id: "motion", kind: "motion" }, { id: "motion-2", kind: "motion" }, { id: "audio", kind: "audio" },
+  ];
+  assert.equal(layerChoices({ trackId: "video", assetId: "s" }, tracks, "video"), null);
+  assert.equal(layerChoices({ trackId: "camera", assetId: "c" }, tracks, "video"), null);
+  assert.equal(layerChoices({ trackId: "audio", assetId: "a" }, tracks, "audio"), null);
+  assert.deepEqual(layerChoices({ trackId: "motion", motionId: "m" }, tracks)!.map((t) => t.id), ["motion", "motion-2"]);
+  assert.deepEqual(layerChoices({ trackId: "overlay-1", assetId: "i" }, tracks, "image")!.map((t) => t.id), ["video", "camera", "overlay-1", "motion", "motion-2"]);
 });

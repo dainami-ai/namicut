@@ -73,3 +73,17 @@ export function parseTimecode(text: string): number | null {
 export function laneMoveAllowed(from: string, to: string) {
   return from === to || (from !== "video" && from !== "camera");
 }
+
+/**
+ * The lanes a clip may be moved to from a menu (Clip › Track and the timeline's "Move to layer").
+ * Screen and camera clips are placed by the layout, and audio clips have no picture, so they get none (null).
+ * Graphics move between graphics lanes; other overlays between any picture lane.
+ */
+export function layerChoices<T extends { id: string; kind: string }>(
+  clip: { trackId: string; motionId?: string; assetId?: string },
+  tracks: T[], assetKind?: string,
+): T[] | null {
+  if (!clip.motionId && (clip.trackId === "video" || clip.trackId === "camera")) return null;
+  if (!clip.motionId && assetKind === "audio") return null;
+  return tracks.filter((t) => (clip.motionId ? t.kind === "motion" : t.kind !== "audio"));
+}

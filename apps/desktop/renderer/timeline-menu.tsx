@@ -5,6 +5,7 @@ import {
   Clip,
   ticks,
 } from "../../../packages/project-core/index";
+import { layerChoices } from "./panel-values";
 export function TimelineMenu({
   context,
   project,
@@ -37,6 +38,8 @@ export function TimelineMenu({
   }, []);
   const clip = project.clips.find((c) => c.id === context.clipId),
     track = project.tracks.find((t) => t.id === context.trackId);
+  // Same rule as Clip › Track: screen, camera and audio clips stay on their lane.
+  const layers = clip ? layerChoices(clip, project.tracks, project.assets.find((a) => a.id === clip.assetId)?.kind) : null;
   const run = (c: Command) => {
     close();
     void edit(c);
@@ -116,26 +119,28 @@ export function TimelineMenu({
               ))}
             </select>
           </label>
-          <label>
-            Move to layer
-            <select
-              aria-label="Move clip to layer"
-              value={clip.trackId}
-              onChange={(e) =>
-                run({
-                  type: "patch",
-                  id: clip.id,
-                  value: { trackId: e.target.value },
-                })
-              }
-            >
-              {project.tracks.map((t) => (
-                <option value={t.id} key={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          {layers && (
+            <label>
+              Move to layer
+              <select
+                aria-label="Move clip to layer"
+                value={clip.trackId}
+                onChange={(e) =>
+                  run({
+                    type: "patch",
+                    id: clip.id,
+                    value: { trackId: e.target.value },
+                  })
+                }
+              >
+                {layers.map((t) => (
+                  <option value={t.id} key={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {(clip.motionId ||
             project.assets.find((a) => a.id === clip.assetId)?.kind !==
               "audio") && (

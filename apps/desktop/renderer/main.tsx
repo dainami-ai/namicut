@@ -84,7 +84,7 @@ import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
-import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, type InKind, type InDir } from "./panel-values";
+import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, type InKind, type InDir } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -737,6 +737,7 @@ function App() {
   ).length : 0;
   // Screen/camera are placed by Layout; Clip opens on the first tab that does something for this clip.
   const layoutPlaced = !!clip && !motion && (clip.trackId === "video" || clip.trackId === "camera");
+  const clipLayers = clip && p ? layerChoices(clip, p.tracks, p.assets.find(a => a.id === clip.assetId)?.kind) : null;
   const clipHasSound = !!clip && (!!p?.assets.find((a) => a.id === clip.assetId)?.hasAudio || !!motion?.media?.some((m) => m.hasAudio));
   useEffect(() => { setClipPane(motion ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
   const clipChip = clip && p ? (() => {
@@ -1905,7 +1906,7 @@ function App() {
                     </Section>)}
                     </section>}
                     <section className="clip-property-page" hidden={clipPane!=="timing"} aria-label="Timing and audio">
-                    {!layoutPlaced && clipIsVisual && (
+                    {clipLayers && (
                       <label className="pc-row pc-field">
                         <span className="pc-l1"><span className="pc-label">Track</span></span>
                         <select
@@ -1918,13 +1919,7 @@ function App() {
                             })
                           }
                         >
-                          {p?.tracks
-                            .filter((t) =>
-                              clip.motionId
-                                ? t.kind === "motion"
-                                : t.kind !== "audio",
-                            )
-                            .map((t) => (
+                          {clipLayers.map((t) => (
                               <option key={t.id} value={t.id}>
                                 {t.name}
                               </option>
