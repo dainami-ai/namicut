@@ -403,12 +403,12 @@ export function CanvasPanel({
               void edit({ type: "canvas", value: { width, height } });
             }}
           >
-            <i
+            <span className="tile-icon" aria-hidden="true"><i
               style={{
-                width: 26 * Math.min(1, width / height),
-                height: 26 * Math.min(1, height / width),
+                width: 16 * Math.min(1, width / height),
+                height: 16 * Math.min(1, height / width),
               }}
-            />
+            /></span>
             <span>{name}</span>
             <small>
               {width === height
@@ -433,7 +433,7 @@ export function CanvasPanel({
               });
           }}
         >
-          <i style={{ aspectRatio: 1.55 }} />
+          <span className="tile-icon" aria-hidden="true"><i style={{ width: 16, height: 10 }} /></span>
           <span>Fit screen</span>
           <small>Source size</small>
         </button>
@@ -444,7 +444,8 @@ export function CanvasPanel({
             setFitScreen(false);
           }}
         >
-          Custom<small>Dimensions</small>
+          <span className="tile-icon" aria-hidden="true"><i className="tile-custom" style={{ width: 16, height: 10 }} /></span>
+          <span>Custom</span><small>Dimensions</small>
         </button>
       </div>
       {landscapeSize !== undefined && (
