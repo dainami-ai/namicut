@@ -405,6 +405,221 @@ export function blockText(b: Block): string {
   if (MEDIA_TYPES.includes(b.type)) return `${b.name || b.path}${b.caption ? ` — ${b.caption}` : ""}`;
   return b.text || "";
 }
+/* ---------- Table shape helpers ---------- */
+
+/** What a table edit changes. Spread it over the block (undefined clears a field). */
+export type TablePatch = Pick<Block, "rows" | "rowIds" | "colWidths" | "rowHeights" | "merges" | "files">;
+type Axis = "r" | "c";
+type Grid = Required<Pick<Block, "rows" | "merges" | "files">> & Pick<Block, "rowIds" | "colWidths" | "rowHeights">;
+const MIN_WIDTH = 0.04;
+const grid = (b: Block): Grid => ({
+  rows: b.rows!.map((r) => [...r]),
+  merges: (b.merges ?? []).map((m) => ({ ...m })),
+  files: (b.files ?? []).map((f) => ({ ...f, paths: [...f.paths] })),
+  rowIds: b.rowIds && [...b.rowIds],
+  colWidths: b.colWidths && [...b.colWidths],
+  rowHeights: b.rowHeights && [...b.rowHeights],
+});
+/** Checks the result like a save would, so a helper never returns a table that can't be saved. */
+function done(b: Block, g: Grid): TablePatch {
+  const patch: TablePatch = {
+    rows: g.rows, rowIds: g.rowIds, colWidths: g.colWidths,
+    rowHeights: g.rowHeights?.some((h) => h !== null) ? g.rowHeights : undefined,
+    merges: g.merges.length ? g.merges : undefined,
+    files: g.files.length ? g.files : undefined,
+  };
+  cleanBlock({ ...b, ...patch });
+  return patch;
+}
+/** Widths that add up to 1 with none under the minimum, keeping the others' proportions. */
+function fitWidths(ws: number[]): number[] {
+  let w = ws.map((x) => Math.max(x, 0));
+  const fixed = new Set<number>();
+  for (let pass = 0; pass <= w.length; pass++) {
+    const room = 1 - fixed.size * MIN_WIDTH;
+    const free = w.reduce((a, x, i) => (fixed.has(i) ? a : a + x), 0) || 1;
+    w = w.map((x, i) => (fixed.has(i) ? MIN_WIDTH : (x / free) * room));
+    const low = w.findIndex((x, i) => !fixed.has(i) && x < MIN_WIDTH);
+    if (low < 0) break;
+    fixed.add(low);
+  }
+  const out = w.map((x) => Math.round(x * 10000) / 10000);
+  const big = out.indexOf(Math.max(...out));
+  out[big] = Math.round((out[big] + 1 - out.reduce((a, x) => a + x, 0)) * 10000) / 10000;
+  return out;
+}
+const at = (m: Merge | CellFiles, axis: Axis) => (axis === "r" ? m.r : m.c);
+const span = (m: Merge, axis: Axis) => (axis === "r" ? m.rows : m.cols);
+const setAt = (m: Merge | CellFiles, axis: Axis, v: number) => { if (axis === "r") m.r = v; else m.c = v; };
+const setSpan = (m: Merge, axis: Axis, v: number) => { if (axis === "r") m.rows = v; else m.cols = v; };
+const covers = (m: Merge, r: number, c: number) => r >= m.r && r < m.r + m.rows && c >= m.c && c < m.c + m.cols;
+const joinText = (parts: string[]) => parts.filter((t) => t.trim()).join("\n\n");
+const lineName = (axis: Axis, i: number) => `${axis === "r" ? "Row" : "Column"} ${i + 1}`;
+
+/** The visible cell covering row r, column c: a merged area, or the cell itself. */
+export function cellAt(b: Block, r: number, c: number): Merge {
+  const m = (b.merges ?? []).find((m) => covers(m, r, c));
+  return m ? { ...m } : { r, c, rows: 1, cols: 1 };
+}
+function insertLine(b: Block, axis: Axis, i: number): TablePatch {
+  const g = grid(b), R = g.rows.length, C = g.rows[0].length;
+  if (axis === "r" && R >= LIMITS.rows) throw new Error(`A table holds up to ${LIMITS.rows} rows`);
+  if (axis === "c" && C >= LIMITS.cols) throw new Error(`A table holds up to ${LIMITS.cols} columns`);
+  const n = axis === "r" ? R : C;
+  if (!Number.isInteger(i) || i < 0 || i > n) throw new Error(`${lineName(axis, i)} is outside the table`);
+  if (axis === "r") {
+    g.rows.splice(i, 0, Array(C).fill(""));
+    g.rowHeights?.splice(i, 0, null);
+    if (g.rowIds) {
+      const hdr = b.header ? 1 : 0;
+      const old = b.rows!.map((_, k) => k);
+      old.splice(i, 0, -1);
+      g.rowIds = old.slice(hdr).map((o) => (o >= hdr ? b.rowIds![o - hdr] : newId()));
+    }
+  } else {
+    g.rows.forEach((row) => row.splice(i, 0, ""));
+    if (g.colWidths) g.colWidths = fitWidths([...g.colWidths.slice(0, i), 1 / C, ...g.colWidths.slice(i)]);
+  }
+  for (const m of g.merges) {
+    if (i <= at(m, axis)) setAt(m, axis, at(m, axis) + 1);
+    else if (i < at(m, axis) + span(m, axis)) setSpan(m, axis, span(m, axis) + 1);
+  }
+  for (const f of g.files) if (at(f, axis) >= i) setAt(f, axis, at(f, axis) + 1);
+  return done(b, g);
+}
+function removeLine(b: Block, axis: Axis, i: number): TablePatch {
+  const g = grid(b), R = g.rows.length, C = g.rows[0].length;
+  const n = axis === "r" ? R : C, other = axis === "r" ? C : R;
+  if (n <= 1) throw new Error(`A table needs at least one ${axis === "r" ? "row" : "column"}`);
+  if (!Number.isInteger(i) || i < 0 || i >= n) throw new Error(`${lineName(axis, i)} is outside the table`);
+  const cell = (k: number): [number, number] => (axis === "r" ? [i, k] : [k, i]);
+  const next = (r: number, c: number): [number, number] => (axis === "r" ? [r + 1, c] : [r, c + 1]);
+  const fileAt = (r: number, c: number) => g.files.find((f) => f.r === r && f.c === c);
+  // Files that would be lost stop the delete; a merge's first cell hands its words and files to the next line.
+  const lost = g.files.filter((f) => at(f, axis) === i && !g.merges.some((m) => m.r === f.r && m.c === f.c && span(m, axis) > 1));
+  const count = lost.reduce((a, f) => a + f.paths.length, 0);
+  if (count) throw new Error(`${lineName(axis, i)} has files (${count}). Remove them from the table first.`);
+  for (let k = 0; k < other; k++) {
+    const [r, c] = cell(k);
+    const m = g.merges.find((m) => m.r === r && m.c === c && span(m, axis) > 1);
+    if (!m) continue;
+    const [nr, nc] = next(r, c);
+    g.rows[nr][nc] = joinText([g.rows[r][c], g.rows[nr][nc]]);
+    const f = fileAt(r, c);
+    if (f) {
+      const there = fileAt(nr, nc);
+      if (there) { there.paths = [...new Set([...f.paths, ...there.paths])]; g.files = g.files.filter((x) => x !== f); }
+      else { f.r = nr; f.c = nc; }
+    }
+  }
+  g.files = g.files.filter((f) => at(f, axis) !== i);
+  for (const f of g.files) if (at(f, axis) > i) setAt(f, axis, at(f, axis) - 1);
+  g.merges = g.merges.flatMap((m) => {
+    const s = at(m, axis), len = span(m, axis);
+    if (s > i) setAt(m, axis, s - 1);
+    else if (i < s + len) setSpan(m, axis, len - 1);
+    return m.rows * m.cols >= 2 && span(m, axis) >= 1 ? [m] : [];
+  });
+  if (axis === "r") {
+    g.rows.splice(i, 1);
+    g.rowHeights?.splice(i, 1);
+    if (g.rowIds) {
+      const hdr = b.header ? 1 : 0;
+      const old = b.rows!.map((_, k) => k).filter((k) => k !== i);
+      g.rowIds = old.slice(hdr).map((o) => (o >= hdr ? b.rowIds![o - hdr] : newId()));
+    }
+  } else {
+    g.rows.forEach((row) => row.splice(i, 1));
+    if (g.colWidths) { g.colWidths.splice(i, 1); g.colWidths = fitWidths(g.colWidths); }
+  }
+  return done(b, g);
+}
+/** A new empty row at index `at` (header included in the count). A row inside a merge grows it. */
+export const insertRow = (b: Block, at: number) => insertLine(b, "r", at);
+/** Deletes a row. Merges shrink; a merge's first cell passes its words and files to the next row. Refuses rows with files. */
+export const removeRow = (b: Block, at: number) => removeLine(b, "r", at);
+/** A new empty column. Widths, when set, give it the average width and still add up to 1. */
+export const insertCol = (b: Block, at: number) => insertLine(b, "c", at);
+/** Deletes a column, like removeRow. */
+export const removeCol = (b: Block, at: number) => removeLine(b, "c", at);
+/** Moves a row so it ends up at index `to`. Rows in merged cells (down) can't move, and nothing moves into one. */
+export function moveRow(b: Block, from: number, to: number): TablePatch {
+  const g = grid(b), R = g.rows.length;
+  if (![from, to].every((x) => Number.isInteger(x) && x >= 0 && x < R)) throw new Error("That row is outside the table");
+  if (b.header && (from === 0 || to === 0)) throw new Error("The header row stays on top");
+  if (from === to) return done(b, g);
+  const order = g.rows.map((_, k) => k).filter((k) => k !== from);
+  order.splice(to, 0, from);
+  const pos = order.reduce((acc, o, k) => { acc[o] = k; return acc; }, [] as number[]);
+  for (const m of g.merges) {
+    if (m.rows === 1) continue;
+    const moved = from >= m.r && from < m.r + m.rows;
+    if (moved || Array.from({ length: m.rows }, (_, k) => pos[m.r + k] - pos[m.r] === k).includes(false))
+      throw new Error("Rows can't move into or out of merged cells. Unmerge them first.");
+  }
+  g.rows = order.map((o) => g.rows[o]);
+  if (g.rowHeights) g.rowHeights = order.map((o) => g.rowHeights![o]);
+  if (g.rowIds) { const hdr = b.header ? 1 : 0; g.rowIds = order.slice(hdr).map((o) => b.rowIds![o - hdr]); }
+  for (const m of g.merges) m.r = pos[m.r];
+  for (const f of g.files) f.r = pos[f.r];
+  return done(b, g);
+}
+/** Merges an area. Words of all its cells join into the first cell (blank line between); files move there too. */
+export function mergeCells(b: Block, area: Merge): TablePatch {
+  const g = grid(b), R = g.rows.length, C = g.rows[0].length;
+  const { r, c, rows, cols } = area;
+  if (![r, c, rows, cols].every(Number.isInteger) || rows < 1 || cols < 1 || rows * cols < 2) throw new Error("Pick at least 2 cells to merge");
+  if (r < 0 || c < 0 || r + rows > R || c + cols > C) throw new Error("Those cells are outside the table");
+  const inside = (m: Merge) => m.r >= r && m.c >= c && m.r + m.rows <= r + rows && m.c + m.cols <= c + cols;
+  const touches = (m: Merge) => m.r < r + rows && r < m.r + m.rows && m.c < c + cols && c < m.c + m.cols;
+  if (g.merges.some((m) => touches(m) && !inside(m))) throw new Error("Merged cells overlap the selection. Unmerge them first.");
+  g.merges = g.merges.filter((m) => !inside(m));
+  const words: string[] = [], paths: string[] = [];
+  for (let y = r; y < r + rows; y++)
+    for (let x = c; x < c + cols; x++) {
+      words.push(g.rows[y][x]);
+      g.rows[y][x] = "";
+      const f = g.files.find((f) => f.r === y && f.c === x);
+      if (f) paths.push(...f.paths);
+    }
+  g.rows[r][c] = joinText(words);
+  if (g.rows[r][c].length > LIMITS.cell) throw new Error(`The merged cell would be too long (max ${LIMITS.cell} characters)`);
+  g.files = g.files.filter((f) => !covers(area, f.r, f.c));
+  const all = [...new Set(paths)];
+  if (all.length > MAX_CELL_FILES) throw new Error(`A cell holds up to ${MAX_CELL_FILES} files`);
+  if (all.length) g.files.push({ r, c, paths: all });
+  g.merges.push({ r, c, rows, cols });
+  return done(b, g);
+}
+/** Splits the merged area covering row r, column c back into cells. The words and files stay in the first cell. */
+export function unmergeCells(b: Block, r: number, c: number): TablePatch {
+  const g = grid(b);
+  const before = g.merges.length;
+  g.merges = g.merges.filter((m) => !covers(m, r, c));
+  if (g.merges.length === before) throw new Error("This cell isn't merged");
+  return done(b, g);
+}
+/** Attaches a file (a page-files/… path) to the visible cell covering row r, column c. */
+export function attachToCell(b: Block, r: number, c: number, path: string): TablePatch {
+  const g = grid(b), a = cellAt(b, r, c);
+  if (r < 0 || c < 0 || r >= g.rows.length || c >= g.rows[0].length) throw new Error("That cell is outside the table");
+  if (typeof path !== "string" || !MEDIA.test(path) || path.includes("..")) throw new Error("Media path must be page-files/<name>, asset:<id> or export:<id>");
+  const f = g.files.find((f) => f.r === a.r && f.c === a.c);
+  if (f && f.paths.length >= MAX_CELL_FILES && !f.paths.includes(path)) throw new Error(`A cell holds up to ${MAX_CELL_FILES} files`);
+  if (f) f.paths = [...new Set([...f.paths, path])];
+  else g.files.push({ r: a.r, c: a.c, paths: [path] });
+  return done(b, g);
+}
+/** Takes a file off a cell. The file itself stays in page-files/. */
+export function detachFromCell(b: Block, r: number, c: number, path: string): TablePatch {
+  const g = grid(b), a = cellAt(b, r, c);
+  g.files = g.files.flatMap((f) => {
+    if (f.r !== a.r || f.c !== a.c) return [f];
+    const paths = f.paths.filter((p) => p !== path);
+    return paths.length ? [{ ...f, paths }] : [];
+  });
+  return done(b, g);
+}
 /** Ready-made shapes for an empty page. */
 export function starter(kind: "script" | "scenes" | "shots"): PageOp[] {
   const heading = (text: string) => ({ op: "add" as const, block: { type: "heading" as const, text, level: 2 as const } });

@@ -5,7 +5,8 @@ import path from "node:path";
 import os from "node:os";
 import {
   applyPageOps, mergePage, validatePage, emptyPage, convertBlock, starter, pageSchema, cleanBlock, blockText,
-  type Page,
+  insertRow, removeRow, insertCol, removeCol, moveRow, mergeCells, unmergeCells, attachToCell, detachFromCell, cellAt,
+  type Page, type Block, type TablePatch,
 } from "../packages/project-core/page";
 import { readPage, savePage, editPage, addPageFile, pageFile } from "../packages/project-core/project-home";
 import { TOOLS, TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
@@ -256,4 +257,130 @@ test("page schema: an old-style page stays schemaVersion 1", () => {
 test("page schema: v2 is accepted, v3 is refused", () => {
   assert.equal(validatePage({ ...emptyPage(), schemaVersion: 2 }).schemaVersion, 1, "an empty v2 page saves back as v1");
   assert.throws(() => validatePage({ ...emptyPage(), schemaVersion: 3 }), /Invalid page file/);
+});
+
+/** Applies a helper's patch and checks the result is a valid block (the round trip every helper must pass). */
+const use = (b: Block, patch: TablePatch): Block => {
+  const next = cleanBlock({ ...b, ...patch });
+  assert.deepEqual(cleanBlock(JSON.parse(JSON.stringify(next))), next);
+  return next;
+};
+const tb = (extra: any = {}, rows = 5, cols = 3) => cleanBlock(T({ rowIds: Array.from({ length: rows - 1 }, (_, i) => `id${i + 1}`), ...extra }, rows, cols));
+
+test("table helpers: merging joins the words and files into the first cell; unmerging keeps them there", () => {
+  let b = tb({ files: [{ r: 3, c: 0, paths: ["page-files/b.png"] }, { r: 1, c: 0, paths: ["page-files/a.png"] }] });
+  b = use(b, { rows: b.rows!.map((row, r) => row.map((v, c) => (c === 0 ? ["H0", "Intro", "", "more", "r4c0"][r] : v))) });
+  const m = use(b, mergeCells(b, { r: 1, c: 0, rows: 3, cols: 1 }));
+  assert.equal(m.rows![1][0], "Intro\n\nmore");
+  assert.equal(m.rows![2][0], "");
+  assert.equal(m.rows![3][0], "");
+  assert.deepEqual(m.merges, [{ r: 1, c: 0, rows: 3, cols: 1 }]);
+  assert.deepEqual(m.files, [{ r: 1, c: 0, paths: ["page-files/a.png", "page-files/b.png"] }]);
+  assert.deepEqual(cellAt(m, 3, 0), { r: 1, c: 0, rows: 3, cols: 1 });
+  assert.deepEqual(cellAt(m, 3, 1), { r: 3, c: 1, rows: 1, cols: 1 });
+  // A bigger merge swallows a smaller one inside it; one that only overlaps is refused.
+  const big = use(m, mergeCells(m, { r: 1, c: 0, rows: 3, cols: 2 }));
+  assert.deepEqual(big.merges, [{ r: 1, c: 0, rows: 3, cols: 2 }]);
+  assert.throws(() => mergeCells(m, { r: 3, c: 0, rows: 2, cols: 1 }), /overlap/);
+  assert.throws(() => mergeCells(m, { r: 0, c: 1, rows: 2, cols: 1 }), /header row/);
+  const u = use(m, unmergeCells(m, 2, 0));
+  assert.equal(u.merges, undefined);
+  assert.equal(u.rows![1][0], "Intro\n\nmore");
+  assert.deepEqual(u.files, m.files);
+});
+
+test("table helpers: deleting rows through merges shrinks them and moves the first cell's words and files on", () => {
+  const b0 = tb();
+  const b = use(b0, mergeCells(b0, { r: 1, c: 0, rows: 3, cols: 1 }));
+  const mid = use(b, removeRow(b, 2));
+  assert.deepEqual(mid.merges, [{ r: 1, c: 0, rows: 2, cols: 1 }]);
+  assert.deepEqual(mid.rowIds, ["id1", "id3", "id4"]);
+  const two = use(mid, removeRow(mid, 2));
+  assert.equal(two.merges, undefined, "a merge of one cell is gone");
+  // Removing the first row of a merge: its words and files move to the next row, which leads the merge now.
+  const withFile = use(b, attachToCell(b, 2, 0, "page-files/clip.mov")); // lands on the visible cell (row 1)
+  assert.deepEqual(withFile.files, [{ r: 1, c: 0, paths: ["page-files/clip.mov"] }]);
+  const head = use(withFile, removeRow(withFile, 1));
+  assert.equal(head.rows![1][0], "r1c0\n\nr2c0\n\nr3c0");
+  assert.deepEqual(head.merges, [{ r: 1, c: 0, rows: 2, cols: 1 }]);
+  assert.deepEqual(head.files, [{ r: 1, c: 0, paths: ["page-files/clip.mov"] }]);
+  // Rows above shift merges and files up.
+  const above = use(head, removeRow(head, 3));
+  assert.deepEqual(above.merges, head.merges);
+  assert.equal(use(b, insertRow(b, 1)).merges![0].r, 2, "a row above pushes the merge down");
+  assert.equal(use(b, insertRow(b, 2)).merges![0].rows, 4, "a row inside the merge grows it");
+  const ins = use(b, insertRow(b, 2));
+  assert.equal(ins.rowIds!.length, 5);
+  assert.deepEqual([ins.rowIds![0], ins.rowIds![2]], ["id1", "id2"]);
+  assert.throws(() => removeRow(cleanBlock(T({}, 1, 2)), 0), /at least one row/);
+  assert.throws(() => insertRow(cleanBlock(T({}, 200, 2)), 1), /200 rows/);
+});
+
+test("table helpers: a row or column with files isn't deleted until its files are removed", () => {
+  const b = tb({ files: [{ r: 2, c: 1, paths: ["page-files/a.png", "page-files/b.png"] }] });
+  assert.throws(() => removeRow(b, 2), /Row 3 has files \(2\)/);
+  assert.throws(() => removeCol(b, 1), /Column 2 has files \(2\)/);
+  let d = use(b, detachFromCell(b, 2, 1, "page-files/a.png"));
+  assert.deepEqual(d.files, [{ r: 2, c: 1, paths: ["page-files/b.png"] }]);
+  d = use(d, detachFromCell(d, 2, 1, "page-files/b.png"));
+  assert.equal(d.files, undefined);
+  assert.equal(use(d, removeRow(d, 2)).rows!.length, 4);
+  // Files below a deleted row move up with their cell.
+  assert.deepEqual(use(b, removeRow(b, 1)).files, [{ r: 1, c: 1, paths: ["page-files/a.png", "page-files/b.png"] }]);
+  assert.throws(() => attachToCell(b, 1, 1, "/etc/passwd"), /Media path/);
+});
+
+test("table helpers: columns keep widths adding up to 1", () => {
+  const b = tb({ colWidths: [0.2, 0.3, 0.5] });
+  const ins = use(b, insertCol(b, 1));
+  assert.equal(ins.rows![0].length, 4);
+  assert.equal(ins.rows![0][1], "");
+  const sum = (w: number[]) => w.reduce((a, x) => a + x, 0);
+  assert.ok(Math.abs(sum(ins.colWidths!) - 1) < 0.001);
+  assert.ok(Math.abs(ins.colWidths![1] - 0.25) < 0.001, "the new column takes the average width");
+  assert.ok(Math.abs(ins.colWidths![0] / ins.colWidths![3] - 0.4) < 0.01, "the others keep their proportions");
+  const rem = use(b, removeCol(b, 1));
+  assert.ok(Math.abs(rem.colWidths![0] - 0.2 / 0.7) < 0.001);
+  assert.ok(Math.abs(sum(rem.colWidths!) - 1) < 0.001);
+  // A narrow table never squeezes a column under the minimum.
+  const thin = cleanBlock(T({ colWidths: [0.04, 0.96] }, 2, 2));
+  let w = thin;
+  for (let i = 0; i < 8; i++) w = use(w, insertCol(w, 0));
+  assert.equal(w.colWidths!.length, 10);
+  assert.ok(w.colWidths!.every((x) => x >= 0.04));
+  assert.throws(() => insertCol(w, 0), /10 columns/);
+  // Columns through a merge: it shrinks or grows across.
+  const wide = use(b, mergeCells(b, { r: 1, c: 0, rows: 1, cols: 3 }));
+  assert.deepEqual(use(wide, removeCol(wide, 2)).merges, [{ r: 1, c: 0, rows: 1, cols: 2 }]);
+  assert.deepEqual(use(wide, insertCol(wide, 1)).merges, [{ r: 1, c: 0, rows: 1, cols: 4 }]);
+  const auto = cleanBlock(T());
+  assert.equal(use(auto, insertCol(auto, 0)).colWidths, undefined, "automatic widths stay automatic");
+  assert.throws(() => removeCol(cleanBlock(T({}, 2, 1)), 0), /at least one column/);
+});
+
+test("table helpers: rows move with their ids and heights, never into or out of merged cells", () => {
+  const b = tb({ rowHeights: [null, 80, null, null, null] });
+  const mv = use(b, moveRow(b, 1, 4));
+  assert.deepEqual(mv.rows!.map((r) => r[0]), ["H0", "r2c0", "r3c0", "r4c0", "r1c0"]);
+  assert.deepEqual(mv.rowIds, ["id2", "id3", "id4", "id1"]);
+  assert.deepEqual(mv.rowHeights, [null, null, null, null, 80]);
+  const m = use(b, mergeCells(b, { r: 2, c: 0, rows: 2, cols: 1 }));
+  assert.throws(() => moveRow(m, 2, 4), /merged/);
+  assert.throws(() => moveRow(m, 1, 2), /merged/, "moving into the middle of a merge");
+  assert.throws(() => moveRow(m, 4, 3), /merged/);
+  assert.deepEqual(use(m, moveRow(m, 4, 1)).merges, [{ r: 3, c: 0, rows: 2, cols: 1 }], "a merge moves down as a whole");
+  assert.throws(() => moveRow(b, 0, 2), /header/);
+  const across = use(b, mergeCells(b, { r: 1, c: 0, rows: 1, cols: 2 }));
+  assert.deepEqual(use(across, moveRow(across, 1, 3)).merges, [{ r: 3, c: 0, rows: 1, cols: 2 }], "a merge within one row moves with it");
+});
+
+test("table helpers: an agent's merge on one block and your cell edit on another both survive a merge", () => {
+  const base = page([tb({}, 3, 2), { ...tb({}, 3, 2), id: "t2" }]);
+  const t2 = base.blocks[1];
+  const mine = applyPageOps(base, [{ op: "update", id: "t", patch: { rows: [["H0", "H1"], ["typed", "r1c1"], ["r2c0", "r2c1"]] } }], user);
+  const theirs = applyPageOps(base, [{ op: "update", id: "t2", patch: mergeCells(t2, { r: 1, c: 0, rows: 2, cols: 1 }) }], claude);
+  const merged = mergePage(base, mine, theirs)!;
+  assert.equal(merged.blocks[0].rows![1][0], "typed");
+  assert.deepEqual(merged.blocks[1].merges, [{ r: 1, c: 0, rows: 2, cols: 1 }]);
+  assert.equal(validatePage(merged).schemaVersion, 2);
 });
