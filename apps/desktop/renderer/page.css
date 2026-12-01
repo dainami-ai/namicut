@@ -1430,6 +1430,9 @@ button.page-time-link:hover,
 button.page-time-pill {
 
 /* ---------- Edit from Page: progress card, per-row status, picks, graphics and notes (Stage 5) ---------- */
+.page-edit-card .page-source-text strong {
+  white-space: normal;
+}
 .page-edit-card .page-edit-bar {
   height: 4px;
   margin: 4px 0 2px;

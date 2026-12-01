@@ -156,7 +156,7 @@ export function PartProgressSection({
   const view = parts.view;
   if (!view || !view.parts.length) return null;
   const { progress, stopped, styleName, activeHelpers, summary } = view;
-  const started = progress.placed > 0 || progress.working > 0 || progress.needsUser > 0 || stopped || activeHelpers.length > 0;
+  const started = progress.placed > 0 || progress.working > 0 || progress.needsUser > 0 || stopped;
   const pct = progress.total ? Math.round((progress.placed / progress.total) * 100) : 0;
 
   if (!started) {
@@ -282,11 +282,6 @@ export function PartProgressSection({
         >
           {parts.copied ? "Copied ✓" : "Start edit…"}
         </button>
-        {onOpenEditor && (
-          <button className="home-primary" onClick={onOpenEditor}>
-            Open editor
-          </button>
-        )}
       </div>
     </section>
   );
