@@ -253,3 +253,15 @@ test("graphics load where hard links are not supported (Nami Cloud) by copying i
   const r = await pinProjectImages(m, { mascot: "asset:logo" }, f.dest, async () => ({ file: own, kind: "image" }));
   assert.ok((await fs.stat(path.join(f.dest, "motion-sources", m.package!.id, r.parameters.mascot as string))).isFile());
 });
+
+import { frameDocument } from "../packages/motion/index";
+test("graphics get the same resolved image URLs on every seek as on first load", async t => {
+  const f = await imageGraphic(t);
+  const m = await loadSourcePackage({ entry: path.join(f.src, "index.html"), projectRoot: f.src, destination: f.dest, roots: [{ id: "s", name: "S", path: f.src }] });
+  const doc = frameDocument(m);
+  const url = `nami-motion://asset/${m.package!.id}/assets/bot.png`;
+  assert.ok(doc.includes(`"mascot":"${url}"`), "first load resolves the image");
+  // The table the frame uses to resolve parameters sent with nami:seek / nami:parameters.
+  assert.ok(doc.includes(`"assets/bot.png":"${url}"`), "seek-time parameters are resolved with the same table");
+  assert.match(doc, /__setParameters\?\.\(resolveParameters\(e\.data\.parameters\|\|\{\}\)\)/);
+});
