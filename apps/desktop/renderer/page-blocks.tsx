@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  applyPageOps, mergePage, blockText, starter,
-  type Block, type BlockType, type Page, type PageOp,
+  applyPageOps, mergePage, blockText, starter, LIMITS, fitWidths, selectionArea, cellAt,
+  insertRow, removeRow, insertCol, removeCol, mergeCells, unmergeCells, attachToCell, detachFromCell,
+  type Block, type BlockType, type Page, type PageOp, type Merge, type TablePatch,
 } from "../../../packages/project-core/page";
 import "./page.css";
 import { Panel } from "./panel-controls";
@@ -30,6 +31,8 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
   const local = useRef<T | null>(null), base = useRef<T | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined), busy = useRef(false), seen = useRef(0);
   const project = useRef(projectId);
+  // Your own edits, newest last, so ⌘Z/⇧⌘Z can take them back out (or put them back) even after others saved.
+  const past = useRef<{ before: T; after: T; group?: string; at: number }[]>([]), future = useRef<typeof past.current>([]);
   const put = (p: T | null) => { local.current = p; setDoc(p); };
   const dirty = () => !!local.current && !!base.current && kind.key(local.current) !== kind.key(base.current);
 
@@ -82,6 +85,7 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
   useEffect(() => {
     project.current = projectId;
     put(null); base.current = null; setConflict(null); setError(""); setStatus("saved"); seen.current = 0;
+    past.current = []; future.current = [];
     let live = true;
     kind.read(projectId).then((p) => {
       if (!live) return;
@@ -101,11 +105,20 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
     };
   }, [projectId]);
 
-  /** Applies the user's edits locally and schedules a save. Returns false if an edit was refused. */
-  function edit(ops: Op[]) {
+  /**
+   * Applies the user's edits locally and schedules a save. Returns false if an edit was refused.
+   * `ops` may be a function of the latest document. Edits with the same `group` within 1.5 s undo as one step (typing).
+   */
+  function edit(ops: Op[] | ((doc: T) => Op[]), group?: string) {
     if (!local.current) return false;
     try {
-      put(kind.apply(local.current, ops));
+      const before = local.current;
+      const after = kind.apply(before, typeof ops === "function" ? ops(before) : ops);
+      const last = past.current.at(-1), now = Date.now();
+      if (group && last?.group === group && now - last.at < 1500) { last.after = after; last.at = now; }
+      else past.current = [...past.current.slice(-99), { before, after, group, at: now }];
+      future.current = [];
+      put(after);
       setError("");
       schedule();
       return true;
@@ -113,6 +126,21 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
       setError(String(e).replace(/^Error: /, ""));
       return false;
     }
+  }
+  /** Takes your last edit back out (redo puts it back), keeping changes others made to other blocks since. */
+  function history(dir: "undo" | "redo") {
+    const from = dir === "undo" ? past : future, to = dir === "undo" ? future : past;
+    const step = from.current.at(-1);
+    if (!step || !local.current) return false;
+    const [was, want] = dir === "undo" ? [step.after, step.before] : [step.before, step.after];
+    const next = kind.merge(was, want, local.current);
+    if (!next) { setError(`Can't ${dir} that: someone changed the same block since.`); return false; }
+    from.current = from.current.slice(0, -1);
+    to.current = [...to.current, { ...step, group: undefined }];
+    put({ ...next, version: local.current.version });
+    setError("");
+    schedule();
+    return true;
   }
   /** Replaces the whole document (e.g. "Start the pack"). */
   function replace(next: T) {
@@ -132,7 +160,7 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
     }
     setConflict(null);
   }
-  return { doc, status, error, setError, conflict, resolve, edit, replace, projectId };
+  return { doc, status, error, setError, conflict, resolve, edit, replace, projectId, undo: () => history("undo"), redo: () => history("redo") };
 }
 
 const PAGE_KIND: DocKind<Page, PageOp> = {
@@ -151,7 +179,10 @@ export function usePage(projectId: string) {
   return { ...d, page: d.doc };
 }
 /** What the block editor needs: the blocks, a way to edit them, and where errors go. */
-export type BlocksDoc = { page: Page | null; edit: (ops: PageOp[]) => boolean; projectId: string; setError: (s: string) => void };
+export type BlocksDoc = {
+  page: Page | null; edit: (ops: PageOp[] | ((p: Page) => PageOp[]), group?: string) => boolean; projectId: string; setError: (s: string) => void;
+  undo?: () => boolean; redo?: () => boolean;
+};
 
 /* ---------- Small pieces ---------- */
 
@@ -203,12 +234,21 @@ function Inline({ text }: { text: string }) {
 function Grow(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { focusKey?: number; inputRef?: (el: HTMLTextAreaElement | null) => void }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const { focusKey, inputRef, ...rest } = props;
-  useLayoutEffect(() => {
+  const fit = () => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "0";
     el.style.height = el.scrollHeight + "px";
-  }, [props.value]);
+  };
+  useLayoutEffect(fit, [props.value]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let w = el.clientWidth;
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; fit(); } });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => {
     if (focusKey && ref.current) {
       ref.current.focus();
@@ -287,7 +327,7 @@ function SlashMenu({ query, onPick, onClose }: { query: string; onPick: (t: Bloc
 
 type Action =
   | "dup" | "up" | "down" | "delete" | "link"
-  | "numbers" | "header" | "row" | "col" | "-row" | "-col"
+  | "numbers" | "header" | "wide" | "row" | "col" | "-row" | "-col"
   | BlockType;
 
 export type MenuItem = { label: string; checked?: boolean; run: () => void; group?: string };
@@ -329,7 +369,8 @@ function BlockMenu({ block, first, last, who, onClose, run, extra = [] }: {
       {block.type === "table" && (
         <>
           {item("header", "Header row", block.header ? "✓" : "")}
-          {item("row", "Add row", "", rows < 50)}
+          {item("wide", "Wide table", block.width === "wide" ? "✓" : "")}
+          {item("row", "Add row", "", rows < LIMITS.rows)}
           {item("col", "Add column", "", cols < 10)}
           {item("-row", "Remove last row", "", rows > 1)}
           {item("-col", "Remove last column", "", cols > 1)}
@@ -364,7 +405,11 @@ type BlockProps = {
   block: Block;
   projectId: string;
   focus: number;
+  /** Typing-sized edits: several within a moment undo together. */
   edit: (patch: Partial<Block>) => void;
+  /** A change worked out from the latest block (it may have changed while a file uploaded). One undo step. */
+  change?: (fn: (b: Block) => Partial<Block>) => boolean;
+  onError?: (message: string) => void;
   /** Enter at the end of a text block: a new text block below. */
   onEnter: () => void;
   /** Backspace in an empty block. */
@@ -469,31 +514,152 @@ function Items({ block, edit, onEmptyBack, focus }: BlockProps) {
 
 /** A column is narrow when every cell is a short label like "#" or "12". */
 const narrowColumns = (rows: string[][]) => rows[0].map((_, c) => rows.every((r) => r[c].trim().length <= 3));
+const fileName = (path: string) => path.replace(/^page-files\//, "").replace(/^(asset|export):/, "");
+const fileIcon = (path: string) => (/\.(mov|mp4|m4v|webm)$/i.test(path) ? "▶" : /\.(png|jpe?g|webp|gif)$/i.test(path) ? "▣" : "⎙");
+/** The table fields of a block, as a patch (several helpers can run one after another on a copy). */
+const tableFields = (b: Block): TablePatch => ({ rows: b.rows, rowIds: b.rowIds, colWidths: b.colWidths, rowHeights: b.rowHeights, merges: b.merges, files: b.files });
+const inArea = (a: Merge, r: number, c: number) => r >= a.r && r < a.r + a.rows && c >= a.c && c < a.c + a.cols;
 
-function Table({ block, edit, focus, compact }: BlockProps) {
+/** Which cells a merge hides, and the merge each visible cell starts. */
+function tableLayout(b: Block) {
+  const hidden = new Set<string>(), start = new Map<string, Merge>();
+  for (const m of b.merges ?? []) {
+    start.set(`${m.r},${m.c}`, m);
+    for (let r = m.r; r < m.r + m.rows; r++) for (let c = m.c; c < m.c + m.cols; c++) if (r !== m.r || c !== m.c) hidden.add(`${r},${c}`);
+  }
+  const files = new Map((b.files ?? []).map((f) => [`${f.r},${f.c}`, f.paths]));
+  return { hidden, start, files };
+}
+
+function CellFiles({ paths, onRemove }: { paths: string[]; onRemove?: (path: string) => void }) {
+  return (
+    <div className="page-cell-files">
+      {paths.map((p) => (
+        <span className="page-chip page-cell-chip" key={p} title={fileName(p)}>
+          <button className="page-cell-chip-open" onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => p.startsWith("page-files/") && void window.nami.call("fileAction", { path: p }).catch(() => {})}>
+            <span aria-hidden="true">{fileIcon(p)}</span><span className="page-cell-chip-name">{fileName(p)}</span>
+          </button>
+          {onRemove && (
+            <button className="page-cell-chip-x" aria-label={`Remove ${fileName(p)} from this cell`} title="Remove from this cell"
+              onMouseDown={(e) => e.stopPropagation()} onClick={() => onRemove(p)}>×</button>
+          )}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+type CellMenuAt = { x: number; y: number; r: number; c: number; ask?: { what: "row" | "col"; count: number } };
+
+/** Right-click on a cell: rows, columns, merge, files. Uses the same popup look as the block menu. */
+function CellMenu({ at, block, area, onClose, run }: {
+  at: CellMenuAt; block: Block; area: Merge; onClose: () => void;
+  run: (a: "rowAbove" | "rowBelow" | "-row" | "colLeft" | "colRight" | "-col" | "merge" | "unmerge" | "attach" | "confirm") => void;
+}) {
+  const ref = usePopup(true, onClose);
+  const R = block.rows!.length, C = block.rows![0].length;
+  const merged = (block.merges ?? []).some((m) => inArea(m, at.r, at.c));
+  const many = area.rows * area.cols > 1 && !(block.merges ?? []).some((m) => m.r === area.r && m.c === area.c && m.rows === area.rows && m.cols === area.cols);
+  const head = !!block.header && area.r === 0;
+  const item = (a: Parameters<typeof run>[0], label: string, on = true) => (
+    <button role="menuitem" disabled={!on} onClick={() => run(a)}><span>{label}</span></button>
+  );
+  const rowsLabel = area.rows > 1 ? `Delete ${area.rows} rows` : "Delete row";
+  const colsLabel = area.cols > 1 ? `Delete ${area.cols} columns` : "Delete column";
+  return (
+    <div className="page-popup page-cell-menu" ref={ref} role="menu" style={{ left: at.x, top: at.y }} onMouseDown={(e) => e.stopPropagation()}>
+      {at.ask ? (
+        <>
+          <p className="page-cell-ask">
+            {at.ask.what === "row" ? (area.rows > 1 ? "These rows have" : "This row has") : area.cols > 1 ? "These columns have" : "This column has"}{" "}
+            {at.ask.count} {at.ask.count === 1 ? "file" : "files"}. Delete {at.ask.count === 1 ? "it" : "them"} from the table?
+            <small>{at.ask.count === 1 ? "The file stays" : "The files stay"} in the project.</small>
+          </p>
+          <button role="menuitem" className="danger" onClick={() => run("confirm")}><span>{at.ask.what === "row" ? rowsLabel : colsLabel}</span></button>
+          <button role="menuitem" onClick={onClose}><span>Cancel</span></button>
+        </>
+      ) : (
+        <>
+          {item("rowAbove", "Insert row above", !head && R < LIMITS.rows)}
+          {item("rowBelow", "Insert row below", R < LIMITS.rows)}
+          {item("-row", rowsLabel, area.rows < R && !head)}
+          <hr />
+          {item("colLeft", "Insert column left", C < LIMITS.cols)}
+          {item("colRight", "Insert column right", C < LIMITS.cols)}
+          {item("-col", colsLabel, area.cols < C)}
+          <hr />
+          {many && item("merge", "Merge cells")}
+          {merged && !many && item("unmerge", "Unmerge cells")}
+          {item("attach", "Attach file…")}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Table({ block, edit, change, focus, compact, projectId, onError }: BlockProps) {
   const rows = block.rows!;
-  const cols = rows[0].length;
-  const wrap = useRef<HTMLDivElement>(null);
+  const R = rows.length, cols = rows[0].length;
+  const wrap = useRef<HTMLDivElement>(null), table = useRef<HTMLTableElement>(null);
+  const [sel, setSel] = useState<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
+  const [menu, setMenu] = useState<CellMenuAt | null>(null);
+  const [drop, setDrop] = useState<string | null>(null);
+  const [live, setLive] = useState<{ w?: number[]; h?: (number | null)[] } | null>(null);
+  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   useEffect(() => { if (focus) wrap.current?.querySelector("textarea")?.focus(); }, [focus]);
   const set = (r: number, c: number, v: string) => edit({ rows: rows.map((row, i) => (i === r ? row.map((x, j) => (j === c ? v : x)) : row)) });
-  const addRow = () => rows.length < 50 && edit({ rows: [...rows, Array(cols).fill("")] });
+  const run = (fn: (b: Block) => Partial<Block>) => change?.(fn) ?? false;
+  const fail = (e: unknown) => onError?.(String(e).replace(/^Error: /, ""));
   const narrow = narrowColumns(rows);
+  const { hidden, start, files } = tableLayout(block);
+  const area = sel ? selectionArea(block, sel.r0, sel.c0, sel.r1, sel.c1) : null;
+  const focusCell = (r: number, c: number) => setTimeout(() => wrap.current?.querySelector<HTMLTextAreaElement>(`[data-cell="${r},${c}"] textarea`)?.focus());
+  const addRow = () => { if (R < LIMITS.rows && run((b) => insertRow(b, b.rows!.length))) focusCell(R, 0); };
+
+  // The coral box around a selection of 2+ cells.
+  useLayoutEffect(() => {
+    if (compact || !area || area.rows * area.cols < 2 || !wrap.current) return setBox(null);
+    const w = wrap.current.getBoundingClientRect();
+    let l = Infinity, t = Infinity, r = -Infinity, btm = -Infinity;
+    wrap.current.querySelectorAll<HTMLElement>("td[data-cell]").forEach((td) => {
+      const [y, x] = td.dataset.cell!.split(",").map(Number);
+      if (!inArea(area, y, x)) return;
+      const b = td.getBoundingClientRect();
+      l = Math.min(l, b.left); t = Math.min(t, b.top); r = Math.max(r, b.right); btm = Math.max(btm, b.bottom);
+    });
+    const next = l === Infinity ? null : { left: l - w.left, top: t - w.top, width: r - l, height: btm - t };
+    setBox((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
+  });
+  // A click outside the table clears the selection.
+  useEffect(() => {
+    if (!sel) return;
+    const down = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setSel(null); };
+    document.addEventListener("mousedown", down);
+    return () => document.removeEventListener("mousedown", down);
+  }, [!!sel]);
+
   if (compact) {
     // Beside the canvas there's no room for columns: each row is a line, the other cells sit under it.
     const head = block.header ? rows[0] : null;
     const body = rows.map((row, r) => ({ row, r })).filter(({ r }) => !(block.header && r === 0));
     const num = narrow[0] ? 0 : -1;
-    const main = (row: string[]) => row.findIndex((_: string, c: number) => c !== num);
+    // A first column merged down over rows (like "Intro" over its lines) is a section label, not the row's main text.
+    const section = num < 0 && (block.merges ?? []).some((m) => m.c === 0 && m.cols === 1 && m.rows > 1) ? 0 : -1;
+    const main = (r: number) => rows[r].findIndex((_: string, c: number) => c !== num && c !== section && !hidden.has(`${r},${c}`));
     return (
       <div className="page-crows" ref={wrap}>
         {body.map(({ row, r }) => (
           <div className="page-crow" key={r}>
-            {num === 0 && <span className="page-crow-num">{row[0] || "·"}</span>}
+            {num === 0 && <span className="page-crow-num">{hidden.has(`${r},0`) ? "" : row[0] || "·"}</span>}
             <div className="page-crow-cells">
-              {row.map((cell, c) => c === num ? null : (
-                <Grow key={c} className={`page-input ${c === main(row) ? "page-crow-main" : "page-crow-more"} ${cell ? "" : "empty"}`}
-                  value={cell} maxLength={2000} placeholder={head?.[c] || `Column ${c + 1}`} aria-label={head?.[c] || `Column ${c + 1}`}
-                  onChange={(e) => set(r, c, e.target.value.replace(/\n/g, " "))} />
+              {row.map((cell, c) => c === num || hidden.has(`${r},${c}`) ? null : (
+                <React.Fragment key={c}>
+                  <Grow className={`page-input ${c === section ? "page-crow-section" : c === main(r) ? "page-crow-main" : "page-crow-more"} ${cell ? "" : "empty"}`}
+                    value={cell} maxLength={LIMITS.cell} placeholder={head?.[c] || `Column ${c + 1}`} aria-label={head?.[c] || `Column ${c + 1}`}
+                    onChange={(e) => set(r, c, e.target.value)} />
+                  {files.get(`${r},${c}`) && <CellFiles paths={files.get(`${r},${c}`)!} />}
+                </React.Fragment>
               ))}
             </div>
           </div>
@@ -501,40 +667,189 @@ function Table({ block, edit, focus, compact }: BlockProps) {
       </div>
     );
   }
+
+  const widths = live?.w ?? block.colWidths;
+  const heights = live?.h ?? block.rowHeights;
+  /** Drag a column border: only the two columns beside it change. One undo step on release; double-click resets. */
+  function dragCol(e: React.PointerEvent, k: number) {
+    e.preventDefault();
+    e.stopPropagation();
+    const t = table.current!;
+    const measured = Array.from(t.querySelectorAll("col")).map((col) => col.getBoundingClientRect().width);
+    const sum = measured.reduce((a, x) => a + x, 0) || 1;
+    const start = block.colWidths ?? measured.map((x) => x / sum);
+    const total = t.getBoundingClientRect().width, x0 = e.clientX;
+    let cur: number[] | null = null;
+    const move = (ev: PointerEvent) => {
+      const pair = start[k] + start[k + 1];
+      const a = Math.min(pair - 0.04, Math.max(0.04, start[k] + (ev.clientX - x0) / total));
+      cur = start.map((w, i) => (i === k ? a : i === k + 1 ? pair - a : w));
+      setLive({ w: cur });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      setLive(null);
+      if (cur) { const w = fitWidths(cur); run(() => ({ colWidths: w })); }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+  }
+  /** Drag a row's bottom border: sets the row's minimum height. Taller text still grows it. */
+  function dragRow(e: React.PointerEvent, r: number) {
+    e.preventDefault();
+    e.stopPropagation();
+    const tr = table.current!.rows[r];
+    const h0 = tr.getBoundingClientRect().height, y0 = e.clientY;
+    const base = block.rowHeights ?? rows.map(() => null);
+    let h: number | null = null;
+    const move = (ev: PointerEvent) => {
+      h = Math.round(Math.min(2000, Math.max(24, h0 + ev.clientY - y0)));
+      setLive({ h: base.map((x, i) => (i === r ? h : x)) });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      setLive(null);
+      if (h !== null) { const v = h; run((b) => ({ rowHeights: (b.rowHeights ?? b.rows!.map(() => null)).map((x, i) => (i === r ? v : x)) })); }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+  }
+  async function attach(r: number, c: number, list: File[]) {
+    const paths: string[] = [];
+    for (const file of list.slice(0, 20)) {
+      try {
+        if (file.size > 200 * 1024 * 1024) throw new Error(`${file.name} is over 200 MB. Use Attach file… (right-click the cell) to add it.`);
+        const got = await window.nami.call("pageAttach", { projectId, name: file.name, data: new Uint8Array(await file.arrayBuffer()) });
+        paths.push(got.path);
+      } catch (e) { fail(e); }
+    }
+    if (paths.length) run((b) => paths.reduce((x, p) => ({ ...x, ...attachToCell({ ...b, ...x }, r, c, p) }), tableFields(b)));
+  }
+  /** Files that a row/column delete would take out of the table (a merge's first cell hands its files on instead). */
+  function lostFiles(b: Block, what: "row" | "col", a: Merge) {
+    const [lo, n] = what === "row" ? [a.r, a.rows] : [a.c, a.cols];
+    return (b.files ?? []).filter((f) => {
+      const k = what === "row" ? f.r : f.c;
+      if (k < lo || k >= lo + n) return false;
+      const m = (b.merges ?? []).find((m) => m.r === f.r && m.c === f.c);
+      return !m || (what === "row" ? m.r + m.rows : m.c + m.cols) <= lo + n;
+    });
+  }
+  function remove(what: "row" | "col", a: Merge) {
+    return run((b) => {
+      const gone = lostFiles(b, what, a);
+      let x: Block = { ...b, files: b.files?.filter((f) => !gone.includes(f)) };
+      x = { ...x, files: x.files?.length ? x.files : undefined };
+      const [lo, n] = what === "row" ? [a.r, a.rows] : [a.c, a.cols];
+      for (let i = lo + n - 1; i >= lo; i--) x = { ...x, ...(what === "row" ? removeRow(x, i) : removeCol(x, i)) };
+      return tableFields(x);
+    });
+  }
+  function act(a: Parameters<React.ComponentProps<typeof CellMenu>["run"]>[0]) {
+    const at = menu!;
+    const target = area && inArea(area, at.r, at.c) ? area : cellAt(block, at.r, at.c);
+    if (a === "-row" || a === "-col") {
+      const count = lostFiles(block, a === "-row" ? "row" : "col", target).reduce((n, f) => n + f.paths.length, 0);
+      if (count) return setMenu({ ...at, ask: { what: a === "-row" ? "row" : "col", count } });
+    }
+    setMenu(null);
+    if (a === "rowAbove") run((b) => insertRow(b, target.r));
+    else if (a === "rowBelow") run((b) => insertRow(b, target.r + target.rows));
+    else if (a === "colLeft") run((b) => insertCol(b, target.c));
+    else if (a === "colRight") run((b) => insertCol(b, target.c + target.cols));
+    else if (a === "-row" || (a === "confirm" && at.ask?.what === "row")) { if (remove("row", target)) setSel(null); }
+    else if (a === "-col" || (a === "confirm" && at.ask?.what === "col")) { if (remove("col", target)) setSel(null); }
+    else if (a === "merge") { if (run((b) => mergeCells(b, target))) { setSel({ r0: target.r, c0: target.c, r1: target.r, c1: target.c }); focusCell(target.r, target.c); } }
+    else if (a === "unmerge") run((b) => unmergeCells(b, at.r, at.c));
+    else if (a === "attach") {
+      void window.nami.call("pageChooseFile", { projectId, kind: "file" }).then((f: { path: string } | null) => {
+        if (f) run((b) => attachToCell(b, target.r, target.c, f.path));
+      }).catch(fail);
+    }
+  }
+  const visible = rows.flatMap((row, r) => row.map((_, c) => [r, c] as const)).filter(([r, c]) => !hidden.has(`${r},${c}`));
   return (
-    <div className="page-table-wrap" ref={wrap}>
-      <table className="page-table">
-        <colgroup>{narrow.map((n, c) => <col key={c} style={n ? { width: 52 } : undefined} />)}</colgroup>
+    <div className={`page-table-wrap ${live ? "resizing" : ""}`} ref={wrap}>
+      <table className="page-table" ref={table}>
+        <colgroup>
+          {rows[0].map((_, c) => <col key={c} style={widths ? { width: `${widths[c] * 100}%` } : narrow[c] ? { width: 52 } : undefined} />)}
+        </colgroup>
         <tbody>
           {rows.map((row, r) => (
-            <tr key={r} className={r === 0 && block.header ? "head" : ""}>
-              {row.map((cell, c) => (
-                <td key={c}>
-                  <Grow
-                    className="page-input page-cell"
-                    value={cell}
-                    maxLength={2000}
-                    aria-label={`Row ${r + 1}, column ${c + 1}`}
-                    onChange={(e) => set(r, c, e.target.value.replace(/\n/g, " "))}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") e.preventDefault();
-                      // Tab on the last cell adds a row, like Notion.
-                      if (e.key === "Tab" && !e.shiftKey && r === rows.length - 1 && c === cols - 1 && rows.length < 50) {
-                        e.preventDefault();
-                        addRow();
-                        setTimeout(() => wrap.current?.querySelector<HTMLTextAreaElement>("tr:last-child textarea")?.focus());
-                      }
+            <tr key={r} className={r === 0 && block.header ? "head" : ""} style={heights?.[r] ? { height: heights[r]! } : undefined}>
+              {row.map((cell, c) => {
+                const key = `${r},${c}`;
+                if (hidden.has(key)) return null;
+                const m = start.get(key);
+                const span = { rows: m?.rows ?? 1, cols: m?.cols ?? 1 };
+                const paths = files.get(key);
+                return (
+                  <td key={c} data-cell={key} rowSpan={span.rows > 1 ? span.rows : undefined} colSpan={span.cols > 1 ? span.cols : undefined}
+                    className={drop === key ? "drop" : undefined}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return;
+                      if (e.shiftKey && sel) { e.preventDefault(); setSel({ ...sel, r1: r, c1: c }); }
+                      else setSel({ r0: r, c0: c, r1: r, c1: c });
                     }}
-                  />
-                </td>
-              ))}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      if (!area || !inArea(area, r, c)) setSel({ r0: r, c0: c, r1: r, c1: c });
+                      const w = wrap.current!.getBoundingClientRect();
+                      setMenu({ x: Math.max(0, Math.min(e.clientX - w.left, w.width - 214)), y: e.clientY - w.top + 2, r, c });
+                    }}
+                    onDragOver={(e) => { if (!e.dataTransfer.types.includes("Files")) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (drop !== key) setDrop(key); }}
+                    onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop((d) => (d === key ? null : d)); }}
+                    onDrop={(e) => {
+                      if (!e.dataTransfer.files.length) return;
+                      e.preventDefault();
+                      setDrop(null);
+                      void attach(r, c, Array.from(e.dataTransfer.files));
+                    }}
+                  >
+                    <Grow
+                      className="page-input page-cell"
+                      value={cell}
+                      maxLength={LIMITS.cell}
+                      aria-label={`Row ${r + 1}, column ${c + 1}`}
+                      onChange={(e) => set(r, c, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Tab") return;
+                        // Tab and Shift+Tab move between cells; Tab on the last cell adds a row, like Notion.
+                        e.preventDefault();
+                        const i = visible.findIndex(([y, x]) => y === r && x === c) + (e.shiftKey ? -1 : 1);
+                        if (i >= visible.length) addRow();
+                        else if (i >= 0) focusCell(...visible[i]);
+                      }}
+                    />
+                    {paths && <CellFiles paths={paths} onRemove={(p) => run((b) => detachFromCell(b, r, c, p))} />}
+                    {c + span.cols < cols && (
+                      <span className="page-col-grip" aria-hidden="true" title="Drag to resize · double-click for automatic"
+                        onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                        onPointerDown={(e) => dragCol(e, c + span.cols - 1)}
+                        onDoubleClick={() => run(() => ({ colWidths: undefined }))} />
+                    )}
+                    <span className="page-row-grip" aria-hidden="true" title="Drag to set the row height · double-click for automatic"
+                      onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                      onPointerDown={(e) => dragRow(e, r + span.rows - 1)}
+                      onDoubleClick={() => run((b) => {
+                        const h = (b.rowHeights ?? b.rows!.map(() => null)).map((x, i) => (i === r + span.rows - 1 ? null : x));
+                        return { rowHeights: h.some((x) => x !== null) ? h : undefined };
+                      })} />
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>
       </table>
-      <button className="page-table-add page-table-add-row" title="Add a row" aria-label="Add a row" disabled={rows.length >= 50} onClick={addRow}>+</button>
-      <button className="page-table-add page-table-add-col" title="Add a column" aria-label="Add a column" disabled={cols >= 10}
-        onClick={() => edit({ rows: rows.map((r) => [...r, ""]) })}>+</button>
+      {box && <div className="page-table-sel" style={box} aria-hidden="true" />}
+      {menu && area && (
+        <CellMenu at={menu} block={block} area={inArea(area, menu.r, menu.c) ? area : cellAt(block, menu.r, menu.c)}
+          onClose={() => setMenu(null)} run={act} />
+      )}
+      <button className="page-table-add page-table-add-row" title="Add a row" aria-label="Add a row" disabled={R >= LIMITS.rows} onClick={addRow}>+</button>
+      <button className="page-table-add page-table-add-col" title="Add a column" aria-label="Add a column" disabled={cols >= LIMITS.cols}
+        onClick={() => run((b) => insertCol(b, b.rows![0].length))}>+</button>
     </div>
   );
 }
@@ -654,9 +969,30 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
   const [menu, setMenu] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null);
   const [dropping, setDropping] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  // ⌘Z / ⇧⌘Z on the full Page undo and redo your page edits (typing in a cell included).
+  useEffect(() => {
+    if (compact || !doc.undo || !doc.redo) return;
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "z") return;
+      const t = document.activeElement;
+      if (t && t !== document.body && !root.current?.contains(t)) return;
+      e.preventDefault();
+      if (e.shiftKey) doc.redo!(); else doc.undo!();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [compact, doc.undo, doc.redo]);
   if (!page) return <div className="page-loading">Loading the page…</div>;
   const blocks = page.blocks;
   const focusOn = (id: string) => setFocus({ id, n: Date.now() });
+  /** One undoable change to a block, worked out from its latest version. */
+  const change = (blockId: string, fn: (b: Block) => Partial<Block>) =>
+    edit((p) => {
+      const cur = p.blocks.find((x) => x.id === blockId);
+      if (!cur) throw new Error("That block was removed. Read the page again.");
+      return [{ op: "update", id: blockId, patch: fn(cur) }];
+    });
   const id = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
   function add(after: string | null | undefined, block: Partial<Block> & { type: BlockType }, withMenu = false) {
@@ -696,16 +1032,18 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
     setMenu(null);
     const i = blocks.indexOf(b), rows = b.rows ?? [];
     const patch = (p: Partial<Block>) => edit([{ op: "update", id: b.id, patch: p }]);
+    const table = (fn: (t: Block) => Partial<Block>) => change(b.id, fn);
     if (a === "dup") { const { id: _i, by: _b, agent: _a, editedBy: _e, updatedAt: _u, ...rest } = b; add(b.id, rest); }
     else if (a === "up") edit([{ op: "move", id: b.id, after: i > 1 ? blocks[i - 2].id : null }]);
     else if (a === "down") edit([{ op: "move", id: b.id, after: blocks[i + 1].id }]);
     else if (a === "delete") edit([{ op: "remove", id: b.id }]);
     else if (a === "numbers") patch({ ordered: !b.ordered });
     else if (a === "header") patch({ header: !b.header });
-    else if (a === "row") patch({ rows: [...rows, Array(rows[0].length).fill("")] });
-    else if (a === "col") patch({ rows: rows.map((r) => [...r, ""]) });
-    else if (a === "-row") patch({ rows: rows.slice(0, -1) });
-    else if (a === "-col") patch({ rows: rows.map((r) => r.slice(0, -1)) });
+    else if (a === "wide") patch({ width: b.width === "wide" ? undefined : "wide" });
+    else if (a === "row") table((t) => insertRow(t, t.rows!.length));
+    else if (a === "col") table((t) => insertCol(t, t.rows![0].length));
+    else if (a === "-row") table((t) => removeRow(t, t.rows!.length - 1));
+    else if (a === "-col") table((t) => removeCol(t, t.rows![0].length - 1));
     else if (a === "link") {
       const words = blockText(b).split("\n")[0].slice(0, 60);
       void navigator.clipboard?.writeText(`NamiCut Page block ${b.id}${words ? ` (“${words}”)` : ""} in project ${projectId}`);
@@ -724,15 +1062,18 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
     }
   }
   const empty = !blocks.length;
-  const cls = (b: Block) => `page-block page-block-${b.type}${b.type === "heading" ? ` page-block-h${b.level}` : ""}`;
+  const cls = (b: Block) =>
+    `page-block page-block-${b.type}${b.type === "heading" ? ` page-block-h${b.level}` : ""}${b.type === "table" && b.width === "wide" && !compact ? " page-block-wide" : ""}`;
   return (
     <div
+      ref={root}
       className={`page-editor ${compact ? "page-compact" : ""} ${dropping ? "dropping" : ""}`}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDropping(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDropping(false); }}
       onDrop={(e) => {
         setDropping(false);
-        if (!e.dataTransfer.files.length) return;
+        // A drop on a table cell was taken by the cell.
+        if (!e.dataTransfer.files.length || e.defaultPrevented) return;
         e.preventDefault();
         void dropFiles(e.dataTransfer.files, drag?.over ?? blocks.at(-1)?.id);
       }}
@@ -789,7 +1130,9 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
               projectId={projectId}
               compact={compact}
               focus={focus?.id === b.id ? focus.n : 0}
-              edit={(patch) => edit([{ op: "update", id: b.id, patch }])}
+              edit={(patch) => edit([{ op: "update", id: b.id, patch }], b.id)}
+              change={(fn) => change(b.id, fn)}
+              onError={setError}
               onEnter={() => add(b.id, { type: "text", text: "" })}
               onEmptyBack={() => {
                 const prev = blocks[i - 1];

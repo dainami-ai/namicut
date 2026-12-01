@@ -13,8 +13,12 @@
 }
 .project-page-doc {
   min-width: 0;
-  max-width: 740px;
   padding-left: 52px; /* room for the + and ⋮⋮ handles */
+}
+/* The page reads at 688 px (740 with the handles); a wide table takes the whole column up to the Details card. */
+.project-page-doc > :not(.page-editor),
+.project-page-doc .page-editor > :not(.page-block-wide) {
+  max-width: 688px;
 }
 .page-title {
   font-size: 20px;
@@ -199,7 +203,7 @@ button.page-app-add:hover:not(:disabled) {
 .page-block-h1 { padding-top: 18px; --g: 21px; }
 .page-block-h3 { padding-top: 10px; --g: 10px; }
 .page-block-callout { --g: 16px; }
-.page-block-table { --g: 10px; padding-bottom: 20px; }
+.page-block-table { --g: 9px; padding-bottom: 20px; }
 .page-block-link { --g: 12px; }
 .page-block-divider { --g: 4px; }
 .page-block.drop-before { box-shadow: inset 0 2px 0 #ef6461; }
@@ -386,6 +390,7 @@ button.page-app-add:hover:not(:disabled) {
   line-height: 18px;
 }
 .page-table td {
+  position: relative;
   border: 1px solid #ffffff17;
   padding: 7px 10px;
   vertical-align: top;
@@ -432,6 +437,130 @@ button.page-app-add:hover:not(:disabled) {
 .page-block-table:hover .page-table-add,
 .page-block-table:focus-within .page-table-add {
   opacity: 1;
+}
+/* Resize grips: invisible 7 px strips centred on a column's right border or a row's bottom border; coral on hover/drag. */
+.page-col-grip,
+.page-row-grip {
+  position: absolute;
+  z-index: 2;
+}
+.page-col-grip {
+  top: -1px;
+  bottom: -1px;
+  right: -4px;
+  width: 7px;
+  cursor: col-resize;
+}
+.page-row-grip {
+  left: -1px;
+  right: -1px;
+  bottom: -4px;
+  height: 7px;
+  cursor: row-resize;
+}
+.page-col-grip::after,
+.page-row-grip::after {
+  content: "";
+  position: absolute;
+  background: #ef6461;
+  opacity: 0;
+}
+.page-col-grip::after { top: 0; bottom: 0; left: 2.5px; width: 2px; }
+.page-row-grip::after { left: 0; right: 0; top: 2.5px; height: 2px; }
+.page-col-grip:hover::after,
+.page-row-grip:hover::after,
+.page-col-grip:active::after,
+.page-row-grip:active::after {
+  opacity: 1;
+}
+.page-table-wrap.resizing,
+.page-table-wrap.resizing * {
+  cursor: inherit;
+  user-select: none;
+}
+/* A selection of 2+ cells, and a cell a file is being dropped on */
+.page-table-sel {
+  position: absolute;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px #ef6461;
+  background: #ef64610d;
+}
+.page-table td.drop {
+  outline: 1px dashed #ef6461;
+  outline-offset: -2px;
+  background: #ef64610d;
+}
+.page-editor.dropping:has(td.drop) {
+  outline: none;
+}
+/* Files in a cell: chips under its text */
+.page-cell-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.page-chip.page-cell-chip {
+  gap: 0;
+  height: 24px;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  font-size: 11px;
+}
+.page-cell-chip button {
+  min-height: 0;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #dcdcdc;
+  font-size: 11px;
+}
+.page-cell-chip-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 4px 0 8px !important;
+}
+.page-cell-chip-open > span:first-child {
+  flex: none;
+  width: 10px;
+  color: #9a9a9a;
+  text-align: center;
+}
+.page-cell-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-cell-chip-x {
+  flex: none;
+  width: 20px;
+  color: #8a8a8a !important;
+  font-size: 13px !important;
+}
+.page-cell-chip button:hover {
+  background: #ffffff0d;
+  color: #fff !important;
+}
+/* Right-click menu on a cell */
+.page-cell-menu {
+  width: 210px;
+}
+.page-cell-ask {
+  margin: 0;
+  padding: 6px 8px 8px;
+  color: #e6e6e6;
+  line-height: 1.5;
+}
+.page-cell-ask small {
+  display: block;
+  margin-top: 2px;
+  color: #808080;
+  font-size: 11px;
 }
 
 /* Toggle */
@@ -819,7 +948,10 @@ button.page-app-add:hover:not(:disabled) {
   line-height: 17px;
   color: #8f8f8f;
 }
-.page-crow:not(:focus-within) .page-crow-more.empty {
+.page-editor .page-crow textarea.page-input.page-crow-section {
+  font-weight: 600;
+}
+.page-crow:not(:focus-within) :is(.page-crow-more, .page-crow-section).empty {
   display: none;
 }
 .page-compact .page-media img.thumb {
@@ -858,6 +990,16 @@ button.page-app-add:hover:not(:disabled) {
   min-height: 0;
   font-size: inherit;
   border-radius: 0;
+}
+/* …except the other cells of a table row, which stay small and grey under the main one. */
+.editor-theme .inspector .page-editor .page-crow textarea.page-input.page-crow-more {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 17px;
+  color: #8f8f8f;
+}
+.editor-theme .inspector .page-editor .page-crow .page-cell-files {
+  margin-top: 4px;
 }
 .editor-theme .inspector .page-editor :is(.page-gutter > button, .page-mini, .page-add-end, .page-caret) {
   min-height: 0;

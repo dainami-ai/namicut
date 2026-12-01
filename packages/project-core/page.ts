@@ -323,7 +323,8 @@ export function applyPageOps(page: Page, ops: PageOp[], author: Author, now = ne
     if (op?.op === "add") {
       const id = op.block?.id ?? newId();
       if (blocks.some((b) => b.id === id)) throw new Error(`Block id already used: ${id}`);
-      insertAfter(op.after, stamp(cleanBlock({ ...op.block, id, by: author.by, updatedAt: now }), author, now, true));
+      // A new table gets its row ids now, so later saves and undo see the same ids.
+      insertAfter(op.after, stamp(cleanBlock(alignRowIds(undefined, { ...op.block, id, by: author.by, updatedAt: now })), author, now, true));
     } else if (op?.op === "update") {
       const i = at(op.id);
       const { id: _id, by: _by, agent: _agent, editedBy: _ed, updatedAt: _u, type, ...patch } = op.patch || ({} as Partial<Block>);
@@ -432,7 +433,7 @@ function done(b: Block, g: Grid): TablePatch {
   return patch;
 }
 /** Widths that add up to 1 with none under the minimum, keeping the others' proportions. */
-function fitWidths(ws: number[]): number[] {
+export function fitWidths(ws: number[]): number[] {
   let w = ws.map((x) => Math.max(x, 0));
   const fixed = new Set<number>();
   for (let pass = 0; pass <= w.length; pass++) {
@@ -456,6 +457,19 @@ const covers = (m: Merge, r: number, c: number) => r >= m.r && r < m.r + m.rows 
 const joinText = (parts: string[]) => parts.filter((t) => t.trim()).join("\n\n");
 const lineName = (axis: Axis, i: number) => `${axis === "r" ? "Row" : "Column"} ${i + 1}`;
 
+/** The rectangle from one cell to another, grown so no merged area sticks out of it (like a spreadsheet). */
+export function selectionArea(b: Block, r0: number, c0: number, r1: number, c1: number): Merge {
+  let top = Math.min(r0, r1), left = Math.min(c0, c1), bottom = Math.max(r0, r1), right = Math.max(c0, c1);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const m of b.merges ?? []) {
+      if (m.r > bottom || m.r + m.rows - 1 < top || m.c > right || m.c + m.cols - 1 < left) continue;
+      const t = Math.min(top, m.r), l = Math.min(left, m.c), bt = Math.max(bottom, m.r + m.rows - 1), rt = Math.max(right, m.c + m.cols - 1);
+      if (t !== top || l !== left || bt !== bottom || rt !== right) { top = t; left = l; bottom = bt; right = rt; grew = true; }
+    }
+  }
+  return { r: top, c: left, rows: bottom - top + 1, cols: right - left + 1 };
+}
 /** The visible cell covering row r, column c: a merged area, or the cell itself. */
 export function cellAt(b: Block, r: number, c: number): Merge {
   const m = (b.merges ?? []).find((m) => covers(m, r, c));

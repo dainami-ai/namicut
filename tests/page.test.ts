@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import {
   applyPageOps, mergePage, validatePage, emptyPage, convertBlock, starter, pageSchema, cleanBlock, blockText,
-  insertRow, removeRow, insertCol, removeCol, moveRow, mergeCells, unmergeCells, attachToCell, detachFromCell, cellAt,
+  insertRow, removeRow, insertCol, removeCol, moveRow, mergeCells, unmergeCells, attachToCell, detachFromCell, cellAt, selectionArea, fitWidths,
   type Page, type Block, type TablePatch,
 } from "../packages/project-core/page";
 import { readPage, savePage, editPage, addPageFile, pageFile } from "../packages/project-core/project-home";
@@ -390,4 +390,28 @@ test("page tools: agents are told about table v2", () => {
   for (const word of ["merges", "files", "colWidths", "rowHeights", "wide", "50,000", "200 rows"]) assert.ok(write.includes(word), word);
   assert.doesNotMatch(write, /max 50x10/);
   assert.match(AGENT_GUIDE, /keep merges and files/);
+});
+
+test("table helpers: a selection grows to whole merged cells; widths always fit", () => {
+  const b0 = tb();
+  const b = use(b0, mergeCells(b0, { r: 1, c: 0, rows: 3, cols: 1 }));
+  assert.deepEqual(selectionArea(b, 2, 1, 2, 0), { r: 1, c: 0, rows: 3, cols: 2 });
+  assert.deepEqual(selectionArea(b, 4, 2, 4, 1), { r: 4, c: 1, rows: 1, cols: 2 });
+  const w = fitWidths([0.5, 0.01, 0.6]);
+  assert.ok(w.every((x) => x >= 0.04) && Math.abs(w.reduce((a, x) => a + x, 0) - 1) < 0.001);
+});
+
+test("page undo: a table added by an agent can be resized, undone and redone through saves", async (t) => {
+  const dir = await folder(t);
+  const rt = (p: Page) => validatePage(JSON.parse(JSON.stringify(p)));
+  const s0 = await editPage(dir, [{ op: "add", block: { id: "t", type: "table", rows: [["a", "b"], ["c", "d"]] } }], 0, claude);
+  assert.equal(s0.blocks[0].rowIds?.length, 1, "a new table gets row ids straight away");
+  const s1 = applyPageOps(s0, [{ op: "update", id: "t", patch: { colWidths: [0.3, 0.7] } }], user);
+  const l1 = await savePage(dir, s1, s0.version);
+  const undone = mergePage(s1, s0, l1)!;
+  const l2 = await savePage(dir, undone, l1.version);
+  assert.equal(l2.blocks[0].colWidths, undefined);
+  const redone = mergePage(s0, s1, rt(l2));
+  assert.ok(redone, "redo must not see the server's row ids as someone else's change");
+  assert.deepEqual(redone!.blocks[0].colWidths, [0.3, 0.7]);
 });
