@@ -39,6 +39,7 @@ import { deliverProvider, pollProvider, nextCheck, previewRequest as providerPre
 import { buildPayload, sentApps, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
 import { readPosts, recordPost } from "../../packages/project-core/project-home";
 import type { PageApp } from "../../packages/project-core/page";
+import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
@@ -1119,6 +1120,13 @@ async function dispatch(
         author: agent ? { kind: "agent", client: ctx.client || "Agent", sessionId: ctx.owner } : { kind: "user" },
         summary: typeof a.summary === "string" ? a.summary : "First cut",
       });
+    }
+    case "parts": {
+      if (agent) throw new Error("Not available to agents");
+      if (!store.project) return emptyParts();
+      const projectId = String(a.projectId || "");
+      const dir = projectId && projectId !== store.project.id ? await store.directoryFor(projectId) : store.directory;
+      return readParts(dir);
     }
     case "page":
     case "pageRead": {

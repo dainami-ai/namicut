@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createProject, apply, ticks, timelineWords, type Asset, type Project } from "../packages/project-core/index";
 import { emptyPage, type Page } from "../packages/project-core/page";
-import { emptyParts, type Part, type PartsFile } from "../packages/project-core/parts";
+import { emptyParts, readParts, saveParts, type Part, type PartsFile } from "../packages/project-core/parts";
 import {
   partTimelinePieces,
   activePartAt,
@@ -279,4 +282,25 @@ test("parts formatting: time, pick summary, and graphics resolution", () => {
   assert.equal(resolved[0].duration, m.duration);
   assert.equal(resolved[1].name, "missing-id");
   assert.equal(resolved[1].duration, null);
+});
+
+test("parts read-only load: old project without parts.nami.json stays untouched and populated parts map cleanly", async (t) => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-parts-ro-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const empty = await readParts(dir);
+  assert.deepEqual(empty, emptyParts());
+  await assert.rejects(fs.stat(path.join(dir, "parts.nami.json")));
+
+  const saved = await saveParts(
+    dir,
+    { film: "film-1", parts: [makePart("p1", 5, 20, { section: "Intro", status: "needs-user" })] },
+    0,
+  );
+  const loaded = await readParts(dir);
+  assert.equal(loaded.version, saved.version);
+  assert.equal(loaded.parts[0].status, "needs-user");
+  const pieces = partTimelinePieces(makeFilmProject(60), loaded);
+  assert.equal(pieces.length, 1);
+  assert.equal(pieces[0].start, ticks(5));
+  assert.equal(pieces[0].end, ticks(20));
 });
