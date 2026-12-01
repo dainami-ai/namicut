@@ -39,6 +39,7 @@ import "./native-ocr.test";
 import "./source-indexer.test";
 import "./source-tools.test";
 import "./measured-silence.test";
+import "./first-cut.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";
