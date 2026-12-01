@@ -18,6 +18,12 @@ const extensions = /\.(?:html|css|js|png|jpe?g|webp|svg|woff2?|ttf|otf|mp4|webm|
 const textFile = /\.(?:html|css|js|json)$/i;
 const encode = (s: string) => s.split("/").map(encodeURIComponent).join("/");
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
+/** Hard-link our own immutable copy when the disk allows it; otherwise copy it (network and cloud drives such as Nami Cloud
+ * cannot hard-link). An existing target (EEXIST) still reaches the caller. */
+async function linkOrCopy(from: string, to: string) {
+  try { await fs.link(from, to); }
+  catch (error: any) { if (error.code === "EEXIST") throw error; await fs.copyFile(from, to, constants.COPYFILE_EXCL); }
+}
 const imageFile = /\.(?:png|jpe?g|webp|svg)$/i;
 const VARIABLE_TYPES = ["string", "number", "boolean", "color", "enum", "image"];
 /** An image a graphic can show: a relative path inside the graphic, or (before pinning) a project image `asset:<id>`. */
@@ -62,7 +68,7 @@ export async function pinProjectImages(m: Motion, parameters: Motion["parameters
       try {
         await fs.copyFile(asset.file, temp, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
         const digest = createHash("sha256"); for await (const chunk of createReadStream(temp)) digest.update(chunk);
-        try { await fs.link(temp, target); } catch (error: any) { if (error.code !== "EEXIST") throw error; }
+        try { await linkOrCopy(temp, target); } catch (error: any) { if (error.code !== "EEXIST") throw error; }
         pkg.files.push({ path: relative, hash: digest.digest("hex"), bytes: (await fs.stat(temp)).size });
       } finally { await fs.rm(temp, { force: true }); }
     }
@@ -161,9 +167,9 @@ export async function loadSourcePackage(options: {
         if(after.size!==stat.size||after.mtimeMs!==stat.mtimeMs||after.ino!==stat.ino)throw new Error(`Source changed while importing: ${relative}. Retry once it finishes updating.`);
         const digest=createHash("sha256");for await(const chunk of createReadStream(temporary))digest.update(chunk);
         const hash=digest.digest("hex"),blob=path.join(blobs,hash);
-        try {await fs.link(temporary,blob);}catch(error:any){if(error.code!=="EEXIST")throw error;}
+        try {await linkOrCopy(temporary,blob);}catch(error:any){if(error.code!=="EEXIST")throw error;}
         // Link only to our own immutable copy, never to original media.
-        await fs.link(blob,target);
+        await linkOrCopy(blob,target);
         files.set(relative,{path:relative,bytes:stat.size,hash});
       } finally {await fs.rm(temporary,{force:true});}
       return;
@@ -276,7 +282,7 @@ export async function pinVariableAssets(m:Motion, parameters:Motion["parameters"
       await fs.copyFile(original,temp,constants.COPYFILE_EXCL|constants.COPYFILE_FICLONE);
       const digest=createHash("sha256");for await(const chunk of createReadStream(temp))digest.update(chunk);
       const hash=digest.digest("hex");
-      try {await fs.link(temp,target);}catch(error:any){
+      try {await linkOrCopy(temp,target);}catch(error:any){
         if(error.code!=="EEXIST")throw error;
         const existing=createHash("sha256");for await(const chunk of createReadStream(await confined(directory,target)))existing.update(chunk);
         if(existing.digest("hex")!==hash)throw new Error(`Pinned media already has a different version: ${value}. Update the component source explicitly.`);

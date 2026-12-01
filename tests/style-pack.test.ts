@@ -240,3 +240,16 @@ test("style pack tools: agents are told how to use a style pack", () => {
   assert.ok(tool && /expectedDigest/.test(JSON.stringify(tool.inputSchema)));
   assert.match(AGENT_GUIDE, /style\.parts/); assert.match(AGENT_GUIDE, /editor_style_prefs/); assert.match(AGENT_GUIDE, /ask/i);
 });
+
+test("graphics load where hard links are not supported (Nami Cloud) by copying instead", async t => {
+  const f = await imageGraphic(t);
+  const link = fs.link;
+  (fs as any).link = async () => { const e: any = new Error("Unknown system error -72"); e.errno = -72; e.code = "Unknown system error -72"; throw e; };
+  t.after(() => { (fs as any).link = link; });
+  const m = await loadSourcePackage({ entry: path.join(f.src, "index.html"), projectRoot: f.src, destination: f.dest, roots: [{ id: "s", name: "S", path: f.src }] });
+  const pinned = path.join(f.dest, "motion-sources", m.package!.id, "assets/bot.png");
+  assert.deepEqual(await fs.readFile(pinned), png);
+  const own = path.join(f.base, "logo.png"); await fs.writeFile(own, png);
+  const r = await pinProjectImages(m, { mascot: "asset:logo" }, f.dest, async () => ({ file: own, kind: "image" }));
+  assert.ok((await fs.stat(path.join(f.dest, "motion-sources", m.package!.id, r.parameters.mascot as string))).isFile());
+});
