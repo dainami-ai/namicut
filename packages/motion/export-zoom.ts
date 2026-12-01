@@ -11,7 +11,7 @@ import { uid } from "../project-core/index";
 import { cursorStyleOf, pixelsPerPoint, ringShape, RING_SECONDS, PRESS_SCALE, type CursorTrack, type CursorType } from "../project-core/cursor-data";
 import { CURSOR_ART, ringSVG } from "../project-core/cursor-art";
 import { cursorTrack, timelineCursor, zoomStateAt, zoomedCrop } from "../project-core/zooms";
-import { layoutStateAt, defaultBubble, isPortrait } from "../project-core/layout-kinds";
+import { layoutStateAt, bubbleAnchor, isPortrait } from "../project-core/layout-kinds";
 
 /** Output frame indices [first, end) of a piece on the export's frame grid (frame k at offset + k/fps). */
 export function pieceFrames(start: number, end: number, offset: number, fps: number) {
@@ -240,7 +240,7 @@ export function planCameraEffects(o: {
   if (!p.zooms?.length) return null;
   const { first, end } = pieceFrames(o.start, o.end, offset, fps);
   const state = layoutStateAt(p, o.start, 0, false);
-  const a = state?.options.position || defaultBubble(isPortrait(p.canvas));
+  const a = bubbleAnchor(state?.options || {}, p.layoutStyle, isPortrait(p.canvas));
   const Sw = o.layer.w, Sh = o.layer.h;
   // Anchor in layer pixels, and the padded canvas the crop moves on (room for shrinking to 0.75).
   const Ax = o.box.x - o.layer.x + a.x * o.box.w, Ay = o.box.y - o.layer.y + a.y * o.box.h;

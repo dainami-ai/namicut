@@ -98,7 +98,7 @@ export async function readLibraryStyle(workspace:string,id:string) {
 export async function pinLibraryStyle(workspace:string,id:string,projectRoot:string):Promise<GuidancePin> {
   return pinGuidance(await readLibraryStyle(workspace,id),projectRoot);
 }
-export async function pinGuidance(style: Awaited<ReturnType<typeof readLibraryStyle>> & {requirements?:Requirement[]},projectRoot:string):Promise<GuidancePin> {
+export async function pinGuidance(style: Pick<Awaited<ReturnType<typeof readLibraryStyle>>,"item"|"guide"|"text"|"files"> & {requirements?:Requirement[]},projectRoot:string):Promise<GuidancePin> {
   const files=style.files.map(({source,...f})=>f);
   const metadata=JSON.stringify({name:style.item.name,guide:style.guide,files,...(style.requirements?{requirements:style.requirements}:{}),...(style.item.provenance?{provenance:style.item.provenance}:{})});
   const digest=hash(metadata), directory=`library-pins/${digest}`;

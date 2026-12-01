@@ -87,3 +87,61 @@ test("style pack: a part over 1 MB or not JSON is refused", async t => {
   const bad = await pack(t, {}, async w => w("styles/candy/1.0.0/kit.json", "{not json"));
   await assert.rejects(readLibraryStyle(bad.workspace, bad.style.id), /kit\.json is not valid JSON/);
 });
+
+import { apply, createProject } from "../packages/project-core";
+import { computeLayout } from "../packages/project-core/layout-kinds";
+import { screenLookCommand } from "../packages/project-core/screen-look";
+
+const candyLook = {
+  schema: "namicut.screen-look/1", id: "candy-screen", version: "1.0.0",
+  apply: {
+    layoutStyle: { padding: 0.022, cameraShape: "rounded", cameraSize: 1.2, screenRadius: 0.0073, cameraRadius: 0.13, bubbleAt: { x: 1, y: 0.923 }, bubbleMargin: 0.014 },
+    gradient: { type: "radial", angle: 0, center: { x: 0.85, y: 0 }, stops: [{ color: "#FA3F22", position: 0 }, { color: "#FC543C", position: 0.15 }, { color: "#F98A56", position: 0.3 }, { color: "#FB216C", position: 0.85 }, { color: "#9D128B", position: 1 }] },
+    zoomStyle: { defaultLevel: 1.4, shrinkCamera: false },
+  },
+};
+
+test("screen look: applies layout, background and zoom in one step and undo restores them", () => {
+  let p = createProject();
+  p = apply(p, { type: "layoutStyle", value: { padding: 0.05, cameraSize: 0.8 } }, p.revision);
+  p = apply(p, { type: "zoomStyle", value: { defaultLevel: 2.5 } }, p.revision);
+  p.canvas.wallpaperId = null;
+  const before = structuredClone({ layoutStyle: p.layoutStyle, canvas: p.canvas, zoomStyle: p.zoomStyle });
+  const command = screenLookCommand(candyLook, { styleId: "candy", version: "1.0.0" });
+  const q = apply(p, command, p.revision);
+  assert.equal(q.revision, p.revision + 1);
+  assert.equal(q.layoutStyle!.padding, 0.022); assert.equal(q.layoutStyle!.screenRadius, 0.0073); assert.deepEqual(q.layoutStyle!.bubbleAt, { x: 1, y: 0.923 });
+  assert.equal(q.canvas.gradient!.type, "radial"); assert.equal(q.canvas.wallpaperSet ?? null, null); assert.equal(q.canvas.backgroundAssetId ?? null, null);
+  assert.equal(q.zoomStyle!.defaultLevel, 1.4); assert.equal(q.zoomStyle!.shrinkCamera, false);
+  // The command is pure: the earlier project is unchanged (this is what undo restores).
+  assert.deepEqual({ layoutStyle: p.layoutStyle, canvas: p.canvas, zoomStyle: p.zoomStyle }, before);
+});
+
+test("screen look: invalid values are refused", () => {
+  const p = createProject();
+  const bad = (layoutStyle: any, extra: any = {}) => screenLookCommand({ ...candyLook, apply: { ...candyLook.apply, layoutStyle: { ...candyLook.apply.layoutStyle, ...layoutStyle }, ...extra } });
+  assert.throws(() => apply(p, bad({ screenRadius: 0.2 }), p.revision), /Invalid layout style/);
+  assert.throws(() => apply(p, bad({ bubbleAt: { x: 2, y: 0 } }), p.revision), /Invalid layout style/);
+  assert.throws(() => apply(p, bad({ cameraRadius: 0.9 }), p.revision), /Invalid layout style/);
+  assert.throws(() => apply(p, bad({}, { gradient: { type: "linear", angle: 0, stops: [{ color: "#000000", position: 0 }] } }), p.revision), /gradient/i);
+  assert.throws(() => screenLookCommand({ schema: "namicut.screen-look/1" }), /no settings to apply/);
+  assert.throws(() => apply(p, bad({ unknownThing: 1 }), p.revision), /Invalid layout style/);
+});
+
+test("screen look: Neon Candy geometry matches her measured frame at 4K", () => {
+  const W = 3840, H = 2160, style: any = candyLook.apply.layoutStyle;
+  const f = computeLayout("bubble", {}, style, W, H, { screen: 1.6 });
+  const near = (a: number, b: number, tol: number, what: string) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
+  near(f.screen.x, 278, 0.005 * W, "screen x"); near(f.screen.y, 48, 0.005 * H, "screen y"); near(f.screen.w, 3284, 0.005 * W, "screen w");
+  near(f.camera.w, 706, 0.005 * W, "bubble side"); near(f.camera.x + f.camera.w, 3786, 0.005 * W, "bubble right"); near(f.camera.y, 1302, 0.005 * H, "bubble top");
+  near(f.screen.r, 28, 3, "screen radius"); near(f.camera.r / f.camera.w, 0.13, 0.01, "bubble radius share");
+});
+
+test("screen look: layouts without the new fields are unchanged", () => {
+  const W = 1920, H = 1080;
+  const f = computeLayout("bubble", {}, { padding: 0.065 }, W, H, { screen: 16 / 9 });
+  assert.deepEqual(f, computeLayout("bubble", {}, { padding: 0.065, screenRadius: undefined, cameraRadius: undefined, bubbleAt: undefined, bubbleMargin: undefined } as any, W, H, { screen: 16 / 9 }));
+  assert.equal(Math.round(f.screen.r * 100) / 100, Math.round(0.0095 * 1920 * 100) / 100);
+  assert.equal(Math.round(f.camera.r / f.camera.w * 100) / 100, 0.22);
+  assert.equal(Math.round(f.camera.x + f.camera.w), Math.round(W - 0.022 * W));
+});

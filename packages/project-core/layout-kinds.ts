@@ -18,6 +18,14 @@ export type LayoutStyle = {
   /** Point of the camera picture (0..1) kept in frame when it is cropped: the face. */
   cameraFocus?: { x: number; y: number };
   auto?: boolean;
+  /** Screen corner radius as a share of the canvas's long side (0..0.05). Absent: 0.0095. */
+  screenRadius?: number;
+  /** Rounded bubble corner radius as a share of its side (0..0.5). Absent: 0.22. */
+  cameraRadius?: number;
+  /** Where the bubble sits when a section does not say (0..1 across the free space). Absent: the default spot. */
+  bubbleAt?: { x: number; y: number };
+  /** Space between the bubble and the canvas edge, as a share of the width (0..0.1). Absent: 0.022 (portrait 0.05). */
+  bubbleMargin?: number;
 };
 export const DEFAULT_CAMERA_FOCUS = { x: 0.5, y: 0.4 };
 /** Per-section options. Absent means the default for the kind and canvas. */
@@ -60,6 +68,10 @@ export function bubbleSpots(portrait: boolean) {
   return spots;
 }
 export const defaultBubble = (portrait: boolean) => (portrait ? { x: 0.5, y: 0.55 } : { x: 1, y: 1 });
+/** The bubble's spot: the section's own, else the project look's, else the default. */
+export const bubbleAnchor = (options: LayoutOptions, style: LayoutStyle | undefined, portrait: boolean) => options.position || style?.bubbleAt || defaultBubble(portrait);
+/** The bubble's distance from the canvas edge in pixels. */
+export const bubbleEdge = (style: LayoutStyle | undefined, W: number, portrait: boolean) => (style?.bubbleMargin ?? (portrait ? 0.05 : 0.022)) * W;
 
 /** The geometry of one layout kind, never hard-coded rectangles. */
 export function computeLayout(
@@ -79,7 +91,7 @@ export function computeLayout(
     // Shadow strength travels on the box only while it is fading in (absent = full).
     fade = k < 1 && padding > 0 ? { e: k } : {},
     sa = aspects.screen || 16 / 9,
-    R = 0.0095 * Math.max(W, H);
+    R = (style.screenRadius ?? 0.0095) * Math.max(W, H);
   const fitted = (aspect: number, r: number): Box => {
     let h = H - 2 * Math.round(padding * H), w = h * aspect;
     const maxW = W - 2 * Math.round((padding * W * 12) / 13);
@@ -98,12 +110,12 @@ export function computeLayout(
   const bubble = (): Box => {
     const size = clamp(style.cameraSize ?? 1, SIZE_RANGE[0], SIZE_RANGE[1]);
     const s = Math.min(0.9 * Math.min(W, H), (portrait ? 0.42 * W : 0.27 * H) * size);
-    const e = (portrait ? 0.05 : 0.022) * W;
-    const a = options.position || defaultBubble(portrait);
+    const e = bubbleEdge(style, W, portrait);
+    const a = bubbleAnchor(options, style, portrait);
     return {
       x: e + clamp(a.x, 0, 1) * (W - 2 * e - s),
       y: e + clamp(a.y, 0, 1) * (H - 2 * e - s),
-      w: s, h: s, r: style.cameraShape === "circle" ? s / 2 : s * 0.22, o: 1,
+      w: s, h: s, r: style.cameraShape === "circle" ? s / 2 : s * (style.cameraRadius ?? 0.22), o: 1,
     };
   };
   const hide = (b: Box): Box => ({ x: b.x + b.w * 0.2, y: b.y + b.h * 0.2, w: b.w * 0.6, h: b.h * 0.6, r: b.r * 0.6, o: 0 });
@@ -235,7 +247,7 @@ function withCameraEffects(p: Project, time: number, state: LayoutState): Layout
   const zoomed = style.shrinkCamera ? zoomStateAt(p, time).zoomed : 0;
   const hide = cameraHideAt(p, time, hideSampler(p));
   if (zoomed <= 1e-4 && hide >= 1 - 1e-4) return state;
-  const b = state.frame.camera, a = state.options.position || defaultBubble(isPortrait(p.canvas)), k = 1 - 0.2 * zoomed;
+  const b = state.frame.camera, a = bubbleAnchor(state.options, p.layoutStyle, isPortrait(p.canvas)), k = 1 - 0.2 * zoomed;
   const ax = b.x + a.x * b.w, ay = b.y + a.y * b.h;
   const camera = { x: ax - a.x * b.w * k, y: ay - a.y * b.h * k, w: b.w * k, h: b.h * k, r: b.r * k, o: b.o * hide };
   return { ...state, frame: { ...state.frame, camera }, gliding: state.gliding };
@@ -356,7 +368,7 @@ export function snapBubble(p: Project, state: LayoutState, rect: Rect) {
     ? Math.round(clamp((p.layoutStyle?.cameraSize ?? 1) * ratio, SIZE_RANGE[0], SIZE_RANGE[1]) * 100) / 100
     : undefined;
   const s = current.w * (ratio > 0 && size !== undefined ? size / (p.layoutStyle?.cameraSize ?? 1) : 1);
-  const e = (portrait ? 0.05 : 0.022) * W;
+  const e = bubbleEdge(p.layoutStyle, W, portrait);
   const cx = (rect.x + rect.width / 2) * W, cy = (rect.y + rect.height / 2) * H;
   const centre = (a: { x: number; y: number }) => ({ x: e + a.x * (W - 2 * e - s) + s / 2, y: e + a.y * (H - 2 * e - s) + s / 2 });
   const position = bubbleSpots(portrait).reduce((best, a) => {

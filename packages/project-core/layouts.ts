@@ -252,7 +252,12 @@ export function validateLayouts(p: Project) {
   if (style !== undefined)
     ok(
       style && typeof style === "object" &&
-        Object.keys(style).every((k) => ["padding", "padded", "auto", "cameraShape", "cameraSize", "cameraFocus"].includes(k)) &&
+        Object.keys(style).every((k) => ["padding", "padded", "auto", "cameraShape", "cameraSize", "cameraFocus", "screenRadius", "cameraRadius", "bubbleAt", "bubbleMargin"].includes(k)) &&
+        (style.screenRadius === undefined || (Number.isFinite(style.screenRadius) && style.screenRadius >= 0 && style.screenRadius <= 0.05)) &&
+        (style.cameraRadius === undefined || (Number.isFinite(style.cameraRadius) && style.cameraRadius >= 0 && style.cameraRadius <= 0.5)) &&
+        (style.bubbleMargin === undefined || (Number.isFinite(style.bubbleMargin) && style.bubbleMargin >= 0 && style.bubbleMargin <= 0.1)) &&
+        (style.bubbleAt === undefined ||
+          (!!style.bubbleAt && Object.keys(style.bubbleAt).every((k) => k === "x" || k === "y") && [style.bubbleAt.x, style.bubbleAt.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1))) &&
         (style.padding === undefined || (Number.isFinite(style.padding) && style.padding >= PADDING_RANGE[0] && style.padding <= PADDING_RANGE[1])) &&
         (style.cameraFocus === undefined ||
           (!!style.cameraFocus && [style.cameraFocus.x, style.cameraFocus.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1))) &&
