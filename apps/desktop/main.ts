@@ -100,7 +100,12 @@ import {
   cancelTranscription,
   transcribeLocal,
   repairTranscriptTiming,
+  transcriptionBusy,
+  installedModel,
 } from "./transcription";
+import { SourceIndexer } from "./source-indexer";
+import { ScreenText } from "./screen-text";
+import { MaterialsService } from "./materials-service";
 import {
   pickDesktop,
   showRecorderBar,
@@ -219,6 +224,80 @@ const store = new ProjectStore();
 // Layout redesign: new projects start on the default premium wallpaper.
 setNewProjectSetup((directory, p) => addDefaultWallpaper(path.join(__dirname, "wallpapers"), directory, p));
 const agents = new AgentSessions();
+/** Recording index for Materials: frames, on-screen text (native helper) and speech, one file at a time. */
+const indexer = new SourceIndexer({
+  ffmpeg: binary("ffmpeg"),
+  text: () => new ScreenText(helper()),
+  speech: async (file, notify, signal) => {
+    // One transcription at a time in NamiCut: wait for the film's (or the editor's) to finish.
+    while (transcriptionBusy()) {
+      signal.throwIfAborted();
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    const model = await installedModel();
+    if (!model) throw new Error("no transcription model installed (download one in the editor's Transcript panel)");
+    const cache = path.join(path.dirname(path.dirname(file)), ".cache");
+    const result = await transcribeLocal(file, model, cache, (m) => { const pct = /(\d+)%/.exec(m); if (pct) notify(Number(pct[1])); });
+    return { words: result.words.map((w: any) => ({ start: ticks(w.start), end: ticks(w.end), text: String(w.text).trim() })).filter((w: any) => w.text) };
+  },
+});
+indexer.onEvent((projectId, index) => emit({ type: "materials", projectId, index }));
+async function viewFor(projectId: string) {
+  if (typeof projectId !== "string" || !projectId) throw new Error("Open a project first");
+  return store.sessions.some((s) => s.id === projectId) ? store.view(projectId) : store.load(projectId);
+}
+/** Local transcription of one asset, committed as one undo step (the editor's Transcribe and the film card). */
+async function transcribeAsset(view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void, strict = false) {
+  if (!view.project) throw new Error("Open a project");
+  // The editor's Transcribe uses exactly the model picked there; the Page card takes the best one installed.
+  const model = strict ? modelId : await installedModel(modelId);
+  if (!model) throw new Error("No transcription model yet. Download one in the editor's Transcript panel.");
+  const id = view.project.id, file = await view.assetPath(assetId), revision = view.project.revision;
+  await job(view, "Transcribing locally…", async () => {
+    const entries = await transcribeLocal(file, model, path.join(view.directory, ".cache"), (message) => {
+      view.busy = message;
+      view.onChange();
+      notify(message);
+    });
+    if (view.project?.id !== id) throw new Error("Project changed");
+    await view.commit(
+      {
+        type: "transcript",
+        assetId,
+        analysis: entries.analysis,
+        words: entries.words.map((w: any) => ({
+          id: uid(), assetId, text: w.text, start: ticks(w.start), end: ticks(w.end), timingUncertain: w.timingUncertain,
+        })),
+      },
+      // The editor keeps its old rule (no edits while transcribing); the Page card's long run lands on the current revision.
+      strict ? revision : view.project!.revision,
+    );
+  });
+}
+const materials = new MaterialsService({
+  viewFor,
+  emit: (e) => emit(e),
+  indexer,
+  pick: async (title, multiple, kind) => {
+    const r = await dialog.showOpenDialog(win, {
+      title,
+      properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
+      filters: kind === "film"
+        ? [{ name: "Video", extensions: ["mp4", "mov", "m4v", "mkv", "webm"] }]
+        : [{ name: "Recordings, clips and images", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "mp3", "wav", "m4a", "png", "jpg", "jpeg", "webp"] }],
+    });
+    return r.canceled ? null : r.filePaths;
+  },
+  transcribe: transcribeAsset,
+  replace: async (view, oldAssetId, file) => {
+    const before = new Set(view.project!.assets.map((a) => a.id));
+    const r = await dispatch("replaceMedia", { revision: view.project!.revision, replacements: [{ assetId: oldAssetId, path: file }], transcript: "clear" }, false, { store: view });
+    if (r?.needsChoice) throw new Error("The new video's speech differs; use Replace footage in the editor");
+    const next = view.project!.assets.find((a) => !before.has(a.id) && a.kind === "video");
+    if (!next) throw new Error("The new video was not added");
+    return next.id;
+  },
+});
 const frames = new FrameService(
   process.execPath,
   path.join(__dirname, "frame-worker.cjs"),
@@ -988,6 +1067,39 @@ async function dispatch(
       }
       return target;
     }
+    case "materials":
+      if (agent) throw new Error("Not available to agents");
+      return materials.view(String(a.projectId || ""));
+    case "materialsAdd":
+      if (agent) throw new Error("Agents can't add materials yet");
+      if (a.files !== undefined && (!Array.isArray(a.files) || a.files.some((f: unknown) => typeof f !== "string" || !path.isAbsolute(f as string))))
+        throw new Error("files is a list of absolute paths");
+      return materials.add(String(a.projectId || ""), a.files);
+    case "materialsRemove":
+      if (agent) throw new Error("Not available to agents");
+      return materials.remove(String(a.projectId || ""), String(a.assetId || ""));
+    case "materialsRetry":
+      if (agent) throw new Error("Not available to agents");
+      return materials.retry(String(a.projectId || ""), String(a.assetId || ""));
+    case "materialsDismiss":
+      if (agent) throw new Error("Not available to agents");
+      return materials.dismiss(String(a.projectId || ""), String(a.copyId || ""));
+    case "filmAdd":
+    case "filmReplace":
+    case "filmTranscribe": {
+      if (agent) throw new Error("Not available to agents");
+      const file = a.file === undefined ? undefined : String(a.file);
+      if (file !== undefined && !path.isAbsolute(file)) throw new Error("file is an absolute path");
+      const projectId = String(a.projectId || ""), modelId = a.modelId ? String(a.modelId) : undefined;
+      if (method === "filmTranscribe") { void materials.transcribe(projectId, modelId).catch(() => {}); return { started: 1 }; }
+      return method === "filmAdd" ? materials.addFilm(projectId, file, modelId) : materials.replaceFilm(projectId, file, modelId);
+    }
+    case "sourceFrames":
+      if (!store.project) throw new Error("Open a project first");
+      return materials.frames(store, a);
+    case "sourceSearch":
+      if (!store.project) throw new Error("Open a project first");
+      return materials.search(store, a);
     case "page":
     case "pageRead": {
       if (!store.project) throw new Error("Open a project first");
@@ -2377,6 +2489,8 @@ async function dispatch(
                 );
               store.onChange();
               const saved = recording.project?.takes.at(-1);
+              // A first recording becomes the Page's filmed video.
+              await materials.filmFromTake(recording, saved?.id).catch(() => {});
               const last = recording.project?.clips
                 .filter((c) => files.includes(c.name))
                 .at(-1);
@@ -2655,37 +2769,7 @@ async function dispatch(
     case "transcribe": {
       if (agent) throw new Error("Run transcription in the editor");
       if (!store.project) throw new Error("Open a project");
-      const id = store.project.id;
-      const file = await store.assetPath(a.assetId),
-        revision = store.project.revision;
-      await job(store, "Transcribing locally…", async () => {
-        const entries = await transcribeLocal(
-          file,
-          a.modelId || "small",
-          path.join(store.directory, ".cache"),
-          (message) => {
-            store.busy = message;
-            store.onChange();
-          },
-        );
-        if (store.project?.id !== id) throw new Error("Project changed");
-        await store.commit(
-          {
-            type: "transcript",
-            assetId: a.assetId,
-            analysis: entries.analysis,
-            words: entries.words.map((w: any) => ({
-              id: uid(),
-              assetId: a.assetId,
-              text: w.text,
-              start: ticks(w.start),
-              end: ticks(w.end),
-              timingUncertain: w.timingUncertain,
-            })),
-          },
-          revision,
-        );
-      });
+      await transcribeAsset(store, a.assetId, a.modelId || "small", () => {}, true);
       return state(store);
     }
     case "reveal":

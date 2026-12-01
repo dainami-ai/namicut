@@ -89,6 +89,16 @@ export async function modelStatus() {
     progress,
   };
 }
+/** True while a model download or a transcription runs (only one at a time). */
+export function transcriptionBusy() {
+  return !!task;
+}
+/** The model to use: the chosen one if installed, else the best installed one, else null. */
+export async function installedModel(preferred?: string) {
+  const ready = new Set((await modelStatus()).models.filter((m) => m.ready).map((m) => m.id));
+  if (preferred && ready.has(preferred)) return preferred;
+  return ["small.en", "small", "base.en", "base", "tiny.en"].find((id) => ready.has(id)) ?? null;
+}
 export function cancelTranscription() {
   task?.abort();
 }

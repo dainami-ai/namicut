@@ -31,7 +31,9 @@ export type IndexJob = {
   file: string;
 };
 
-const SAME = 1.5; // mean grey difference (0–255) under which two frames count as the same picture
+// Two frames count as the same picture when at most SAME_PIXELS of a 160×120 grey copy differ by more
+// than SAME_LEVEL (0–255). Strict on purpose: one new line of chat text must count as a change.
+const SIG_W = 160, SIG_H = 120, SAME_LEVEL = 16, SAME_PIXELS = 4;
 const SELECT = "fps=10,select='isnan(prev_selected_t)+gt(scene\\,0.12)*gte(t-prev_selected_t\\,0.5)+gte(t-prev_selected_t\\,2)',showinfo";
 export const indexRoot = (directory: string) => path.join(directory, ".cache", "materials-index");
 
@@ -166,11 +168,11 @@ export class SourceIndexer {
         const img = sharp(file);
         const [, sig] = await Promise.all([
           img.clone().resize({ width: 320, withoutEnlargement: true }).jpeg({ quality: 72 }).toFile(path.join(thumbs, name)),
-          img.clone().resize(32, 24, { fit: "fill" }).greyscale().raw().toBuffer(),
+          img.clone().resize(SIG_W, SIG_H, { fit: "fill" }).greyscale().raw().toBuffer(),
         ]);
         const frame: IndexFrame = { t, thumb: name };
         frames.push(frame);
-        if (lastSig && meanDiff(lastSig, sig) < SAME) {
+        if (lastSig && changedPixels(lastSig, sig) <= SAME_PIXELS) {
           frame.same = lastRead;
           done.add(i);
           if (!keep) await fs.rm(file, { force: true });
@@ -243,10 +245,10 @@ export class SourceIndexer {
   }
 }
 
-function meanDiff(a: Buffer, b: Buffer) {
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
-  return sum / a.length;
+function changedPixels(a: Buffer, b: Buffer) {
+  let n = 0;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > SAME_LEVEL) n++;
+  return n;
 }
 
 /**
