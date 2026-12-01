@@ -45,6 +45,8 @@ import { TranscriptionTools } from "./transcription-ui";
 import { CanvasLayer } from "./canvas-tools";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
+import { PartsLane, useParts } from "./parts-lane";
+import type { Page } from "../../../packages/project-core/page";
 import { screenClips, toSource } from "../../../packages/project-core/zooms";
 import {
   layoutGaps,
@@ -351,7 +353,8 @@ function App() {
   const [rangeIn, setRangeIn] = useState<number | null>(null);
   // O marks out; without it the range runs from I to the playhead (as before).
   const [rangeOut, setRangeOut] = useState<number | null>(null);
-  const clearRange = () => { setRangeIn(null); setRangeOut(null); };
+  const [selectedPartId, setSelectedPartId] = useState("");
+  const clearRange = () => { setRangeIn(null); setRangeOut(null); setSelectedPartId(""); };
   const well = useRef<HTMLDivElement>(null);
   const seekGeneration=useRef(0);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
@@ -593,6 +596,7 @@ function App() {
   }, [right, selectedLayout?.id, layoutCursor]);
   useEffect(() => {
     setSelected("");
+    clearRange();
     setLayoutCursor(0);
     setTimelineTool("select");
     setCollapsedGroups({});
@@ -830,7 +834,8 @@ function App() {
     : right === "motion" ? (p?.tracks.filter((t) => t.kind === "motion").map((t) => t.id) ?? [])
     : [],
   );
-  const litLayout = right === "layout", litZoom = right === "zoom" && zoomSide === "zoom", litScenes = right === "media";
+  const partsFile = useParts(p?.id || "");
+  const litLayout = right === "layout", litZoom = right === "zoom" && zoomSide === "zoom", litScenes = right === "media", litParts = right === "page" && partsFile.parts.length > 0;
   // Lanes end on a lane edge. Every lane keeps its own height; a plain filler under the last lane (the timeline background
   // and the lane-label column, no border) takes the leftover space: the few pixels that let scrolling to the end land on a
   // lane edge (no lane part-way under the ruler), or the empty space when all lanes fit.
@@ -882,14 +887,17 @@ function App() {
     if (p) localStorage.setItem("transcriptCollapsed:" + p.id, String(value));
   }
   const scenesBoard = useSceneBoard(p ?? null, !!p && (record || right === "media"), edit);
-  // Status bar path: Script is done once the Page has a scene board (read only; never syncs scenes).
-  const [hasScript, setHasScript] = useState(false);
+  // Status bar path + Parts lane labels: read-only Page snapshot (never syncs scenes).
+  const [editorPage, setEditorPage] = useState<Page | null>(null);
+  const hasScript = !!sceneBoard(editorPage);
   useEffect(() => {
-    const id = p?.id; setHasScript(false);
+    const id = p?.id; setEditorPage(null);
     if (!id) return;
-    const read = () => void window.nami.call("pageRead", { projectId: id }).then((page) => { if (projectIdRef.current === id) setHasScript(!!sceneBoard(page)); }).catch(() => {});
+    const read = () => void window.nami.call("pageRead", { projectId: id }).then((page) => { if (projectIdRef.current === id) setEditorPage(page); }).catch(() => {});
     read();
-    return window.nami.subscribe((e: any) => { if (e.type === "page" && e.projectId === id) read(); });
+    const off = window.nami.subscribe((e: any) => { if (e.type === "page" && e.projectId === id) read(); });
+    window.addEventListener("focus", read);
+    return () => { off(); window.removeEventListener("focus", read); };
   }, [p?.id]);
   const renameScene = async (scene: NonNullable<Project["scenes"]>[number], name: string) => {
     if (await edit({ type: "scene", id: scene.id, name })) await scenesBoard.renameRow(scene, name);
@@ -2223,6 +2231,9 @@ function App() {
                   key={"page-" + p.id}
                   projectId={p.id}
                   onSeek={seek}
+                  project={p}
+                  partsFile={partsFile}
+                  time={time}
                   onOpenFull={() => {
                     setPageRequest(`${p.id}:${Date.now()}`);
                     setOverview(true);
@@ -2451,6 +2462,24 @@ function App() {
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
                 </div>
+                {p && partsFile.parts.length > 0 && (
+                  <PartsLane
+                    project={p}
+                    partsFile={partsFile}
+                    page={editorPage}
+                    zoom={zoom}
+                    time={time}
+                    selectedPartId={selectedPartId}
+                    lit={litParts}
+                    onSelectPiece={(piece) => {
+                      setSelectedPartId(piece.part.id);
+                      setRangeIn(piece.start);
+                      setRangeOut(piece.end);
+                      seek(piece.start);
+                    }}
+                    onSeek={seek}
+                  />
+                )}
                 {!!p?.captions?.length && (
                   <TimelineGroup id="captions" name="Captions" icon="text" zoom={zoom}
                     items={p.captions.map(c => ({...c, name:c.text, kind:"caption"}))}

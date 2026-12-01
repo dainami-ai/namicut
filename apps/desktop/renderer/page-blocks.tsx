@@ -6,6 +6,9 @@ import {
 } from "../../../packages/project-core/page";
 import "./page.css";
 import { Panel } from "./panel-controls";
+import type { Project } from "../../../packages/project-core/index";
+import type { PartsFile } from "../../../packages/project-core/parts";
+import { PagePartsView } from "./parts-panel";
 
 /* ---------- Saved documents (the Page, the Publishing pack): load, autosave, merge ---------- */
 
@@ -1236,14 +1239,45 @@ export function PageNotices({ doc }: { doc: { conflict: unknown; resolve: (k: "m
   );
 }
 
-/** The editor's Page panel: the same page, compact, beside the canvas. */
-export function PagePanel({ projectId, onOpenFull, onSeek }: { projectId: string; onOpenFull: () => void; onSeek?: (timeUs: number) => void }) {
+/** The editor's Page panel: Parts view (when the project has parts) or the whole Page, compact, beside the canvas. */
+export function PagePanel({
+  projectId,
+  onOpenFull,
+  onSeek,
+  project,
+  partsFile,
+  time = 0,
+}: {
+  projectId: string;
+  onOpenFull: () => void;
+  onSeek?: (timeUs: number) => void;
+  project?: Project;
+  partsFile?: PartsFile;
+  time?: number;
+}) {
   const doc = usePage(projectId);
+  const hasParts = Boolean(project && partsFile && partsFile.parts.length > 0);
+  const [mode, setMode] = useState<"parts" | "whole">("parts");
+  const showParts = hasParts && mode === "parts";
   return (
     <Panel title="Page" actions={<button className="page-open-full" onClick={onOpenFull} title="Open the Page tab">Open full ↗</button>}>
       <div className="inspector-content page-panel pc-block">
-        <PageNotices doc={doc} />
-        <PageEditor doc={doc} compact onSeek={onSeek} emptyHint={<p className="home-muted page-agent-hint">Notes, script and references for this video. Open full for starters.</p>} />
+        {hasParts && (
+          <div className="pc-row pc-choice page-panel-switch">
+            <div className="choice-tabs" role="group" aria-label="Page view">
+              <button type="button" aria-pressed={mode === "parts"} onClick={() => setMode("parts")}>Parts</button>
+              <button type="button" aria-pressed={mode === "whole"} onClick={() => setMode("whole")}>Whole page</button>
+            </div>
+          </div>
+        )}
+        {showParts ? (
+          <PagePartsView project={project!} page={doc.page} partsFile={partsFile!} time={time} onJump={onSeek ?? (() => {})} />
+        ) : (
+          <>
+            <PageNotices doc={doc} />
+            <PageEditor doc={doc} compact onSeek={onSeek} emptyHint={<p className="home-muted page-agent-hint">Notes, script and references for this video. Open full for starters.</p>} />
+          </>
+        )}
       </div>
     </Panel>
   );
