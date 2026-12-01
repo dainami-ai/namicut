@@ -20,6 +20,8 @@ const r = spawnSync(
     "AVFoundation",
     "-framework",
     "AppKit",
+    "-framework",
+    "Vision",
   ],
   { stdio: "inherit" },
 );
