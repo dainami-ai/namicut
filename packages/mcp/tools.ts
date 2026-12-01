@@ -157,6 +157,8 @@ const BASE_TOOLS = [
     },    {name:"editor_export_status",description:"Get progress, stage, errors and completed file path for one export job in the current workspace.",inputSchema:schema({jobId:string},["jobId"])},
     {name:"editor_export_list",description:"List export jobs across projects in the current workspace, including finished and dismissed history.",inputSchema:schema({})},
     {name:"editor_export_cancel",description:"Cancel a queued or running export by job ID; editing is unaffected.",inputSchema:schema({jobId:string},["jobId"])},
+    {name:"editor_source_frames",description:"Read-only: look at any source file of the project (the filmed video, a material, any asset) at given source times, without the timeline or edit lock. times: up to 24 source times in microseconds, or range {start,end,count} spread evenly (ends included). Optional crop {x,y,w,h} as fractions of the picture, maxEdge 160–1920 px. sheet:true returns one contact sheet with each tile labelled by its time; otherwise one PNG per time.",inputSchema:schema({assetId:string,times:{type:"array",items:number,maxItems:24},range:schema({start:number,end:number,count:number},["start","end","count"]),crop:schema({x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},["x","y","w","h"]),sheet:{type:"boolean"},maxEdge:number},["assetId"])},
+    {name:"editor_source_search",description:"Read-only: search the project's Materials by on-screen text and speech (a local index built on this Mac). Returns ranked time ranges (source microseconds and m:ss) per file, the matching text, and thumbnails of the top results. Files still being indexed are listed under waiting; search again when they are ready. Check a hit with editor_source_frames before using it.",inputSchema:schema({query:string,assetIds:{type:"array",items:string},limit:number},["query"])},
     {name:"editor_export_retry",description:"Retry a failed, cancelled or interrupted export using its frozen snapshot and settings. Returns a new job ID.",inputSchema:schema({jobId:string},["jobId"])},
 
 ];
@@ -203,12 +205,15 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_publish_review_status: "publishReviewStatus",
   editor_post_record: "postRecord",
   editor_posts: "posts",
+  editor_source_frames: "sourceFrames",
+  editor_source_search: "sourceSearch",
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
+  "sourceFrames", "sourceSearch",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
 export const WRITE_METHODS = new Set([
