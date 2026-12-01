@@ -384,3 +384,10 @@ test("table helpers: an agent's merge on one block and your cell edit on another
   assert.deepEqual(merged.blocks[1].merges, [{ r: 1, c: 0, rows: 2, cols: 1 }]);
   assert.equal(validatePage(merged).schemaVersion, 2);
 });
+
+test("page tools: agents are told about table v2", () => {
+  const write = JSON.stringify(TOOLS.find((t) => t.name === "editor_page_write"));
+  for (const word of ["merges", "files", "colWidths", "rowHeights", "wide", "50,000", "200 rows"]) assert.ok(write.includes(word), word);
+  assert.doesNotMatch(write, /max 50x10/);
+  assert.match(AGENT_GUIDE, /keep merges and files/);
+});

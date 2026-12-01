@@ -41,6 +41,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Put your script, scene plans and research here instead of only in chat, so the user and other agents can use them.
 - To add a picture or file, add an image/video/file block with source set to an absolute path in an approved folder. NamiCut keeps a copy.
 - Scenes come from the Page scene board: the first table with a Spoken column (e.g. #, Spoken, On screen, Layout). Each row is a scene in Record and the Scenes panel. Table blocks carry rowIds (one per data row); keep them when you edit rows of a scene board so scenes stay linked.
+- Tables: keep merges and files when you change rows; send them together in one update. A cell can hold a whole section of script (up to 50,000 characters, newlines allowed); merge the Section cell down over its rows instead of repeating it.
 - In the video, use editor_edit useTake {takeId} to switch the take of a scene (it replaces in place and each take keeps its own cuts), moveScene to reorder. Never delete takes; takeArchive hides spare ones.
 
 ## 6. The Publishing pack
