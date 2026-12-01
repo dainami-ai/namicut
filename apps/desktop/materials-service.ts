@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import { uid, type Asset } from "../../packages/project-core/index";
-import { readMaterials, updateMaterials, type Materials } from "../../packages/project-core/materials";
+import { readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials } from "../../packages/project-core/materials";
 import { searchIndexes, normalize, type SourceIndex } from "../../packages/project-core/source-index";
 import { binary, run, type ProjectStore } from "../../packages/project-core/store";
 import { checkFramesArgs, sourceFrames } from "./source-frames";
@@ -220,8 +220,7 @@ export class MaterialsService {
     if (!p || !take) return;
     const m = await readMaterials(view.directory);
     if (m.film) return;
-    const role = (r: string) => take.capture?.sources.find((s) => s.role === r)?.assetId;
-    const pick = role("camera") || role("screen") || take.assetIds.find((id) => p.assets.find((a) => a.id === id)?.kind === "video");
+    const pick = takeFilm(p, take);
     if (!pick) return;
     await updateMaterials(view.directory, [{ op: "film", assetId: pick }]);
     this.changed(p.id);

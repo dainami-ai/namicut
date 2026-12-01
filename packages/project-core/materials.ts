@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { atomic, confined } from "./store";
+import type { Project, Take } from "./index";
 
 /**
  * A project's filmed video and its Materials (long recordings, clips, images agents search).
@@ -105,4 +106,28 @@ export async function updateMaterials(dir: string, ops: MaterialsOp[]): Promise<
       if (i >= 4 || !/Materials changed/.test(String(e))) throw e;
     }
   }
+}
+
+type Footage = Pick<Project, "assets" | "takes" | "clips">;
+const isVideo = (p: Footage, id: string | undefined) => !!id && p.assets.some((a) => a.id === id && a.kind === "video");
+/** The file a take gives as the filmed video: its camera, else its screen, else its first video (what Record picks). */
+export function takeFilm(p: Footage, take: Take): string | null {
+  const role = (r: string) => take.capture?.sources.find((s) => s.role === r && isVideo(p, s.assetId))?.assetId;
+  return role("camera") || role("screen") || take.assetIds.find((id) => isVideo(p, id)) || null;
+}
+/**
+ * For a project with no filmed video yet but footage on its timeline (an older recorded or imported project):
+ * the footage the Page offers to use. The first take that is on the timeline, as Record would pick; with no
+ * takes on the timeline, the first video on it. Null when a film is set or nothing is on the timeline.
+ */
+export function suggestedFilm(p: Footage, m: Pick<Materials, "film">): string | null {
+  if (m.film) return null;
+  const used = new Set(p.clips.map((c) => c.assetId).filter(Boolean));
+  for (const take of p.takes) {
+    if (!take.assetIds.some((id) => used.has(id))) continue;
+    const pick = takeFilm(p, take);
+    if (pick && used.has(pick)) return pick;
+  }
+  const first = [...p.clips].sort((a, b) => a.start - b.start).find((c) => isVideo(p, c.assetId));
+  return first?.assetId ?? null;
 }

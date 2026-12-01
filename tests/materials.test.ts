@@ -4,7 +4,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {
-  emptyMaterials, validateMaterials, applyMaterialsOps, readMaterials, editMaterials, MATERIALS_LIMIT,
+  emptyMaterials, validateMaterials, applyMaterialsOps, readMaterials, editMaterials, MATERIALS_LIMIT, suggestedFilm, takeFilm,
 } from "../packages/project-core/materials";
 
 async function folder(t: any) {
@@ -68,4 +68,54 @@ test("materials: a stale version is refused, and two writers can't both win", as
   const m = await readMaterials(dir);
   assert.equal(m.version, 2);
   assert.equal(m.materials.length, 2);
+});
+
+/** A small project: assets, takes and timeline clips, as an older NamiCut saved them. */
+function project(o: { assets?: [string, string][]; takes?: { id: string; roles?: Record<string, string>; assetIds?: string[] }[]; clips?: string[] }) {
+  return {
+    assets: (o.assets ?? []).map(([id, kind]) => ({ id, kind, name: id + ".mov", path: "media/" + id, duration: 1, offset: 0 })) as any[],
+    takes: (o.takes ?? []).map((t) => ({
+      id: t.id, name: t.id, assetIds: t.assetIds ?? Object.values(t.roles ?? {}),
+      ...(t.roles ? { capture: { clock: "host", sources: Object.entries(t.roles).map(([role, assetId]) => ({ assetId, role, startOffset: 0 })) } } : {}),
+    })) as any[],
+    clips: (o.clips ?? []).map((assetId, i) => ({ id: "c" + i, trackId: "t", name: assetId, start: i * 1_000_000, in: 0, duration: 1_000_000, assetId })) as any[],
+  };
+}
+const none = emptyMaterials();
+
+test("suggested film: nothing on the timeline means no suggestion (the empty card stays)", () => {
+  assert.equal(suggestedFilm(project({}), none), null);
+  // Recorded once, but the take was removed from the timeline: still nothing to suggest.
+  assert.equal(suggestedFilm(project({ assets: [["cam", "video"]], takes: [{ id: "t1", roles: { camera: "cam" } }] }), none), null);
+  // Only sound on the timeline.
+  assert.equal(suggestedFilm(project({ assets: [["mic", "audio"]], clips: ["mic"] }), none), null);
+});
+
+test("suggested film: a recorded take on the timeline gives its camera, like Record", () => {
+  const p = project({
+    assets: [["scr", "video"], ["cam", "video"], ["mic", "audio"], ["scr2", "video"], ["cam2", "video"]],
+    takes: [{ id: "t1", roles: { screen: "scr", camera: "cam", microphone: "mic" } }, { id: "t2", roles: { screen: "scr2", camera: "cam2" } }],
+    clips: ["scr", "cam", "mic", "scr2", "cam2"],
+  });
+  assert.equal(suggestedFilm(p, none), "cam", "camera of the first take");
+  assert.equal(takeFilm(p, p.takes[1]), "cam2");
+});
+
+test("suggested film: a screen-only take gives its screen; a first take not on the timeline is skipped", () => {
+  const p = project({
+    assets: [["old", "video"], ["scr", "video"], ["mic", "audio"]],
+    takes: [{ id: "t0", roles: { camera: "old" } }, { id: "t1", roles: { screen: "scr", microphone: "mic" } }],
+    clips: ["scr", "mic"],
+  });
+  assert.equal(suggestedFilm(p, none), "scr");
+});
+
+test("suggested film: imported footage (no takes) gives the first video on the timeline", () => {
+  const p = project({ assets: [["music", "audio"], ["a", "video"], ["b", "video"]], clips: ["music", "a", "b"] });
+  assert.equal(suggestedFilm(p, none), "a");
+});
+
+test("suggested film: none when a film is already set", () => {
+  const p = project({ assets: [["cam", "video"]], takes: [{ id: "t1", roles: { camera: "cam" } }], clips: ["cam"] });
+  assert.equal(suggestedFilm(p, applyMaterialsOps(none, [{ op: "film", assetId: "other" }])), null);
 });
