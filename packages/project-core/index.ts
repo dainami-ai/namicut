@@ -240,6 +240,25 @@ export type Project = {
   createdAt: string;
   updatedAt: string;
 };
+export type PlaceClipInput = {
+  id?: string;
+  assetId: string;
+  trackId?: string;
+  name?: string;
+  start: number;
+  in: number;
+  duration: number;
+  speed?: number;
+  crop?: Rect;
+  rect?: Rect;
+  fit?: "contain" | "cover";
+  muted?: boolean;
+  volume?: number;
+  appearance?: Clip["appearance"];
+  transition?: Clip["transition"];
+  fadeIn?: number;
+  fadeOut?: number;
+};
 export type Command =
   | { type: "guidanceSelect"; style?: GuidancePin | null; instructions?: GuidancePin[] }
   | ReviewCommand
@@ -385,7 +404,17 @@ export type Command =
   | { type: "motionSourceUpdate"; id:string; source:string; package:MotionSource; mediaById?:Record<string,Motion["media"]>; duration?:number; clipDurations?:Record<string,number> }
   | { type: "comment"; comment: Omit<Comment, "id" | "revision" | "resolved"> }
   | { type: "resolve"; id: string }
-  | { type: "batch"; commands: BatchableCommand[] };
+  | { type: "batch"; commands: BatchableCommand[] }
+  | {
+      type: "placePart";
+      assets?: Asset[];
+      moveFilmToCamera?: string;
+      clips?: PlaceClipInput[];
+      zooms?: (Omit<Zoom, "id" | "origin" | "why"> & { id?: string })[];
+      motions?: { motion: Motion; start: number; duration?: number; trackId?: string }[];
+      layouts?: (Omit<LayoutSegment, "id"> & { id?: string })[];
+      screenLook?: { value: ScreenLookValue; source?: ScreenLookSource };
+    };
 export type BatchableCommand = Extract<
   Command,
   { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" }
@@ -2010,6 +2039,127 @@ export function apply(
       const c = p.comments.find((c) => c.id === command.id);
       assert(c, "Comment not found");
       c.resolved = !c.resolved;
+      break;
+    }
+    case "placePart": {
+      // Composite lead placement for one Page part: single revision bump, single undo step, atomic validation.
+      for (const a of command.assets || []) {
+        if (!p.assets.some((x) => x.id === a.id)) p.assets.push(copy(a));
+      }
+      if (command.moveFilmToCamera) {
+        for (const c of p.clips) {
+          if (c.assetId === command.moveFilmToCamera && c.trackId === "video") c.trackId = "camera";
+        }
+      }
+      for (const c of command.clips || []) {
+        const a = p.assets.find((x) => x.id === c.assetId);
+        assert(a, "Asset not found");
+        if (c.speed !== undefined) {
+          assert(Number.isFinite(c.speed) && c.speed >= 0.25 && c.speed <= 4, "Speed must be 0.25× to 4×");
+        }
+        const trackId = c.trackId || (a.kind === "audio" ? audioTrack(p, a) : "video");
+        p.clips.push({
+          id: c.id || uid(),
+          linkId: null,
+          instanceId: uid(),
+          trackId,
+          assetId: a.id,
+          name: c.name || a.name,
+          start: c.start,
+          in: c.in,
+          duration: c.duration,
+          ...(c.speed !== undefined && c.speed !== 1 ? { speed: c.speed } : {}),
+          rect: c.rect ? copy(c.rect) : fullRect(),
+          fit: c.fit ?? "contain",
+          ...(c.crop ? { crop: copy(c.crop) } : {}),
+          ...(c.appearance ? { appearance: copy(c.appearance) } : {}),
+          ...(c.transition ? { transition: copy(c.transition) } : {}),
+          ...(c.fadeIn !== undefined ? { fadeIn: c.fadeIn } : {}),
+          ...(c.fadeOut !== undefined ? { fadeOut: c.fadeOut } : {}),
+          volume: c.volume ?? 1,
+          muted: c.muted ?? false,
+        });
+      }
+      for (const z of command.zooms || []) {
+        const a = p.assets.find((x) => x.id === z.assetId);
+        assert(a?.kind === "video", "Add zooms to a screen recording");
+        const zoom: Zoom = {
+          id: z.id || uid(),
+          assetId: z.assetId,
+          start: z.start,
+          end: z.end,
+          level: z.level,
+          focus: copy(z.focus),
+          animation: z.animation || "smooth",
+          origin: "manual",
+        };
+        checkZoomChange(p, zoom);
+        (p.zooms ||= []).push(zoom);
+      }
+      if (p.zooms?.length) p.zooms.sort((a, b) => a.start - b.start);
+      for (const m of command.motions || []) {
+        p.motions.push(copy(m.motion));
+        const hasAudio = !!m.motion.media?.some((x) => x.hasAudio && x.volume > 0);
+        p.clips.push({
+          id: uid(),
+          trackId: m.trackId || "motion",
+          motionId: m.motion.id,
+          name: m.motion.name,
+          start: m.start,
+          in: 0,
+          duration: m.duration ?? m.motion.duration,
+          rect: fullRect(),
+          fit: "contain",
+          volume: hasAudio ? 1 : 0,
+          muted: !hasAudio,
+        });
+      }
+      if (command.layouts?.length) {
+        p.layouts ||= [];
+        for (const raw of command.layouts) {
+          const seg: LayoutSegment = { ...copy(raw), id: raw.id || uid() };
+          const s = seg.start, e = seg.start + seg.duration;
+          const kept: LayoutSegment[] = [];
+          for (const existing of p.layouts) {
+            const xs = existing.start, xe = existing.start + existing.duration;
+            if (xe <= s || xs >= e) kept.push(existing);
+            else {
+              if (xs < s) kept.push({ ...copy(existing), duration: s - xs });
+              if (xe > e) kept.push({ ...copy(existing), id: uid(), start: e, duration: xe - e });
+            }
+          }
+          kept.push(seg);
+          p.layouts = kept.sort((a, b) => a.start - b.start);
+        }
+      }
+      if (command.screenLook) {
+        const v = copy(command.screenLook.value);
+        assert(
+          v && typeof v === "object" && Object.keys(v).every((k) => ["layoutStyle", "gradient", "zoomStyle"].includes(k)),
+          "Invalid screen look",
+        );
+        if (v.layoutStyle) {
+          assert(typeof v.layoutStyle === "object", "Invalid layout style");
+          if (v.layoutStyle.padding !== undefined) {
+            assert(Number.isFinite(v.layoutStyle.padding) && v.layoutStyle.padding >= 0 && v.layoutStyle.padding <= 0.25, "Padding must be 0 to 0.25");
+            v.layoutStyle.padded = v.layoutStyle.padding > 0;
+          }
+          p.layoutStyle = { ...p.layoutStyle, ...v.layoutStyle };
+        }
+        if (v.gradient) {
+          validateGradient(v.gradient);
+          p.canvas.gradient = v.gradient;
+          p.canvas.wallpaperSet = null;
+          p.canvas.wallpaperId = null;
+          p.canvas.backgroundAssetId = null;
+          p.canvas.background = v.gradient.stops[v.gradient.stops.length - 1].color.slice(0, 7);
+        }
+        if (v.zoomStyle) {
+          for (const k of Object.keys(v.zoomStyle))
+            assert(["follow", "shrinkCamera", "hideCameraUnderCursor", "autoNewRecordings", "defaultLevel"].includes(k), "Unsupported zoom setting");
+          p.zoomStyle = { ...p.zoomStyle, ...v.zoomStyle };
+        }
+      }
       break;
     }
     default:
