@@ -4,6 +4,9 @@ import {
   insertRow, removeRow, insertCol, removeCol, mergeCells, unmergeCells, attachToCell, detachFromCell,
   type Block, type BlockType, type Page, type PageOp, type Merge, type TablePatch,
 } from "../../../packages/project-core/page";
+import { tableRowIds } from "../../../packages/project-core/scenes";
+import type { DiffOp } from "../../../packages/project-core/parts";
+import type { PartsView, PartWithTimeline } from "../parts-service";
 import "./page.css";
 import { Panel } from "./panel-controls";
 import type { Project } from "../../../packages/project-core/index";
@@ -163,7 +166,7 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
     }
     setConflict(null);
   }
-  return { doc, status, error, setError, conflict, resolve, edit, replace, projectId, undo: () => history("undo"), redo: () => history("redo") };
+  return { doc, status, error, setError, conflict, resolve, edit, replace, projectId, undo: () => history("undo"), redo: () => history("redo"), flush: save };
 }
 
 const PAGE_KIND: DocKind<Page, PageOp> = {
@@ -417,6 +420,14 @@ function BlockMenu({ block, first, last, who, onClose, run, extra = [] }: {
 
 /* ---------- One block ---------- */
 
+export type PageMatchView = {
+  view: PartsView;
+  mode: "draft" | "filmed";
+  onMode: (mode: "draft" | "filmed") => void;
+  onPlaySource: (startUs: number, endUs?: number) => void;
+  canPlaySource: (startUs: number, endUs?: number) => boolean;
+};
+
 type BlockProps = {
   block: Block;
   projectId: string;
@@ -435,6 +446,7 @@ type BlockProps = {
   /** Jump to a timeline time (microseconds) when a clickable time link is pressed. */
   onSeek?: (timeUs: number) => void;
   compact?: boolean;
+  matchView?: PageMatchView | null;
 };
 
 function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, onSeek, compact }: BlockProps) {
@@ -636,7 +648,114 @@ function CellMenu({ at, block, area, onClose, run }: {
   );
 }
 
-function Table({ block, edit, change, focus, compact, projectId, onError }: BlockProps) {
+const SCRIPT_COL_RE = /^(script|spoken|vo|voiceover|voice over|line|lines)$/i;
+
+function mmss(us: number) {
+  const s = Math.max(0, Math.round(us / 1e6));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
+}
+function shortQuote(text: string, max = 68) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > max ? clean.slice(0, max - 1) + "…" : clean;
+}
+
+/** Draft / As filmed switch over matched tables or heading sections. */
+function DiffSwitch({ mode, onChange }: { mode: "draft" | "filmed"; onChange: (m: "draft" | "filmed") => void }) {
+  return (
+    <div className="page-diff-switch" role="group" aria-label="Script view">
+      <button type="button" aria-pressed={mode === "draft"} className={mode === "draft" ? "active" : ""} onClick={() => onChange("draft")}>
+        Draft
+      </button>
+      <button type="button" aria-pressed={mode === "filmed"} className={mode === "filmed" ? "active" : ""} onClick={() => onChange("filmed")}>
+        As filmed
+      </button>
+    </div>
+  );
+}
+
+function TimePill({ part, matchView }: { part: PartWithTimeline; matchView: PageMatchView }) {
+  if (!part.source) return <span className="page-part-unmatched">Not found in video</span>;
+  const disp = part.timeline ?? part.source;
+  const playable = !!part.timeline && matchView.canPlaySource(part.source.start, part.source.end);
+  return (
+    <button
+      type="button"
+      className={"page-time-pill" + (part.timeline ? "" : " page-time-pill-cut")}
+      disabled={!playable}
+      title={part.timeline ? "Play this part in the editor" : "This part was cut from the timeline"}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => { e.stopPropagation(); matchView.onPlaySource(part.source!.start, part.source!.end); }}
+    >
+      <span className="page-time-pill-icon" aria-hidden="true">▶</span>
+      <span>{part.timeline ? `${mmss(disp.start)}–${mmss(disp.end)}` : `Cut · ${mmss(part.source.start)}–${mmss(part.source.end)}`}</span>
+    </button>
+  );
+}
+
+function DiffText({ diff }: { diff: DiffOp[] }) {
+  return (
+    <div className="page-diff-text" aria-label="As filmed comparison">
+      {diff.map((op, i) =>
+        op.op === "delete" ? (
+          <del key={i} className="page-diff-del">{op.text}</del>
+        ) : op.op === "insert" ? (
+          <ins key={i} className="page-diff-ins">{op.text}</ins>
+        ) : (
+          <React.Fragment key={i}>{op.text}</React.Fragment>
+        ),
+      )}
+    </div>
+  );
+}
+
+function PartFlags({ part, matchView }: { part: PartWithTimeline; matchView: PageMatchView }) {
+  const repeats = part.repeats ?? [], added = part.added ?? [];
+  if (!repeats.length && !added.length) return null;
+  return (
+    <div className="page-part-flags">
+      {repeats.map((rep, i) => {
+        const first = rep.takes[0];
+        const playable = matchView.canPlaySource(first.start, first.end);
+        const times = rep.takes.map((t) => mmss(t.start)).join(", ");
+        const label = rep.takes.length === 2 ? "Said twice" : `Said ${rep.takes.length} times`;
+        return (
+          <button
+            type="button"
+            key={`r-${i}`}
+            className="page-flag page-flag-repeat"
+            disabled={!playable}
+            title={rep.takes.map((t, k) => `Take ${k + 1} (${mmss(t.start)}): ${t.text}`).join("\n")}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => { e.stopPropagation(); matchView.onPlaySource(first.start, first.end); }}
+          >
+            <span className="page-flag-tag">↻ {label} · {times}</span>
+            <span className="page-flag-quote">“{shortQuote(rep.text, 90)}”</span>
+          </button>
+        );
+      })}
+      {added.map((line, i) => {
+        const playable = matchView.canPlaySource(line.start, line.end);
+        return (
+          <button
+            type="button"
+            key={`a-${i}`}
+            className="page-flag page-flag-added"
+            disabled={!playable}
+            title={line.text}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => { e.stopPropagation(); matchView.onPlaySource(line.start, line.end); }}
+          >
+            <span className="page-flag-tag">+ New line · {mmss(line.start)}–{mmss(line.end)}</span>
+            <span className="page-flag-quote">“{shortQuote(line.text, 160)}”</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Table({ block, edit, change, focus, compact, projectId, onError, matchView }: BlockProps) {
   const rows = block.rows!;
   const R = rows.length, cols = rows[0].length;
   const wrap = useRef<HTMLDivElement>(null), table = useRef<HTMLTableElement>(null);
@@ -806,89 +925,122 @@ function Table({ block, edit, change, focus, compact, projectId, onError }: Bloc
     }
   }
   const visible = rows.flatMap((row, r) => row.map((_, c) => [r, c] as const)).filter(([r, c]) => !hidden.has(`${r},${c}`));
+  const scriptCol = block.header ? rows[0].findIndex((h) => SCRIPT_COL_RE.test(h.trim())) : -1;
+  const rowIds = tableRowIds(block);
+  const partsByRow = new Map<string, PartWithTimeline>();
+  if (matchView && scriptCol >= 0) {
+    for (const part of matchView.view.parts) {
+      if ("blockId" in part.from && part.from.blockId === block.id && part.from.rowId) {
+        partsByRow.set(part.from.rowId, part);
+      }
+    }
+  }
+  const hasMatch = partsByRow.size > 0;
   return (
-    <div className={`page-table-wrap ${live ? "resizing" : ""}`} ref={wrap}>
-      <table className="page-table" ref={table}>
-        <colgroup>
-          {rows[0].map((_, c) => <col key={c} style={widths ? { width: `${widths[c] * 100}%` } : narrow[c] ? { width: 52 } : undefined} />)}
-        </colgroup>
-        <tbody>
-          {rows.map((row, r) => (
-            <tr key={r} className={r === 0 && block.header ? "head" : ""} style={heights?.[r] ? { height: heights[r]! } : undefined}>
-              {row.map((cell, c) => {
-                const key = `${r},${c}`;
-                if (hidden.has(key)) return null;
-                const m = start.get(key);
-                const span = { rows: m?.rows ?? 1, cols: m?.cols ?? 1 };
-                const paths = files.get(key);
-                return (
-                  <td key={c} data-cell={key} rowSpan={span.rows > 1 ? span.rows : undefined} colSpan={span.cols > 1 ? span.cols : undefined}
-                    className={drop === key ? "drop" : undefined}
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return;
-                      if (e.shiftKey && sel) { e.preventDefault(); setSel({ ...sel, r1: r, c1: c }); }
-                      else setSel({ r0: r, c0: c, r1: r, c1: c });
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      if (!area || !inArea(area, r, c)) setSel({ r0: r, c0: c, r1: r, c1: c });
-                      const w = wrap.current!.getBoundingClientRect();
-                      setMenu({ x: Math.max(0, Math.min(e.clientX - w.left, w.width - 214)), y: e.clientY - w.top + 2, r, c });
-                    }}
-                    onDragOver={(e) => { if (!e.dataTransfer.types.includes("Files")) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (drop !== key) setDrop(key); }}
-                    onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop((d) => (d === key ? null : d)); }}
-                    onDrop={(e) => {
-                      if (!e.dataTransfer.files.length) return;
-                      e.preventDefault();
-                      setDrop(null);
-                      void attach(r, c, Array.from(e.dataTransfer.files));
-                    }}
-                  >
-                    <Grow
-                      className="page-input page-cell"
-                      value={cell}
-                      maxLength={LIMITS.cell}
-                      aria-label={`Row ${r + 1}, column ${c + 1}`}
-                      onChange={(e) => set(r, c, e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Tab") return;
-                        // Tab and Shift+Tab move between cells; Tab on the last cell adds a row, like Notion.
-                        e.preventDefault();
-                        const i = visible.findIndex(([y, x]) => y === r && x === c) + (e.shiftKey ? -1 : 1);
-                        if (i >= visible.length) addRow();
-                        else if (i >= 0) focusCell(...visible[i]);
-                      }}
-                    />
-                    {paths && <CellFiles paths={paths} onRemove={(p) => run((b) => detachFromCell(b, r, c, p))} />}
-                    {c + span.cols < cols && (
-                      <span className="page-col-grip" aria-hidden="true" title="Drag to resize · double-click for automatic"
-                        onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                        onPointerDown={(e) => dragCol(e, c + span.cols - 1)}
-                        onDoubleClick={() => run(() => ({ colWidths: undefined }))} />
-                    )}
-                    <span className="page-row-grip" aria-hidden="true" title="Drag to set the row height · double-click for automatic"
-                      onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                      onPointerDown={(e) => dragRow(e, r + span.rows - 1)}
-                      onDoubleClick={() => run((b) => {
-                        const h = (b.rowHeights ?? b.rows!.map(() => null)).map((x, i) => (i === r + span.rows - 1 ? null : x));
-                        return { rowHeights: h.some((x) => x !== null) ? h : undefined };
-                      })} />
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {box && <div className="page-table-sel" style={box} aria-hidden="true" />}
-      {menu && area && (
-        <CellMenu at={menu} block={block} area={inArea(area, menu.r, menu.c) ? area : cellAt(block, menu.r, menu.c)}
-          onClose={() => setMenu(null)} run={act} />
+    <>
+      {hasMatch && matchView && (
+        <div className="page-diff-bar">
+          <DiffSwitch mode={matchView.mode} onChange={matchView.onMode} />
+        </div>
       )}
-      <button className="page-table-add page-table-add-row" title="Add a row" aria-label="Add a row" disabled={R >= LIMITS.rows} onClick={addRow}>+</button>
-      <button className="page-table-add page-table-add-col" title="Add a column" aria-label="Add a column" disabled={cols >= LIMITS.cols}
-        onClick={() => run((b) => insertCol(b, b.rows![0].length))}>+</button>
-    </div>
+      <div className={`page-table-wrap ${live ? "resizing" : ""}`} ref={wrap}>
+        <table className="page-table" ref={table}>
+          <colgroup>
+            {rows[0].map((_, c) => <col key={c} style={widths ? { width: `${widths[c] * 100}%` } : narrow[c] ? { width: 52 } : undefined} />)}
+          </colgroup>
+          <tbody>
+            {rows.map((row, r) => {
+              const rowPart = hasMatch && r > 0 ? partsByRow.get(rowIds[r - 1]) : undefined;
+              return (
+                <tr key={r} className={r === 0 && block.header ? "head" : ""} style={heights?.[r] ? { height: heights[r]! } : undefined}>
+                  {row.map((cell, c) => {
+                    const key = `${r},${c}`;
+                    if (hidden.has(key)) return null;
+                    const m = start.get(key);
+                    const span = { rows: m?.rows ?? 1, cols: m?.cols ?? 1 };
+                    const paths = files.get(key);
+                    const part = c === scriptCol ? rowPart : undefined;
+                    const showDiff = !!(part && matchView?.mode === "filmed" && part.source && part.diff.length > 0);
+                    return (
+                      <td key={c} data-cell={key} data-part-id={part?.id} rowSpan={span.rows > 1 ? span.rows : undefined} colSpan={span.cols > 1 ? span.cols : undefined}
+                        className={drop === key ? "drop" : undefined}
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          if (e.shiftKey && sel) { e.preventDefault(); setSel({ ...sel, r1: r, c1: c }); }
+                          else setSel({ r0: r, c0: c, r1: r, c1: c });
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          if (!area || !inArea(area, r, c)) setSel({ r0: r, c0: c, r1: r, c1: c });
+                          const w = wrap.current!.getBoundingClientRect();
+                          setMenu({ x: Math.max(0, Math.min(e.clientX - w.left, w.width - 214)), y: e.clientY - w.top + 2, r, c });
+                        }}
+                        onDragOver={(e) => { if (!e.dataTransfer.types.includes("Files")) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (drop !== key) setDrop(key); }}
+                        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop((d) => (d === key ? null : d)); }}
+                        onDrop={(e) => {
+                          if (!e.dataTransfer.files.length) return;
+                          e.preventDefault();
+                          setDrop(null);
+                          void attach(r, c, Array.from(e.dataTransfer.files));
+                        }}
+                      >
+                        {part && matchView && (
+                          <div className="page-part-bar">
+                            <TimePill part={part} matchView={matchView} />
+                          </div>
+                        )}
+                        {showDiff ? (
+                          <DiffText diff={part!.diff} />
+                        ) : (
+                          <Grow
+                            className="page-input page-cell"
+                            value={cell}
+                            maxLength={LIMITS.cell}
+                            aria-label={`Row ${r + 1}, column ${c + 1}`}
+                            onChange={(e) => set(r, c, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key !== "Tab") return;
+                              // Tab and Shift+Tab move between cells; Tab on the last cell adds a row, like Notion.
+                              e.preventDefault();
+                              const i = visible.findIndex(([y, x]) => y === r && x === c) + (e.shiftKey ? -1 : 1);
+                              if (i >= visible.length) addRow();
+                              else if (i >= 0) focusCell(...visible[i]);
+                            }}
+                          />
+                        )}
+                        {part && matchView && <PartFlags part={part} matchView={matchView} />}
+                        {paths && <CellFiles paths={paths} onRemove={(p) => run((b) => detachFromCell(b, r, c, p))} />}
+                        {c + span.cols < cols && (
+                          <span className="page-col-grip" aria-hidden="true" title="Drag to resize · double-click for automatic"
+                            onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                            onPointerDown={(e) => dragCol(e, c + span.cols - 1)}
+                            onDoubleClick={() => run(() => ({ colWidths: undefined }))} />
+                        )}
+                        <span className="page-row-grip" aria-hidden="true" title="Drag to set the row height · double-click for automatic"
+                          onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                          onPointerDown={(e) => dragRow(e, r + span.rows - 1)}
+                          onDoubleClick={() => run((b) => {
+                            const h = (b.rowHeights ?? b.rows!.map(() => null)).map((x, i) => (i === r + span.rows - 1 ? null : x));
+                            return { rowHeights: h.some((x) => x !== null) ? h : undefined };
+                          })} />
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {box && <div className="page-table-sel" style={box} aria-hidden="true" />}
+        {menu && area && (
+          <CellMenu at={menu} block={block} area={inArea(area, menu.r, menu.c) ? area : cellAt(block, menu.r, menu.c)}
+            onClose={() => setMenu(null)} run={act} />
+        )}
+        <button className="page-table-add page-table-add-row" title="Add a row" aria-label="Add a row" disabled={R >= LIMITS.rows} onClick={addRow}>+</button>
+        <button className="page-table-add page-table-add-col" title="Add a column" aria-label="Add a column" disabled={cols >= LIMITS.cols}
+          onClick={() => run((b) => insertCol(b, b.rows![0].length))}>+</button>
+      </div>
+    </>
   );
 }
 
@@ -990,7 +1142,7 @@ const who = (b: Block) => {
   return b.editedBy ? `${maker} · edited by ${name(b.editedBy)}` : maker;
 };
 
-export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, starters = true, onSeek }: {
+export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, starters = true, onSeek, matchView = null }: {
   doc: BlocksDoc;
   compact?: boolean;
   emptyHint?: React.ReactNode;
@@ -1000,6 +1152,7 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
   badge?: (b: Block) => React.ReactNode;
   starters?: boolean;
   onSeek?: (timeUs: number) => void;
+  matchView?: PageMatchView | null;
 }) {
   const { page, edit, projectId, setError } = doc;
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
@@ -1101,8 +1254,19 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
     }
   }
   const empty = !blocks.length;
+  const matchedTableIds = new Set<string>();
+  const headingParts = new Map<string, PartWithTimeline>();
+  if (!compact && matchView) {
+    for (const part of matchView.view.parts) {
+      if ("blockId" in part.from && part.from.rowId) matchedTableIds.add(part.from.blockId);
+      else if ("headingId" in part.from) headingParts.set(part.from.headingId, part);
+    }
+  }
+  const firstHeadingId = headingParts.size > 0 && matchedTableIds.size === 0
+    ? blocks.find((b) => headingParts.has(b.id))?.id ?? null
+    : null;
   const cls = (b: Block) =>
-    `page-block page-block-${b.type}${b.type === "heading" ? ` page-block-h${b.level}` : ""}${b.type === "table" && b.width === "wide" && !compact ? " page-block-wide" : ""}`;
+    `page-block page-block-${b.type}${b.type === "heading" ? ` page-block-h${b.level}` : ""}${b.type === "table" && b.width === "wide" && !compact ? " page-block-wide" : ""}${b.type === "table" && matchedTableIds.has(b.id) ? " has-match" : ""}`;
   return (
     <div
       ref={root}
@@ -1164,10 +1328,16 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
           </div>
           {badge && <div className="page-badge-row">{badge(b)}</div>}
           <div className="page-body" onKeyDown={(e) => { if (e.metaKey && e.key.toLowerCase() === "d") { e.preventDefault(); blockAction(b, "dup"); } }}>
+            {firstHeadingId === b.id && matchView && (
+              <div className="page-diff-bar page-diff-bar-heading">
+                <DiffSwitch mode={matchView.mode} onChange={matchView.onMode} />
+              </div>
+            )}
             <Body
               block={b}
               projectId={projectId}
               compact={compact}
+              matchView={compact ? null : matchView}
               focus={focus?.id === b.id ? focus.n : 0}
               edit={(patch) => edit([{ op: "update", id: b.id, patch }], b.id)}
               change={(fn) => change(b.id, fn)}
@@ -1186,6 +1356,22 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
                 setSlash((s) => (s?.id === b.id ? null : s));
               }}
             />
+            {!compact && matchView && headingParts.has(b.id) && (() => {
+              const part = headingParts.get(b.id)!;
+              return (
+                <div className="page-heading-match" data-part-id={part.id}>
+                  <div className="page-part-bar">
+                    <TimePill part={part} matchView={matchView} />
+                  </div>
+                  {matchView.mode === "filmed" && part.source && part.diff.length > 0 && (
+                    <div className="page-heading-diff">
+                      <DiffText diff={part.diff} />
+                    </div>
+                  )}
+                  <PartFlags part={part} matchView={matchView} />
+                </div>
+              );
+            })()}
             {slash?.id === b.id && (
               <SlashMenu
                 query={slash.query}

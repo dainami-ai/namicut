@@ -32,6 +32,7 @@ export function ProjectOverview({
   busy = false,
   previewURL,
   onEdit,
+  onPlayAt,
   onExport,
   onMarkFinal,
   onReveal,
@@ -48,6 +49,7 @@ export function ProjectOverview({
   busy?: boolean;
   previewURL: (r: ExportRecord) => string;
   onEdit: () => void;
+  onPlayAt?: (timelineUs: number) => void;
   onExport: () => void;
   onMarkFinal: (id: string) => Promise<void>;
   onReveal: (r: ExportRecord) => void;
@@ -450,6 +452,7 @@ export function ProjectOverview({
           extraMenu={(b) => (packDoc.pack ? [{ label: "Move to Publish", run: () => moveToPublish(b) }] : [])}
           onRecord={onRecord}
           onSeek={onSeek}
+          onPlayAt={onPlayAt}
         />
       )}
       {tab === "Exports" && (

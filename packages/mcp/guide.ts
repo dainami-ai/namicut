@@ -53,7 +53,8 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - The Page shows the filmed video (the long take) and Materials: long screen recordings, clips and images the user dropped once. editor_state lists them as assets; NamiCut keeps copies in the project.
 - editor_source_search {query} finds moments in the Materials by what is on screen and what is said, ranked, with thumbnails. Search for words the user would see or say ("Set up my brand"), not descriptions.
 - editor_source_frames {assetId, times | range, crop?, sheet?} shows any source file at source times (microseconds), for example to check a hit or to choose a crop. Use sheet:true to scan a range in one picture.
-- Both only read: they never take the edit lock, so several agents can use them at once.
+- editor_parts_read reads the Page parts matched to the filmed video (source and timeline ranges in microseconds, Draft vs As filmed diffs, repeated lines and new lines).
+- These only read: they never take the edit lock, so several agents can use them at once.
 
 ## First cut
 - Before adding any effects, make a clean, reversible first cut and stop for the user's review. The first cut can always run on its own.

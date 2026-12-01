@@ -17,7 +17,7 @@ test("native OCR: the helper reads text in pictures and names files it can't rea
   const png = path.join(dir, "a.png");
   await sharp(Buffer.from(svg)).png().toFile(png);
   const seen: number[] = [];
-  const out = await readScreenText(helper, [png, path.join(dir, "missing.png")], (i) => seen.push(i));
+  const out = await readScreenText(helper, [png, path.join(dir, "missing.png")], (i) => seen.push(i), 15_000);
   assert.equal(out.length, 2);
   const lines = out[0].lines!.map((l) => l.text.toLowerCase());
   assert.ok(lines.some((l) => l.includes("set up my brand")), lines.join(" | "));
@@ -31,4 +31,18 @@ test("native OCR: the helper reads text in pictures and names files it can't rea
   assert.ok(top.box[1] < bottom.box[1], "y grows downwards");
   assert.match(out[1].error!, /read/i);
   assert.deepEqual(seen.sort(), [0, 1]);
+});
+
+test("native OCR: fails fast when a stale helper does not answer", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-ocr-hang-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const fake = path.join(dir, "stale-helper.sh");
+  // Simulates an old native helper that doesn't know `ocr` and waits without writing JSON lines.
+  await fs.writeFile(fake, "#!/bin/sh\ncat >/dev/null\nsleep 30\n", { mode: 0o755 });
+  const t0 = Date.now();
+  const out = await readScreenText(fake, [path.join(dir, "a.png")], undefined, 300);
+  const elapsed = Date.now() - t0;
+  assert.equal(out.length, 1);
+  assert.match(out[0].error ?? "", /timed out.*build:native/i);
+  assert.ok(elapsed < 2500, `expected fast fail, took ${elapsed} ms`);
 });

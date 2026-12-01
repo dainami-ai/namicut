@@ -1339,3 +1339,233 @@ button.page-time-link:hover,
   min-width: 0;
   cursor: text;
 }
+
+/* ---------- Stage 3: Match page to video (summary, Draft/As filmed switch, time pills, diff, flags) ---------- */
+.page-match-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #232323;
+  border: 1px solid #ffffff10;
+  font-size: 11px;
+  line-height: 16px;
+  color: #a8a8a8;
+}
+.page-match-summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.page-match-summary-main {
+  color: #e6e6e6;
+  font-weight: 500;
+}
+.page-match-dot {
+  color: #5c5c5c;
+}
+.page-match-warn {
+  color: #f0b27a;
+}
+.page-match-extras {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Draft / As filmed switch right-aligned above the matched table (or first matched heading) */
+.page-block-table.has-match {
+  --g: 47px;
+}
+.page-diff-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: 30px;
+  margin-bottom: 8px;
+  padding-right: 24px; /* aligns with the table's right edge inside .page-table-wrap */
+}
+.page-diff-bar-heading {
+  padding-right: 0;
+}
+.page-diff-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: #1f1f1f;
+  border: 1px solid #ffffff17;
+}
+.page-diff-switch button {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #969696;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+.page-diff-switch button:hover:not(.active) {
+  color: #dcdcdc;
+}
+.page-diff-switch button.active {
+  background: #333;
+  color: #f0f0f0;
+}
+
+/* Per-part time pill above the script cell text */
+.page-part-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+button.page-time-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid #ffffff16;
+  background: #2b2b2b;
+  color: #cfcfcf;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+button.page-time-pill:hover:not(:disabled) {
+  background: #363636;
+  border-color: #ffffff28;
+  color: #fff;
+}
+button.page-time-pill:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.page-time-pill-icon {
+  font-size: 9px;
+  line-height: 1;
+  color: #9e9e9e;
+}
+button.page-time-pill:hover:not(:disabled) .page-time-pill-icon {
+  color: var(--coral);
+}
+.page-part-unmatched {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid #f0b27a33;
+  background: #f0b27a14;
+  color: #f0b27a;
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* As filmed inline word diff (never modifies the draft text) */
+.page-diff-text {
+  font-size: 12px;
+  line-height: 18px;
+  color: #e6e6e6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.page-diff-del {
+  color: #ef8f8c;
+  background: #ef646118;
+  text-decoration: line-through;
+  text-decoration-color: #ef8f8cb0;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.page-diff-ins {
+  color: #79c98f;
+  background: #79c98f18;
+  text-decoration: none;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+/* Repeated-line and new-line flags under the script text */
+.page-part-flags {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+button.page-flag {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: baseline;
+  gap: 3px 8px;
+  width: 100%;
+  min-height: 26px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid #ffffff12;
+  background: #262626;
+  text-align: left;
+  font-size: 11px;
+  line-height: 16px;
+  color: #bdbdbd;
+  cursor: pointer;
+}
+button.page-flag:hover:not(:disabled) {
+  background: #2f2f2f;
+  border-color: #ffffff24;
+}
+button.page-flag:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.page-flag-tag {
+  flex: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.page-flag-repeat {
+  border-color: #f0b27a2b;
+  background: #f0b27a0d;
+}
+.page-flag-repeat .page-flag-tag {
+  color: #f0b27a;
+}
+.page-flag-added {
+  border-color: #79c98f2b;
+  background: #79c98f0d;
+}
+.page-flag-added .page-flag-tag {
+  color: #79c98f;
+}
+.page-flag-quote {
+  color: #9e9e9e;
+  min-width: 0;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.page-heading-match {
+  margin-top: 4px;
+  margin-bottom: 6px;
+}
+.page-heading-diff {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #232323;
+  border: 1px solid #ffffff10;
+  margin-bottom: 6px;
+}

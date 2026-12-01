@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { firstCutInstruction } from "../../../packages/project-core/first-cut";
 import { usePopup } from "./page-blocks";
 import type { MaterialsView, MaterialView, Copy, FilmView } from "../materials-service";
+import type { PartsView } from "../parts-service";
 import type { IndexStatus } from "../source-indexer";
 
 const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
@@ -63,21 +64,125 @@ function Poster({ id, kind, className }: { id: string; kind?: string; className:
   );
 }
 
-/** Top of the Page: Filmed video card, then the Materials tray. */
-export function PageSources({ projectId, projectName, revision, busy, onRecord }: { projectId: string; projectName: string; revision: number; busy: boolean; onRecord: () => void }) {
+/** One project's matched parts, kept current from app events (never creates parts.nami.json on old projects). */
+export function useParts(projectId: string, revision: number) {
+  const [view, setView] = useState<PartsView | null>(null);
+  const [matching, setMatching] = useState(false);
+  const [error, setError] = useState("");
+  const live = useRef(projectId);
+  const refresh = useCallback(() => {
+    const id = projectId;
+    call("parts", { projectId: id }).then(
+      (v) => live.current === id && (setView(v), setError("")),
+      (e) => live.current === id && setError(String(e).replace(/^Error: (Error invoking remote method 'nami:call': )?(Error: )?/, "")),
+    );
+  }, [projectId]);
+  useEffect(() => {
+    live.current = projectId;
+    setView(null);
+    setError("");
+    refresh();
+    return window.nami.subscribe((e: any) => {
+      if (e.type === "parts" && e.projectId === projectId) refresh();
+    });
+  }, [projectId, refresh]);
+  useEffect(() => {
+    const t = setTimeout(refresh, 300);
+    return () => clearTimeout(t);
+  }, [revision, refresh]);
+  const match = useCallback(async () => {
+    const id = projectId;
+    setMatching(true);
+    setError("");
+    try {
+      const next = await call("partsMatch", { projectId: id });
+      if (live.current === id) setView(next);
+      return next as PartsView;
+    } catch (e) {
+      if (live.current === id) setError(String(e).replace(/^Error: (Error invoking remote method 'nami:call': )?(Error: )?/, ""));
+      return null;
+    } finally {
+      if (live.current === id) setMatching(false);
+    }
+  }, [projectId]);
+  return { view, matching, error, setError, match, refresh };
+}
+
+/** Top of the Page: Filmed video card, match summary (when matched), then the Materials tray. */
+export function PageSources({ projectId, projectName, revision, busy, onRecord, parts, matching, matchError, onMatch, onPlaySource }: {
+  projectId: string;
+  projectName: string;
+  revision: number;
+  busy: boolean;
+  onRecord: () => void;
+  parts?: PartsView | null;
+  matching?: boolean;
+  matchError?: string;
+  onMatch?: () => Promise<any>;
+  onPlaySource?: (startUs: number, endUs?: number) => void;
+}) {
   const { view, error, setError, refresh } = useMaterials(projectId, revision);
   const run = (method: string, args: any = {}) =>
     call(method, { projectId, ...args }).then(refresh, (e) => setError(String(e).replace(/^Error: (Error invoking remote method 'nami:call': )?(Error: )?/, "")));
+  const film = view?.film ?? null;
+  const matched = !!(film && parts && parts.parts.length > 0 && parts.film === film.assetId);
+  const shownError = matchError || error;
   return (
     <div className="page-sources">
-      <FilmCard projectId={projectId} projectName={projectName} view={view} busy={busy} onRecord={onRecord} run={run} />
+      <FilmCard projectId={projectId} projectName={projectName} view={view} busy={busy} onRecord={onRecord} run={run} matched={matched} matching={!!matching} onMatch={onMatch} />
+      {matched && parts && <MatchSummary parts={parts} onPlaySource={onPlaySource} />}
       <MaterialsTray view={view} run={run} setError={setError} />
-      {error && <p className="page-source-error" role="alert">{error}</p>}
+      {shownError && <p className="page-source-error" role="alert">{shownError}</p>}
     </div>
   );
 }
 
-function FilmCard({ projectId, projectName, view, busy, onRecord, run }: { projectId: string; projectName: string; view: MaterialsView | null; busy: boolean; onRecord: () => void; run: (m: string, a?: any) => Promise<any> }) {
+function MatchSummary({ parts, onPlaySource }: { parts: PartsView; onPlaySource?: (startUs: number, endUs?: number) => void }) {
+  const s = parts.summary;
+  const items: React.ReactNode[] = [
+    <span key="matched" className="page-match-summary-main">
+      {s.unmatched > 0 ? `${s.matched} of ${s.total} parts matched` : `${plural(s.matched, "part", "parts")} matched`}
+    </span>,
+  ];
+  if (s.unmatched > 0) items.push(<span key="unmatched" className="page-match-warn">{s.unmatched} unmatched</span>);
+  if (s.changed > 0) items.push(<span key="changed">{plural(s.changed, "part", "parts")} said differently</span>);
+  if (s.repeats > 0) items.push(<span key="repeats">{plural(s.repeats, "line", "lines")} said twice</span>);
+  if (s.newLines > 0) items.push(<span key="new">{plural(s.newLines, "new line", "new lines")}</span>);
+  return (
+    <div className="page-match-summary" aria-label="Match summary">
+      <div className="page-match-summary-line">
+        {items.map((node, i) => (
+          <React.Fragment key={i}>
+            {i > 0 && <span className="page-match-dot" aria-hidden="true">·</span>}
+            {node}
+          </React.Fragment>
+        ))}
+      </div>
+      {parts.extraLines.length > 0 && (
+        <div className="page-match-extras">
+          {parts.extraLines.map((line, i) => (
+            <button key={i} className="page-flag page-flag-added" onClick={() => onPlaySource?.(line.start, line.end)} title={line.text}>
+              <span className="page-flag-tag">+ New line · {length(line.start)}–{length(line.end)}</span>
+              <span className="page-flag-quote">“{line.text.length > 90 ? line.text.slice(0, 89) + "…" : line.text}”</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, matching, onMatch }: {
+  projectId: string;
+  projectName: string;
+  view: MaterialsView | null;
+  busy: boolean;
+  onRecord: () => void;
+  run: (m: string, a?: any) => Promise<any>;
+  matched: boolean;
+  matching: boolean;
+  onMatch?: () => Promise<any>;
+}) {
   const [copiedCut, setCopiedCut] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copyTimer.current), []);
@@ -159,7 +264,7 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run }: { proje
         {!film.words && job?.state !== "transcribing" && !film.missing && (
           <button disabled={busy} onClick={() => void run("filmTranscribe", { modelId: model() })}>{job?.state === "failed" ? "Try again" : "Transcribe"}</button>
         )}
-        <button disabled={job?.state === "transcribing"} onClick={() => void run("filmReplace", { modelId: model() })}>Replace…</button>
+        <button disabled={job?.state === "transcribing" || matching} onClick={() => void run("filmReplace", { modelId: model() })}>Replace…</button>
         {film.words > 0 && job?.state !== "transcribing" && !film.missing && (
           <button
             className="page-film-first-cut"
@@ -169,8 +274,18 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run }: { proje
             {copiedCut ? "Copied ✓" : "First cut"}
           </button>
         )}
-        <button className="page-film-match" disabled title="Comes next: lines up the Page's parts with what you said in the video">
-          Match page to video<span className="page-soon">Comes next</span>
+        <button
+          className={"page-film-match" + (!matched && film.words > 0 && !film.missing ? " home-primary" : "")}
+          disabled={busy || matching || !film.words || !!film.missing || job?.state === "transcribing"}
+          title={
+            film.missing ? "The filmed video file is missing"
+              : !film.words ? "Transcribe the filmed video first"
+              : matched ? "Line up the Page again without changing your draft text"
+              : "Line up the Page's parts with what you said in the video"
+          }
+          onClick={() => void onMatch?.()}
+        >
+          {matching ? "Matching…" : matched ? "Match again" : "Match page to video"}
         </button>
       </div>
     </section>
