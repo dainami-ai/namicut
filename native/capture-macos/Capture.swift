@@ -4,6 +4,7 @@ import ScreenCaptureKit
 @preconcurrency import AVFoundation
 import CoreMedia
 import CoreImage
+import Vision
 
 let outputLock = NSLock()
 func emit(_ value: [String: Any]) { outputLock.lock(); defer { outputLock.unlock() }; if let data = try? JSONSerialization.data(withJSONObject: value), let s = String(data: data, encoding: .utf8) { print(s); fflush(stdout) } }
@@ -780,10 +781,48 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     }
 }
 
+
+/// `nami-capture ocr`: reads text in pictures with macOS Vision, on this Mac.
+/// JSON lines in on stdin ({"id":1,"path":"/abs/frame.jpg"}); one answer per picture on stdout,
+/// {"id":1,"lines":[{"text":"…","conf":0.9,"box":[x,y,w,h]}]} (fractions, top-left origin) or {"id":1,"error":"…"}.
+/// Up to six pictures are read at once; answers can come back out of order. Exits after stdin closes.
+func readTextLines() {
+    let work = DispatchQueue(label: "nami.ocr", attributes: .concurrent)
+    let slots = DispatchSemaphore(value: 6), group = DispatchGroup()
+    while let line = readLine() {
+        guard let data = line.data(using: .utf8), let c = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = c["id"], let file = c["path"] as? String else { continue }
+        slots.wait(); group.enter()
+        work.async {
+            defer { slots.signal(); group.leave() }
+            autoreleasepool {
+                guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil),
+                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                    emit(["id": id, "error": "Could not read the picture"]); return
+                }
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = true
+                do { try VNImageRequestHandler(cgImage: image).perform([request]) }
+                catch { emit(["id": id, "error": "Could not read text: \(error.localizedDescription)"]); return }
+                let lines: [[String: Any]] = (request.results ?? []).compactMap { o in
+                    guard let best = o.topCandidates(1).first else { return nil }
+                    let b = o.boundingBox
+                    return ["text": best.string, "conf": Double(best.confidence),
+                            "box": [b.minX, 1 - b.maxY, b.width, b.height].map { (Double($0) * 10000).rounded() / 10000 }]
+                }
+                emit(["id": id, "lines": lines])
+            }
+        }
+    }
+    group.wait()
+}
+
 @main struct Main {
  @MainActor static func main() async {
     let application = NSApplication.shared
     application.setActivationPolicy(.prohibited)
+    if CommandLine.arguments.contains("ocr") { readTextLines(); return }
     guard #available(macOS 15.0, *) else { emit(["event": "error", "message": "NamiCut capture requires macOS 15 or newer"]); return }
     if CommandLine.arguments.contains("permissions") { emit(["screen": CGPreflightScreenCaptureAccess(), "camera": AVCaptureDevice.authorizationStatus(for: .video).rawValue, "microphone": AVCaptureDevice.authorizationStatus(for: .audio).rawValue]); return }
     if CommandLine.arguments.contains("sources") {

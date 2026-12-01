@@ -1,4 +1,5 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
+import { savePictures } from "./cli-pictures";
 import os from "node:os";
 import path from "node:path";
 import { callEditor } from "./client";
@@ -54,12 +55,7 @@ async function main(args: string[]) {
   const file = connectionFile();
   try {
     const value = await callEditor(file, tool, input, headers);
-    if (value?.image?.data) {
-      const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-"));
-      const png = path.join(dir, "frame.png");
-      await writeFile(png, Buffer.from(value.image.data, "base64"));
-      value.image = { file: png };
-    }
+    if (value?.image?.data || Array.isArray(value?.images)) await savePictures(value, await mkdtemp(path.join(os.tmpdir(), "namicut-")));
     console.log(JSON.stringify(value, null, 2));
   } finally {
     // A one-off call ends its session at once so it never holds a project or clutters the list.

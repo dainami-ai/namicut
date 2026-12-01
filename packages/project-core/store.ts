@@ -112,6 +112,28 @@ export function run(
     });
   });
 }
+/**
+ * Copies a file under a `.partial` name and renames it when complete, so an interrupted copy never
+ * leaves a half file where the project expects media. Reports progress by watching the copy grow.
+ */
+export async function copyInto(from: string, to: string, total: number, onCopy?: (bytes: number, total: number) => void) {
+  const part = to + "." + uid() + ".partial";
+  let timer: ReturnType<typeof setInterval> | undefined;
+  if (onCopy) {
+    onCopy(0, total);
+    timer = setInterval(() => void fs.stat(part).then((s) => onCopy(Math.min(s.size, total), total), () => {}), 500);
+  }
+  try {
+    await fs.copyFile(from, part, fs.constants.COPYFILE_EXCL);
+    await fs.rename(part, to);
+    onCopy?.(total, total);
+  } catch (e) {
+    await fs.rm(part, { force: true });
+    throw e;
+  } finally {
+    clearInterval(timer);
+  }
+}
 export function binary(name: string) {
   return (
     process.env[`NAMI_${name.toUpperCase()}`] ||
@@ -288,7 +310,9 @@ export class ProjectSession {
   /** Probe one file into an asset record. Copies it into the project unless linked or `copy` is false (checks only). */
   async readMedia(
     file: string,
-    options: { trusted?: boolean; mode?: "copy" | "linked"; takeId?: string; offset?: number; duration?: number } = {},
+    options: { trusted?: boolean; mode?: "copy" | "linked"; takeId?: string; offset?: number; duration?: number;
+      /** Called about twice a second while a big file is copied into the project. */
+      onCopy?: (bytes: number, total: number) => void } = {},
     copy = true,
   ): Promise<Asset> {
     const d = this.directory, root = this.workspace.root;
@@ -318,7 +342,7 @@ export class ProjectSession {
       ? path.relative(d, real)
       : path.join("media", assetId + path.extname(file).toLowerCase());
     if (copy && !link && !real.startsWith(d + path.sep))
-      await fs.copyFile(file, path.join(d, relative));
+      await copyInto(file, path.join(d, relative), stat.size, options.onCopy);
     return {
       id: assetId,
       ...(link ? {linked:link} : {}),

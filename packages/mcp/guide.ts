@@ -44,6 +44,12 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Tables: keep merges and files when you change rows; send them together in one update. A cell can hold a whole section of script (up to 50,000 characters, newlines allowed); merge the Section cell down over its rows instead of repeating it.
 - In the video, use editor_edit useTake {takeId} to switch the take of a scene (it replaces in place and each take keeps its own cuts), moveScene to reorder. Never delete takes; takeArchive hides spare ones.
 
+## Filmed video and Materials
+- The Page shows the filmed video (the long take) and Materials: long screen recordings, clips and images the user dropped once. editor_state lists them as assets; NamiCut keeps copies in the project.
+- editor_source_search {query} finds moments in the Materials by what is on screen and what is said, ranked, with thumbnails. Search for words the user would see or say ("Set up my brand"), not descriptions.
+- editor_source_frames {assetId, times | range, crop?, sheet?} shows any source file at source times (microseconds), for example to check a hit or to choose a crop. Use sheet:true to scan a range in one picture.
+- Both only read: they never take the edit lock, so several agents can use them at once.
+
 ## 6. The Publishing pack
 - Each video has a Publishing pack (the Publish tab): the video to send, covers, titles A/B/C, one caption per app and More notes.
 - editor_publish_read returns the pack, its version and the project's exports. editor_publish_write edits it with that version.

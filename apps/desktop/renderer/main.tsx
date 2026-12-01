@@ -93,6 +93,7 @@ declare global {
     nami: {
       call: (method: string, args?: any) => Promise<any>;
       subscribe: (cb: (event: any) => void) => () => void;
+      pathFor?: (file: File) => string;
     };
   }
 }

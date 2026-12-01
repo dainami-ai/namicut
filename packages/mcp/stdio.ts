@@ -78,6 +78,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const {image,...metadata} = value;
       return {content:[{type:"text",text:JSON.stringify(metadata)},image]};
     }
+    if (Array.isArray(value.images)) {
+      const {images,...metadata} = value;
+      return {content:[{type:"text",text:JSON.stringify(metadata)},...images]};
+    }
     return { content: [{ type: "text", text: JSON.stringify(value) }] };
   } catch (e) {
     return {

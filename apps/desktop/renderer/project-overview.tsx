@@ -446,6 +446,7 @@ export function ProjectOverview({
           act={act}
           setDraft={savedElsewhere}
           extraMenu={(b) => (packDoc.pack ? [{ label: "Move to Publish", run: () => moveToPublish(b) }] : [])}
+          onRecord={onRecord}
         />
       )}
       {tab === "Exports" && (
