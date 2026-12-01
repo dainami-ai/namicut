@@ -290,3 +290,51 @@ test("parts tools: read and write have no edit lock; part_place is lead-only wit
   assert.match(AGENT_GUIDE, /default/i);
   assert.match(AGENT_GUIDE, /Review note/i);
 });
+
+test("PartsHelpersService: placing a part again replaces its earlier placement in one undo step (redo after review)", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "nami-p5-replace-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new ProjectStore();
+  await store.setWorkspace(root);
+  const proj = (await store.create("Re-place test"))!;
+  const film: Asset = { id: "film-1", name: "film.mp4", path: "media/film.mp4", duration: ticks(60), kind: "video", width: 1920, height: 1080, hasAudio: true };
+  const mat: Asset = { id: "mat-1", name: "styles.mov", path: "media/styles.mov", duration: ticks(120), kind: "video", width: 2560, height: 1440, hasAudio: false };
+  let p = await store.commit({ type: "import", assets: [film], insert: true }, proj.revision);
+  p = await store.commit({ type: "import", assets: [mat], insert: false }, p.revision);
+  await saveParts(store.directory, { film: film.id, parts: [{ ...makePart("r1", 5, 15), picks: [{ assetId: mat.id, in: 20 * S, out: 40 * S, zoom: 1.5 }] }] }, 0);
+  const svc = new PartsHelpersService({
+    emit: () => {},
+    stopProjectSessions: () => [],
+    activeProjectHelpers: () => [],
+    loadLibraryGraphic: async () => ({
+      item: { name: "Tag pop" },
+      motion: { id: "mot-lib-1", name: "Tag pop", engine: "hyperframes/1", revision: 1, source: "<div data-composition-id='c' data-width='1920' data-height='1080' data-duration='3'></div>", duration: ticks(3), parameters: {} },
+    }),
+    readProjectContext: async () => ({ projectId: proj.id, revision: p.revision, style: null, instructions: [], materials: [], requirements: [] }),
+    prepareMotion: async (m) => m,
+  });
+
+  const first = await svc.place(store, { partId: "r1", graphics: [{ libraryId: "tag-pop" }] }, store.project!.revision);
+  const afterFirst = store.project!;
+  const firstParts = await readParts(store.directory);
+  assert.deepEqual(firstParts.parts[0].placed?.clipIds, first.placed.clipIds, "the part remembers what it placed");
+
+  // A review note asks for a different moment: place again with a new pick. No "zooms cannot overlap" error.
+  const second = await svc.place(store, { partId: "r1", picks: [{ assetId: mat.id, in: 50 * S, out: 70 * S, zoom: 1.3 }], graphics: [{ libraryId: "tag-pop" }] }, afterFirst.revision);
+  const now = store.project!;
+  assert.equal(second.revision, afterFirst.revision + 1, "one revision bump");
+  const matClips = now.clips.filter((c) => c.assetId === mat.id);
+  assert.equal(matClips.length, 1, "the earlier pick clip is gone");
+  assert.equal(matClips[0].in, 50 * S);
+  assert.equal(now.zooms?.length, 1, "one zoom, not two");
+  assert.equal(now.motions.length, 1, "the earlier graphic is replaced");
+  assert.ok(!now.clips.some((c) => first.placed.clipIds.includes(c.id) || first.placed.motionIds.includes(c.motionId!)));
+  const secondParts = await readParts(store.directory);
+  assert.deepEqual(secondParts.parts[0].placed?.clipIds, second.placed.clipIds);
+
+  // One undo brings back exactly the first placement.
+  const undone = await store.history("undo", now.revision);
+  assert.equal(JSON.stringify(undone.clips), JSON.stringify(afterFirst.clips));
+  assert.equal(JSON.stringify(undone.zooms), JSON.stringify(afterFirst.zooms));
+  assert.equal(undone.motions.length, 1);
+});

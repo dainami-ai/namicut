@@ -387,6 +387,8 @@ export class PartsHelpersService {
         if (g.name) motion = { ...motion, name: g.name };
         motion = await this.d.prepareMotion(motion, g.parameters, store);
       }
+      // Each placed graphic is its own instance: never reuse a library or template id already in the project.
+      if (project.motions.some((m) => m.id === motion.id) || motions.some((m) => m.motion.id === motion.id)) motion = { ...motion, id: uid() };
       const gStart = Math.max(0, Math.round(g.start ?? (targetStart + (g.offset ?? 0))));
       motionIds.push(motion.id);
       motions.push({
@@ -493,6 +495,19 @@ export class PartsHelpersService {
     // Re-check Stop right before the atomic commit so nothing half-applies after Stop is pressed.
     if (this.stopped.has(projectId)) throw new Error(STOPPED);
 
+    // Placing a part again (for example after a Review note) replaces what it placed last time, in the same undo step.
+    const prev = part.placed;
+    const has = <T extends { id: string }>(list: T[] | undefined, id: string) => !!list?.some((x) => x.id === id);
+    const replace = prev
+      ? {
+          clipIds: prev.clipIds.filter((id) => has(project.clips, id)),
+          zoomIds: prev.zoomIds.filter((id) => has(project.zooms, id)),
+          motionIds: prev.motionIds.filter((id) => has(project.motions, id)),
+          layoutIds: prev.layoutIds.filter((id) => has(project.layouts, id)),
+        }
+      : undefined;
+    const replacing = !!replace && Object.values(replace).some((l) => l.length);
+
     const command: Extract<Command, { type: "placePart" }> = {
       type: "placePart",
       ...(newAssets.length ? { assets: newAssets } : {}),
@@ -502,6 +517,7 @@ export class PartsHelpersService {
       ...(motions.length ? { motions } : {}),
       ...(layouts.length ? { layouts } : {}),
       ...(screenLook ? { screenLook } : {}),
+      ...(replacing ? { replace } : {}),
     };
 
     const committed = await store.commit(command, revision, { projectId, directory });
@@ -510,13 +526,16 @@ export class PartsHelpersService {
     const updatedParts = await updateParts(directory, (cur) => {
       const target = cur.parts.find((p) => p.id === part.id);
       if (!target) return cur;
-      const mergedGraphics = [...new Set([...target.graphics, ...motionIds])];
+      // Graphics this part placed before were removed above; keep only graphics placed elsewhere plus the new ones.
+      const removed = new Set(replace?.motionIds ?? []);
+      const mergedGraphics = [...new Set([...target.graphics.filter((g) => !removed.has(g)), ...motionIds])];
       const op: PartWriteOp = {
         op: "update",
         id: part.id,
         ...(args.markPlaced !== false ? { status: "placed" } : {}),
         ...(args.picks !== undefined ? { picks: args.picks.map(stripPickExtra) } : {}),
-        ...(mergedGraphics.length !== target.graphics.length ? { graphics: mergedGraphics } : {}),
+        ...(JSON.stringify(mergedGraphics) !== JSON.stringify(target.graphics) ? { graphics: mergedGraphics } : {}),
+        placed: { clipIds: [...clipIds, ...soundClipIds], zoomIds, motionIds, layoutIds },
         ...(args.note ? { addNotes: [args.note] } : {}),
       };
       return applyPartsOps(cur, [op]);

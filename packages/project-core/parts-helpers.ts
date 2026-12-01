@@ -1,11 +1,13 @@
 import type { Project, Rect } from "./index";
 import {
   PART_STATUSES,
+  cleanPlacement,
   partIdForFrom,
   validateParts,
   type CropRect,
   type Part,
   type PartPick,
+  type PartPlacement,
   type PartStatus,
   type PartsBody,
   type PartsFile,
@@ -28,6 +30,8 @@ export type PartWriteOp =
       graphics?: string[];
       name?: string;
       section?: string;
+      /** Set by the lead's placement (null clears it). */
+      placed?: PartPlacement | null;
     }
   | {
       op: "propose";
@@ -99,6 +103,8 @@ export function applyPartsOps(file: PartsFile, ops: PartWriteOp[], defaultHelper
       }
       if (op.picks !== undefined) next.picks = op.picks.map((k) => ({ ...k, ...(k.crop ? { crop: { ...k.crop } } : {}) }));
       if (op.graphics !== undefined) next.graphics = [...op.graphics];
+      if (op.placed === null) delete next.placed;
+      else if (op.placed !== undefined) next.placed = cleanPlacement(op.placed);
       if (op.name !== undefined) {
         if (op.name === "") delete next.name;
         else next.name = op.name;

@@ -416,6 +416,8 @@ export type Command =
       motions?: { motion: Motion; start: number; duration?: number; trackId?: string }[];
       layouts?: (Omit<LayoutSegment, "id"> & { id?: string })[];
       screenLook?: { value: ScreenLookValue; source?: ScreenLookSource };
+      /** What this part placed before: removed first, in the same undo step, so a part can be placed again. */
+      replace?: { clipIds?: string[]; zoomIds?: string[]; motionIds?: string[]; layoutIds?: string[] };
     };
 export type BatchableCommand = Extract<
   Command,
@@ -2046,6 +2048,15 @@ export function apply(
     }
     case "placePart": {
       // Composite lead placement for one Page part: single revision bump, single undo step, atomic validation.
+      if (command.replace) {
+        const r = command.replace;
+        const clipIds = new Set(r.clipIds || []), zoomIds = new Set(r.zoomIds || []);
+        const motionIds = new Set(r.motionIds || []), layoutIds = new Set(r.layoutIds || []);
+        p.clips = p.clips.filter((c) => !clipIds.has(c.id) && !(c.motionId && motionIds.has(c.motionId)));
+        p.motions = p.motions.filter((m) => !motionIds.has(m.id));
+        if (p.zooms) p.zooms = p.zooms.filter((z) => !zoomIds.has(z.id));
+        if (p.layouts) p.layouts = p.layouts.filter((l) => !layoutIds.has(l.id));
+      }
       for (const a of command.assets || []) {
         if (!p.assets.some((x) => x.id === a.id)) p.assets.push(copy(a));
       }
