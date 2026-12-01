@@ -40,7 +40,7 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
 }
 
 /** Overview → Page: the free-form page on the left, the Details card on the right. */
-export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord }: {
+export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek }: {
   project: Project;
   doc: PageDoc;
   draft: PublishDraft;
@@ -51,6 +51,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   setDraft: (v: PublishDraft) => void;
   extraMenu?: (b: Block) => MenuItem[];
   onRecord: () => void;
+  onSeek?: (timeUs: number) => void;
 }) {
   const page = doc.page;
   const [apps, setApps] = useState(false);
@@ -69,10 +70,11 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
         <PageNotices doc={doc} />
         <h2 className="page-title">{project.name}</h2>
         <p className="home-muted page-subtitle">Everything about this video. Type / for blocks.</p>
-        <PageSources projectId={project.id} revision={project.revision} busy={busy} onRecord={onRecord} />
+        <PageSources projectId={project.id} projectName={project.name} revision={project.revision} busy={busy} onRecord={onRecord} />
         <PageEditor
           doc={doc}
           extraMenu={extraMenu}
+          onSeek={onSeek}
           emptyHint={<p className="home-muted page-agent-hint">Or ask your agent: “Write the script and a scene board on the NamiCut Page.”</p>}
         />
       </section>

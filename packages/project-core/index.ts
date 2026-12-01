@@ -384,7 +384,20 @@ export type Command =
     }
   | { type: "motionSourceUpdate"; id:string; source:string; package:MotionSource; mediaById?:Record<string,Motion["media"]>; duration?:number; clipDurations?:Record<string,number> }
   | { type: "comment"; comment: Omit<Comment, "id" | "revision" | "resolved"> }
-  | { type: "resolve"; id: string };
+  | { type: "resolve"; id: string }
+  | { type: "batch"; commands: BatchableCommand[] };
+export type BatchableCommand = Extract<
+  Command,
+  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" }
+>;
+const BATCHABLE_COMMANDS = new Set<string>([
+  "cutRange",
+  "cutWords",
+  "wordText",
+  "layoutAdd",
+  "layoutUpdate",
+  "restoreMedia",
+]);
 export const uid = () => globalThis.crypto.randomUUID();
 const copy = <T>(v: T): T => structuredClone(v);
 export const duration = (p: Project) =>
@@ -1095,6 +1108,24 @@ export function apply(
     project.revision === expectedRevision,
     `Project changed: expected revision ${expectedRevision}, current ${project.revision}. Read it again before editing.`,
   );
+  if (command.type === "batch") {
+    assert(
+      Array.isArray(command.commands) && command.commands.length >= 1 && command.commands.length <= 200,
+      "Batch needs 1–200 commands",
+    );
+    let cur = project;
+    for (const sub of command.commands) {
+      assert(
+        sub && typeof sub === "object" && BATCHABLE_COMMANDS.has((sub as Command).type),
+        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate and restoreMedia",
+      );
+      cur = apply(cur, sub, cur.revision);
+    }
+    cur.revision = project.revision + 1;
+    cur.updatedAt = new Date().toISOString();
+    validate(cur);
+    return cur;
+  }
   const p = upgradeProject(project);
   const beforeClips = copy(p.clips);
   const captionLineage = new Map<string, string[]>();

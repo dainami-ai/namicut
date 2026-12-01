@@ -107,6 +107,7 @@ import {
 import { SourceIndexer } from "./source-indexer";
 import { ScreenText } from "./screen-text";
 import { MaterialsService } from "./materials-service";
+import { FirstCutService } from "./first-cut-service";
 import {
   pickDesktop,
   showRecorderBar,
@@ -298,6 +299,10 @@ const materials = new MaterialsService({
     if (!next) throw new Error("The new video was not added");
     return next.id;
   },
+});
+const firstCut = new FirstCutService({
+  ffmpeg: binary("ffmpeg"),
+  emit: (e) => emit(e),
 });
 const frames = new FrameService(
   process.execPath,
@@ -1104,6 +1109,17 @@ async function dispatch(
     case "sourceSearch":
       if (!store.project) throw new Error("Open a project first");
       return materials.search(store, a);
+    case "firstCut": {
+      if (!store.project) throw new Error("Open a project first");
+      const action = a?.action === "apply" ? "apply" : "plan";
+      if (action === "plan") return firstCut.plan(store, a);
+      ensureIdle(store, agent);
+      if (!Number.isSafeInteger(a?.revision)) throw new Error("Read the current revision before applying a first cut");
+      return firstCut.apply(store, a, a.revision, {
+        author: agent ? { kind: "agent", client: ctx.client || "Agent", sessionId: ctx.owner } : { kind: "user" },
+        summary: typeof a.summary === "string" ? a.summary : "First cut",
+      });
+    }
     case "page":
     case "pageRead": {
       if (!store.project) throw new Error("Open a project first");

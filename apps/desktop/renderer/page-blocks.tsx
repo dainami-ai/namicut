@@ -210,19 +210,32 @@ function mediaURL(projectId: string, path: string) {
 }
 const openLink = (url: string) => void window.nami.call("pageOpenLink", { url }).catch(() => {});
 
-/** Light markdown: **bold**, *italic*, [text](https://…) and bare links. */
-function Inline({ text }: { text: string }) {
+/** Light markdown: **bold**, *italic*, [▶ m:ss](time:<us>), [text](https://…) and bare links. */
+function Inline({ text, onSeek }: { text: string; onSeek?: (timeUs: number) => void }) {
   const out: React.ReactNode[] = [];
-  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s]+)/g;
+  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\((time:\d+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s]+)/g;
   let last = 0, m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
     const k = out.length;
     if (m[1]) out.push(<strong key={k}>{m[1]}</strong>);
     else if (m[2]) out.push(<em key={k}>{m[2]}</em>);
-    else {
-      const url = m[4] || m[5];
-      out.push(<a key={k} href={url} onClick={(e) => { e.preventDefault(); e.stopPropagation(); openLink(url); }}>{m[3] || url}</a>);
+    else if (m[4]) {
+      const us = Number(m[4].slice(5));
+      out.push(
+        <button
+          key={k}
+          type="button"
+          className="page-time-link"
+          title="Jump to this time in the editor"
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (Number.isFinite(us)) onSeek?.(us); }}
+        >
+          {m[3]}
+        </button>,
+      );
+    } else {
+      const url = m[6] || m[7];
+      out.push(<a key={k} href={url} onClick={(e) => { e.preventDefault(); e.stopPropagation(); openLink(url); }}>{m[5] || url}</a>);
     }
     last = m.index + m[0].length;
   }
@@ -416,10 +429,12 @@ type BlockProps = {
   onEmptyBack: () => void;
   /** The text as typed, so the editor can open or filter the / menu. */
   onSlash: (text: string | null) => void;
+  /** Jump to a timeline time (microseconds) when a clickable time link is pressed. */
+  onSeek?: (timeUs: number) => void;
   compact?: boolean;
 };
 
-function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, compact }: BlockProps) {
+function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, onSeek, compact }: BlockProps) {
   const [editing, setEditing] = useState(false);
   const [key, setKey] = useState(0);
   useEffect(() => { if (focus) { setEditing(true); setKey(focus); } }, [focus]);
@@ -428,8 +443,8 @@ function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, compact 
   const hint = block.type === "heading" ? "Heading" : compact ? "Type here" : "Type / for blocks";
   if (!editing)
     return (
-      <div className={`page-text ${cls} ${text ? "" : "page-placeholder"}`} onClick={(e) => { if ((e.target as HTMLElement).tagName !== "A") { setEditing(true); setKey(Date.now()); } }}>
-        {text ? text.split("\n").map((line, i) => <p key={i}>{line ? <Inline text={line} /> : <br />}</p>) : hint}
+      <div className={`page-text ${cls} ${text ? "" : "page-placeholder"}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a, button")) { setEditing(true); setKey(Date.now()); } }}>
+        {text ? text.split("\n").map((line, i) => <p key={i}>{line ? <Inline text={line} onSeek={onSeek} /> : <br />}</p>) : hint}
       </div>
     );
   return (
@@ -456,58 +471,78 @@ function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, compact 
   );
 }
 
-function Items({ block, edit, onEmptyBack, focus }: BlockProps) {
+function Items({ block, edit, onEmptyBack, onSeek, focus }: BlockProps) {
   const check = block.type === "checklist";
   const rows: string[] = check ? block.checks!.map((c) => c.text) : block.items!;
   const refs = useRef<(HTMLTextAreaElement | null)[]>([]);
   const [want, setWant] = useState<number | null>(null);
+  const [editingRow, setEditingRow] = useState<number | null>(null);
   useEffect(() => { if (focus) setWant(rows.length - 1); }, [focus]);
   useEffect(() => {
     if (want === null) return;
     const el = refs.current[want];
     if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
     setWant(null);
-  }, [want, rows.length]);
+  }, [want, rows.length, editingRow]);
   const doneList = check ? block.checks!.map((c) => c.done) : [];
   const set = (next: string[], done?: boolean[]) =>
     edit(check ? { checks: next.map((text, i) => ({ text, done: done ? done[i] : block.checks![i]?.done ?? false })) } : { items: next });
   return (
     <div className={check ? "page-checklist" : block.ordered ? "page-list ordered" : "page-list"}>
-      {rows.map((v, i) => (
+      {rows.map((v, i) => {
+        const hasTimeLink = editingRow !== i && /\[[^\]]+\]\(time:\d+\)/.test(v);
+        return (
         <div className={`page-item ${check && doneList[i] ? "done" : ""}`} key={i}>
           {check ? (
             <input type="checkbox" aria-label="Done" checked={doneList[i]} onChange={(e) => set(rows, doneList.map((d, n) => (n === i ? e.target.checked : d)))} />
           ) : (
             <span className="page-bullet">{block.ordered ? `${i + 1}.` : "•"}</span>
           )}
-          <Grow
-            className="page-input page-item-text"
-            inputRef={(el) => { refs.current[i] = el; }}
-            value={v}
-            maxLength={2000}
-            placeholder={check ? "To do" : "List item"}
-            aria-label={check ? "Checklist item" : "List item"}
-            onChange={(e) => set(rows.map((r, n) => (n === i ? e.target.value.replace(/\n/g, " ") : r)))}
-            onKeyDown={(e) => {
-              const el = e.currentTarget;
-              if (e.key === "Enter") {
-                e.preventDefault();
-                if (rows.length >= 500) return;
-                set([...rows.slice(0, i + 1), "", ...rows.slice(i + 1)], check ? [...doneList.slice(0, i + 1), false, ...doneList.slice(i + 1)] : undefined);
-                setWant(i + 1);
-              }
-              if (e.key === "Backspace" && !v) {
-                e.preventDefault();
-                if (rows.length === 1) return onEmptyBack();
-                set(rows.filter((_, n) => n !== i), check ? doneList.filter((_, n) => n !== i) : undefined);
-                setWant(Math.max(0, i - 1));
-              }
-              if (e.key === "ArrowUp" && i > 0 && el.selectionStart === 0) { e.preventDefault(); setWant(i - 1); }
-              if (e.key === "ArrowDown" && i < rows.length - 1 && el.selectionEnd === v.length) { e.preventDefault(); setWant(i + 1); }
-            }}
-          />
+          {hasTimeLink ? (
+            <div
+              className="page-text page-item-text page-item-rich"
+              onClick={(e) => {
+                if (!(e.target as HTMLElement).closest("a, button")) {
+                  setEditingRow(i);
+                  setWant(i);
+                }
+              }}
+            >
+              <Inline text={v} onSeek={onSeek} />
+            </div>
+          ) : (
+            <Grow
+              className="page-input page-item-text"
+              inputRef={(el) => { refs.current[i] = el; }}
+              value={v}
+              maxLength={2000}
+              placeholder={check ? "To do" : "List item"}
+              aria-label={check ? "Checklist item" : "List item"}
+              onBlur={() => setEditingRow((cur) => (cur === i ? null : cur))}
+              onChange={(e) => set(rows.map((r, n) => (n === i ? e.target.value.replace(/\n/g, " ") : r)))}
+              onKeyDown={(e) => {
+                const el = e.currentTarget;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (rows.length >= 500) return;
+                  set([...rows.slice(0, i + 1), "", ...rows.slice(i + 1)], check ? [...doneList.slice(0, i + 1), false, ...doneList.slice(i + 1)] : undefined);
+                  setEditingRow(i + 1);
+                  setWant(i + 1);
+                }
+                if (e.key === "Backspace" && !v) {
+                  e.preventDefault();
+                  if (rows.length === 1) return onEmptyBack();
+                  set(rows.filter((_, n) => n !== i), check ? doneList.filter((_, n) => n !== i) : undefined);
+                  setWant(Math.max(0, i - 1));
+                }
+                if (e.key === "ArrowUp" && i > 0 && el.selectionStart === 0) { e.preventDefault(); setWant(i - 1); }
+                if (e.key === "ArrowDown" && i < rows.length - 1 && el.selectionEnd === v.length) { e.preventDefault(); setWant(i + 1); }
+              }}
+            />
+          )}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -952,7 +987,7 @@ const who = (b: Block) => {
   return b.editedBy ? `${maker} · edited by ${name(b.editedBy)}` : maker;
 };
 
-export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, starters = true }: {
+export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, starters = true, onSeek }: {
   doc: BlocksDoc;
   compact?: boolean;
   emptyHint?: React.ReactNode;
@@ -961,6 +996,7 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
   /** Something to show on the block, e.g. which apps a More block is for. */
   badge?: (b: Block) => React.ReactNode;
   starters?: boolean;
+  onSeek?: (timeUs: number) => void;
 }) {
   const { page, edit, projectId, setError } = doc;
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
@@ -1133,6 +1169,7 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
               edit={(patch) => edit([{ op: "update", id: b.id, patch }], b.id)}
               change={(fn) => change(b.id, fn)}
               onError={setError}
+              onSeek={onSeek}
               onEnter={() => add(b.id, { type: "text", text: "" })}
               onEmptyBack={() => {
                 const prev = blocks[i - 1];
@@ -1200,13 +1237,13 @@ export function PageNotices({ doc }: { doc: { conflict: unknown; resolve: (k: "m
 }
 
 /** The editor's Page panel: the same page, compact, beside the canvas. */
-export function PagePanel({ projectId, onOpenFull }: { projectId: string; onOpenFull: () => void }) {
+export function PagePanel({ projectId, onOpenFull, onSeek }: { projectId: string; onOpenFull: () => void; onSeek?: (timeUs: number) => void }) {
   const doc = usePage(projectId);
   return (
     <Panel title="Page" actions={<button className="page-open-full" onClick={onOpenFull} title="Open the Page tab">Open full ↗</button>}>
       <div className="inspector-content page-panel pc-block">
         <PageNotices doc={doc} />
-        <PageEditor doc={doc} compact emptyHint={<p className="home-muted page-agent-hint">Notes, script and references for this video. Open full for starters.</p>} />
+        <PageEditor doc={doc} compact onSeek={onSeek} emptyHint={<p className="home-muted page-agent-hint">Notes, script and references for this video. Open full for starters.</p>} />
       </div>
     </Panel>
   );

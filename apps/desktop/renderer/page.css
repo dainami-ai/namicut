@@ -1309,3 +1309,33 @@ button.page-material-dismiss {
 .page-film .page-source-text small {
   white-space: normal;
 }
+/* Clickable timeline time pills in Page blocks (e.g. First cut soft boundaries). */
+button.page-time-link,
+.editor-theme .inspector .page-editor button.page-time-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 7px;
+  margin-right: 4px;
+  border-radius: 5px;
+  border: 1px solid #ffffff1c;
+  background: #2b2b2b;
+  color: #f0f0f0;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+button.page-time-link:hover,
+.editor-theme .inspector .page-editor button.page-time-link:hover {
+  border-color: var(--coral);
+  color: #fff;
+  background: #332727;
+}
+.page-item-rich {
+  flex: 1;
+  min-width: 0;
+  cursor: text;
+}

@@ -1567,6 +1567,10 @@ function App() {
               busy={busy}
               previewURL={(r) => `nami-media://export/${r.id}`}
               onEdit={() => setOverview(false)}
+              onSeek={(t) => {
+                setOverview(false);
+                seek(t);
+              }}
               onExport={exportVideo}
               onReveal={(r) => void send("revealExport", { id: r.id })}
               onMarkFinal={async (id) => {
@@ -2218,6 +2222,7 @@ function App() {
                 <PagePanel
                   key={"page-" + p.id}
                   projectId={p.id}
+                  onSeek={seek}
                   onOpenFull={() => {
                     setPageRequest(`${p.id}:${Date.now()}`);
                     setOverview(true);

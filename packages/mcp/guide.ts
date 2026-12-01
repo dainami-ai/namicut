@@ -55,6 +55,23 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - editor_source_frames {assetId, times | range, crop?, sheet?} shows any source file at source times (microseconds), for example to check a hit or to choose a crop. Use sheet:true to scan a range in one picture.
 - Both only read: they never take the edit lock, so several agents can use them at once.
 
+## First cut
+- Before adding any effects, make a clean, reversible first cut and stop for the user's review. The first cut can always run on its own.
+- Core rule: words decide what stays, measured audio decides where the cut lands. Transcript timestamps alone never place a cut (Whisper starts can run early and sentence-final words can stretch over pauses).
+- Always run editor_first_cut {action:"plan"} first. It measures the local room noise floor (+-5 s, 10th percentile) around each cut and reports every boundary:
+  - clean (below floor + 5 dB for >= 60 ms): safe to apply.
+  - soft (below floor + 9 dB for >= 60 ms): apply and list under "Listen to these first".
+  - glued (no audio dip): never cut there — keep the stumble, or pick a clean earlier take, or refine keeps/overrides until gluedCount is 0.
+- Editorial policy (soft defaults — override any of these with a stated reason in options.reasons when a take needs it):
+  - Default: keep the final take on repeated lines, unless it is glued to a stumble and an earlier take is clean (then keep the clean earlier take and say why).
+  - Default: remove dead air, false starts, trailing fragments and meta-stumbles; keep isolated "Okay?" / "right?" tags unless glued to a dropped false start.
+  - Default: shrink interior pauses over 0.8 s to about 0.5 s; start on the first hook word and end after the sign-off.
+  - Default: protect intentional demo playback (system sound) from silence trimming.
+  - Default: fix clear name mishears (Cloud -> Claude outside cloud storage, Dynamic -> Dainami, SKUs -> skills, etc.) via wordText without changing timing; edit options.nameFixes or options.wordFixes as needed.
+  - Layouts: follow the Page notes (talking vs screen recording, no fixed percentage). If the Page doesn't say, leave layouts as they are.
+- Show the plan, then call editor_first_cut {action:"apply", revision, summary}. Every section applies as one undo step using cutRange/wordText (every cut stays reversible via restoreMedia and undo), never mutates source media, and writes a short First cut report onto the Page with before/after length, judgement calls, and clickable soft-boundary times.
+- Review stop: never add graphics, zooms, animations or music during first cut. Stop and wait for the user's review.
+
 ## 6. The Publishing pack
 - Each video has a Publishing pack (the Publish tab): the video to send, covers, titles A/B/C, one caption per app and More notes.
 - editor_publish_read returns the pack, its version and the project's exports. editor_publish_write edits it with that version.
