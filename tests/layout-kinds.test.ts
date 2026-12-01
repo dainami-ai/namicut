@@ -296,12 +296,38 @@ test("padding grows the frame smoothly; corners and shadow fade in over the firs
   // 25 %: vertical margin 270, horizontal margin round(0.25·1920·12/13) = 443.
   const big = at(0.25).screen;
   assert(near(big.h, 1080 - 540) || near(big.w, 1920 - 886));
-  // Camera layout: inset round(p·min(W,H)); side by side margins scale with padding.
-  assert.equal(at(0.12, "camera").camera.x, Math.round(0.12 * 1080));
+  // Camera layout ignores padding (always edge to edge); side by side margins scale with padding.
+  assert.deepEqual(at(0.12, "camera").camera, { x: 0, y: 0, w: 1920, h: 1080, r: 0, o: 1 });
   const side = at(0.13, "side"), side65 = at(0.065, "side");
   assert(side.screen.x > side65.screen.x, "bigger outer margin");
   // The bubble keeps its own edge margin whatever the padding.
   assert.deepEqual(at(0.25, "bubble").camera, at(0.065, "bubble").camera);
+});
+
+test("camera layout always fills the canvas edge to edge at any padding value", () => {
+  const a = { screen: SA, camera: CA };
+  for (const [W, H] of [[1920, 1080], [1080, 1920], [1080, 1080]]) {
+    for (const padding of [0, 0.022, 0.065, 0.25]) {
+      const cam = computeLayout("camera", {}, { padding }, W, H, a).camera;
+      assert.deepEqual({ x: cam.x, y: cam.y, w: cam.w, h: cam.h }, { x: 0, y: 0, w: W, h: H });
+      assert.equal(cam.r, 0);
+      assert.equal(cam.e, undefined);
+    }
+  }
+  // Explicit camera section and automatic camera-only span both stay edge to edge with no shadow.
+  const base = project();
+  const padded = apply(base, { type: "layoutStyle", value: { auto: true, padding: 0.022 } }, base.revision);
+  const camClip = padded.clips.find((c) => c.trackId === "camera")!;
+  const explicit = evaluatedClip(padded, camClip, ticks(10));
+  assert.deepEqual(explicit.rect, { x: 0, y: 0, width: 1, height: 1 });
+  assert.equal(explicit.appearance?.cornerRadius, 0);
+  assert.equal(explicit.appearance?.elevation, undefined);
+  const autoOnly: Project = { ...padded, layouts: [], clips: [camClip] };
+  assert.equal(layoutStateAt(autoOnly, ticks(1))?.kind, "camera");
+  const autoClip = evaluatedClip(autoOnly, camClip, ticks(1));
+  assert.deepEqual(autoClip.rect, { x: 0, y: 0, width: 1, height: 1 });
+  assert.equal(autoClip.appearance?.cornerRadius, 0);
+  assert.equal(autoClip.appearance?.elevation, undefined);
 });
 
 test("older projects read padded as 6.5 % or 0; a padding edit writes both fields; padded alone still works", () => {
