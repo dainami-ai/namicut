@@ -33,13 +33,28 @@ export type Block = {
   header?: boolean; // table
   /** table: one stable id per data row (header excluded), so scenes stay linked to their row. */
   rowIds?: string[];
+  /** table: column widths as fractions of the table that sum to 1. Missing means automatic. */
+  colWidths?: number[];
+  /** table: minimum height in px per row (header included); null is automatic. Text still grows the row. */
+  rowHeights?: (number | null)[];
+  /** table: "wide" uses the whole Page column. Missing means page width. */
+  width?: "page" | "wide";
+  /** table: merged areas; r and c index `rows` (header included). */
+  merges?: Merge[];
+  /** table: files attached to a cell (the visible cell's anchor). */
+  files?: CellFiles[];
   path?: string; // image, video, file: "page-files/…", "asset:<id>" or "export:<id>"
   name?: string; // image, video, file: the original file name
   caption?: string; // image, video, file
   url?: string; // link
 };
+/** A merged table area: anchor cell plus its span. Never 1×1. */
+export type Merge = { r: number; c: number; rows: number; cols: number };
+/** Files attached to one table cell, as page-files/… (or asset:/export:) paths. */
+export type CellFiles = { r: number; c: number; paths: string[] };
 export type Page = {
-  schemaVersion: 1;
+  /** 2 only when the page uses something an older build would refuse (see pageSchema). */
+  schemaVersion: 1 | 2;
   version: number;
   updatedAt: string;
   /** Apps this video is for. Publish uses it to pick which app rows to show. */
@@ -54,7 +69,11 @@ export type PageOp =
   | { op: "remove"; id: string }
   | { op: "madeFor"; apps: PageApp[] };
 
-export const LIMITS = { blocks: 500, bytes: 2_000_000, text: 20_000, items: 500, rows: 50, cols: 10, cell: 2_000, short: 500 };
+export const LIMITS = { blocks: 500, bytes: 10_000_000, text: 50_000, items: 500, rows: 200, cols: 10, cell: 50_000, short: 500 };
+/** What a schemaVersion 1 build accepts. A page beyond any of these is saved as version 2. */
+const V1 = { bytes: 2_000_000, text: 20_000, rows: 50, cell: 2_000 };
+const TABLE_V2: (keyof Block)[] = ["colWidths", "rowHeights", "width", "merges", "files"];
+const MAX_CELL_FILES = 20;
 const ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const MEDIA = /^(page-files\/[^/\\]{1,200}|asset:[a-zA-Z0-9_-]{1,64}|export:[a-zA-Z0-9_-]{1,64})$/;
 const TEXT_TYPES: BlockType[] = ["text", "heading", "callout", "list", "checklist", "toggle"];
@@ -63,7 +82,7 @@ const MEDIA_TYPES: BlockType[] = ["image", "video", "file"];
 const FIELDS: Record<BlockType, (keyof Block)[]> = {
   text: ["text"], heading: ["text", "level"], callout: ["text", "icon"],
   list: ["items", "ordered"], checklist: ["checks"], toggle: ["title", "text"],
-  table: ["rows", "header", "rowIds"], divider: [],
+  table: ["rows", "header", "rowIds", ...TABLE_V2], divider: [],
   image: ["path", "name", "caption"], video: ["path", "name", "caption"], file: ["path", "name", "caption"],
   link: ["url", "title"],
 };
@@ -129,6 +148,7 @@ export function cleanBlock(b: any): Block {
     const ids = b.rowIds;
     if (Array.isArray(ids) && ids.length === out.rows.length - (out.header ? 1 : 0) && new Set(ids).size === ids.length &&
       ids.every((id: unknown) => typeof id === "string" && ID.test(id))) out.rowIds = [...ids];
+    Object.assign(out, cleanTableV2(b, out.rows, out.header));
   }
   if (MEDIA_TYPES.includes(t)) {
     out.path = str(b.path, 260, "Media path");
@@ -147,8 +167,81 @@ export function cleanBlock(b: any): Block {
   }
   return out;
 }
+const cellName = (r: number, c: number) => `row ${r + 1}, column ${c + 1}`;
+const int = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+/** Checks the optional v2 table fields against the table's shape. Defaults and empty lists are not stored. */
+function cleanTableV2(b: any, rows: string[][], header: boolean): Partial<Block> {
+  const out: Partial<Block> = {}, R = rows.length, C = rows[0].length;
+  if (b.colWidths !== undefined) {
+    const w = b.colWidths;
+    if (!Array.isArray(w) || w.length !== C || w.some((x: unknown) => typeof x !== "number" || !(x >= 0.04 && x <= 1)) ||
+      Math.abs(w.reduce((a: number, x: number) => a + x, 0) - 1) > 0.001)
+      throw new Error(`Column widths must be ${C} fractions of the table, each at least 0.04, adding up to 1`);
+    out.colWidths = [...w];
+  }
+  if (b.rowHeights !== undefined) {
+    const h = b.rowHeights;
+    if (!Array.isArray(h) || h.length !== R || h.some((x: unknown) => x !== null && !int(x, 24, 2000)))
+      throw new Error(`Row heights must list ${R} values, each empty (null) or 24–2000 px`);
+    if (h.some((x: unknown) => x !== null)) out.rowHeights = [...h];
+  }
+  if (b.width !== undefined) {
+    if (b.width !== "page" && b.width !== "wide") throw new Error("Table width must be page or wide");
+    if (b.width === "wide") out.width = "wide";
+  }
+  const cover: (number | null)[][] = rows.map((r) => r.map(() => null)); // merge index covering each cell
+  if (b.merges !== undefined) {
+    if (!Array.isArray(b.merges) || b.merges.length > R * C) throw new Error("Merged cells must be a list of {r, c, rows, cols}");
+    const merges: Merge[] = b.merges.map((m: any, i: number) => {
+      if (!m || typeof m !== "object" || !int(m.r, 0, 9999) || !int(m.c, 0, 9999) || !int(m.rows, 1, 9999) || !int(m.cols, 1, 9999) ||
+        m.rows * m.cols < 2) throw new Error("Merged cells need r, c, rows and cols, covering at least 2 cells");
+      if (m.r + m.rows > R || m.c + m.cols > C) throw new Error(`Merged cells at ${cellName(m.r, m.c)} go outside the table`);
+      if (header && m.r === 0 && m.rows > 1) throw new Error(`Merged cells at ${cellName(m.r, m.c)} cross the header row`);
+      for (let r = m.r; r < m.r + m.rows; r++)
+        for (let c = m.c; c < m.c + m.cols; c++) {
+          if (cover[r][c] !== null) throw new Error(`Merged cells overlap at ${cellName(r, c)}`);
+          cover[r][c] = i;
+        }
+      return { r: m.r, c: m.c, rows: m.rows, cols: m.cols };
+    });
+    if (merges.length) out.merges = merges;
+  }
+  if (b.files !== undefined) {
+    if (!Array.isArray(b.files) || b.files.length > R * C) throw new Error("Cell files must be a list of {r, c, paths}");
+    const seen = new Set<string>();
+    const files: CellFiles[] = b.files.map((f: any) => {
+      if (!f || typeof f !== "object" || !int(f.r, 0, 9999) || !int(f.c, 0, 9999)) throw new Error("Cell files need r, c and paths");
+      if (f.r >= R || f.c >= C) throw new Error(`A file is attached to ${cellName(f.r, f.c)}, which is outside the table`);
+      const m = cover[f.r][f.c];
+      if (m !== null && (out.merges![m].r !== f.r || out.merges![m].c !== f.c))
+        throw new Error(`The files at ${cellName(f.r, f.c)} are in a cell hidden by a merge`);
+      if (seen.has(`${f.r},${f.c}`)) throw new Error(`List the files at ${cellName(f.r, f.c)} once`);
+      seen.add(`${f.r},${f.c}`);
+      if (!Array.isArray(f.paths) || !f.paths.length || f.paths.length > MAX_CELL_FILES)
+        throw new Error(`A cell holds 1 to ${MAX_CELL_FILES} files (${cellName(f.r, f.c)})`);
+      const paths = f.paths.map((p: unknown) => {
+        const v = str(p, 260, "Media path");
+        if (!MEDIA.test(v) || v.includes("..")) throw new Error("Media path must be page-files/<name>, asset:<id> or export:<id>");
+        return v;
+      });
+      return { r: f.r, c: f.c, paths: [...new Set<string>(paths)] };
+    });
+    if (files.length) out.files = files;
+  }
+  return out;
+}
+/** 2 when the page uses anything an older (schemaVersion 1) build would refuse; otherwise 1. */
+export function pageSchema(page: Omit<Page, "schemaVersion">): 1 | 2 {
+  for (const b of page.blocks) {
+    if ((b.text?.length ?? 0) > V1.text) return 2;
+    if (b.items?.some((v) => v.length > V1.cell) || b.checks?.some((c) => c.text.length > V1.cell)) return 2;
+    if (b.type === "table" && (TABLE_V2.some((k) => b[k] !== undefined) || b.rows!.length > V1.rows || b.rows!.some((r) => r.some((c) => c.length > V1.cell))))
+      return 2;
+  }
+  return JSON.stringify({ schemaVersion: 1, ...page }).length > V1.bytes ? 2 : 1;
+}
 export function validatePage(v: any): Page {
-  if (!v || typeof v !== "object" || v.schemaVersion !== 1) throw new Error("Invalid page file");
+  if (!v || typeof v !== "object" || (v.schemaVersion !== 1 && v.schemaVersion !== 2)) throw new Error("Invalid page file");
   if (!Number.isSafeInteger(v.version) || v.version < 0) throw new Error("Invalid page version");
   if (!Array.isArray(v.blocks) || v.blocks.length > LIMITS.blocks) throw new Error(`A page holds up to ${LIMITS.blocks} blocks`);
   const madeFor = v.madeFor ?? [];
@@ -156,8 +249,9 @@ export function validatePage(v: any): Page {
     throw new Error(`Made for must list apps from: ${PAGE_APPS.join(", ")}`);
   const blocks = v.blocks.map(cleanBlock);
   if (new Set(blocks.map((b: Block) => b.id)).size !== blocks.length) throw new Error("Block ids must be unique");
-  const page: Page = { schemaVersion: 1, version: v.version, updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : "", madeFor, blocks };
-  if (JSON.stringify(page).length > LIMITS.bytes) throw new Error("The page is too big (max 2 MB). Move large text into a file block.");
+  const rest = { version: v.version, updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : "", madeFor, blocks };
+  const page: Page = { schemaVersion: pageSchema(rest), ...rest };
+  if (JSON.stringify(page).length > LIMITS.bytes) throw new Error("The page is too big (max 10 MB). Move large text into a file block.");
   return page;
 }
 /**
@@ -237,6 +331,9 @@ export function applyPageOps(page: Page, ops: PageOp[], author: Author, now = ne
       const next = { ...base, ...patch };
       // New rows without ids: match them to the old rows by text, then position.
       if (patch.rows && !patch.rowIds) delete next.rowIds;
+      // Widths and heights that no longer line up with new rows are dropped (cosmetic). Merges and files are checked.
+      if (patch.rows && !patch.colWidths && next.colWidths?.length !== patch.rows[0]?.length) delete next.colWidths;
+      if (patch.rows && !patch.rowHeights && next.rowHeights?.length !== patch.rows.length) delete next.rowHeights;
       blocks[i] = stamp(cleanBlock(alignRowIds(blocks[i], next)), author, now, false);
     } else if (op?.op === "move") {
       const i = at(op.id);
@@ -292,7 +389,17 @@ export function mergePage(base: Page, mine: Page, theirs: Page): Page | null {
 export function blockText(b: Block): string {
   if (b.type === "list") return b.items!.map((v, i) => (b.ordered ? `${i + 1}. ` : "- ") + v).join("\n");
   if (b.type === "checklist") return b.checks!.map((c) => `[${c.done ? "x" : " "}] ${c.text}`).join("\n");
-  if (b.type === "table") return b.rows!.map((r) => r.join(" | ")).join("\n");
+  if (b.type === "table") {
+    const hidden = new Set<string>();
+    for (const m of b.merges ?? [])
+      for (let r = m.r; r < m.r + m.rows; r++) for (let c = m.c; c < m.c + m.cols; c++) if (r !== m.r || c !== m.c) hidden.add(`${r},${c}`);
+    const files = new Map((b.files ?? []).map((f) => [`${f.r},${f.c}`, f.paths]));
+    return b.rows!.map((row, r) => row.flatMap((cell, c) => {
+      if (hidden.has(`${r},${c}`)) return [];
+      const paths = files.get(`${r},${c}`);
+      return [paths ? `${cell} [files: ${paths.map((p) => p.replace(/^page-files\//, "")).join(", ")}]`.trim() : cell];
+    }).join(" | ")).join("\n");
+  }
   if (b.type === "toggle") return `${b.title}\n${b.text}`;
   if (b.type === "link") return `${b.title || b.url} ${b.url}`;
   if (MEDIA_TYPES.includes(b.type)) return `${b.name || b.path}${b.caption ? ` — ${b.caption}` : ""}`;
