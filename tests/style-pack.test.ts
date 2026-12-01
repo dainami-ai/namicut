@@ -238,7 +238,7 @@ test("tastes: a style without a tastes file says so", async t => {
 test("style pack tools: agents are told how to use a style pack", () => {
   const tool = TOOLS.find((x: any) => x.name === "editor_style_prefs");
   assert.ok(tool && /expectedDigest/.test(JSON.stringify(tool.inputSchema)));
-  assert.match(AGENT_GUIDE, /style\.parts/); assert.match(AGENT_GUIDE, /editor_style_prefs/); assert.match(AGENT_GUIDE, /ask/i);
+  assert.match(AGENT_GUIDE, /style\.parts/); assert.match(AGENT_GUIDE, /editor_style_prefs/); assert.match(AGENT_GUIDE, /ask/i); assert.match(AGENT_GUIDE, /defaults: follow them, and go beyond them when a part needs it, saying why/);
 });
 
 test("graphics load where hard links are not supported (Nami Cloud) by copying instead", async t => {
