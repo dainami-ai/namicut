@@ -33,9 +33,15 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
     window.addEventListener("mousedown",close);window.addEventListener("keydown",key);
     return()=>{window.removeEventListener("mousedown",close);window.removeEventListener("keydown",key);};
   },[]);
+  const [captionsRequest,setCaptionsRequest]=useState(0);
   function finishFormatting(){const active=document.activeElement as HTMLElement;if(active?.isContentEditable)active.blur();setFormatting(false);}
   return <aside className={"library transcript-library"+(collapsed?" collapsed":"")} ref={root}>
-    <div className="transcript-collapsed-rail"><button aria-label="Open transcript" title="Open transcript" onClick={()=>onCollapse(false)}>◧</button></div>
+    <div className="transcript-collapsed-rail">
+      <button aria-label="Open transcript" title="Open transcript (⌘T)" onClick={()=>onCollapse(false)}><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><rect x="1.5" y="2" width="11" height="10" rx="1.5"/><path d="M8.5 2v10" /><path d="M8.5 2h2.5a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H8.5z" fill="currentColor"/></svg></button>
+      <button className="transcript-cc" aria-label="Create captions" title="Create captions — opens the transcript with the captions menu"
+        onClick={()=>{onCollapse(false);setCaptionsRequest(n=>n+1);}}>CC</button>
+      <span className="transcript-strip-label" aria-hidden="true">Transcript <kbd>⌘T</kbd></span>
+    </div>
     <div className="transcript-expanded" hidden={collapsed}>
       <div className="transcript-heading">
         <h2>Transcript</h2>
@@ -48,7 +54,7 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
       <div className="transcript-actions">
         <SpeechTimingCheck assetIds={assetIds} missing={sources.some(a=>!a.speech)} busy={busy} send={send}/>
         <details className="transcript-popover transcribe-popover">
-          <summary>{project?.transcript.length?"Transcribe again":"Transcribe"}</summary>
+          <summary><span>{project?.transcript.length?"Transcribe again":"Transcribe"}</span><svg className="dd-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></summary>
           <div className="transcript-popover-body">
             <TranscriptionTools assetIds={assetIds} busy={busy} send={send}/>
             {assetIds.length===1&&<button disabled={busy} onClick={()=>void send("transcriptImport",{assetId:assetIds[0],revision:project?.revision})}>Import transcript JSON</button>}
@@ -59,7 +65,7 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
         <details className="transcript-popover transcript-sources">
           <summary>
             <span className="transcript-source-label">{assetIds.length===sources.length?"All audio":assetIds.length===1?sources.find(a=>a.id===assetIds[0])?.name.replace(/\.[^.]+$/,""):"Selected audio"}</span>
-            <svg className="transcript-source-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+            <svg className="transcript-source-chevron dd-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
           </summary>
           <div className="transcript-popover-body">
             {sources.map(a=><label key={a.id} className="transcript-check">
@@ -69,7 +75,7 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
             {!sources.length&&<span>No timeline audio</span>}
           </div>
         </details>
-        {project&&<CaptionTools project={project} assetIds={assetIds} busy={busy} edit={transcriptEdit}/>}
+        {project&&<CaptionTools project={project} assetIds={assetIds} busy={busy} edit={transcriptEdit} openRequest={captionsRequest}/>}
       </div>
       {!collapsed&&project&&<TranscriptWords project={project} assetIds={assetIds} time={time} selected={selected}
         onSelect={onSelect} seek={seek} edit={transcriptEdit} disabled={busy} formatting={formatting}

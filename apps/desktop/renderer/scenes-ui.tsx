@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { type Command, type Project, type Scene, type Take, seconds } from "../../../packages/project-core/index";
 import { offBoard, sceneSpan, type SceneBoard } from "../../../packages/project-core/scenes";
 import "./scenes.css";
+import { Panel } from "./panel-controls";
 
 const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 export const clock = (us: number) => {
@@ -250,6 +251,13 @@ export function RecordScenes(props: ListProps) {
   );
 }
 
+/** The first words spoken in a take (from the transcript), so a scene reads as what is said in it. */
+function spokenLine(project: Project, take?: { assetIds: string[] }) {
+  if (!take || !project.transcript?.length) return "";
+  const words = project.transcript.filter((w) => take.assetIds.includes(w.assetId)).sort((a, b) => a.start - b.start);
+  if (!words.length) return "";
+  return words.slice(0, 8).map((w) => w.text.trim()).join(" ") + (words.length > 8 ? "…" : "");
+}
 /** Editor Scenes panel: one list, the active take per scene, takes on expand, files folded away. */
 export function ScenesPanel(props: ListProps & { onImport: () => void; files: React.ReactNode; fileCount: number }) {
   const { project, board, selected, onSelect, onRecord, onRename, onMove, edit, busy, onOpenPage, onImport, files, fileCount } = props;
@@ -267,17 +275,15 @@ export function ScenesPanel(props: ListProps & { onImport: () => void; files: Re
   }, [menu]);
   const expanded = (s: Scene) => open[s.id] ?? s.id === selected;
   return (
-    <div className="layout-panel sp" data-m="panel">
-      <div className="layout-panel-heading"><h2>SCENES</h2></div>
-      <div className="sp-pair">
-        <button className="primary" disabled={busy} onClick={() => onRecord(selected)}><span className="dot" />Record</button>
+    <Panel title="Scenes" chip={`${scenes.length} ${scenes.length === 1 ? "scene" : "scenes"}`} className="sp">
+      <div className="pc-btns one sp-pair">
         <button disabled={busy} onClick={onImport}>{Svg.plus}Import</button>
       </div>
-      <div className="sp-sub">
+      <div className="sp-sub pc-block">
         <span>{drag ? "Drop to move the scene" : board ? "From your Page" : "In NamiCut"}</span>
         <button onClick={onOpenPage}>{board ? "Edit on Page" : "Plan on Page"} {Svg.out}</button>
       </div>
-      <div className="sp-list">
+      <div className="sp-list pc-block">
         {scenes.map((scene, i) => {
           const all = sceneTakes(project, scene), takes = all.filter((t) => !t.archived), gone = all.filter((t) => t.archived);
           const active = all.find((t) => isActive(project, scene, t));
@@ -300,9 +306,14 @@ export function ScenesPanel(props: ListProps & { onImport: () => void; files: Re
                       {active ? `${active.name}${takes.length > 1 ? ` · ${takes.length} takes` : ` · ${clock(span ? span.end - span.start : takeLength(project, active))}`}` : takes.length ? `${takes.length} spare ${takes.length > 1 ? "takes" : "take"}` : "Not recorded"}
                     </span>
                   </div>
-                  <button className="c" aria-label={`${isOpen ? "Collapse" : "Expand"} ${scene.name}`} aria-expanded={isOpen}
-                    onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [scene.id]: !isOpen })); }}>{isOpen ? Svg.down : Svg.right}</button>
+                  <span className="sp-row-end">
+                    <button className="sp-rec-dot" disabled={busy} aria-label={`Record a take for ${scene.name}`} data-tip="Record a take for this scene"
+                      onClick={(e) => { e.stopPropagation(); setOpen(Object.fromEntries(scenes.map((s) => [s.id, expanded(s)]))); onRecord(scene.id); }}><i aria-hidden="true" /></button>
+                    <button className="c" aria-label={`${isOpen ? "Collapse" : "Expand"} ${scene.name}`} aria-expanded={isOpen}
+                      onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [scene.id]: !isOpen })); }}>{isOpen ? Svg.down : Svg.right}</button>
+                  </span>
                 </div>
+                {isOpen && spokenLine(project, active) && <p className="sp-line">“{spokenLine(project, active)}”</p>}
                 {isOpen && (
                   <div className="sp-takes">
                     {[...takes, ...(archivedOpen[scene.id] ? gone : [])].map((t) => {
@@ -335,9 +346,7 @@ export function ScenesPanel(props: ListProps & { onImport: () => void; files: Re
                         </div>
                       );
                     })}
-                    {!takes.length && !gone.length && (
-                      <button className="sp-arch" disabled={busy} onClick={() => onRecord(scene.id)}>Record this scene</button>
-                    )}
+                    <button className="sp-arch sp-rec-take" disabled={busy} title="Record another take of this scene" onClick={() => onRecord(scene.id)}>+ Record a take</button>
                     {gone.length > 0 && (
                       <button className="sp-arch" onClick={() => setArchivedOpen((o) => ({ ...o, [scene.id]: !o[scene.id] }))}>
                         {archivedOpen[scene.id] ? "Hide archived" : `Show archived (${gone.length})`}
@@ -351,12 +360,12 @@ export function ScenesPanel(props: ListProps & { onImport: () => void; files: Re
         })}
         {drag && drag.to === scenes.length && <div className="sp-drop" />}
       </div>
-      <div className="sp-files">
+      <div className="sp-files pc-block">
         <button className="h" aria-expanded={filesOpen} onClick={() => { localStorage.setItem("nami.scenes.files", filesOpen ? "closed" : "open"); setFilesOpen(!filesOpen); }}>
           <span>{filesOpen ? Svg.down : Svg.right}</span><strong>Files</strong><span className="muted">{fileCount}</span>
         </button>
         {filesOpen && files}
       </div>
-    </div>
+    </Panel>
   );
 }

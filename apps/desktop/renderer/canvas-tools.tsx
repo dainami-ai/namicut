@@ -102,6 +102,12 @@ export function CanvasLayer({
   useEffect(() => {
     if (!selected) setCropping(false);
   }, [selected]);
+  // Layout › Crop screen / Crop camera start this same on-video crop.
+  useEffect(() => {
+    const start = (e: Event) => { if ((e as CustomEvent).detail === clip.id) setCropping(true); };
+    window.addEventListener("namicut:crop", start);
+    return () => window.removeEventListener("namicut:crop", start);
+  }, [clip.id]);
   const layoutOpacity = (clip as Clip & { layoutOpacity?: number }).layoutOpacity ?? 1;
   const rect = draft || clip.rect,
     crop = cropping ? fullRect() : clip.crop || fullRect();
@@ -242,16 +248,6 @@ export function CanvasLayer({
               <button onClick={() => { setCropping((v) => !v); setMenu(null); }}>
                 {cropping ? "Drag to crop · Cancel" : "Crop"}
               </button>
-            )}
-            {asset?.kind !== "audio" && layoutControlled && snaps && (
-              <label className="object-tool-field">
-                {inMenu && <span>Shape</span>}
-                <select aria-label="Camera shape" value={clip.appearance?.cornerRadius === 0.5 ? "circle" : "rounded"}
-                  onChange={(e) => patch({ appearance: { ...clip.appearance, shape: e.target.value as "rounded" | "circle" } })}>
-                  <option value="rounded">Rounded</option>
-                  <option value="circle">Circle</option>
-                </select>
-              </label>
             )}
             {asset?.kind !== "audio" && !layoutControlled && (
               <>
@@ -405,7 +401,7 @@ export function CanvasLayer({
             <button
               className={"object-edit-button" + (menu ? " on" : "")}
               aria-label="Edit this clip"
-              title="Crop, shape and frame"
+              title={layoutControlled ? "Crop" : "Crop, shape and frame"}
               aria-expanded={!!menu}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {

@@ -1520,9 +1520,19 @@ export function apply(
       });
       break;
     }
-    case "layoutStyle":
-      p.layoutStyle = { ...p.layoutStyle, ...copy(command.value) };
+    case "layoutStyle": {
+      const value = copy(command.value);
+      // Padding is a number now; `padded` (older builds, agents) is still accepted. Writing padding also
+      // writes padded so older builds show roughly the right look; writing only padded clears padding.
+      if (value.padding !== undefined) {
+        assert(Number.isFinite(value.padding) && value.padding >= 0 && value.padding <= 0.25, "Padding must be 0 to 0.25");
+        value.padding = value.padding < 0.005 ? 0 : value.padding;
+        value.padded = value.padding > 0;
+      }
+      p.layoutStyle = { ...p.layoutStyle, ...value };
+      if (value.padding === undefined && value.padded !== undefined) delete p.layoutStyle.padding;
       break;
+    }
     case "layoutApplyAll": {
       const source = p.layouts?.find((l) => l.id === command.id);
       assert(source?.kind, "Pick a layout for this section first");

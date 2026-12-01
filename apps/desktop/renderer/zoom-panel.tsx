@@ -6,8 +6,10 @@ import {
 } from "../../../packages/project-core/zooms";
 import { CURSOR_SIZE_RANGE, DEFAULT_CURSOR_STYLE, cursorStyleOf, ringShape, type CursorTrack, type CursorType } from "../../../packages/project-core/cursor-data";
 import { CURSOR_ART, ringSVG } from "../../../packages/project-core/cursor-art";
-import { CommitSlider, StillCanvas, useStill } from "./layout-panel";
+import { StillCanvas, useStill } from "./layout-panel";
 import { trimGesture } from "../../../packages/project-core/gestures";
+import { Panel, PageTabs, ChoiceRow, Section, NumberRow, ToggleRow } from "./panel-controls";
+const CursorIcon = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 3l14 8-6 1.5L10 19z"/></svg>;
 
 const tc = (t: number) => `${String(Math.floor(t / 60e6)).padStart(2, "0")}:${((t / 1e6) % 60).toFixed(1).padStart(4, "0")}`;
 export function ZoomIcon({ size = 18 }: { size?: number }) {
@@ -97,44 +99,15 @@ export function CursorOverlay({ project, clip, time }: { project: Project; clip:
 }
 
 // ---- Panel ----
-function Choice<T extends string>({ label, value, options, onPick, note, disabled }: {
-  label: string; value: T; options: [T, string, string?, boolean?][]; onPick: (v: T) => unknown; note?: string; disabled?: boolean;
+function Choice<T extends string>({ label, value, options, onPick, note }: {
+  label: string; value: T; options: [T, string, string?, boolean?][]; onPick: (v: T) => unknown; note?: string;
 }) {
-  return (
-    <>
-      <div className="zoom-stack">
-        <span>{label}</span>
-        <div className="choice-tabs compact" role="group" aria-label={label}>
-          {options.map(([v, text, title, off]) => (
-            <button key={v} aria-pressed={value === v} disabled={disabled || off} title={title} onClick={() => value !== v && onPick(v)}>{text}</button>
-          ))}
-        </div>
-      </div>
-      {note && <p className="control-note">{note}</p>}
-    </>
-  );
+  return <ChoiceRow label={label} value={value} options={options} onPick={onPick} note={note} />;
 }
 function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => unknown }) {
-  return (
-    <label className="control-row zoom-check">
-      {label}
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-    </label>
-  );
+  return <ToggleRow label={label} checked={checked} onChange={onChange} />;
 }
-function Slider({ label, value, min, max, step, format, onCommit }: {
-  label: string; value: number; min: number; max: number; step: number; format: (v: number) => string; onCommit: (v: number) => unknown;
-}) {
-  return (
-    <label className="control-row zoom-slider">
-      {label}
-      <span>
-        <CommitSlider label={label} value={value} min={min} max={max} step={step} onCommit={onCommit} />
-        <output>{format(value)}</output>
-      </span>
-    </label>
-  );
-}
+
 /** Click the screen picture to choose where a Fixed point zoom looks. */
 function PointPicker({ project, zoom, onPick }: { project: Project; zoom: Zoom; onPick: (p: { x: number; y: number }) => unknown }) {
   const asset = project.assets.find((a) => a.id === zoom.assetId);
@@ -142,8 +115,8 @@ function PointPicker({ project, zoom, onPick }: { project: Project; zoom: Zoom; 
   if (!still || zoom.focus.kind !== "point") return null;
   const focus = zoom.focus, aspect = still.width / still.height;
   return (
-    <div className="control-row face-row">
-      <span>Point<small>Click where to zoom</small></span>
+    <div className="pc-row pc-face face-row">
+      <span className="pc-l1"><span className="pc-label">Point</span><small>Click where to zoom</small></span>
       <button className="face-picker" aria-label="Zoom point" title="Click where the zoom should look" style={{ aspectRatio: aspect }}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect(), round = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000;
@@ -171,45 +144,38 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
   const support = cursorSupport(assetId);
   const anyClicks = project.clips.some((c) => c.trackId === "video" && cursorSupport(c.assetId).clicks);
   const auto = () => edit({ type: "zoomAuto", ...(cover === "selection" && range ? { range } : {}) });
-  const heading = side === "cursor" ? "Cursor · all recordings"
+  const heading = side === "cursor" ? "All recordings"
     : selected ? `${tc(pieceStart(project, selected))} – ${tc(pieceEnd(project, selected))}`
     : zooms.length ? `${zooms.length} zoom${zooms.length === 1 ? "" : "s"}` : "No zooms yet";
   const update = (value: Extract<Command, { type: "zoomUpdate" }>["value"]) => selected && edit({ type: "zoomUpdate", id: selected.id, value });
   return (
-    <fieldset className="layout-panel kinds zoom-panel" disabled={busy}>
-      <div className="layout-panel-heading">
-        <h2>ZOOM</h2>
-        <span>{heading}</span>
-      </div>
-      <div className="choice-tabs compact zoom-switch" role="group" aria-label="Zoom or cursor">
-        <button aria-pressed={side === "zoom"} onClick={() => setSide("zoom")}>Zoom</button>
-        <button aria-pressed={side === "cursor"} onClick={() => setSide("cursor")}>Cursor</button>
-      </div>
+    <Panel title={side === "cursor" ? "Cursor" : "Zoom"} chip={heading} className="layout-panel kinds zoom-panel" disabled={busy}>
+      <PageTabs label="Zoom or cursor" value={side} onPick={setSide}
+        tabs={[["zoom", <ZoomIcon size={16} />, "Zoom"], ["cursor", <CursorIcon />, "Cursor"]]} />
       {side === "zoom" ? (
         <>
-          <div className="zoom-actions">
+          <div className="pc-btns zoom-actions">
             <button title="Add a zoom at the playhead (Z)" onClick={() => addZoom()}>+ Add zoom <kbd>Z</kbd></button>
             <button className="primary" disabled={!anyClicks}
               title={anyClicks ? "Make zooms from your clicks and typing" : "No clicks recorded for this video. Add zooms by hand."}
               onClick={() => void auto()}><WandIcon /> Auto zoom</button>
           </div>
-          {!zooms.length ? (
-            <p className="control-note">
+          {!zooms.length && (
+            <p className="pc-why">
               {anyClicks
                 ? "Zoom in on part of the screen, or let Auto zoom make zooms from your clicks and typing."
                 : "No clicks recorded for this video. Add zooms by hand."}
             </p>
-          ) : (
-            <>
+          )}
+          <>
               <Choice label="Auto zoom covers" value={cover} onPick={setCover}
                 options={[["whole", "Whole video"], ["selection", "Selection", range ? "The In/Out range on the timeline" : "Mark in on the timeline, then move the playhead", !range]]} />
-              {selected && (
-                <section className="layout-group" aria-label="This zoom">
-                  <h3>This zoom <span className={"zoom-badge " + selected.origin}>{selected.origin === "auto" && <WandIcon size={11} />}{zoomBadge(selected)}</span></h3>
-                  <Slider label="Level" value={selected.level} min={1.25} max={ZOOM_LEVEL_RANGE[1]} step={0.05}
-                    format={(v) => v.toFixed(1) + "×"} onCommit={(level) => update({ level: Math.round(level * 100) / 100 })} />
+              {selected ? (
+                <Section title="This zoom" tag={<span className={"zoom-badge " + selected.origin}>{selected.origin === "auto" && <WandIcon size={11} />}{zoomBadge(selected)}</span>}>
+                  <NumberRow label="Level" value={selected.level} def={style.defaultLevel} show={(v) => v.toFixed(1) + "×"}
+                    spec={{ min: 1.25, max: ZOOM_LEVEL_RANGE[1], step: 0.05 }} onCommit={(level) => update({ level: Math.round(level * 100) / 100 })} />
                   {selected.why?.adaptedFrom && (
-                    <p className="control-note">Lowered from {levelLabel(selected.why.adaptedFrom)} so {selected.why.clicks === 2 ? "both clicks" : "all clicks"} fit.</p>
+                    <p className="pc-why">Lowered from {levelLabel(selected.why.adaptedFrom)} so {selected.why.clicks === 2 ? "both clicks" : "all clicks"} fit.</p>
                   )}
                   <Choice label="Focus" value={selected.focus.kind}
                     options={[["cursor", "Follow cursor", cursorSupport(selected.assetId).data ? undefined : "Needs cursor data from a NamiCut recording"], ["point", "Fixed point"]]}
@@ -218,64 +184,71 @@ export function ZoomPanel({ project, time, selected, side, setSide, edit, busy, 
                   <Choice label="Animation" value={selected.animation} options={[["smooth", "Smooth"], ["instant", "Instant"]]}
                     onPick={(animation) => update({ animation })}
                     note={selected.why?.typing && selected.origin === "auto" ? `Typing holds this zoom until 1 s after the last key (${tc(pieceEnd(project, selected))}).` : undefined} />
-                  <div className="layout-group-actions">
+                  <div className="pc-btns fit layout-group-actions">
                     <button disabled={zooms.length < 2} title="Use this level and animation for every zoom" onClick={() => edit({ type: "zoomApplyAll", id: selected.id })}>Use for all zooms</button>
                     <button className="danger" onClick={() => { select(""); void edit({ type: "zoomRemove", id: selected.id }); }}>Delete</button>
                   </div>
-                </section>
+                </Section>
+              ) : (
+                // Sections never hide (spec §4): with no zoom picked, This zoom stays, greyed, with the way to pick one.
+                <Section title="This zoom" reason="Select a zoom block or press Z">
+                  <NumberRow label="Level" value={style.defaultLevel} def={style.defaultLevel} show={(v) => v.toFixed(1) + "×"}
+                    spec={{ min: 1.25, max: ZOOM_LEVEL_RANGE[1], step: 0.05 }} onCommit={() => {}} />
+                  <ChoiceRow label="Focus" value={null} options={[["cursor", "Follow cursor"], ["point", "Fixed point"]]} onPick={() => {}} />
+                  <ChoiceRow label="Animation" value={null} options={[["smooth", "Smooth"], ["instant", "Instant"]]} onPick={() => {}} />
+                  <div className="pc-btns fit layout-group-actions"><button disabled>Use for all zooms</button><button disabled className="danger">Delete</button></div>
+                </Section>
               )}
-              <section className="layout-group" aria-label="All zooms">
-                <h3>All zooms</h3>
+              <Section title="All zooms">
                 <Choice label="Follow style" value={style.follow}
                   options={[["steady", "Steady"], ["balanced", "Balanced"], ["snappy", "Snappy"]]}
                   onPick={(follow) => edit({ type: "zoomStyle", value: { follow } })} note="How calmly the view follows the cursor." />
                 <Check label="Shrink camera while zoomed" checked={style.shrinkCamera} onChange={(shrinkCamera) => edit({ type: "zoomStyle", value: { shrinkCamera } })} />
                 <Check label="Hide camera under cursor" checked={style.hideCameraUnderCursor} onChange={(hideCameraUnderCursor) => edit({ type: "zoomStyle", value: { hideCameraUnderCursor } })} />
                 <Check label="Auto zoom new recordings" checked={style.autoNewRecordings} onChange={(autoNewRecordings) => edit({ type: "zoomStyle", value: { autoNewRecordings } })} />
-                <p className="control-note">{style.autoNewRecordings ? "New takes arrive with zooms from their clicks." : "Off: nothing zooms until you press Auto zoom."}</p>
-              </section>
-            </>
-          )}
+                <p className="pc-why">{style.autoNewRecordings ? "New takes arrive with zooms from their clicks." : "Off: nothing zooms until you press Auto zoom."}</p>
+              </Section>
+          </>
         </>
       ) : (
         <>
           {support.baked ? (
-            <div className="zoom-warning" role="note">
+            <div className="zoom-warning pc-block" role="note">
               <span aria-hidden="true">ⓘ</span>
               <span>This recording has the cursor built in, so it can't be restyled. Auto zoom still works. New recordings keep the cursor separate.</span>
             </div>
           ) : !support.data ? (
-            <div className="zoom-warning" role="note">
+            <div className="zoom-warning pc-block" role="note">
               <span aria-hidden="true">ⓘ</span>
               <span>Cursor styling needs a NamiCut recording.</span>
             </div>
           ) : (
-            <p className="control-note">Drawn from the recorded movement, so it stays sharp when zoomed.</p>
+            <p className="pc-why">Drawn from the recorded movement, so it stays sharp when zoomed.</p>
           )}
-          <fieldset className="zoom-cursor-controls" disabled={busy || support.baked || !support.data}>
+          <fieldset className={"zoom-cursor-controls" + (support.baked || !support.data ? " pc-grey" : "")} disabled={busy || support.baked || !support.data}>
             <Check label="Show cursor" checked={cursor.visible} onChange={(visible) => edit({ type: "cursorStyle", value: { visible } })} />
-            <Slider label="Size" value={cursor.size} min={CURSOR_SIZE_RANGE[0]} max={CURSOR_SIZE_RANGE[1]} step={2} format={(v) => String(Math.round(v))}
+            <NumberRow label="Size" value={cursor.size} def={DEFAULT_CURSOR_STYLE.size} show={(v) => `${Math.round(v)} px`}
+              spec={{ min: CURSOR_SIZE_RANGE[0], max: CURSOR_SIZE_RANGE[1], step: 2 }} scale={1}
               onCommit={(size) => edit({ type: "cursorStyle", value: { size: Math.round(size) } })} />
             <Choice label="Smoothing" value={cursor.smoothing} options={[["off", "Off"], ["smooth", "Smooth"]]}
               onPick={(smoothing) => edit({ type: "cursorStyle", value: { smoothing } })}
               note={cursor.smoothing === "smooth" ? "Glides between points and lands on every click on time." : "Follows the recorded path exactly."} />
             <Choice label="Click effect" value={cursor.click} options={[["none", "None"], ["ring", "Ring"]]}
               onPick={(click) => edit({ type: "cursorStyle", value: { click } })} />
-            <section className="layout-group" aria-label="Clean up">
-              <h3>Clean up</h3>
+            <Section title="Clean up">
               <Check label="Hide when still" checked={cursor.hideWhenStill} onChange={(hideWhenStill) => edit({ type: "cursorStyle", value: { hideWhenStill } })} />
-              <p className="control-note">Fades out after 1.5 s without moving.</p>
+              <p className="pc-why">Fades out after 1.5 s without moving.</p>
               <Check label="Remove shakes" checked={cursor.removeShakes} onChange={(removeShakes) => edit({ type: "cursorStyle", value: { removeShakes } })} />
-              <p className="control-note">Drops jumpy moves and holds still on clicks.</p>
-            </section>
-            <div className="layout-footer-actions">
+              <p className="pc-why">Drops jumpy moves and holds still on clicks.</p>
+            </Section>
+            <div className="pc-btns one layout-footer-actions">
               <button disabled={!project.cursorStyle || JSON.stringify(cursor) === JSON.stringify(DEFAULT_CURSOR_STYLE)}
                 onClick={() => edit({ type: "cursorStyle", value: null })}>Reset to defaults</button>
             </div>
           </fieldset>
         </>
       )}
-    </fieldset>
+    </Panel>
   );
 }
 const pieceStart = (p: Project, z: Zoom) => zoomPieces(p).find((v) => v.zoom.id === z.id)?.start ?? 0;

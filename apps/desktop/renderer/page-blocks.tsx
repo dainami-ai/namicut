@@ -4,6 +4,7 @@ import {
   type Block, type BlockType, type Page, type PageOp,
 } from "../../../packages/project-core/page";
 import "./page.css";
+import { Panel } from "./panel-controls";
 
 /* ---------- Saved documents (the Page, the Publishing pack): load, autosave, merge ---------- */
 
@@ -859,15 +860,11 @@ export function PageNotices({ doc }: { doc: { conflict: unknown; resolve: (k: "m
 export function PagePanel({ projectId, onOpenFull }: { projectId: string; onOpenFull: () => void }) {
   const doc = usePage(projectId);
   return (
-    <>
-      <div className="panel-heading">
-        <h2>PAGE</h2>
-        <button className="page-open-full" onClick={onOpenFull} title="Open the Page tab">Open full ↗</button>
-      </div>
-      <div className="inspector-content page-panel">
+    <Panel title="Page" actions={<button className="page-open-full" onClick={onOpenFull} title="Open the Page tab">Open full ↗</button>}>
+      <div className="inspector-content page-panel pc-block">
         <PageNotices doc={doc} />
         <PageEditor doc={doc} compact emptyHint={<p className="home-muted page-agent-hint">Notes, script and references for this video. Open full for starters.</p>} />
       </div>
-    </>
+    </Panel>
   );
 }

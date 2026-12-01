@@ -1,13 +1,16 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { timelineTranscript, type Command, type Project } from "../../../packages/project-core/index";
-export function CaptionTools({project,assetIds,busy,edit}:{
+export function CaptionTools({project,assetIds,busy,edit,openRequest=0}:{
   project:Project;assetIds:string[];busy:boolean;edit:(c:Command)=>Promise<any>;
+  /** Bumped by the folded transcript strip's CC button: open this menu. */
+  openRequest?:number;
 }) {
   const [size,setSize]=useState(1),[replaceManual,setReplaceManual]=useState(false);
   const ref=useRef<HTMLDetailsElement>(null),manual=project.captions?.some(c=>!c.wordIds);
   const label=project.captions?.length?"Update captions":"Create captions";
+  useEffect(()=>{if(openRequest&&ref.current)ref.current.open=true;},[openRequest]);
   return <details className="transcript-popover caption-popover" ref={ref}>
-    <summary aria-label={label}>CC <span>{label}</span></summary>
+    <summary aria-label={label}><span>{label}</span><svg className="dd-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></summary>
     <div className="transcript-popover-body">
       <label>Display<select aria-label="Words per caption" value={size} onChange={e=>setSize(Number(e.target.value))}>
         <option value={1}>One word at a time</option><option value={3}>Up to 3 words</option><option value={5}>Up to 5 words</option>

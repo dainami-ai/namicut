@@ -10,8 +10,10 @@ import {
   snapBubble,
   bubbleSpots,
   GLIDE_SECONDS,
+  paddingOf,
   type LayoutKind,
 } from "../packages/project-core/layout-kinds";
+import golden from "./layout-golden.json";
 import { makeLayoutPreset } from "../packages/project-core/layout-presets";
 import { frameGeometry, frameSVG } from "../packages/project-core/visuals";
 
@@ -260,4 +262,66 @@ test("exports take premium wallpaper images along", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// Golden boxes were computed with the code before the padding slider (base aa1467e): today's Padded and
+// Edge to edge must stay pixel-exact at 6.5 % and 0 % for every kind, canvas shape and option.
+test("padding 6.5 % is today's Padded and 0 is today's Edge to edge, pixel for pixel", () => {
+  const canvases: Record<string, [number, number]> = { "1920x1080": [1920, 1080], "1080x1920": [1080, 1920], "1080x1080": [1080, 1080] };
+  const aspects = [{ screen: 16 / 10, camera: 16 / 9 }, { screen: 16 / 9, camera: 9 / 16 }, { screen: 1.4 }];
+  const extra: Record<string, [object, object]> = { plain: [{}, {}], split: [{ split: 0.45 }, {}], first: [{ cameraFirst: true }, {}], corner: [{ position: { x: 0, y: 0 } }, { cameraSize: 1.4, cameraShape: "circle" }] };
+  const r = (b: Record<string, number>) => Object.fromEntries(["x", "y", "w", "h", "r", "o"].map((k) => [k, Math.round(b[k] * 1e4) / 1e4]));
+  let n = 0;
+  for (const [key, want] of Object.entries(golden as Record<string, { screen: any; camera: any }>)) {
+    const [canvas, kind, padded, a, name] = key.split("|");
+    const [W, H] = canvases[canvas], [o, style] = extra[name];
+    for (const variant of [{ padded: padded === "true" }, { padding: padded === "true" ? 0.065 : 0 }, padded === "true" ? {} : { padded: false }]) {
+      const f = computeLayout(kind as LayoutKind, o, { ...style, ...variant }, W, H, aspects[+a.slice(1)]);
+      assert.deepEqual({ screen: r(f.screen), camera: r(f.camera) }, { screen: r(want.screen), camera: r(want.camera) }, `${key} ${JSON.stringify(variant)}`);
+      n++;
+    }
+  }
+  assert(n > 200);
+});
+
+test("padding grows the frame smoothly; corners and shadow fade in over the first 2 %", () => {
+  const a = { screen: SA, camera: CA };
+  const at = (padding: number, kind: LayoutKind = "screen") => computeLayout(kind, {}, { padding }, 1920, 1080, a);
+  const widths = [0.005, 0.03, 0.065, 0.12, 0.25].map((p) => at(p).screen.w);
+  for (let i = 1; i < widths.length; i++) assert(widths[i] < widths[i - 1], "more padding, smaller screen");
+  assert.equal(at(0).screen.r, 0);
+  assert(near(at(0.01).screen.r, 18.24 / 2), "half the corner at 1 %");
+  assert(near(at(0.02).screen.r, 18.24) && near(at(0.25).screen.r, 18.24), "full corner from 2 %");
+  assert.equal(at(0.01).screen.e, 0.5);
+  // 25 %: vertical margin 270, horizontal margin round(0.25·1920·12/13) = 443.
+  const big = at(0.25).screen;
+  assert(near(big.h, 1080 - 540) || near(big.w, 1920 - 886));
+  // Camera layout: inset round(p·min(W,H)); side by side margins scale with padding.
+  assert.equal(at(0.12, "camera").camera.x, Math.round(0.12 * 1080));
+  const side = at(0.13, "side"), side65 = at(0.065, "side");
+  assert(side.screen.x > side65.screen.x, "bigger outer margin");
+  // The bubble keeps its own edge margin whatever the padding.
+  assert.deepEqual(at(0.25, "bubble").camera, at(0.065, "bubble").camera);
+});
+
+test("older projects read padded as 6.5 % or 0; a padding edit writes both fields; padded alone still works", () => {
+  assert.equal(paddingOf({}), 0.065);
+  assert.equal(paddingOf({ padded: true }), 0.065);
+  assert.equal(paddingOf({ padded: false }), 0);
+  assert.equal(paddingOf({ padded: false, padding: 0.12 }), 0.12);
+  assert.equal(paddingOf({ padding: 0.004 }), 0);
+  let p = project();
+  const before = JSON.stringify(p.layoutStyle);
+  validate(JSON.parse(JSON.stringify(p)));
+  assert.equal(JSON.stringify(p.layoutStyle), before, "opening does not rewrite the style");
+  p = apply(p, { type: "layoutStyle", value: { padding: 0.12 } }, p.revision);
+  assert.deepEqual({ padding: p.layoutStyle!.padding, padded: p.layoutStyle!.padded }, { padding: 0.12, padded: true });
+  p = apply(p, { type: "layoutStyle", value: { padding: 0.003 } }, p.revision);
+  assert.deepEqual({ padding: p.layoutStyle!.padding, padded: p.layoutStyle!.padded }, { padding: 0, padded: false });
+  p = apply(p, { type: "layoutStyle", value: { padded: true } }, p.revision);
+  assert.equal(p.layoutStyle!.padding, undefined);
+  assert.equal(paddingOf(p.layoutStyle), 0.065);
+  assert.throws(() => apply(p, { type: "layoutStyle", value: { padding: 0.3 } }, p.revision), /Padding/);
+  assert.throws(() => apply(p, { type: "layoutStyle", value: { padding: -0.1 } }, p.revision), /Padding/);
+  validate(JSON.parse(JSON.stringify(apply(p, { type: "layoutStyle", value: { padding: 0.25 } }, p.revision))));
 });

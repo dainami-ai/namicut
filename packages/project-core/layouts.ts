@@ -1,7 +1,7 @@
 import { backgroundFields, validateBackground } from "./backgrounds";
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
-import { layoutKinds, layoutStateAt, placeClip, glideWindows, SIZE_RANGE, SPLIT_RANGE } from "./layout-kinds";
+import { layoutKinds, layoutStateAt, placeClip, glideWindows, SIZE_RANGE, SPLIT_RANGE, PADDING_RANGE } from "./layout-kinds";
 import { zoomStateAt, zoomedCrop } from "./zooms";
 const clone = <T>(v: T): T => structuredClone(v);
 export function layoutGaps(p: Project, end: number) {
@@ -252,7 +252,8 @@ export function validateLayouts(p: Project) {
   if (style !== undefined)
     ok(
       style && typeof style === "object" &&
-        Object.keys(style).every((k) => ["padded", "auto", "cameraShape", "cameraSize", "cameraFocus"].includes(k)) &&
+        Object.keys(style).every((k) => ["padding", "padded", "auto", "cameraShape", "cameraSize", "cameraFocus"].includes(k)) &&
+        (style.padding === undefined || (Number.isFinite(style.padding) && style.padding >= PADDING_RANGE[0] && style.padding <= PADDING_RANGE[1])) &&
         (style.cameraFocus === undefined ||
           (!!style.cameraFocus && [style.cameraFocus.x, style.cameraFocus.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1))) &&
         [undefined, true, false].includes(style.padded) &&

@@ -1,0 +1,436 @@
+/* Shared panel parts (spec §5). Sizes are CSS px at every window width. !important only where the older
+   blanket `.editor-theme .inspector button/input` rules would otherwise win. */
+.editor-body > .inspector:has(> .pc-panel) { overflow: hidden; display: flex; flex-direction: column; }
+.pc-panel { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; background: transparent; color: #ddd; font-size: 12px; }
+.pc-head { flex: none; box-sizing: border-box; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; min-width: 0; position: relative; z-index: 2; transition: box-shadow .12s; }
+/* No line under the header (it doubled up with section dividers); a soft shadow only while the body is scrolled. */
+.pc-panel.pc-scrolled > .pc-head { box-shadow: 0 6px 8px -6px #000c; }
+.pc-head h2 { margin: 0; font-size: 11px; font-weight: 650; letter-spacing: .7px; color: #bdbdc5; text-transform: uppercase; white-space: nowrap; line-height: 16px; }
+.pc-chip { font-size: 10px; line-height: 14px; color: #eab568; background: #32271b; border-radius: 4px; padding: 3px 5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pc-head-end { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; }
+.pc-head-end .box-expand { position: static !important; }
+.editor-theme .inspector .pc-head-end > button:not(.box-expand) { height: 24px !important; min-height: 0 !important; padding: 0 8px !important; font-size: 11px; border-radius: 5px; white-space: nowrap; }
+.pc-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; padding: 0 14px 24px; }
+.pc-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+.pc-fields > :first-child { margin-top: 12px; }
+.pc-sec { margin: 0; padding: 12px 0 0; border: 0; background: transparent; }
+.pc-sec + .pc-sec { border-top: 1px solid #ffffff12; margin-top: 16px; }
+.pc-fields > .pc-sec:first-child { padding-top: 0; }
+.pc-sec > h3 { height: 24px; margin: 0; font-size: 11px; line-height: 24px; font-weight: 650; letter-spacing: .7px; color: #9a9aa2; text-transform: uppercase; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pc-sec > h3 small { font-size: 10px; letter-spacing: 0; text-transform: none; color: #8a8a92; font-weight: 500; background: #26262a; border-radius: 4px; padding: 1px 5px; line-height: 16px; }
+.pc-why { font-size: 11px; line-height: 15px; color: #8a8a92; margin: 2px 0 0; }
+.pc-fields > .pc-why { margin-top: 8px; }
+.pc-fields > .pc-why:first-child { margin-top: 12px; }
+.pc-grey { opacity: .4; }
+.pc-grey .pc-grey { opacity: 1; }
+.pc-row { margin-top: 8px; min-width: 0; }
+.pc-l1 { height: 24px; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pc-label { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: #cfcfd4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-l1 small { font-size: 11px; color: #8a8a92; flex: none; }
+.editor-theme .inspector .pc-reset { flex: none; box-sizing: border-box; width: 22px; height: 22px; min-height: 0 !important; padding: 0 !important; border: 0; border-radius: 5px; background: transparent; color: #9a9aa2; display: flex; align-items: center; justify-content: center; }
+.editor-theme .inspector .pc-reset:hover:not(:disabled) { background: #ffffff14; color: #fff; }
+.pc-reset.pc-default { visibility: hidden; }
+.editor-theme .inspector input.pc-box { flex: none; box-sizing: border-box; width: 56px; height: 24px; min-height: 0 !important; margin: 0; border-radius: 5px; background: #101012; border: 1px solid #ffffff1f; color: #eee; font-size: 12px; line-height: 22px; text-align: right; padding: 0 6px !important; font-variant-numeric: tabular-nums; cursor: ew-resize; }
+.editor-theme .inspector input.pc-box:focus { cursor: text; border-color: #ef6461; outline: none; }
+/* Slider: track 4, thumb 14, thumb always inside the track (Chromium keeps the thumb box inside the input). */
+.inspector input.pc-range { display: block; box-sizing: border-box; width: 100%; height: 20px; margin: 4px 0 0; padding: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.inspector input.pc-range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, #ef6461 calc(7px + var(--pc-fill, 0) * (100% - 14px)), #3a3a3e 0); }
+.inspector input.pc-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 3px #0008; }
+.inspector input.pc-range:focus-visible { outline: none; }
+.inspector input.pc-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px #ef646166; }
+/* Choice row: today's compact segmented look, 30 px. */
+.pc-choice .choice-tabs { margin: 4px 0 0 !important; height: 30px; box-sizing: border-box; padding: 2px !important; gap: 2px !important; display: grid !important; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: #18181a !important; border: 1px solid #333337 !important; border-radius: 6px; }
+.editor-theme .inspector .pc-choice .choice-tabs button { height: 24px; min-height: 0 !important; padding: 0 4px !important; font-size: 11px; background: transparent !important; border: 1px solid transparent !important; color: #9a9aa3 !important; box-shadow: none !important; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-theme .inspector .pc-choice .choice-tabs button[aria-pressed="true"] { background: #f1f1f3 !important; border-color: #f1f1f3 !important; color: #141416 !important; font-weight: 600; box-shadow: 0 1px 3px #0006 !important; }
+.pc-choice .choice-tabs button.pc-opt-off { opacity: .4; cursor: default; }
+/* Toggle row */
+.pc-toggle { height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.editor-theme .inspector .pc-sw { flex: none; box-sizing: border-box; width: 28px; height: 16px; min-height: 0 !important; padding: 0 !important; border: 0; border-radius: 999px; background: #3a3a3a; position: relative; display: block; }
+.pc-sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #bdbdbd; transition: left .12s; }
+.editor-theme .inspector .pc-sw.on { background: #ef6461; }
+.pc-sw.on::after { left: 14px; background: #fff; }
+/* Buttons and plain fields: 30 px */
+.pc-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.pc-btns.one { grid-template-columns: 1fr; }
+.editor-theme .inspector .pc-btns > button, .editor-theme .inspector button.pc-btn { box-sizing: border-box; height: 30px; min-height: 0 !important; margin: 0; padding: 0 8px !important; font-size: 12px; border-radius: 6px; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; min-width: 0; overflow: hidden; }
+.pc-btns kbd, .pc-btn kbd { font: inherit; font-size: 10px; color: #9a9aa2; border: 1px solid #ffffff24; border-radius: 4px; padding: 0 4px; line-height: 14px; }
+.editor-theme .inspector .pc-field select, .editor-theme .inspector select.pc-select { display: block; width: 100%; box-sizing: border-box; height: 30px !important; min-height: 0 !important; margin: 4px 0 0; padding-top: 0 !important; padding-bottom: 0 !important; }
+.pc-field { display: block; }
+.pc-tc { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.pc-tcbox { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #cfcfd4; min-width: 0; }
+.editor-theme .inspector .pc-tcbox input { box-sizing: border-box; width: 100%; height: 30px; min-height: 0 !important; padding: 0 8px !important; font-variant-numeric: tabular-nums; }
+/* Page tabs: G's icon tabs, exactly 44 px including the 3 px track. */
+.editor-theme .inspector .pc-ptabs { box-sizing: border-box; height: 44px; margin-top: 12px; padding: 3px; gap: 4px; display: flex; border-radius: 7px; background: #191919; }
+.editor-theme .inspector .pc-ptabs > button { box-sizing: border-box; height: 38px; min-height: 0 !important; padding: 3px 3px !important; gap: 2px; font-size: 11px; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: transparent; color: var(--editor-muted, #b6b6b1); }
+.editor-theme .inspector .pc-ptabs > button svg { width: 15px; height: 15px; }
+.editor-theme .inspector .pc-ptabs > button[aria-pressed=true] { background: #3c3c3c; color: #fff0ec; }
+.editor-theme .inspector .pc-ptabs > button[aria-pressed=true] svg { color: #efaaa0; }
+.editor-theme .inspector .pc-ptabs > button.pc-tab-off { opacity: .4; }
+/* Existing content placed inside a panel body as one block (lists, pickers, editors). */
+.pc-block { margin-top: 8px; min-width: 0; }
+.pc-empty { margin-top: 12px; padding: 12px; border-radius: 8px; background: #232326; font-size: 12px; line-height: 17px; color: #cfcfd4; }
+
+/* ---- Glue: older panel content placed inside the shared frame (one scroller, 14 px edges, 30 px controls). */
+.inspector .pc-panel:is(.layout-panel, .canvas-panel, .sp, .graphics-panel) { padding: 0; margin: 0; border: 0; overflow: hidden; gap: 0; height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.inspector .pc-body { margin: 0; border: 0; min-width: 0; }
+.inspector .pc-body .pc-btns { gap: 8px; margin-top: 8px; display: grid; }
+.inspector .pc-body .pc-btns.one { grid-template-columns: 1fr; }
+.inspector .pc-body .pc-btns > button { flex: initial; }
+.inspector .pc-body .clip-inspector { padding: 0; display: block; overflow: visible; scrollbar-gutter: auto; }
+.inspector .pc-body .clip-heading-row { height: 30px; margin: 0; }
+.editor-theme .inspector .pc-body .clip-options > summary { box-sizing: border-box; height: 30px; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.inspector .pc-body .clip-property-page > .inspector-section-body { gap: 8px; margin-top: 8px; }
+.editor-theme .inspector .pc-body .clip-inspector :is(select, input:not([type=checkbox]):not([type=color]):not([type=range]):not(.pc-box)) { box-sizing: border-box; height: 30px; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+.editor-theme .inspector .pc-body .clip-inspector input[type=color] { box-sizing: border-box; height: 30px; min-height: 0; padding: 4px; }
+.editor-theme .inspector .pc-body .clip-inspector textarea { min-height: 30px; box-sizing: border-box; }
+.editor-theme .inspector .pc-body .clip-inspector .field-grid { gap: 8px; }
+.inspector .pc-body .pc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.editor-theme .inspector .pc-body .pc-grid input { box-sizing: border-box; height: 30px; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+.inspector .pc-body textarea.pc-textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60px; margin-top: 4px; }
+/* Graphics */
+.inspector .pc-body .graphics-library-row { display: flex; gap: 8px; margin: 12px 0 0; padding: 0; }
+.editor-theme .inspector .pc-body .graphics-library-row .graphics-library-button { flex: 1; height: 30px; min-height: 0 !important; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+.editor-theme .inspector .pc-body .graphics-library-row .graphics-import-button { flex: 0 0 30px; width: 30px; height: 30px; min-height: 0 !important; padding: 0 !important; display: flex; align-items: center; justify-content: center; }
+.editor-theme .inspector .pc-body .overlay-choice { display: block; padding: 0; margin: 8px 0 0; gap: 0; color: inherit; }
+.inspector .pc-body .template-list { overflow: visible; padding: 0; flex: none; max-height: none; }
+.editor-theme .inspector .pc-body .template-help { margin: 8px 0 0; padding: 0; max-height: none; overflow: visible; }
+/* Layout / Zoom content */
+.inspector .pc-body .pc-spots .bubble-spots { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: none; gap: 4px; width: 100%; box-sizing: border-box; margin-top: 4px; }
+.editor-theme .inspector .pc-body .pc-spots .bubble-spots > * { width: auto; height: 24px; min-height: 0 !important; padding: 0 !important; }
+.inspector .pc-body .pc-face { display: block; }
+.inspector .pc-body .pc-face .face-picker { display: block; width: 100%; margin-top: 4px; }
+.inspector .pc-body .pc-legacy-slider { display: block; }
+.inspector .pc-body .pc-legacy-slider input[type=range] { display: block; width: 100%; margin: 4px 0 0; }
+.inspector .pc-body .zoom-slider > span { display: flex; align-items: center; gap: 8px; }
+.inspector .pc-body .zoom-slider > span input[type=range] { flex: 1; min-width: 0; margin: 0; }
+.inspector .pc-body .zoom-check { font-size: 12px; color: #cfcfd4; }
+.inspector .pc-body .zoom-cursor-controls { margin: 0; padding: 0; border: 0; min-width: 0; }
+.inspector .pc-body .zoom-cursor-controls.pc-grey { opacity: .4; }
+.inspector .pc-body .zoom-warning { margin-top: 12px; }
+.editor-theme .inspector .pc-body .zoom-actions button.primary:disabled { background: #2a2a2d; border-color: #ffffff14; color: #cfcfd4; }
+.inspector .pc-body .zoom-badge { text-transform: none; letter-spacing: 0; }
+/* Scenes / Page / Agents */
+.inspector .pc-body .sp-sub { margin-top: 8px; }
+.inspector .pc-body.sp-body { gap: 0; }
+.inspector .pc-panel.sp .pc-fields > .sp-pair { margin-top: 12px; }
+.inspector .pc-body .page-panel { padding: 0; }
+.inspector .pc-body .agents-panel { padding: 0; }
+.inspector .pc-body .canvas-format-grid, .inspector .pc-body .kind-tiles { margin-top: 8px; }
+.inspector .pc-body .layout-bounds { margin-top: 8px; }
+.inspector .pc-body .pc-face > .pc-l1 { flex-direction: row; gap: 4px; }
+.inspector .pc-body .pc-face > .pc-l1 small { flex: none; }
+/* Two buttons with long labels share a row only when both fit; otherwise they stack. */
+.inspector .pc-body .pc-btns.fit { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
+.editor-theme .inspector input.pc-range { border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0; outline: none; min-height: 0 !important; padding: 0 !important; }
+/* Canvas › Video format: six compact tiles, 3 per row, 52 tall (keeps Padding above the fold at 1100×760). */
+.inspector .pc-body .canvas-format-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.editor-theme .inspector .pc-body .canvas-format-grid button { box-sizing: border-box; height: 52px; min-height: 0 !important; padding: 4px 2px !important; gap: 2px; font-size: 11px; }
+.inspector .pc-body .canvas-format-grid button small { font-size: 10px; }
+/* Preview toolbar: the video size is a label that opens Canvas (its one home). */
+.editor-theme .viewer-toolbar .size-label { box-sizing: border-box; height: 32px; min-height: 0; padding: 0 10px; border-radius: 7px; background: transparent; border: 1px solid #ffffff1a; color: #cfcfd4; font-size: 12px; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.editor-theme .viewer-toolbar .size-label:hover { border-color: #ffffff40; color: #fff; }
+/* Rail: 8 items × 40 px + Settings, no scroll at 1100×760; Agents sits at the bottom above Settings. */
+.editor-theme .editor-rail { gap: 0; overflow: hidden; }
+.editor-theme .editor-rail > button { box-sizing: border-box; height: 40px; min-height: 0; padding: 4px 2px 3px; gap: 3px; flex-shrink: 0; }
+.editor-theme .editor-rail > .rail-settings { height: 36px; min-height: 36px; margin-top: 0; }
+.editor-rail > .rail-spacer { flex: 1; min-height: 0; }
+.editor-rail > button.rail-off { opacity: .4; }
+.rail-tip { position: fixed; z-index: 9999; pointer-events: none; background: #2b2b2f; color: #eee; border: 1px solid #ffffff24; border-radius: 7px; padding: 7px 9px; font-size: 12px; line-height: 16px; box-shadow: 0 8px 24px #000a; max-width: 260px; }
+.rail-tip kbd { font: inherit; font-size: 10px; color: #9a9aa2; border: 1px solid #ffffff24; border-radius: 4px; padding: 0 4px; line-height: 14px; }
+.rail-tip small { display: block; color: #a8a8b0; font-size: 11px; margin-top: 2px; }
+.editor-theme .inspector .pc-btns > button kbd { margin-left: 2px; }
+/* Top bar: ● Record beside Export (same height; the top bar's own gap on both sides). */
+.topbar .topbar-record { flex: none; box-sizing: border-box; height: 34px; padding: 0 14px; border-radius: 9px; background: #2a2a2d; border: 1px solid #ffffff1a; color: #fff; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.topbar .topbar-record:hover:not(:disabled) { background: #343438; }
+.topbar .topbar-record i { width: 9px; height: 9px; border-radius: 50%; background: #ef6461; }
+/* Scenes: the scene's spoken line and "+ Record a take" in every scene. */
+.sp .sp-line { margin: 0 8px 8px 34px; padding: 6px 8px; border-left: 2px solid #ef646166; font-size: 11px; line-height: 15px; color: #bdbdc5; background: #1f1f22; border-radius: 0 6px 6px 0; }
+.sp .sp-takes .sp-rec-take { width: 100%; }
+/* Scenes row: the record button and the chevron share one right-side group, both 24×24 and centred on the row, 4 px apart. */
+.sp .sp-row { grid-template-columns: 12px 20px minmax(0, 1fr) auto; column-gap: 4px; padding: 0 6px; }
+.sp .sp-row-end { display: flex; align-items: center; gap: 4px; }
+.editor-theme .sp .sp-row .sp-row-end > button { flex: none; box-sizing: border-box; width: 24px; height: 24px; min-height: 0; padding: 0; margin: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; display: flex; align-items: center; justify-content: center; color: #999; }
+.editor-theme .sp .sp-row .sp-row-end > button:hover:not(:disabled) { border-color: #ffffff38; background: #ffffff10; color: #fff; }
+.editor-theme .sp .sp-row .sp-row-end > button:focus-visible { outline: 2px solid #ef646199; outline-offset: 1px; }
+.sp .sp-row .sp-rec-dot i { width: 8px; height: 8px; border-radius: 50%; background: #ef6461; }
+/* Status bar: workspace name + folder icon on the left; Script › Record › Edit in the middle. */
+.statusbar .status-workspace { display: flex; align-items: center; gap: 0; min-width: 0; }
+.statusbar .status-workspace-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.editor-theme .statusbar .status-folder { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; min-height: 0; padding: 0; margin-left: 6px; border: 0; border-radius: 5px; background: transparent; color: #a8a8b0; }
+.editor-theme .statusbar .status-folder:hover { background: #ffffff14; color: #fff; }
+.statusbar .status-folder svg { display: block; }
+.statusbar .status-path { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8a8a92; }
+.editor-theme .statusbar .status-path button, .statusbar .status-path b { font: inherit; font-size: 11px; font-weight: 500; color: #a8a8b0; padding: 1px 6px; border-radius: 4px; background: transparent; border: 0; line-height: 16px; }
+.editor-theme .statusbar .status-path button:hover { color: #fff; background: #ffffff10; }
+.statusbar .status-path b { background: #ef646129; color: #fff; }
+.statusbar .status-path em { font-style: normal; color: #5c5c63; }
+/* Transport: "Playback 1×" (the preview's speed, not the clip's) fits its menu at every width. */
+.editor-theme .transport .preview-speed { flex: 0 0 128px; width: 128px !important; }
+@container viewer (max-width: 460px) { .editor-theme .transport .preview-speed { flex: 0 0 116px !important; width: 116px !important; } }
+/* Timeline (spec §7): compact lanes so Screen, Camera, Layout and Zoom are all visible at 1100×760. */
+.editor-theme .timeline .track, .editor-theme .timeline .track:nth-child(even) { height: 48px; }
+.editor-theme .timeline .track.track-motion { height: 46px; }
+.editor-theme .timeline .track.track-audio { height: 48px; }
+.editor-theme .timeline .track.track-with-words { height: 56px; }
+.editor-theme .timeline .timeline-clip.has-word-strip .real-waveform { height: 12px !important; bottom: 2px !important; }
+.editor-theme .timeline-group-header { height: 28px; }
+.editor-theme .timeline-group-header .track-label { padding: 0 6px; }
+.editor-theme .timeline-group-header button.timeline-group-toggle { height: 24px; padding: 2px 6px; }
+.editor-theme button.scene-label { top: 2px; }
+.editor-theme .timeline-viewport .timeline-layout-scroll { flex: 0 0 36px; min-height: 36px; }
+.editor-theme .timeline-layout-scroll .track-layouts { height: 36px !important; }
+.editor-theme .timeline-layout-scroll .timeline-clip, .editor-theme .timeline-layout-scroll .layout-gap { top: 5px !important; height: 26px !important; }
+/* Lane highlight: the open panel's lane. */
+.editor-theme .timeline .track.lane-lit, .editor-theme .timeline .track.lane-lit:nth-child(even) { background: #ef64610d; }
+.editor-theme .timeline .track.lane-lit > .track-label { box-shadow: inset 2px 0 #ef6461; color: #fff; }
+.editor-theme .timeline .scenes-lit button.scene-label { border-color: #ef6461; color: #fff; }
+/* A cut is a small notch on the ruler (10×12); its hit area is 24 px wide and the ruler's full height. */
+.editor-theme .timeline .ruler .timeline-cut-marker { position: absolute; top: 0; bottom: 0; width: 24px; height: auto; min-height: 0; margin-left: -12px; transform: none; padding: 0; border: 0; border-radius: 0; background: transparent; z-index: 7; cursor: pointer; }
+.editor-theme .timeline .ruler .timeline-cut-marker::after { content: none; }
+.editor-theme .timeline .ruler .timeline-cut-marker:hover { background: transparent; }
+.timeline-cut-marker .cut-notch { position: absolute; left: 7px; bottom: 2px; width: 10px; height: 12px; }
+.timeline-cut-marker .cut-notch::before { content: ""; position: absolute; left: 0; top: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid #ef6461; }
+.timeline-cut-marker .cut-notch::after { content: ""; position: absolute; left: 4.5px; top: 6px; width: 1px; height: 6px; background: #ef6461; }
+.timeline-cut-marker:hover .cut-notch { filter: brightness(1.25); }
+/* Folded transcript strip: open (◧), CC (opens the captions menu) and a vertical "Transcript ⌘T" label. */
+.editor-body > .transcript-library.collapsed .transcript-collapsed-rail { flex-direction: column; align-items: center; gap: 8px; }
+.editor-theme .transcript-collapsed-rail button.transcript-cc { box-sizing: border-box; width: 28px; height: 22px; min-height: 0; padding: 0; margin: 0; font-size: 9px; font-weight: 700; letter-spacing: .3px; border-radius: 5px; background: transparent; border: 1px solid #ffffff2a; color: #cfcfd4; display: flex; align-items: center; justify-content: center; }
+.editor-theme .transcript-collapsed-rail button.transcript-cc:hover { border-color: #ffffff55; color: #fff; }
+.transcript-collapsed-rail .transcript-strip-label { writing-mode: vertical-rl; font-size: 11px; color: #a8a8b0; letter-spacing: .3px; margin-top: 8px; white-space: nowrap; }
+/* The I…O range on the ruler. */
+.timeline .ruler .ruler-range { position: absolute; top: 0; bottom: 0; background: #ef646133; border-left: 1px solid #ef6461; border-right: 1px solid #ef6461; pointer-events: none; z-index: 1; }
+/* Dragging a screen/camera clip over another lane shows it can't go there. */
+html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
+
+/* "+ Record a take": a full-width box with the same left/right edges as the take rows. */
+.editor-theme .sp .sp-takes button.sp-arch.sp-rec-take { align-self: stretch; width: auto; margin: 4px 0 0; border: 1px solid #ffffff1a; background-color: #1c1c1f; color: #eee; }
+.editor-theme .sp .sp-takes button.sp-arch.sp-rec-take:hover:not(:disabled) { background-color: #26262a; }
+/* Page: the block menu sits inside the panel (no sideways scroll); content starts 12 px under the header like every panel; + Add lines up with the text. */
+.inspector .pc-body .page-compact > .page-block:first-child, .inspector .pc-body .page-compact > :first-child .page-block-heading { padding-top: 0; }
+.inspector .pc-body .page-compact .page-gutter { right: 0; }
+.editor-theme .inspector .pc-body .page-editor .page-add-end { padding: 3px 0; margin-left: 0; text-indent: 0; }
+/* Agents: empty state starts 12 px under the header like every panel. */
+.inspector .pc-body .agents-panel > .agents-empty { padding-top: 0; }
+/* Canvas tiles: every tile has the same icon box, so icons, names and sizes line up across a row. */
+.inspector .pc-body .canvas-format-grid button { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; padding-top: 6px !important; }
+.inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { padding-top: 5px !important; }
+.inspector .pc-body .canvas-format-grid .tile-icon { height: 18px; display: flex; align-items: center; justify-content: center; flex: none; }
+.inspector .pc-body .canvas-format-grid .tile-icon i { transform: none; max-height: none; box-sizing: border-box; }
+.inspector .pc-body .canvas-format-grid .tile-icon i.tile-custom { border-style: dashed; }
+.inspector .pc-body .canvas-format-grid button > span:not(.tile-icon) { line-height: 14px; }
+.inspector .pc-body .canvas-format-grid button small { line-height: 13px; }
+/* Canvas tiles: the selected tile keeps a 1 px border (+ inset ring), so its content doesn't shift against the others. */
+.editor-theme .inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { border-width: 1px !important; padding: 4px 2px !important; box-shadow: inset 0 0 0 1px #e4e4e9; }
+/* Kind tiles: thumbnails line up at the top; a two-line name starts on the same line as one-line names. */
+.inspector .pc-body .kind-tiles .kind-tile { justify-content: flex-start; }
+/* Canvas tiles fit 52 px: 14 px icon box, 14 px name, 12 px size. */
+.editor-theme .inspector .pc-body .canvas-format-grid button, .editor-theme .inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { padding: 4px 2px 2px !important; gap: 2px; }
+.inspector .pc-body .canvas-format-grid .tile-icon { height: 14px; }
+.inspector .pc-body .canvas-format-grid .tile-icon i { transform: scale(.8); }
+.inspector .pc-body .canvas-format-grid button small { line-height: 12px; }
+/* Clip › Design: single-line text fields don't resize; colour, number and choice fields stack full width like text fields. */
+.editor-theme .inspector .pc-body .clip-inspector textarea[rows="1"] { resize: none; }
+.editor-theme .inspector .pc-body .clip-inspector .motion-control-row { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; }
+.editor-theme .inspector .pc-body .clip-inspector .motion-control-row > :is(input, select) { flex: none; width: 100%; }
+/* Folded transcript strip: its first button is level with the video toolbar row (Review, size). */
+.editor-body > .transcript-library.collapsed .transcript-collapsed-rail { padding-top: 6px; }
+/* Every select uses the same chevron: 12 px, 10 px from the right edge, centred (the panels' style). */
+.editor-theme select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23b6b6b1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 12px; padding-right: 28px; }
+/* Dropdown buttons (Transcribe, Create captions, All audio) put their chevron 10 px from the right, centred, like selects. */
+.editor-theme .transcript-popover > summary { justify-content: space-between; padding-right: 10px; }
+.editor-theme .transcript-popover > summary .dd-chevron { flex: none; display: block; margin-left: auto; }
+.editor-theme .transcript-popover:not(.transcript-sources) > summary::after { content: none; }
+.editor-theme .transcript-popover[open] > summary .dd-chevron { transform: rotate(180deg); }
+/* Dropdowns: forced over older rules that reset the background or padding. */
+.editor-theme select, .editor-theme .preview-speed { appearance: none !important; -webkit-appearance: none !important; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23b6b6b1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important; background-repeat: no-repeat !important; background-position: right 10px center !important; background-size: 12px !important; }
+.editor-theme .transcript-popover > summary { padding-right: 10px !important; }
+/* Camera lane with words (56 px): a 24 px word strip on top and a 24 px clip body under it with the clip name.
+   Clicking a word selects words; clicking the body selects the clip and opens Clip. */
+.editor-theme .timeline .track.track-with-words .timeline-clip { top: 4px; height: 48px; }
+.editor-theme .timeline .track-with-words .timeline-word-strip { height: 24px; }
+.editor-theme .timeline .track-with-words .timeline-word-strip button { top: 0; height: 24px; padding: 0 5px; line-height: 24px; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip > span:not(.trim) { display: block; position: absolute; left: 0; right: 0; bottom: 0; top: auto; height: 24px; line-height: 24px; padding: 0 8px; margin: 0; background: transparent; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 1; pointer-events: none; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip .real-waveform { height: 20px !important; bottom: 2px !important; opacity: .45 !important; }
+
+/* Camera lane: the clip body under the 24 px words is 24 px inside the clip's border. */
+.editor-theme .timeline .track.track-with-words .timeline-clip { top: 3px; height: 50px; }
+/* ---- Every clickable target is at least 24 px tall (Calvin's R11). Small visuals keep their look; the hit area grows. */
+.editor-theme .project-view-tabs button { min-height: 24px; }
+.editor-theme .track-buttons button { height: 24px; min-width: 24px; }
+.editor-theme .timeline-layout-scroll .track-label button, .editor-theme .track-label > button { min-height: 24px; height: 24px; min-width: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.editor-theme .statusbar :is(.status-folder, .status-path button, .agents-status) { position: relative; }
+.editor-theme .statusbar .status-path button { height: 24px; display: inline-flex; align-items: center; }
+.editor-theme .statusbar .status-folder::after { content: ""; position: absolute; left: 0; right: 0; top: -2px; bottom: -2px; }
+.editor-theme .statusbar .agents-status::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 26px; margin-top: -13px; }
+.editor-theme .transcript-collapsed-rail button.transcript-cc { position: relative; }
+.editor-theme .transcript-collapsed-rail button.transcript-cc::after { content: ""; position: absolute; left: -1px; right: -1px; top: -2px; bottom: -2px; }
+.editor-theme .inspector .pc-sw::before { content: ""; position: absolute; left: -2px; right: -2px; top: -4px; bottom: -4px; }
+.inspector input.pc-range { height: 24px; margin-top: 0; }
+.editor-theme .timeline-toolbar input[type=range] { height: 24px; margin: 0; }
+.editor-theme .stage .object-toolbar button { min-height: 24px; }
+/* Resize handles: a 26 px hit area that reaches inward from the corner, so the video's edge and the crop bar never cut it. */
+.stage .resize-handle::after { content: ""; position: absolute; width: 30px; height: 30px; }
+.stage .resize-handle.nw::after { left: -1px; top: -1px; }
+.stage .resize-handle.ne::after { right: -1px; top: -1px; }
+.stage .resize-handle.sw::after { left: -1px; bottom: -1px; }
+.stage .resize-handle.se::after { right: -1px; bottom: -1px; }
+/* The status bar's workspace group lets the folder's hit area reach 26 px (the name still ellipsizes). */
+.editor-theme .statusbar > .status-workspace { overflow: visible; }
+/* The reset button keeps its 22×22 box; its hit area is 24 px tall. */
+.editor-theme .inspector .pc-reset { position: relative; }
+.editor-theme .inspector .pc-reset::after { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; bottom: -1px; }
+
+/* ===== Fix round 2 (independent review M1–M12, N1–N18; Calvin a, b) ===== */
+/* M2 M3 a — camera lane: words left-aligned with an ellipsis (first word whole); no icon over the name; the name sits on
+   the clip colour (solid backing) and the waveform behind it is dimmed. */
+.editor-theme .timeline .track-with-words .timeline-word-strip button { display: block; text-align: left; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip > .clip-icon { display: none !important; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip > span:not(.trim):not(.clip-icon) { right: auto; max-width: calc(100% - 12px); left: 6px; padding: 0 6px; background: inherit; background-color: var(--timeline-video, #cdb65e); color: #2a2414; border-radius: 3px; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip .real-waveform { opacity: .25 !important; }
+/* N5 — clip names are centred in their lane (the camera clip with words keeps its name in the lower half). */
+.editor-theme .timeline .track:not(.track-with-words) .timeline-clip > span:not(.trim):not(.clip-icon) { align-self: center; }
+/* N5 (cont.) — clips without words have no top padding, so the name centres in the clip. */
+.editor-theme .timeline .track:not(.track-with-words) .timeline-clip { padding-top: 0; padding-bottom: 0; }
+.editor-theme .timeline .track:not(.track-with-words) .timeline-clip > span:not(.trim):not(.clip-icon) { margin-top: 0; margin-bottom: 0; }
+/* M7 — lane "+" buttons end on the same right edge as M / ◉. */
+.editor-theme .timeline .track-label > button { margin-left: auto; margin-right: 0; }
+.editor-theme .timeline-layout-scroll .track-label { padding-right: 9px; }
+/* N6 B5 — no fixed room under the last lane: the lit-lane scroll adds only the few pixels it needs (main.tsx). */
+.editor-theme .timeline-scroll > .timeline-content { box-sizing: content-box; }
+/* M4 N18 — transcript actions: one 2×2 grid, every control the same bordered 28 px box, radius 6, chevrons 10 px from the right;
+   All audio's menu opens under its own button, inside the transcript. */
+.transcript-library .transcript-secondary-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; align-items: center; }
+.transcript-library :is(.transcript-actions, .transcript-secondary-actions) > :is(button, details) { min-width: 0; width: 100%; }
+.editor-theme .transcript-library :is(.transcript-actions > button, .transcript-popover > summary) { box-sizing: border-box; height: 28px; min-height: 28px; width: 100%; border: 1px solid var(--editor-border, #3b3b3b) !important; background: var(--editor-field, #292929); border-radius: 6px; padding: 0 10px; font-size: 12px; justify-content: space-between; gap: 6px; }
+.editor-theme .transcript-library .transcript-actions > button { justify-content: center; }
+.editor-theme .transcript-library .transcript-popover > summary > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-theme .transcript-library .transcript-sources .transcript-popover-body { left: 0; right: auto; }
+.editor-theme .transcript-library .transcript-popover-body select { height: 30px; min-height: 30px; padding-top: 0; padding-bottom: 0; }
+/* N2 — folded strip: both buttons 28×28 in one bordered style; "⌘T" set as one unit. */
+.editor-theme .transcript-collapsed-rail button { box-sizing: border-box; width: 28px; height: 28px !important; min-height: 0; padding: 0 !important; margin: 0; border: 1px solid #ffffff2a !important; border-radius: 6px; background: transparent !important; color: #cfcfd4 !important; display: flex; align-items: center; justify-content: center; }
+.editor-theme .transcript-collapsed-rail button:hover { border-color: #ffffff55 !important; color: #fff !important; }
+.transcript-collapsed-rail .transcript-strip-label kbd { font: inherit; text-combine-upright: all; letter-spacing: 0; }
+/* M12 — a word keeps its trailing space, so wrapped lines start flush with the paragraph. */
+.transcript-library .transcript .transcript-pair { white-space: nowrap; }
+/* Fix round 1 strip: first button level with the 44 px video toolbar. */
+.editor-body > .transcript-library.collapsed .transcript-collapsed-rail { padding-top: 7.5px; }
+/* Transcript source checkboxes: the whole label row is a 24 px target. */
+.transcript-popover-body .transcript-check { min-height: 24px; }
+/* M10 N3 — one top row: panel header, video toolbar and transcript heading are all 44 px with centred content and the panel
+   title style; every ⤢ is 28×28. */
+.editor-theme .viewer-toolbar { box-sizing: border-box; height: 44px; min-height: 44px; align-items: center; }
+.editor-theme .transcript-heading { box-sizing: border-box; height: 44px; min-height: 44px; }
+.editor-theme .transcript-heading h2 { font-size: 11px; font-weight: 650; letter-spacing: .7px; text-transform: uppercase; color: #bdbdc5; }
+.editor-theme .box-expand, .editor-theme .inspector .pc-head-end .box-expand, .editor-theme .transcript-heading .box-expand { width: 28px; height: 28px; min-height: 0 !important; min-width: 0; }
+/* M11 — the right-hand toolbar group stays on the right when "Edit" hides. */
+.editor-theme .viewer-toolbar > div:last-child { margin-left: auto; }
+/* N1 — skip to start: a 30×30 SVG button like Play. */
+.editor-theme .transport .playback button.skip-start { box-sizing: border-box; width: 30px; height: 30px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+/* N4 — top bar controls are all 34 tall (Export's height). */
+.editor-theme .topbar :is(.home-button, .top-actions > button, .project-view-tabs) { box-sizing: border-box; height: 34px; min-height: 34px; }
+.editor-theme .topbar .project-view-tabs { display: flex; align-items: center; }
+/* N16 — "Agent access" is a 24 px tall target. */
+.editor-theme .statusbar .agents-status { height: 24px; display: inline-flex; align-items: center; }
+/* M1 Scenes › Files: file cards keep their natural height; the grid runs edge to edge. */
+.editor-theme .inspector .sp .asset-card { height: auto; min-height: 0; padding: 6px; display: flex; flex-direction: column; align-items: stretch; text-align: left; }
+.editor-theme .inspector .pc-body .asset-list { padding: 0; margin-top: 8px; }
+/* M8 — Background type: two columns of 30 px buttons on the content edges, 8 px gaps, today's white selected fill. */
+.editor-theme .inspector .pc-body .background-picker > .choice-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px; padding: 0; margin: 8px 0 0; background: transparent; border: 0; }
+.editor-theme .inspector .pc-body .background-picker > .choice-tabs > button { box-sizing: border-box; height: 30px; min-height: 0 !important; padding: 0 8px !important; line-height: 28px; white-space: nowrap; border-radius: 6px; box-shadow: none; }
+.editor-theme .inspector .pc-body .background-picker > .choice-tabs > button[aria-pressed="true"] { background: #f1f1f3; border-color: #f1f1f3; color: #141416; font-weight: 600; box-shadow: 0 1px 3px #0006; }
+.editor-theme .inspector .pc-body .background-picker { margin-top: 0; padding-top: 0; }
+.editor-theme .inspector .pc-body .background-picker > :first-child { margin-top: 8px; }
+/* N11 — selects are 30 tall in panels and their menus. */
+.editor-theme .inspector select { min-height: 30px; height: 30px; padding-top: 0; padding-bottom: 0; }
+/* M9 — narrow panel (1100): tile text 10 px with 4 px side padding. */
+@media (max-width: 1279px) {
+  .editor-theme .inspector .pc-body .canvas-format-grid button { font-size: 10px; padding-left: 4px !important; padding-right: 4px !important; }
+  .editor-theme .inspector .pc-body .canvas-format-grid button small { font-size: 9px; }
+}
+/* b — the selected video-format tile uses the Layout tiles' selected look (coral border + ring), no white ring. */
+.editor-theme .inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { background: #2c1d1c; border-color: #ef6a5b !important; box-shadow: 0 0 0 1px #ef6a5b; }
+/* N7 — Layout tiles all leave room for a two-line name, so tiles and names line up. */
+.inspector .pc-body .kind-tiles .kind-tile > span:last-child { min-height: 2.5em; line-height: 1.25; display: block; }
+/* N8 — the camera position grid runs on the content edges. */
+.inspector .pc-body .pc-spots .bubble-spots { padding: 0; background: transparent; }
+/* N9 — disclosure chevrons start on the content edge. */
+.editor-theme .sp .sp-files > button.h { grid-template-columns: auto auto minmax(0, 1fr); padding: 0; }
+.editor-theme .sp .sp-files > button.h > span:first-child { justify-content: flex-start; }
+.editor-theme :is(.template-help, .layout-disclosure, .agent-setup) > summary { padding-left: 0; }
+.editor-theme :is(.template-help, .layout-disclosure, .agent-setup) > summary::before { margin: 0 2px 0 0; }
+/* N10 — empty/greyed notes sit on the content edge like titles and buttons (no near-invisible card). */
+.pc-empty { padding: 0; background: transparent; border-radius: 0; }
+/* N12 — at narrow widths the Z keycap hides (the tooltip names it) and the label is centred. */
+.editor-theme .inspector .pc-body .zoom-actions > button { justify-content: center; }
+@media (max-width: 1279px) { .editor-theme .inspector .pc-body .zoom-actions kbd { display: none; } }
+/* N17 — Record buttons use the coral dot. */
+.pc-rec-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ef6461; margin-right: 6px; flex: none; }
+/* N13 — rail items have a 2 px gap so hover and selected pills never merge. */
+.editor-theme .editor-rail { gap: 2px; }
+/* N13 — rail pills are inset by a 1 px transparent border: a 2 px gap between hover and selected, same 40 px items. */
+.editor-theme .editor-rail { gap: 0; }
+.editor-theme .editor-rail > button { border: 1px solid transparent !important; background-clip: padding-box !important; }
+/* ===== Fix round 3 (review ROUND2: A1–A3, B1–B11, N11) ===== */
+/* A1 — "All audio" keeps its boxed padding and white text when its menu is open. */
+.editor-theme .transcript-library .transcript-sources > summary,
+.editor-theme .transcript-library .transcript-sources[open] > summary { padding: 0 10px !important; color: var(--editor-text, #ededed) !important; border: 1px solid var(--editor-border, #3b3b3b) !important; background: var(--editor-field, #292929) !important; max-width: none; }
+/* B11 — transcript menus: same space above the first row and below the last. */
+.editor-theme .transcript-popover-body > :last-child { margin-bottom: 0 !important; }
+/* B1 — Background: 8 px from the title to the buttons, like every other section. */
+.editor-theme .inspector .pc-body .background-picker > .choice-tabs { margin-top: 0; }
+.editor-theme .inspector .pc-body .background-picker > :first-child { margin-top: 0; }
+/* B10 — "Show all 180" is a 30 px button like the rest of the panel. */
+.editor-theme .inspector .pc-body .background-show-more { box-sizing: border-box; height: 30px; min-height: 30px; padding-top: 0; padding-bottom: 0; display: flex; align-items: center; justify-content: center; }
+/* B2 — Files cards: the size line stays on one line (ellipsis when narrow). */
+.editor-theme .inspector .sp .asset-card > small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* B4 — Back to start: the 18 px outline icon, same style as Play. */
+.editor-theme .transport .playback button.skip-start svg { width: 18px; height: 18px; }
+/* B6 — the Audio lane keeps an empty ◉ slot, so its M sits in the M column. */
+.editor-theme .track-buttons .track-slot { display: inline-block; width: 24px; height: 24px; flex: none; }
+/* B7 — ⋯ clip menu: shortcuts in one right-aligned column, 11 px keycaps like the tooltips. */
+.editor-theme .clip-options-menu > button { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; min-height: 0; padding-top: 0; padding-bottom: 0; }
+.editor-theme .clip-options-menu > button > kbd { margin-left: auto; flex: none; font: inherit; font-size: 11px; line-height: 16px; min-width: 22px; text-align: center; color: #9a9aa2; border: 1px solid #ffffff24; border-radius: 4px; padding: 0 4px; box-sizing: border-box; }
+/* N11 — the Playback select is 30 tall, like the 30×30 transport buttons beside it. */
+.editor-theme .transport .preview-speed { box-sizing: border-box; height: 30px !important; min-height: 30px !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+/* B2 (cont.) — at narrow widths "· Take" drops (the tooltip keeps it), so the size never cuts or wraps. */
+@media (max-width: 1279px) { .editor-theme .inspector .sp .asset-card .asset-take { display: none; } }
+/* B3 — video toolbar: its content box is the panel header's (1 px off the top balances the 1 px bottom border), so
+   both centre lines match. */
+.editor-theme .viewer-toolbar { padding-top: 1px; }
+/* B9 — group rows: the count ends on the ◉ / + right edge. */
+.editor-theme .timeline-group-header button.timeline-group-toggle { padding-right: 2px; }
+/* B8 — disclosure chevrons: the ink starts on the content edge (no glyph side bearing). Files keeps its SVG and slides
+   it by its bearing; the summary chevrons are one SVG mask whose ink starts at x 0. */
+.editor-theme .sp .sp-files > button.h > span:first-child > svg { transform: translateX(-3.75px); }
+.editor-theme .sp .sp-files > button.h[aria-expanded="true"] > span:first-child > svg { transform: translateX(-1.75px); }
+.editor-theme :is(.template-help, .layout-disclosure, .agent-setup) > summary::before {
+  content: ""; box-sizing: border-box; width: 12px; height: 12px; flex: 0 0 12px; margin: 0 2px 0 0 !important; border: 0 !important; transform: none !important;
+  background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M.75 2.5 4.25 6 .75 9.5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat 0 0 / 12px 12px;
+}
+.editor-theme :is(.template-help, .layout-disclosure, .agent-setup)[open] > summary::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M.75 4.5 4.25 8 7.75 4.5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat 0 0 / 12px 12px;
+}
+/* B5 — the last lane's few extra pixels (lit-lane scroll, main.tsx): label and clip keep their place; the lane's own
+   colours fill the rest, so no empty strip shows. */
+/* A3 — rail: 56 px wide at every size (fits 1100×760 without scrolling); pills fill it (2 px side padding, no side
+   border) and labels centre in the space right of the 3 px coral bar, so every label keeps ≥ 3 px clear. */
+.editor-theme .editor-rail { width: 56px; box-sizing: border-box; padding-left: 2px !important; padding-right: 2px !important; }
+.editor-theme .editor-rail > button { border-left-width: 0 !important; border-right-width: 0 !important; padding-left: 3px !important; padding-right: 0 !important; }
+@media (max-width: 1250px) {
+  .editor-theme .editor-body { grid-template-columns: 62px minmax(210px, 240px) 5px minmax(180px, 1fr) 5px minmax(280px, var(--left-width)); }
+  .editor-theme .editor-body.transcript-collapsed { grid-template-columns: 62px minmax(210px, 240px) 5px minmax(180px, 1fr) 0 36px; }
+}
+/* ===== Fix round 4 (right-click Speed… / Transition…, review ROUND3 C1 C2) ===== */
+/* C2 — the last lane's label sits on its centre line (round 5: lanes no longer grow; see D1). */
+/* C1 — the ⚙ gear uses the rail items' 3 px left offset, so it centres under their icons. (No CSS needed beyond the
+   shared rail rule; the round-3 exception was removed.) */
+/* Speed… / Transition… — the section the right-click menu opened glows softly once. */
+@keyframes pc-flash { 0% { background: #ef646129; box-shadow: 0 0 0 6px #ef646129; } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
+.pc-sec.pc-flash { border-radius: 6px; animation: pc-flash 1.3s ease-out; }
+/* ===== Fix round 5 (review ROUND4 D1, N1) ===== */
+/* D1 — the filler under the last lane (main.tsx): timeline background + the lane-label column, no border; lanes keep their height. */
+.editor-theme .timeline-content > .lane-filler { display: block; height: 0; background: #151515; pointer-events: none; }
+.editor-theme .timeline-content > .lane-filler > i { position: sticky; left: 0; z-index: 4; display: block; box-sizing: border-box; width: 144px; height: 100%; background: #202020; border-right: 1px solid var(--editor-border); }
+/* N1 — right-click menu: the Move to layer row is 30 px like every item, its select on the row's centre line. */
+.editor-theme .editor-context-menu > label { box-sizing: border-box; height: 30px; min-height: 0; margin: 0 8px; padding-top: 0; padding-bottom: 0; display: flex; align-items: center; }
+.editor-theme .editor-context-menu > label > select { box-sizing: border-box; height: 26px; min-height: 0; margin: 0; padding-top: 0; padding-bottom: 0; }
