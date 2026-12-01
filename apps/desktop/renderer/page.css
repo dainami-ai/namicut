@@ -1204,7 +1204,7 @@ button.page-app-add:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 50px;
+  min-height: 56px; /* room for the progress bar, so rows don't jump while indexing */
   padding: 6px;
   border: 1px solid #ffffff0f;
   border-radius: 8px;
@@ -1241,9 +1241,6 @@ button.page-app-add:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 /* The ⋯ button sits over the length and shows on hover, so the length lines up with the row's right edge. */
-.page-material {
-  padding-right: 10px;
-}
 .page-material-more-wrap {
   position: absolute;
   right: 6px;
