@@ -14,7 +14,7 @@ import { screenLookCommand, type ScreenLookSource, type ScreenLookValue } from "
 import type { ProjectStore } from "../../packages/project-core/store";
 import { MIN_ZOOM, ZOOM_LEVEL_RANGE, type Zoom, type ZoomFocus } from "../../packages/project-core/zooms";
 import { template } from "../../packages/motion/index";
-import { editParts, readParts, updateParts, type CropRect, type Part, type PartPick } from "../../packages/project-core/parts";
+import { editParts, readParts, summarizeParts, updateParts, type CropRect, type Part, type PartPick, type PartsSummary } from "../../packages/project-core/parts";
 import {
   applyPartsOps,
   computePickClipTiming,
@@ -57,10 +57,11 @@ export type PartsReadView = {
   matchedAt?: string;
   stopped: boolean;
   styleName: string | null;
+  summary: PartsSummary;
   progress: PartsProgress;
   activeHelpers: string[];
   parts: EnrichedPart[];
-  extraLines?: { start: number; end: number; text: string }[];
+  extraLines: { start: number; end: number; text: string }[];
 };
 
 export type PlacePickInput = PartPick & {
@@ -207,10 +208,11 @@ export class PartsHelpersService {
       ...(file.matchedAt ? { matchedAt: file.matchedAt } : {}),
       stopped: this.stopped.has(project.id),
       styleName: project.library?.style?.name ?? null,
+      summary: summarizeParts(file),
       progress,
       activeHelpers,
       parts,
-      ...(file.extraLines?.length ? { extraLines: file.extraLines } : {}),
+      extraLines: file.extraLines ?? [],
     };
   }
 

@@ -9,6 +9,8 @@ import { PartsHelpersService } from "../apps/desktop/parts-helpers-service";
 import { saveParts, readParts, type Part } from "../packages/project-core/parts";
 import { ProjectStore, binary } from "../packages/project-core/store";
 import { ticks, type Asset } from "../packages/project-core/index";
+import { PROJECT_METHODS, TOOLS, TOOL_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
+import { AGENT_GUIDE } from "../packages/mcp/guide";
 
 const S = 1_000_000;
 
@@ -256,4 +258,35 @@ test("PartsHelpersService: read on an old project without parts writes nothing",
   assert.equal(view.version, 0);
   assert.equal(view.parts.length, 0);
   assert.equal(view.stopped, false);
+  assert.equal(view.summary.total, 0);
+});
+
+test("parts tools: read and write have no edit lock; part_place is lead-only with edit lock; guide documents parallel flow", () => {
+  assert.equal(TOOL_METHODS.editor_parts_read, "partsRead");
+  assert.equal(TOOL_METHODS.editor_parts_write, "partsWrite");
+  assert.equal(TOOL_METHODS.editor_part_place, "partPlace");
+
+  for (const m of ["partsRead", "partsWrite"]) {
+    assert.ok(PROJECT_METHODS.has(m), m);
+    assert.ok(!WRITE_METHODS.has(m), `${m} must not take the edit lock`);
+  }
+  assert.ok(PROJECT_METHODS.has("partPlace"));
+  assert.ok(WRITE_METHODS.has("partPlace"), "partPlace must take the lead edit lock");
+
+  const readTool = TOOLS.find((t) => t.name === "editor_parts_read")!;
+  const writeTool = TOOLS.find((t) => t.name === "editor_parts_write")!;
+  const placeTool = TOOLS.find((t) => t.name === "editor_part_place")!;
+  assert.ok(readTool && writeTool && placeTool);
+  assert.ok(!(writeTool.inputSchema as any).properties.summary, "lock-free helper write takes no timeline summary");
+  assert.ok((placeTool.inputSchema as any).properties.summary, "lead placement takes a summary");
+  assert.match(writeTool.description, /no edit lock/i);
+  assert.match(placeTool.description, /one undoable step/i);
+
+  assert.match(AGENT_GUIDE, /Edit from Page/i);
+  assert.match(AGENT_GUIDE, /editor_parts_write/);
+  assert.match(AGENT_GUIDE, /editor_part_place/);
+  assert.match(AGENT_GUIDE, /NAMICUT_SESSION/);
+  assert.match(AGENT_GUIDE, /audition/i);
+  assert.match(AGENT_GUIDE, /default/i);
+  assert.match(AGENT_GUIDE, /Review note/i);
 });
