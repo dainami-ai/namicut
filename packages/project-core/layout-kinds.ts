@@ -9,7 +9,7 @@ export type LayoutKind = "screen" | "bubble" | "side" | "camera";
 export const layoutKinds: LayoutKind[] = ["screen", "bubble", "side", "camera"];
 /** Project-wide look. `auto`: time not covered by a section uses the automatic layout. */
 export type LayoutStyle = {
-  /** Space around the screen/camera, 0…0.25 of the canvas. Absent: read from `padded` (older projects). */
+  /** Space around screen recordings, 0…0.25 of the canvas. Absent: read from `padded` (older projects). */
   padding?: number;
   /** Older on/off padding. Still written beside `padding` so older builds show roughly the right look. */
   padded?: boolean;
@@ -120,12 +120,8 @@ export function computeLayout(
   };
   const hide = (b: Box): Box => ({ x: b.x + b.w * 0.2, y: b.y + b.h * 0.2, w: b.w * 0.6, h: b.h * 0.6, r: b.r * 0.6, o: 0 });
   if (kind === "screen") return { screen: screenBox(), camera: hide(bubble()) };
-  // The camera fills the canvas inside an even margin; cover-cropped around the face.
-  const inset = (r: number): Box => {
-    const m = Math.round(padding * Math.min(W, H));
-    return { x: m, y: m, w: W - 2 * m, h: H - 2 * m, r, o: 1, ...fade };
-  };
-  if (kind === "camera") return { screen: hide(screenBox()), camera: pad ? inset(R * 1.6 * k) : full() };
+  // Camera-only always fills the canvas edge to edge; cover-cropped around the face.
+  if (kind === "camera") return { screen: hide(screenBox()), camera: full() };
   if (kind === "bubble") {
     const screen = screenBox();
     if (portrait && screen.h < H - 1) screen.y = clamp(0.3 * H - screen.h / 2, 0, H - screen.h);
