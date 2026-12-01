@@ -2231,6 +2231,9 @@ function App() {
                   key={"page-" + p.id}
                   projectId={p.id}
                   onSeek={seek}
+                  project={p}
+                  partsFile={partsFile}
+                  time={time}
                   onOpenFull={() => {
                     setPageRequest(`${p.id}:${Date.now()}`);
                     setOverview(true);
