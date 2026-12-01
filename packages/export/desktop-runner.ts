@@ -9,6 +9,16 @@ import { fileHash } from "../project-core/linked-media";
 import type { ExportRunner } from "./jobs";
 import type { ExportProgress } from "./types";
 import { exportFrameCount } from "../project-core/frames";
+/** Put a finished file in place without ever replacing an existing one. Hard links do this atomically; drives that
+ * cannot hard-link (Nami Cloud and other network drives) reserve the name exclusively, then rename into it. */
+export async function publishExclusive(from: string, to: string) {
+  try { await fs.link(from, to); return; }
+  catch (error: any) { if (error.code === "EEXIST") throw error; }
+  const reserved = await fs.open(to, "wx");
+  await reserved.close();
+  try { await fs.rename(from, to); }
+  catch (error) { await fs.rm(to, { force: true }); throw error; }
+}
 /** Main-process adapter. Workers never access the active ProjectStore or write delivery history. */
 export function desktopExportRunner(
   executable: string,
@@ -220,7 +230,7 @@ export function desktopExportRunner(
         constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
       );
       signal.throwIfAborted();
-      await fs.link(temporary, file);
+      await publishExclusive(temporary, file);
     } finally {
       await fs.rm(temporary, { force: true });
     }
@@ -252,7 +262,7 @@ export function desktopExportRunner(
       const temp = copyPath + "." + job.id + ".partial";
       try {
         await fs.copyFile(file, temp, constants.COPYFILE_EXCL);
-        await fs.link(temp, copyPath);
+        await publishExclusive(temp, copyPath);
       } catch (e) {
         copyError = String(e);
         copyPath = undefined;

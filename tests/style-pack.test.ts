@@ -265,3 +265,18 @@ test("graphics get the same resolved image URLs on every seek as on first load",
   assert.ok(doc.includes(`"assets/bot.png":"${url}"`), "seek-time parameters are resolved with the same table");
   assert.match(doc, /__setParameters\?\.\(resolveParameters\(e\.data\.parameters\|\|\{\}\)\)/);
 });
+
+import { publishExclusive } from "../packages/export/desktop-runner";
+test("exports publish on drives that cannot hard-link, and never replace an existing file", async t => {
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "namicut-publish-")));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const link = fs.link;
+  (fs as any).link = async () => { const e: any = new Error("Unknown system error -72"); e.errno = -72; throw e; };
+  t.after(() => { (fs as any).link = link; });
+  await fs.writeFile(path.join(base, ".a.partial"), "video");
+  await publishExclusive(path.join(base, ".a.partial"), path.join(base, "a.mp4"));
+  assert.equal(await fs.readFile(path.join(base, "a.mp4"), "utf8"), "video");
+  await fs.writeFile(path.join(base, ".b.partial"), "other");
+  await assert.rejects(publishExclusive(path.join(base, ".b.partial"), path.join(base, "a.mp4")), /EEXIST|exists/);
+  assert.equal(await fs.readFile(path.join(base, "a.mp4"), "utf8"), "video");
+});
