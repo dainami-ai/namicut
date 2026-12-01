@@ -20,6 +20,7 @@ const BASE_TOOLS = [
     {name:"editor_project_context",description:"Read only this project's selected, pinned style and instructions, materials and requirement evidence. Requires explicit projectId. Source folders and the visible project do not affect this snapshot.",inputSchema:schema({projectId:string},["projectId"])},
     {name:"editor_select_guidance",description:"Explicitly update a project's style and/or selected instructions in one undoable operation. Omitted selection stays unchanged. Use instruction id + digest from editor_library_get for a reviewed source; pinDigest retains an already selected snapshot. Reading/selecting does not execute scripts or connect providers.",inputSchema:schema({projectId:string,revision:number,style:{type:["string","null"]},instructions:{type:"array",maxItems:50,items:{oneOf:[schema({id:string,digest:string},["id","digest"]),schema({pinDigest:string},["pinDigest"])]}}},["projectId","revision"])},
 
+    {name:"editor_style_prefs",description:"Read the tastes (prefs) of the style this project uses, from its library pack, with a digest. To save a new taste the user agreed to, pass add:{note,expectedDigest}. Saving works only in a library folder the user made writable; the project's pinned style changes only when the user selects the style again.",inputSchema:schema({projectId:string,add:schema({note:string,expectedDigest:string},["note","expectedDigest"])},["projectId"])},
     {name:"editor_review_packet",description:"Read a user-prepared review packet by ID. Instructions and image IDs are included; use editor_review_image to retrieve the actual pixels. Compare packet and current project revisions before editing.",inputSchema:schema({packetId:string},["packetId"])},
     {name:"editor_review_image",description:"Retrieve actual clean, marked, crop or reference PNG pixels from a prepared feedback packet. Drawings are review instructions, never exported video content.",inputSchema:schema({packetId:string,noteId:string,kind:{enum:["clean","marked","crop","reference"]}},["packetId","noteId","kind"])},
     {name:"editor_review_frame",description:"Capture the current composed result for a saved review note, including motion, captions and layout. Seeks the visible editor and waits for the matching frame. Returns PNG pixels and marks the note Needs your review; only the user accepts. Requires current revision. Fails if the editor is hidden or target needs remapping.",inputSchema:schema({noteId:string,revision:number},["noteId","revision"])},
@@ -170,6 +171,7 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_library_get: "libraryItem",
   editor_project_context: "projectContext",
   editor_select_guidance: "selectGuidance",
+  editor_style_prefs: "stylePrefs",
   editor_state: "state",
   editor_projects: "projects",
   editor_create: "create",
@@ -210,7 +212,7 @@ export const TOOL_METHODS: Record<string, string> = {
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
-  "projectContext", "selectGuidance", "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
+  "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
   "sourceFrames", "sourceSearch",

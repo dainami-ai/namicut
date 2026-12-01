@@ -203,3 +203,40 @@ test("image variables: portable graphics declare them; older manifests still loa
   const motion = await loadGraphic(f.src, f.dest);
   assert.equal(motion.parameters.mascot, "assets/bot.png");
 });
+
+import { addStylePref, readStylePrefs, styleIdForPin } from "../packages/motion/style-prefs";
+import { grantInstructionDestination } from "../packages/motion/instruction-save";
+import { TOOLS } from "../packages/mcp/tools";
+import { AGENT_GUIDE } from "../packages/mcp/guide";
+
+test("tastes: an agreed taste is saved into a writable pack; the project's pinned copy does not change", async t => {
+  const f = await pack(t);
+  const pin = await pinLibraryStyle(f.workspace, f.style.id, f.store.directory);
+  assert.equal(await styleIdForPin(f.workspace, pin), f.style.id);
+  const before = await readStylePrefs(f.workspace, f.style.id);
+  assert.equal(before.prefs.length, 1);
+  await assert.rejects(addStylePref(f.workspace, { styleId: f.style.id, note: "Fewer pops in screen parts", expectedDigest: before.digest }), /writable/);
+  await grantInstructionDestination(f.workspace, f.source);
+  const saved = await addStylePref(f.workspace, { styleId: f.style.id, note: "Fewer pops in screen parts", project: "Proof", expectedDigest: before.digest });
+  assert.equal(saved.prefs.length, 2); assert.equal(saved.prefs[1].note, "Fewer pops in screen parts"); assert.equal(saved.prefs[1].source, "review");
+  assert.match(saved.prefs[1].date, /^\d{4}-\d{2}-\d{2}$/);
+  const onDisk = JSON.parse(await fs.readFile(path.join(f.source, f.dir, "prefs.json"), "utf8"));
+  assert.equal(onDisk.prefs.length, 2); assert.equal(onDisk.schema, "namicut.style-prefs/1");
+  assert.equal((await readPinnedStyle(f.store.directory, pin)).parts.prefs.prefs.length, 1);
+  // A second writer with the old digest is refused and nothing is lost.
+  await assert.rejects(addStylePref(f.workspace, { styleId: f.style.id, note: "Louder intro", expectedDigest: before.digest }), /changed/);
+  assert.equal((await readStylePrefs(f.workspace, f.style.id)).prefs.length, 2);
+  await assert.rejects(addStylePref(f.workspace, { styleId: f.style.id, note: " ", expectedDigest: saved.digest }), /1 to 500/);
+  await assert.rejects(addStylePref(f.workspace, { styleId: f.style.id, note: "x".repeat(501), expectedDigest: saved.digest }), /1 to 500/);
+});
+
+test("tastes: a style without a tastes file says so", async t => {
+  const f = await pack(t, { prefs: undefined });
+  await assert.rejects(readStylePrefs(f.workspace, f.style.id), /no tastes file/);
+});
+
+test("style pack tools: agents are told how to use a style pack", () => {
+  const tool = TOOLS.find((x: any) => x.name === "editor_style_prefs");
+  assert.ok(tool && /expectedDigest/.test(JSON.stringify(tool.inputSchema)));
+  assert.match(AGENT_GUIDE, /style\.parts/); assert.match(AGENT_GUIDE, /editor_style_prefs/); assert.match(AGENT_GUIDE, /ask/i);
+});

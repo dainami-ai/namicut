@@ -3,6 +3,7 @@ import { isolateMotionFrames, motionConnections } from "../../packages/motion/is
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
 import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
 import { loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
+import { addStylePref, readStylePrefs, styleIdForPin } from "../../packages/motion/style-prefs";
 import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
@@ -2290,6 +2291,14 @@ async function dispatch(
       await store.commit(command,a.revision,{projectId:project.id,directory});
       return agent?readProjectContext(store.project!,directory):state(store);
     }
+    case "stylePrefs": {
+      const project=store.project;
+      if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
+      if(!project.library?.style)throw new Error("This video has no style selected");
+      const styleId=await styleIdForPin(store.root,project.library.style);
+      if(!a.add)return readStylePrefs(store.root,styleId);
+      return addStylePref(store.root,{styleId,note:a.add.note,expectedDigest:a.add.expectedDigest,project:project.name});
+    }
     case "libraryWriteFolder": {
       if(agent)throw new Error("Choose save folders in the app");
       const workspace=store.root;
@@ -2865,7 +2874,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     return { ok: true };
   }
   const method = TOOL_METHODS[name];
-  if (["projectContext","selectGuidance"].includes(method)&&typeof args.projectId!=="string")throw new Error("An explicit projectId is required");
+  if (["projectContext","selectGuidance","stylePrefs"].includes(method)&&typeof args.projectId!=="string")throw new Error("An explicit projectId is required");
   if (!method) throw new Error("Unknown tool");
   const session = agents.touch(sessionId, client);
   appLastUsed.set(session.client, Date.now());
