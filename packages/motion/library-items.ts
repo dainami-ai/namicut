@@ -105,19 +105,19 @@ export async function pinGuidance(style: Pick<Awaited<ReturnType<typeof readLibr
   const pin:GuidancePin={ref:{collectionId:style.item.collectionId.slice(style.item.rootId.length+1),itemId:style.item.itemId,version:style.item.version||"0.0.0",digest},name:style.item.name,path:directory,guide:style.guide,manifestHash:hash(metadata),files,...(style.requirements?{requirements:style.requirements}:{}),...(style.item.provenance?{provenance:style.item.provenance}:{})};
   validateLibraryContext({style:pin});
   const parent=path.join(projectRoot,"library-pins");await fs.mkdir(parent,{recursive:true});await confined(projectRoot,parent);
-  const target=path.join(projectRoot,directory),stage=await fs.mkdtemp(path.join(parent,".pin-"));
+  const target=path.join(projectRoot,directory);
   let reserved=false,published=false;
   try {
+    try {await fs.mkdir(target);reserved=true;}catch(e:any){if(e.code!=="EEXIST")throw e;await readPinnedStyle(projectRoot,pin);return pin;}
     for(const f of style.files) {
-      const out=path.join(stage,f.path);await fs.mkdir(path.dirname(out),{recursive:true});
+      const out=path.join(target,f.path);await fs.mkdir(path.dirname(out),{recursive:true});
       await fs.copyFile(f.source,out,constants.COPYFILE_EXCL);
       if(hash(await fs.readFile(out))!==f.hash)throw new Error("Style changed during copying. Retry.");
     }
-    await fs.writeFile(path.join(stage,"pin.json"),metadata,{flag:"wx"});
-    try {await fs.mkdir(target);reserved=true;}catch(e:any){if(e.code!=="EEXIST")throw e;await readPinnedStyle(projectRoot,pin);return pin;}
-    await fs.rename(stage,target);published=true;
+    await fs.writeFile(path.join(target,"pin.json"),metadata,{flag:"wx"});
+    published=true;
     return pin;
-  } finally {if(!published){await fs.rm(stage,{recursive:true,force:true});if(reserved)await fs.rm(target,{recursive:true,force:true});}}
+  } finally {if(!published&&reserved)await fs.rm(target,{recursive:true,force:true}).catch(()=>{});}
 }
 export async function readPinnedStyle(projectRoot:string,pin:GuidancePin) {
   validateLibraryContext({style:pin});
