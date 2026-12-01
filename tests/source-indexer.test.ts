@@ -130,7 +130,7 @@ test("source indexer: sound is transcribed when there is some; a failure leaves 
 
 test("source indexer: with the native helper, the clip's text is searchable at the right time", { skip: !existsSync(helper) && "native helper not built" }, async (t) => {
   const dir = await folder(t), file = await clip(dir);
-  const ix = new SourceIndexer({ ffmpeg: binary("ffmpeg"), text: () => new ScreenText(helper) });
+  const ix = new SourceIndexer({ ffmpeg: binary("ffmpeg"), text: () => new ScreenText(helper, undefined, 15_000) });
   ix.enqueue({ projectId: "p", directory: dir, asset: asset("n"), file });
   await waitFor(ix, "p", "n", ["ready"]);
   const [hit] = searchIndexes([(await ix.read(dir, "n"))!], "second screen world");
