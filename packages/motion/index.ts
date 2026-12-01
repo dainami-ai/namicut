@@ -76,7 +76,11 @@ export function frameDocument(m: Motion, runtime?: string): string {
       }
     },{once:true});
   })();</script>`;
+  // Parameters arrive again with every seek; resolve media paths exactly as on first load.
+  const mediaUrls = Object.fromEntries((m.package?.files || []).filter(f=>!/\.(html|css|js|json)$/i.test(f.path)).map(f=>[f.path,`nami-motion://asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`]));
   const bridge = `<script>(()=>{
+    const mediaUrls=${JSON.stringify(mediaUrls).replace(/</g, "\\u003c")};
+    const resolveParameters=p=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,typeof v==='string'&&Object.prototype.hasOwnProperty.call(mediaUrls,v)?mediaUrls[v]:v]));
     const expectedMedia=${JSON.stringify(m.package && m.media ? m.media.map(v=>`nami-motion://asset/${m.package!.id}/${v.path.split("/").map(encodeURIComponent).join("/")}`).sort() : null)};
     const checkMedia=()=>{
       if(!expectedMedia)return;
@@ -128,12 +132,12 @@ export function frameDocument(m: Motion, runtime?: string): string {
         return;
       }
       if(e.data?.kind==='nami:parameters'){
-        try{window.__setParameters?.(e.data.parameters||{});}catch(error){fail(error,e.data.requestId)}
+        try{window.__setParameters?.(resolveParameters(e.data.parameters||{}));}catch(error){fail(error,e.data.requestId)}
         return;
       }
       if(e.data?.kind!=='nami:seek')return;
       try{
-        window.__setParameters?.(e.data.parameters||{});
+        window.__setParameters?.(resolveParameters(e.data.parameters||{}));
         await seek(e.data.time);
         parent.postMessage({kind:'nami:frame',requestId:e.data.requestId,time:e.data.time},'*');
       }catch(error){fail(error,e.data.requestId)}

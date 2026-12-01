@@ -3,6 +3,7 @@ import { isolateMotionFrames, motionConnections } from "../../packages/motion/is
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
 import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
 import { loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
+import { addStylePref, readStylePrefs, styleIdForPin } from "../../packages/motion/style-prefs";
 import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
@@ -19,7 +20,7 @@ import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
 import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
-import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
+import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
@@ -2125,8 +2126,10 @@ async function dispatch(
       if (a.command?.type === "motionUpdate") {
         const m=store.project?.motions.find(m=>m.id===a.command.id);
         if(m?.package && a.command.parameters) {
+          const images=await pinProjectImages(m,a.command.parameters,context.directory,async id=>{const asset=store.project?.assets.find(x=>x.id===id);if(!asset)throw new Error("Image asset not found");return {file:await store.assetPath(id),kind:asset.kind};});
+          a.command.parameters=images.parameters;
           validateVariables(m.package.variables,a.command.parameters);
-          const pinned=await pinVariableAssets(m,{...m.parameters,...a.command.parameters},context.directory,await assetRoots(store.root));
+          const pinned=await pinVariableAssets(images.motion,{...m.parameters,...a.command.parameters},context.directory,await assetRoots(store.root));
           const next=await prepareCompositionMedia(pinned,context.directory);
           a.command.package=next.package;
           a.command.media=next.media || [];
@@ -2287,6 +2290,14 @@ async function dispatch(
       if(a.style===undefined&&a.instructions===undefined)throw new Error("Choose style or instructions to update");
       await store.commit(command,a.revision,{projectId:project.id,directory});
       return agent?readProjectContext(store.project!,directory):state(store);
+    }
+    case "stylePrefs": {
+      const project=store.project;
+      if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
+      if(!project.library?.style)throw new Error("This video has no style selected");
+      const styleId=await styleIdForPin(store.root,project.library.style);
+      if(!a.add)return readStylePrefs(store.root,styleId);
+      return addStylePref(store.root,{styleId,note:a.add.note,expectedDigest:a.add.expectedDigest,project:project.name});
     }
     case "libraryWriteFolder": {
       if(agent)throw new Error("Choose save folders in the app");
@@ -2863,7 +2874,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     return { ok: true };
   }
   const method = TOOL_METHODS[name];
-  if (["projectContext","selectGuidance"].includes(method)&&typeof args.projectId!=="string")throw new Error("An explicit projectId is required");
+  if (["projectContext","selectGuidance","stylePrefs"].includes(method)&&typeof args.projectId!=="string")throw new Error("An explicit projectId is required");
   if (!method) throw new Error("Unknown tool");
   const session = agents.touch(sessionId, client);
   appLastUsed.set(session.client, Date.now());

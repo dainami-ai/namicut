@@ -38,7 +38,7 @@ function validateManifest(m: GraphicManifest) {
     names.add(f.path); bytes += f.bytes;
   }
   if (bytes > 5_000_000_000 || !names.has(m.entry)) throw new Error("Graphic entry missing or dependencies exceed 5 GB");
-  if (!Array.isArray(m.variables) || m.variables.length > 200 || m.variables.some(v => !v || typeof v.id !== "string" || !["string", "number", "boolean", "color", "enum"].includes(v.type)) || new Set(m.variables.map(v => v.id)).size !== m.variables.length) throw new Error("Invalid graphic variables");
+  if (!Array.isArray(m.variables) || m.variables.length > 200 || m.variables.some(v => !v || typeof v.id !== "string" || !["string", "number", "boolean", "color", "enum", "image"].includes(v.type)) || new Set(m.variables.map(v => v.id)).size !== m.variables.length) throw new Error("Invalid graphic variables");
   if (!m.parameters || typeof m.parameters !== "object" || Array.isArray(m.parameters)) throw new Error("Invalid graphic values");
   validateVariables(m.variables, m.parameters);
 }

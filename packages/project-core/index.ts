@@ -12,6 +12,8 @@ import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
 import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
 import type { CursorStyle } from "./cursor-data";
+import type { ScreenLookValue, ScreenLookSource } from "./screen-look";
+import { validateGradient } from "./backgrounds";
 export type { Zoom, ZoomStyle } from "./zooms";
 export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
@@ -255,6 +257,7 @@ export type Command =
   | { type: "layoutRemove"; id: string }
   | { type: "layoutBackgroundReset"; id: string }
   | { type: "layoutStyle"; value: Partial<LayoutStyle> }
+  | { type: "screenLook"; value: ScreenLookValue; source?: ScreenLookSource }
   /** Copy this section's position, side and split to every section of the same kind. */
   | { type: "layoutApplyAll"; id: string }
   | { type: "zoomAdd"; zoom: Omit<Zoom, "id" | "origin" | "why"> & { id?: string } }
@@ -1531,6 +1534,31 @@ export function apply(
       }
       p.layoutStyle = { ...p.layoutStyle, ...value };
       if (value.padding === undefined && value.padded !== undefined) delete p.layoutStyle.padding;
+      break;
+    }
+    case "screenLook": {
+      // One undo step: the project-wide layout look, the canvas background and the zoom look. Validation runs on the result.
+      const v = copy(command.value);
+      assert(v && typeof v === "object" && Object.keys(v).every((k) => ["layoutStyle", "gradient", "zoomStyle"].includes(k)), "Invalid screen look");
+      if (v.layoutStyle) {
+        assert(typeof v.layoutStyle === "object", "Invalid layout style");
+        if (v.layoutStyle.padding !== undefined) {
+          assert(Number.isFinite(v.layoutStyle.padding) && v.layoutStyle.padding >= 0 && v.layoutStyle.padding <= 0.25, "Padding must be 0 to 0.25");
+          v.layoutStyle.padded = v.layoutStyle.padding > 0;
+        }
+        p.layoutStyle = { ...p.layoutStyle, ...v.layoutStyle };
+      }
+      if (v.gradient) {
+        validateGradient(v.gradient);
+        p.canvas.gradient = v.gradient;
+        p.canvas.wallpaperSet = null; p.canvas.wallpaperId = null; p.canvas.backgroundAssetId = null;
+        p.canvas.background = v.gradient.stops[v.gradient.stops.length - 1].color.slice(0, 7);
+      }
+      if (v.zoomStyle) {
+        for (const k of Object.keys(v.zoomStyle))
+          assert(["follow", "shrinkCamera", "hideCameraUnderCursor", "autoNewRecordings", "defaultLevel"].includes(k), "Unsupported zoom setting");
+        p.zoomStyle = { ...p.zoomStyle, ...v.zoomStyle };
+      }
       break;
     }
     case "layoutApplyAll": {
