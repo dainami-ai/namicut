@@ -1458,6 +1458,10 @@ button.page-time-link:hover,
   gap: 8px;
   margin: 0 0 6px;
 }
+/* Beside the match time pill, the status shares that row: no margin of its own, so both centre on one line. */
+.page-part-bar .page-part-meta {
+  margin: 0;
+}
 button.page-part-time {
   display: inline-flex;
   align-items: center;
