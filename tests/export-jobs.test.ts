@@ -7,6 +7,7 @@ import {
   readFile,
   mkdir,
   stat,
+  lstat,
 } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -14,7 +15,7 @@ import { ExportJobs, type ExportRunner } from "../packages/export/jobs";
 import { exportRange, type ExportRequest } from "../packages/export/types";
 import { createProject } from "../packages/project-core";
 import { resolveOutput } from "../packages/project-core/output";
-import { materializeSnapshot } from "../packages/export/snapshot";
+import { materializeSnapshot, verifyLinkedSources, shouldLinkSnapshotFile } from "../packages/export/snapshot";
 const tick = () => new Promise((r) => setTimeout(r, 15));
 function input(workspace: string) {
   const project = createProject("Proof");
@@ -469,4 +470,33 @@ test("a fractional range keeps the last visible motion frame across a compositio
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("snapshot links big files on another drive instead of copying them, and still refuses changed sources", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "namicut-link-")),
+    source = path.join(root, "film.mp4");
+  await writeFile(source, "x".repeat(4096));
+  const st = await stat(source), base = input(root);
+  const request = {
+    ...base,
+    job: { ...base.job, id: "link" },
+    directory: path.join(root, "job"),
+    files: [{ source, target: "media/film.mp4", size: st.size, mtimeMs: st.mtimeMs }],
+  } as ExportRequest;
+  const progress: string[] = [];
+  const snap = await materializeSnapshot(request, (p) => progress.push(p.message), new AbortController().signal, { link: () => true });
+  const target = path.join(snap, "media/film.mp4");
+  assert.equal((await lstat(target)).isSymbolicLink(), true, "pointed to, not copied");
+  assert.equal(await readFile(target, "utf8"), "x".repeat(4096));
+  assert.equal(request.files[0].linked, true);
+  await verifyLinkedSources(request);
+  // A source that changes while the export runs is reported, never silently used.
+  await writeFile(source, "changed");
+  await assert.rejects(verifyLinkedSources(request), /changed while exporting/);
+  await rm(root, { recursive: true, force: true });
+});
+test("snapshot link choice: big files on another drive are linked; small or same-drive files are copied", () => {
+  assert.equal(shouldLinkSnapshotFile(3_000_000_000, 10, 20), true);
+  assert.equal(shouldLinkSnapshotFile(3_000_000_000, 10, 10), false);
+  assert.equal(shouldLinkSnapshotFile(1_000_000, 10, 20), false);
 });

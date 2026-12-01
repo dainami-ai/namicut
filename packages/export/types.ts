@@ -53,6 +53,8 @@ export type SnapshotFile = {
   size: number;
   mtimeMs: number;
   hash?: string;
+  /** Pointed to in place (a big file on another drive, such as a cloud folder) instead of copied. */
+  linked?: boolean;
 };
 export type ExportRequest = {
   job: ExportJob;

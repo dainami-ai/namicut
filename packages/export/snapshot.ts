@@ -63,13 +63,27 @@ export async function planSnapshot(
   // Retain timing/binding metadata even for clips outside the export range.
   return { project: p, files };
 }
+/** Files at least this big are pointed to instead of copied when they sit on another drive. */
+export const LINK_MIN_BYTES = 64 * 1024 * 1024;
+/**
+ * A big file on another drive (for example a Nami Cloud folder, which downloads on demand) is pointed to, not copied:
+ * copying a 3 GB film to export 20 seconds downloads and duplicates all of it. Same-drive files are cloned (instant on
+ * APFS) and small files are copied, as before. NamiCut never changes source media; linked files are checked for changes
+ * before and after rendering instead.
+ */
+export function shouldLinkSnapshotFile(size: number, sourceDevice: number, snapshotDevice: number) {
+  return size >= LINK_MIN_BYTES && sourceDevice !== snapshotDevice;
+}
 export async function materializeSnapshot(
   request: ExportRequest,
   report: (p: ExportProgress) => void,
   signal: AbortSignal,
+  options: { link?: (f: SnapshotFile, source: import("node:fs").Stats, snapshotDevice: number) => boolean } = {},
 ) {
   const root = path.join(request.directory, "snapshot");
   await fs.mkdir(root, { recursive: true });
+  const snapshotDevice = (await fs.stat(root)).dev;
+  const link = options.link ?? ((f: SnapshotFile, st: import("node:fs").Stats, dev: number) => shouldLinkSnapshotFile(f.size, st.dev, dev));
   let completed = 0;
   for (const f of request.files) {
     signal.throwIfAborted();
@@ -85,16 +99,22 @@ export async function materializeSnapshot(
     // A retry uses the same verified snapshot. Never mutate original source files.
     let exists = false;
     try {
-      await fs.stat(target);
+      await fs.lstat(target);
       exists = true;
     } catch {}
-    if (!exists)
+    if (!exists && link(f, before, snapshotDevice)) {
+      await fs.symlink(f.source, target);
+      f.linked = true;
+    } else if (!exists)
       await fs.copyFile(
         f.source,
         target,
         constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
       );
-    const actual = await fileHash(target),
+    else if ((await fs.lstat(target)).isSymbolicLink()) f.linked = true;
+    // Linked files are identified by size and modified time (reading 3 GB from the cloud to hash it would download all
+    // of it); a recorded hash (deliberately linked external media) is still checked.
+    const actual = f.linked && !f.hash ? undefined : await fileHash(target),
       after = await fs.stat(f.source);
     if (
       after.size !== f.size ||
@@ -105,7 +125,7 @@ export async function materializeSnapshot(
         "Export source changed or failed integrity verification: " +
           path.basename(f.source),
       );
-    f.hash = actual;
+    if (actual) f.hash = actual;
     report({
       stage: "preparing",
       message: "Preparing files",
@@ -120,4 +140,14 @@ export async function materializeSnapshot(
     request.files,
   );
   return root;
+}
+
+/** After rendering: a linked source that changed while exporting fails the export instead of shipping a mixed result. */
+export async function verifyLinkedSources(request: ExportRequest) {
+  for (const f of request.files) {
+    if (!f.linked) continue;
+    const st = await fs.stat(f.source);
+    if (st.size !== f.size || st.mtimeMs !== f.mtimeMs)
+      throw new Error("A source file changed while exporting: " + path.basename(f.source) + ". Export again.");
+  }
 }

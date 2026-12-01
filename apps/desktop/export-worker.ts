@@ -7,7 +7,7 @@ import {
 import { renderVideo } from "../../packages/export/render-video";
 import { exportAudio } from "../../packages/motion/audio-mix";
 import { exportText } from "../../packages/project-core/text-export";
-import { materializeSnapshot } from "../../packages/export/snapshot";
+import { materializeSnapshot, verifyLinkedSources } from "../../packages/export/snapshot";
 import type {
   ExportRequest,
   ExportProgress,
@@ -100,6 +100,7 @@ void (async () => {
         { flag: "wx" },
       );
     controller.signal.throwIfAborted();
+    await verifyLinkedSources(request);
     await new Promise<void>((resolve) =>
       process.stdout.write(
         "NAMI_EXPORT " + JSON.stringify({ type: "result", output }) + "\n",
