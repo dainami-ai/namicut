@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { firstCutInstruction } from "../../../packages/project-core/first-cut";
 import { usePopup } from "./page-blocks";
+import { PartProgressSection, type PartsController } from "./page-parts";
 import type { MaterialsView, MaterialView, Copy, FilmView } from "../materials-service";
 import type { PartsView } from "../parts-service";
 import type { IndexStatus } from "../source-indexer";
@@ -109,7 +110,7 @@ export function useParts(projectId: string, revision: number) {
 }
 
 /** Top of the Page: Filmed video card, match summary (when matched), then the Materials tray. */
-export function PageSources({ projectId, projectName, revision, busy, onRecord, parts, matching, matchError, onMatch, onPlaySource }: {
+export function PageSources({ projectId, projectName, revision, busy, onRecord, parts, matching, matchError, onMatch, onPlaySource, edit, onOpenEditor }: {
   projectId: string;
   projectName: string;
   revision: number;
@@ -120,18 +121,20 @@ export function PageSources({ projectId, projectName, revision, busy, onRecord, 
   matchError?: string;
   onMatch?: () => Promise<any>;
   onPlaySource?: (startUs: number, endUs?: number) => void;
+  edit?: PartsController;
+  onOpenEditor?: () => void;
 }) {
   const { view, error, setError, refresh } = useMaterials(projectId, revision);
   const run = (method: string, args: any = {}) =>
     call(method, { projectId, ...args }).then(refresh, (e) => setError(String(e).replace(/^Error: (Error invoking remote method 'nami:call': )?(Error: )?/, "")));
   const film = view?.film ?? null;
   const matched = !!(film && parts && parts.parts.length > 0 && parts.film === film.assetId);
-  const shownError = matchError || error;
+  const shownError = matchError || error || edit?.error;
   return (
     <div className="page-sources">
-      <FilmCard projectId={projectId} projectName={projectName} view={view} busy={busy} onRecord={onRecord} run={run} matched={matched} matching={!!matching} onMatch={onMatch} />
+      <FilmCard projectId={projectId} projectName={projectName} view={view} busy={busy} onRecord={onRecord} run={run} matched={matched} matching={!!matching} onMatch={onMatch} edit={edit} onOpenEditor={onOpenEditor} />
       {matched && parts && <MatchSummary parts={parts} onPlaySource={onPlaySource} />}
-      <MaterialsTray view={view} run={run} setError={setError} />
+      <MaterialsTray view={view} run={run} setError={setError} picksCount={edit?.view?.progress.picksCount ?? 0} />
       {shownError && <p className="page-source-error" role="alert">{shownError}</p>}
     </div>
   );
@@ -172,7 +175,7 @@ function MatchSummary({ parts, onPlaySource }: { parts: PartsView; onPlaySource?
   );
 }
 
-function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, matching, onMatch }: {
+function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, matching, onMatch, edit, onOpenEditor }: {
   projectId: string;
   projectName: string;
   view: MaterialsView | null;
@@ -182,6 +185,8 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
   matched: boolean;
   matching: boolean;
   onMatch?: () => Promise<any>;
+  edit?: PartsController;
+  onOpenEditor?: () => void;
 }) {
   const [copiedCut, setCopiedCut] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -244,10 +249,22 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
     );
   }
   const job = film.job;
+  const poster = film.missing ? <span className="page-film-poster page-film-empty" aria-hidden>▶</span> : <Poster id={film.assetId} className="page-film-poster" />;
+  if (edit?.view && edit.view.parts.length > 0 && job?.state !== "transcribing") {
+    return (
+      <PartProgressSection
+        parts={edit}
+        poster={poster}
+        onOpenEditor={onOpenEditor}
+        onMatchAgain={film.words && !film.missing ? () => void onMatch?.() : undefined}
+        matching={matching}
+      />
+    );
+  }
   const facts = [length(film.duration), film.width && film.height ? `${film.width}×${film.height}` : "", film.fps ? `${Math.round(film.fps)} fps` : "", film.bytes ? gb(film.bytes) : ""].filter(Boolean).join(" · ");
   return (
     <section className="page-source-card page-film" aria-label="Filmed video">
-      {film.missing ? <span className="page-film-poster page-film-empty" aria-hidden>▶</span> : <Poster id={film.assetId} className="page-film-poster" />}
+      {poster}
       <div className="page-source-text">
         <strong title={film.name}>{film.name}</strong>
         <small>{film.missing ? <span className="page-source-bad">File missing</span> : facts}</small>
@@ -349,7 +366,7 @@ function CopyRow({ copy, run }: { copy: Copy; run: (m: string, a?: any) => Promi
   );
 }
 
-function MaterialsTray({ view, run, setError }: { view: MaterialsView | null; run: (m: string, a?: any) => Promise<any>; setError: (s: string) => void }) {
+function MaterialsTray({ view, run, setError, picksCount = 0 }: { view: MaterialsView | null; run: (m: string, a?: any) => Promise<any>; setError: (s: string) => void; picksCount?: number }) {
   const [over, setOver] = useState(false);
   const items = view?.items ?? [], copies = view?.copying.filter((c) => c.kind === "material") ?? [];
   const videos = items.filter((i) => !i.missing && i.kind !== "image"), images = items.filter((i) => i.kind === "image");
@@ -386,7 +403,11 @@ function MaterialsTray({ view, run, setError }: { view: MaterialsView | null; ru
             {items.map((it) => <MaterialRow key={it.assetId} item={it} run={run} />)}
             {copies.map((c) => <CopyRow key={c.id} copy={c} run={run} />)}
           </ul>
-          <p className="page-materials-foot">Agents search these by what's on screen and what's said. Drop more files here.</p>
+          <p className="page-materials-foot">
+            {picksCount > 0
+              ? `Searched for every part · ${plural(picksCount, "moment", "moments")} picked`
+              : "Agents search these by what's on screen and what's said. Drop more files here."}
+          </p>
         </>
       ) : (
         <p className="page-materials-empty">Drop long recordings, clips or images here. Agents search them by what's on screen and what's said.</p>

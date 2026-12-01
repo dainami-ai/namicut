@@ -447,6 +447,7 @@ type BlockProps = {
   onSeek?: (timeUs: number) => void;
   compact?: boolean;
   matchView?: PageMatchView | null;
+  partForCell?: (block: Block, r: number, c: number) => { top?: React.ReactNode; bottom?: React.ReactNode } | null;
 };
 
 function TextBlock({ block, focus, edit, onEnter, onEmptyBack, onSlash, onSeek, compact }: BlockProps) {
@@ -755,7 +756,7 @@ function PartFlags({ part, matchView }: { part: PartWithTimeline; matchView: Pag
   );
 }
 
-function Table({ block, edit, change, focus, compact, projectId, onError, matchView }: BlockProps) {
+function Table({ block, edit, change, focus, compact, projectId, onError, matchView, partForCell }: BlockProps) {
   const rows = block.rows!;
   const R = rows.length, cols = rows[0].length;
   const wrap = useRef<HTMLDivElement>(null), table = useRef<HTMLTableElement>(null);
@@ -961,6 +962,7 @@ function Table({ block, edit, change, focus, compact, projectId, onError, matchV
                     const paths = files.get(key);
                     const part = c === scriptCol ? rowPart : undefined;
                     const showDiff = !!(part && matchView?.mode === "filmed" && part.source && part.diff.length > 0);
+                    const cellPart = !compact ? partForCell?.(block, r, c) : null;
                     return (
                       <td key={c} data-cell={key} data-part-id={part?.id} rowSpan={span.rows > 1 ? span.rows : undefined} colSpan={span.cols > 1 ? span.cols : undefined}
                         className={drop === key ? "drop" : undefined}
@@ -984,10 +986,13 @@ function Table({ block, edit, change, focus, compact, projectId, onError, matchV
                           void attach(r, c, Array.from(e.dataTransfer.files));
                         }}
                       >
-                        {part && matchView && (
+                        {part && matchView ? (
                           <div className="page-part-bar">
                             <TimePill part={part} matchView={matchView} />
+                            {cellPart?.top}
                           </div>
+                        ) : (
+                          cellPart?.top
                         )}
                         {showDiff ? (
                           <DiffText diff={part!.diff} />
@@ -1010,6 +1015,7 @@ function Table({ block, edit, change, focus, compact, projectId, onError, matchV
                         )}
                         {part && matchView && <PartFlags part={part} matchView={matchView} />}
                         {paths && <CellFiles paths={paths} onRemove={(p) => run((b) => detachFromCell(b, r, c, p))} />}
+                        {cellPart?.bottom}
                         {c + span.cols < cols && (
                           <span className="page-col-grip" aria-hidden="true" title="Drag to resize · double-click for automatic"
                             onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
@@ -1142,7 +1148,7 @@ const who = (b: Block) => {
   return b.editedBy ? `${maker} · edited by ${name(b.editedBy)}` : maker;
 };
 
-export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, starters = true, onSeek, matchView = null }: {
+export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, starters = true, onSeek, matchView = null, partForCell, partForBlock }: {
   doc: BlocksDoc;
   compact?: boolean;
   emptyHint?: React.ReactNode;
@@ -1153,6 +1159,10 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
   starters?: boolean;
   onSeek?: (timeUs: number) => void;
   matchView?: PageMatchView | null;
+  /** Optional part overlays for table cells (Stage 5). */
+  partForCell?: (block: Block, r: number, c: number) => { top?: React.ReactNode; bottom?: React.ReactNode } | null;
+  /** Optional part overlay for heading/non-table blocks (Stage 5). */
+  partForBlock?: (block: Block) => React.ReactNode;
 }) {
   const { page, edit, projectId, setError } = doc;
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
@@ -1338,6 +1348,7 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
               projectId={projectId}
               compact={compact}
               matchView={compact ? null : matchView}
+              partForCell={partForCell}
               focus={focus?.id === b.id ? focus.n : 0}
               edit={(patch) => edit([{ op: "update", id: b.id, patch }], b.id)}
               change={(fn) => change(b.id, fn)}
@@ -1372,6 +1383,7 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
                 </div>
               );
             })()}
+            {!compact && partForBlock?.(b)}
             {slash?.id === b.id && (
               <SlashMenu
                 query={slash.query}

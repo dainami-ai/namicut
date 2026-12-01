@@ -1428,6 +1428,58 @@ button.page-time-link:hover,
   margin-bottom: 6px;
 }
 button.page-time-pill {
+
+/* ---------- Edit from Page: progress card, per-row status, picks, graphics and notes (Stage 5) ---------- */
+.page-edit-card .page-edit-bar {
+  height: 4px;
+  margin: 4px 0 2px;
+}
+.page-edit-stopped {
+  border-color: #ffffff1c;
+}
+.page-edit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+}
+.page-part-needs-inline {
+  color: #e8b25a;
+}
+.page-edit-copied {
+  margin-top: 2px;
+}
+
+.page-part-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 6px;
+}
+button.page-part-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #ffffff16;
+  background: #2b2b2b;
+  color: #dcdcd8;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.page-part-time:hover {
+  background: #353535;
+  color: #fff;
+  border-color: #ffffff28;
+}
+.page-part-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1568,4 +1620,140 @@ button.page-flag:disabled {
   background: #232323;
   border: 1px solid #ffffff10;
   margin-bottom: 6px;
+
+  font-size: 11px;
+  line-height: 1;
+  color: #cfcfcb;
+  white-space: nowrap;
+}
+.page-part-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+  background: #8d8d89;
+}
+.page-part-status-placed i { background: #7fcf9a; }
+.page-part-status-working i { background: #e8b25a; }
+.page-part-status-needs-user i { background: #ef6461; }
+.page-part-status-waiting i { background: #6d6d6a; }
+.page-part-status-waiting { color: #9a9a96; }
+.page-part-helper {
+  font-size: 11px;
+  line-height: 24px;
+  color: #8f8f8b;
+  white-space: nowrap;
+}
+
+.page-part-broll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.page-part-graphic {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  max-width: 100%;
+  width: fit-content;
+  padding: 3px 9px 3px 3px;
+  border-radius: 7px;
+  background: #2d2d2d;
+  border: 1px solid #ffffff14;
+  font-size: 11px;
+  line-height: 16px;
+}
+.page-part-graphic-swatch {
+  width: 38px;
+  height: 22px;
+  border-radius: 4px;
+  flex: none;
+  background: radial-gradient(circle at 70% 30%, #ff2bd6, #19e3ff 38%, #0b1452 75%);
+}
+.page-part-graphic-name {
+  color: #ededeb;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-part-graphic-meta {
+  color: #9a9a96;
+  white-space: nowrap;
+  flex: none;
+}
+
+.page-part-pick {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  background: #2a2a2a;
+  border: 1px solid #ffffff14;
+  border-radius: 7px;
+  padding: 5px 8px 5px 5px;
+  font-size: 11px;
+  line-height: 15px;
+}
+.page-part-pick-thumb {
+  width: 64px;
+  height: 38px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #181818;
+  display: block;
+}
+.page-part-pick-thumb video,
+.page-part-pick-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.page-part-pick-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.page-part-pick-text strong {
+  font-weight: 500;
+  color: #ededeb;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-part-pick-text span {
+  color: #a0a09c;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.page-part-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: #a0a09c;
+}
+.page-part-needs {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: #e8b25a;
+}
+.page-part-review {
+  margin: 0;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: #ef646114;
+  border: 1px solid #ef646133;
+  font-size: 11px;
+  line-height: 15px;
+  color: #f3a6a4;
+}
+.page-part-heading-wrap {
+  margin: 4px 0 8px;
 }
