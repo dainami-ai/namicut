@@ -38,6 +38,7 @@ import "./parts.test";
 import "./parts-timeline.test";
 import "./parts-helpers.test";
 import "./place-part.test";
+import "./parts-helpers-service.test";
 import "./source-index.test";
 import "./native-ocr.test";
 import "./source-indexer.test";
