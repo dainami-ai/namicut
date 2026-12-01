@@ -173,7 +173,14 @@ export function partDisplay(part: Part, page: Page | null, prevSection?: string)
     if ("blockId" in from) {
       const b = page.blocks.find((x) => x.id === from.blockId);
       if (b?.type === "table" && b.rows?.length) {
-        const r = from.rowId ? (b.rowIds?.indexOf(from.rowId) ?? -1) : -1;
+        const hdr = b.header !== false ? 1 : 0;
+        const dataCount = Math.max(0, b.rows.length - hdr);
+        const ids =
+          b.rowIds?.length === dataCount
+            ? b.rowIds
+            : Array.from({ length: dataCount }, (_, i) => `r${i + 1}`);
+        const dataIdx = from.rowId ? ids.indexOf(from.rowId) : -1;
+        const r = dataIdx >= 0 ? dataIdx + hdr : -1;
         if (r >= 0 && r < b.rows.length) {
           const { scriptCol, sectionCol } = tableColumns(b.rows);
           if (!section && sectionCol >= 0) {

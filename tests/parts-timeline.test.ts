@@ -199,13 +199,14 @@ test("parts display: extracts merged sections, script first words, B-roll notes,
       {
         id: "tbl1",
         type: "table",
+        header: true,
         rows: [
           ["Section", "Script", "Brolls"],
           ["Intro", "Gemini Neon has been blowing up on the internet.", "-Graphic showing benchmarks\n-Screen rec of animations"],
           ["", "...my name is Sabrina and I've used AI to grow my brand.", "-Overlay of 3 million followers"],
           ["Setup", "All right, before we get into the workflow.", "-Screen rec of Gemini account"],
         ],
-        rowIds: ["hdr", "r1", "r2", "r3"],
+        rowIds: ["r1", "r2", "r3"],
         merges: [{ r: 1, c: 0, rows: 2, cols: 1 }],
         files: [{ r: 3, c: 2, paths: ["page-files/Set up brand.mov"] }],
         by: "user",
@@ -250,6 +251,15 @@ test("parts display: extracts merged sections, script first words, B-roll notes,
 
   const d5 = partDisplay(p5, null, d4.section);
   assert.match(d5.label, /^Thanks for watching today/);
+
+  // Fallback when a table has no stored rowIds (matches Stage 3's r1..rN convention, skipping header row 0)
+  const pageNoRowIds: Page = {
+    ...page,
+    blocks: page.blocks.map((b) => (b.id === "tbl1" ? { ...b, rowIds: undefined } : b)),
+  };
+  const d1Fallback = partDisplay(p1, pageNoRowIds, undefined);
+  assert.match(d1Fallback.snippet, /^Gemini Neon has been blowing up/);
+  assert.deepEqual(d1Fallback.pageNotes, ["-Graphic showing benchmarks", "-Screen rec of animations"]);
 });
 
 test("parts formatting: time, pick summary, and graphics resolution", () => {

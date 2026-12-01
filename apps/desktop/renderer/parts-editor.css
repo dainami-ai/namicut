@@ -1,10 +1,10 @@
 /* Parts lane (timeline) and Parts view (editor Page panel).
-   Matches Layout/Zoom lane geometry (42px track, 144px sticky label, 26px blocks at top: 8px)
+   Matches Layout/Zoom lane geometry (36px track, 144px sticky label, 26px blocks at top: 5px)
    and the editor inspector's existing segmented control tokens. */
 
 .editor-theme .timeline .track.track-parts,
 .editor-theme .timeline-compact .track.track-parts {
-  height: 42px !important;
+  height: 36px !important;
   background: #151515;
   border-bottom: 1px solid #2e2e32;
 }
@@ -24,7 +24,7 @@
 
 .editor-theme .timeline .track-parts button.part-segment {
   position: absolute;
-  top: 8px;
+  top: 5px;
   height: 26px;
   min-height: 26px;
   margin: 0;
@@ -105,6 +105,8 @@
 .editor-theme .inspector .parts-list .part-row {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   width: 100%;
   margin: 0;
   padding: 8px 10px;
@@ -117,6 +119,8 @@
   text-align: left;
   font-size: 12px;
   line-height: 1.45;
+  white-space: normal;
+  overflow: visible;
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
 }
@@ -163,11 +167,12 @@
   font-size: 12px;
   line-height: 18px;
   color: inherit;
+  white-space: normal;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .part-row.active .part-row-summary {
@@ -212,10 +217,14 @@
 .part-row-body {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 8px;
   margin-top: 8px;
-  padding-left: 44px;
+  padding-top: 8px;
+  border-top: 1px solid #ffffff12;
   min-width: 0;
+  width: 100%;
+  white-space: normal;
 }
 
 .part-row-group {
@@ -223,6 +232,8 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .part-row-group-label {
@@ -238,7 +249,8 @@
   font-size: 11px;
   line-height: 1.45;
   color: #b4b4bd;
-  word-break: break-word;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .part-row-agent-note {
@@ -250,7 +262,10 @@
   background: #232327;
   border: 1px solid #34343a;
   color: #d4d4dc;
-  word-break: break-word;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .part-row-agent-note.needs-user {
@@ -290,6 +305,8 @@
   background: #1d1d21;
   border: 1px solid #32323a;
   min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .part-row-card-title {

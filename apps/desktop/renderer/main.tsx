@@ -596,7 +596,7 @@ function App() {
   }, [right, selectedLayout?.id, layoutCursor]);
   useEffect(() => {
     setSelected("");
-    setSelectedPartId("");
+    clearRange();
     setLayoutCursor(0);
     setTimelineTool("select");
     setCollapsedGroups({});
