@@ -110,6 +110,7 @@ import { ScreenText } from "./screen-text";
 import { MaterialsService } from "./materials-service";
 import { FirstCutService } from "./first-cut-service";
 import { PartsService } from "./parts-service";
+import { PartsHelpersService } from "./parts-helpers-service";
 import {
   pickDesktop,
   showRecorderBar,
@@ -307,6 +308,47 @@ const firstCut = new FirstCutService({
   emit: (e) => emit(e),
 });
 const parts = new PartsService({ viewFor, emit: (e) => emit(e) });
+const partsHelpers = new PartsHelpersService({
+  emit: (e) => emit(e),
+  stopProjectSessions: (projectId) => {
+    const ids = agents.stopProject(projectId);
+    for (const id of ids) {
+      frames.cancel(id);
+      beside?.sessionGone(id);
+    }
+    return ids;
+  },
+  activeProjectHelpers: (projectId) =>
+    agents.projectSessions(projectId).map((s) => (s.client === "namicut-cli" && s.id.startsWith("cli-") ? s.id.slice(4) : s.client)),
+  loadLibraryGraphic: (workspace, id, destination) => loadLibraryGraphic(workspace, id, destination),
+  resolveLibraryGraphicId: async (workspace, idOrSlug, styleId) => {
+    const listing = await listLibrary(workspace, { kind: "graphic", limit: 200 });
+    const exact = listing.items.find((it) => it.id === idOrSlug);
+    if (exact) return exact.id;
+    const bySlug = listing.items.filter((it) => it.itemId === idOrSlug || it.name.toLowerCase() === idOrSlug.toLowerCase());
+    if (styleId) {
+      const styled = bySlug.find((it) => it.styles.includes(styleId));
+      if (styled) return styled.id;
+    }
+    if (bySlug[0]) return bySlug[0].id;
+    throw new Error(`Library graphic not found: "${idOrSlug}". List graphics with editor_library_list {kind:"graphic"}.`);
+  },
+  readProjectContext: (project, directory) => readProjectContext(project, directory),
+  prepareMotion: async (motion, parameters, targetStore) => {
+    let next = parameters ? { ...motion, parameters: { ...motion.parameters, ...parameters } } : motion;
+    if (next.package) {
+      const images = await pinProjectImages(next, next.parameters, targetStore.directory, async (id) => {
+        const asset = targetStore.project?.assets.find((x) => x.id === id);
+        if (!asset) throw new Error(`Image asset not found: ${id}`);
+        return { file: await targetStore.assetPath(id), kind: asset.kind };
+      });
+      next = { ...images.motion, parameters: images.parameters };
+      validateVariables(next.package!.variables, next.parameters);
+      next = await pinVariableAssets(next, next.parameters, targetStore.directory, await assetRoots(targetStore.root));
+    }
+    return prepareCompositionMedia(next, targetStore.directory);
+  },
+});
 const frames = new FrameService(
   process.execPath,
   path.join(__dirname, "frame-worker.cjs"),
@@ -1096,6 +1138,9 @@ async function dispatch(
     case "filmUse":
       if (agent) throw new Error("Not available to agents");
       return materials.useSuggested(String(a.projectId || ""), String(a.assetId || ""), a.modelId ? String(a.modelId) : undefined);
+    case "filmToCamera":
+      if (agent) throw new Error("Not available to agents");
+      return materials.filmToCamera(String(a.projectId || ""), a.assetId ? String(a.assetId) : undefined);
     case "filmAdd":
     case "filmReplace":
     case "filmTranscribe": {
@@ -1129,12 +1174,32 @@ async function dispatch(
       if (!projectId) return emptyParts();
       return parts.view(projectId);
     }
+    case "partsView":
+      if (agent) throw new Error("Agents read parts with editor_parts_read");
+      return partsHelpers.read(await viewFor(String(a.projectId || "")));
     case "partsMatch":
       if (agent) throw new Error("Not available to agents");
       return parts.match(String(a.projectId || ""));
     case "partsRead":
       if (!store.project) throw new Error("Open a project first");
-      return parts.readForAgent(store);
+      return partsHelpers.read(store);
+    case "partsWrite": {
+      if (!store.project) throw new Error("Open a project first");
+      const helperLabel = ctx.client === "namicut-cli" && ctx.owner?.startsWith("cli-") ? ctx.owner.slice(4) : ctx.client || ctx.owner;
+      return partsHelpers.write(store, a, helperLabel);
+    }
+    case "partPlace":
+      ensureIdle(store, agent);
+      return partsHelpers.place(store, a, a.revision);
+    case "partsStop":
+      if (agent) throw new Error("Only the user can stop editing");
+      return partsHelpers.stop(String(a.projectId || ""));
+    case "partsResume":
+      if (agent) throw new Error("Only the user can resume editing");
+      return partsHelpers.resume(String(a.projectId || ""));
+    case "partsInstruction":
+      if (agent) throw new Error("Only the user can copy the start-edit instruction");
+      return { text: await partsHelpers.instruction(await viewFor(String(a.projectId || ""))) };
     case "page":
     case "pageRead": {
       if (!store.project) throw new Error("Open a project first");
@@ -2151,8 +2216,8 @@ async function dispatch(
       if(a.command?.type === "guidanceSelect")throw new Error("Select a style through the library to pin its files");
       if (["assetRelink"].includes(a.command?.type)) throw new Error("Use Locate original to relink media");
       if (a.command?.type === "replaceMedia") throw new Error("Use Replace footage (editor_replace_media) to swap a file");
-      if (agent && ["import", "transcript", "motion"].includes(a.command?.type))
-        throw new Error("Use the dedicated import or motion tool");
+      if (agent && ["import", "transcript", "motion", "placePart"].includes(a.command?.type))
+        throw new Error("Use the dedicated import, motion or editor_part_place tool");
       if (a.command?.media !== undefined || a.command?.package !== undefined || a.command?.type === "motionSourceUpdate") throw new Error("Use the source-update action to replace pinned dependencies");
       if (a.command?.type === "motionUpdate") {
         const m=store.project?.motions.find(m=>m.id===a.command.id);

@@ -453,6 +453,7 @@ export function ProjectOverview({
           onRecord={onRecord}
           onSeek={onSeek}
           onPlayAt={onPlayAt}
+          onEdit={onEdit}
         />
       )}
       {tab === "Exports" && (

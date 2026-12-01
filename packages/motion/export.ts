@@ -33,7 +33,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import { Project, Clip, duration, seconds, uid } from "../project-core/index";
-import { binary, confined, run } from "../project-core/store";
+import { binary, confined, confinedMedia, run } from "../project-core/store";
 import { frameDocument } from "./index";
 import { exportFrameCount, frameTime } from "../project-core/frames";
 // A clip shows, at every moment, the newest source frame that has already started: the frame
@@ -56,22 +56,29 @@ function sourceClock(file: string, signal?: AbortSignal) {
   }
   return clock;
 }
-/** Frame start times (s, from the file start, sorted). With `index`, the whole file is read
- * once and shared by every block of an export; otherwise only the span around `from`–`to`. */
-async function sourceFrameStarts(file: string, from: number, to: number, signal?: AbortSignal, index?: Map<string, Promise<number[]>>) {
+/** Frame-time windows read so far in one export, per file, shared by every block. */
+export type SourceFrameIndex = Map<string, { from: number; to: number; starts: Promise<number[]> }[]>;
+/** How far past a block a shared read reaches (s), so the next blocks reuse it instead of probing again. */
+const INDEX_LOOKAHEAD = 30;
+/** Frame start times (s, from the file start, sorted). With `index`, a window around `from`–`to` (plus a lookahead) is
+ * read once and shared by the export's blocks. Never the whole file: an 11-minute 4K film in a cloud folder would be
+ * downloaded in full to export 20 seconds of it. */
+async function sourceFrameStarts(file: string, from: number, to: number, signal?: AbortSignal, index?: SourceFrameIndex) {
   const { origin } = await sourceClock(file, signal);
   const read = (interval?: string) =>
     run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", ...(interval ? ["-read_intervals", interval] : []),
       "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], { signal, maxBytes: 256 * 1024 ** 2 })
       .then((out) => out.split("\n").filter((l) => l.trim()).map((l) => Number(l) - origin / 1e6).filter(Number.isFinite).sort((a, b) => a - b));
   if (index) {
-    let all = index.get(file);
-    if (!all) {
-      all = read();
-      index.set(file, all);
-      all.catch(() => index.delete(file));
-    }
-    return all;
+    const windows = index.get(file) ?? [];
+    index.set(file, windows);
+    // A window covers a block when it starts 2 s before it (the frame already showing) and reaches its end.
+    const hit = windows.find((w) => w.from <= Math.max(0, from - 2) && w.to >= to);
+    if (hit) return hit.starts;
+    const w = { from: Math.max(0, from - 2), to: to + INDEX_LOOKAHEAD, starts: read(`${origin / 1e6 + Math.max(0, from - 2)}%${origin / 1e6 + to + INDEX_LOOKAHEAD}`) };
+    windows.push(w);
+    w.starts.catch(() => { const i = windows.indexOf(w); if (i >= 0) windows.splice(i, 1); });
+    return w.starts;
   }
   // Packets are listed from the interval start onward, so start 2 s early to include the frame
   // already showing at `from`. (A gap over 2 s between frames falls back to FFmpeg's own seek.)
@@ -209,7 +216,7 @@ export async function exportProject(
     motionOffsets?: Record<string,number>;
     preparedCaptions?: string;
     /** Frame times of source videos, shared by the blocks of one export. */
-    sourceFrames?: Map<string, Promise<number[]>>;
+    sourceFrames?: SourceFrameIndex;
     width?: number;
     height?: number;
     fps?: number;
@@ -324,7 +331,7 @@ export async function exportProject(
           (a) => a.id === backgroundAsset(canvas) && a.kind === "image",
         );
         if (!asset) throw new Error("Background image not found");
-        file = await confined(root, path.resolve(root, asset.path));
+        file = await confinedMedia(root, asset.path);
       } else file = await backdropFile(canvas, cache);
       // A still is read once and repeated by reference (repeat()); a looped input re-decodes
       // a full canvas picture for every frame and queues several of them.
@@ -398,7 +405,7 @@ export async function exportProject(
         ));
       else {
         if (!asset) throw new Error("Missing asset");
-        file = await confined(root, path.resolve(root, asset.path));
+        file = await confinedMedia(root, asset.path);
       }
       // Screen recordings get zooms and the redrawn cursor: full source size for both.
       const screenSource = role === "screen" && asset?.kind === "video" && asset.width && asset.height &&

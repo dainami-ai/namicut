@@ -53,8 +53,24 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - The Page shows the filmed video (the long take) and Materials: long screen recordings, clips and images the user dropped once. editor_state lists them as assets; NamiCut keeps copies in the project.
 - editor_source_search {query} finds moments in the Materials by what is on screen and what is said, ranked, with thumbnails. Search for words the user would see or say ("Set up my brand"), not descriptions.
 - editor_source_frames {assetId, times | range, crop?, sheet?} shows any source file at source times (microseconds), for example to check a hit or to choose a crop. Use sheet:true to scan a range in one picture.
-- editor_parts_read reads the Page parts matched to the filmed video (source and timeline ranges in microseconds, Draft vs As filmed diffs, repeated lines and new lines).
-- These only read: they never take the edit lock, so several agents can use them at once.
+- editor_parts_read reads the Page parts matched to the filmed video (source and timeline ranges in microseconds, Draft vs As filmed diffs, repeated lines, new lines, statuses, picks, graphics and routed Review notes).
+- editor_parts_write writes part statuses (waiting|working|placed|needs-user), helper name, notes, pick proposals and graphic references with a version check and NO edit lock, so several helpers can work in parallel.
+- These only read or update parts: they never take the edit lock, so several agents can use them at once.
+
+## Edit from Page (lead and helpers in parallel)
+- Model: **helpers propose, one lead places**. One agent at a time edits the timeline; slow research, searching Materials, auditioning visuals and writing proposals happen in parallel across helper sessions.
+- Split parts across helpers: give each helper its own session (e.g. NAMICUT_SESSION=helper-1, helper-2, …), pin to the project with editor_open (or pass projectId), and assign disjoint part IDs.
+- Helper loop (per assigned part):
+  1. Read editor_page_read, editor_parts_read, and editor_project_context (style kit, open menu, tastes/prefs, sounds, screen look). Treat counts, rhythms and sound placements as **defaults, not limits** — override them when a part benefits and note a one-line reason. Spoken words (As filmed) win over the draft script.
+  2. Mark the part "working" via editor_parts_write (if refused with "Parts changed", read editor_parts_read again and retry with the new version).
+  3. Find moments in Materials with editor_source_search and inspect frames with editor_source_frames (crop, sheet:true) before picking. Audition 2–4 visual options by looking, then keep the one that reads fastest (record a short reason in notes).
+  4. Write picks ({assetId, in, out, crop?, speed?, zoom?, note?}) and notes via editor_parts_write. If a required asset is missing (e.g. screenshots), set status "needs-user" with a clear question instead of guessing or running paid generation without approval.
+- Lead loop (one session holding the edit lock):
+  1. Read ready proposals with editor_parts_read.
+  2. Apply one part at a time in **one undoable step** via editor_part_place {revision, partId, picks?, graphics?, sounds?, screenLook?, layout?, summary}. It places picked ranges (auto-fitting speed to the spoken range unless specified), crop, zoom, style-pack graphics, style sounds and screen look without mutating source media, and marks the part "placed".
+  3. Check the result with editor_frame at the part's timeline range. If something needs the user, mark "needs-user" with a plain note.
+- Adjusting from Review notes: a Review note inside a part's timeline range is listed under that part's \`reviews\` in editor_parts_read. Route it to that part's helper so only that part is redone, then report the review note as usual.
+- Stop: if the user presses Stop on the Page, both helper writes and lead placements return "Stopped by the user in NamiCut". Do not retry; ask the user.
 
 ## First cut
 - Before adding any effects, make a clean, reversible first cut and stop for the user's review. The first cut can always run on its own.

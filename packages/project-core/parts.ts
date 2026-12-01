@@ -74,7 +74,11 @@ export type Part = {
   notes: string[];
   picks: PartPick[];
   graphics: string[];
+  /** What the lead last placed on the timeline for this part, so placing it again replaces it. */
+  placed?: PartPlacement;
 };
+
+export type PartPlacement = { clipIds: string[]; zoomIds: string[]; motionIds: string[]; layoutIds: string[] };
 
 export type PartsFile = {
   schemaVersion: 1;
@@ -223,7 +227,18 @@ function cleanPart(v: any): Part {
     if (!Array.isArray(v.added) || v.added.length > 100) throw new Error("Invalid part added lines");
     if (v.added.length) out.added = v.added.map(cleanAdded);
   }
+  if (v.placed !== undefined && v.placed !== null) out.placed = cleanPlacement(v.placed);
   return out;
+}
+
+export function cleanPlacement(v: any): PartPlacement {
+  if (!v || typeof v !== "object") throw new Error("Invalid part placement");
+  const list = (x: unknown, what: string) => {
+    if (x === undefined) return [];
+    if (!Array.isArray(x) || x.length > 500) throw new Error(`Invalid part placement ${what}`);
+    return x.map((s: unknown) => id(s, `placed ${what} id`));
+  };
+  return { clipIds: list(v.clipIds, "clip"), zoomIds: list(v.zoomIds, "zoom"), motionIds: list(v.motionIds, "graphic"), layoutIds: list(v.layoutIds, "layout") };
 }
 
 export function validateParts(v: any): PartsFile {
@@ -942,6 +957,7 @@ export function matchPageToTranscript(
       notes: prev?.notes ? [...prev.notes] : [],
       picks: prev?.picks ? prev.picks.map((p) => ({ ...p })) : [],
       graphics: prev?.graphics ? [...prev.graphics] : [],
+      ...(prev?.placed ? { placed: structuredClone(prev.placed) } : {}),
     };
   };
 

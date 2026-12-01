@@ -41,6 +41,7 @@ const USER_SUMMARIES: Record<string, string> = {
   restoreMedia: "Restored a removed section",
   reviewSave: "Saved a review note",
   reviewStatus: "Updated a review note",
+  placePart: "Placed a part",
 };
 
 /** The sentence shown for a change: the agent's own summary, else a plain default. */

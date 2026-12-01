@@ -327,6 +327,8 @@ export class ExportJobs {
       ) as ExportRequest["files"];
       r.files = await Promise.all(
         manifest.map(async (f) => {
+          // A linked (pointed-to) source is re-checked against its original; it must not have changed.
+          if (f.linked) return f;
           const source = path.join(r.directory, "snapshot", f.target),
             s = await fs.stat(source);
           return { ...f, source, size: s.size, mtimeMs: s.mtimeMs };

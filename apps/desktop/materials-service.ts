@@ -16,6 +16,8 @@ export type MaterialView = {
 export type FilmView = {
   assetId: string; name: string; duration: number; width?: number; height?: number; fps?: number; bytes?: number;
   words: number; missing?: boolean; job?: FilmJob;
+  /** True when the filmed video currently sits on the Screen lane instead of the Camera lane. */
+  onScreenLane?: boolean;
 };
 /** `suggested`: with no film set, the footage on the timeline the card offers to use (never saved until the user says so). */
 export type MaterialsView = { version: number; film: FilmView | null; suggested: FilmView | null; items: MaterialView[]; copying: Copy[] };
@@ -83,14 +85,16 @@ export class MaterialsService {
         fpsCache.set(asset.id, fps);
       } catch {}
     }
+    const onScreenLane = p.clips.some((c) => c.assetId === asset.id && c.trackId === "video");
     return {
       assetId: asset.id, name: asset.name, duration: asset.duration, width: asset.width, height: asset.height, fps, bytes: stat?.size,
       words: p.transcript.filter((w) => w.assetId === asset.id).length, ...(stat ? {} : { missing: true }), ...(job ? { job } : {}),
+      ...(onScreenLane ? { onScreenLane: true } : {}),
     };
   }
 
   /** Copies one file into the project with progress, then adds it in one revision-checked step. */
-  private async importOne(view: ProjectStore, file: string, kind: Copy["kind"], insert: boolean): Promise<Asset> {
+  private async importOne(view: ProjectStore, file: string, kind: Copy["kind"], insert: boolean, trackId?: "video" | "camera"): Promise<Asset> {
     const projectId = view.project!.id;
     const copy: Copy = { id: uid(), kind, name: file.split("/").at(-1) || "file", bytes: 0, total: 0 };
     const list = this.copies.get(projectId) ?? [];
@@ -102,7 +106,7 @@ export class MaterialsService {
       // The copy ran outside the project's queue (the user kept working); add it at the revision current now.
       for (let i = 0; ; i++) {
         try {
-          await view.commit({ type: "import", insert, assets: [asset] } as any, view.project!.revision, { projectId, directory: view.directory });
+          await view.commit({ type: "import", insert, assets: [asset], ...(trackId ? { trackId } : {}) } as any, view.project!.revision, { projectId, directory: view.directory });
           break;
         } catch (e) {
           if (i >= 4 || !/Project changed/.test(String(e))) throw e;
@@ -156,14 +160,14 @@ export class MaterialsService {
     return true;
   }
 
-  /** Adds the filmed video (on the timeline, like any import) and transcribes it on this Mac. */
+  /** Adds the filmed video on the Camera lane (speaker role) and transcribes it on this Mac. */
   async addFilm(projectId: string, file: string | undefined, modelId?: string) {
     const view = await this.d.viewFor(projectId);
     const chosen = file ? [file] : await this.d.pick("Add the filmed video (NamiCut keeps a copy)", false, "film");
     if (!chosen?.length) return { started: 0 };
     void (async () => {
       try {
-        const asset = await this.importOne(view, chosen[0], "film", true);
+        const asset = await this.importOne(view, chosen[0], "film", true, "camera");
         await updateMaterials(view.directory, [{ op: "film", assetId: asset.id }]);
         this.changed(projectId);
         await this.transcribe(projectId, modelId);
@@ -217,12 +221,35 @@ export class MaterialsService {
       throw e;
     }
   }
-  /** "Use the recording on the timeline": sets the suggested footage as the film; transcribes it if it has no words yet. */
+  /** Moves the filmed video's clips from the Screen lane to the Camera lane in one undoable step. */
+  async filmToCamera(projectId: string, assetId?: string) {
+    const view = await this.d.viewFor(projectId);
+    const m = await readMaterials(view.directory);
+    const targetId = assetId ?? m.film?.assetId;
+    if (!targetId) throw new Error("Add the filmed video first");
+    if (!view.project!.clips.some((c) => c.assetId === targetId && c.trackId === "video")) return false;
+    await view.commit(
+      { type: "placePart", moveFilmToCamera: targetId },
+      view.project!.revision,
+      { projectId, directory: view.directory },
+    );
+    this.changed(projectId);
+    return true;
+  }
+  /** "Use the recording on the timeline": sets the suggested footage as the film on the Camera lane; transcribes it if it has no words yet. */
   async useSuggested(projectId: string, assetId: string, modelId?: string) {
     const view = await this.d.viewFor(projectId);
     const m = await readMaterials(view.directory);
     if (m.film) throw new Error("This project already has a filmed video");
     if (suggestedFilm(view.project!, m) !== assetId) throw new Error("The timeline changed. Look again and retry.");
+    // Put the talking-head film on the Camera lane (one undoable step) if it is currently on Screen.
+    if (view.project!.clips.some((c) => c.assetId === assetId && c.trackId === "video")) {
+      await view.commit(
+        { type: "placePart", moveFilmToCamera: assetId },
+        view.project!.revision,
+        { projectId, directory: view.directory },
+      );
+    }
     await updateMaterials(view.directory, [{ op: "film", assetId }]);
     this.changed(projectId);
     if (!view.project!.transcript.some((w) => w.assetId === assetId)) void this.transcribe(projectId, modelId).catch(() => {});

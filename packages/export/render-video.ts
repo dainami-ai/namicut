@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { promises as fs, createWriteStream, createReadStream } from "node:fs";
 import { finished } from "node:stream/promises";
 import path from "node:path";
-import { exportProject } from "../motion/export";
+import { exportProject, type SourceFrameIndex } from "../motion/export";
 import { renderHyperframesMotion } from "../motion/hyperframes-export";
 import { renderCaptions } from "../motion/caption-export";
 import { exportAudio } from "../motion/audio-mix";
@@ -218,7 +218,7 @@ export async function renderVideo(
       // recompressing intermediate videos or keeping an unbounded frame queue in memory.
       const count = Math.ceil(total / step),
         pending = new Map<number, Promise<string>>(),
-        sourceFrames = new Map<string, Promise<number[]>>();
+        sourceFrames: SourceFrameIndex = new Map();
       const compose = async (index: number) => {
         const frame = index * step,
           frames = Math.min(step, total - frame),

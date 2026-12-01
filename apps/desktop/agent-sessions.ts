@@ -159,6 +159,30 @@ export class AgentSessions {
     this.onChange();
   }
 
+  /** Stop every session pinned to one project (Page Stop button). Returns stopped session IDs. */
+  stopProject(projectId: string): string[] {
+    const ids: string[] = [];
+    for (const s of this.sessions.values()) {
+      if (s.projectId !== projectId || s.stopped) continue;
+      s.stopped = true;
+      s.state = "stopped";
+      s.activity = "Stopped by you. Its edits stay; Undo works.";
+      s.task = undefined;
+      this.releaseWrite(s);
+      ids.push(s.id);
+    }
+    if (ids.length) this.onChange();
+    return ids;
+  }
+
+  /** Active non-stopped sessions pinned to one project (for progress display). */
+  projectSessions(projectId: string): AgentRow[] {
+    const now = this.now();
+    return [...this.sessions.values()]
+      .filter((s) => s.projectId === projectId && !s.stopped && !s.closed && now - s.lastContact < 30 * 60_000)
+      .map(({ lastWrite: _lw, ...row }) => row);
+  }
+
   /** The connector process ended. Keep the row only if it is waiting for the user. */
   close(id: string) {
     const s = this.sessions.get(id);

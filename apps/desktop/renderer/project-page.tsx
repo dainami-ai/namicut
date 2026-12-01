@@ -6,6 +6,7 @@ import { mapSourceRangeToTimeline } from "../../../packages/project-core/parts-t
 import { PageEditor, PageNotices, usePopup, type PageDoc, type MenuItem, type PageMatchView } from "./page-blocks";
 import type { Block } from "../../../packages/project-core/page";
 import { PageSources, useParts } from "./page-materials";
+import { buildPartOverlays, usePartsView } from "./page-parts";
 
 function format(p: Project) {
   const { width: w, height: h } = p.canvas;
@@ -41,7 +42,7 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
 }
 
 /** Overview → Page: the free-form page on the left, the Details card on the right. */
-export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt }: {
+export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt, onEdit }: {
   project: Project;
   doc: PageDoc;
   draft: PublishDraft;
@@ -54,8 +55,11 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   onRecord: () => void;
   onSeek?: (timeUs: number) => void;
   onPlayAt?: (timelineUs: number) => void;
+  onEdit?: () => void;
 }) {
   const page = doc.page;
+  const parts = usePartsView(project.id, project.revision);
+  const { partForCell, partForBlock } = buildPartOverlays(parts.view, onEdit);
   const [apps, setApps] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [scriptMode, setScriptMode] = useState<"draft" | "filmed">("draft");
@@ -107,12 +111,16 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           matchError={partsDoc.error}
           onMatch={runMatch}
           onPlaySource={playSource}
+          edit={parts}
+          onOpenEditor={onEdit}
         />
         <PageEditor
           doc={doc}
           extraMenu={extraMenu}
           onSeek={onSeek}
           matchView={matchView}
+          partForCell={partForCell}
+          partForBlock={partForBlock}
           emptyHint={<p className="home-muted page-agent-hint">Or ask your agent: “Write the script and a scene board on the NamiCut Page.”</p>}
         />
       </section>

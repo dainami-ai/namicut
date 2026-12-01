@@ -42,6 +42,27 @@ export async function confined(root: string, file: string) {
     throw new Error("Path is outside the selected workspace");
   return f;
 }
+/**
+ * Like `confined`, for an export snapshot folder: a big source file on another drive (a cloud folder) is pointed to by a
+ * symlink instead of copied. That link is allowed only when this export's own manifest lists it as linked from exactly
+ * that source; any other path that leaves the folder is refused, as before.
+ */
+export async function confinedMedia(root: string, file: string) {
+  const lexical = path.resolve(root, file);
+  if (lexical !== root && !lexical.startsWith(root + path.sep)) throw new Error("Path is outside the selected workspace");
+  let link: string | null = null;
+  try {
+    if ((await fs.lstat(lexical)).isSymbolicLink()) link = await fs.readlink(lexical);
+  } catch {}
+  if (!link) return confined(root, lexical);
+  let manifest: { source: string; target: string; linked?: boolean }[] = [];
+  try {
+    manifest = JSON.parse(await fs.readFile(path.join(path.dirname(root), "snapshot-manifest.json"), "utf8"));
+  } catch {}
+  const entry = manifest.find((f) => f.linked && path.resolve(root, f.target) === lexical);
+  if (!entry || path.resolve(path.dirname(lexical), link) !== entry.source) throw new Error("Path is outside the selected workspace");
+  return fs.realpath(lexical);
+}
 export function run(
   executable: string,
   args: string[],
