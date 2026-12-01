@@ -33,7 +33,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import { Project, Clip, duration, seconds, uid } from "../project-core/index";
-import { binary, confined, run } from "../project-core/store";
+import { binary, confined, confinedMedia, run } from "../project-core/store";
 import { frameDocument } from "./index";
 import { exportFrameCount, frameTime } from "../project-core/frames";
 // A clip shows, at every moment, the newest source frame that has already started: the frame
@@ -324,7 +324,7 @@ export async function exportProject(
           (a) => a.id === backgroundAsset(canvas) && a.kind === "image",
         );
         if (!asset) throw new Error("Background image not found");
-        file = await confined(root, path.resolve(root, asset.path));
+        file = await confinedMedia(root, asset.path);
       } else file = await backdropFile(canvas, cache);
       // A still is read once and repeated by reference (repeat()); a looped input re-decodes
       // a full canvas picture for every frame and queues several of them.
@@ -398,7 +398,7 @@ export async function exportProject(
         ));
       else {
         if (!asset) throw new Error("Missing asset");
-        file = await confined(root, path.resolve(root, asset.path));
+        file = await confinedMedia(root, asset.path);
       }
       // Screen recordings get zooms and the redrawn cursor: full source size for both.
       const screenSource = role === "screen" && asset?.kind === "video" && asset.width && asset.height &&

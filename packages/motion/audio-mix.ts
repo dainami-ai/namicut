@@ -2,7 +2,7 @@ import { withCompositionAudio } from "../project-core/composition-media";
 import { fadeDurations, type ResolvedAudioClip } from "../project-core/audio-envelope";
 import type { Clip, Project } from "../project-core/index";
 import { seconds, duration } from "../project-core/index";
-import { binary, confined, run } from "../project-core/store";
+import { binary, confined, confinedMedia, run } from "../project-core/store";
 import path from "node:path";
 export function audioClipFilter(c: ResolvedAudioClip, input: number, rate = c.speed ?? 1) {
   const {fadeIn,fadeOut}=fadeDurations(c);
@@ -55,7 +55,7 @@ export async function exportAudio(
       "-t",
       String(seconds(c.duration) * (c.speed ?? 1)),
       "-i",
-      await confined(root, path.resolve(root, asset.path)),
+      await confinedMedia(root, asset.path),
     );
     filters.push(audioClipFilter(c, input));
     labels.push(`[a${input}]`);

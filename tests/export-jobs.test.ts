@@ -8,6 +8,8 @@ import {
   mkdir,
   stat,
   lstat,
+  realpath,
+  symlink,
 } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -16,6 +18,7 @@ import { exportRange, type ExportRequest } from "../packages/export/types";
 import { createProject } from "../packages/project-core";
 import { resolveOutput } from "../packages/project-core/output";
 import { materializeSnapshot, verifyLinkedSources, shouldLinkSnapshotFile } from "../packages/export/snapshot";
+import { confinedMedia } from "../packages/project-core/store";
 const tick = () => new Promise((r) => setTimeout(r, 15));
 function input(workspace: string) {
   const project = createProject("Proof");
@@ -490,6 +493,11 @@ test("snapshot links big files on another drive instead of copying them, and sti
   assert.equal(await readFile(target, "utf8"), "x".repeat(4096));
   assert.equal(request.files[0].linked, true);
   await verifyLinkedSources(request);
+  // Rendering may read the linked file only because the manifest lists it; a stray link is still refused.
+  assert.equal(await confinedMedia(snap, "media/film.mp4"), await realpath(source));
+  await symlink(source, path.join(snap, "media/stray.mp4"));
+  await assert.rejects(confinedMedia(snap, "media/stray.mp4"), /outside the selected workspace/);
+  await assert.rejects(confinedMedia(snap, "../job/request.json"), /outside the selected workspace/);
   // A source that changes while the export runs is reported, never silently used.
   await writeFile(source, "changed");
   await assert.rejects(verifyLinkedSources(request), /changed while exporting/);
