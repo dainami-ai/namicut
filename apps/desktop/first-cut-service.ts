@@ -45,9 +45,10 @@ async function resolveTargetAsset(store: ProjectStore, explicitId?: string): Pro
     if (filmAsset) {
       // If the filmed video has no audio itself, prefer a linked microphone track in the same take.
       if (filmAsset.hasAudio) return filmAsset;
-      const take = p.takes.find((t) => Object.values(t.sources).includes(filmAsset.id));
-      const micId = take?.sources.microphone;
-      const mic = micId ? p.assets.find((a) => a.id === micId && a.hasAudio) : undefined;
+      const take = p.takes.find((t) => t.assetIds.includes(filmAsset.id));
+      const mic = take?.assetIds
+        .map((id) => p.assets.find((a) => a.id === id))
+        .find((a) => a && a.hasAudio && (a.kind === "audio" || p.clips.some((c) => c.assetId === a.id && c.trackId === "microphone")));
       if (mic) return mic;
       return filmAsset;
     }
@@ -222,12 +223,10 @@ export class FirstCutService {
       }));
       // Chunk if > 200 fixes (rare).
       for (let i = 0; i < cmds.length; i += 200) {
-        await store.commit(
-          { type: "batch", commands: cmds.slice(i, i + 200) },
-          store.project!.revision,
-          { projectId, directory },
-          { ...meta, summary: `First cut: fixed ${cmds.slice(i, i + 200).length} transcript name(s)` },
-        );
+        const chunk = cmds.slice(i, i + 200);
+        await store
+          .view(projectId, { ...meta, summary: `First cut: fixed ${chunk.length} transcript name(s)` })
+          .commit({ type: "batch", commands: chunk }, store.project!.revision, { projectId, directory });
         undoSteps++;
       }
       nameFixesApplied = plan.nameFixes.length;
@@ -258,12 +257,9 @@ export class FirstCutService {
         end: r.end,
         ripple: true,
       }));
-      await store.commit(
-        { type: "batch", commands: cmds },
-        store.project!.revision,
-        { projectId, directory },
-        { ...meta, summary: `First cut: ${sec.label} (${cmds.length} ${cmds.length === 1 ? "cut" : "cuts"})` },
-      );
+      await store
+        .view(projectId, { ...meta, summary: `First cut: ${sec.label} (${cmds.length} ${cmds.length === 1 ? "cut" : "cuts"})` })
+        .commit({ type: "batch", commands: cmds }, store.project!.revision, { projectId, directory });
       undoSteps++;
       sectionsApplied++;
       cutsApplied += cmds.length;

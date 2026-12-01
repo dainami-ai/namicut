@@ -160,6 +160,7 @@ const BASE_TOOLS = [
     {name:"editor_export_cancel",description:"Cancel a queued or running export by job ID; editing is unaffected.",inputSchema:schema({jobId:string},["jobId"])},
     {name:"editor_source_frames",description:"Read-only: look at any source file of the project (the filmed video, a material, any asset) at given source times, without the timeline or edit lock. times: up to 24 source times in microseconds, or range {start,end,count} spread evenly (ends included). Optional crop {x,y,w,h} as fractions of the picture, maxEdge 160–1920 px. sheet:true returns one contact sheet with each tile labelled by its time; otherwise one PNG per time.",inputSchema:schema({assetId:string,times:{type:"array",items:number,maxItems:24},range:schema({start:number,end:number,count:number},["start","end","count"]),crop:schema({x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},["x","y","w","h"]),sheet:{type:"boolean"},maxEdge:number},["assetId"])},
     {name:"editor_source_search",description:"Read-only: search the project's Materials by on-screen text and speech (a local index built on this Mac). Returns ranked time ranges (source microseconds and m:ss) per file, the matching text, and thumbnails of the top results. Files still being indexed are listed under waiting; search again when they are ready. Check a hit with editor_source_frames before using it.",inputSchema:schema({query:string,assetIds:{type:"array",items:string},limit:number},["query"])},
+    {name:"editor_first_cut",description:"Plan or apply a reversible, audio-measured first cut before any effects. action:\"plan\" measures the local audio floor (clean = floor+5 dB, soft = floor+9 dB, glued = do not cut), detects dead air, false starts, trailing fragments, repeated takes and name mishears without modifying the project. Show the plan and refine keeps/overrides/options (all editorial rules are soft defaults you can override with a stated reason) until gluedCount is 0. action:\"apply\" (requires current revision) commits one undo step per section through cutRange/wordText, protects intentional demo playback, leaves layouts alone unless Page notes specify them, writes a short First cut report onto the Page with clickable soft-boundary times, and stops for review with no effects added.",inputSchema:schema({action:{enum:["plan","apply"]},revision:number,assetId:string,writeReport:{type:"boolean"},options:{type:"object"}},["action"])},
     {name:"editor_export_retry",description:"Retry a failed, cancelled or interrupted export using its frozen snapshot and settings. Returns a new job ID.",inputSchema:schema({jobId:string},["jobId"])},
 
 ];
@@ -209,17 +210,18 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_posts: "posts",
   editor_source_frames: "sourceFrames",
   editor_source_search: "sourceSearch",
+  editor_first_cut: "firstCut",
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
-  "sourceFrames", "sourceSearch",
+  "sourceFrames", "sourceSearch", "firstCut",
 ]);
 /** Operations that change a project; one agent at a time may run these on a project. */
 export const WRITE_METHODS = new Set([
-  "selectGuidance", "import", "edit", "motion", "transcriptImport", "motionRefresh", "replaceMedia", "history", "reviewResult", "reviewReport",
+  "selectGuidance", "import", "edit", "motion", "transcriptImport", "motionRefresh", "replaceMedia", "history", "reviewResult", "reviewReport", "firstCut",
 ]);
 const projectId = {
   type: "string",
