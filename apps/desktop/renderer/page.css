@@ -1507,11 +1507,12 @@ button.page-time-pill:hover:not(:disabled) .page-time-pill-icon {
 button.page-flag {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
+  justify-content: flex-start;
+  align-items: baseline;
+  gap: 3px 8px;
   width: 100%;
   min-height: 26px;
-  padding: 4px 8px;
+  padding: 5px 8px;
   border-radius: 6px;
   border: 1px solid #ffffff12;
   background: #262626;
@@ -1551,9 +1552,11 @@ button.page-flag:disabled {
 .page-flag-quote {
   color: #9e9e9e;
   min-width: 0;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .page-heading-match {
   margin-top: 4px;

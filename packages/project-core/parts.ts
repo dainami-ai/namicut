@@ -836,11 +836,28 @@ function buildPartDiff(draftText: string, partWords: Word[]): { diff: DiffOp[]; 
   let runStart = -1, runEnd = -1, runCount = 0, runContent = 0;
   let runWords: { start: number; end: number; text: string }[] = [];
   const flushRun = () => {
-    if (runCount >= 8 && runContent >= 4 && runStart >= 0 && runEnd > runStart) {
+    let words = runWords;
+    // If an inserted passage starts with a 1–3 word sentence-ending fragment (e.g. "content skills.")
+    // followed by a full new sentence, trim that fragment so the new line starts on the new sentence.
+    for (let k = 0; k < Math.min(3, words.length - 8); k++) {
+      if (/[.?!]$/.test(words[k].text)) {
+        const rest = words.slice(k + 1);
+        const restContent = rest.filter((w) => !STOP.has(normalizeToken(w.text))).length;
+        if (rest.length >= 8 && restContent >= 4) {
+          words = rest;
+          break;
+        }
+      }
+    }
+    const count = words.length;
+    const content = words.filter((w) => !STOP.has(normalizeToken(w.text))).length;
+    if (count >= 8 && content >= 4 && words[0].start >= 0) {
+      const start = words[0].start;
+      const end = Math.max(start + 1, words[words.length - 1].end);
       added.push({
-        start: runStart,
-        end: runEnd,
-        text: runWords.map((w) => w.text).join(" ").replace(/\s+/g, " ").trim(),
+        start,
+        end,
+        text: words.map((w) => w.text).join(" ").replace(/\s+/g, " ").trim(),
       });
     }
     runStart = -1; runEnd = -1; runCount = 0; runContent = 0; runWords = [];

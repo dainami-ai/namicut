@@ -730,7 +730,7 @@ function PartFlags({ part, matchView }: { part: PartWithTimeline; matchView: Pag
             onClick={(e) => { e.stopPropagation(); matchView.onPlaySource(first.start, first.end); }}
           >
             <span className="page-flag-tag">↻ {label} · {times}</span>
-            <span className="page-flag-quote">“{shortQuote(rep.text, 54)}”</span>
+            <span className="page-flag-quote">“{shortQuote(rep.text, 90)}”</span>
           </button>
         );
       })}
@@ -747,7 +747,7 @@ function PartFlags({ part, matchView }: { part: PartWithTimeline; matchView: Pag
             onClick={(e) => { e.stopPropagation(); matchView.onPlaySource(line.start, line.end); }}
           >
             <span className="page-flag-tag">+ New line · {mmss(line.start)}–{mmss(line.end)}</span>
-            <span className="page-flag-quote">“{shortQuote(line.text, 64)}”</span>
+            <span className="page-flag-quote">“{shortQuote(line.text, 160)}”</span>
           </button>
         );
       })}
