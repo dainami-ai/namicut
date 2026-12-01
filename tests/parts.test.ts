@@ -415,3 +415,83 @@ test("parts timeline mapping: maps source range across cuts and 2x speed", () =>
   // Spans across the cut (8..19s -> timeline 8..12s).
   assert.deepEqual(mapSourceRangeToTimeline({ clips }, "film-1", { start: 8 * S, end: 19 * S }), { start: 8 * S, end: 12 * S });
 });
+
+import { TOOLS, TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
+import { AGENT_GUIDE } from "../packages/mcp/guide";
+import { PartsService } from "../apps/desktop/parts-service";
+import { createProject } from "../packages/project-core/index";
+import { savePage } from "../packages/project-core/project-home";
+import { updateMaterials } from "../packages/project-core/materials";
+
+test("parts tools: editor_parts_read is a read-only project tool with no edit lock", () => {
+  assert.equal(TOOL_METHODS.editor_parts_read, "partsRead");
+  assert.ok(PROJECT_METHODS.has("partsRead"));
+  assert.ok(!WRITE_METHODS.has("partsRead"), "partsRead must not take the edit lock");
+  const tool = TOOLS.find((t) => t.name === "editor_parts_read")!;
+  assert.ok(tool, "editor_parts_read registered in TOOLS");
+  const props = (tool.inputSchema as any).properties;
+  assert.ok(props.projectId, "accepts projectId");
+  assert.ok(!props.summary, "read-only tool has no summary");
+  assert.match(tool.description, /read-only/i);
+  assert.match(AGENT_GUIDE, /editor_parts_read/);
+});
+
+test("parts service: view writes nothing on old projects; match writes parts.nami.json and maps timeline", async (t) => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-parts-svc-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const p = createProject("Test");
+  p.assets.push({ id: "film1", name: "take.mp4", path: "media/take.mp4", kind: "video", duration: 20 * S, hasAudio: true });
+  p.clips.push({
+    id: "c1", trackId: "video", name: "take", assetId: "film1",
+    start: 0, in: 0, duration: 20 * S, rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "contain", volume: 1, muted: false,
+  });
+  p.transcript = makeWords("Hello everyone welcome to the show. Now let us set up the workspace today.", 1, 0.5, "film1");
+
+  const events: unknown[] = [];
+  const fakeStore: any = { directory: dir, project: p };
+  const svc = new PartsService({ viewFor: async () => fakeStore, emit: (e) => events.push(e) });
+
+  // Old project with no parts.nami.json: view returns empty and creates no file.
+  const before = await svc.view(p.id);
+  assert.equal(before.version, 0);
+  assert.equal(before.parts.length, 0);
+  await assert.rejects(fs.stat(path.join(dir, "parts.nami.json")));
+
+  // Set film and save a Page with a script table, then match.
+  await updateMaterials(dir, [{ op: "film", assetId: "film1" }]);
+  await savePage(
+    dir,
+    {
+      madeFor: [],
+      blocks: [
+        {
+          id: "tbl1",
+          type: "table",
+          by: "user",
+          updatedAt: "",
+          header: true,
+          rows: [
+            ["Section", "Script"],
+            ["Intro", "Hello everyone welcome to the show."],
+            ["Setup", "Now let us set up the workspace today."],
+          ],
+          rowIds: ["r1", "r2"],
+        },
+      ],
+    },
+    0,
+  );
+
+  const matched = await svc.match(p.id);
+  assert.equal(matched.version, 1);
+  assert.equal(matched.film, "film1");
+  assert.equal(matched.summary.matched, 2);
+  assert.ok(matched.parts[0].source && matched.parts[0].timeline);
+  assert.deepEqual(matched.parts[0].timeline, matched.parts[0].source);
+  assert.equal(events.length, 1);
+
+  const agentView = await svc.readForAgent(fakeStore);
+  assert.equal(agentView.projectId, p.id);
+  assert.equal(agentView.parts.length, 2);
+  assert.ok(await fs.stat(path.join(dir, "parts.nami.json")));
+});

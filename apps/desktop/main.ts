@@ -109,6 +109,7 @@ import { SourceIndexer } from "./source-indexer";
 import { ScreenText } from "./screen-text";
 import { MaterialsService } from "./materials-service";
 import { FirstCutService } from "./first-cut-service";
+import { PartsService } from "./parts-service";
 import {
   pickDesktop,
   showRecorderBar,
@@ -305,6 +306,7 @@ const firstCut = new FirstCutService({
   ffmpeg: binary("ffmpeg"),
   emit: (e) => emit(e),
 });
+const parts = new PartsService({ viewFor, emit: (e) => emit(e) });
 const frames = new FrameService(
   process.execPath,
   path.join(__dirname, "frame-worker.cjs"),
@@ -1122,12 +1124,17 @@ async function dispatch(
       });
     }
     case "parts": {
-      if (agent) throw new Error("Not available to agents");
-      if (!store.project) return emptyParts();
-      const projectId = String(a.projectId || "");
-      const dir = projectId && projectId !== store.project.id ? await store.directoryFor(projectId) : store.directory;
-      return readParts(dir);
+      if (agent) throw new Error("Agents read parts with editor_parts_read");
+      const projectId = String(a.projectId || store.project?.id || "");
+      if (!projectId) return emptyParts();
+      return parts.view(projectId);
     }
+    case "partsMatch":
+      if (agent) throw new Error("Not available to agents");
+      return parts.match(String(a.projectId || ""));
+    case "partsRead":
+      if (!store.project) throw new Error("Open a project first");
+      return parts.readForAgent(store);
     case "page":
     case "pageRead": {
       if (!store.project) throw new Error("Open a project first");
