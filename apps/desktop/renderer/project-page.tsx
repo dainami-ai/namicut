@@ -2,9 +2,10 @@ import React, { useEffect, useState } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import { STAGES, type PublishDraft } from "../../../packages/project-core/home-types";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
-import { PageEditor, PageNotices, usePopup, type PageDoc, type MenuItem } from "./page-blocks";
+import { mapSourceRangeToTimeline } from "../../../packages/project-core/parts-timeline";
+import { PageEditor, PageNotices, usePopup, type PageDoc, type MenuItem, type PageMatchView } from "./page-blocks";
 import type { Block } from "../../../packages/project-core/page";
-import { PageSources } from "./page-materials";
+import { PageSources, useParts } from "./page-materials";
 
 function format(p: Project) {
   const { width: w, height: h } = p.canvas;
@@ -40,7 +41,7 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
 }
 
 /** Overview → Page: the free-form page on the left, the Details card on the right. */
-export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek }: {
+export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt }: {
   project: Project;
   doc: PageDoc;
   draft: PublishDraft;
@@ -52,10 +53,14 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   extraMenu?: (b: Block) => MenuItem[];
   onRecord: () => void;
   onSeek?: (timeUs: number) => void;
+  onPlayAt?: (timelineUs: number) => void;
 }) {
   const page = doc.page;
   const [apps, setApps] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [scriptMode, setScriptMode] = useState<"draft" | "filmed">("draft");
+  const partsDoc = useParts(project.id, project.revision);
+  useEffect(() => { setScriptMode("draft"); }, [project.id]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
   const mine = page?.blocks.filter((b) => b.by === "user").length ?? 0;
   const madeFor = page?.madeFor ?? [];
@@ -64,17 +69,50 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   const brief = draft.brief;
   const briefName = brief.split("/").at(-1);
   const briefFolder = brief.slice(0, brief.length - (briefName?.length ?? 0)).replace(/\/$/, "");
+  const filmId = partsDoc.view?.film ?? null;
+  const hasMatch = !!(filmId && partsDoc.view && partsDoc.view.parts.length > 0);
+  const mapSource = (startUs: number, endUs?: number) =>
+    filmId ? mapSourceRangeToTimeline(project, filmId, { start: startUs, end: Math.max(startUs + 1, endUs ?? startUs + 1_000_000) }) : null;
+  const playSource = (startUs: number, endUs?: number) => {
+    const mapped = mapSource(startUs, endUs);
+    if (mapped && onPlayAt) onPlayAt(mapped.start);
+  };
+  const matchView: PageMatchView | null = hasMatch && partsDoc.view
+    ? {
+        view: partsDoc.view,
+        mode: scriptMode,
+        onMode: setScriptMode,
+        onPlaySource: playSource,
+        canPlaySource: (startUs, endUs) => !!onPlayAt && !!mapSource(startUs, endUs),
+      }
+    : null;
+  const runMatch = async () => {
+    await doc.flush?.();
+    await partsDoc.match();
+  };
   return (
     <div className="project-page-grid">
       <section className="project-page-doc" aria-label="Page">
         <PageNotices doc={doc} />
         <h2 className="page-title">{project.name}</h2>
         <p className="home-muted page-subtitle">Everything about this video. Type / for blocks.</p>
-        <PageSources projectId={project.id} projectName={project.name} revision={project.revision} busy={busy} onRecord={onRecord} />
+        <PageSources
+          projectId={project.id}
+          projectName={project.name}
+          revision={project.revision}
+          busy={busy}
+          onRecord={onRecord}
+          parts={partsDoc.view}
+          matching={partsDoc.matching}
+          matchError={partsDoc.error}
+          onMatch={runMatch}
+          onPlaySource={playSource}
+        />
         <PageEditor
           doc={doc}
           extraMenu={extraMenu}
           onSeek={onSeek}
+          matchView={matchView}
           emptyHint={<p className="home-muted page-agent-hint">Or ask your agent: “Write the script and a scene board on the NamiCut Page.”</p>}
         />
       </section>
@@ -90,6 +128,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
             </dd>
           </div>
           <div><dt>Format</dt><dd>{format(project)}</dd></div>
+          {hasMatch && <div><dt>Script</dt><dd>{scriptMode === "filmed" ? "As filmed" : "Draft"}</dd></div>}
           <div><dt>Blocks</dt><dd>{page ? `${page.blocks.length}${mine && mine !== page.blocks.length ? ` · ${mine} by you` : ""}` : "…"}</dd></div>
           <div><dt>Saved</dt><dd>{doc.status === "saving" ? "Saving…" : doc.status === "unsaved" ? "Unsaved" : ago(page?.updatedAt || "", now)}</dd></div>
         </dl>

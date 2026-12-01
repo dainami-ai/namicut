@@ -1579,6 +1579,13 @@ function App() {
                 setOverview(false);
                 seek(t);
               }}
+              onPlayAt={(t) => {
+                reviewPlaybackEnd.current = null;
+                seekGeneration.current++;
+                setOverview(false);
+                setTime(Math.max(0, Math.min(total, t)));
+                setPlaying(true);
+              }}
               onExport={exportVideo}
               onReveal={(r) => void send("revealExport", { id: r.id })}
               onMarkFinal={async (id) => {

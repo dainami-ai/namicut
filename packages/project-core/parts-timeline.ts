@@ -288,3 +288,31 @@ export function resolvePartGraphics(
     };
   });
 }
+
+/**
+ * Browser-safe helper: maps a source-time range (integer microseconds of `assetId`)
+ * onto the current timeline, surviving cuts, trims and speed changes.
+ * Returns null when none of the source range is currently on the timeline.
+ */
+export function mapSourceRangeToTimeline(
+  project: Pick<Project, "clips">,
+  assetId: string,
+  range: { start: number; end: number },
+): { start: number; end: number } | null {
+  let lo = Infinity, hi = -Infinity;
+  for (const c of project.clips as Clip[]) {
+    if (c.assetId !== assetId) continue;
+    const rate = c.speed ?? 1;
+    const clipSrcStart = c.in;
+    const clipSrcEnd = c.in + Math.round(c.duration * rate);
+    const ovStart = Math.max(range.start, clipSrcStart);
+    const ovEnd = Math.min(range.end, clipSrcEnd);
+    if (ovEnd <= ovStart) continue;
+    const tlStart = c.start + Math.round((ovStart - clipSrcStart) / rate);
+    const tlEnd = c.start + Math.round((ovEnd - clipSrcStart) / rate);
+    if (tlStart < lo) lo = tlStart;
+    if (tlEnd > hi) hi = tlEnd;
+  }
+  if (!Number.isFinite(lo) || hi <= lo) return null;
+  return { start: lo, end: hi };
+}
