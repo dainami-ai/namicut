@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { PublishDraft } from "../../../packages/project-core/home-types";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
-import { PAGE_APPS, blockText, type Block, type PageApp } from "../../../packages/project-core/page";
+import { PAGE_APPS, blockText, type Block, type Page, type PageApp, type PageOp } from "../../../packages/project-core/page";
 import {
   APP_RULES, COMMENT_MAX, LETTERS, addCover, appName, applyPackOps, isEmptyPack, mergePack, packText, shapeFrom, startPack,
   type Pack, type PackApp, type PackOp,
@@ -318,7 +318,9 @@ function Apps({ pack, vertical, edit, posts }: { pack: Pack; vertical: boolean; 
 function More({ doc, pack }: { doc: PackDoc; pack: Pack }) {
   const blocksDoc = {
     page: { schemaVersion: 1 as const, version: 0, updatedAt: "", madeFor: [], blocks: pack.blocks },
-    edit: (ops: PackOp[]) => doc.edit(ops),
+    // Block edits work the same in the pack; a change worked out from the latest blocks reads them from the latest pack.
+    edit: (ops: PageOp[] | ((p: Page) => PageOp[]), group?: string) =>
+      doc.edit(typeof ops === "function" ? (p: Pack) => ops({ schemaVersion: 1, version: 0, updatedAt: "", madeFor: [], blocks: p.blocks }) as PackOp[] : (ops as PackOp[]), group),
     projectId: doc.projectId,
     setError: doc.setError,
   };
