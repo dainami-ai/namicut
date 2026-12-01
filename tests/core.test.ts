@@ -36,6 +36,7 @@ import "./publishing-providers.test";
 import "./materials.test";
 import "./source-index.test";
 import "./native-ocr.test";
+import "./source-indexer.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";
