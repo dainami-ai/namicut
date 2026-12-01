@@ -3,13 +3,13 @@
  * Stored per asset in the project's `.cache/materials-index/<assetId>/` (disposable, rebuilt when missing).
  * Everything here is pure, so the search can be tested without media.
  */
-export const INDEX_VERSION = 1 as const;
+export const INDEX_VERSION = 2 as const;
 
 export type IndexLine = { text: string; box: [number, number, number, number]; conf: number };
 export type IndexFrame = {
   /** Source time in microseconds. */
   t: number;
-  /** Thumbnail file name inside the index folder's `thumbs/`. */
+  /** Thumbnail file name inside the index's `thumbs` folder. */
   thumb: string;
   /** Index of an earlier frame that looked the same; its text is reused. */
   same?: number;
@@ -21,6 +21,8 @@ export type SourceIndex = {
   name: string;
   duration: number;
   fingerprint: { size: number; mtimeMs: number };
+  /** Folder (inside materials-index/) holding this build's thumbnails. */
+  thumbs: string;
   frames: IndexFrame[];
   /** Spoken words with source times in microseconds. */
   speech: { start: number; end: number; text: string }[];

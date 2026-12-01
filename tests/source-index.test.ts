@@ -9,7 +9,7 @@ const line = (text: string) => ({ text, box: [0.1, 0.1, 0.5, 0.05] as [number, n
 function index(assetId: string, name: string, frames: IndexFrame[], extra: Partial<SourceIndex> = {}): SourceIndex {
   const duration = (frames.at(-1)?.t ?? 0) + 2 * S;
   return {
-    version: INDEX_VERSION, assetId, name, duration, fingerprint: { size: 1, mtimeMs: 1 }, frames, speech: [],
+    version: INDEX_VERSION, assetId, name, duration, fingerprint: { size: 1, mtimeMs: 1 }, thumbs: assetId + ".x", frames, speech: [],
     timing: { frames: 0, ocr: 0, speech: 0, total: 0 }, builtAt: "", ...extra,
   };
 }

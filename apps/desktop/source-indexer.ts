@@ -36,6 +36,7 @@ export type IndexJob = {
 const SIG_W = 160, SIG_H = 120, SAME_LEVEL = 16, SAME_PIXELS = 4;
 const SELECT = "fps=10,select='isnan(prev_selected_t)+gt(scene\\,0.12)*gte(t-prev_selected_t\\,0.5)+gte(t-prev_selected_t\\,2)',showinfo";
 export const indexRoot = (directory: string) => path.join(directory, ".cache", "materials-index");
+const THUMBS = /^[A-Za-z0-9_-]{1,64}\.[0-9a-f-]{36}$/;
 
 /**
  * Builds recording indexes one file at a time (they use the whole Mac): frames on scene change and at
@@ -64,8 +65,8 @@ export class SourceIndexer {
   }
   async read(directory: string, assetId: string): Promise<SourceIndex | null> {
     try {
-      const v = JSON.parse(await fs.readFile(path.join(indexRoot(directory), assetId, "index.json"), "utf8"));
-      return v?.version === INDEX_VERSION && v.assetId === assetId && Array.isArray(v.frames) ? v : null;
+      const v = JSON.parse(await fs.readFile(path.join(indexRoot(directory), assetId + ".json"), "utf8"));
+      return v?.version === INDEX_VERSION && v.assetId === assetId && Array.isArray(v.frames) && THUMBS.test(String(v.thumbs)) ? v : null;
     } catch {
       return null;
     }
@@ -74,9 +75,9 @@ export class SourceIndexer {
     const st = await fs.stat(file);
     return indexIsFresh(await this.read(directory, assetId), { size: st.size, mtimeMs: Math.round(st.mtimeMs) }, assetId);
   }
-  thumb(directory: string, assetId: string, name: string) {
-    if (!/^\d{6}\.jpg$/.test(name)) throw new Error("Not an index picture");
-    return path.join(indexRoot(directory), assetId, "thumbs", name);
+  thumb(directory: string, index: Pick<SourceIndex, "thumbs">, name: string) {
+    if (!/^\d{6}\.jpg$/.test(name) || !THUMBS.test(index.thumbs)) throw new Error("Not an index picture");
+    return path.join(indexRoot(directory), index.thumbs, name);
   }
   /** Ready if a fresh index is on disk; otherwise queued (rebuilt). */
   async ensure(job: IndexJob): Promise<IndexStatus> {
@@ -131,14 +132,26 @@ export class SourceIndexer {
     }
   }
 
+  /** Removes this asset's picture folders except `keep` (and the one the saved index uses), ignoring failures. */
+  private async sweep(root: string, id: string, keep: string | null) {
+    let current = keep;
+    if (!current) try { current = JSON.parse(await fs.readFile(path.join(root, id + ".json"), "utf8")).thumbs ?? null; } catch {}
+    for (const entry of await fs.readdir(root).catch(() => [] as string[])) {
+      const mine = entry === id || entry.startsWith(id + ".") && !entry.endsWith(".json");
+      if (mine && entry !== current) await fs.rm(path.join(root, entry), { recursive: true, force: true }).catch(() => {});
+      if (entry.startsWith(id + ".json.") && entry.endsWith(".tmp")) await fs.rm(path.join(root, entry), { force: true }).catch(() => {});
+    }
+  }
   private async build(job: IndexJob, signal: AbortSignal, report: (s: IndexStatus) => void): Promise<SourceIndex> {
     const started = Date.now();
     const root = indexRoot(job.directory), id = job.asset.id;
     await fs.mkdir(root, { recursive: true });
-    for (const old of await fs.readdir(root)) if (old.startsWith(id + ".building-")) await fs.rm(path.join(root, old), { recursive: true, force: true });
-    const build = path.join(root, `${id}.building-${uid()}`), work = path.join(build, "work"), thumbs = path.join(build, "thumbs");
+    // Each build writes its pictures into a new folder and finishes by replacing <assetId>.json (a file,
+    // written then renamed). No folder is renamed, and old folders are removed only if they can be:
+    // on Nami Cloud a local-only file can become unreadable (EIO), and that must never block a rebuild.
+    await this.sweep(root, id, null);
+    const name = `${id}.${uid()}`, build = path.join(root, name), work = path.join(build, "work"), thumbs = build;
     await fs.mkdir(work, { recursive: true });
-    await fs.mkdir(thumbs);
     const st = await fs.stat(job.file);
     const duration = Math.max(1, job.asset.duration);
     const speechToo = !!(job.asset.hasAudio && this.deps.speech);
@@ -224,16 +237,16 @@ export class SourceIndexer {
       }
       signal.throwIfAborted();
       const index: SourceIndex = {
-        version: INDEX_VERSION, assetId: id, name: job.asset.name, duration: job.asset.duration,
+        version: INDEX_VERSION, assetId: id, name: job.asset.name, duration: job.asset.duration, thumbs: name,
         fingerprint: { size: st.size, mtimeMs: Math.round(st.mtimeMs) }, frames, speech, ...(speechNote ? { speechNote } : {}),
         timing: { frames: framesMs, ocr: ocrMs, speech: Date.now() - speechStarted, total: Date.now() - started },
         builtAt: new Date().toISOString(),
       };
-      await fs.rm(work, { recursive: true, force: true });
-      await fs.writeFile(path.join(build, "index.json"), JSON.stringify(index));
-      const final = path.join(root, id);
-      await fs.rm(final, { recursive: true, force: true });
-      await fs.rename(build, final);
+      await fs.rm(work, { recursive: true, force: true }).catch(() => {});
+      const file = path.join(root, id + ".json"), tmp = `${file}.${uid()}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(index));
+      await fs.rename(tmp, file);
+      await this.sweep(root, id, name);
       return index;
     } catch (e) {
       reader.kill();

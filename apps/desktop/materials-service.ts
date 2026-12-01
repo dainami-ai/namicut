@@ -270,7 +270,7 @@ export class MaterialsService {
       let thumbnail: number | null = null;
       if (i < 5) {
         const idx = indexes.find((x) => x.assetId === h.assetId)!;
-        const data = await fs.readFile(this.d.indexer.thumb(view.directory, h.assetId, idx.frames[h.frame].thumb)).catch(() => null);
+        const data = await fs.readFile(this.d.indexer.thumb(view.directory, idx, idx.frames[h.frame].thumb)).catch(() => null);
         if (data) { thumbnail = images.length; images.push({ type: "image", mimeType: "image/jpeg", data: data.toString("base64") }); }
       }
       const { frame: _f, ...rest } = h;

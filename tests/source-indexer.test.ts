@@ -65,11 +65,12 @@ test("source indexer: frames on scene change and every 2 s, unchanged frames reu
   assert.equal(index.frames.filter((f) => f.same !== undefined).length, index.frames.length - 2);
   assert.equal(index.speechNote, "No sound in this file");
   for (const f of index.frames) {
-    const meta = await sharp(path.join(dir, ".cache/materials-index/clip1/thumbs", f.thumb)).metadata();
+    const meta = await sharp(ix.thumb(dir, index, f.thumb)).metadata();
     assert.ok(meta.width! <= 320);
   }
-  // Full-size working pictures are gone; only the finished index folder is left.
-  assert.deepEqual((await fs.readdir(path.join(dir, ".cache/materials-index"))).sort(), ["clip1"]);
+  // Full-size working pictures are gone; only the index file and its pictures are left.
+  assert.deepEqual((await fs.readdir(path.join(dir, ".cache/materials-index"))).sort(), [index.thumbs, "clip1.json"]);
+  assert.deepEqual((await fs.readdir(path.join(dir, ".cache/materials-index", index.thumbs))).length, index.frames.length);
   assert.deepEqual(seen.map((s) => s.state).filter((s, i, a) => s !== a[i - 1]), ["queued", "indexing", "ready"]);
   const pct = seen.filter((s) => s.state === "indexing" && s.percent !== undefined).map((s) => s.percent!);
   assert.ok(pct.every((p, i) => i === 0 || p >= pct[i - 1]), "progress only goes up");
@@ -92,7 +93,26 @@ test("source indexer: a stopped run leaves no index; asking again builds it; a c
   assert.ok(await ix.fresh(dir, "c", file));
   await fs.appendFile(file, Buffer.from([0]));
   assert.equal(await ix.fresh(dir, "c", file), false);
-  assert.deepEqual((await fs.readdir(path.join(dir, ".cache/materials-index"))).sort(), ["c"], "no building folders left behind");
+  const index = (await ix.read(dir, "c"))!;
+  assert.deepEqual((await fs.readdir(path.join(dir, ".cache/materials-index"))).sort(), [index.thumbs, "c.json"], "no half-built folders left behind");
+});
+
+test("source indexer: an old index folder that can't be deleted never blocks a rebuild", async (t) => {
+  const dir = await folder(t), file = await clip(dir);
+  const ix = new SourceIndexer({ ffmpeg: binary("ffmpeg"), text: fakeText().make });
+  ix.enqueue({ projectId: "p", directory: dir, asset: asset("d"), file });
+  await waitFor(ix, "p", "d", ["ready"]);
+  const first = (await ix.read(dir, "d"))!;
+  // Like a stuck file on a network drive: the old pictures can't be removed.
+  const stuck = path.join(dir, ".cache/materials-index", first.thumbs);
+  await fs.chmod(stuck, 0o555);
+  ix.retry({ projectId: "p", directory: dir, asset: asset("d"), file });
+  const done = await waitFor(ix, "p", "d", ["ready", "failed"]);
+  assert.equal(done.state, "ready", done.error);
+  const second = (await ix.read(dir, "d"))!;
+  assert.notEqual(second.thumbs, first.thumbs);
+  assert.ok((await fs.stat(ix.thumb(dir, second, second.frames[0].thumb))).size > 0);
+  await fs.chmod(stuck, 0o755);
 });
 
 test("source indexer: sound is transcribed when there is some; a failure leaves a note, not a failed index", async (t) => {
