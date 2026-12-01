@@ -19,7 +19,7 @@ import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
 import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
-import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets } from "../../packages/motion/source-package";
+import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
@@ -2125,8 +2125,10 @@ async function dispatch(
       if (a.command?.type === "motionUpdate") {
         const m=store.project?.motions.find(m=>m.id===a.command.id);
         if(m?.package && a.command.parameters) {
+          const images=await pinProjectImages(m,a.command.parameters,context.directory,async id=>{const asset=store.project?.assets.find(x=>x.id===id);if(!asset)throw new Error("Image asset not found");return {file:await store.assetPath(id),kind:asset.kind};});
+          a.command.parameters=images.parameters;
           validateVariables(m.package.variables,a.command.parameters);
-          const pinned=await pinVariableAssets(m,{...m.parameters,...a.command.parameters},context.directory,await assetRoots(store.root));
+          const pinned=await pinVariableAssets(images.motion,{...m.parameters,...a.command.parameters},context.directory,await assetRoots(store.root));
           const next=await prepareCompositionMedia(pinned,context.directory);
           a.command.package=next.package;
           a.command.media=next.media || [];

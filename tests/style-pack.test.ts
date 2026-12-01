@@ -145,3 +145,61 @@ test("screen look: layouts without the new fields are unchanged", () => {
   assert.equal(Math.round(f.camera.r / f.camera.w * 100) / 100, 0.22);
   assert.equal(Math.round(f.camera.x + f.camera.w), Math.round(W - 0.022 * W));
 });
+
+import { loadSourcePackage, validateVariables, pinProjectImages } from "../packages/motion/source-package";
+import { readGraphic, loadGraphic } from "../packages/motion/portable-graphic";
+
+const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
+async function imageGraphic(t: any) {
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "namicut-image-var-")));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const src = path.join(base, "src"), dest = path.join(base, "project");
+  await fs.mkdir(path.join(src, "assets"), { recursive: true }); await fs.mkdir(dest);
+  await fs.writeFile(path.join(src, "assets", "bot.png"), png);
+  const variables = [{ id: "mascot", type: "image", label: "Mascot", default: "assets/bot.png", options: [{ value: "assets/bot.png", label: "Bot" }] }, { id: "label", type: "string", default: "Email" }];
+  await fs.writeFile(path.join(src, "index.html"), `<!doctype html><html data-composition-variables='${JSON.stringify(variables)}'><body><main data-composition-id="main" data-width="640" data-height="360" data-duration="2"><img id="m"></main><script>window.__timelines={main:{seek(){},time(){return 0}}};</script></body></html>`);
+  return { base, src, dest, variables };
+}
+
+test("image variables: validate, load and refuse paths outside the graphic", async t => {
+  const f = await imageGraphic(t);
+  const m = await loadSourcePackage({ entry: path.join(f.src, "index.html"), projectRoot: f.src, destination: f.dest, roots: [{ id: "s", name: "S", path: f.src }] });
+  assert.equal(m.parameters.mascot, "assets/bot.png");
+  assert.ok(m.package!.files.some(x => x.path === "assets/bot.png"));
+  validateVariables(f.variables as any, { mascot: "assets/other.webp" });
+  assert.throws(() => validateVariables(f.variables as any, { mascot: "../x.png" }), /image inside the graphic/);
+  assert.throws(() => validateVariables(f.variables as any, { mascot: "assets/x.txt" }), /must be an image/);
+  assert.throws(() => validateVariables(f.variables as any, { mascot: "https://x.test/a.png" }), /image inside the graphic/);
+  assert.throws(() => validateVariables(f.variables as any, { mascot: "asset:abc" }), /image inside the graphic/);
+  validateVariables(f.variables as any, { mascot: "asset:abc" }, { assetRefs: true });
+});
+
+test("image variables: a project image is copied into the graphic and survives deleting the original", async t => {
+  const f = await imageGraphic(t);
+  const m = await loadSourcePackage({ entry: path.join(f.src, "index.html"), projectRoot: f.src, destination: f.dest, roots: [{ id: "s", name: "S", path: f.src }] });
+  const own = path.join(f.base, "logo.png"); await fs.writeFile(own, Buffer.concat([png, Buffer.from("logo")]));
+  const notImage = path.join(f.base, "clip.mov"); await fs.writeFile(notImage, "x");
+  const files: Record<string, { file: string; kind: string }> = { logo: { file: own, kind: "image" }, clip: { file: notImage, kind: "video" } };
+  const lookup = async (id: string) => { if (!files[id]) throw new Error("Asset not found"); return files[id]; };
+  const r = await pinProjectImages(m, { mascot: "asset:logo" }, f.dest, lookup);
+  assert.equal(r.parameters.mascot, "materials/logo.png");
+  assert.ok(r.motion.package!.files.some(x => x.path === "materials/logo.png"));
+  const pinned = path.join(f.dest, "motion-sources", m.package!.id, "materials/logo.png");
+  await fs.rm(own);
+  assert.equal((await fs.readFile(pinned)).subarray(-4).toString(), "logo");
+  await assert.rejects(pinProjectImages(m, { mascot: "asset:clip" }, f.dest, lookup), /must be an image/);
+  await assert.rejects(pinProjectImages(m, { mascot: "asset:nope" }, f.dest, lookup), /not found/);
+  const same = await pinProjectImages(m, { label: "Bills" }, f.dest, lookup);
+  assert.deepEqual(same.parameters, { label: "Bills" }); assert.equal(same.motion, m);
+});
+
+test("image variables: portable graphics declare them; older manifests still load", async t => {
+  const f = await imageGraphic(t);
+  const data = await fs.readFile(path.join(f.src, "index.html")), bot = await fs.readFile(path.join(f.src, "assets/bot.png"));
+  const files = [{ path: "index.html", bytes: data.length, hash: hash(data) }, { path: "assets/bot.png", bytes: bot.length, hash: hash(bot) }];
+  await fs.writeFile(path.join(f.src, "graphic.json"), JSON.stringify({ schema: "namicut.graphic/1", id: "tag", version: "1.0.0", name: "Tag", engine: "hyperframes/1", entry: "index.html", width: 640, height: 360, duration: 2000000, parameters: { mascot: "assets/bot.png", label: "Email" }, variables: f.variables, files }));
+  const manifest = await readGraphic(f.src);
+  assert.equal(manifest.variables[0].type, "image");
+  const motion = await loadGraphic(f.src, f.dest);
+  assert.equal(motion.parameters.mascot, "assets/bot.png");
+});

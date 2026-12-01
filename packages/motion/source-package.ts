@@ -18,7 +18,16 @@ const extensions = /\.(?:html|css|js|png|jpe?g|webp|svg|woff2?|ttf|otf|mp4|webm|
 const textFile = /\.(?:html|css|js|json)$/i;
 const encode = (s: string) => s.split("/").map(encodeURIComponent).join("/");
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-export function validateVariables(declarations: Variable[], values: Motion["parameters"]) {
+const imageFile = /\.(?:png|jpe?g|webp|svg)$/i;
+const VARIABLE_TYPES = ["string", "number", "boolean", "color", "enum", "image"];
+/** An image a graphic can show: a relative path inside the graphic, or (before pinning) a project image `asset:<id>`. */
+function validImage(key: string, value: string, assetRefs: boolean) {
+  if (assetRefs && /^asset:[A-Za-z0-9_-]{1,100}$/.test(value)) return;
+  if (!value || value.length > 1000 || path.posix.isAbsolute(value) || /^[a-z][a-z0-9+.-]*:/i.test(value) || value.includes("\\") || value.split("/").some(p => !p || p === "." || p === ".."))
+    throw new Error(`${key} must be an image inside the graphic`);
+  if (!imageFile.test(value)) throw new Error(`${key} must be an image (png, jpg, webp or svg)`);
+}
+export function validateVariables(declarations: Variable[], values: Motion["parameters"], options: { assetRefs?: boolean } = {}) {
   for (const [key, value] of Object.entries(values)) {
     const d = declarations.find(d => d.id === key);
     if (!d) throw new Error(`Unknown component variable: ${key}`);
@@ -28,7 +37,38 @@ export function validateVariables(declarations: Variable[], values: Motion["para
       throw new Error(`Variable ${key} must be ${d.type}`);
     if (d.type === "enum" && !d.options?.some(o => o.value === value)) throw new Error(`Invalid option for ${key}`);
     if (d.type === "color" && !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(String(value))) throw new Error(`Invalid colour for ${key}`);
+    if (d.type === "image") validImage(key, String(value), !!options.assetRefs);
   }
+}
+
+/** Copy chosen project images (`asset:<id>`) into the graphic's own pinned files, so it keeps rendering without the original. */
+export async function pinProjectImages(m: Motion, parameters: Motion["parameters"], destination: string,
+  assetFile: (id: string) => Promise<{ file: string; kind: string }>): Promise<{ motion: Motion; parameters: Motion["parameters"] }> {
+  const refs = Object.entries(parameters).filter(([key, v]) => typeof v === "string" && v.startsWith("asset:") && m.package?.variables.some(d => d.id === key && d.type === "image"));
+  if (!refs.length || !m.package) return { motion: m, parameters };
+  validateVariables(m.package.variables, parameters, { assetRefs: true });
+  const pkg = structuredClone(m.package), out = { ...parameters };
+  const directory = await confined(destination, path.join(destination, "motion-sources", pkg.id));
+  for (const [key, value] of refs) {
+    const id = String(value).slice(6), asset = await assetFile(id);
+    const ext = path.extname(asset.file).toLowerCase();
+    if (asset.kind !== "image" || !imageFile.test(ext)) throw new Error(`${key} must be an image (png, jpg, webp or svg)`);
+    const relative = `materials/${id}${ext === ".jpeg" ? ".jpg" : ext}`;
+    if (!pkg.files.some(f => f.path === relative)) {
+      const stat = await fs.stat(asset.file);
+      if (!stat.isFile() || stat.size > 200_000_000) throw new Error(`${key}: image is missing or larger than 200 MB`);
+      const target = path.join(directory, relative), temp = `${target}.${uid()}.tmp`;
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      try {
+        await fs.copyFile(asset.file, temp, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+        const digest = createHash("sha256"); for await (const chunk of createReadStream(temp)) digest.update(chunk);
+        try { await fs.link(temp, target); } catch (error: any) { if (error.code !== "EEXIST") throw error; }
+        pkg.files.push({ path: relative, hash: digest.digest("hex"), bytes: (await fs.stat(temp)).size });
+      } finally { await fs.rm(temp, { force: true }); }
+    }
+    out[key] = relative;
+  }
+  return { motion: { ...m, package: pkg }, parameters: out };
 }
 
 /** The length a source file declares (index.html mount, else component root, else 5 s), read without pinning.
@@ -69,7 +109,7 @@ export async function loadSourcePackage(options: {
   const source = await fs.readFile(entryFile, "utf8");
   const doc = parseHTML(source).document;
   const declarations: Variable[] = JSON.parse(doc.documentElement.getAttribute("data-composition-variables") || "[]");
-  if(!Array.isArray(declarations)||declarations.length>200||declarations.some(d=>!d||typeof d.id!=="string"||!["string","number","boolean","color","enum"].includes(d.type)))throw new Error("Unsupported component variable declarations");
+  if(!Array.isArray(declarations)||declarations.length>200||declarations.some(d=>!d||typeof d.id!=="string"||!VARIABLE_TYPES.includes(d.type)))throw new Error("Unsupported component variable declarations");
   const params = Object.fromEntries(declarations.filter(v => v.default !== undefined).map(v => [v.id, v.default!])) as Motion["parameters"];
   let sharedHead="", mount:Element | undefined;
   if(entry!=="index.html") {
