@@ -542,7 +542,14 @@ export class PartsHelpersService {
         ...(args.markPlaced !== false ? { status: "placed" } : {}),
         ...(args.picks !== undefined ? { picks: args.picks.map(stripPickExtra) } : {}),
         ...(JSON.stringify(mergedGraphics) !== JSON.stringify(target.graphics) ? { graphics: mergedGraphics } : {}),
-        placed: { clipIds: [...clipIds, ...soundClipIds], zoomIds, motionIds, layoutIds },
+        // Remember everything this part has ever placed (not just the latest), so placing again after an undo
+        // still finds and replaces whichever earlier placement is on the timeline now.
+        placed: {
+          clipIds: [...new Set([...(target.placed?.clipIds ?? []), ...clipIds, ...soundClipIds])].slice(-500),
+          zoomIds: [...new Set([...(target.placed?.zoomIds ?? []), ...zoomIds])].slice(-500),
+          motionIds: [...new Set([...(target.placed?.motionIds ?? []), ...motionIds])].slice(-500),
+          layoutIds: [...new Set([...(target.placed?.layoutIds ?? []), ...layoutIds])].slice(-500),
+        },
         ...(args.note ? { addNotes: [args.note] } : {}),
       };
       return applyPartsOps(cur, [op]);

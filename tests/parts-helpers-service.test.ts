@@ -320,7 +320,7 @@ test("PartsHelpersService: placing a part again replaces its earlier placement i
   assert.match((first as any).fitted?.[0] ?? "", /5\.0 s asked, 3\.0 s used/);
   const afterFirst = store.project!;
   const firstParts = await readParts(store.directory);
-  assert.deepEqual(firstParts.parts[0].placed?.clipIds, first.placed.clipIds, "the part remembers what it placed");
+  for (const id of first.placed.clipIds) assert.ok(firstParts.parts[0].placed?.clipIds.includes(id), "the part remembers what it placed");
 
   // A review note asks for a different moment: place again with a new pick. No "zooms cannot overlap" error.
   const second = await svc.place(store, { partId: "r1", picks: [{ assetId: mat.id, in: 50 * S, out: 70 * S, zoom: 1.3 }], graphics: [{ libraryId: "tag-pop" }] }, afterFirst.revision);
@@ -333,11 +333,19 @@ test("PartsHelpersService: placing a part again replaces its earlier placement i
   assert.equal(now.motions.length, 1, "the earlier graphic is replaced");
   assert.ok(!now.clips.some((c) => first.placed.clipIds.includes(c.id) || first.placed.motionIds.includes(c.motionId!)));
   const secondParts = await readParts(store.directory);
-  assert.deepEqual(secondParts.parts[0].placed?.clipIds, second.placed.clipIds);
+  for (const id of second.placed.clipIds) assert.ok(secondParts.parts[0].placed?.clipIds.includes(id));
 
   // One undo brings back exactly the first placement.
   const undone = await store.history("undo", now.revision);
   assert.equal(JSON.stringify(undone.clips), JSON.stringify(afterFirst.clips));
   assert.equal(JSON.stringify(undone.zooms), JSON.stringify(afterFirst.zooms));
   assert.equal(undone.motions.length, 1);
+
+  // After that undo the first placement is back. Placing again still replaces it (no zoom clash).
+  const third = await svc.place(store, { partId: "r1", picks: [{ assetId: mat.id, in: 80 * S, out: 95 * S, zoom: 1.2 }] }, undone.revision);
+  const fin = store.project!;
+  assert.equal(third.revision, undone.revision + 1);
+  assert.equal(fin.clips.filter((c) => c.assetId === mat.id).length, 1);
+  assert.equal(fin.zooms?.length, 1);
+  assert.equal(fin.motions.length, 0, "the earlier graphic is removed when the new placement has none");
 });
