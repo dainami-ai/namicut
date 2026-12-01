@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { firstCutInstruction } from "../../../packages/project-core/first-cut";
 import { usePopup } from "./page-blocks";
 import type { MaterialsView, MaterialView, Copy, FilmView } from "../materials-service";
 import type { IndexStatus } from "../source-indexer";
@@ -63,20 +64,30 @@ function Poster({ id, kind, className }: { id: string; kind?: string; className:
 }
 
 /** Top of the Page: Filmed video card, then the Materials tray. */
-export function PageSources({ projectId, revision, busy, onRecord }: { projectId: string; revision: number; busy: boolean; onRecord: () => void }) {
+export function PageSources({ projectId, projectName, revision, busy, onRecord }: { projectId: string; projectName: string; revision: number; busy: boolean; onRecord: () => void }) {
   const { view, error, setError, refresh } = useMaterials(projectId, revision);
   const run = (method: string, args: any = {}) =>
     call(method, { projectId, ...args }).then(refresh, (e) => setError(String(e).replace(/^Error: (Error invoking remote method 'nami:call': )?(Error: )?/, "")));
   return (
     <div className="page-sources">
-      <FilmCard view={view} busy={busy} onRecord={onRecord} run={run} />
+      <FilmCard projectId={projectId} projectName={projectName} view={view} busy={busy} onRecord={onRecord} run={run} />
       <MaterialsTray view={view} run={run} setError={setError} />
       {error && <p className="page-source-error" role="alert">{error}</p>}
     </div>
   );
 }
 
-function FilmCard({ view, busy, onRecord, run }: { view: MaterialsView | null; busy: boolean; onRecord: () => void; run: (m: string, a?: any) => Promise<any> }) {
+function FilmCard({ projectId, projectName, view, busy, onRecord, run }: { projectId: string; projectName: string; view: MaterialsView | null; busy: boolean; onRecord: () => void; run: (m: string, a?: any) => Promise<any> }) {
+  const [copiedCut, setCopiedCut] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  const copyFirstCut = () => {
+    const text = firstCutInstruction(projectName, projectId);
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedCut(true);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopiedCut(false), 3500);
+  };
   const film = view?.film ?? null;
   const copy = view?.copying.find((c) => c.kind === "film");
   if (copy) {
@@ -138,6 +149,7 @@ function FilmCard({ view, busy, onRecord, run }: { view: MaterialsView | null; b
         <small>
           {job?.state === "transcribing" ? <span>{job.message.replace(/…$/, "")}{job.percent !== undefined && !/%/.test(job.message) ? ` ${job.percent} %` : ""}</span>
             : job?.state === "failed" ? <span className="page-source-bad" title={job.message}>{job.message}</span>
+            : copiedCut ? <span className="page-source-good">First cut instruction copied — paste into your connected agent</span>
             : film.words ? <span className="page-source-good">Transcribed on this Mac ✓</span>
             : <span>Not transcribed</span>}
         </small>
@@ -148,6 +160,15 @@ function FilmCard({ view, busy, onRecord, run }: { view: MaterialsView | null; b
           <button disabled={busy} onClick={() => void run("filmTranscribe", { modelId: model() })}>{job?.state === "failed" ? "Try again" : "Transcribe"}</button>
         )}
         <button disabled={job?.state === "transcribing"} onClick={() => void run("filmReplace", { modelId: model() })}>Replace…</button>
+        {film.words > 0 && job?.state !== "transcribing" && !film.missing && (
+          <button
+            className="page-film-first-cut"
+            title="Copy the First cut instruction for your connected agent (stops for review before effects)"
+            onClick={copyFirstCut}
+          >
+            {copiedCut ? "Copied ✓" : "First cut"}
+          </button>
+        )}
         <button className="page-film-match" disabled title="Comes next: lines up the Page's parts with what you said in the video">
           Match page to video<span className="page-soon">Comes next</span>
         </button>

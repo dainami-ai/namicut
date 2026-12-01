@@ -36,6 +36,7 @@ export function ProjectOverview({
   onMarkFinal,
   onReveal,
   onRecord,
+  onSeek,
   directory,
   send,
 }: {
@@ -51,6 +52,7 @@ export function ProjectOverview({
   onMarkFinal: (id: string) => Promise<void>;
   onReveal: (r: ExportRecord) => void;
   onRecord: () => void;
+  onSeek?: (timeUs: number) => void;
   directory: string;
   send: (m: string, a?: any) => Promise<any>;
 }) {
@@ -447,6 +449,7 @@ export function ProjectOverview({
           setDraft={savedElsewhere}
           extraMenu={(b) => (packDoc.pack ? [{ label: "Move to Publish", run: () => moveToPublish(b) }] : [])}
           onRecord={onRecord}
+          onSeek={onSeek}
         />
       )}
       {tab === "Exports" && (
