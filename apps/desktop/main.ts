@@ -1084,6 +1084,9 @@ async function dispatch(
     case "materialsDismiss":
       if (agent) throw new Error("Not available to agents");
       return materials.dismiss(String(a.projectId || ""), String(a.copyId || ""));
+    case "filmUse":
+      if (agent) throw new Error("Not available to agents");
+      return materials.useSuggested(String(a.projectId || ""), String(a.assetId || ""), a.modelId ? String(a.modelId) : undefined);
     case "filmAdd":
     case "filmReplace":
     case "filmTranscribe": {

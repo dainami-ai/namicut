@@ -93,6 +93,25 @@ function FilmCard({ view, busy, onRecord, run }: { view: MaterialsView | null; b
       </section>
     );
   }
+  const suggested = view?.suggested;
+  if (!film && suggested) {
+    // An older project: footage is already on the timeline, it just isn't marked as the filmed video yet.
+    const facts = [length(suggested.duration), suggested.width && suggested.height ? `${suggested.width}×${suggested.height}` : "", suggested.fps ? `${Math.round(suggested.fps)} fps` : ""].filter(Boolean).join(" · ");
+    return (
+      <section className="page-source-card page-film" aria-label="Filmed video">
+        <Poster id={suggested.assetId} className="page-film-poster" />
+        <div className="page-source-text">
+          <strong title={suggested.name}>{suggested.name}</strong>
+          <small>{facts}</small>
+          <small>On the timeline · {suggested.words ? "transcribed" : "not transcribed yet"}</small>
+        </div>
+        <div className="page-source-actions">
+          <button className="home-primary" disabled={busy} onClick={() => void run("filmUse", { assetId: suggested.assetId, modelId: model() })}>Use the recording on the timeline</button>
+          <button onClick={() => void run("filmAdd", { modelId: model() })}>Add filmed video…</button>
+        </div>
+      </section>
+    );
+  }
   if (!film) {
     return (
       <section className="page-source-card page-film" aria-label="Filmed video">

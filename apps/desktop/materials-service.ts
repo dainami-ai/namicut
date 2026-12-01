@@ -17,7 +17,8 @@ export type FilmView = {
   assetId: string; name: string; duration: number; width?: number; height?: number; fps?: number; bytes?: number;
   words: number; missing?: boolean; job?: FilmJob;
 };
-export type MaterialsView = { version: number; film: FilmView | null; items: MaterialView[]; copying: Copy[] };
+/** `suggested`: with no film set, the footage on the timeline the card offers to use (never saved until the user says so). */
+export type MaterialsView = { version: number; film: FilmView | null; suggested: FilmView | null; items: MaterialView[]; copying: Copy[] };
 
 type Deps = {
   /** A store bound to one project (loads it hidden if needed). */
@@ -61,13 +62,16 @@ export class MaterialsService {
       // A missing or outdated index (for example after .cache was deleted) is rebuilt.
       items.push({ ...base, index: await this.d.indexer.ensure(this.job(view, asset, file)) });
     }
-    return { version: m.version, film: await this.film(view, m), items, copying: this.copies.get(projectId) ?? [] };
+    const suggestion = suggestedFilm(view.project!, m);
+    return {
+      version: m.version, film: m.film ? await this.film(view, m.film.assetId) : null,
+      suggested: suggestion ? await this.film(view, suggestion) : null, items, copying: this.copies.get(projectId) ?? [],
+    };
   }
-  private async film(view: ProjectStore, m: Materials): Promise<FilmView | null> {
-    if (!m.film) return null;
-    const p = view.project!, asset = p.assets.find((a) => a.id === m.film!.assetId);
+  private async film(view: ProjectStore, assetId: string): Promise<FilmView> {
+    const p = view.project!, asset = p.assets.find((a) => a.id === assetId);
     const job = this.filmJobs.get(p.id);
-    if (!asset) return { assetId: m.film.assetId, name: "Missing file", duration: 0, words: 0, missing: true, job };
+    if (!asset) return { assetId, name: "Missing file", duration: 0, words: 0, missing: true, job };
     const file = await view.assetPath(asset.id).catch(() => null);
     const stat = file ? await fs.stat(file).catch(() => null) : null;
     let fps = fpsCache.get(asset.id);
@@ -212,6 +216,17 @@ export class MaterialsService {
       this.changed(projectId);
       throw e;
     }
+  }
+  /** "Use the recording on the timeline": sets the suggested footage as the film; transcribes it if it has no words yet. */
+  async useSuggested(projectId: string, assetId: string, modelId?: string) {
+    const view = await this.d.viewFor(projectId);
+    const m = await readMaterials(view.directory);
+    if (m.film) throw new Error("This project already has a filmed video");
+    if (suggestedFilm(view.project!, m) !== assetId) throw new Error("The timeline changed. Look again and retry.");
+    await updateMaterials(view.directory, [{ op: "film", assetId }]);
+    this.changed(projectId);
+    if (!view.project!.transcript.some((w) => w.assetId === assetId)) void this.transcribe(projectId, modelId).catch(() => {});
+    return true;
   }
   /** After a recording lands in a project that has no filmed video: the take's camera (else screen) file. */
   async filmFromTake(view: ProjectStore, takeId: string | undefined) {
