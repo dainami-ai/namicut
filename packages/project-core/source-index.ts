@@ -121,28 +121,29 @@ function linesOf(idx: SourceIndex, i: number, depth = 0): IndexLine[] {
 }
 function screenHits(idx: SourceIndex, q: string[]): SearchHit[] {
   const n = idx.frames.length;
-  // Text on screen in most frames of a long recording (title bars, menus) is window chrome: it counts half.
-  const seen = new Map<string, number>();
-  for (let i = 0; i < n; i++)
-    for (const key of new Set(linesOf(idx, i).map((l) => normalize(l.text).join(" ")))) seen.set(key, (seen.get(key) ?? 0) + 1);
-  const chrome = (key: string) => n >= 30 && (seen.get(key) ?? 0) > 0.4 * n;
+  // Best line per frame. "line" = the line is just the query; "inside" = the query inside a longer line
+  // (window titles, menus, paragraphs) or most of its words.
   const best = idx.frames.map((_, i) => {
-    let top = { score: 0, key: "", text: "" };
+    let top = { score: 0, kind: "", text: "" };
     for (const l of linesOf(idx, i)) {
-      const key = normalize(l.text).join(" ");
-      const score = scoreLine(q, l.text) * (chrome(key) ? 0.5 : 1);
-      if (score > top.score) top = { score, key, text: l.text };
+      const score = scoreLine(q, l.text);
+      if (score > top.score) top = { score, kind: normalize(l.text).length === q.length && score >= 0.85 ? "line" : "inside", text: l.text };
     }
     return top;
   });
+  // In a long recording, a match that sits inside other text in most frames is window chrome (a title
+  // bar that says it all along): it counts half, so the moment the words really appear ranks first.
+  const inside = best.filter((b) => b.kind === "inside" && b.score >= MIN_SCORE).length;
+  const chrome = n >= 30 && inside > 0.4 * n;
+  const scored = best.map((b) => ({ ...b, score: b.kind === "inside" && chrome ? b.score * 0.5 : b.score }));
   const hits: SearchHit[] = [];
   for (let i = 0; i < n; ) {
-    if (best[i].score < MIN_SCORE) { i++; continue; }
-    let j = i, score = best[i].score;
-    while (j + 1 < n && best[j + 1].score >= MIN_SCORE && best[j + 1].key === best[i].key) score = Math.max(score, best[++j].score);
+    if (scored[i].score < MIN_SCORE) { i++; continue; }
+    let j = i, score = scored[i].score;
+    while (j + 1 < n && scored[j + 1].score >= MIN_SCORE && scored[j + 1].kind === scored[i].kind) score = Math.max(score, scored[++j].score);
     hits.push({
       assetId: idx.assetId, name: idx.name, start: idx.frames[i].t, end: j + 1 < n ? idx.frames[j + 1].t : idx.duration,
-      score: round(score), via: "screen", text: best[i].text, frame: i,
+      score: round(score), via: "screen", text: scored[i].text, frame: i,
     });
     i = j + 1;
   }
