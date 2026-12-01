@@ -314,7 +314,10 @@ test("PartsHelpersService: placing a part again replaces its earlier placement i
     prepareMotion: async (m) => m,
   });
 
-  const first = await svc.place(store, { partId: "r1", graphics: [{ libraryId: "tag-pop" }] }, store.project!.revision);
+  const first = await svc.place(store, { partId: "r1", graphics: [{ libraryId: "tag-pop", duration: ticks(5) }] }, store.project!.revision);
+  // The graphic is 3 s long: asking for 5 s fits it to 3 s and says so, instead of failing the part.
+  assert.equal(store.project!.clips.find((c) => c.motionId === first.placed.motionIds[0])?.duration, ticks(3));
+  assert.match((first as any).fitted?.[0] ?? "", /5\.0 s asked, 3\.0 s used/);
   const afterFirst = store.project!;
   const firstParts = await readParts(store.directory);
   assert.deepEqual(firstParts.parts[0].placed?.clipIds, first.placed.clipIds, "the part remembers what it placed");

@@ -297,6 +297,7 @@ export class PartsHelpersService {
     let screenLook: { value: ScreenLookValue; source?: ScreenLookSource } | undefined;
 
     const clipIds: string[] = [];
+    const fitted: string[] = [];
     const soundClipIds: string[] = [];
     const zoomIds: string[] = [];
     const motionIds: string[] = [];
@@ -391,10 +392,16 @@ export class PartsHelpersService {
       if (project.motions.some((m) => m.id === motion.id) || motions.some((m) => m.motion.id === motion.id)) motion = { ...motion, id: uid() };
       const gStart = Math.max(0, Math.round(g.start ?? (targetStart + (g.offset ?? 0))));
       motionIds.push(motion.id);
+      // A graphic can't run longer than its own animation; fit it and say so instead of failing the whole part.
+      let gDuration = g.duration;
+      if (gDuration && motion.duration && gDuration > motion.duration) {
+        fitted.push(`${motion.name}: ${(gDuration / 1e6).toFixed(1)} s asked, ${(motion.duration / 1e6).toFixed(1)} s used (its full length)`);
+        gDuration = motion.duration;
+      }
       motions.push({
         motion,
         start: gStart,
-        ...(g.duration ? { duration: g.duration } : {}),
+        ...(gDuration ? { duration: gDuration } : {}),
         ...(g.trackId ? { trackId: g.trackId } : {}),
       });
     }
@@ -555,6 +562,7 @@ export class PartsHelpersService {
         layoutIds,
         screenLookApplied: !!screenLook,
       },
+      ...(fitted.length ? { fitted } : {}),
       partsVersion: updatedParts.version,
     };
   }
