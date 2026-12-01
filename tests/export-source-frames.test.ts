@@ -8,7 +8,7 @@ import { Writable } from "node:stream";
 import { createProject } from "../packages/project-core/index";
 import { binary } from "../packages/project-core/store";
 import { exportFrameCount, frameTime } from "../packages/project-core/frames";
-import { exportProject } from "../packages/motion/export";
+import { exportProject, type SourceFrameIndex } from "../packages/motion/export";
 
 // The source-frame rule: export frame i (at range.start + i/fps) shows, for a video clip, the
 // newest source frame that has started by in + (t - clip.start) × speed — what the preview's
@@ -44,7 +44,7 @@ for (const [name, rate, timing] of sources)
         // One block, 7-frame blocks, and single frames (how agent review frames are drawn).
         for (const size of name === "29.97" ? [frames, 7, 1] : [frames, 7]) {
           // Exports share one frame index across blocks; single agent frames look up a short span.
-          const chunks: Buffer[] = [], sourceFrames = size > 1 ? new Map<string, Promise<number[]>>() : undefined;
+          const chunks: Buffer[] = [], sourceFrames: SourceFrameIndex | undefined = size > 1 ? new Map() : undefined;
           for (let frame = 0; frame < frames; frame += size) {
             const dest = new Writable({ write(c, _e, next) { chunks.push(Buffer.from(c)); next(); } });
             await exportProject(p, root, () => {}, { output: path.join(root, "unused"), losslessVideoOnly: true, videoStream: dest,
