@@ -4,6 +4,7 @@ import { STAGES, type PublishDraft } from "../../../packages/project-core/home-t
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
 import { PageEditor, PageNotices, usePopup, type PageDoc, type MenuItem } from "./page-blocks";
 import type { Block } from "../../../packages/project-core/page";
+import { PageSources } from "./page-materials";
 
 function format(p: Project) {
   const { width: w, height: h } = p.canvas;
@@ -39,7 +40,7 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
 }
 
 /** Overview → Page: the free-form page on the left, the Details card on the right. */
-export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu }: {
+export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord }: {
   project: Project;
   doc: PageDoc;
   draft: PublishDraft;
@@ -49,6 +50,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   act: (fn: () => Promise<any>) => Promise<any>;
   setDraft: (v: PublishDraft) => void;
   extraMenu?: (b: Block) => MenuItem[];
+  onRecord: () => void;
 }) {
   const page = doc.page;
   const [apps, setApps] = useState(false);
@@ -67,6 +69,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
         <PageNotices doc={doc} />
         <h2 className="page-title">{project.name}</h2>
         <p className="home-muted page-subtitle">Everything about this video. Type / for blocks.</p>
+        <PageSources projectId={project.id} revision={project.revision} busy={busy} onRecord={onRecord} />
         <PageEditor
           doc={doc}
           extraMenu={extraMenu}
