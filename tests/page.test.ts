@@ -256,7 +256,7 @@ test("page schema: an old-style page stays schemaVersion 1", () => {
 
 test("page schema: v2 is accepted, v3 is refused", () => {
   assert.equal(validatePage({ ...emptyPage(), schemaVersion: 2 }).schemaVersion, 1, "an empty v2 page saves back as v1");
-  assert.throws(() => validatePage({ ...emptyPage(), schemaVersion: 3 }), /Invalid page file/);
+  assert.throws(() => validatePage({ ...emptyPage(), schemaVersion: 3 }), /Invalid page file.*newer NamiCut/);
 });
 
 /** Applies a helper's patch and checks the result is a valid block (the round trip every helper must pass). */

@@ -241,6 +241,8 @@ export function pageSchema(page: Omit<Page, "schemaVersion">): 1 | 2 {
   return JSON.stringify({ schemaVersion: 1, ...page }).length > V1.bytes ? 2 : 1;
 }
 export function validatePage(v: any): Page {
+  if (v && typeof v === "object" && Number.isInteger(v.schemaVersion) && v.schemaVersion > 2)
+    throw new Error("Invalid page file: a newer NamiCut saved this page. Update NamiCut to open it; the file is left as it is.");
   if (!v || typeof v !== "object" || (v.schemaVersion !== 1 && v.schemaVersion !== 2)) throw new Error("Invalid page file");
   if (!Number.isSafeInteger(v.version) || v.version < 0) throw new Error("Invalid page version");
   if (!Array.isArray(v.blocks) || v.blocks.length > LIMITS.blocks) throw new Error(`A page holds up to ${LIMITS.blocks} blocks`);
