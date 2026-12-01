@@ -143,12 +143,14 @@ export function PartProgressSection({
   poster,
   onOpenEditor,
   onMatchAgain,
+  onTreatAsCamera,
   matching,
 }: {
   parts: PartsController;
   poster: React.ReactNode;
   onOpenEditor?: () => void;
   onMatchAgain?: () => void;
+  onTreatAsCamera?: () => void;
   matching?: boolean;
 }) {
   const view = parts.view;
@@ -180,6 +182,15 @@ export function PartProgressSection({
           )}
         </div>
         <div className="page-source-actions">
+          {onTreatAsCamera && (
+            <button
+              className="page-film-camera"
+              title="Move the filmed video to the Camera lane so Materials picks sit in the screen window and the speaker sits in the camera bubble"
+              onClick={onTreatAsCamera}
+            >
+              Treat as camera
+            </button>
+          )}
           {onMatchAgain && (
             <button disabled={matching} onClick={onMatchAgain}>
               Match again

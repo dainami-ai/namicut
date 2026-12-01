@@ -250,6 +250,7 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
   }
   const job = film.job;
   const poster = film.missing ? <span className="page-film-poster page-film-empty" aria-hidden>▶</span> : <Poster id={film.assetId} className="page-film-poster" />;
+  const onTreatAsCamera = film.onScreenLane ? () => void run("filmToCamera") : undefined;
   if (edit?.view && edit.view.parts.length > 0 && job?.state !== "transcribing") {
     return (
       <PartProgressSection
@@ -257,6 +258,7 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
         poster={poster}
         onOpenEditor={onOpenEditor}
         onMatchAgain={film.words && !film.missing ? () => void onMatch?.() : undefined}
+        onTreatAsCamera={onTreatAsCamera}
         matching={matching}
       />
     );
@@ -278,6 +280,16 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
         {job?.state === "transcribing" && <Bar value={job.percent} />}
       </div>
       <div className="page-source-actions">
+        {onTreatAsCamera && (
+          <button
+            className="page-film-camera"
+            disabled={busy}
+            title="Move the filmed video to the Camera lane so Materials picks sit in the screen window and the speaker sits in the camera bubble"
+            onClick={onTreatAsCamera}
+          >
+            Treat as camera
+          </button>
+        )}
         {!film.words && job?.state !== "transcribing" && !film.missing && (
           <button disabled={busy} onClick={() => void run("filmTranscribe", { modelId: model() })}>{job?.state === "failed" ? "Try again" : "Transcribe"}</button>
         )}

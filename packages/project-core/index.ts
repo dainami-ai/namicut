@@ -346,6 +346,8 @@ export type Command =
       takeName?: string;
       sceneId?: string;
       insert?: boolean;
+      /** Explicit track role when importing a standalone video (e.g. "camera" for a talking-head film). */
+      trackId?: "video" | "camera";
       /** Native recording details: frame rate, per-source clock offsets, cursor data. */
       capture?: TakeCapture;
       /** Auto zooms made on import (opt-in setting), in the same undo step. */
@@ -898,10 +900,11 @@ export function validate(p: Project): void {
 export function linkedClips(p: Project, c: Clip): Clip[] {
   return c.linkId ? p.clips.filter((v) => v.linkId === c.linkId) : [c];
 }
-function assetClip(p: Project, assetId: string, start: number): Clip {
+function assetClip(p: Project, assetId: string, start: number, roleTrack?: "video" | "camera"): Clip {
   const a = p.assets.find((x) => x.id === assetId);
   assert(a, "Asset not found");
-  const camera = a.name.toLowerCase().includes("camera");
+  const explicitCamera = roleTrack === "camera" && a.kind === "video";
+  const camera = explicitCamera || (roleTrack !== "video" && a.name.toLowerCase().includes("camera"));
   return {
     id: uid(),
     linkId: null,
@@ -913,7 +916,7 @@ function assetClip(p: Project, assetId: string, start: number): Clip {
     start,
     in: 0,
     duration: a.kind === "image" ? ticks(5) : a.duration,
-    rect: camera ? { x: 0.73, y: 0.68, width: 0.24, height: 0.28 } : fullRect(),
+    rect: explicitCamera ? fullRect() : camera ? { x: 0.73, y: 0.68, width: 0.24, height: 0.28 } : fullRect(),
     fit: camera ? "cover" : "contain",
     volume: 1,
     muted: false,
@@ -1772,7 +1775,7 @@ export function apply(
       } else if (command.takeId && insertTake && scene) scene.selectedTakeId = command.takeId;
       for (const a of command.assets) {
         if (!insertTake || command.insert === false || (command.takeId && scene)) continue;
-        const clip = assetClip(p, a.id, at + (a.offset || 0));
+        const clip = assetClip(p, a.id, at + (a.offset || 0), command.trackId);
         if (command.takeId) {
           clip.instanceId = command.takeId;
           clip.linkId = command.takeId;

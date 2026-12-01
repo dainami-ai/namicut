@@ -1138,6 +1138,9 @@ async function dispatch(
     case "filmUse":
       if (agent) throw new Error("Not available to agents");
       return materials.useSuggested(String(a.projectId || ""), String(a.assetId || ""), a.modelId ? String(a.modelId) : undefined);
+    case "filmToCamera":
+      if (agent) throw new Error("Not available to agents");
+      return materials.filmToCamera(String(a.projectId || ""), a.assetId ? String(a.assetId) : undefined);
     case "filmAdd":
     case "filmReplace":
     case "filmTranscribe": {
