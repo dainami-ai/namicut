@@ -35,6 +35,7 @@ import "./publishing-senders.test";
 import "./publishing-providers.test";
 import "./materials.test";
 import "./parts.test";
+import "./parts-timeline.test";
 import "./source-index.test";
 import "./native-ocr.test";
 import "./source-indexer.test";
