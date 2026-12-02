@@ -76,6 +76,17 @@ export function Splitter({
   );
 }
 const peaksCache = new Map<string, Promise<number[]>>();
+/** Peak indexes under the 2 px column at x. */
+export function waveformSpan(x: number, width: number, start: number, duration: number, sourceDuration: number, count: number): [number, number] {
+  const from = Math.max(0, Math.floor(((start + (duration * x) / width) / sourceDuration) * count));
+  const to = Math.min(count, Math.ceil(((start + (duration * (x + 2)) / width) / sourceDuration) * count));
+  return [from, Math.max(from + (from < count ? 1 : 0), to)];
+}
+/** Bar height: loud speech fills the lane, quiet noise stays a flat line (below ~4% of the loudest peak draws nothing). */
+export function waveformHeight(peak: number, maximum: number, room: number) {
+  const level = peak / Math.max(maximum, 0.001);
+  return level < 0.04 ? 0 : Math.max(1, Math.pow(level, 0.6) * room);
+}
 export function Waveform({
   assetId,
   sourceDuration,
@@ -89,7 +100,8 @@ export function Waveform({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<number[]>([]);
-  const [width, setWidth] = useState(0);
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  const width = box.width;
   const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -112,41 +124,33 @@ export function Waveform({
   }, [assetId, attempt]);
   useEffect(() => {
     if (!canvas.current) return;
-    const o = new ResizeObserver(([v]) => setWidth(v.contentRect.width));
+    const o = new ResizeObserver(([v]) => setBox({ width: v.contentRect.width, height: v.contentRect.height }));
     o.observe(canvas.current);
     return () => o.disconnect();
   }, []);
   useEffect(() => {
     const c = canvas.current;
     if (!c || !width) return;
-    const ratio = devicePixelRatio || 1;
+    // Draw at the size the lane shows (no squashing), in the colour the lane's CSS picks: dark on yellow clips,
+    // light on dark ones. A hairline marks the middle so silence reads as obviously flat.
+    const height = Math.max(8, box.height || 38), ratio = devicePixelRatio || 1;
     c.width = Math.ceil(width * ratio);
-    c.height = 38 * ratio;
+    c.height = Math.ceil(height * ratio);
     const ctx = c.getContext("2d")!;
     ctx.scale(ratio, ratio);
-    ctx.clearRect(0, 0, width, 38);
-    ctx.fillStyle = "#f0e4d7";
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = getComputedStyle(c).color || "#f0e4d7";
+    const mid = height / 2, room = height - 2;
+    if (peaks.length) { ctx.globalAlpha = 0.45; ctx.fillRect(0, mid - 0.5, width, 1); ctx.globalAlpha = 1; }
     const maximum = peaks.reduce((m, p) => Math.max(m, p), 0.001);
     for (let x = 0; x < width; x += 2) {
-      const from = Math.max(
-        0,
-        Math.floor(
-          ((start + (duration * x) / width) / sourceDuration) * peaks.length,
-        ),
-      );
-      const to = Math.min(
-        peaks.length,
-        Math.ceil(
-          ((start + (duration * (x + 2)) / width) / sourceDuration) *
-            peaks.length,
-        ),
-      );
+      const [from, to] = waveformSpan(x, width, start, duration, sourceDuration, peaks.length);
       let peak = 0;
       for (let i = from; i < to; i++) peak = Math.max(peak, peaks[i]);
-      const h = Math.pow(peak / maximum, 0.65) * 35;
-      ctx.fillRect(x, 19 - h / 2, 1.4, Math.max(peaks.length ? 0.5 : 0, h));
+      const h = waveformHeight(peak, maximum, room);
+      if (h > 0) ctx.fillRect(x, mid - h / 2, 1.5, h);
     }
-  }, [width, peaks, start, duration, sourceDuration]);
+  }, [width, box.height, peaks, start, duration, sourceDuration]);
   return (
     <>
       <canvas

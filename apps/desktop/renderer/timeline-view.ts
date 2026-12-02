@@ -12,6 +12,14 @@ export function packTimelineRows<T extends { id: string; start: number; duration
   return rows.length ? rows : [[]];
 }
 export type TimelineWord = ReturnType<typeof timelineWords>[number];
+/** Shift-click on the word strip selects every word from the first chosen word to the clicked one, like the
+ * highlighted range shows, so one cut removes all of it. `lane` is every word on that lane. */
+export function extendWordSelection(lane: readonly TimelineWord[], current: readonly string[], chosen: readonly TimelineWord[]): string[] {
+  const picked = [...lane.filter(w => current.includes(w.key)), ...chosen];
+  if (!picked.length) return [];
+  const start = Math.min(...picked.map(w => w.start)), end = Math.max(...picked.map(w => w.end));
+  return [...new Set([...lane.filter(w => w.start >= start && w.end <= end).map(w => w.key), ...chosen.map(w => w.key)])];
+}
 export function timelineWordIndex(project: Project): Map<string, TimelineWord[]> {
   const index = new Map<string, TimelineWord[]>();
   for (const assetId of new Set(project.transcript.map(w => w.assetId))) {

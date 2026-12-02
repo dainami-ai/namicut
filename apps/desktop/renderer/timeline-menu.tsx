@@ -16,7 +16,7 @@ export function TimelineMenu({
   close,
   openClip,
 }: {
-  context: { x: number; y: number; clipId?: string; trackId?: string; cutId?: string; gap?: TimelineGap };
+  context: { x: number; y: number; clipId?: string; trackId?: string; cutId?: string; cutIds?: string[]; gap?: TimelineGap };
   project: Project;
   selectedIds: string[];
   time: number;
@@ -63,7 +63,12 @@ export function TimelineMenu({
         top: Math.min(context.y, window.innerHeight - 430),
       }}
     >
-      {context.cutId && <button role="menuitem" onClick={()=>run({type:"restoreMedia",id:context.cutId!})}>Restore media</button>}
+      {(context.cutIds ?? (context.cutId ? [context.cutId] : [])).map(id => {
+        const cut = project.removedMedia?.find(c => c.id === id);
+        return cut && <button key={id} role="menuitem" onClick={()=>run({type:"restoreMedia",id})}>
+          Restore media <kbd>{(cut.duration / 1e6).toFixed(cut.duration < 10e6 ? 1 : 0)} s</kbd>
+        </button>;
+      })}
       {context.gap && (
         <button
           role="menuitem"

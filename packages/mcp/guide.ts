@@ -28,7 +28,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Local file availability is checked; external providers and generic capabilities stay unknown. Preflight your own tools before following the method. Reading or selecting a skill never authorizes paid generation, publishing or agent configuration.
 
 - Style packs: editor_project_context returns style.parts (kit, menu, sounds, screenLook, prefs) and style.sounds. Read them once per part. Prefs are the user's tastes and the pack's counts and rhythms are defaults: follow them, and go beyond them when a part needs it, saying why. Build every graphic with the kit; pick from the menu and audition by looking.
-- Sounds: style.sounds lists pinned files inside the project; add one with editor_import {files:[<project folder>/<path>]} and place it on the audio track.
+- Sounds: style.sounds lists pinned files inside the project; add one with editor_import {files:[<project folder>/<path>],start} to place it once at start (without start it is only added to the project's media).
 - Screen look: editor_edit {command:{type:"screenLook",value:style.parts.screenLook.apply}} applies it in one undo step.
 - Tastes: when the user states a lasting taste, ask before saving it; then editor_style_prefs {projectId,add:{note,expectedDigest}}.
 

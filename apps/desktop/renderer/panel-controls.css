@@ -434,3 +434,12 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 /* N1 — right-click menu: the Move to layer row is 30 px like every item, its select on the row's centre line. */
 .editor-theme .editor-context-menu > label { box-sizing: border-box; height: 30px; min-height: 0; margin: 0 8px; padding-top: 0; padding-bottom: 0; display: flex; align-items: center; }
 .editor-theme .editor-context-menu > label > select { box-sizing: border-box; height: 26px; min-height: 0; margin: 0; padding-top: 0; padding-bottom: 0; }
+/* Cut view waveform (Calvin: "I cannot see, I cannot even cut and find place"). The canvas paints in its CSS colour:
+   a dark ink on yellow picture clips, light on the green audio clips. Full strength, filling the clip body, and the
+   clip name no longer covers the wave: it is a short chip at the left. */
+.editor-theme .timeline .timeline-clip .real-waveform { color: #2a2109; opacity: 1 !important; }
+.editor-theme .timeline .timeline-clip.audio-clip .real-waveform { color: #d9f5e3; }
+.editor-theme .timeline .timeline-clip.motion-clip .real-waveform,
+.editor-theme .timeline .timeline-clip.caption-clip .real-waveform { color: #21100b; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip .real-waveform { height: 22px !important; bottom: 1px !important; opacity: 1 !important; }
+.editor-theme .timeline .track-with-words .timeline-clip.has-word-strip > span:not(.trim):not(.clip-icon) { max-width: min(calc(40% - 6px), 180px); height: 16px; line-height: 16px; bottom: 4px; padding: 0 5px; font-size: 10px; background-color: var(--timeline-video, #d2b85a); }

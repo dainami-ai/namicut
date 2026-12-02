@@ -52,6 +52,79 @@ export function motionCsp(m: Motion) {
   return `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: ${id ? assets : ""}; font-src data: ${id ? assets : ""}; media-src ${assets}; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'`;
 }
 
+/** Media path -> pinned URL for a packaged composition. Script, style and data files are inlined by the compiler. */
+function packageMediaUrls(m: Motion): Record<string, string> {
+  return Object.fromEntries((m.package?.files || []).filter(f=>!/\.(html|css|js|json)$/i.test(f.path)).map(f=>[f.path,`nami-motion://asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`]));
+}
+/** Compositions run in an opaque document with base-uri 'none', so a path a script builds at runtime ("assets/" + name)
+ * has nothing to resolve against. Map relative paths (from the entry's folder, then the composition root) to the
+ * pinned files before the composition's own scripts run: src/poster/href writes, attributes and inline url() styles.
+ * `window.__namiAsset(path)` is the same resolver for authors who want the URL directly. */
+function assetResolver(m: Motion): string {
+  const urls = packageMediaUrls(m);
+  if (!Object.keys(urls).length) return "";
+  const folder = m.package!.entry.includes("/") ? m.package!.entry.slice(0, m.package!.entry.lastIndexOf("/") + 1) : "";
+  return `
+    const assetUrls=${JSON.stringify(urls).replace(/</g, "\\u003c")},entryFolder=${JSON.stringify(folder)};
+    const normal=p=>{const out=[];for(const part of p.split('/')){if(!part||part==='.')continue;if(part==='..'){if(!out.length)return '';out.pop()}else out.push(part)}return out.join('/')};
+    const resolveAsset=value=>{
+      if(typeof value!=='string')return value;
+      const raw=value.trim();
+      if(!raw||/^(?:[a-z][a-z0-9+.-]*:|\\/\\/|#)/i.test(raw))return value;
+      let clean=raw.replace(/[?#].*$/,'');try{clean=decodeURIComponent(clean)}catch{}
+      for(const candidate of clean.startsWith('/')?[normal(clean)]:[normal(entryFolder+clean),normal(clean)])
+        if(candidate&&Object.prototype.hasOwnProperty.call(assetUrls,candidate))return assetUrls[candidate];
+      return value;
+    };
+    const resolveCss=text=>typeof text==='string'&&text.includes('url(')?text.replace(/url\\(\\s*(['"]?)([^'"()]+)\\1\\s*\\)/g,(all,q,p)=>{const r=resolveAsset(p);return r===p?all:'url("'+r+'")'}):text;
+    window.__namiAsset=resolveAsset;
+    const linkAttributes=new Set(['src','poster','href','xlink:href']);
+    const resolveAttribute=(el,name,value)=>{
+      const key=String(name).toLowerCase();
+      if(key==='style')return resolveCss(value);
+      if(!linkAttributes.has(key))return value;
+      // href only names media on SVG images; links and anchors keep theirs.
+      if((key==='href'||key==='xlink:href')&&String(el.localName).toLowerCase()!=='image')return value;
+      return resolveAsset(value);
+    };
+    const fix=el=>{
+      if(!el||el.nodeType!==1||!el.getAttribute)return;
+      for(const name of ['src','poster','href','xlink:href','style']){
+        const value=el.getAttribute(name);
+        if(value==null)continue;
+        const next=resolveAttribute(el,name,value);
+        if(next!==value)nativeSet.call(el,name,next);
+      }
+    };
+    const nativeSet=window.Element?.prototype.setAttribute;
+    if(nativeSet){
+      window.Element.prototype.setAttribute=function(name,value){return nativeSet.call(this,name,resolveAttribute(this,name,String(value)))};
+      for(const [type,props] of [['HTMLImageElement',['src']],['HTMLMediaElement',['src']],['HTMLSourceElement',['src']],['HTMLVideoElement',['poster']]]){
+        const proto=window[type]?.prototype;
+        for(const prop of props){
+          const d=proto&&Object.getOwnPropertyDescriptor(proto,prop);
+          if(d?.set)Object.defineProperty(proto,prop,{...d,set(v){d.set.call(this,resolveAsset(String(v)))}});
+        }
+      }
+      const css=window.CSSStyleDeclaration?.prototype;
+      const setProperty=css?.setProperty;
+      if(setProperty){
+        css.setProperty=function(name,value,priority){return setProperty.call(this,name,resolveCss(value),priority)};
+        for(const prop of ['background','backgroundImage','maskImage','webkitMaskImage','borderImage','borderImageSource','listStyleImage','content','cursor']){
+          const d=Object.getOwnPropertyDescriptor(css,prop);
+          if(d?.set)Object.defineProperty(css,prop,{...d,set(v){d.set.call(this,resolveCss(v))}});
+        }
+      }
+    }
+    // Markup inserted as HTML (innerHTML, templates) and attributes written by the parser.
+    if(window.MutationObserver&&nativeSet){
+      new window.MutationObserver(records=>{for(const r of records){
+        if(r.type==='attributes')fix(r.target);
+        else for(const node of r.addedNodes)if(node.nodeType===1){fix(node);for(const child of node.querySelectorAll?.('[src],[poster],[href],[style]')||[])fix(child)}
+      }}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['src','poster','href','style']});
+    }`;
+}
+
 let mediaRuntime = "", sharedRuntime = "";
 export function configureMotionRuntime(source:string) {sharedRuntime=source;}
 export function configureMediaRuntime(source:string) {mediaRuntime=source;}
@@ -61,7 +134,7 @@ export function frameDocument(m: Motion, runtime?: string): string {
   const resolvedParameters = Object.fromEntries(Object.entries(m.parameters).map(([key,value])=>[key,typeof value==="string" && m.package?.files.some(f=>f.path===value) ? `nami-motion://asset/${m.package.id}/${value.split("/").map(encodeURIComponent).join("/")}` : value]));
   const initial = JSON.stringify(resolvedParameters).replace(/</g, "\\u003c");
   const source=m.package ? m.source.replace("<!--namicut-runtime-->",()=>`<script>${(runtime || sharedRuntime).replace(/<\/script/gi,"<\\/script")}</script>`) : m.source;
-  const bootstrap = `<script>(()=>{window.__hfVariables=${initial};
+  const bootstrap = `<script>(()=>{window.__hfVariables=${initial};${assetResolver(m)}
     const target=${JSON.stringify(m.package?.targetId || "")};let values={};
     Object.defineProperty(window,'__hfVariablesByComp',{configurable:true,get:()=>values,set:v=>{values=v||{};if(target)values[target]=Object.assign({},values[target]||{},window.__hfVariables);}});
     // The upstream URL guard deliberately rejects custom protocols. Bind only our
@@ -77,7 +150,7 @@ export function frameDocument(m: Motion, runtime?: string): string {
     },{once:true});
   })();</script>`;
   // Parameters arrive again with every seek; resolve media paths exactly as on first load.
-  const mediaUrls = Object.fromEntries((m.package?.files || []).filter(f=>!/\.(html|css|js|json)$/i.test(f.path)).map(f=>[f.path,`nami-motion://asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`]));
+  const mediaUrls = packageMediaUrls(m);
   const bridge = `<script>(()=>{
     const mediaUrls=${JSON.stringify(mediaUrls).replace(/</g, "\\u003c")};
     const resolveParameters=p=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,typeof v==='string'&&Object.prototype.hasOwnProperty.call(mediaUrls,v)?mediaUrls[v]:v]));
@@ -104,8 +177,9 @@ export function frameDocument(m: Motion, runtime?: string): string {
       await document.fonts.ready;
       checkMedia();
       if(document.querySelectorAll){
-        const images=[...document.querySelectorAll('img[src]')];
-        await Promise.all(images.map(img=>img.decode()));
+        // One broken or empty image must not fail the frame: log it and draw the rest.
+        const images=[...document.querySelectorAll('img[src]')].filter(img=>(img.getAttribute('src')||'').trim());
+        await Promise.all(images.map(img=>img.decode().catch(error=>console.warn('Composition image could not be decoded: '+(img.currentSrc||img.getAttribute('src'))+' ('+(error?.message||error)+')'))));
         const media=[...document.querySelectorAll('video,audio')];
         for(const el of media)if(el.error)throw new Error('Composition media failed: '+el.currentSrc);
         const started=performance.now();

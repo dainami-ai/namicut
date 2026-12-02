@@ -13,6 +13,8 @@ export type SourcePackage = {
   targetId?: string; variables: Variable[];
   files: { path: string; hash: string; bytes: number }[];
   scripts: Record<string, string>;
+  /** Names that only appeared as script strings and matched no file; kept so authors can see what was skipped. */
+  skipped?: string[];
 };
 const extensions = /\.(?:html|css|js|png|jpe?g|webp|svg|woff2?|ttf|otf|mp4|webm|mov|mp3|wav|m4a|ogg|json)$/i;
 const textFile = /\.(?:html|css|js|json)$/i;
@@ -142,7 +144,31 @@ export async function loadSourcePackage(options: {
   const pending = new Set<string>();
   const urlMap = new Map<string, string>();
   const scripts = options.scripts || {};
+  const skipped = new Set<string>();
   let total = 0;
+  const exists = async (relative: string) => {
+    if (relative.startsWith("../") || path.isAbsolute(relative)) return false;
+    try { return (await fs.stat(path.join(origin, relative))).isFile(); } catch { return false; }
+  };
+  let index: string[] | undefined;
+  /** Media files in the composition folder whose path ends with `name` (bounded walk, no hidden or dependency folders). */
+  async function namedFiles(name: string) {
+    if (!index) {
+      index = [];
+      const walk = async (folder: string, depth: number) => {
+        if (depth > 6 || index!.length > 5000) return;
+        for (const entry of await fs.readdir(path.join(origin, folder), { withFileTypes: true }).catch(() => [])) {
+          if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+          const child = folder ? `${folder}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) await walk(child, depth + 1);
+          else if (entry.isFile() && extensions.test(entry.name) && !textFile.test(entry.name)) index!.push(child);
+        }
+      };
+      await walk("", 0);
+    }
+    const suffix = "/" + name.replace(/^\.\//, "");
+    return index.filter(file => ("/" + file).endsWith(suffix)).slice(0, 50);
+  }
   async function pin(relative: string, actual?: string, provided?:string): Promise<void> {
     relative = path.normalize(relative).split(path.sep).join("/");
     if (relative.startsWith("../") || path.isAbsolute(relative) || /(^|\/)(\.|\.git|\.env)(\/|$)/.test(relative))
@@ -185,17 +211,23 @@ export async function loadSourcePackage(options: {
           text = text.split(url).join(path.posix.relative(path.posix.dirname(relative), alias));
         }
       }
-      // Include literal JS-selected assets as well as HTML/CSS dependencies.
-      const refs = new Set([
-        ...[...text.matchAll(/(["'])([a-zA-Z0-9_./:@%+~ -]+\.(?:html|css|js|png|jpe?g|webp|svg|woff2?|ttf|otf|mp4|webm|mov|mp3|wav|m4a|ogg|json))\1/gi)].map(m => m[2]),
-        ...[...text.matchAll(/url\(\s*([^"'()\s]+)\s*\)/gi)].map(m => m[1]),
-      ]);
+      // Include literal JS-selected assets as well as HTML/CSS dependencies. Markup attributes, url() and
+      // declared variable values must exist; any other quoted "name.ext" may just be a label or a name the
+      // script joins onto a folder at runtime, so a missing one is skipped with a warning instead of failing.
+      const quoted = [...text.matchAll(/(["'])([a-zA-Z0-9_./:@%+~ -]+\.(?:html|css|js|png|jpe?g|webp|svg|woff2?|ttf|otf|mp4|webm|mov|mp3|wav|m4a|ogg|json))\1/gi)].map(m => m[2]);
+      const required = new Set([...text.matchAll(/url\(\s*(["']?)([^"'()\s]+)\1\s*\)/gi)].map(m => m[2]));
+      if (/\.css$/i.test(relative)) for (const ref of quoted) required.add(ref);
       if(/\.html$/i.test(relative)) {
         const parsed=parseHTML(text).document;
+        for(const node of parsed.querySelectorAll('*')) for (const attr of [...node.attributes]) {
+          const value = attr.value.trim();
+          if (["src", "href", "xlink:href", "poster", "data-composition-src"].includes(attr.name) && extensions.test(value)) required.add(value);
+        }
         for(const node of parsed.querySelectorAll('[data-variable-values]')){
-          for(const v of Object.values(JSON.parse(node.getAttribute('data-variable-values') || '{}')))if(typeof v==='string'&&extensions.test(v))refs.add(v);
+          for(const v of Object.values(JSON.parse(node.getAttribute('data-variable-values') || '{}')))if(typeof v==='string'&&extensions.test(v))required.add(v);
         }
       }
+      const refs = new Set([...quoted, ...required]);
       for (const ref of refs) {
         if (/^(data:|#)/.test(ref)) continue;
         if (/^(?:[a-z]+:|\/\/)/i.test(ref)) throw new Error(`Remote dependency blocked: ${ref}. Supply an exact local script mapping or a local asset.`);
@@ -205,6 +237,14 @@ export async function loadSourcePackage(options: {
         if (!/\.css$/i.test(relative)) {
           try { await fs.access(path.join(origin, sibling)); }
           catch { resolved = ref; }
+        }
+        if (!required.has(ref) && !pending.has(resolved) && !(await exists(resolved))) {
+          // A bare name the script joins onto a folder ("assets/" + name): pin the files it names so the
+          // runtime resolver can serve them. Nothing to pin means it was only a label.
+          const matches = textFile.test(ref) ? [] : await namedFiles(ref);
+          for (const match of matches) if (!pending.has(match)) await pin(match);
+          if (!matches.length) skipped.add(ref);
+          continue;
         }
         // Mapped vendor references already have a pinned target.
         if (!pending.has(resolved)) await pin(resolved);
@@ -248,7 +288,8 @@ export async function loadSourcePackage(options: {
     if ([...assembled.querySelectorAll("script[src],link[href]")].some(e => e.getAttribute("src") || e.getAttribute("href")))
       throw new Error("Unresolved script/stylesheet dependency. Use local classic scripts and stylesheets.");
     const sourceId=createHash("sha256").update(JSON.stringify([origin,entry])).digest("hex");
-    const manifest: SourcePackage = { id, sourceId, entry, originalEntry: options.entry, originalRoot: origin, targetId, variables: declarations, files: [...files.values()], scripts };
+    const manifest: SourcePackage = { id, sourceId, entry, originalEntry: options.entry, originalRoot: origin, targetId, variables: declarations, files: [...files.values()], scripts, ...(skipped.size ? { skipped: [...skipped].sort() } : {}) };
+    if (skipped.size) console.warn(`Composition ${entry}: skipped names that match no file: ${[...skipped].join(", ")}`);
     await atomic(path.join(dir, "manifest.json"), manifest);
     return { id: uid(), name: path.basename(entry, ".html"), engine: "hyperframes/1", revision: 1, source: compiled, parameters: params, duration, package: manifest };
   } catch (error) { await fs.rm(dir, { recursive: true, force: true }); throw error; }
