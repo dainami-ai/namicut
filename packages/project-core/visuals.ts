@@ -1,5 +1,5 @@
 import { gradientStyle } from "./backgrounds";
-import type { Clip, Project } from "./index";
+import type { Clip, Project, Rect } from "./index";
 export type Backdrop = "solid" | "dusk" | "sand" | "forest" | "graphite";
 export const backdropColors: Record<
   Exclude<Backdrop, "solid">,
@@ -107,6 +107,19 @@ export function frameHeightPx(
   height: number,
 ): number {
   return frameGeometry(clip, width, height).content.y;
+}
+/** Preview-only: edge-to-edge unframed boxes overscan by 1 px so stage background never peeks at fractional sizes. */
+export function isFullBleedBox(rect: Rect, clip: Clip, radius: number): boolean {
+  return (
+    Math.abs(rect.x) < 1e-4 &&
+    Math.abs(rect.y) < 1e-4 &&
+    Math.abs(rect.width - 1) < 1e-4 &&
+    Math.abs(rect.height - 1) < 1e-4 &&
+    !radius &&
+    clip.appearance?.shape !== "circle" &&
+    (!clip.appearance?.frame || clip.appearance.frame === "none") &&
+    !clip.appearance?.padding
+  );
 }
 export function shapeStyle(
   clip: Clip,

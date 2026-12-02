@@ -464,6 +464,7 @@ button.export:hover:not(:disabled) {
   container-type: size;
   box-shadow: 0 15px 65px #0005;
   border: 1px solid #ffffff08;
+  background-clip: padding-box;
   overflow: hidden;
 }
 .stage {
@@ -1087,6 +1088,35 @@ button.export:hover:not(:disabled) {
 .timeline-clip.selected {
   outline: 2px solid #eeb2a9;
   outline-offset: 0;
+}
+.timeline-gap {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  padding: 0 4px;
+  border-radius: 5px;
+  border: 1px dashed #9a9a9466;
+  background: #ffffff08;
+  color: #a4a49e;
+  font-size: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.timeline-gap:hover {
+  background: #ffffff16;
+  border-color: #d4d4cc99;
+  color: #f4f4ef;
+}
+.timeline-gap.selected {
+  background: #ef646128;
+  border: 1px solid #ef6461;
+  outline: 2px solid #eeb2a9;
+  outline-offset: -1px;
+  color: #fff0ec;
 }
 .timeline-clip.motion-clip {
   background: #69504d;

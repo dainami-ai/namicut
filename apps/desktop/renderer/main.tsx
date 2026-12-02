@@ -53,7 +53,7 @@ import {
   bladeTime,
   timelineToolShortcut,
 } from "../../../packages/project-core/layout-presets";
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Project,
@@ -80,7 +80,8 @@ import "./panel-controls.css";
 import { trimGesture } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
-import { visualRunKeys } from "../../../packages/project-core/visual-runs";
+import { visualRunKeys, upcomingVideoClips } from "../../../packages/project-core/visual-runs";
+import { deleteClipCommand, trackGaps, findTrackGapAt, type TimelineGap } from "../../../packages/project-core/timeline-gaps";
 import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
@@ -300,12 +301,14 @@ function App() {
   const [playbackReady, setPlaybackReady] = useState(false);
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [multi, setMulti] = useState<string[]>([]);
+  const [selectedGap, setSelectedGap] = useState<(TimelineGap & { trackId: string }) | null>(null);
   const [context, setContext] = useState<{
     x: number;
     y: number;
     clipId?: string;
     trackId?: string;
     cutId?: string;
+    gap?: TimelineGap;
   } | null>(null);
   const [sceneId, setSceneId] = useState("");
   const [overlayTrack, setOverlayTrack] = useState("motion");
@@ -469,6 +472,36 @@ function App() {
     const r = await edit({ type: "cutRange", start: markRange.start, end: markRange.end, ripple: true });
     if (r) { clearRange(); seek(markRange.start); }
   }
+  async function deleteClip(clipId: string) {
+    if (!p) return;
+    const cmd = deleteClipCommand(p, clipId);
+    if (!cmd) return;
+    const r = await edit(cmd);
+    if (r) {
+      setSelected("");
+      setMulti([]);
+      setSelectedGap(null);
+      if (cmd.type === "cutRange") {
+        if (time >= cmd.start && time < cmd.end) seek(cmd.start);
+        else if (time >= cmd.end) seek(time - (cmd.end - cmd.start));
+      }
+    }
+  }
+  async function closeGap(gap: TimelineGap) {
+    const r = await edit({ type: "cutRange", start: gap.start, end: gap.end, ripple: true });
+    if (r) {
+      setSelectedGap(null);
+      if (time >= gap.start && time < gap.end) seek(gap.start);
+      else if (time >= gap.end) seek(time - (gap.end - gap.start));
+    }
+  }
+  useEffect(() => {
+    if (!selectedGap || !p) return;
+    const stillExists = trackGaps(p, selectedGap.trackId).some(
+      (g) => g.start === selectedGap.start && g.end === selectedGap.end,
+    );
+    if (!stillExists) setSelectedGap(null);
+  }, [p, selectedGap]);
   const cursorVersion = useCursorTracks(p ?? undefined, (m, a) => window.nami.call(m, a));
   const hasScreenClips = !!p && screenClips(p).length > 0;
   const selectedZoom = p?.zooms?.find((z) => z.id === selected);
@@ -1176,13 +1209,18 @@ function App() {
         if (!e.repeat) addZoomAtPlayhead();
         return;
       }
+      if ((e.key === "Backspace" || e.key === "Delete") && selectedGap) {
+        e.preventDefault();
+        if (!e.repeat) void closeGap(selectedGap);
+        return;
+      }
       if ((e.key === "Backspace" || e.key === "Delete") && selected) {
         e.preventDefault();
         if (selectedZoom) { setSelected(""); void edit({ type: "zoomRemove", id: selected }); }
         else if (selectedLayout) void edit({ type: "layoutRemove", id: selected });
         else if (p?.captions?.some((c) => c.id === selected))
           void edit({ type: "removeCaption", id: selected });
-        else void edit({ type: "remove", id: selected });
+        else if (!e.repeat) void deleteClip(selected);
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
@@ -1211,6 +1249,7 @@ function App() {
   }, [
     words,
     selected,
+    selectedGap,
     selectedLayout,
     defaultLayoutSelected,
     canSplitLayout,
@@ -1234,6 +1273,7 @@ function App() {
     activeLayout,
     transcriptFolded,
     p?.id,
+    p?.revision,
     rangeIn,
     rangeOut,
     markRange?.start,
@@ -1309,6 +1349,8 @@ function App() {
           }
           time={time}
           edit={edit}
+          onDeleteClip={deleteClip}
+          onCloseGap={closeGap}
           close={() => setContext(null)}
           openClip={openClipSection}
         />
@@ -1718,6 +1760,7 @@ function App() {
                       project={previewProject!}
                       time={time}
                       playing={playing && playbackReady}
+                      transportPlaying={playing}
                       previewRate={previewRate}
                       selected={selected}
                       disabled={review || playing || busy}
@@ -1903,7 +1946,7 @@ function App() {
                               <Icon name="media"/> Replace…
                             </button>
                           )}
-                          <button className="danger" onClick={() => edit({ type: "remove", id: clip.id })}>
+                          <button className="danger" onClick={() => void deleteClip(clip.id)}>
                             <Icon name="trash"/> Remove from timeline <kbd>⌫</kbd>
                           </button>
                         </div>
@@ -2362,14 +2405,14 @@ function App() {
                   {tight ? "Split" : "Split at playhead"}
                 </button>
                 <button
-                  disabled={(!clip && !selectedLayout) || busy}
+                  disabled={(!clip && !selectedLayout && !selectedGap) || busy}
                   aria-label="Delete" data-tip="Delete" data-keys="⌫" data-more="Duplicate ⌘D · undo ⌘Z"
                   onClick={() =>
-                    edit(
-                      selectedLayout
-                        ? { type: "layoutRemove", id: selected }
-                        : { type: "remove", id: selected },
-                    )
+                    selectedGap
+                      ? void closeGap(selectedGap)
+                      : selectedLayout
+                        ? void edit({ type: "layoutRemove", id: selected })
+                        : void deleteClip(selected)
                   }
                 >
                   <Icon name="trash" size={15} />
@@ -2565,14 +2608,28 @@ function App() {
                       data-track-id={track.id}
                       onContextMenu={(e) => {
                         e.preventDefault();
+                        const clickTime = ticks(
+                          (e.clientX -
+                            e.currentTarget.getBoundingClientRect().left -
+                            144) /
+                            zoom,
+                        );
+                        const gap = p ? findTrackGapAt(p, track.id, clickTime) : null;
+                        if (gap) {
+                          setSelected("");
+                          setMulti([]);
+                          setSelectedGap({ trackId: track.id, ...gap });
+                        }
                         setContext({
                           x: e.clientX,
                           y: e.clientY,
                           trackId: track.id,
+                          ...(gap ? { gap } : {}),
                         });
                       }}
                       onClick={(e) => {
-                        if (e.target === e.currentTarget)
+                        if (e.target === e.currentTarget) {
+                          setSelectedGap(null);
                           seek(
                             ticks(
                               (e.clientX -
@@ -2581,6 +2638,7 @@ function App() {
                                 zoom,
                             ),
                           );
+                        }
                       }}
                     >
                       <div className="track-label">
@@ -2669,6 +2727,7 @@ function App() {
                             onContextMenu={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
+                              setSelectedGap(null);
                               setSelected(c.id);
                               setContext({
                                 x: e.clientX,
@@ -2677,6 +2736,7 @@ function App() {
                               });
                             }}
                             onSelect={(add) => {
+                              setSelectedGap(null);
                               setWords([]); setTranscriptRange(null);
                               setMulti(
                                 add
@@ -2698,6 +2758,48 @@ function App() {
                             }
                           />
                         ))}
+                      {p && rowIndex === 0 && trackGaps(p, track.id).map((gap) => {
+                        const isGapSelected =
+                          !!selectedGap &&
+                          selectedGap.trackId === track.id &&
+                          selectedGap.start === gap.start &&
+                          selectedGap.end === gap.end;
+                        return (
+                          <button
+                            key={`gap-${gap.start}-${gap.end}`}
+                            type="button"
+                            className={`timeline-gap ${isGapSelected ? "selected" : ""}`}
+                            style={{
+                              left: 144 + seconds(gap.start) * zoom,
+                              width: Math.max(8, seconds(gap.end - gap.start) * zoom),
+                            }}
+                            data-gap-start={gap.start}
+                            data-gap-end={gap.end}
+                            aria-label={`Empty gap ${timecode(gap.start)}–${timecode(gap.end)}`}
+                            aria-pressed={isGapSelected}
+                            title="Empty gap · press Delete or right-click to close"
+                            disabled={busy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelected("");
+                              setMulti([]);
+                              setWords([]);
+                              setTranscriptRange(null);
+                              setSelectedGap({ trackId: track.id, ...gap });
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSelected("");
+                              setMulti([]);
+                              setSelectedGap({ trackId: track.id, ...gap });
+                              setContext({ x: e.clientX, y: e.clientY, trackId: track.id, gap });
+                            }}
+                          >
+                            <span>Gap</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )))}
                   </TimelineGroup>;
@@ -3053,6 +3155,7 @@ function Preview({
   project,
   time: playhead,
   playing,
+  transportPlaying = playing,
   selected,
   select,
   disabled,
@@ -3066,6 +3169,7 @@ function Preview({
   project: Project;
   time: number;
   playing: boolean;
+  transportPlaying?: boolean;
   selected: string;
   select: (id: string) => void;
 }) {
@@ -3073,6 +3177,28 @@ function Preview({
   const runKeys = useMemo(() => visualRunKeys(project), [project]);
   // At the end of the timeline, draw the last exported frame rather than an empty canvas.
   const time = viewerTime(duration(project), project.canvas.fps, playhead);
+  const readyRuns = useRef(new Set<string>());
+  const [, bumpReady] = useState(0);
+  const lastVideoByTrack = useRef(new Map<string, { clip: Clip; runKey: string; time: number }>());
+  const heldByTrack = useRef(
+    new Map<string, { clip: Clip; runKey: string; holdTime: number; incomingKey: string; startedAt: number }>(),
+  );
+  useEffect(() => {
+    readyRuns.current.clear();
+    lastVideoByTrack.current.clear();
+    heldByTrack.current.clear();
+  }, [project.id]);
+  const onMediaReady = useCallback((key: string, ready: boolean) => {
+    const had = readyRuns.current.has(key);
+    if (ready === had) return;
+    if (ready) {
+      readyRuns.current.add(key);
+      bumpReady((n) => n + 1);
+    } else {
+      readyRuns.current.delete(key);
+    }
+  }, []);
+
   const keys = new Set<string>();
   const resolvedMotions=useMemo(()=>new Map(project.clips.filter(c=>c.motionId).map(c=>[c.id,resolveMotion(project,c)])),[project]);
   const caption = activeCaption(project, time, segments);
@@ -3083,26 +3209,136 @@ function Preview({
       s = box.width * W, e = (portrait ? 0.05 : 0.022) * W;
     return bubbleSpots(portrait).map((a) => ({ x: (e + a.x * (W - 2 * e - s) + s / 2) / W, y: (e + a.y * (H - 2 * e - s) + s / 2) / H }));
   };
+
+  const baseClips = previewClips(project, time, experimentalMotionPlayer).filter(
+    (c) => !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
+  );
+  const warmVideos = upcomingVideoClips(project, time, runKeys);
+
+  // During playback, if an incoming video clip at a real cut is not decoded yet, keep the outgoing
+  // clip visible on its last frame until the incoming decoder has a frame ready at the right time.
+  const activeVideoByTrack = new Map<string, { clip: Clip; runKey: string }>();
+  for (const original of baseClips) {
+    const active = time >= original.start && time < original.start + original.duration;
+    if (!active) continue;
+    const track = project.tracks.find((t) => t.id === original.trackId);
+    const asset = project.assets.find((a) => a.id === original.assetId);
+    if (track?.hidden || asset?.kind !== "video") continue;
+    activeVideoByTrack.set(original.trackId, {
+      clip: original,
+      runKey: runKeys.get(original.id) ?? original.id,
+    });
+  }
+  if (!transportPlaying) {
+    heldByTrack.current.clear();
+  } else {
+    const now = performance.now();
+    for (const [trackId, held] of heldByTrack.current) {
+      const cur = activeVideoByTrack.get(trackId);
+      if (
+        !cur ||
+        readyRuns.current.has(cur.runKey) ||
+        cur.runKey === held.runKey ||
+        now - held.startedAt > 2000
+      ) {
+        heldByTrack.current.delete(trackId);
+      } else if (held.incomingKey !== cur.runKey) {
+        held.incomingKey = cur.runKey;
+      }
+    }
+    for (const [trackId, cur] of activeVideoByTrack) {
+      if (!readyRuns.current.has(cur.runKey) && !heldByTrack.current.has(trackId)) {
+        const prev = lastVideoByTrack.current.get(trackId);
+        if (prev && prev.runKey !== cur.runKey && readyRuns.current.has(prev.runKey)) {
+          heldByTrack.current.set(trackId, {
+            clip: prev.clip,
+            runKey: prev.runKey,
+            holdTime: prev.time,
+            incomingKey: cur.runKey,
+            startedAt: now,
+          });
+        }
+      }
+    }
+  }
+  for (const trackId of [...lastVideoByTrack.current.keys()]) {
+    if (!activeVideoByTrack.has(trackId)) lastVideoByTrack.current.delete(trackId);
+  }
+  for (const [trackId, cur] of activeVideoByTrack) {
+    if (readyRuns.current.has(cur.runKey)) {
+      lastVideoByTrack.current.set(trackId, { clip: cur.clip, runKey: cur.runKey, time });
+    }
+  }
+
+  type RenderEntry =
+    | { role: "held"; clip: Clip; runKey: string; holdTime: number }
+    | { role: "base"; clip: Clip; runKey: string }
+    | { role: "upcoming"; clip: Clip; runKey: string };
+  const entries: RenderEntry[] = [];
+  const usedRunKeys = new Set<string>();
+  for (const held of heldByTrack.current.values()) {
+    entries.push({ role: "held", clip: held.clip, runKey: held.runKey, holdTime: held.holdTime });
+    usedRunKeys.add(held.runKey);
+  }
+  for (const original of baseClips) {
+    const rk = runKeys.get(original.id) ?? original.id;
+    entries.push({ role: "base", clip: original, runKey: rk });
+    usedRunKeys.add(rk);
+  }
+  for (const upcoming of warmVideos) {
+    const rk = runKeys.get(upcoming.id) ?? upcoming.id;
+    if (usedRunKeys.has(rk)) continue;
+    entries.push({ role: "upcoming", clip: upcoming, runKey: rk });
+    usedRunKeys.add(rk);
+  }
+  const trackOrder = new Map(project.tracks.map((t, i) => [t.id, i]));
+  const roleOrder = { held: 0, base: 1, upcoming: 2 } as const;
+  entries.sort(
+    (a, b) =>
+      (trackOrder.get(a.clip.trackId) ?? 0) - (trackOrder.get(b.clip.trackId) ?? 0) ||
+      roleOrder[a.role] - roleOrder[b.role],
+  );
+
   return (
     <>
-      {previewClips(project, time, experimentalMotionPlayer).filter(c => !project.assets.some(a => a.id === c.assetId && a.kind === "audio")).map((original) => {
-        const active = time >= original.start && time < original.start + original.duration;
-        const c = evaluatedClip(project, original, time);
+      {entries.map((entry) => {
+        const original = entry.clip;
+        const evalTime = entry.role === "held" ? entry.holdTime : entry.role === "upcoming" ? original.start : time;
+        const active = entry.role === "base" && time >= original.start && time < original.start + original.duration;
+        const c = evaluatedClip(project, original, evalTime);
         const track = project.tracks.find((t) => t.id === c.trackId);
-        const visible = active && !track?.hidden && c.layoutVisible !== false;
         const a = project.assets.find((a) => a.id === c.assetId),
           m = resolvedMotions.get(c.id)?.motion;
+        const held = heldByTrack.current.get(c.trackId);
+        const waitingForHold = entry.role === "base" && !!held && held.incomingKey === entry.runKey;
+        const visible =
+          entry.role === "held"
+            ? !track?.hidden && c.layoutVisible !== false
+            : entry.role === "upcoming"
+              ? false
+              : active && !track?.hidden && c.layoutVisible !== false && !waitingForHold;
+        const warmLayer =
+          entry.role === "upcoming" ||
+          waitingForHold ||
+          (experimentalMotionPlayer && !!m && !active);
+        const key = layerKey(entry.runKey, c.id, keys);
+        const mediaTime =
+          entry.role === "upcoming"
+            ? seconds(original.in)
+            : seconds((evalTime - c.start) * (c.speed ?? 1) + c.in);
+        const mediaPlaying =
+          entry.role === "base" && playing && active && !track?.hidden;
         return (
           <CanvasLayer
-            key={layerKey(runKeys.get(c.id) ?? c.id, c.id, keys)}
+            key={key}
             clip={c}
-            time={time}
+            time={evalTime}
             hidden={!visible}
-            warm={experimentalMotionPlayer && !!m && !active}
+            warm={warmLayer}
             asset={a}
             canvas={project.canvas}
-            selected={active && selected === c.id}
-            disabled={disabled || !active}
+            selected={active && !waitingForHold && selected === c.id}
+            disabled={disabled || !active || waitingForHold}
             select={() => select(c.id)}
             patch={(v) => patch(c.id, v)}
             layoutControlled={!!layoutState && (c.trackId === "video" || c.trackId === "camera")}
@@ -3128,14 +3364,17 @@ function Preview({
               <>
                 <Media
                   assetId={a.id}
-                  time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
+                  time={mediaTime}
                   // Keep a layout-hidden active source advancing silently; paused
                   // frame-by-frame seeks otherwise thrash long-GOP video decoders.
-                  playing={playing && active && !track?.hidden}
+                  playing={mediaPlaying}
+                  transportPlaying={entry.role === "base" && transportPlaying}
+                  standby={entry.role === "upcoming"}
+                  onReady={(ready) => onMediaReady(entry.runKey, ready)}
                   clip={{ ...c, muted: true }}
                   previewRate={previewRate}
                 />
-                {active && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} />}
+                {active && !waitingForHold && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} />}
               </>
             ) : null}
           </CanvasLayer>
@@ -3167,26 +3406,67 @@ function Media({
   assetId,
   time,
   playing,
+  transportPlaying = playing,
+  standby = false,
+  onReady,
   clip,
 }: {
   previewRate: number;
   assetId: string;
   time: number;
   playing: boolean;
+  transportPlaying?: boolean;
+  standby?: boolean;
+  onReady?: (ready: boolean) => void;
   clip: Clip;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
   const lastCorrection = useRef(0);
   // `requested` is the last source time asked of the <video>. A seek is `busy` until its frame is on screen:
   // seeking again before that can leave an older frame showing while currentTime reads the new time.
-  const target = useRef({ time, playing }), requested = useRef(NaN), busy = useRef(0), seeks = useRef(0);
-  target.current = { time, playing };
+  const target = useRef({ time, playing, standby }),
+    requested = useRef(NaN),
+    busy = useRef(0),
+    seeks = useRef(0),
+    frameReady = useRef(false),
+    onReadyRef = useRef(onReady);
+  target.current = { time, playing, standby };
+  onReadyRef.current = onReady;
+  useEffect(() => () => {
+    if (frameReady.current) {
+      frameReady.current = false;
+      onReadyRef.current?.(false);
+    }
+  }, []);
+  const markReady = (v: HTMLVideoElement) => {
+    if (frameReady.current) return;
+    const wanted = target.current.time;
+    if (
+      v.readyState >= 2 &&
+      v.videoWidth > 0 &&
+      !v.seeking &&
+      Number.isFinite(wanted) &&
+      Math.abs(v.currentTime - wanted) < 0.5
+    ) {
+      frameReady.current = true;
+      onReadyRef.current?.(true);
+    }
+  };
   // Like export, a frame that starts within 1 µs after `time` is showing. Chromium cuts seek times down to whole
   // microseconds and rounds frame times, so a seek to a frame's exact start could show the frame before it.
   const seekTo = (v: HTMLVideoElement, s: number) => {
+    if (v.readyState < 1) return;
     const id = (busy.current = ++seeks.current);
-    requested.current = s; v.currentTime = s + 1.5e-6;
-    setTimeout(() => { if (busy.current === id) { busy.current = 0; settle(v); } }, 1000); // a seek that never ends
+    requested.current = s;
+    v.currentTime = s + 1.5e-6;
+    lastCorrection.current = performance.now();
+    setTimeout(() => {
+      if (busy.current === id) {
+        busy.current = 0;
+        settle(v);
+        markReady(v);
+      }
+    }, 1000); // a seek that never ends
   };
   // Then catch up if the playhead moved while this seek ran (fast arrow presses).
   const settle = (v: HTMLVideoElement) => {
@@ -3194,9 +3474,17 @@ function Media({
     if (!playing && !busy.current && Number.isFinite(time) && requested.current !== time) seekTo(v, time);
   };
   const seeked = (v: HTMLVideoElement) => {
-    const id = seeks.current, done = () => { if (busy.current === id) { busy.current = 0; settle(v); } };
+    const id = seeks.current,
+      done = () => {
+        if (busy.current === id) {
+          busy.current = 0;
+          lastCorrection.current = performance.now();
+          settle(v);
+          markReady(v);
+        }
+      };
     v.requestVideoFrameCallback?.(done);
-    setTimeout(done, 250); // in case no new frame is drawn
+    setTimeout(done, target.current.standby ? 100 : 250); // in case no new frame is drawn
   };
   useEffect(() => {
     const v = ref.current;
@@ -3205,18 +3493,23 @@ function Media({
     if (v.playbackRate !== (clip.speed ?? 1) * previewRate) v.playbackRate = (clip.speed ?? 1) * previewRate;
     v.volume = Math.min(1, clip.volume);
     if (
+      v.readyState >= 1 &&
       Number.isFinite(time) &&
+      // If paused and we already landed on this exact requested time, do not re-seek
+      // (Chromium rounds v.currentTime to frame/timescale boundaries, which can exceed 0.5 ms).
+      !(v.paused && Math.abs(requested.current - time) < 1e-6) &&
       // Paused, any difference can be another frame (one frame at 60 fps is under 17 ms).
-      Math.abs(v.currentTime - time) > (playing ? 0.04 : 0.0005) &&
-      (!playing || performance.now() - lastCorrection.current > 250)
+      // During playback (including brief preparing frames at cuts), give hardware 4K60 decoders room without seek-thrashing.
+      Math.abs(v.currentTime - time) > (playing || transportPlaying ? 0.08 : 0.0005) &&
+      (!(playing || transportPlaying) || performance.now() - lastCorrection.current > 500)
     )
       if (!busy.current) {
         seekTo(v, time);
-        lastCorrection.current = performance.now();
       }
     if (playing && v.paused) void v.play().catch(() => {});
     else if (!playing && !v.paused) v.pause();
-  }, [time, playing, clip.muted, clip.volume, clip.speed, previewRate]);
+    markReady(v);
+  }, [time, playing, transportPlaying, standby, clip.muted, clip.volume, clip.speed, previewRate]);
   return (
     <video
       ref={ref}
@@ -3225,9 +3518,15 @@ function Media({
       muted
       style={{ objectFit: clip.fit }}
       onLoadedMetadata={(e) => {
-        seekTo(e.currentTarget, time);
-        e.currentTarget.playbackRate = (clip.speed ?? 1) * previewRate;
+        const v = e.currentTarget;
+        v.playbackRate = (clip.speed ?? 1) * previewRate;
+        const wanted = target.current.time;
+        if (Number.isFinite(wanted) && Math.abs(v.currentTime - wanted) > 0.0005) seekTo(v, wanted);
+        else markReady(v);
+        if (target.current.playing && v.paused) void v.play().catch(() => {});
       }}
+      onLoadedData={(e) => markReady(e.currentTarget)}
+      onCanPlay={(e) => markReady(e.currentTarget)}
       onSeeked={(e) => seeked(e.currentTarget)}
       onError={(e) =>
         console.error(

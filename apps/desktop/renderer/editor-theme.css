@@ -78,7 +78,7 @@
 .editor-theme .viewer-toolbar button { background: transparent; }
 .editor-theme .viewer-toolbar .selected-tool { background: var(--editor-selected); color: #fff4f0; }
 .editor-theme .preview-well { background: var(--editor-field); padding: 22px; }
-.editor-theme .stage { outline-color: #393939; border-color: transparent; box-shadow: 0 4px 16px #00000030; }
+.editor-theme .stage { outline-color: #393939; border: 0; box-shadow: 0 4px 16px #00000030; }
 .editor-theme .transport { border-top: 1px solid var(--editor-border); background: var(--editor-panel); padding: 8px 14px; }
 .editor-theme .playback { color: var(--editor-text); }
 .editor-theme .playback button { background: var(--editor-field); }
@@ -433,3 +433,7 @@
 
 .editor-theme .clip-options-menu > button > svg { flex:0 0 16px; width:16px; height:16px; }
 .editor-theme .clip-inspector .checkbox input { flex:0 0 16px; width:16px; height:16px; margin:0; }
+.editor-theme .timeline-gap { background: #ffffff0a; border-color: #8f8f8866; color: var(--editor-muted); }
+.editor-theme .timeline-gap:hover:not(:disabled) { background: #ffffff18; border-color: #cfcfc899; color: var(--editor-text); }
+.editor-theme .timeline-gap.selected,
+.editor-theme .timeline-gap.selected:hover:not(:disabled) { background: #ef646128; border-color: var(--editor-accent); color: #fff0ec; }
