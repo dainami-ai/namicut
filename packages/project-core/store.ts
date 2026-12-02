@@ -269,6 +269,9 @@ export class ProjectSession {
     options: {
       takeId?: string;
       insert?: boolean;
+      /** Place the new clips here (timeline microseconds) instead of at the end. */
+      start?: number;
+      trackId?: "video" | "camera";
       sceneId?: string;
       offsets?: Record<string, number>;
       durations?: Record<string, number>;
@@ -317,6 +320,8 @@ export class ProjectSession {
       {
         type: "import",
         insert: options.insert,
+        ...(options.start !== undefined ? { start: options.start } : {}),
+        ...(options.trackId ? { trackId: options.trackId } : {}),
         assets,
         takeId: options.takeId,
         sceneId: options.sceneId,

@@ -8,7 +8,7 @@ import { ReviewWorkspace } from "./review-ui";
 import { audioRuns, PlaybackTransport } from "./playback-transport";
 import { anchoredZoom } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
-import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, type TimelineWord } from "./timeline-view";
+import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
 import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
@@ -308,6 +308,7 @@ function App() {
     clipId?: string;
     trackId?: string;
     cutId?: string;
+    cutIds?: string[];
     gap?: TimelineGap;
   } | null>(null);
   const [sceneId, setSceneId] = useState("");
@@ -2506,7 +2507,10 @@ function App() {
                   {p?.removedMedia?.filter(c=>!c.parentId).map(c=><button key={c.id} className="timeline-cut-marker"
                     style={{left:144+seconds(c.at)*zoom}} aria-label="Cut here. Click to jump, right-click to restore"
                     data-tip="Cut here" data-more="Click to jump · Right-click to restore" data-tip-side="right"
-                    onClick={e=>{e.stopPropagation();seek(c.at);}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();setContext({x:e.clientX,y:e.clientY,cutId:c.id});}}>
+                    onClick={e=>{e.stopPropagation();seek(c.at);}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();
+                      // Cut notches that sit on top of each other: offer every cut here, newest first.
+                      const here=p!.removedMedia!.filter(r=>!r.parentId&&Math.abs(seconds(r.at-c.at))*zoom<12).reverse();
+                      setContext({x:e.clientX,y:e.clientY,cutId:c.id,cutIds:here.map(r=>r.id)});}}>
                     <i className="cut-notch" aria-hidden="true"/>
                   </button>)}
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
@@ -2694,7 +2698,8 @@ function App() {
                             timelineWords={timelineWordsByClip.get(c.id)}
                             selectedWords={words}
                             onWordsSelect={(chosen, extend) => {
-                              const ids = extend ? [...new Set([...words, ...chosen.map(w => w.key)])] : chosen.map(w => w.key);
+                              const lane = p!.clips.filter(x => x.trackId === c.trackId).flatMap(x => timelineWordsByClip.get(x.id) ?? []);
+                              const ids = extend ? extendWordSelection(lane, words, chosen) : chosen.map(w => w.key);
                               setWords(ids); setSelected(""); setMulti([]);
                               const ranges = wordRanges(p!, ids);
                               setTranscriptRange(ranges.length ? {start:ranges[0].start, end:ranges.at(-1)!.end} : null);

@@ -49,9 +49,9 @@ const BASE_TOOLS = [
     {
       name: "editor_import",
       description:
-        "Copy media from the selected workspace or user-approved asset folders into the current project. Requires current revision.",
+        "Copy media from the selected workspace or user-approved asset folders into the current project's media. Without start it adds no clip: place it later with editor_edit insert {assetId,start}. With start (timeline microseconds) it also places exactly one clip per file there (trackId camera|video for a standalone video). Requires current revision.",
       inputSchema: schema(
-        { files: { type: "array", items: string }, revision: number, mode:{enum:["copy","linked"]} },
+        { files: { type: "array", items: string }, revision: number, mode:{enum:["copy","linked"]}, start: number, trackId: { enum: ["video", "camera"] } },
         ["files", "revision"],
       ),
     },
@@ -278,18 +278,23 @@ export const TOOLS = [
   {
     name: "editor_review_report",
     description:
-      "Answer every note of a review packet before saying you are done. addressed: NamiCut draws the current result in the background and marks the note Ready for the user. blocked: say why (for example a missing file); the note stays To do with your reason. open: you did not get to it. Only the user approves results. Requires the current revision.",
+      "Answer every note of a review packet before saying you are done. notes is an array of {noteId, outcome, reason?}, one entry per note: noteId is the note's id from editor_review_packet; outcome is \"addressed\" | \"blocked\" | \"open\"; reason is required for blocked. addressed: NamiCut draws the current result in the background and marks the note Ready for the user. blocked: say why (for example a missing file); the note stays To do with your reason. open: you did not get to it. Only the user approves results. Requires the current revision. Example: {revision, packetId, notes:[{noteId:\"n1\",outcome:\"addressed\"},{noteId:\"n2\",outcome:\"blocked\",reason:\"logo file is missing\"}]}",
     inputSchema: schema(
       {
         projectId,
         revision: number,
-        packetId: string,
+        packetId: { type: "string", description: "The review packet these notes came from; every noteId must be in it." },
         notes: {
           type: "array",
           minItems: 1,
           maxItems: 100,
+          description: "One entry per note: {noteId, outcome, reason?}.",
           items: schema(
-            { noteId: string, outcome: { enum: ["addressed", "blocked", "open"] }, reason: { type: "string", maxLength: 500 } },
+            {
+              noteId: { type: "string", description: "The note's id from editor_review_packet (notes[].id)." },
+              outcome: { enum: ["addressed", "blocked", "open"], description: "addressed = done, draw the result for the user; blocked = can't do it (give reason); open = not attempted yet." },
+              reason: { type: "string", maxLength: 500, description: "Why the note is blocked. Required when outcome is blocked." },
+            },
             ["noteId", "outcome"],
           ),
         },

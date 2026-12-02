@@ -584,7 +584,7 @@ function state(s: ProjectStore = store) {
     capabilities: {
       timeUnit: "microseconds",
       motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision,length?:\"file\"|\"clip\"} (if the file's length changed it returns needsChoice with both lengths and commits nothing)",frame:"editor_frame {time,revision}; drawn in the background with the export engine",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
-      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; drawn in the background", acceptance:"User only; image retrieval is not approval", quality:"Agent frames: composed by the export engine, up to 1600 px on the long edge. Notes the user captures: the editor picture at displayed resolution", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
+      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; drawn in the background", report:"editor_review_report {revision,packetId,notes:[{noteId,outcome:addressed|blocked|open,reason?}]}; reason required for blocked", acceptance:"User only; image retrieval is not approval", quality:"Agent frames: composed by the export engine, up to 1600 px on the long edge. Notes the user captures: the editor picture at displayed resolution", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
       speed: {
         min: 0.25,
         max: 4,
@@ -2276,8 +2276,12 @@ async function dispatch(
       }
       if (!Array.isArray(files) || !files.length || files.length > 100)
         throw new Error("Choose 1 to 100 files");
+      // Agents add media to the project; a clip is placed only where they ask (start), never also at the end.
+      if (a.start !== undefined && (!Number.isSafeInteger(a.start) || a.start < 0)) throw new Error("start must be timeline microseconds");
+      if (a.trackId !== undefined && !["video", "camera"].includes(a.trackId)) throw new Error("trackId must be video or camera");
+      const placement = agent ? (a.start === undefined ? { insert: false } : { start: a.start, ...(a.trackId ? { trackId: a.trackId } : {}) }) : {};
       await job(store, "Importing media…", () =>
-        store.importFiles(files, a.revision, { trusted: !agent, mode:a.mode }),
+        store.importFiles(files, a.revision, { trusted: !agent, mode:a.mode, ...placement }),
       );
       return state(store);
     }

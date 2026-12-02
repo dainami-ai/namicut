@@ -38,7 +38,7 @@ export type MotionSource = {
   provenance?: {author?:string;source?:string;license?:string};
   id: string; sourceId?:string; entry: string; originalEntry: string; originalRoot: string; targetId?: string;
   variables: { id: string; type: string; label?: string; default?: string | number | boolean; options?: {value:string;label?:string}[] }[];
-  files: {path:string;hash:string;bytes:number}[]; scripts: Record<string,string>;
+  files: {path:string;hash:string;bytes:number}[]; scripts: Record<string,string>; skipped?: string[];
 };
 export function motionSourceKey(source?:MotionSource){return source?.sourceId || source?.id;}
 export type Motion = {
@@ -346,6 +346,8 @@ export type Command =
       takeName?: string;
       sceneId?: string;
       insert?: boolean;
+      /** Where to place the new clips (timeline microseconds); default is the end of the timeline. */
+      start?: number;
       /** Explicit track role when importing a standalone video (e.g. "camera" for a talking-head film). */
       trackId?: "video" | "camera";
       /** Native recording details: frame rate, per-source clock offsets, cursor data. */
@@ -1102,6 +1104,21 @@ export function wordRanges(
   }
   return merged;
 }
+/** The spans a word cut removes: selected words with nothing else spoken between them are one span, so the
+ * pauses between them (also across a clip boundary) go too and no sliver is left to cut again. */
+export function wordCutRanges(p: Project, ids: string[]) {
+  const ranges = wordRanges(p, ids);
+  if (ranges.length < 2) return ranges;
+  const selected = new Set(ids);
+  const others = timelineTranscript(p).filter((w) => !selected.has(w.id) && !selected.has(w.key));
+  const joined = [{ ...ranges[0] }];
+  for (const r of ranges.slice(1)) {
+    const last = joined.at(-1)!;
+    if (others.some((w) => w.start < r.start && w.end > last.end)) joined.push({ ...r });
+    else last.end = Math.max(last.end, r.end);
+  }
+  return joined;
+}
 function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscript>, size: number): Caption[] {
   const captions: Caption[] = [];
   const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
@@ -1752,7 +1769,8 @@ export function apply(
       break;
     }
     case "import": {
-      const at = duration(p);
+      if (command.start !== undefined) assert(Number.isSafeInteger(command.start) && command.start >= 0, "Import start must be timeline microseconds");
+      const at = command.start ?? duration(p);
       p.assets.push(...command.assets);
       const scene = command.sceneId
         ? p.scenes!.find((s) => s.id === command.sceneId)
@@ -1785,7 +1803,8 @@ export function apply(
         p.clips.push(clip);
       }
       if (command.zooms?.length) applyAutoZooms(p, copy(command.zooms.filter((z) => command.assets.some((a) => a.id === z.assetId))), uid);
-      if (project.assets.length === 0 && project.clips.length === 0 && command.insert !== false) {
+      // The first video in an empty project sizes the canvas, whether it is placed now or later.
+      if (project.assets.length === 0 && project.clips.length === 0 && (command.insert !== false || command.assets.some((a) => a.kind === "video"))) {
         // Size the canvas from the screen, never the camera, whatever order files arrive in.
         const videos = command.assets.filter((a) => a.kind === "video" && a.width && a.height);
         const screenId = command.capture?.sources.find((s) => s.role === "screen")?.assetId;
@@ -1929,7 +1948,7 @@ export function apply(
       cut(p, command.start, command.end, command.ripple);
       break;
     case "cutWords": {
-      const ranges = wordRanges(p, command.ids);
+      const ranges = wordCutRanges(p, command.ids);
       assert(ranges.length, "No selected words remain on the timeline");
       for (const r of ranges.reverse()) cut(p, r.start, r.end, true);
       break;
