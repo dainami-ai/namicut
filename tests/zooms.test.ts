@@ -258,3 +258,12 @@ test("Screen + camera: the bubble shrinks to 80% while zoomed, anchored at its c
   assert(mid < 0.99 && mid > 0.8, `shrinking with the spring: ${mid}`);
   assert.equal(layoutStateAt(p, us(5), 0, false)!.frame.camera.w, full.w, "the unshrunk layout is still there for export");
 });
+
+test("camera clips take a new Punch in (slow push-in on the speaker); screen clips still use zooms", () => {
+  const p = structuredClone(project(10));
+  p.clips[0].trackId = "camera";
+  validate(p);
+  const punch = { at: p.clips[0].in, duration: us(6), scale: 1.12, originX: 0.5, originY: 0.4, easing: "linear" as const };
+  const q = apply(p, { type: "patch", id: p.clips[0].id, value: { punch } }, p.revision);
+  assert.deepEqual(q.clips[0].punch, punch);
+});

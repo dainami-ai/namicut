@@ -1852,8 +1852,8 @@ export function apply(
       ];
       for (const k of Object.keys(command.value))
         assert(allowed.includes(k), "Unsupported clip property");
-      // Screen recordings zoom with zoom blocks (zoomAdd/zoomAuto); Punch in stays for other clips' old values only.
-      assert(!command.value.punch || (c.trackId !== "video" && !!c.punch), "Punch in was replaced by zooms: use zoomAdd or zoomAuto");
+      // Screen recordings zoom with zoom blocks (zoomAdd/zoomAuto); camera and other clips keep Punch in (slow push-ins on the speaker).
+      assert(!command.value.punch || c.trackId !== "video", "Punch in was replaced by zooms: use zoomAdd or zoomAuto");
       const group = linkedClips(p, c),
         value = { ...command.value };
       const moving =
