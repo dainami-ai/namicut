@@ -94,8 +94,9 @@ async function prepareFrame(projectId: string, revision: number, time: number, w
   const images = [...stage!.querySelectorAll<HTMLImageElement>("img")].filter(
     (e) => visible(e) && !e.closest("[data-review-ui]"),
   );
+  // Quoted match: gradient SVG data URLs contain url(#g), so a lazy match would cut them short.
   const bg = getComputedStyle(stage!).backgroundImage.match(
-    /url\(["']?(.*?)["']?\)/,
+    /url\("((?:[^"\\]|\\.)*)"\)/,
   );
   if (bg) {
     const img = new Image();
@@ -191,9 +192,12 @@ export async function captureReviewFrame(
     throw new Error("Project changed. Refresh before capturing.");
   capturing = true;
   try {
-    const rect = await win.webContents.executeJavaScript(
-      `(${prepareFrame.toString()})(${JSON.stringify(p.id)},${revision},${time},${waitForSeek})`,
+    // Errors thrown in the page arrive as {}; pass the message back as data so the user sees it.
+    const prepared = await win.webContents.executeJavaScript(
+      `(${prepareFrame.toString()})(${JSON.stringify(p.id)},${revision},${time},${waitForSeek}).catch((e)=>({error:String(e?.message||e)}))`,
     );
+    if (prepared?.error) throw new Error(prepared.error);
+    const rect = prepared;
     const image = await win.webContents.capturePage(rect);
     const same = await win.webContents.executeJavaScript(
       `(()=>{const e=document.querySelector('.stage');return e?.dataset.projectId===${JSON.stringify(p.id)} && Number(e.dataset.revision)===${revision} && Number(e.dataset.time)===${time} && e.dataset.playing==='false'})()`,
