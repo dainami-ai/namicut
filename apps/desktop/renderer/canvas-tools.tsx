@@ -11,10 +11,12 @@ import {
   frameHeightPx,
   frameGeometry,
   frameSVG,
+  isFullBleedBox,
   shapeStyle,
   transitionStyle,
 } from "../../../packages/project-core/visuals";
 import "./appearance.css";
+
 export function CanvasLayer({
   clip,
   asset,
@@ -319,6 +321,7 @@ export function CanvasLayer({
             )}
     </>
   );
+  const fullBleed = !draft && !cropping && isFullBleedBox(rect, clip, geometry.radius);
   return (
     <div
       ref={ref}
@@ -327,10 +330,10 @@ export function CanvasLayer({
         "canvas-object " + (selected && !disabled ? "selected-object" : "")
       }
       style={{
-        left: rect.x * 100 + "%",
-        top: rect.y * 100 + "%",
-        width: rect.width * 100 + "%",
-        height: rect.height * 100 + "%",
+        left: fullBleed ? "-1px" : rect.x * 100 + "%",
+        top: fullBleed ? "-1px" : rect.y * 100 + "%",
+        width: fullBleed ? "calc(100% + 2px)" : rect.width * 100 + "%",
+        height: fullBleed ? "calc(100% + 2px)" : rect.height * 100 + "%",
         pointerEvents: hidden || asset?.kind === "audio" ? "none" : undefined,
         ...transitionStyle(clip, time),
         ...(layoutOpacity < 1 ? { opacity: layoutOpacity * (transitionStyle(clip, time).opacity ?? 1) } : {}),

@@ -24,6 +24,7 @@ import "./agent-apps.test";
 import "./background-frames.test";
 import "./scene-length.test";
 import "./smooth-playback.test";
+import "./ripple-delete-and-gaps.test";
 import "./replace-media.test";
 import "./motion-still.test";
 import "./beside.test";

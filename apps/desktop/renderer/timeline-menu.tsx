@@ -3,6 +3,7 @@ import {
   Project,
   Command,
 } from "../../../packages/project-core/index";
+import { deleteClipCommand, type TimelineGap } from "../../../packages/project-core/timeline-gaps";
 import { clipSettings, layerChoices } from "./panel-values";
 export function TimelineMenu({
   context,
@@ -10,14 +11,18 @@ export function TimelineMenu({
   selectedIds,
   time,
   edit,
+  onDeleteClip,
+  onCloseGap,
   close,
   openClip,
 }: {
-  context: { x: number; y: number; clipId?: string; trackId?: string; cutId?: string };
+  context: { x: number; y: number; clipId?: string; trackId?: string; cutId?: string; gap?: TimelineGap };
   project: Project;
   selectedIds: string[];
   time: number;
   edit: (c: Command) => Promise<any>;
+  onDeleteClip?: (clipId: string) => unknown;
+  onCloseGap?: (gap: TimelineGap) => unknown;
   close: () => void;
   /** Open Clip › Timing on this clip, scrolled to the section (Speed… / Transition…). */
   openClip: (clipId: string, section: "speed" | "transitions") => void;
@@ -38,7 +43,8 @@ export function TimelineMenu({
     };
   }, []);
   const clip = project.clips.find((c) => c.id === context.clipId),
-    track = project.tracks.find((t) => t.id === context.trackId);
+    track = project.tracks.find((t) => t.id === context.trackId),
+    deleteCmd = clip ? deleteClipCommand(project, clip.id) : null;
   // Same rule as Clip › Track: screen, camera and audio clips stay on their lane.
   // Same rules as the Clip panel: no Speed… on graphics, no Mute on clips without sound.
   const settings = clip ? clipSettings(clip, project.assets, project.motions) : { speed: false, transitions: false, sound: false };
@@ -58,6 +64,19 @@ export function TimelineMenu({
       }}
     >
       {context.cutId && <button role="menuitem" onClick={()=>run({type:"restoreMedia",id:context.cutId!})}>Restore media</button>}
+      {context.gap && (
+        <button
+          role="menuitem"
+          onClick={() => {
+            const gap = context.gap!;
+            close();
+            if (onCloseGap) void onCloseGap(gap);
+            else void edit({ type: "cutRange", start: gap.start, end: gap.end, ripple: true });
+          }}
+        >
+          Close gap <kbd>⌫</kbd>
+        </button>
+      )}
       {clip && (
         <>
           <strong>
@@ -137,9 +156,16 @@ export function TimelineMenu({
           <button
             role="menuitem"
             className="danger"
-            onClick={() => run({ type: "remove", id: clip.id })}
+            onClick={() => {
+              close();
+              if (onDeleteClip) void onDeleteClip(clip.id);
+              else if (deleteCmd) void edit(deleteCmd);
+            }}
           >
-            Remove {clip.linkId ? "linked clips" : "clip"} <kbd>⌫</kbd>
+            {deleteCmd?.type === "cutRange"
+              ? "Delete & close gap"
+              : `Remove ${clip.linkId ? "linked clips" : "clip"}`}{" "}
+            <kbd>⌫</kbd>
           </button>
         </>
       )}
