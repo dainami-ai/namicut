@@ -87,3 +87,28 @@ test("startup waits for all audible sources and a real master stall pauses the m
   const paused=media[1].pauses;assert(paused>0);media[0].readyState=4;t.tick(1200);
   media[0].time=1.1;media[1].time=1.1;assert.equal(t.tick(1300),1.1);assert.equal(t.state,"playing");
 });
+
+test("a source stops exactly at its out-point even when the next frame tick is late (1.5×)", () => {
+  const pending: { fn: () => void; ms: number }[] = [];
+  const timers = { set: (fn: () => void, ms: number) => { const t = { fn, ms }; pending.push(t); return t; }, clear: (t: unknown) => { const i = pending.indexOf(t as any); if (i >= 0) pending.splice(i, 1); } };
+  const media: FakeAudio[] = [];
+  // Clip A ends at source 623.686; the next word in the source starts at 623.74 and is cut from the edit.
+  const a = run({ id: "a", start: 0, end: 2, source: 621.686 }), b = run({ id: "b", start: 2, end: 6, source: 700 });
+  const t = new PlaybackTransport([a, b], () => { const m = new FakeAudio(); media.push(m); return m; }, () => {}, timers);
+  t.start(0, 1.5, 0); t.tick(0); media[0].time = 621.686; t.tick(16); assert.equal(media[0].plays, 1);
+  media[0].time = 623.5; t.tick(1260);
+  assert.equal(pending.length, 1, "the stop is scheduled ahead of the cut");
+  assert.ok(Math.abs(pending[0].ms - ((623.686 - 623.5) / 1.5 * 1000 - 2)) < 1);
+  // The frame loop stalls; the timer fires on time and silences the source before "so" at 623.74.
+  media[0].time = 623.684; pending[0].fn();
+  assert.equal(media[0].volume, 0); assert.ok(media[0].pauses >= 1);
+  // The late tick still moves the timeline across the cut, and the paused source never resumes.
+  const plays = media[0].plays;
+  assert.equal(t.tick(1400), 2); t.tick(1416);
+  assert.equal(media[0].plays, plays);
+  // Seeking back plays it again at full volume.
+  const before = media.length;
+  t.start(0.5, 1, 2000); t.tick(2000); t.tick(2016);
+  const again = media.slice(before).find(m => m.writes.includes(622.186))!;
+  assert.ok(again, "clip A is loaded again at its seek point"); assert.equal(again.volume, 1); assert.equal(again.plays, 1);
+});

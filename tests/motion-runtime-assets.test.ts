@@ -54,8 +54,9 @@ test("compositions without pinned media get no resolver", () => {
 
 test("seeking skips empty image sources and logs undecodable images instead of failing the frame", () => {
   const doc = frameDocument(packaged());
-  assert.match(doc, /filter\(img=>\(img\.getAttribute\('src'\)\|\|''\)\.trim\(\)\)/);
+  assert.match(doc, /filter\(img=>\(img\.getAttribute\('src'\)\|\|''\)\.trim\(\)&&decoded\.get\(img\)!==img\.getAttribute\('src'\)\)/, "empty sources are skipped and each source is decoded once");
   assert.match(doc, /img\.decode\(\)\.catch\(/);
+  assert.match(doc, /decoded\.set\(img,src\)/);
 });
 
 test("packer skips script strings that name no file, pins names a script joins onto a folder, and still rejects missing markup files", async () => {

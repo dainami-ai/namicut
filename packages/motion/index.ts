@@ -163,6 +163,7 @@ export function frameDocument(m: Motion, runtime?: string): string {
     const timeline=()=>window.__timelines?.main||Object.values(window.__timelines||{})[0];
     const runtimeMode=${!!runtime || !!m.package};
     const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const decoded=new WeakMap();
     const seek=async(time)=>{
       if(!Number.isFinite(time)||time<0)throw new Error('Invalid motion time');
       if(runtimeMode){
@@ -177,9 +178,10 @@ export function frameDocument(m: Motion, runtime?: string): string {
       await document.fonts.ready;
       checkMedia();
       if(document.querySelectorAll){
+        // Decode each picture once, and again only when its source changes (not on every seek).
         // One broken or empty image must not fail the frame: log it and draw the rest.
-        const images=[...document.querySelectorAll('img[src]')].filter(img=>(img.getAttribute('src')||'').trim());
-        await Promise.all(images.map(img=>img.decode().catch(error=>console.warn('Composition image could not be decoded: '+(img.currentSrc||img.getAttribute('src'))+' ('+(error?.message||error)+')'))));
+        const images=[...document.querySelectorAll('img[src]')].filter(img=>(img.getAttribute('src')||'').trim()&&decoded.get(img)!==img.getAttribute('src'));
+        await Promise.all(images.map(img=>{const src=img.getAttribute('src');return img.decode().catch(error=>console.warn('Composition image could not be decoded: '+(img.currentSrc||src)+' ('+(error?.message||error)+')')).then(()=>{decoded.set(img,src)})}));
         const media=[...document.querySelectorAll('video,audio')];
         for(const el of media)if(el.error)throw new Error('Composition media failed: '+el.currentSrc);
         const started=performance.now();

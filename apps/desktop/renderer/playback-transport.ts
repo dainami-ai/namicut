@@ -26,7 +26,12 @@ export interface AudioMedia {
   readonly error: { message: string } | null;
   play(): Promise<void>; pause(): void;
 }
-type Entry = { media: AudioMedia; run: AudioRun; positioned: boolean; started: boolean; origin: number; begun: boolean };
+type Entry = { media: AudioMedia; run: AudioRun; positioned: boolean; started: boolean; origin: number; begun: boolean;
+  /** Stopped exactly at its out-point; the timeline treats it as finished. */ done?: boolean; stop?: unknown };
+export type Timers = { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
+const realTimers: Timers = { set: (fn, ms) => setTimeout(fn, ms), clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) };
+/** How close to a cut (wall seconds) the exact stop is scheduled; a frame tick can be later than that. */
+const STOP_AHEAD = 0.3;
 export type PlaybackState = "paused" | "preparing" | "playing" | "seeking" | "error";
 
 /** Audio is the clock while audible media is active. Wall time only drives gaps.
@@ -41,7 +46,20 @@ export class PlaybackTransport {
   private leader = "";
   private generation = 0;
   private entries = new Map<string, Entry>();
-  constructor(private runs: AudioRun[], private create: (assetId: string) => AudioMedia, private release: (media: AudioMedia) => void) {}
+  constructor(private runs: AudioRun[], private create: (assetId: string) => AudioMedia, private release: (media: AudioMedia) => void, private timers: Timers = realTimers) {}
+  /** Silence a source at its out-point. A frame tick can come 20–80 ms late (more at 1.5×), which let the
+   * next word in the source (cut from the edit) play before the cut. */
+  private finish(entry: Entry) {
+    if (entry.stop !== undefined) { this.timers.clear(entry.stop); entry.stop = undefined; }
+    if (entry.done) return;
+    entry.done = true;
+    if (entry.media.setGain) entry.media.setGain(0); else entry.media.volume = 0;
+    entry.media.pause();
+  }
+  private settle(entry: Entry) {
+    if (entry.stop !== undefined) this.timers.clear(entry.stop);
+    entry.stop = undefined; entry.done = false;
+  }
 
   start(time: number, rate: number, now: number) {
     this.pause();
@@ -52,7 +70,7 @@ export class PlaybackTransport {
   pause() {
     this.generation++;
     this.running = false; this.leader = ""; this.state = "paused";
-    for (const entry of this.entries.values()) { entry.media.pause(); entry.started = false; entry.begun = false; }
+    for (const entry of this.entries.values()) { entry.media.pause(); entry.started = false; entry.begun = false; this.settle(entry); }
   }
   dispose() { this.pause(); for (const e of this.entries.values()) this.release(e.media); this.entries.clear(); }
   private entry(run: AudioRun) {
@@ -71,7 +89,7 @@ export class PlaybackTransport {
     const upcoming = this.runs.filter(r => r.start > this.position && r.start < this.position + 2).slice(0, 2);
     const retained = new Set([...active, ...upcoming].map(r => r.id));
     for (const [id, entry] of this.entries) {
-      if (!retained.has(id)) { entry.media.pause(); this.release(entry.media); this.entries.delete(id); }
+      if (!retained.has(id)) { this.settle(entry); entry.media.pause(); this.release(entry.media); this.entries.delete(id); }
     }
     const entries = active.map(r => this.entry(r));
     const warm = upcoming.map(run => this.entry(run));
@@ -79,7 +97,7 @@ export class PlaybackTransport {
     for (const entry of [...entries, ...warm]) {
       const { media, run } = entry;
       if (media.error) { this.fail(media.error.message || "Audio could not load."); return this.position; }
-      if (media.readyState < 1) continue;
+      if (media.readyState < 1 || entry.done) continue;
       const gain=Math.max(0,run.volume*envelopeGain(this.position-run.start,run.end-run.start,run.fadeIn,run.fadeOut)*resolvedGain(this.position-run.start,run.gainEnvelopes));
       if(media.setGain)media.setGain(gain);else media.volume=Math.min(1,gain);
       if (!entry.positioned) {
@@ -119,9 +137,19 @@ export class PlaybackTransport {
           this.fail(`Audio playback failed: ${String(error)}`);
       });
     }
-    leader.begun ||= leader.media.currentTime > leader.origin + 0.001 || leader.media.ended;
+    for (const entry of entries) {
+      if (!entry.started || entry.done) continue;
+      const out = entry.run.source + (entry.run.end - entry.run.start) * entry.run.speed;
+      const left = (out - entry.media.currentTime) / Math.max(0.01, entry.run.speed * this.rate);
+      if (left <= 0.002) this.finish(entry);
+      else if (left < STOP_AHEAD && entry.stop === undefined) {
+        const generation = this.generation;
+        entry.stop = this.timers.set(() => { entry.stop = undefined; if (generation === this.generation && this.running) this.finish(entry); }, Math.max(0, left * 1000 - 2));
+      }
+    }
+    leader.begun ||= leader.media.currentTime > leader.origin + 0.001 || leader.media.ended || !!leader.done;
     this.state = leader.begun ? "playing" : "preparing";
-    const source = leader.media.ended ? leader.run.end : leader.run.start + (leader.media.currentTime - leader.run.source) / leader.run.speed;
+    const source = leader.media.ended || leader.done ? leader.run.end : leader.run.start + (leader.media.currentTime - leader.run.source) / leader.run.speed;
     this.position = Math.max(this.position, Math.min(leader.run.end, source));
     return this.position;
   }
