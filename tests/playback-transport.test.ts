@@ -99,8 +99,12 @@ test("a source stops exactly at its out-point even when the next frame tick is l
   media[0].time = 623.5; t.tick(1260);
   assert.equal(pending.length, 1, "the stop is scheduled ahead of the cut");
   assert.ok(Math.abs(pending[0].ms - ((623.686 - 623.5) / 1.5 * 1000 - 2)) < 1);
+  // If the audio is behind (it started late), the timer waits for the rest instead of clipping the word.
+  media[0].time = 623.6; pending.shift()!.fn();
+  assert.equal(media[0].volume, 1); assert.equal(pending.length, 1, "re-armed for the remaining 86 ms");
+  assert.ok(Math.abs(pending[0].ms - ((623.686 - 623.6) / 1.5 * 1000 - 2)) < 1);
   // The frame loop stalls; the timer fires on time and silences the source before "so" at 623.74.
-  media[0].time = 623.684; pending[0].fn();
+  media[0].time = 623.685; pending.shift()!.fn();
   assert.equal(media[0].volume, 0); assert.ok(media[0].pauses >= 1);
   // The late tick still moves the timeline across the cut, and the paused source never resumes.
   const plays = media[0].plays;
