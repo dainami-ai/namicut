@@ -3228,7 +3228,8 @@ function Preview({
     if (!active) continue;
     const track = project.tracks.find((t) => t.id === original.trackId);
     const asset = project.assets.find((a) => a.id === original.assetId);
-    if (track?.hidden || asset?.kind !== "video") continue;
+    // A graphic (default player) holds the outgoing graphic on its lane the same way, until its first frame is drawn.
+    if (track?.hidden || (asset?.kind !== "video" && !(original.motionId && experimentalMotionPlayer))) continue;
     activeVideoByTrack.set(original.trackId, {
       clip: original,
       runKey: runKeys.get(original.id) ?? original.id,
@@ -3244,7 +3245,7 @@ function Preview({
         !cur ||
         readyRuns.current.has(cur.runKey) ||
         cur.runKey === held.runKey ||
-        now - held.startedAt > 2000
+        now - held.startedAt > (held.clip.motionId ? 1200 : 2000)
       ) {
         heldByTrack.current.delete(trackId);
       } else if (held.incomingKey !== cur.runKey) {
@@ -3287,6 +3288,7 @@ function Preview({
   }
   for (const original of baseClips) {
     const rk = runKeys.get(original.id) ?? original.id;
+    if (usedRunKeys.has(rk)) continue; // an outgoing graphic that is being held
     entries.push({ role: "base", clip: original, runKey: rk });
     usedRunKeys.add(rk);
   }
@@ -3297,10 +3299,14 @@ function Preview({
     usedRunKeys.add(rk);
   }
   const trackOrder = new Map(project.tracks.map((t, i) => [t.id, i]));
+  const clipOrder = new Map(project.clips.map((c, i) => [c.id, i]));
   const roleOrder = { held: 0, base: 1, upcoming: 2 } as const;
+  // Lane, then the clip's place in the project: a graphic keeps its place when it turns held, because moving
+  // its frame in the page would reload it.
   entries.sort(
     (a, b) =>
       (trackOrder.get(a.clip.trackId) ?? 0) - (trackOrder.get(b.clip.trackId) ?? 0) ||
+      (clipOrder.get(a.clip.id) ?? 0) - (clipOrder.get(b.clip.id) ?? 0) ||
       roleOrder[a.role] - roleOrder[b.role],
   );
 
@@ -3325,7 +3331,7 @@ function Preview({
         const warmLayer =
           entry.role === "upcoming" ||
           waitingForHold ||
-          (experimentalMotionPlayer && !!m && !active);
+          (experimentalMotionPlayer && !!m && !active && entry.role !== "held");
         const key = layerKey(entry.runKey, c.id, keys);
         const mediaTime =
           entry.role === "upcoming"
@@ -3355,9 +3361,10 @@ function Preview({
                 clipId={c.id}
                 suspended={suspended}
                 motion={m}
-                time={motionPreviewTime(c, time)}
-                playing={playing && visible}
+                time={motionPreviewTime(c, waitingForHold ? c.start : evalTime)}
+                playing={playing && visible && entry.role === "base"}
                 rate={(c.speed ?? 1) * previewRate}
+                onStatus={(status) => onMediaReady(entry.runKey, status.kind === "ready")}
               /> : <MotionFrame
                 clipId={c.id}
                 motion={m}

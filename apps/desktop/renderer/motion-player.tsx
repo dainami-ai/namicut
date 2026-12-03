@@ -7,7 +7,19 @@ export function MotionPlayer(props: PreviewState & { onStatus?: (status: Preview
   const host = useRef<HTMLDivElement>(null);
   const session = useRef<MotionPreviewSession | null>(null);
   const [status, setStatus] = useState<PreviewStatus>({ kind: "loading", retained: false });
-  useEffect(()=>{props.onStatus?.(status);},[status,props.onStatus]);
+  const onStatus = useRef(props.onStatus);
+  onStatus.current = props.onStatus;
+  useEffect(() => { onStatus.current?.(status); }, [status]);
+  // The loading card only shows while paused and after a beat: during playback, or for a quick load after a jump,
+  // the layers underneath (or the held outgoing graphic) stay on screen instead of a dark flash.
+  const [slow, setSlow] = useState(false);
+  const waiting = status.kind === "loading" || status.kind === "updating";
+  useEffect(() => {
+    setSlow(false);
+    if (!waiting || props.playing) return;
+    const timer = setTimeout(() => setSlow(true), 400);
+    return () => clearTimeout(timer);
+  }, [waiting, props.playing]);
   useEffect(() => {
     const controller = new MotionPreviewSession((motion, receive) => {
       const p = new HyperframesPlayer();
@@ -63,7 +75,7 @@ export function MotionPlayer(props: PreviewState & { onStatus?: (status: Preview
   return <div className="motion-player" data-review-motion={props.time} data-review-parameters={JSON.stringify(props.motion.parameters)} data-state={status.kind} data-load-ms={status.loadMs} data-swap-ms={status.swapMs}
     style={{ position: "relative", width: "100%", height: "100%" }}>
     <div ref={host} style={{ position: "absolute", inset: 0 }} />
-    {status.kind !== "ready" && <div role={status.kind === "error" ? "alert" : "status"}
+    {(status.kind === "error" || (waiting && slow)) && <div role={status.kind === "error" ? "alert" : "status"}
       style={{ position: "absolute", ...(status.retained ? { bottom: 8, left: 8, right: 8, borderRadius: 6 } : { inset: 0 }), display: "grid", placeItems: "center", padding: 12, color: "white", background: "#16181ee8", fontSize: 12 }}>{message}</div>}
   </div>;
 }
