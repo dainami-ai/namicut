@@ -56,6 +56,22 @@ export class PlaybackTransport {
     if (entry.media.setGain) entry.media.setGain(0); else entry.media.volume = 0;
     entry.media.pause();
   }
+  /** Seconds of wall time until `entry` reaches its out-point, from where its audio is now. */
+  private left(entry: Entry) {
+    const out = entry.run.source + (entry.run.end - entry.run.start) * entry.run.speed;
+    return (out - entry.media.currentTime) / Math.max(0.01, entry.run.speed * this.rate);
+  }
+  /** Stop at the out-point. The timer re-checks the audio position when it fires: a source that started late
+   * (its play() was still pending when the timer was set) gets the rest of its time, never a clipped word. */
+  private arm(entry: Entry, generation: number) {
+    const left = this.left(entry);
+    if (left <= 0.002) { this.finish(entry); return; }
+    if (left >= STOP_AHEAD) return;
+    entry.stop = this.timers.set(() => {
+      entry.stop = undefined;
+      if (generation === this.generation && this.running && !entry.done) this.arm(entry, generation);
+    }, Math.max(0, left * 1000 - 2));
+  }
   private settle(entry: Entry) {
     if (entry.stop !== undefined) this.timers.clear(entry.stop);
     entry.stop = undefined; entry.done = false;
@@ -137,16 +153,7 @@ export class PlaybackTransport {
           this.fail(`Audio playback failed: ${String(error)}`);
       });
     }
-    for (const entry of entries) {
-      if (!entry.started || entry.done) continue;
-      const out = entry.run.source + (entry.run.end - entry.run.start) * entry.run.speed;
-      const left = (out - entry.media.currentTime) / Math.max(0.01, entry.run.speed * this.rate);
-      if (left <= 0.002) this.finish(entry);
-      else if (left < STOP_AHEAD && entry.stop === undefined) {
-        const generation = this.generation;
-        entry.stop = this.timers.set(() => { entry.stop = undefined; if (generation === this.generation && this.running) this.finish(entry); }, Math.max(0, left * 1000 - 2));
-      }
-    }
+    for (const entry of entries) if (entry.started && !entry.done && entry.stop === undefined) this.arm(entry, this.generation);
     leader.begun ||= leader.media.currentTime > leader.origin + 0.001 || leader.media.ended || !!leader.done;
     this.state = leader.begun ? "playing" : "preparing";
     const source = leader.media.ended || leader.done ? leader.run.end : leader.run.start + (leader.media.currentTime - leader.run.source) / leader.run.speed;
