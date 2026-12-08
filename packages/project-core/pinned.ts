@@ -151,3 +151,8 @@ export function untagNeedsSync(p: Project, cutId: string) {
     else delete c.needsSync;
   }
 }
+
+/** The main footage track: camera when the project has camera footage, else the screen track. Trims there ripple. */
+export function mainFootageTrack(p: Pick<Project, "clips">) {
+  return p.clips.some((c) => c.trackId === "camera" && c.assetId && !c.motionId) ? "camera" : "video";
+}

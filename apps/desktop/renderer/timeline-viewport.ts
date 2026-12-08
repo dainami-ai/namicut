@@ -8,3 +8,8 @@ export function anchoredZoom(oldZoom: number, nextZoom: number, scrollLeft: numb
   const time = (scrollLeft + x) / oldZoom;
   return { zoom, scrollLeft: Math.max(0, time * zoom - x) };
 }
+/** The playhead line is drawn from this x (the track area starts at 144; its head shows a little to the left). */
+export const PLAYHEAD_CLIP_LEFT = 137;
+/** Back to playhead shows only when the playhead line is not drawn at all. Zooming can leave a fractional scroll,
+ * so a playhead at 00:00 sits at x = 143.5: still on screen. */
+export const playheadOffscreen = (x: number, viewportWidth: number) => x < PLAYHEAD_CLIP_LEFT || x > viewportWidth;

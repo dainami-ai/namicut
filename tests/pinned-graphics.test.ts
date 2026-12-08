@@ -123,9 +123,11 @@ test("an overlay crossing a cut shrinks to one piece and grows back", () => {
 test("trims, speed changes and reordering camera clips move graphics with their words", () => {
   const p = fixture();
   const words = wordsUnder(p);
-  // Left-edge trim of B: its words stay put, so g3 stays put.
+  // Left-edge trim of B ripples: B stays at 10 s, everything after slides 1 s left, g3 stays on w12.
   const trimmed = run(p, { type: "patch", id: "B", value: { start: ticks(11), in: ticks(11), duration: ticks(9) } });
-  assert.deepEqual(at(trimmed, "g3"), [ticks(12), ticks(2)]);
+  assert.deepEqual(at(trimmed, "B"), [ticks(10), ticks(9)]);
+  assert.deepEqual(at(trimmed, "g3"), [ticks(11), ticks(2)]);
+  assert.equal(wordAt(trimmed, ticks(11)), "w12");
   // 2× speed on B: g3 lands on w12 at its new time.
   const fast = run(p, { type: "speed", id: "B", speed: 2, wholeTake: false });
   assert.deepEqual(at(fast, "g3"), [ticks(11), ticks(2)]);
@@ -309,4 +311,81 @@ test("needs sync survives undo, redo and save/reopen", async () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("trimming the main footage ripples: no gap, graphics follow, Bring back at the joint restores it", () => {
+  const p = fixture();
+  const words = wordsUnder(p);
+  // W (or dragging B's end) 2 s shorter: C and its graphic slide left; no gap.
+  const q = run(p, { type: "patch", id: "B", value: { duration: ticks(8) } });
+  assert.equal(q.revision, p.revision + 1, "one undo step");
+  assert.deepEqual(at(q, "B"), [ticks(10), ticks(8)]);
+  assert.deepEqual(at(q, "C"), [ticks(18), ticks(10)]);
+  assert.deepEqual(at(q, "g4"), [ticks(20), ticks(4)]);
+  assert.equal(wordAt(q, ticks(20)), "w22");
+  const seam = cutsAtSeam(q, ticks(18));
+  assert.equal(seam.length, 1, "Bring back is offered at the joint");
+  const r = run(q, { type: "restoreMedia", id: seam[0].id });
+  assert.deepEqual(at(r, "C"), [ticks(20), ticks(10)]);
+  assert.deepEqual(wordsUnder(r), words);
+  // Q (or dragging B's start) 1 s shorter: B stays at 10 s, the rest slides left.
+  const l = run(p, { type: "patch", id: "B", value: { start: ticks(11), in: ticks(11), duration: ticks(9) } });
+  assert.deepEqual(at(l, "B"), [ticks(10), ticks(9)]);
+  assert.deepEqual(at(l, "C"), [ticks(19), ticks(10)]);
+  assert.equal(cutsAtSeam(l, ticks(10)).length, 1);
+});
+
+test("growing a trimmed edge back brings the cut part back; growing into new source opens time", () => {
+  const p = fixture();
+  const shorter = run(p, { type: "patch", id: "B", value: { duration: ticks(8) } });
+  // Drag the end all the way back: same as before the trim, no leftover cut.
+  const back = run(shorter, { type: "patch", id: "B", value: { duration: ticks(10) } });
+  assert.deepEqual(at(back, "B"), [ticks(10), ticks(10)]);
+  assert.deepEqual(at(back, "C"), [ticks(20), ticks(10)]);
+  assert.deepEqual(wordsUnder(back), wordsUnder(p));
+  assert.equal(back.removedMedia?.length ?? 0, 0);
+  assert.equal(back.clips.filter((c) => c.trackId === "camera").length, 3, "one clip again, not two pieces");
+  // Half way back: 1 s returns, 1 s stays a cut at the new joint.
+  const half = run(shorter, { type: "patch", id: "B", value: { duration: ticks(9) } });
+  assert.deepEqual(at(half, "B"), [ticks(10), ticks(9)]);
+  assert.deepEqual(at(half, "C"), [ticks(19), ticks(10)]);
+  assert.equal(cutsAtSeam(half, ticks(19))[0]?.duration, ticks(1));
+  // Left edge shortened, then grown back.
+  const l = run(p, { type: "patch", id: "B", value: { start: ticks(11), in: ticks(11), duration: ticks(9) } });
+  const lBack = run(l, { type: "patch", id: "B", value: { start: ticks(9), in: ticks(10), duration: ticks(10) } });
+  assert.deepEqual(lBack.clips.filter((c) => c.trackId === "camera").map((c) => [c.start, c.in, c.duration]).sort((a, b) => a[0] - b[0]),
+    [[0, 0, ticks(10)], [ticks(10), ticks(10), ticks(10)], [ticks(20), ticks(20), ticks(10)]]);
+  assert.deepEqual(wordsUnder(lBack), wordsUnder(p));
+  // A at 0–10 s grows into source it never used (the camera file is 30 s): B, C and graphics slide right.
+  const a = run(p, { type: "patch", id: "C", value: { duration: ticks(10) } }); // no-op guard
+  assert.deepEqual(at(a, "C"), [ticks(20), ticks(10)]);
+  const shortA = run(p, { type: "patch", id: "A", value: { duration: ticks(9) } });
+  const grownA = run({ ...shortA, removedMedia: [] }, { type: "patch", id: "A", value: { duration: ticks(10) } });
+  assert.deepEqual(at(grownA, "A"), [0, ticks(10)]);
+  assert.deepEqual(at(grownA, "B"), [ticks(10), ticks(10)]);
+  assert.deepEqual(at(grownA, "g3"), [ticks(12), ticks(2)]);
+});
+
+test("trimming graphics, overlays or a non-main lane does not ripple", () => {
+  const p = fixture();
+  const g = run(p, { type: "patch", id: "g2", value: { duration: ticks(1) } });
+  assert.deepEqual(at(g, "g3"), [ticks(12), ticks(2)]);
+  assert.deepEqual(at(g, "C"), [ticks(20), ticks(10)]);
+  const logo = run(p, { type: "patch", id: "logo", value: { start: ticks(16), in: ticks(1), duration: ticks(3) } });
+  assert.deepEqual(at(logo, "C"), [ticks(20), ticks(10)]);
+  // Moving a camera clip away on purpose still leaves a gap.
+  const moved = run(p, { type: "patch", id: "C", value: { start: ticks(25) } });
+  assert.deepEqual(at(moved, "C"), [ticks(25), ticks(10)]);
+});
+
+test("trimming the camera's linked audio ripples too", () => {
+  const p = fixture();
+  const a = clip(p, "A")!;
+  a.linkId = "L";
+  p.clips.push({ ...structuredClone(a), id: "A-mic", trackId: "audio", linkId: "L" });
+  validate(p);
+  const q = run(p, { type: "patch", id: "A-mic", value: { duration: ticks(9) } });
+  assert.deepEqual(at(q, "A"), [0, ticks(9)]);
+  assert.deepEqual(at(q, "A-mic"), [0, ticks(9)]);
+  assert.deepEqual(at(q, "B"), [ticks(9), ticks(10)]);
 });

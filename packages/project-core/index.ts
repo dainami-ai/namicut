@@ -16,8 +16,8 @@ import type { ScreenLookValue, ScreenLookSource } from "./screen-look";
 import { validateGradient } from "./backgrounds";
 export type { Zoom, ZoomStyle } from "./zooms";
 export type { CursorStyle } from "./cursor-data";
-import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
-import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync } from "./pinned";
+import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
+import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -1017,6 +1017,53 @@ function bindCutCaptions(p: Project, lineage: Map<string, string[]>) {
     return result;
   });
 }
+/** Merge `left` with the clip after it when both continue the same recording (all linked sources). */
+function joinClips(p: Project, left: Clip, lineage?: Map<string, string[]>) {
+  const pairs = joinPairs(p, left);
+  assert(pairs, "Only clips that continue the same recording can be joined");
+  const gone = new Map(pairs.map(([l, r]) => [r.id, l]));
+  for (const [l, r] of pairs) { l.duration += r.duration; lineage?.set(r.id, [l.id]); }
+  p.clips = p.clips.filter((c) => !gone.has(c.id));
+  for (const cue of p.captions || []) {
+    const l = cue.clipId ? gone.get(cue.clipId) : undefined;
+    if (l) { cue.clipId = l.id; cue.instanceId = l.instanceId; }
+  }
+}
+/** Ripple trim of a main-footage clip edge by `delta` (start edge: + shortens; end edge: − shortens). Shortening is a
+ * ripple cut of the trimmed part. Growing opens time at the edge; if a cut made at that joint continues this clip's
+ * source, it is brought back first and the unwanted rest cut again, so graphics and Bring back stay right. */
+function rippleTrim(p: Project, c: Clip, group: Clip[], edge: "start" | "end", delta: number) {
+  const rate = (v: Clip) => v.speed ?? 1;
+  const end = c.start + c.duration;
+  if (edge === "end" && delta < 0) return cut(p, end + delta, end, true);
+  if (edge === "start" && delta > 0) return cut(p, c.start, c.start + delta, true);
+  const grow = Math.abs(delta), at = edge === "end" ? end : c.start;
+  const record = (p.removedMedia || []).find((r) => !r.parentId && r.ripple && !r.joinConflict && Math.abs(r.at - at) <= 2 &&
+    r.clips.some((s) => s.assetId === c.assetId && !s.motionId && (edge === "end"
+      ? s.start === 0 && Math.abs(s.in - (c.in + Math.round(c.duration * rate(c)))) <= 2
+      : s.start + s.duration === r.duration && Math.abs(s.in + Math.round(s.duration * rate(s)) - c.in) <= 2)));
+  if (record) {
+    const length = record.duration, before = new Set(p.clips.map((x) => x.id));
+    restoreMedia(p, record.id);
+    const back = p.clips.find((x) => !before.has(x.id) && x.assetId === c.assetId && !x.motionId && x.trackId === c.trackId);
+    // Keep only `grow` of what came back, next to the clip (the rest stays a cut at the new joint).
+    if (grow < length) {
+      if (edge === "end") cut(p, at + grow, at + length, true);
+      else cut(p, at, at + length - grow, true);
+    }
+    // The clip and what came back are one recording again: merge them.
+    const first = p.clips.find((x) => x.id === (edge === "end" ? c.id : back?.id));
+    if (first && joinPairs(p, first)) joinClips(p, first);
+    const now = p.clips.find((x) => x.id === (edge === "start" && first ? first.id : c.id)) ?? first;
+    if (grow > length && now) rippleTrim(p, now, linkedClips(p, now), edge, edge === "end" ? grow - length : length - grow);
+    return;
+  }
+  rippleInsert(p, at, grow, new Set(group.map((v) => v.id)), edge === "end");
+  for (const v of group) {
+    if (edge === "start") v.in -= Math.round(grow * rate(v));
+    v.duration += grow;
+  }
+}
 function cut(p: Project, start: number, end: number, ripple: boolean) {
   assert(time(start) && time(end) && end > start, "Invalid cut range");
   // Graphics/overlays (and, in a ripple cut, layout sections) are pinned to their words: kept whole or shrunk to one
@@ -1230,6 +1277,8 @@ export function apply(
   const followsFootage = ["patch", "speed", "moveTake", "split", "remove", "removeTrack", "join"].includes(command.type);
   const beforePinned = followsFootage ? { clips: beforeClips, captions: copy(p.captions), layouts: copy(p.layouts) } : undefined;
   const captionLineage = new Map<string, string[]>();
+  /** A ripple trim already moved captions, graphics and layouts (like a cut); the follow-up passes must not again. */
+  let rippled = false;
   switch (command.type) {
     case "guidanceSelect":
       p.library = { ...p.library };
@@ -1931,6 +1980,10 @@ export function apply(
       assert(!command.value.punch || c.trackId !== "video", "Punch in was replaced by zooms: use zoomAdd or zoomAuto");
       const group = linkedClips(p, c),
         value = { ...command.value };
+      // Trimming the main footage (or its linked audio) ripples like CapCut: later clips slide to close or open the
+      // gap, graphics follow their words, and a shortened edge is a cut that Bring back can restore.
+      const main = mainFootageTrack(p);
+      const ripple = group.some((v) => v.trackId === main && v.assetId && !v.motionId);
       const moving =
         value.start !== undefined &&
         value.in === undefined &&
@@ -1951,16 +2004,18 @@ export function apply(
         const requested = value.start - c.start;
         const lower = Math.max(
           ...group.map((v) =>
-            Math.max(-v.start, -Math.floor(v.in / (v.speed ?? 1))),
+            Math.max(ripple ? -Infinity : -v.start, -Math.floor(v.in / (v.speed ?? 1))),
           ),
         );
         const upper = Math.min(...group.map((v) => v.duration - 1));
         const delta = Math.max(lower, Math.min(upper, requested));
-        for (const v of group) {
-          v.start += delta;
-          v.in += Math.round(delta * (v.speed ?? 1));
-          v.duration -= delta;
-        }
+        if (ripple && delta) { rippleTrim(p, c, group, "start", delta); rippled = true; }
+        else
+          for (const v of group) {
+            v.start += delta;
+            v.in += Math.round(delta * (v.speed ?? 1));
+            v.duration -= delta;
+          }
         delete value.start;
         delete value.in;
         delete value.duration;
@@ -1982,11 +2037,13 @@ export function apply(
           }),
         );
         const delta = Math.max(lower, Math.min(upper, requested));
-        for (const v of group) v.duration += delta;
+        if (ripple && delta) { rippleTrim(p, c, group, "end", delta); rippled = true; }
+        else for (const v of group) v.duration += delta;
         delete value.duration;
       }
       delete value.needsSync;
-      Object.assign(c, value);
+      // A ripple trim rebuilds the clip list; apply the rest of the patch to the clip as it is now.
+      Object.assign(p.clips.find((x) => x.id === c.id) ?? c, value);
       break;
     }
     case "remove":
@@ -2004,15 +2061,7 @@ export function apply(
     case "join": {
       const left = p.clips.find((c) => c.id === command.id);
       assert(left, "Clip not found");
-      const pairs = joinPairs(p, left);
-      assert(pairs, "Only clips that continue the same recording can be joined");
-      const gone = new Map(pairs.map(([l, r]) => [r.id, l]));
-      for (const [l, r] of pairs) { l.duration += r.duration; captionLineage.set(r.id, [l.id]); }
-      p.clips = p.clips.filter((c) => !gone.has(c.id));
-      for (const cue of p.captions || []) {
-        const l = cue.clipId ? gone.get(cue.clipId) : undefined;
-        if (l) { cue.clipId = l.id; cue.instanceId = l.instanceId; }
-      }
+      joinClips(p, left, captionLineage);
       break;
     }
     case "cutRange":
@@ -2281,11 +2330,11 @@ export function apply(
       "split",
       "moveTake",
       "duplicate",
-    ].includes(command.type)
+    ].includes(command.type) && !rippled
   )
     remapSourceCaptions(p, beforeClips, captionLineage);
-  if (beforePinned) followFootage(beforePinned, p, captionLineage);
-  if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type))
+  if (beforePinned && !rippled) followFootage(beforePinned, p, captionLineage);
+  if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type) && !rippled)
     relocateDeletedJoins(p,beforeClips);
   remapReviews(project, p, captionLineage, command.type);
   p.revision++;

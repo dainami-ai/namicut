@@ -254,3 +254,30 @@ export function validateRemovedMedia(p: Project) {
       throw new Error("Invalid nested deleted section");
   }
 }
+
+/** Open `length` of time at `at` (a main-footage clip edge growing). Later items slide right; graphics and overlays
+ * crossing `at` stay whole, layout sections crossing it grow, other footage crossing it splits. `skip` clips are the
+ * growing clip and its linked sources (the caller sizes them). Cut records at the joint move with it when
+ * `recordsAtJoint` (right edge); a left edge keeps the joint before the clip where it is. */
+export function rippleInsert(p: Project, at: number, length: number, skip: Set<string>, recordsAtJoint: boolean) {
+  const lineage = new Map<string, string[]>(), links = new Map<string, string>();
+  const graphicLane = (c: Clip) => p.tracks.find(t => t.id === c.trackId)?.kind === "motion";
+  p.clips = p.clips.flatMap(c => {
+    if (skip.has(c.id) || c.start + c.duration <= at) return [c];
+    if (c.start >= at) return [{ ...c, start: c.start + length }];
+    if (graphicLane(c)) return [c];
+    if (c.linkId && !links.has(c.linkId)) links.set(c.linkId, id());
+    const right = { ...clone(c), id: id(), start: at + length,
+      in: c.in + Math.round((at - c.start) * (c.speed ?? 1)), duration: c.start + c.duration - at,
+      linkId: c.linkId ? links.get(c.linkId) : c.linkId };
+    lineage.set(c.id, [c.id, right.id]);
+    return [{ ...c, duration: at - c.start }, right];
+  });
+  p.captions = (p.captions || []).map(c => c.start >= at ? { ...c, start: c.start + length } : c);
+  p.layouts = (p.layouts || []).map(l => l.start >= at ? { ...l, start: l.start + length }
+    : l.start + l.duration > at ? { ...l, duration: l.duration + length } : l);
+  p.comments = p.comments.map(c => c.time >= at ? { ...c, time: c.time + length } : c);
+  for (const r of p.removedMedia || [])
+    if (!r.parentId && (r.at > at || (recordsAtJoint && r.at === at))) r.at += length;
+  bindCaptions(p, lineage);
+}

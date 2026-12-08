@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { audioRuns, PlaybackTransport, type AudioMedia, type AudioRun } from "../apps/desktop/renderer/playback-transport";
-import { anchoredZoom } from "../apps/desktop/renderer/timeline-viewport";
+import { anchoredZoom, playheadOffscreen } from "../apps/desktop/renderer/timeline-viewport";
 import { createProject, fullRect, ticks } from "../packages/project-core/index";
 class FakeAudio implements AudioMedia {
   time = 0; writes: number[] = []; playbackRate = 1; volume = 1; readyState = 4;
@@ -115,4 +115,13 @@ test("a source stops exactly at its out-point even when the next frame tick is l
   t.start(0.5, 1, 2000); t.tick(2000); t.tick(2016);
   const again = media.slice(before).find(m => m.writes.includes(622.186))!;
   assert.ok(again, "clip A is loaded again at its seek point"); assert.equal(again.volume, 1); assert.equal(again.plays, 1);
+});
+
+test("Back to playhead shows only when the playhead line is off screen", () => {
+  // 00:00 with a half-pixel scroll left by zooming: the line is drawn at the left edge, so no pill.
+  assert.equal(playheadOffscreen(144 - 0.5, 1200), false);
+  assert.equal(playheadOffscreen(144, 1200), false);
+  assert.equal(playheadOffscreen(1200, 1200), false);
+  assert.equal(playheadOffscreen(130, 1200), true);
+  assert.equal(playheadOffscreen(1201, 1200), true);
 });

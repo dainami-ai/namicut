@@ -7,7 +7,7 @@ import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
 import type { ReviewNote, ReviewCapture } from "../../../packages/project-core/review";
 import { audioRuns, PlaybackTransport } from "./playback-transport";
-import { anchoredZoom } from "./timeline-viewport";
+import { anchoredZoom, playheadOffscreen, PLAYHEAD_CLIP_LEFT } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
@@ -2958,13 +2958,13 @@ function App() {
               </div>
               </div>
             </div>}
-            <div className="timeline-playhead-layer" style={{clipPath: "inset(0 0 0 137px)", width: timelineViewportWidth}} aria-hidden="true">
+            <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${PLAYHEAD_CLIP_LEFT}px)`, width: timelineViewportWidth}} aria-hidden="true">
               <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>
               {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineScrollLeft - 1}} />}
             </div>
             {p && (() => {
               const x = 144 + seconds(time) * zoom - timelineScrollLeft;
-              if (x >= 144 && x <= timelineViewportWidth) return null;
+              if (!playheadOffscreen(x, timelineViewportWidth)) return null;
               const right = x > timelineViewportWidth;
               return (
                 <button className="playhead-pill timeline-pill"
