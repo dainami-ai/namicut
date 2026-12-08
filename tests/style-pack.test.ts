@@ -96,7 +96,7 @@ const candyLook = {
   schema: "namicut.screen-look/1", id: "candy-screen", version: "1.0.0",
   apply: {
     layoutStyle: { padding: 0.022, cameraShape: "rounded", cameraSize: 1.2, screenRadius: 0.0073, cameraRadius: 0.13, bubbleAt: { x: 1, y: 0.923 }, bubbleMargin: 0.014 },
-    gradient: { type: "radial", angle: 0, center: { x: 0.85, y: 0 }, stops: [{ color: "#FA3F22", position: 0 }, { color: "#FC543C", position: 0.15 }, { color: "#F98A56", position: 0.3 }, { color: "#FB216C", position: 0.85 }, { color: "#9D128B", position: 1 }] },
+    gradient: { type: "radial", angle: 0, center: { x: 0.85, y: 0 }, stops: [{ color: "#3355FF", position: 0 }, { color: "#4466FF", position: 0.15 }, { color: "#6688FF", position: 0.3 }, { color: "#2233AA", position: 0.85 }, { color: "#111155", position: 1 }] },
     zoomStyle: { defaultLevel: 1.4, shrinkCamera: false },
   },
 };
@@ -128,7 +128,7 @@ test("screen look: invalid values are refused", () => {
   assert.throws(() => apply(p, bad({ unknownThing: 1 }), p.revision), /Invalid layout style/);
 });
 
-test("screen look: Neon Candy geometry matches her measured frame at 4K", () => {
+test("screen look: bubble geometry matches a measured reference frame at 4K", () => {
   const W = 3840, H = 2160, style: any = candyLook.apply.layoutStyle;
   const f = computeLayout("bubble", {}, style, W, H, { screen: 1.6 });
   const near = (a: number, b: number, tol: number, what: string) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);

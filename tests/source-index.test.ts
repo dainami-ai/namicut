@@ -48,7 +48,7 @@ test("source index: the moment a line appears beats window chrome that shows it 
 
 test("source index: a short clip where the line stays on screen is still one strong hit", () => {
   const frames = Array.from({ length: 13 }, (_, i) => ({
-    t: i * 2 * S, thumb: `${i}.jpg`, lines: i >= 2 ? [line("Open IDE"), line("Set up my brand")] : [line("Hey Calvin, what should we build today?")],
+    t: i * 2 * S, thumb: `${i}.jpg`, lines: i >= 2 ? [line("Open IDE"), line("Set up my brand")] : [line("Hey Sam, what should we build today?")],
   }));
   const [hit] = searchIndexes([index("clip", "Set up brand", frames)], "set up my brand");
   assert.equal(hit.start, 4 * S);

@@ -203,7 +203,7 @@ test("parts display: extracts merged sections, script first words, B-roll notes,
         rows: [
           ["Section", "Script", "Brolls"],
           ["Intro", "Gemini Neon has been blowing up on the internet.", "-Graphic showing benchmarks\n-Screen rec of animations"],
-          ["", "...my name is Sabrina and I've used AI to grow my brand.", "-Overlay of 3 million followers"],
+          ["", "...my name is Sam and I've used AI to grow my brand.", "-Overlay of 3 million followers"],
           ["Setup", "All right, before we get into the workflow.", "-Screen rec of Gemini account"],
         ],
         rowIds: ["r1", "r2", "r3"],
@@ -237,7 +237,7 @@ test("parts display: extracts merged sections, script first words, B-roll notes,
   assert.equal(d2.section, "Intro");
   assert.equal(d2.showSection, false);
   // Repeating section falls back to first words on the lane so segments stay distinct
-  assert.match(d2.label, /^\.\.\.my name is Sabrina/);
+  assert.match(d2.label, /^\.\.\.my name is Sam/);
   assert.deepEqual(d2.pageNotes, ["-Overlay of 3 million followers"]);
 
   const d3 = partDisplay(p3, page, d2.section);

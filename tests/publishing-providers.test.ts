@@ -52,23 +52,23 @@ const payload = (when: string | null = WHEN): ReviewPayload => ({
   ],
 });
 const up: ProviderSender = {
-  kind: "upload-post", name: "Upload-Post", profile: "calvin", apps: ["youtube", "tiktok", "facebook"],
-  targets: { youtube: { account: "UC1", label: "@calvin" }, tiktok: { account: "tt1", label: "@calvin" }, facebook: { account: "fb1", label: "Calvin", page: "pg1", pageLabel: "Calvin AI" } },
+  kind: "upload-post", name: "Upload-Post", profile: "sam", apps: ["youtube", "tiktok", "facebook"],
+  targets: { youtube: { account: "UC1", label: "@sam" }, tiktok: { account: "tt1", label: "@sam" }, facebook: { account: "fb1", label: "Sam", page: "pg1", pageLabel: "Sam AI" } },
 };
 const bl: ProviderSender = {
   kind: "blotato", name: "Blotato", apps: ["youtube", "tiktok", "facebook"],
-  targets: { youtube: { account: "8348", label: "Calvin Hia (Tester1)" }, tiktok: { account: "11338", label: "tester" }, facebook: { account: "6606", label: "fb", page: "777", pageLabel: "Page" } },
+  targets: { youtube: { account: "1001", label: "Sam Tester" }, tiktok: { account: "1002", label: "tester" }, facebook: { account: "1003", label: "fb", page: "777", pageLabel: "Page" } },
 };
 const vault: Vault = { available: () => true, encrypt: (s) => Buffer.from([...Buffer.from(s)].map((b) => b ^ 0x5a)), decrypt: (b) => Buffer.from([...b].map((x) => x ^ 0x5a)).toString() };
 
 /* ---------- Upload-Post ---------- */
 
 const profile = (tiktokExpired = false) => ({
-  username: "calvin", display_name: "Calvin",
+  username: "sam", display_name: "Sam",
   social_accounts: {
-    youtube: { username: "UC1", handle: "calvin", display_name: "Calvin" },
-    tiktok: { username: "tt1", handle: "calvin.tt", display_name: "Calvin", ...(tiktokExpired ? { reauth_required: true } : {}) },
-    facebook: { username: "fb1", display_name: "Calvin" }, instagram: "",
+    youtube: { username: "UC1", handle: "sam", display_name: "Sam" },
+    tiktok: { username: "tt1", handle: "sam.tt", display_name: "Sam", ...(tiktokExpired ? { reauth_required: true } : {}) },
+    facebook: { username: "fb1", display_name: "Sam" }, instagram: "",
   },
 });
 function uploadPostRoute(o: { tiktokExpired?: boolean; upload?: (r: Req) => Ans; status?: (r: Req) => Ans } = {}) {
@@ -77,9 +77,9 @@ function uploadPostRoute(o: { tiktokExpired?: boolean; upload?: (r: Req) => Ans;
     const u = new URL(r.url, "http://x");
     if (u.pathname === "/uploadposts/me") return { body: { success: true, plan: "Basic" } };
     if (u.pathname === "/uploadposts/users") return { body: { success: true, profiles: [profile(o.tiktokExpired)] } };
-    if (u.pathname === "/uploadposts/users/calvin") return { body: { success: true, profile: profile(o.tiktokExpired) } };
+    if (u.pathname === "/uploadposts/users/sam") return { body: { success: true, profile: profile(o.tiktokExpired) } };
     if (u.pathname === "/uploadposts/users/gone") return { status: 404, body: { success: false, message: "Profile not found" } };
-    if (u.pathname === "/uploadposts/facebook/pages") return { body: { success: true, pages: [{ id: "pg1", name: "Calvin AI" }] } };
+    if (u.pathname === "/uploadposts/facebook/pages") return { body: { success: true, pages: [{ id: "pg1", name: "Sam AI" }] } };
     if (u.pathname === "/upload" && r.method === "POST") return o.upload?.(r) ?? (r.form?.get("scheduled_date") ? { status: 202, body: { success: true, job_id: "job-9", scheduled_date: r.form.get("scheduled_date") } } : { body: { success: true, request_id: r.form?.get("request_id") } });
     if (u.pathname === "/uploadposts/status") return o.status?.(r) ?? { body: { status: "pending", results: [] } };
     return { status: 404, body: { message: "no route" } };
@@ -93,9 +93,9 @@ test("Upload-Post connect: a bad key in plain words; a good key loads profiles, 
   assert.match(bad.error!, /refused the key/);
   const ok = await connect("upload-post", "good-key", { base: m.base });
   assert.equal(ok.ok, true);
-  assert.deepEqual(ok.profiles, [{ id: "calvin", label: "Calvin" }]);
-  assert.deepEqual(ok.accounts.map((a) => [a.app, a.label, !!a.expired]), [["youtube", "@calvin", false], ["tiktok", "@calvin.tt", true], ["facebook", "Calvin", false]]);
-  assert.deepEqual(ok.accounts.find((a) => a.app === "facebook")!.pages, [{ id: "pg1", label: "Calvin AI" }]);
+  assert.deepEqual(ok.profiles, [{ id: "sam", label: "Sam" }]);
+  assert.deepEqual(ok.accounts.map((a) => [a.app, a.label, !!a.expired]), [["youtube", "@sam", false], ["tiktok", "@sam.tt", true], ["facebook", "Sam", false]]);
+  assert.deepEqual(ok.accounts.find((a) => a.app === "facebook")!.pages, [{ id: "pg1", label: "Sam AI" }]);
   assert.ok(m.seen.every((r) => r.method === "GET"), "connecting never posts");
 });
 
@@ -109,7 +109,7 @@ test("Upload-Post schedule: one multipart request with the exact fields, video a
   assert.equal(req.headers.authorization, "Apikey good-key");
   assert.equal(req.headers["idempotency-key"], "rev-abc123");
   const form = req.form!;
-  assert.equal(form.get("user"), "calvin");
+  assert.equal(form.get("user"), "sam");
   assert.deepEqual(form.getAll("platform[]"), ["youtube", "facebook"], "expired TikTok isn't sent");
   assert.equal(form.get("youtube_title"), "Claude made me $10K");
   // Multipart text sends line breaks as CRLF (the form-data rule); the lines themselves are kept.
@@ -189,13 +189,13 @@ function blotatoRoute(o: { accounts?: any[]; post?: (r: Req) => Ans; status?: (i
     if (r.headers["blotato-api-key"] !== "good-key") return { status: 401, body: { message: "Invalid API key" } };
     const u = new URL(r.url, "http://x");
     if (u.pathname === "/users/me/accounts") return { body: { items: o.accounts ?? [
-      { id: "8348", platform: "youtube", fullname: "Calvin Hia (Tester1)", username: "tester1" },
-      { id: "11338", platform: "tiktok", fullname: "tester50000k", username: "tester50000k" },
-      { id: "6606", platform: "facebook", fullname: "Calvin", username: "calvin" },
-      { id: "55", platform: "twitter", fullname: "Calvin", username: "calvinx" },
-      { id: "66", platform: "pinterest", fullname: "Calvin", username: "calvinp" },
+      { id: "1001", platform: "youtube", fullname: "Sam Tester", username: "tester1" },
+      { id: "1002", platform: "tiktok", fullname: "tester50000k", username: "tester50000k" },
+      { id: "1003", platform: "facebook", fullname: "Sam", username: "sam" },
+      { id: "55", platform: "twitter", fullname: "Sam", username: "samx" },
+      { id: "66", platform: "pinterest", fullname: "Sam", username: "samp" },
     ] } };
-    if (u.pathname === "/users/me/accounts/6606/subaccounts") return { body: { items: [{ id: "777", accountId: "6606", name: "Calvin AI Page" }] } };
+    if (u.pathname === "/users/me/accounts/1003/subaccounts") return { body: { items: [{ id: "777", accountId: "1003", name: "Sam AI Page" }] } };
     if (u.pathname === "/social/pinterest/boards") return { body: { items: [{ id: "b1", name: "Videos" }] } };
     if (u.pathname === "/media/uploads") { n++; return { status: 201, body: { presignedUrl: `${base}/put/${n}-${r.json.filename}`, publicUrl: `https://database.blotato.io/public/${n}-${r.json.filename}` } }; }
     if (u.pathname === "/posts" && r.method === "POST") return o.post?.(r) ?? { status: 201, body: { postSubmissionId: `sub-${r.json.post.content.platform}`, ...(r.json.scheduledTime ? { scheduledTime: r.json.scheduledTime } : {}) } };
@@ -208,9 +208,9 @@ test("Blotato connect: accounts by app (twitter is X), Facebook Pages and Pinter
   const m = await api(t, blotatoRoute());
   assert.match((await connect("blotato", "nope", { base: m.base })).error!, /Blotato refused the key/);
   const ok = await connect("blotato", "good-key", { base: m.base });
-  assert.deepEqual(ok.accounts.map((a) => [a.app, a.id]), [["youtube", "8348"], ["tiktok", "11338"], ["facebook", "6606"], ["x", "55"], ["pinterest", "66"]]);
-  assert.equal(ok.accounts[0].label, "Calvin Hia (Tester1) (@tester1)");
-  assert.deepEqual(ok.accounts[2].pages, [{ id: "777", label: "Calvin AI Page" }]);
+  assert.deepEqual(ok.accounts.map((a) => [a.app, a.id]), [["youtube", "1001"], ["tiktok", "1002"], ["facebook", "1003"], ["x", "55"], ["pinterest", "66"]]);
+  assert.equal(ok.accounts[0].label, "Sam Tester (@tester1)");
+  assert.deepEqual(ok.accounts[2].pages, [{ id: "777", label: "Sam AI Page" }]);
   assert.deepEqual(ok.accounts[4].pages, [{ id: "b1", label: "Videos" }]);
   assert.ok(m.seen.every((r) => r.method === "GET"), "connecting never posts");
 });
@@ -232,7 +232,7 @@ test("Blotato schedule: presigned upload, then one post per app with scheduledTi
     assert.deepEqual(b.post.content.mediaUrls, [`https://database.blotato.io/public/1-namicut-rev-abc123.mp4`]);
   }
   assert.deepEqual(bodies[0].post, {
-    accountId: "8348",
+    accountId: "1001",
     content: { text: "Line one\nLine two", mediaUrls: ["https://database.blotato.io/public/1-namicut-rev-abc123.mp4"], platform: "youtube" },
     target: { targetType: "youtube", title: "Claude made me $10K", privacyStatus: "private", shouldNotifySubscribers: false, isMadeForKids: false, containsSyntheticMedia: false },
   });
@@ -245,10 +245,10 @@ test("Blotato: a stale account id, a missing Page, a refused field and a dropped
   const f = await files(t);
   let n = 0;
   const m = await api(t, blotatoRoute({
-    accounts: [{ id: "8348", platform: "youtube" }, { id: "6606", platform: "facebook" }],
+    accounts: [{ id: "1001", platform: "youtube" }, { id: "1003", platform: "facebook" }],
     post: (r) => (r.json.post.content.platform === "youtube" ? (n++ === 0 ? { drop: true } : { status: 201, body: { postSubmissionId: "x" } }) : { status: 422, body: { message: "pageId is required" } }),
   }));
-  const r = await deliverProvider({ ...bl, targets: { ...bl.targets, facebook: { account: "6606", label: "fb" } } }, "good-key", payload(null), f, { base: m.base });
+  const r = await deliverProvider({ ...bl, targets: { ...bl.targets, facebook: { account: "1003", label: "fb" } } }, "good-key", payload(null), f, { base: m.base });
   const by = Object.fromEntries(r.posts.map((p) => [p.app, p]));
   assert.match(by.facebook.error!, /Facebook needs a Page\. Pick one in Settings → Publishing → Blotato\. Nothing was posted/);
   assert.match(by.tiktok.error!, /doesn't know that TikTok account any more/);
@@ -288,16 +288,16 @@ test("provider senders: saved only after the key works, the key stays encrypted,
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-prov-store-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   let calls = 0;
-  const fake = (async (kind: string, key: string) => { calls++; return key === "good-key" ? { ok: true, status: 200, ms: 5, accounts: [{ app: "youtube", id: "8348", label: "Tester1" }] } : { ok: false, status: 401, ms: 5, error: "Blotato refused the key.", accounts: [] }; }) as any;
+  const fake = (async (kind: string, key: string) => { calls++; return key === "good-key" ? { ok: true, status: 200, ms: 5, accounts: [{ app: "youtube", id: "1001", label: "Tester1" }] } : { ok: false, status: 401, ms: 5, error: "Blotato refused the key.", accounts: [] }; }) as any;
   const store = new SenderStore(dir, vault, undefined, fake);
-  const raw = { kind: "blotato", name: "Blotato", targets: { youtube: { account: "8348", label: "Tester1" } } };
+  const raw = { kind: "blotato", name: "Blotato", targets: { youtube: { account: "1001", label: "Tester1" } } };
   await assert.rejects(store.save(raw, "good-key"), /Send a test first/);
   const bad = await store.test(raw, "wrong");
   assert.equal(bad.ok, false);
   await assert.rejects(store.save(raw, "wrong"), /Send a test first/);
   const ok = await store.test(raw, "good-key");
   assert.equal(ok.ok, true);
-  assert.deepEqual(ok.found!.accounts.map((a) => a.id), ["8348"]);
+  assert.deepEqual(ok.found!.accounts.map((a) => a.id), ["1001"]);
   const saved = await store.save(raw, "good-key");
   assert.equal(saved.hasKey, true);
   assert.deepEqual(saved.apps, ["youtube"]);
@@ -305,11 +305,11 @@ test("provider senders: saved only after the key works, the key stays encrypted,
   assert.ok(!onDisk.includes("good-key"), "key never in plain text");
   assert.equal(await store.key(saved.id), "good-key");
   // Adding TikTok with the same key needs no new check.
-  const more = await store.save({ ...saved, targets: { ...saved.targets, tiktok: { account: "11338", label: "tt" } }, apps: ["youtube", "tiktok"] });
+  const more = await store.save({ ...saved, targets: { ...saved.targets, tiktok: { account: "1002", label: "tt" } }, apps: ["youtube", "tiktok"] });
   assert.deepEqual(more.apps, ["youtube", "tiktok"]);
   assert.equal(calls, 2);
   // Required picks are enforced on save.
-  assert.throws(() => cleanSender({ kind: "blotato", name: "B", targets: { facebook: { account: "6606", label: "fb" } } }), /Pick the Facebook Page/);
+  assert.throws(() => cleanSender({ kind: "blotato", name: "B", targets: { facebook: { account: "1003", label: "fb" } } }), /Pick the Facebook Page/);
   assert.throws(() => cleanSender({ kind: "upload-post", name: "U", targets: { youtube: { account: "UC1", label: "y" } } }), /Upload-Post profile/);
 });
 

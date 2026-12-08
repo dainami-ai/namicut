@@ -191,15 +191,15 @@ test("parts helpers: computePickClipTiming fits spoken range and clamps speed", 
 test("parts helpers: startEditInstruction names the project, style, parallel workflow and soft defaults", () => {
   const text = startEditInstruction({
     projectId: "proj-123",
-    projectName: "Start a 1 Person Business in 2027",
-    styleName: "Neon Candy",
+    projectName: "My Test Video",
+    styleName: "Sample Style",
     total: 15,
     waiting: 12,
     needsUser: 1,
   });
-  assert.match(text, /Start a 1 Person Business in 2027/);
+  assert.match(text, /My Test Video/);
   assert.match(text, /proj-123/);
-  assert.match(text, /Neon Candy/);
+  assert.match(text, /Sample Style/);
   assert.match(text, /editor_parts_read/);
   assert.match(text, /editor_parts_write/);
   assert.match(text, /editor_part_place/);

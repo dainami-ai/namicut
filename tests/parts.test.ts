@@ -241,7 +241,7 @@ test("parts extract: script table with merged Section cells reuses rowIds", () =
         rows: [
           ["Section", "Script", "Brolls"],
           ["Intro", "Gemini Neon is fast.", "graphic"],
-          ["", "My name is Sabrina.", "shots"],
+          ["", "My name is Sam.", "shots"],
           ["Setup", "Create a Google account.", "screen"],
           ["Empty", "   ", "nothing"],
         ],
@@ -311,7 +311,7 @@ test("parts match: aligns draft to transcript, diffs 3 million -> 4 million, fla
       from: { blockId: "t", rowId: "r1" },
       section: "Intro",
       name: "Intro",
-      text: "My name is Sabrina. I grew my personal brand from 0 to over 3 million followers across all platforms.",
+      text: "My name is Sam. I grew my personal brand from 0 to over 3 million followers across all platforms.",
     },
     {
       id: "t-r2",
@@ -337,7 +337,7 @@ test("parts match: aligns draft to transcript, diffs 3 million -> 4 million, fla
   ];
   const spoken = [
     // Part 1 (0s - ~9s): "over 3" -> "4", "across all platforms" -> "in just under two years"
-    "My name's Sabrina. I grew my personal brand from zero to 4 million followers in just under two years.",
+    "My name's Sam. I grew my personal brand from zero to 4 million followers in just under two years.",
     // Part 3 (~9s - ~22s) with a 15-word ad-libbed new line inside it
     "Type setup contentskills to download it. It's gonna ask you to install some things the first time, so just always click allow and go through that process. Once it's done, open a project pointing at that folder.",
     // Part 4 (~22s - ~32s) with a repeated take

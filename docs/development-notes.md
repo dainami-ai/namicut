@@ -1,0 +1,378 @@
+# NamiCut development notes
+
+Detailed feature notes, limits and history for people working on the code. The short overview is in the
+[README](../README.md).
+
+## Implemented
+
+- Desktop display/window click selection and free-aspect area selection, followed by a live preview.
+- Floating recording bar with elapsed time, pause/resume and Finish; editor/control windows are
+  excluded from display recordings. Completed takes return to their project timeline.
+- Direct canvas move, corner resize (Shift preserves aspect) and drag-to-crop, with reset.
+- Four computed layouts (Screen, Screen + camera, Side by side / Stacked, Camera) for timed sections, with glide transitions, a blue Layout lane at the bottom and separate Canvas backgrounds.
+- 0.25×–4× clip speed with pitch-preserving audio export, speed-aware source trims and transcript cuts.
+- Duplicate clips, frame stepping, range ripple cuts and clearer normalized audio waveforms.
+- Projects home with record, import and blank-project entry points; each video has its own folder.
+- Native live screen/window and optional camera preview before capture, microphone level display,
+  and drag-to-select regions on the desktop. Preview streams do not write recording files.
+- Resizable media, inspector and timeline panels with retained sizes and neutral charcoal styling.
+- Measured source-audio waveforms cached locally; visible waveforms follow each clip's source range.
+- Trim gestures clamp at source limits before preview and commit. Core validation remains strict.
+- Real sandboxed template previews, editable instances and Save as template into a selected folder.
+
+- Native ScreenCaptureKit display/window/region capture, separate screen/system-audio/microphone
+  files, optional AVFoundation camera file, cursor metadata, countdown and pause/resume.
+- Takes with source offsets, imported media, editable custom canvases, fit/crop and clip placement.
+- Drag clips, trim handles or exact source-in/duration fields, split, remove, volume and mute.
+- Word-timed transcription import and bundled local whisper.cpp transcription. Transcript cuts ripple
+  every track while preserving source media. Timing edits follow linked recording sources unless explicitly unlinked.
+- Shared revision-checked command reducer, atomic project saves and session undo/redo.
+- Editable motion compositions using the public HyperFrames paused-timeline seek contract.
+  Live sandboxed previews, parameter editing, pinned template versions and transparent export.
+- Drawn review notes with immutable frame evidence, explicit targets, a movable toolbar and agent packets; local authenticated MCP with scoped editing and inspection tools and shared undo.
+- FFmpeg export with edited video, mixed audio, clip layout and motion compositing.
+
+This is a new implementation. No BaoCut or Borumi implementation code is included.
+The motion adapter implements the public HyperFrames contract; this version does not bundle the
+entire HyperFrames CLI, registry or Studio. Its three examples are original compositions.
+
+## Project files
+
+The app repository is separate from user content. A user-selected workspace contains:
+
+```text
+.nami-editor/workspace.json       Connected library paths
+.nami-editor/projects.json        Stable project IDs → workspace-relative folders
+.nami-editor/catalog.json         App collections (do not move files)
+.nami-editor/layouts.json         User-saved layout presets
+NamiCut Projects/<name>--<short-id>/  Default for new projects
+  project.nami.json               Authoritative editable project
+  publish.nami.json               Local stage, publishing text and optional brief link
+  page.nami.json                  The project Page: free-form blocks and "made for" apps
+  page-files/                     Copies of pictures and files added to the Page
+  publish-files/                  Cover images for the Publishing pack
+  posts.nami.json                 What was sent where, and how it went
+  delivery.nami.json              Versioned export history and explicit final video
+  media/                         Managed copies; original sources preserved
+  recordings/<session>/          Separate native streams and cursor/timing metadata
+  motion/<id>/r<revision>-<hash>/  Legacy pinned editable compositions
+  motion-sources/<package-id>/    Pinned source/dependency manifests
+  motion-assets/<sha256>          Deduplicated project-owned media bytes
+  review/<id>/                   Durable review evidence and immutable agent packets
+  exports/                       Canonical MP4, WAV, M4A, SRT and TXT versions
+  .cache/                        Disposable render work
+```
+
+The JSON project contains stable object IDs, integer microsecond times, source-time transcript
+words, takes, independent tracks, editable compositions, comments and a monotonic revision.
+Canvas dimensions never replace source dimensions. Source files are not trimmed or overwritten.
+Use app/MCP commands for mutations; editing project JSON behind the running app bypasses history.
+
+## Templates and brand material
+
+In Templates, connect a folder. It can contain template packages one level down, or be a package
+itself. `brand.md`, `BRAND.md`, `frame.md`, `design.md` and `usage.md` at that folder's root are read
+as guidance and made available to connected agents. They are guidance, not guaranteed model rules.
+
+A template package has `template.json`, `index.html`, and optional local scripts, CSS, images or
+fonts. Dependencies must stay inside the package. Images/fonts are inlined for isolated playback.
+Network requests are blocked. This original template.json route remains compatible. File-backed graphics saved from the Clip inspector use graphic.json, editable source and hashed local dependencies. Choose current values or source defaults when saving. The saved folder can be connected and inserted into another project without the original source or project. Video dependencies must be replaced with explicit scene slots; this save path rejects them. Scene-template slot creation is not implemented yet. For importing existing nested compositions or media, use Import component or the file-backed agent route described below.
+
+```json
+{
+  "name": "My lower third",
+  "engine": "hyperframes/1",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "durationSeconds": 5,
+  "parameters": {"title": "Your name", "accent": "#ef6461"}
+}
+```
+
+Register a paused timeline in `window.__timelines`. It must implement `seek(seconds)` and should
+implement `time()`. A composition may implement `window.__setParameters(values)` to apply text,
+colours or other controls. Visual state must depend on the supplied time; do not use timers,
+network calls, randomness or autonomous animation. Source and parameters are pinned when inserted.
+
+## Transcription
+
+In Transcript, open Transcribe and select a Whisper model by name. Download it once, then transcribe offline. Multilingual Whisper small is the initial default; a saved choice is retained.
+English and multilingual Whisper options are separate choices. Downloads show progress, support
+cancellation and verify pinned size/SHA-256 before becoming ready. Audio never goes to a transcription
+service. Models live in macOS Application Support/Nami Editor/models/whisper, shared by all projects.
+Existing compatible models in the local HyperFrames cache are discovered without copying or deleting
+them. The app invokes its own bundled whisper.cpp runtime; installing HyperFrames is not required.
+Word timestamps are model estimates and may need manual cleanup. Imported JSON accepts a `words`
+array or Whisper `segments[].words`, with text/word and start/end in seconds.
+
+The right-hand Transcript panel combines audible microphone, system audio and imported clips in timeline order. All audio is selected initially; its menu allows multiple sources together or an individual source. Click a word or pause to seek, drag or Shift-click words to select, and Delete/Backspace to cut the synchronized timeline immediately. A vertical coral dotted join identifies removed media; right-click it in the transcript or timeline to Restore media. Restores survive reopening and preserve unrelated edits. Nested cuts restore the surrounding section first; gaps filled by newer media or join edges moved apart reject restoration rather than overwrite work. Right-click Edit word (or double-click) corrects wording without changing timing. The collapse button closes the transcript toward the right edge, expanding the preview.
+
+Click between words or the pencil to edit display spacing. Space, arrows, Backspace/Delete and Enter edit only whitespace at that caret. Done or Escape exits spacing; Space then plays/pauses from the shared playhead. Display whitespace is saved independently of word text, media and captions, and does not enter exported subtitles or audio. Outside text entry, word/pause selection and the timeline share playback and editing. Timing checks, retranscription and caption creation/update use small top controls and popovers; generated cues can update while preserving manual/legacy captions by default. Explicitly select replacement in the captions popover when required.
+
+Speed changes preserve the selected source interval. Linked sources move, split, trim, duplicate, delete and retime together, preserving recorded offsets. Right-click to unlink or group selected clips. Intact legacy recordings gain links on migration; older takes already split, copied or independently moved remain unlinked to preserve those edits. Transcript words follow edited occurrences, so cutting one repeated take does not cut every copy. Generated captions belong to exact source occurrences and follow moves, splits, trims, speed changes and deletion. Partially cutting a caption preserves its manually edited text; Update captions rebuilds wording from the remaining transcript.
+
+Layouts affect the selected timeline section (see "Layouts" below). Seven entrance presets (fade, four slide directions, two wipes) share preview/export timing. These are clip entrances, not a full between-clip transition editor.
+
+## Agent connection
+
+Open Agents → Manage (or Settings → Agent connections). Turn on agent access, then click Connect on
+Claude Code, Codex, Antigravity, Grok or Kimi. NamiCut lists only apps it finds on this Mac. Connect
+shows exactly what it will add and asks first; it then uses the app's own `mcp add` command
+(`claude`, `codex`, `agy`, `grok`) or, for Kimi, adds one entry to `~/.kimi-code/mcp.json`
+(keeping a `.before-namicut` backup). Nothing else in the app's settings changes. Restart the agent
+app once afterwards. Disconnect removes only that entry. "Any other agent" copies an MCP block to
+paste yourself. Keep NamiCut open. Hosted chat clients cannot use this local connection yet.
+NamiCut changes an agent app's settings only after you click Connect or Disconnect and confirm. The connector runs inside the NamiCut binary in Node mode
+(`ELECTRON_RUN_AS_NODE=1`), so agents need no separate Node install; older `node … mcp.cjs`
+setups keep working. A private connection file contains the random loopback token. Never share it.
+Access you turn on is remembered for that workspace: each launch starts a fresh bridge with a new
+token and rewrites the same connection file, so configured agents reconnect without new setup.
+Quitting removes the file but keeps the choice. Turning access off, or switching workspace, keeps
+it off after restart. While NamiCut is closed, agents get "NamiCut isn't running" instead of a
+network error.
+
+Several agents can work at once. Each connector process is one agent session, named after the
+agent app (Claude Code, Codex, Antigravity, Grok, Kimi or the client's own name). `editor_open`
+and `editor_create` pin a session to a project without changing the user's screen; every project
+tool then targets that project even while the user looks at another one. Project tools accept
+an optional `projectId`; one that differs from the pin is refused instead of silently switching.
+A session that never names a project is pinned once to the project on screen at its first call.
+`editor_show` changes the screen and is meant only for when the user asks. One agent edits a
+project at a time; a second agent gets a clear "being edited by …" error until the first is
+stopped, idle for 10 minutes or closed. The user's own edits are never blocked; agents re-read
+after a "Project changed" error. Edits may carry a one-sentence `summary`; NamiCut keeps a
+per-project change list (`.namicut/changes.json`, last 200 entries, project file unchanged) with
+who changed what and which changes were undone. The Agents tab lists only agents' changes (newest five, "Show all" for the rest), and offers Undo only when the newest change is an agent's, because undo always takes back the newest change. `editor_guide` returns the working rules.
+
+Agents that can run commands but do not speak MCP can use the `namicut` command
+(`NamiCut.app/Contents/Resources/bin/namicut`; the Connect window's "Any other agent" shows the
+exact path): `namicut guide`, `namicut tools`, `namicut call <tool> '<json>'`. It runs with the
+app's own Node runtime and uses the same tools, pins and edit lock. Each call is its own session
+unless `NAMICUT_SESSION` is set, so pass `projectId` on every project call; frame pictures are
+written to a temporary PNG file and its path is printed.
+Each open project has its own undo history, so switching the screen no longer clears it.
+
+`editor_state` supplies the current project, revision, connected library guidance and capabilities.
+Read it before edits. `editor_edit` accepts the commands defined in `packages/project-core/index.ts`.
+Times are integer microseconds; rectangles and comment points use normalized coordinates. Import
+paths are restricted to the selected workspace and explicitly approved asset roots (resolved symlink targets included). Recording permissions and source selection remain
+in the human interface. Every successful mutation is available through the same undo stack.
+
+For a first cut, inspect transcript words, identify explicit source-time ranges to remove, map
+them to the current timeline, and submit `cutWords` or `cutRange`. Never replace the whole timeline
+with an earlier snapshot. Read review comments before revising a composition. If a revision check
+fails, reread the project and adapt the intended edit.
+
+## Visual feedback and agent review
+
+Open **Review → New feedback** to capture the paused, composed picture, including footage, editable motion, captions and layout. New notes target **Whole frame** by default. Selecting a clip is explicit; drawing around an object does not silently identify or target it. A time range is separate from spatial targeting. Use the timeline to choose the captured start frame and enter the range end.
+
+The floating toolbar supports pin, pen, highlighter, arrow, rectangle, colour/stroke width, mark selection/deletion, drawing undo/redo and Clear drawings. Drag its handle or use arrow keys while the handle is focused. Position is remembered on this device, bounded on resize and resettable from the toolbar menu. Drafts stay local across panel navigation/reopening. Save note is the durable project operation.
+
+Saved notes retain the clean PNG, marked PNG, optional crop/reference, normalized editable marks, time/range, target, revision and version history. `review/` contains durable evidence and immutable handoff packets; it is not disposable preview cache. Notes and drawings never enter the video export. Earlier text/pin comments remain available, labelled as having no saved image. Whole-frame notes keep their original timeline time; explicit clip notes follow source time through unambiguous edits. Missing or ambiguous targets require remapping. Range drawings are single-frame evidence, not object tracking; range replay uses the original timeline interval.
+
+**Prepare** packages selected notes and shows their evidence. **Copy brief** copies instructions; **Open folder** exposes the self-contained packet and PNGs for manual attachment. Preparation/copying is not sending, reading or approval. Existing explicitly enabled agent connections can call the following tools (restart an existing MCP bridge process after rebuilding to load the new tool list):
+
+- `editor_review_packet {packetId}` for the saved notes and relevant timeline/transcript context.
+- `editor_review_image {packetId,noteId,kind}` for actual PNG image content (`clean`, `marked`, `crop`, `reference`).
+- `editor_review_frame {noteId,revision}` to draw the current composed result for that note in the background, return the PNG and mark the note Needs your review.
+- `editor_frame {time,revision}` to look at any composed frame.
+
+Agent frames are drawn by a hidden worker with the export engine (footage, layout, graphics, captions), so they work while NamiCut is covered, minimised or showing another video, and never move the user's playhead. Pictures are up to 1600 px on the long edge; on the development Mac a first frame took 1.4–4.8 s and a repeated frame about 0.7–1.2 s, and a frame matched the exported frame at 46 dB PSNR. Frames run one at a time; Stop cancels a stopped agent's waiting frames. The worker keeps copy-on-write copies of a project's frame media under the app profile (`frames/projects/`), which use extra disk space only when the media is on a disk without clone support.
+
+Agents answer a packet with `editor_review_report {revision, packetId?, notes:[{noteId, outcome: addressed|blocked|open, reason?}]}`: addressed notes get a result drawn in the background and become Ready for you; blocked notes need a reason and stay To do with it; open means not done. A chat message saying "done" does not change any note. While an agent holds a packet it has read, its notes show as Working; that state lives with the agent session (not in the project file), so reading notes never changes the project revision, and it ends when the agent answers, is stopped or closes.
+
+Done notes stay Done and Ready notes stay Ready after later edits; they are flagged "changed since" instead of reopening. A changed Ready result must be redrawn before approval. Each note keeps up to ten earlier results. Done notes cannot be prepared again or reported on until the user reopens them.
+
+Only the user accepts a fix, requests another change or reopens it. Agents use the normal revision-checked edit commands and shared undo history; they cannot use `reviewSave`, `reviewStatus` or legacy `resolve` through `editor_edit`. Legacy `comment` remains available for text-only notes. Shared undo reverses the latest command, including note/status commands, rather than selectively reverting an older agent edit over newer changes.
+
+Current limits: notes the user captures are **preview-resolution** pictures of the visible editor, with dimensions recorded. Capture waits for seek readiness and rejects loading/error/stale frames instead of exporting the video. Arbitrary motion-element picking, automatic object tracking, in-app multi-model chat and automatic agent dispatch are not implemented. References are PNG/JPEG/WebP images only. Unreferenced capture files from cancelled drafts or failed saves are currently retained; no automatic evidence cleanup runs. A synthetic 21-minute 48-second project with 192 clips, 5,700 transcript words and 120 review notes was tested on the development Mac. With transcript and Review open, four consecutive 20-second playback samples reached approximately 17.7 ms p95 UI frame intervals after removing repeated deep clip comparisons and shipping the production React runtime. This measures an 80-second section of the long project, not a full-duration endurance or perceptual audio/video certification; broader device testing remains necessary. Test connections do not configure a user's external agent or enable paid generation.
+
+## Boundaries of this development version
+
+- A five-minute four-source capture with five pauses, including rapid pauses, passed on the development Mac: zero writer drops, append failures or backward timestamps. Camera/screen ends differed by 10 microseconds, microphone by 25 microseconds, and system audio ended 16.68 milliseconds earlier. Audio decoded sample counts matched the native clock exactly. This is not an hour-long or perceptual lip-sync certification.
+- The studio offers 24, 30 or 60 FPS screen capture, independently of canvas/export FPS. ScreenCaptureKit is variable-frame-rate: static content and device/load limits can reduce delivered FPS. Camera cadence remains device-controlled. Live previews target up to 30 FPS, with a 1440-pixel maximum edge (camera preview 1280×720), and per-source backpressure prevents a slow renderer from queuing stale frames. The camera records 1920×1080 when the device offers it, otherwise 1280×720 or the device default. The first recording in an empty project sets the canvas size from the screen file (never the camera) and the canvas FPS from the capture FPS. Startup warms devices inside the three-second countdown. Multi-monitor mixed-DPI layouts need broader testing.
+- Undo/redo is session-local. The saved project persists; undo history does not survive restart.
+- No general keyframe UI, nested motion editor, handle-aware between-clip transitions, multi-output variants, publishing, thumbnail generation or analytics yet. Entrance effects are available, not every ChatCut transition.
+- Local profile/settings are implemented; cloud accounts and sign-in are not.
+- Motion renders at export; preview remains live. Background workers use the public HyperFrames engine with two bounded transparent-frame capture sessions, a streamed lossless animation cache, and NamiCut’s isolated seek protocol. Matching previous project caches are reused. New capture caches live in the app profile and are disposable. Source, variables, timing, dependencies, output resolution and runtime changes invalidate the affected animation. Cold exports of animation-heavy shorts can still take minutes; warm exports reuse that work.
+- Compositions must use the documented seek contract. No arbitrary editor HTML or remote assets.
+- Video export uses H.264/AAC; odd output dimensions are padded by one pixel for encoder compatibility. Audio-only WAV/M4A, SRT and TXT outputs are also available.
+- Recorder fragments are retained on failure, but crash-recovery UX is not yet verified.
+- No production signing, notarization, installer, update service or Windows capture implementation.
+
+## Code map
+
+`apps/desktop` owns native windows, IPC, the renderer and local workflow orchestration.
+`native/capture-macos` owns capture only. `packages/project-core` owns schema, commands and storage.
+`packages/motion` owns templates, isolated playback and composition/export adaptation.
+`packages/mcp` owns the agent-facing stdio transport. These boundaries keep future motion work
+independent of capture and prevent model/provider choices from becoming project-format dependencies.
+
+## References
+
+- [Apple ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit)
+- [HyperFrames public composition contract](https://github.com/heygen-com/hyperframes)
+- [Electron security](https://www.electronjs.org/docs/latest/tutorial/security)
+- [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk)
+
+
+## Recording and timeline update (0.1.4)
+
+The resizable sidebar has nested folders, project drag-and-drop, inline rename and contextual project/folder actions. Folder placement is metadata in `.nami-editor/catalog.json`; media stays in its original project directory. The profile footer opens local settings, workspace selection, model management and agent connection setup.
+
+Record shows the sources on the left and the scenes on the right. If the Page has a scene board (the first table with a Spoken column, e.g. `#, Spoken, On screen, Layout`), each row is a scene, in board order, with its line; editing the board updates them and removing a row never deletes a scene (it shows "Not on the Page"). Without a board there is one scene ("quick recording"). Every Record button records: a scene's Record tile records that scene now, the footer button records the selected scene. The first take of a scene goes into its place on the timeline (before the next scene); a later take is kept as a spare and shown for review (Use this take, Record again, Archive). **Use this take** swaps the take into its scene in place and moves what follows by the length difference; each take keeps its own cuts, layout sections and captions inside the scene and gets them back when used again (a take used for the first time starts uncut, with the scene's layout pattern). Scenes and takes rename inline (double-click or the pencil; Enter saves, Esc cancels; a board with a Scene/Name/Title column gets the new name too). Dragging a scene moves its whole span (clips, sections, overlays, captions, notes) and the board rows; spans that overlap are refused. Archive hides a spare take; nothing is ever deleted. The optional teleprompter shows the scene's line at the top of the recorded display during the countdown and recording; it is content-protected so screen capture leaves it out (verify on the target Mac). The editor's Scenes panel lists the same scenes with their active take; imported files are under Files. Scene names label each scene's span on the timeline's Visuals band. Camera mirroring applies to preview and recording; the last chosen mirror setting is remembered on this device for future studio sessions. System audio can capture all applications or one selected application independently of the screen source. Preview meters show real microphone and system levels without feeding sound back into speakers.
+
+Screen, camera, system audio and microphone remain separate editable sources, linked by recording occurrence. Multiple overlay lanes accept motion and imported media. Right-click tracks to reorder, mute, hide or remove an overlay lane; fixed source lanes can be muted/hidden but not deleted. Right-click clips for speed, entrance effects, grouping, duplication and removal. Clips select without moving the playhead; the ruler and transcript seek. Preview speed is independent of export speed.
+
+Capture uses one host clock and timestamp-based pause intervals. Audio fills sample gaps with silence and trims overlap; stopping drains delayed samples before closing writers. Source lengths use measured sample counts rather than AAC padding. Device cleanup is bounded after files finalize. Each take's capture.json includes startup, offsets, sample/gap corrections, dropped buffers, append failures and cleanup diagnostics. Each source's `startOffset` (microseconds after recording started, on the shared host clock) is stored on the take and places its clip. `cursor.json` (version 2) samples the pointer at the display refresh rate and records mouse down/up with the button, the system cursor image/type, and key-down times only (never which key). It uses macOS event times, so no Input Monitoring permission is needed; it records all clicks and keys on the Mac during the take, including outside the captured area. New recordings leave the cursor out of the screen video (helper option `excludeCursor`, on by default; no UI toggle) and the editor redraws it from `cursor.json`. Clicks on NamiCut's own windows (the recorder bar) are listed in an optional `ignoreRects` array, and `end` records when sampling stopped. If the cursor data cannot be saved, the app says so and draws nothing after the last saved point. While recording, the floating bar warns when screen frames stop for 2 seconds, the microphone is silent for 4 seconds, or the camera stops, is busy or disconnects; changes are logged in capture.json. If system sound does not start within 3 seconds (or fails), recording continues without it and the bar says “System sound unavailable”; screen capture that does not start within 10 seconds stops with a clear error instead of hanging.
+
+## Layouts, silence and final versions (0.1.5)
+
+Each sidebar video opens an Overview. The Editor tab holds the working timeline; Overview previews completed exports and lets you explicitly select one as the final. `delivery.nami.json` records immutable export paths, source revision, dimensions, duration and final selection. Later edits do not replace the final. Publishing, scheduling and analytics are not implemented yet.
+
+The neutral Layout lane stays beneath the vertically scrolling media lanes and stores non-overlapping timed sections in `project.nami.json`. Click a section to open its Layout gallery and Properties. Choose a preset in a Default layout gap to create a section. Blade-cut a default gap, or select it and use Split at playhead (S), to create two editable sections in one undoable command. Both initially inherit the existing clip framing and canvas; cutting a layout does not cut the footage. The compact Select/Blade tools show shortcuts in tooltips: Ctrl+B (also Cmd+B on Mac) enters Blade; clicking splits a section or linked media group. Ctrl+A returns to Select while the timeline has focus; Escape also exits Blade. Text editing and Cmd+A keep their normal behavior. Select, drag, trim, split, duplicate or delete sections; transcript ripple cuts also retime layouts. Screen and camera arrangement, crop, visibility, shape, device frame, shadow, padding and background are evaluated by the same functions in preview and export. Regions without a section use the automatic layout in projects created since the layout redesign, and the base canvas and clip settings in older projects.
+
+**Layouts.** The Layout panel has four layouts: Screen, Screen + camera (a bubble), Side by side (Stacked on portrait canvases) and Camera. Their geometry is computed from the canvas size and the real source shapes: padded screens keep their full picture, side by side tiles share the same height and edges, the bubble sits over the screen's edge, and rounded corners, a soft shadow and a thin edge line are drawn on the picture itself. Adjust per section: bubble position (8 snap spots; drag the bubble on the preview), camera side and split, with Reset and Apply to all sections. Padding (Canvas), camera shape and camera size apply to the whole video. Each section has Transition in: Glide (default, a 0.8 s spring from the previous layout, the same frame by frame in preview and export) or Cut. Clip > Position & size no longer applies to screen and camera clips. Sections from older versions keep their rectangles and render as before ("Custom"); picking a layout replaces them. Saved layout libraries and per-section backgrounds are no longer offered in the panel (older per-section backgrounds still render and can be reset). When the camera is cropped (bubble, side by side, stacked, portrait camera), one project-wide face point stays in frame: it starts at the upper middle, and clicking the face on the small camera picture in the Layout panel's Camera group moves it. The four layout tiles are small previews of the section's own screen and camera on the project background, drawn with the same layout maths; with no media yet they show plain dark tiles. New projects start on the "Charcoal Sweep" wallpaper (Graphite collection, `graphite-06`) (copied into the project); existing projects keep their background. Face tracking, camera background removal and transition sounds are not implemented.
+
+Backgrounds include 180 original generated designs in six collections: Prism, Graphite, Solstice, Radiant, Opal and Tidal. Each has separately composed landscape (3840×2160), portrait (2160×3840), square (3840×3840) and social (3072×3840) variants. All images and small picker thumbnails are bundled for offline use. Selecting a design copies all four full-resolution files into the project; preview and export choose the nearest composition for the canvas ratio, using centered cover for other shapes. The compact picker includes family filters and an expanded library. Previous vector wallpapers and fixed gradients continue to render in older projects.
+
+Create linear or radial gradients with 2–16 colour stops, stop positions, angle and radial center. Gradient and solid-colour presets can be named, saved, updated, duplicated, deleted and reordered by dragging or the move buttons. They persist in the workspace's `.nami-editor/background-presets.json`; applied values are copied into the project and support undo independently of later library edits. Preview and export share the gradient geometry and colour interpolation.
+
+Installed Mac still wallpapers and custom PNG/JPEG/WebP/HEIC images are copied into projects. Remote Apple catalogue/download choices have been removed; Apple's artwork is not bundled. Dynamic wallpapers are used as stills. Saved layouts live in `.nami-editor/layouts.json`; their images and all four wallpaper variants are copied into `.nami-editor/layout-assets/` for reuse across videos. Asset provenance and the distribution manifest are in `assets/wallpapers/`. Normal builds require no generation account or private source-art folder.
+
+Transcription uses bundled local Silero VAD to distinguish speech from background noise, then whisper.cpp word timestamps within speech. Check speech timing runs a new acoustic pass using an installed Whisper model and aligns it to existing words, preserving corrections and IDs. Unmatched words are marked uncertain and are not played as confident captions. Source-time pauses and word ends drive the same preview/export intervals. Generated caption timing follows repaired words; manually edited cues are not rebuilt implicitly. New captions default to one word at a time, with optional groups of three or five. Speech and word boundary estimation is approximate: very soft speech, music/overlap and recognition errors still need review. Large sources exceeding the alignment bound require splitting into shorter sources. No audio is uploaded. The MIT Silero model is versioned and hash-checked with its license in native/transcription/models; npm run build:transcription bundles both local executables, libraries and the model.
+
+Development review can use NAMI_USER_DATA pointing to a separate app profile together with --workspace pointing to disposable media. This keeps model settings, connection metadata and app preferences separate from the normal app.
+
+Static device artwork, wallpapers and captions use CPU SVG rasterization, avoiding hidden-window compositor failures. Editable HTML motion still uses the isolated Electron seek renderer. Original media remains unchanged.
+
+
+## Recording, delivery and project home
+
+New projects can use the default folder or a user-chosen content folder inside the workspace. The latter creates a new, empty `NamiCut Project/` folder; it never merges into an existing folder. Legacy `Nami Editor Projects/<id>/` folders reopen without moving. The registry stores relative locations, so a workspace can move as a unit. Open folder can register a nested project or locate a moved project; duplicate IDs at an existing location are rejected. Renaming a project updates its title and future export names, not existing directories or exports. Missing managed sources remain visible in Files and can be restored by selecting the original with matching dimensions, audio and sufficient duration. Existing sources cannot be overwritten.
+
+Record previews show the whole picture at the source's shape (screen and camera the same width). Record starts on the main display; Display/Window/Area and frame rate sit under the screen preview; camera mirroring is a button on the camera preview. Area selection supports drag, move, resize and exact logical-point dimensions; preview and recording receive the same crop. Pixel dimensions are shown separately from logical selection coordinates. Window candidates follow native stacking order. Preview events carry session IDs so late events from old selections cannot enable Record. Per-channel sequence acknowledgements bound outstanding JPEG frames across native encoding, IPC and display; camera samples use host-clock timestamps in preview as well as recording. Native permission errors remain visible rather than being replaced by a timeout. First-frame and stale-source states are actionable. Source and device choices survive returning from a take in the same open project. Camera/microphone are activated only when selected; no audio is monitored through speakers.
+
+Export opens settings from both the editor and project home. MP4 uses independent output size/FPS/compression, with Fast/Balanced/Best/custom choices and optional burned captions. Every preset keeps the project frame rate unless a different frame rate is chosen. Presets fit inside their 720p/1080p/4K bounding boxes without upscaling; custom width permits proportional upscaling. WAV PCM24 and M4A AAC export the edited mix at 48 kHz in mono or stereo, sharing trim/speed/gain/mute/offset rules with video. SRT uses the edited caption intervals; TXT contains retained transcript words. Missing captions or transcripts produce an explicit error. Current export scope is the whole video; scene/range exports, batch outputs, GIF and other codecs are not implemented.
+
+Each export uses a project snapshot and creates a new canonical file. Completed history records format, settings, byte size, editing revision and render-content identity. Existing v1 video history reads unchanged; new output history writes v2 for typed artifacts. Audio/text cannot be marked as the final video. Rename and publishing-text changes do not by themselves mark a new export's content stale; legacy videos without content identities retain their conservative revision check. Cancellation removes the owned partial output. Preparation is indeterminate; encoding progress comes from FFmpeg. If a delivery copy fails, the canonical completed file remains available. Save copy retries through a native save dialog, including explicit overwrite confirmation for an existing destination. Exports never overwrite canonical versions or original/project files.
+
+Workspace home offers grid/list, search, stage filters, real paths and inline rename. Project home separates Overview, Page, Exports, Files and Publish. The Page is one free-form document per project (text, headings, lists, checklists, toggles, callouts, tables, dividers, images, video, files and links) that the user and agents both write; it autosaves, merges edits to different blocks, and asks before overwriting when two people change the same block. Dropped or chosen files are copied into `page-files/`; originals are never moved. The editor's Page rail button shows the same page beside the canvas. Agents use editor_page_read/editor_page_write with a version check. Not supported: nested pages, databases, comments, colours or columns, undo of page edits through editor history. Files distinguishes recordings, managed copies, motion and outputs, with Finder/path actions. Publish holds the Publishing pack, saved in `publish.nami.json` next to the old draft fields (which stay as they were, so older builds still open the project): the video (an export), up to 3 covers (a frame from the video or an image, copied into `publish-files/`), up to 3 titles, one row per app with its own caption, limits and settings, and More blocks that can be tagged to apps. Old drafts show as a pack until the first edit. Agents use editor_publish_read/editor_publish_write with a version check. Copy all / Save text file… export the pack as text. Sending goes through Review and send: a dialog showing exactly what goes to each app, tied to that version of the pack (if the pack changes, it must be reviewed again). Only a click in NamiCut approves; agents ask with editor_publish_send, wait for editor_publish_review_status to say approved, post with their own tools and report with editor_post_record. "By hand" lists each part with Copy and Mark posted. Post records live in `posts.nami.json`; an app that already posted a video is locked until "Post again", and the projects home shows Scheduled/Posted derived from those records (the stage itself is unchanged). Settings → Publishing also holds senders NamiCut runs itself: "Your own API" (an https address and key; the server replies per app in NamiCut's format) and "Webhook" (n8n, Zapier or Make; any 2xx counts as Sent, result unknown unless the workflow replies in the format). Each gets one fixed multipart request (payload JSON, video, cover) with the review id as Idempotency-Key, only after the user approves. Save needs a passing `test: true` dry run; keys are encrypted with the macOS keychain in the app's data, never in projects, and agents only see sender names. A timeout or dropped connection records "unknown" and is never resent by itself. Senders run only while NamiCut is open, and reviews last only while the app is open. Upload-Post and Blotato are built in: paste your own key (the sheet links to each service's key and accounts pages), NamiCut checks it read-only and lists your connected accounts, and you pick one per app (plus a Facebook Page or Pinterest board where needed). After approval NamiCut uploads the video their way (Upload-Post: one multipart request with an Idempotency-Key; Blotato: presigned upload, then one post per app with the time at the root) and asks each app's status while NamiCut is open, and again when the Publish tab is reopened. Expired connections, stale account ids, plan limits and refused fields are shown in plain words, per app, before anything is sent where possible. A create request that may have arrived is never re-sent by itself. NamiCut doesn't run or store anything at those services: accounts, plans and posting stay with the user's own account there. Linking a brief (now on the Page) does not modify it. Stages are manual labels, separate from technical export state. Kanban, publishing connectors, scheduling and analytics are not implemented. Agent access remains opt-in; export options do not grant access to external delivery destinations.
+
+Verification limits: the recording changes were exercised with a short four-source physical capture and one pause, not an endurance or perceptual lip-sync certification. Monitor arrangement changes during selection, all mixed-DPI/negative-origin combinations, device unplugging and denied-permission dialogs need broader target-Mac coverage. Output uses the existing CPU FFmpeg renderer; no new hardware-encoder performance claim is made. Background export workers use heartbeat and progress-stall checks; individual legacy media operations retain their existing timeouts. Packaging/signing/distribution are separate from a development build.
+
+### In-app motion player
+
+HyperFrames player/core **0.9.65** are bundled locally. The integrated player is now the default development build; `NAMI_MOTION_PLAYER=legacy` remains a diagnostic fallback. The previously installed 0.1.6 build used the same integrated player behind an explicit build flag.
+
+Motion runs in an opaque sandbox without a native bridge or network access. NamiCut owns timeline time, media, edits and undo. Legacy `__setParameters` components update directly; file-backed components rebuild only the affected instance so initialization-time variable reads also update correctly. The last good frame remains labelled while a replacement prepares, and only an acknowledged frame replaces it. Failed updates retain a recoverable error state.
+
+The player retains at most two upcoming and one previous inactive motion clips. Active layers are not dropped. Cold opens and distant seeks can still require preparation. The bound is by clip count rather than GPU memory. The file-backed compatibility contract below covers nested imports, local scripts and declared media; it does not imply arbitrary web-code support.
+
+Export captures frames before FFmpeg composition. Capture now avoids duplicate PNG encoding and renders at output pixel dimensions rather than unnecessarily supersampling a Retina window. Standalone HyperFrames renderer benchmarks are not NamiCut export benchmarks. Long-project/60 fps soak coverage, shaders/3D and editing during export remain separate acceptance areas. HyperFrames Apache-2.0 notices are included in `dist/licenses`.
+
+
+### Grouped timeline and editor styling
+
+The development editor uses neutral charcoal surfaces with coral controls and motion clips, yellow video clips, green audio on every row, amber native captions and blue Layout sections (including default gaps). The same clip-type colours appear in collapsed summaries; selection adds an outline without changing a clip’s meaning. Visuals, Audio and Captions (when present) have aligned icon/label/chevron headers. Layout is one always-visible pinned row with its icon and add/select action; it does not collapse. Collapse a group to see compact clip-position bars; click a bar to reveal its clip. Collapse and Compact affect only the local view, never track mute/hide, project timing, source files or animation caches. Colour identifies clip type, never the overlap row; HTML caption compositions remain coral motion clips. One foreground playhead crosses the timeline and Layout without intercepting clicks. The horizontal scrollbar sits below all lanes. Trackpad pinch (Control-wheel events) zooms around the pointer; two-finger scrolling pans, and the slider remains available. Overlapping clips are packed into separate display rows while keeping their original track IDs and shared mute/hide controls. Existing blade/trim/context menus, linked selection, range cuts, restore markers, review and export remain available.
+
+Clips with an existing transcript show timed words above their waveform using the same source-to-timeline mapping as the transcript panel (including trim, speed and repeated occurrences). At low zoom adjacent words form phrases; click selects/seeks, Shift-click extends selection, and Delete/Backspace applies the existing synchronized word-cut command. Drag selection and spelling corrections remain in the right transcript panel. No transcript is invented for untranscribed media. Per-row manual resizing, full timeline virtualization and generated video filmstrips are not implemented in this slice; Compact density and the existing panel/zoom controls are available.
+
+
+### Preview playback and narrow Canvas panels
+
+Preview audio uses a shared transport clock: audible media drives timeline time, with a monotonic fallback through silent ranges. Adjacent cuts with the same source mapping, speed and gain share a decoder without changing the project. Upcoming sources are prepared silently; normal playback does not repeatedly seek sound to compensate for device startup latency. Visual media is muted and follows the transport, so video sound is not played twice. Clip/track mute and source-time mapping also apply to video assets with audio.
+
+Background tabs use a two-column arrangement in narrow panels and four columns when space permits. Canvas format choices and background actions adapt independently of window width.
+
+Playback still uses browser media decoders: physical output-device latency, Bluetooth behaviour and seamless transitions on every codec/device require listening and hardware verification. Preview gain above unity uses a Web Audio gain stage; export retains the same stored gain. This is not a sample-accurate audio workstation or a new export engine. Physical trackpad gestures require target-Mac verification in addition to automated wheel-event tests.
+
+### Product name and compatibility
+
+The product is now **NamiCut**, including the desktop header, window name, recording controls, agent setup and packaged application. New projects default to `NamiCut Projects/` (or `NamiCut Project/` inside a chosen content folder). Existing projects stay in place and both the new and legacy default folders are discovered. The existing Application Support/Nami Editor profile, `.nami-editor` workspace metadata, `*.nami.json` files, app bundle identifier and internal protocol names remain stable so settings, downloaded models, permissions and existing integrations are preserved. New agent setup examples use the `namicut` server name; existing agent configurations are not rewritten automatically.
+
+This repository and application are currently local-only. There is no GitHub repository or remote to rename or publish. The local delivery uses the existing macOS profile; Nami and Nami Cloud are separate applications.
+
+
+## File-backed components and linked media
+
+The integrated HyperFrames compiler/player is the default; a separate HyperFrames app or CLI is not required. `NAMI_MOTION_PLAYER=legacy npm run build` retains the older preview path for diagnostics. These features extend NamiCut's existing timeline, Canvas, transcript and review system.
+
+Use **Graphics → My Library → Connect folder** to approve an asset folder; connected locations are listed in the library. **Import component** asks for the project folder, HTML entry and, when needed, a local GSAP file. Agent tools can read approved roots but cannot create grants. Symlinks are checked against their actual targets, so an external Dropbox target must also be approved. Cloud-only files must be downloaded before use.
+
+`editor_add_motion` accepts exactly one of `path`, `source` or `templateId`. The file route takes `projectRoot`, `variables` (or legacy `parameters`), `start`, optional `duration` and `trackId`, plus the current `revision`. The root is explicit because components often reference project-root assets while CSS uses paths relative to its own file. `scripts` maps exact HTTPS script URLs to approved local files. Nothing is fetched from a CDN during playback or export; NamiCut does not silently install GSAP or substitute a different version.
+
+Supported file packages contain classic HTML/template sub-compositions, local CSS/fonts/images/scripts and declared scalar string/number/boolean/color/enum variables. The HyperFrames compiler assembles and scopes nested components. Literal dependencies and variable-selected media are pinned into the project; large identical assets share immutable project-owned storage. Existing pinned files do not silently follow changes in the original folder. Network imports, module graphs, dynamic computed dependency discovery and arbitrary external loaders are unsupported. Missing dependencies fail with their path instead of being silently omitted. Explicitly ship fonts when projects must look identical on another computer.
+
+Select a motion clip to edit its declared controls. An agent uses `editor_edit` with `motionUpdate {id,clipId,parameters}`; `clipId` isolates that instance when clips share a motion. Initialization-only components rebuild the affected document, seek back to its current source time and retain the previous frame until the replacement is ready. This does not create a video render. Failed replacements show an error rather than pretending the old frame is the new result. Split clips preserve source-time continuity.
+
+**Update source** shows how many clips share the package. `editor_update_motion_source {id,revision,length?}` prepares a fresh dependency snapshot and updates those instances atomically, retaining their values and shared undo. It reads the length the file declares (the `index.html` mount, else the component root). If that differs from the scene's current length, nothing changes until a choice is made: `"file"` adopts the file's length (clips that used the whole scene follow it, never past the next clip on their track; trimmed clips keep their trim unless the scene became too short), `"clip"` keeps every clip and bakes the scene long enough for all of them. A file-backed scene's length cannot be changed with `motionUpdate`; the inspector flags clips that play past what their scene has baked (projects saved before this check can contain them). Use `editor_motion_source {id}` for the small pinned component entry and manifest, add `path` for another declared text file, or explicitly request `compiled:true` for the full assembled source; ordinary agent state/edit responses omit large HTML strings. `editor_motion_project {path}` inventories top-level scene mounts and media so agents can create separate editable clips instead of one flattened film.
+
+**Media → Import** makes managed copies. **Link media** keeps read-only references with recorded identity; selected files are explicitly approved by the user. Agent `editor_import {files,mode:"linked",revision}` requires an existing grant. Playback detects moved/changed links, Files → Locate original can recover the same original bytes, and export verifies a fixed snapshot before encoding. Changed content must be imported as new media. Original recordings are never overwritten.
+
+**Replace footage…** (clip inspector) swaps the file behind every piece that uses it, for the selected piece and its linked pieces (camera, cutout, voice), in one undoable step. Only the clips' file changes; cuts, timing, layout, volume, fades and links stay. New files keep the old file's linked/copied mode and take. It refuses a different kind of file or one too short for the pieces (under one frame short ends the last pieces that sliver early). For a file with transcript words it compares the speech: if it lines up, words keep their IDs so captions and cue bindings keep working; if not, you choose to keep or clear the words. Agents use `editor_replace_media {revision,replacements:[{assetId,path}],transcript?,dryRun?}`; a speech mismatch without `transcript` returns `needsChoice` and changes nothing. Partial replacement (only some pieces) is not supported yet.
+
+VP9 video with alpha metadata uses FFmpeg's `libvpx-vp9` decoder during export, preserving transparency through crop, masks and overlays. Other WebM codecs use their matching decoder. Speaker footage and cutouts should normally be linked native clips so transcript cuts and layout sections remain direct timeline edits.
+
+File-backed motion can also contain video and audio. Declared start/duration, nested timing windows, media in-points and constant playback rates are resolved before insertion. Embedded sound uses NamiCut's audio transport/mixer while the iframe stays silent. Static gain, mute and linear fades share preview/export timing, including outer trim/speed. Combined clip/media speed is limited to 0.25–4×. Looping, rate automation, GSAP volume automation and media added/replaced after preparation are rejected; use normal tracks or explicit variable edits. Review/export seek waits for fonts, image decoding and video frames.
+
+Clip controls include audio fades; agent `patch` accepts `fadeIn`/`fadeOut` in microseconds.
+
+### Zoom and cursor
+
+One rail item, **Zoom**, with a Zoom | Cursor switch. Zooms are blocks on a Zoom lane (under Layout), pinned to the screen recording's own time, so cuts, trims, speed changes and reordering keep them on the same moment; a zoom whose range is cut away is hidden, not deleted. Nothing zooms by itself: **Auto zoom** (whole video or the Mark in/playhead selection) makes zooms from recorded clicks and typing — each click zooms from 0.3 s before to 2.5 s after, typing that starts inside a zoom holds it until 1 s after the last key, zooms closer than 2.5 s merge, shorter than 1.2 s are dropped, and the 2× level is lowered (to 1.4× at least) so every click of a zoom fits. Re-running it replaces only untouched Auto zooms; any edit makes a zoom Manual. **+ Add zoom** or `Z` adds one at the playhead. Per zoom: level, Follow cursor | Fixed point, Smooth | Instant. For all zooms: Follow style (Steady, Balanced, Snappy), shrink the camera bubble to 80% while zoomed, hide the camera when the cursor goes under it, and an opt-in to Auto zoom new recordings (off by default). Follow cursor pans in calm steps: the view holds while the cursor stays within part of the zoomed view and moves once it leaves. One clamped spring (no overshoot, ~90% in 0.31 s, settled ~0.57 s, 1 ms steps) drives zoom, pan, cursor smoothing, the camera bubble and layout glides; values are a pure function of time, so preview and export match in any seek order. A cut into a zoom shows it already zoomed.
+
+The Cursor side styles the redrawn cursor for the whole project: show, size (24–128 points; 48 = 1.5× the macOS pointer), smoothing (a spring that lands exactly on every click), click ring, hide when still (1.5 s) and shake removal. NamiCut's own vector cursors are used for known types; other app cursors use the recorded picture. Recordings with the cursor built into the video (older takes, or when the cursor data was not separate) show a note and keep Auto zoom; videos without click data can be zoomed by hand. Older projects' screen-clip Punch in values open as Manual zooms with the same framing; punches on other clips still render but can only be removed.
+
+Export reads the screen at full resolution, draws the cursor in source pixels, crops the zoomed part and scales it once, so zoomed text stays sharp. Per-frame values come from the shared evaluator through `sendcmd` files and one cursor sprite atlas (+1 FFmpeg input), so the graph does not grow with frames or frame rate. Measured on a 60 s 1080p30 screen + camera project with 10 zooms: 1.32× the time of the same export without zooms, FFmpeg peak about 1.1 GB, and the same for a 10-minute 60 fps export (memory does not grow with length). Agents use `zoomAdd`, `zoomUpdate`, `zoomRemove`, `zoomSplit`, `zoomApplyAll`, `zoomAuto`, `zoomStyle` and `cursorStyle` (see `capabilities.zooms`); `patch.punch` on screen clips is rejected.
+
+**Follow transcript** binds a graphics variable to a particular spoken occurrence or supplies an edited word-list JSON string. Agent `patch.bindings` accepts `{variable,kind:"word",instanceId,wordId,offset?,index?}` or `{variable,kind:"transcript",instanceId?}`. Word cues resolve to component-local seconds; `offset` is timeline microseconds, and optional zero-based `index` edits one entry of a comma-separated cue string. Missing/ambiguous spoken targets are flagged and block export until repaired. Bindings are restricted to graphics without embedded media; keep their media on native tracks. Explicit parameter edits remain available for media-bearing components. Existing hand-grouped caption text is preserved unless the user chooses transcript binding, which supplies individual edited words. Do not enable both native captions and a full caption composition over the same passage.
+
+`editor_frame {time,revision}` returns actual composed preview PNG pixels without creating or accepting a review note. It requires the editor to be visible. Drawn feedback retains the existing clean/marked/result evidence and user-only acceptance workflow.
+
+These are scoped compatibility features, not a claim that arbitrary web applications or all HyperFrames features can be exported. Full export still rasterizes motion and encodes video; live timeline edits do not require full-video renders. Hardware, competing applications and composition complexity affect playback. Acceptance evidence and private style fixtures remain outside this repository.
+
+Compatibility acceptance on the development Mac: the complete 74.8-second Pop Split edit exported with native speaker/cutout tracks, and different-footage reuse plus a Vibe component with embedded SFX also exported. A real Claude client changed clip variables, inspected PNG pixels, read clean/marked feedback images and returned a correction as Needs your review without exporting video. The full-short playback check counted ~0.29% dropped decoded frames and no long UI tasks; p95 UI intervals were ~34.3–34.4 ms, narrowly above the proposed 33.4 ms target. That stricter cadence gate remains open. Cold Vibe media preparation took ~1.14 s and identical cached preparation ~7 ms; first edits can still require a brief instance rebuild. These are measured fixtures, not universal compatibility, device or endurance guarantees.
+
+
+## Background export queue
+
+One Export button opens the dropdown across projects in the selected workspace, including agent requests. New export… at the top opens settings; running and recent jobs are below. The button shows at most one badge: active count, or a warning when no jobs are active and an export needs attention. Each row expands independently. Closing the panel leaves work running. Completed files offer Open, Show in Finder, Copy path and Save a copy. Dismiss/Clear finished removes activity from Recent, not the file or history. Errors, cancellation and interrupted jobs remain visible and can be retried.
+
+The settings dialog preserves video/audio/subtitle/transcript outputs and adds Whole video or Timestamp range. Ranges use inclusive start and exclusive end in integer microseconds. Video is sampled at the chosen frame rate; its last encoded frame can extend to the next frame boundary. Audio boundaries are rounded to samples. Motion cues, fades, layouts and source offsets keep their original timeline meaning; exporting a range does not restart an entrance animation.
+
+Agents should use `editor_export_submit` with explicit `projectId`, `revision`, optional `options`, `range: {start,end}` and `idempotencyKey`. It returns a durable job `id` immediately. Use `editor_export_status`, `editor_export_list`, `editor_export_cancel` and `editor_export_retry` with `jobId` where applicable. The same idempotency key cannot identify a different export. `editor_export` retains its older wait-until-complete response. These tools require the existing user-enabled workspace bridge; they do not configure an external agent or grant new folder access.
+
+Jobs pin project state and required source identities before accepting work; a separate process verifies immutable copies before rendering. Changed sources fail preparation rather than silently changing the export. Retrying a prepared job reuses its verified snapshot, even if the original is later edited. Editing the project does not change a running export. Audio mixes once with a finite sample count. Up to two composition tasks spool at most four seconds each, capped at 768 MiB of raw-frame files per job (apart from one-frame rounding). Ordered blocks feed one H.264 encoder with backpressure; there is no full-project filter graph or intermediate MP4 recompression. Output duration, video frame count, dimensions and expected audio are checked before publication. A receipt supports recovery if the app closes between publication and updating export history.
+
+Local jobs require the app to stay open. Quitting offers to stop them; unfinished work is marked Interrupted after relaunch. Cancellation escalates to process termination when needed. At most two heavy jobs can run; the second starts only with sufficient memory headroom (24 GiB total and over 10 GiB currently free). Other jobs remain queued. Each worker lowers its CPU scheduling priority. This is local resource scheduling, not cloud export or concurrent agent editing sessions.
+
+`npm run pack` bundles the pinned capture browser as well as the HyperFrames engine: the standalone HyperFrames app is not required. Development builds use the engine’s installed Puppeteer browser. FFmpeg/ffprobe remain prerequisites as documented above. Final compression currently uses libx264 for predictable quality; hardware encoding is not silently selected. Completed-job source copies are cleaned up; failed/interrupted snapshots and shared animation caches are retained for retries and currently require manual cleanup when no jobs are active. Production signing/notarization and broad-device performance validation remain release work.
+
+Performance limits: background isolation removes the export editing lock; it does not make HTML animation capture instantaneous. Animation frames still need first-use capture, with unchanged motion reused from versioned caches. Large projects can still have slow command persistence. The bounded composition path has not demonstrated a repeatable speed improvement over the previous whole-project cached assembly; further profiling and controlled device benchmarks remain necessary.
+
+
+The **Graphics → My Library** browser reads remembered connected folders, indexed collections, legacy graphics, style folders and plain skills. Search and type/style/format filters operate across those folders. Files are read without executing scripts; source files stay in place. Missing folders remain visible with Locate and Retry, and hiding/disconnecting a folder does not remove project copies. This browser does not run skills or connect model providers. Native graphics have visual cards and a silent animated detail preview with play/scrub, declared text, number, colour, boolean and choice controls. Add to video pins an independent editable copy; aspect mismatches require an explicit Fit choice. Style selection saves declared rules and materials with the project and defaults browsing to that style, without restyling existing clips. The Files view exposes source and dependencies; long copy still needs to fit the graphic’s authored design. Structured data can be exposed as a text control by its author; arbitrary source structure is not converted into a generated form. Community downloads versioned original examples or adds explicitly chosen `.namicutpack` archives through file inspection and a writable folder choice; identical included examples remain available offline. Skill handoff and scene instantiation remain later Package D gates.
+
+Selected instructions are saved with each video alongside its style. **My Library → Instructions** reads ordinary `SKILL.md` files or indexed instruction packages, includes reviewed copies in project context, and creates/edits copies as plain Markdown plus metadata. **Project context** shows the saved versions and allows removal; changes use project revision checks and undo. Source edits/removal do not change saved selections. Local declared file checks are distinct from external provider/capability requirements, which remain unverified; reading/selecting instructions never runs their scripts. New copies and versions require an explicitly chosen writable library and a reviewed save. Original folders and earlier versions stay intact.
+
+Agents use `editor_library_list`, `editor_library_get`, `editor_project_context` and `editor_select_guidance`. Context and selection require an explicit `projectId`; a different video on screen never redirects them. Context contains only selected pinned guides and declared materials, not arbitrary neighboring files. Metadata-free skills have no declared requirements; this does not mean their prose needs no external setup. There is still no in-app skill runner or provider connection wizard.
+
+
+Community archives validate paths, sizes and checksums before atomic installation.
+Instructions and unsupported runtime sources remain readable without executing their
+scripts. Updates preserve earlier source versions and existing project copies;
+source and licence metadata travel with imported graphics. The included catalogue
+uses original CC0 developer examples hosted in versioned releases of
+[namicut-packs](https://github.com/mrdainami/namicut-packs), with identical included
+copies for offline use. Polished launch collections belong in that repository's
+`packs/` folder and require a reviewed catalogue entry. See
+[Sharing a collection](docs/community-collections.md) for archive creation and limits.
+
+Motion execution requires Chromium 152+ for enforced connection allowlists,
+including WebRTC blocking, alongside opaque iframes, scoped CSP, navigation guards,
+manifest-confined assets and denied native access. `npm run test:community` exercises
+real preview documents, media preparation and both export capture paths with hostile
+fixtures, plus local HTTPS download/corruption/cancellation tests. It requires a
+completed app build and the system OpenSSL for ephemeral test certificates.

@@ -176,7 +176,7 @@ test("PartsHelpersService: place commits pick + zoom + graphic + sound + screenL
       projectId: proj.id,
       revision: p.revision,
       style: {
-        pin: { ref: { itemId: "neon-candy", version: "1.0.0" }, name: "Neon Candy" },
+        pin: { ref: { itemId: "sample-style", version: "1.0.0" }, name: "Sample Style" },
         parts: {
           screenLook: {
             schema: "namicut.screen-look/1",

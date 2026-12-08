@@ -247,7 +247,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 
 /* Camera lane: the clip body under the 24 px words is 24 px inside the clip's border. */
 .editor-theme .timeline .track.track-with-words .timeline-clip { top: 3px; height: 50px; }
-/* ---- Every clickable target is at least 24 px tall (Calvin's R11). Small visuals keep their look; the hit area grows. */
+/* ---- Every clickable target is at least 24 px tall. Small visuals keep their look; the hit area grows. */
 .editor-theme .project-view-tabs button { min-height: 24px; }
 .editor-theme .track-buttons button { height: 24px; min-width: 24px; }
 .editor-theme .timeline-layout-scroll .track-label button, .editor-theme .track-label > button { min-height: 24px; height: 24px; min-width: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
@@ -273,7 +273,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .inspector .pc-reset { position: relative; }
 .editor-theme .inspector .pc-reset::after { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; bottom: -1px; }
 
-/* ===== Fix round 2 (independent review M1–M12, N1–N18; Calvin a, b) ===== */
+/* ===== Fix round 2 (independent review M1–M12, N1–N18) ===== */
 /* M2 M3 a — camera lane: words left-aligned with an ellipsis (first word whole); no icon over the name; the name sits on
    the clip colour (solid backing) and the waveform behind it is dimmed. */
 .editor-theme .timeline .track-with-words .timeline-word-strip button { display: block; text-align: left; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
@@ -427,7 +427,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 /* N1 — right-click menu: the Move to layer row is 30 px like every item, its select on the row's centre line. */
 .editor-theme .editor-context-menu > label { box-sizing: border-box; height: 30px; min-height: 0; margin: 0 8px; padding-top: 0; padding-bottom: 0; display: flex; align-items: center; }
 .editor-theme .editor-context-menu > label > select { box-sizing: border-box; height: 26px; min-height: 0; margin: 0; padding-top: 0; padding-bottom: 0; }
-/* Cut view waveform (Calvin: "I cannot see, I cannot even cut and find place"). The canvas paints in its CSS colour:
+/* Cut view waveform (it was too hard to see where to cut). The canvas paints in its CSS colour:
    a dark ink on yellow picture clips, light on the green audio clips. Full strength, filling the clip body, and the
    clip name no longer covers the wave: it is a short chip at the left. */
 .editor-theme .timeline .timeline-clip .real-waveform { color: #2a2109; opacity: 1 !important; }
