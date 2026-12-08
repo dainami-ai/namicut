@@ -239,3 +239,74 @@ test("undo, redo and save/reopen keep pinned edits", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a graphic kept whole is trimmed where it would run into the next one; Bring back gives its length back", () => {
+  const p = fixture();
+  // Cut 6–11 s: g3 moves from 12 s to 7 s, so g2 (5–8 s) would cover it for 1 s.
+  const q = run(p, { type: "cutRange", start: ticks(6), end: ticks(11), ripple: true });
+  assert.deepEqual(at(q, "g3"), [ticks(7), ticks(2)]);
+  assert.deepEqual(at(q, "g2"), [ticks(5), ticks(2)], "tail ends exactly where g3 starts");
+  const r = run(q, { type: "restoreMedia", id: q.removedMedia![0].id });
+  assert.deepEqual(at(r, "g2"), [ticks(5), ticks(3)]);
+  assert.deepEqual(at(r, "g3"), [ticks(12), ticks(2)]);
+  // No overlap → full length kept.
+  const s = run(p, { type: "cutRange", start: ticks(6), end: ticks(7), ripple: true });
+  assert.deepEqual(at(s, "g2"), [ticks(5), ticks(3)]);
+});
+
+test("a cut inside a graphic tags it needs sync; cuts outside it do not", () => {
+  const p = fixture();
+  const q = run(p, { type: "cutRange", start: ticks(6), end: ticks(7), ripple: true });
+  assert.deepEqual(clip(q, "g2")!.needsSync, [{ at: ticks(1), duration: ticks(1), cutId: q.removedMedia![0].id }]);
+  for (const g of ["g1", "g3", "g4"]) assert.equal(clip(q, g)!.needsSync, undefined);
+  validate(q);
+  // Before, across its start, after, and a non-ripple cut inside: no tag.
+  for (const [a, b, ripple] of [[0.9, 1.9, true], [4.9, 6, true], [9, 10, true], [6, 7, false]] as const) {
+    const o = run(p, { type: "cutRange", start: ticks(a), end: ticks(b), ripple });
+    assert.ok(o.clips.every((c) => !c.needsSync), `cut ${a}–${b} ${ripple}`);
+  }
+  // Bring back clears the tag that cut made.
+  const r = run(q, { type: "restoreMedia", id: q.removedMedia![0].id });
+  assert.equal(clip(r, "g2")!.needsSync, undefined);
+});
+
+test("Mark as synced and agent re-syncs clear the tag; it cannot be set by hand", () => {
+  const p = fixture();
+  const q = run(p, { type: "cutRange", start: ticks(6), end: ticks(7), ripple: true });
+  const marked = run(q, { type: "patch", id: "g2", value: { needsSync: null } });
+  assert.equal(clip(marked, "g2")!.needsSync, undefined);
+  assert.equal(marked.revision, q.revision + 1, "one edit");
+  assert.equal(clip(run(q, { type: "motionUpdate", id: "m-g2", clipId: "g2", parameters: { x: 1 } }), "g2")!.needsSync, undefined);
+  assert.equal(clip(run(q, { type: "patch", id: "g2", value: { start: ticks(5.5) } }), "g2")!.needsSync, undefined);
+  assert.ok(clip(run(q, { type: "patch", id: "g2", value: { name: "renamed" } }), "g2")!.needsSync, "a rename keeps it");
+  assert.ok(clip(run(q, { type: "patch", id: "A", value: { start: ticks(40) } }), "g2")!.needsSync, "moving footage keeps it");
+  assert.throws(() => run(q, { type: "patch", id: "g2", value: { needsSync: [{ at: 0, duration: 1 }] } }), /only be cleared/);
+});
+
+test("needs sync survives undo, redo and save/reopen", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-sync-"));
+  try {
+    const store = new ProjectStore();
+    await store.setWorkspace(dir);
+    await store.create("Sync");
+    const f = fixture();
+    Object.assign(store.project!, { assets: f.assets, transcript: f.transcript, motions: f.motions, clips: f.clips });
+    await store.persist(store.project!);
+    await store.commit({ type: "cutRange", start: ticks(6), end: ticks(7), ripple: true }, store.project!.revision);
+    const tag = clip(store.project!, "g2")!.needsSync;
+    assert.ok(tag);
+    await store.commit({ type: "patch", id: "g2", value: { needsSync: null } }, store.project!.revision);
+    assert.equal(clip(store.project!, "g2")!.needsSync, undefined);
+    await store.history("undo", store.project!.revision);
+    assert.deepEqual(clip(store.project!, "g2")!.needsSync, tag, "⌘Z brings the tag back");
+    await store.history("redo", store.project!.revision);
+    assert.equal(clip(store.project!, "g2")!.needsSync, undefined);
+    await store.history("undo", store.project!.revision);
+    const reopened = new ProjectStore();
+    await reopened.setWorkspace(dir);
+    await reopened.open(store.project!.id);
+    assert.deepEqual(clip(reopened.project!, "g2")!.needsSync, tag);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

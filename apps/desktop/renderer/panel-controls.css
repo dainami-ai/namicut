@@ -512,3 +512,10 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .seam-menu .seam-choices button { flex: 1; height: 28px; min-height: 28px; padding: 0; justify-content: center; border-radius: 6px; background: #383838; color: #ddd; font-size: 12px; }
 .editor-theme .seam-menu .seam-choices button[aria-checked="true"] { background: #ef6461; color: #21100f; font-weight: 600; }
 .editor-theme .seam-menu .seam-choices button:disabled { opacity: .45; }
+/* Needs sync: an 18 px round ↻ at the graphic's right end (8 px inset, on the name's centre line) and a faint dashed
+   line where the cut was. Nothing else on the clip changes. */
+.editor-theme .timeline .timeline-clip > .clip-label > .clip-sync { flex: 0 0 18px; width: 18px; height: 18px; margin-left: auto; border-radius: 50%; background: rgba(33, 16, 11, .78); display: grid; place-items: center; pointer-events: auto; }
+.editor-theme .timeline .timeline-clip > .clip-label > .clip-sync svg { width: 11px; height: 11px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.editor-theme .timeline .timeline-clip > .clip-cut-mark { position: absolute; top: 4px; bottom: 4px; width: 0; border-left: 1.5px dashed rgba(33, 16, 11, .55); pointer-events: none; z-index: 0; }
+.editor-context-menu > hr { width: calc(100% - 12px); margin: 4px 6px; border: 0; border-top: 1px solid #444; }
+.ctrl-sign { width: 10px; height: 5px; margin: 0 2px 0 0; align-self: flex-start; margin-top: 5px; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; flex: none; }

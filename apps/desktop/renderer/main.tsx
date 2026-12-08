@@ -5,6 +5,7 @@ import {PreviewAudioPool} from "./preview-audio";
 import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
+import type { ReviewNote, ReviewCapture } from "../../../packages/project-core/review";
 import { audioRuns, PlaybackTransport } from "./playback-transport";
 import { anchoredZoom } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
@@ -34,6 +35,8 @@ import { seamNear, type Seam } from "../../../packages/project-core/seams";
 import { footageAt } from "../../../packages/project-core/pinned";
 /** How close (px) to where two clips meet a right-click opens the joint menu. */
 const SEAM_HIT_PX = 8;
+/** The needs-sync badge hides on graphics too narrow to show it beside their name. */
+const SYNC_BADGE_MIN_PX = 64;
 import { ProjectNavigation } from "./project-navigation";
 import { ScenesPanel } from "./scenes-ui";
 import { useSceneBoard } from "./scene-board";
@@ -501,6 +504,28 @@ function App() {
     if (p.layouts?.some((l) => l.id === selected)) return edit({ type: "layoutRemove", id: selected });
     if (p.captions?.some((c) => c.id === selected)) return edit({ type: "removeCaption", id: selected });
     return deleteClip(selected);
+  }
+  // Ask agent to re-sync: a normal review note on the graphic, at the cut inside it. Agents read open notes.
+  async function askResync(clipId: string) {
+    const tagged = stateRef.current.project?.clips.find((c) => c.id === clipId);
+    if (!tagged?.needsSync) return;
+    const cut = tagged.needsSync[tagged.needsSync.length - 1];
+    const at = tagged.start + Math.min(cut.at, tagged.duration - 1);
+    seek(at);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const fresh = await send("state");
+    const c = fresh?.project?.clips.find((x: Clip) => x.id === clipId);
+    if (!c?.needsSync) return;
+    const evidence: ReviewCapture | null = await send("reviewCapture", { time: at, revision: fresh.project.revision });
+    if (!evidence) return;
+    const cuts = c.needsSync.map((n: { at: number; duration: number }) => `${(n.duration / 1e6).toFixed(1)} s at ${timecode(c.start + n.at)}`).join(", ");
+    const note: ReviewNote = {
+      id: uid(), version: 1, time: at, end: c.start + c.duration,
+      text: `Re-sync "${c.name}": a cut (${cuts}) landed inside this graphic. Its start is still on its words; re-time the moments inside it to the words. That clears its needs-sync tag.`,
+      target: { kind: "clip", clipId: c.id, sourceTime: c.in + Math.round((at - c.start) * (c.speed ?? 1)) },
+      marks: [], evidence, status: "open", current: { time: at, clipId: c.id }, history: [],
+    };
+    await send("reviewSave", { note, revision: fresh.project.revision });
   }
   async function deleteClip(clipId: string) {
     if (!p) return;
@@ -1397,6 +1422,7 @@ function App() {
           onCloseGap={closeGap}
           close={() => setContext(null)}
           openClip={openClipSection}
+          onAskResync={askResync}
         />
       )}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
@@ -1720,7 +1746,7 @@ function App() {
             </nav>
             {railTip && (
               <div className="rail-tip" role="tooltip" style={railTip.bottom !== undefined ? { left: railTip.x, bottom: railTip.bottom } : { left: railTip.x, top: railTip.y }}>
-                <b>{railTip.label}</b>{railTip.key && <> <kbd>{railTip.key}</kbd></>}
+                <b>{railTip.label}</b>{railTip.key && <> <kbd>{keyLabel(railTip.key)}</kbd></>}
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
             )}
@@ -3629,6 +3655,11 @@ const TOOLS: { id: TimelineTool; label: string; icon: string; keys: string; more
   { id: "select", label: "Select", icon: "pointer", keys: "⌃A", more: "Pick, move and trim clips" },
   { id: "blade", label: "Split", icon: "cut", keys: "⌃S", more: "Click a clip to split it there" },
 ];
+/** Key labels: the Mac control sign is drawn as a small raised chevron (the "⌃" character renders like a plain "^"). */
+function keyLabel(keys: string) {
+  if (!keys.startsWith("⌃")) return keys;
+  return <><svg className="ctrl-sign" viewBox="0 0 10 5" role="img" aria-label="Control"><path d="M1 4.4 5 1.2l4 3.2" /></svg>{keys.slice(1)}</>;
+}
 /** One pill shows the tool you're on; click it for the list (CapCut style). ⌃A / ⌃S switch from anywhere. */
 function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTool) => void }) {
   const [open, setOpen] = useState(false);
@@ -3670,7 +3701,7 @@ function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTo
               <span className="tool-tick" aria-hidden="true">{t.id === tool && <Icon name="check" size={14} />}</span>
               <Icon name={t.icon} size={16} />
               <span className="tool-name">{t.label}</span>
-              <kbd className="keybox">{t.keys}</kbd>
+              <kbd className="keybox">{keyLabel(t.keys)}</kbd>
             </button>
           ))}
         </div>
@@ -3897,8 +3928,17 @@ function TimelineClipBody({
             {clip.name}
             {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
           </span>
+          {clip.needsSync && seconds(len) * zoom >= SYNC_BADGE_MIN_PX && (
+            <span className="clip-sync" role="img" aria-label="Needs sync" data-tip="Cut inside this graphic"
+              data-more="Its start is still on its words; moments inside may be early or late. Ask your agent to re-sync, or right-click › Mark as synced.">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" /><path d="M4 3v5h5" /><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" /><path d="M20 21v-5h-5" /></svg>
+            </span>
+          )}
         </div>
       )}
+      {clip.needsSync?.filter((n) => n.at > 0 && n.at < len).map((n) => (
+        <i key={`${n.cutId}-${n.at}`} className="clip-cut-mark" aria-hidden="true" style={{ left: seconds(n.at) * zoom }} />
+      ))}
       <span className="trim right" onMouseDown={(e) => start(e, "right")} />
     </div>
   );

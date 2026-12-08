@@ -113,3 +113,41 @@ export function cutPinnedLayout(l: LayoutSegment, start: number, end: number): L
   if (l.start < start) return [{ ...l, duration: l.duration - (Math.min(le, end) - start) }];
   return [{ ...l, start, duration: le - end }];
 }
+
+/** A graphic a cut keeps at full length must not run into the next item on its lane: trim its tail to end where the
+ * next one starts. Only graphics this cut moved or kept are trimmed; Bring back restores the full length. */
+export function trimPinnedTails(p: Project, plans: Map<string, Clip[]>, start: number, end: number, ripple: boolean) {
+  const shift = ripple ? end - start : 0;
+  const placed = (c: Clip): Clip | undefined =>
+    plans.has(c.id) ? plans.get(c.id)![0] : c.start >= end ? { ...c, start: c.start - shift } : c;
+  for (const [id, plan] of plans) {
+    const g = plan[0];
+    if (!g?.motionId) continue;
+    let next = Infinity;
+    for (const o of p.clips) {
+      if (o.id === id || o.trackId !== g.trackId) continue;
+      const at = placed(o)?.start;
+      if (at !== undefined && at > g.start && at < next) next = at;
+    }
+    if (g.start + g.duration > next) plan[0] = { ...g, duration: next - g.start };
+  }
+}
+
+/** A ripple cut that starts strictly inside a graphic tags it "needs sync" (where the cut was and how long it was). */
+export function tagNeedsSync(p: Project, plans: Map<string, Clip[]>, start: number, end: number, cutId: string) {
+  for (const c of p.clips) {
+    const g = plans.get(c.id)?.[0];
+    if (!g?.motionId || !(c.start < start && start < c.start + c.duration)) continue;
+    plans.get(c.id)![0] = { ...g, needsSync: [...(g.needsSync || []), { at: start - c.start, duration: end - start, cutId }] };
+  }
+}
+
+/** Bring back of a cut clears the needs-sync tags that cut made. */
+export function untagNeedsSync(p: Project, cutId: string) {
+  for (const c of p.clips) {
+    if (!c.needsSync) continue;
+    const left = c.needsSync.filter((n) => n.cutId !== cutId);
+    if (left.length) c.needsSync = left;
+    else delete c.needsSync;
+  }
+}

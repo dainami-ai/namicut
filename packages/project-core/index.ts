@@ -17,7 +17,7 @@ import { validateGradient } from "./backgrounds";
 export type { Zoom, ZoomStyle } from "./zooms";
 export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
-import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage } from "./pinned";
+import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync } from "./pinned";
 import { joinPairs } from "./seams";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -103,9 +103,13 @@ export type Clip = {
   punch?: {at:number;duration:number;scale:number;originX:number;originY:number;easing?:"linear"|"power3.out";returnAt?:number};
   fadeIn?: number;
   fadeOut?: number;
+  /** Graphics only: ripple cuts that landed inside this graphic (offset from its start, cut length, cut record id).
+   * Its start is still on its words; moments inside may be early or late until someone re-syncs it. */
+  needsSync?: NeedsSync[];
   volume: number;
   muted: boolean;
 };
+export type NeedsSync = { at: number; duration: number; cutId?: string };
 export type Word = {
   id: string;
   assetId: string;
@@ -385,7 +389,7 @@ export type Command =
           | "punch"
           | "bindings"
         >
-      >;
+      > & { /** Only null (clear) is accepted. */ needsSync?: NeedsSync[] | null };
     }
   | { type: "remove"; id: string }
   /** Merge `id` with the clip after it when both are one continuous piece of the same recording (all linked sources). */
@@ -864,6 +868,13 @@ export function validate(p: Project): void {
           c.transition.duration <= ticks(5),
         "Invalid transition",
       );
+    if (c.needsSync !== undefined)
+      assert(
+        !!c.motionId && Array.isArray(c.needsSync) && c.needsSync.length >= 1 && c.needsSync.length <= 50 &&
+          c.needsSync.every((n) => n && time(n.at) && time(n.duration) && n.duration > 0 &&
+            (n.cutId === undefined || typeof n.cutId === "string")),
+        "Invalid needsSync",
+      );
     if (c.crop)
       assert(
         Object.values(c.crop).every(Number.isFinite) &&
@@ -1016,7 +1027,9 @@ function cut(p: Project, start: number, end: number, ripple: boolean) {
     const plan = cutPinnedClip(c, start, end, ripple);
     if (plan) plans.set(c.id, plan);
   }
+  trimPinnedTails(p, plans, start, end, ripple);
   const record = rememberCut(p, start, end, ripple, (c) => plans.has(c.id), ripple);
+  if (ripple) tagNeedsSync(p, plans, start, end, record.id);
   const pinned: PinnedRestore[] = [];
   const note = (kind: PinnedRestore["kind"], before: { id: string; start: number; duration: number; in?: number },
     after: { start: number; duration: number; in?: number }, withIn: boolean) => {
@@ -1720,6 +1733,7 @@ export function apply(
     case "speed": {
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");
+      delete c.needsSync;
       assert(
         Number.isFinite(command.speed) &&
           command.speed >= 0.25 &&
@@ -1905,9 +1919,14 @@ export function apply(
         "fadeOut",
         "punch",
         "bindings",
+        "needsSync",
       ];
       for (const k of Object.keys(command.value))
         assert(allowed.includes(k), "Unsupported clip property");
+      assert(command.value.needsSync == null, "needsSync can only be cleared (null)");
+      // Mark as synced (needsSync: null), or any retime of the graphic itself, clears its needs-sync tag.
+      if (command.value.needsSync === null || (c.motionId && ["start", "in", "duration"].some((k) => (command.value as any)[k] !== undefined)))
+        delete c.needsSync;
       // Screen recordings zoom with zoom blocks (zoomAdd/zoomAuto); camera and other clips keep Punch in (slow push-ins on the speaker).
       assert(!command.value.punch || c.trackId !== "video", "Punch in was replaced by zooms: use zoomAdd or zoomAuto");
       const group = linkedClips(p, c),
@@ -1966,6 +1985,7 @@ export function apply(
         for (const v of group) v.duration += delta;
         delete value.duration;
       }
+      delete value.needsSync;
       Object.assign(c, value);
       break;
     }
@@ -2073,6 +2093,7 @@ export function apply(
         if(command.duration!==undefined)motion.duration=command.duration;
         motion.revision++;
       }
+      for(const c of p.clips) if(shared.some(m=>m.id===c.motionId)) delete c.needsSync;
       for(const [clipId,duration] of Object.entries(command.clipDurations || {})) {
         const clip=p.clips.find(c=>c.id===clipId && shared.some(m=>m.id===c.motionId));
         assert(clip && time(duration) && duration>0,"Scene clip length must belong to the updated scene");
@@ -2090,6 +2111,8 @@ export function apply(
           m = {...copy(m), id: uid()}; p.motions.push(m); clip.motionId = m.id;
         }
       }
+      // A re-sync (new source, parameters or timing) clears the needs-sync tag on the instances it changes.
+      for (const c of p.clips) if (c.motionId === m.id && (!command.clipId || c.id === command.clipId)) delete c.needsSync;
       if (command.package !== undefined) m.package = command.package;
       if (command.media !== undefined) m.media = command.media;
       if (command.source !== undefined) m.source = command.source;

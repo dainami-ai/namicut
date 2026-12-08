@@ -1,5 +1,5 @@
 import type { Project, Clip, Caption, LayoutSegment, Comment } from "./index";
-import type { PinnedChange } from "./pinned";
+import { untagNeedsSync, type PinnedChange } from "./pinned";
 
 /** Only the removed fragments are retained, never a snapshot of the whole project. */
 export type RemovedMedia = {
@@ -189,6 +189,7 @@ export function restoreMedia(p: Project, cutId: string) {
       child.at = at + (child.parentOffset || 0);
       delete child.parentId; delete child.parentOffset;
     }
+  untagNeedsSync(p, r.id);
   p.removedMedia = records.filter(c => c.id !== r.id);
 }
 
