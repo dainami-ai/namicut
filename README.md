@@ -2,7 +2,9 @@
 
 NamiCut is the local video editor formerly called **Nami Editor**. **Nami**, the AI-agent workspace, is a separate product. Use NamiCut when referring to this repository or app; legacy storage and bridge names remain for compatibility.
 
-A local macOS recording and editing workspace. Development version 0.1.7.
+A local macOS screen recorder and video editor built for people and their AI agents. You record, cut by
+transcript, add graphics and export on your Mac; agents connect over a local MCP server and edit the same
+project with you. Development version 0.1.7.
 
 ## Run
 
@@ -404,3 +406,21 @@ manifest-confined assets and denied native access. `npm run test:community` exer
 real preview documents, media preparation and both export capture paths with hostile
 fixtures, plus local HTTPS download/corruption/cancellation tests. It requires a
 completed app build and the system OpenSSL for ephemeral test certificates.
+
+## Get updates
+
+```sh
+git pull
+npm ci
+npm run build:native
+npm run build:transcription
+npm start
+```
+
+`git pull` updates the source only. An app already installed in `/Applications` changes only when it is
+packaged and installed again.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party assets and models keep
+their own licences, listed in NOTICE.
