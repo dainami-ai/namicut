@@ -1746,7 +1746,7 @@ function App() {
             </nav>
             {railTip && (
               <div className="rail-tip" role="tooltip" style={railTip.bottom !== undefined ? { left: railTip.x, bottom: railTip.bottom } : { left: railTip.x, top: railTip.y }}>
-                <b>{railTip.label}</b>{railTip.key && <> <kbd>{keyLabel(railTip.key)}</kbd></>}
+                <b>{railTip.label}</b>{railTip.key && <> <kbd>{railTip.key}</kbd></>}
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
             )}
@@ -3652,17 +3652,14 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
 
 type TimelineTool = "select" | "blade";
 const TOOLS: { id: TimelineTool; label: string; icon: string; keys: string; more: string }[] = [
-  { id: "select", label: "Select", icon: "pointer", keys: "⌃A", more: "Pick, move and trim clips" },
-  { id: "blade", label: "Split", icon: "cut", keys: "⌃S", more: "Click a clip to split it there" },
+  { id: "select", label: "Select", icon: "pointer", keys: "Ctrl A", more: "Pick, move and trim clips" },
+  { id: "blade", label: "Split", icon: "cut", keys: "Ctrl S", more: "Click a clip to split it there" },
 ];
-/** Key labels: the Mac control sign is drawn as a small raised chevron (the "⌃" character renders like a plain "^"). */
-function keyLabel(keys: string) {
-  if (!keys.startsWith("⌃")) return keys;
-  return <><svg className="ctrl-sign" viewBox="0 0 10 5" role="img" aria-label="Control"><path d="M1 4.4 5 1.2l4 3.2" /></svg>{keys.slice(1)}</>;
-}
-/** One pill shows the tool you're on; click it for the list (CapCut style). ⌃A / ⌃S switch from anywhere. */
+/** One pill shows the tool you're on; click it for the list (CapCut style). Ctrl A / Ctrl S switch from anywhere. */
 function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTool) => void }) {
   const [open, setOpen] = useState(false);
+  // No tooltip over the open menu, and none again until the pointer leaves the pill and comes back.
+  const [quiet, setQuiet] = useState(false);
   const wrap = useRef<HTMLDivElement>(null), pill = useRef<HTMLButtonElement>(null);
   const current = TOOLS.find((t) => t.id === tool) ?? TOOLS[0];
   useEffect(() => {
@@ -3676,8 +3673,9 @@ function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTo
   return (
     <div className="tool-pill-wrap" ref={wrap}>
       <button ref={pill} className="tool-pill" aria-haspopup="menu" aria-expanded={open} aria-label={`Tool: ${current.label}`}
-        data-tip={current.label} data-keys={current.keys} data-more="Click to switch tools"
-        onClick={() => setOpen(!open)}
+        {...(open || quiet ? {} : { "data-tip": current.label, "data-keys": current.keys, "data-more": "Click to switch tools" })}
+        onClick={() => { setQuiet(true); setOpen(!open); }}
+        onMouseLeave={() => { if (!open) setQuiet(false); }}
         onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setOpen(true); } }}>
         <Icon name={current.icon} size={16} />
         <span className="tool-pill-chev"><Icon name="chevronDown" size={12} /></span>
@@ -3701,7 +3699,7 @@ function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTo
               <span className="tool-tick" aria-hidden="true">{t.id === tool && <Icon name="check" size={14} />}</span>
               <Icon name={t.icon} size={16} />
               <span className="tool-name">{t.label}</span>
-              <kbd className="keybox">{keyLabel(t.keys)}</kbd>
+              <kbd className="keybox">{t.keys}</kbd>
             </button>
           ))}
         </div>
