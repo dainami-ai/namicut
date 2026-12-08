@@ -1,0 +1,13 @@
+NamiCut
+Copyright 2026 Calvin Hia
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material in this repository keeps its own licence:
+
+- Agent app logos in assets/agents: see assets/agents/LICENSES.txt (CC0 1.0, MIT, Apache-2.0).
+  The names and marks belong to their owners.
+- Silero VAD model in native/transcription/models: MIT, see native/transcription/models/LICENSE.
+- Wallpapers in assets/wallpapers: original generated images; references and their licences are
+  listed in assets/wallpapers/PROVENANCE.json.
+- npm dependencies: each under its own licence (see package-lock.json and node_modules).
