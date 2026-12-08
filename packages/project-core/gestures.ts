@@ -5,12 +5,14 @@ export function trimGesture(
   mode: string,
   delta: number,
   sourceDuration = Infinity,
+  /** A ripple trim opens time at the edge, so the left edge may grow past 00:00 (the clip stays put, later items move). */
+  ripple = false,
 ): Partial<Clip> {
   const rate = clip.speed ?? 1;
   if (mode === "left") {
     const n = Math.max(
       -Math.floor(clip.in / rate),
-      -clip.start,
+      ripple ? -Infinity : -clip.start,
       Math.min(clip.duration - Math.min(10000, clip.duration), delta),
     );
     return {
@@ -27,4 +29,47 @@ export function trimGesture(
       ),
     };
   return { start: Math.max(0, clip.start + delta) };
+}
+
+/** Live view of a ripple trim while its edge is dragged (the edit itself runs once, on release). `shift` < 0 removes
+ * [at, at − shift); `shift` > 0 opens that much time at `at`. */
+export type RippleSpan = { at: number; shift: number };
+export function rippleSpan(clip: Clip, mode: string, value: Partial<Clip>): RippleSpan | null {
+  if (mode === "right" && value.duration !== undefined) {
+    const d = value.duration - clip.duration, end = clip.start + clip.duration;
+    return d ? { at: d < 0 ? end + d : end, shift: d } : null;
+  }
+  if (mode === "left" && value.start !== undefined) {
+    const n = value.start - clip.start;
+    return n ? { at: clip.start, shift: -n } : null;
+  }
+  return null;
+}
+/** Where an item that starts at `t` sits during the drag: later items slide; ones inside a removed part wait at its start. */
+export const rippleStart = ({ at, shift }: RippleSpan, t: number) => (t >= at + Math.max(0, -shift) ? t + shift : t >= at ? at : t);
+/** Same for an end (a section ending exactly at the joint does not grow). */
+export const rippleEnd = ({ at, shift }: RippleSpan, t: number) => (t > at + Math.max(0, -shift) ? t + shift : t > at ? at : t);
+/** The dragged clip and its linked clips: a ripple trim keeps their start and changes only the trimmed edge. */
+export function rippleGroupValue(v: Clip, mode: string, span: RippleSpan): Partial<Clip> {
+  if (mode === "right") return { duration: v.duration + span.shift };
+  return { in: v.in - Math.round(span.shift * (v.speed ?? 1)), duration: v.duration + span.shift };
+}
+/** A graphic the removed part runs through keeps its length but ends where the next item on its lane now starts (as the
+ * edit on release does). Returns the new durations. */
+export function rippleTails(clips: Clip[], span: RippleSpan): Map<string, number> {
+  const out = new Map<string, number>();
+  if (span.shift >= 0) return out;
+  const end = span.at - span.shift;
+  for (const g of clips) {
+    if (!g.motionId || g.start >= end || g.start + g.duration <= span.at) continue;
+    const start = rippleStart(span, g.start);
+    let next = Infinity;
+    for (const o of clips) {
+      if (o.id === g.id || o.trackId !== g.trackId) continue;
+      const at = rippleStart(span, o.start);
+      if (at > start && at < next) next = at;
+    }
+    if (start + g.duration > next) out.set(g.id, next - start);
+  }
+  return out;
 }

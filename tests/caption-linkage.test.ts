@@ -76,7 +76,8 @@ test("linked source trims clip caption boundaries and remove fully trimmed cues"
     id,
     value: { start: ticks(3), in: ticks(3), duration: ticks(7) },
   });
-  assert.equal(p.captions![0].start, ticks(3));
+  // The main footage trims ripple: the clip stays at 0 s and the caption keeps its words (source 3–6 s).
+  assert.equal(p.captions![0].start, 0);
   assert.equal(p.captions![0].duration, ticks(3));
   p = edit(p, { type: "patch", id, value: { duration: ticks(1) } });
   assert.equal(p.captions![0].duration, ticks(1));
@@ -215,14 +216,15 @@ test("source slip trims retime captions using source time and speed", () => {
     id,
     value: { start: ticks(0.5), in: ticks(1), duration: ticks(4.5) },
   });
+  // Ripple: the clip stays at 0 s, so the caption (source 2–6 s at 2×) slides 0.5 s earlier.
   assert.deepEqual(
     p.captions!.map((c) => [c.start, c.duration]),
-    [[ticks(1), ticks(2)]],
+    [[ticks(0.5), ticks(2)]],
   );
   p = edit(p, { type: "patch", id, value: { duration: ticks(1.5) } });
   assert.deepEqual(
     p.captions!.map((c) => [c.start, c.duration]),
-    [[ticks(1), ticks(1)]],
+    [[ticks(0.5), ticks(1)]],
   );
 });
 

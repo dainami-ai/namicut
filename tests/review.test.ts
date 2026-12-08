@@ -120,6 +120,20 @@ test("explicit clip target follows split, move and speed; deletion never follows
   assert.equal(p.reviews![0].current.issue, "target-missing");
   assert.equal(p.reviews![0].time, 4_000_000);
 });
+test("a clip note follows Join onto the merged clip", () => {
+  let p = fixture();
+  const c = p.clips[0];
+  p = apply(p, { type: "split", id: c.id, at: 3_000_000 }, p.revision);
+  const right = p.clips.find((x) => x.id !== c.id && x.assetId === c.assetId && x.trackId === c.trackId)!;
+  const n = note(p);
+  n.target = { kind: "clip", clipId: right.id, sourceTime: n.time };
+  n.current.clipId = right.id;
+  p = apply(p, { type: "reviewSave", note: n }, p.revision);
+  p = apply(p, { type: "join", id: c.id }, p.revision);
+  assert.equal(p.reviews![0].current.clipId, c.id);
+  assert.equal(p.reviews![0].current.time, 4_000_000);
+  assert.notEqual(p.reviews![0].current.issue, "target-missing");
+});
 test("review validation rejects bad drawings, time ranges and stale note versions", () => {
   const p = fixture(),
     n = note(p);

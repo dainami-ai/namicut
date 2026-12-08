@@ -160,23 +160,16 @@ test("default layout splits respect gap bounds, revision checks and invalid time
   }
 });
 
-test("ripple and non-ripple cuts split layout spans consistently with source edits", () => {
-  for (const ripple of [true, false]) {
-    const p = apply(
-      add(project(), 1, 8),
-      { type: "cutRange", start: ticks(3), end: ticks(5), ripple },
-      2,
-    );
-    assert.deepEqual(
-      p.layouts!.map((l) => [l.start, l.duration]),
-      [
-        [ticks(1), ticks(2)],
-        [ticks(ripple ? 3 : 5), ticks(4)],
-      ],
-    );
-    assert.equal(new Set(p.layouts!.map((l) => l.id)).size, 2);
-    validate(p);
-  }
+test("a ripple cut shrinks a layout section to one piece; a non-ripple cut leaves the gap", () => {
+  const rippled = apply(add(project(), 1, 8), { type: "cutRange", start: ticks(3), end: ticks(5), ripple: true }, 2);
+  assert.deepEqual(rippled.layouts!.map((l) => [l.start, l.duration]), [[ticks(1), ticks(6)]]);
+  validate(rippled);
+  const restored = apply(rippled, { type: "restoreMedia", id: rippled.removedMedia![0].id }, rippled.revision);
+  assert.deepEqual(restored.layouts!.map((l) => [l.start, l.duration]), [[ticks(1), ticks(8)]]);
+  const lifted = apply(add(project(), 1, 8), { type: "cutRange", start: ticks(3), end: ticks(5), ripple: false }, 2);
+  assert.deepEqual(lifted.layouts!.map((l) => [l.start, l.duration]), [[ticks(1), ticks(2)], [ticks(5), ticks(4)]]);
+  assert.equal(new Set(lifted.layouts!.map((l) => l.id)).size, 2);
+  validate(lifted);
 });
 test("background pool imports do not add clips or resize canvas; explicit theme resets stay null", () => {
   let p = project();
@@ -284,25 +277,15 @@ test("blade uses clip-local pixels at all zooms, frame boundaries, and rejects e
   assert.equal(bladeTime(0, ticks(1), 55 * 0.106, 55, 60), 100000);
   assert.equal(bladeTime(0, ticks(1), NaN, 55, 30), null);
 });
-test("tool shortcuts are timeline-scoped and preserve Cmd+A", () => {
-  const key = {
-    key: "b",
-    ctrlKey: true,
-    metaKey: false,
-    shiftKey: false,
-    altKey: false,
-  };
-  assert.equal(timelineToolShortcut(key, true), "blade");
-  assert.equal(timelineToolShortcut(key, false), null);
-  assert.equal(timelineToolShortcut({ ...key, key: "a" }, true), "select");
-  assert.equal(
-    timelineToolShortcut(
-      { ...key, key: "a", ctrlKey: false, metaKey: true },
-      true,
-    ),
-    null,
-  );
-  assert.equal(timelineToolShortcut({ ...key, shiftKey: true }, true), null);
+test("Ctrl+A selects and Ctrl+S splits from anywhere; Cmd+A and ⌘B are not tool keys", () => {
+  const key = { key: "a", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
+  assert.equal(timelineToolShortcut(key), "select");
+  assert.equal(timelineToolShortcut({ ...key, key: "s" }), "blade");
+  assert.equal(timelineToolShortcut({ ...key, key: "Escape", ctrlKey: false }), "select");
+  assert.equal(timelineToolShortcut({ ...key, ctrlKey: false, metaKey: true }), null);
+  assert.equal(timelineToolShortcut({ ...key, key: "b", ctrlKey: false, metaKey: true }), null);
+  assert.equal(timelineToolShortcut({ ...key, key: "s", shiftKey: true }), null);
+  assert.equal(timelineToolShortcut({ ...key, key: "s", ctrlKey: false }), null);
 });
 
 test("applying a saved style resets background intent in one revision", () => {

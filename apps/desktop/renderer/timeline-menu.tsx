@@ -1,9 +1,11 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Project,
   Command,
+  type BatchableCommand,
 } from "../../../packages/project-core/index";
 import { deleteClipCommand, type TimelineGap } from "../../../packages/project-core/timeline-gaps";
+import { cutsAtSeam, joinPairs, type Seam } from "../../../packages/project-core/seams";
 import { clipSettings, layerChoices } from "./panel-values";
 export function TimelineMenu({
   context,
@@ -16,7 +18,7 @@ export function TimelineMenu({
   close,
   openClip,
 }: {
-  context: { x: number; y: number; clipId?: string; trackId?: string; cutId?: string; cutIds?: string[]; gap?: TimelineGap };
+  context: { x: number; y: number; clipId?: string; trackId?: string; gap?: TimelineGap; seam?: Seam };
   project: Project;
   selectedIds: string[];
   time: number;
@@ -28,6 +30,9 @@ export function TimelineMenu({
   openClip: (clipId: string, section: "speed" | "transitions") => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Open at the pointer; flip up only by the menu's real height when it would leave the window.
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => setHeight(ref.current?.offsetHeight ?? 0), [context]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -60,15 +65,11 @@ export function TimelineMenu({
       role="menu"
       style={{
         left: Math.min(context.x, window.innerWidth - 250),
-        top: Math.min(context.y, window.innerHeight - 430),
+        top: Math.max(8, context.y + height + 8 > window.innerHeight ? context.y - height : context.y),
       }}
     >
-      {(context.cutIds ?? (context.cutId ? [context.cutId] : [])).map(id => {
-        const cut = project.removedMedia?.find(c => c.id === id);
-        return cut && <button key={id} role="menuitem" onClick={()=>run({type:"restoreMedia",id})}>
-          Restore media <kbd>{(cut.duration / 1e6).toFixed(cut.duration < 10e6 ? 1 : 0)} s</kbd>
-        </button>;
-      })}
+      {context.seam && <SeamItems seam={context.seam} project={project} run={run}
+        runAll={async (list) => { close(); if (list.length) await edit(list.length === 1 ? list[0] : { type: "batch", commands: list as BatchableCommand[] }); }} />}
       {context.gap && (
         <button
           role="menuitem"
@@ -87,6 +88,14 @@ export function TimelineMenu({
           <strong>
             {selectedIds.length > 1 ? `${selectedIds.length} clips` : clip.name}
           </strong>
+          {clip.needsSync && (
+            <>
+              <button role="menuitem" onClick={() => run({ type: "patch", id: clip.id, value: { needsSync: null } })}>
+                Mark as synced
+              </button>
+              <hr />
+            </>
+          )}
           <button
             role="menuitem"
             disabled={time <= clip.start || time >= clip.start + clip.duration}
@@ -240,6 +249,58 @@ export function TimelineMenu({
               Delete layer and its clips
             </button>
           )}
+        </>
+      )}
+    </div>
+  );
+}
+
+const seconds = (t: number) => `${(t / 1e6).toFixed(t < 10e6 ? 1 : 0)} s`;
+/** Right-click where two clips meet: bring back what was cut here, set the incoming transition, join a through-edit. */
+function SeamItems({ seam, project, run, runAll }: {
+  seam: Seam; project: Project; run: (c: Command) => void; runAll: (c: Command[]) => Promise<void>;
+}) {
+  const cuts = cutsAtSeam(project, seam.at);
+  const layout = project.layouts?.find((l) => Math.abs(l.start - seam.at) <= 2);
+  const fade = seam.right.transition?.kind === "fade";
+  const now = fade ? "fade" : layout && (layout.transitionIn ?? "glide") === "glide" ? "glide" : "cut";
+  const pick = (kind: "cut" | "fade" | "glide") => {
+    if (kind === now) return;
+    const list: Command[] = [];
+    if (kind === "fade") list.push({ type: "patch", id: seam.right.id, value: { transition: { kind: "fade", duration: 400_000 } } });
+    else if (seam.right.transition) list.push({ type: "patch", id: seam.right.id, value: { transition: undefined } });
+    // One move per joint: a fade turns the layout glide off; Cut and Glide set the layout move.
+    const move = kind === "glide" ? "glide" : "cut";
+    if (layout && (layout.transitionIn ?? "glide") !== move)
+      list.push({ type: "layoutUpdate", id: layout.id, value: { transitionIn: move } });
+    void runAll(list);
+  };
+  const join = joinPairs(project, seam.left);
+  return (
+    <div className="seam-menu">
+      {cuts.map((cut, i) => (
+        <React.Fragment key={cut.id}>
+          <button role="menuitem" onClick={() => run({ type: "restoreMedia", id: cut.id })}>
+            Bring back cut part <kbd className="seam-length">{seconds(cut.duration)}</kbd>
+          </button>
+          {i === 0 && <small className="seam-hint">Brings back the words and any graphic on them</small>}
+        </React.Fragment>
+      ))}
+      {!!cuts.length && <hr />}
+      <span className="seam-label">Transition here</span>
+      <div className="seam-choices" role="radiogroup" aria-label="Transition here">
+        {(["cut", "fade", "glide"] as const).map((kind) => (
+          <button key={kind} role="radio" aria-checked={now === kind} disabled={kind === "glide" && !layout}
+            title={kind === "glide" && !layout ? "Glide moves between two layout sections; none starts here" : undefined}
+            onClick={() => pick(kind)}>
+            {kind === "cut" ? "Cut" : kind === "fade" ? "Fade" : "Glide"}
+          </button>
+        ))}
+      </div>
+      {join && (
+        <>
+          <hr />
+          <button role="menuitem" onClick={() => run({ type: "join", id: seam.left.id })}>Join clips</button>
         </>
       )}
     </div>

@@ -185,13 +185,6 @@
 .editor-theme .timeline .track.lane-lit > .track-label { box-shadow: inset 2px 0 #ef6461; color: #fff; }
 .editor-theme .timeline .scenes-lit button.scene-label { border-color: #ef6461; color: #fff; }
 /* A cut is a small notch on the ruler (10×12); its hit area is 24 px wide and the ruler's full height. */
-.editor-theme .timeline .ruler .timeline-cut-marker { position: absolute; top: 0; bottom: 0; width: 24px; height: auto; min-height: 0; margin-left: -12px; transform: none; padding: 0; border: 0; border-radius: 0; background: transparent; z-index: 7; cursor: pointer; }
-.editor-theme .timeline .ruler .timeline-cut-marker::after { content: none; }
-.editor-theme .timeline .ruler .timeline-cut-marker:hover { background: transparent; }
-.timeline-cut-marker .cut-notch { position: absolute; left: 7px; bottom: 2px; width: 10px; height: 12px; }
-.timeline-cut-marker .cut-notch::before { content: ""; position: absolute; left: 0; top: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid #ef6461; }
-.timeline-cut-marker .cut-notch::after { content: ""; position: absolute; left: 4.5px; top: 6px; width: 1px; height: 6px; background: #ef6461; }
-.timeline-cut-marker:hover .cut-notch { filter: brightness(1.25); }
 /* Folded transcript strip: open (◧), CC (opens the captions menu) and a vertical "Transcript ⌘T" label. */
 .editor-body > .transcript-library.collapsed .transcript-collapsed-rail { flex-direction: column; align-items: center; gap: 8px; }
 .editor-theme .transcript-collapsed-rail button.transcript-cc { box-sizing: border-box; width: 28px; height: 22px; min-height: 0; padding: 0; margin: 0; font-size: 9px; font-weight: 700; letter-spacing: .3px; border-radius: 5px; background: transparent; border: 1px solid #ffffff2a; color: #cfcfd4; display: flex; align-items: center; justify-content: center; }
@@ -443,3 +436,93 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline .timeline-clip.caption-clip .real-waveform { color: #21100b; }
 .editor-theme .timeline .track-with-words .timeline-clip.has-word-strip .real-waveform { height: 22px !important; bottom: 1px !important; opacity: 1 !important; }
 .editor-theme .timeline .track-with-words .timeline-clip.has-word-strip > span:not(.trim):not(.clip-icon) { max-width: min(calc(40% - 6px), 180px); height: 16px; line-height: 16px; bottom: 4px; padding: 0 5px; font-size: 10px; background-color: var(--timeline-video, #d2b85a); }
+
+/* ===== Part 01 timeline: one alignment rule =====
+   Toolbar controls 28 px on one centre line, 4 px gaps in a group, 1 × 18 px dividers between groups.
+   Key boxes 20 px everywhere. Clip text 12 px, 8 px from the clip's left edge, centred; pins/icons inline before it.
+   Back-to-playhead pills 32 px, centred in their panel, 12 px from the bottom. */
+.keybox, .rail-tip kbd { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid #5a5a5a; border-radius: 4px; background: #2a2a2a; color: #cfcfca; font: 11px/1 -apple-system, BlinkMacSystemFont, sans-serif; vertical-align: middle; }
+.rail-tip kbd { margin-left: 4px; }
+.editor-theme .timeline-toolbar { box-sizing: border-box; height: 42px; min-height: 42px; padding: 0 10px; gap: 8px; display: flex; align-items: center; flex-wrap: nowrap; overflow: visible; position: relative; z-index: 20; }
+.editor-theme .timeline-toolbar > .tb-row,
+.editor-theme .timeline-toolbar > .timeline-toolbar-more:not(.as-menu) { display: flex; align-items: center; gap: 8px; height: 28px; flex-wrap: nowrap; min-width: 0; }
+.editor-theme .timeline-toolbar > .timeline-toolbar-more:not(.as-menu) { margin-left: auto; }
+.editor-theme .timeline-toolbar .tb-group { display: flex; align-items: center; gap: 4px; height: 28px; flex: none; }
+.editor-theme .timeline-toolbar .tb-sep { display: block; flex: none; width: 1px; height: 18px; margin: 0 4px; background: #3d3d3d; }
+.editor-theme .timeline-toolbar .tb-btn { box-sizing: border-box; height: 28px; min-height: 28px; min-width: 28px; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; line-height: 1; white-space: nowrap; }
+.editor-theme .timeline-toolbar .tb-btn.tb-icon { width: 28px; padding: 0; }
+.editor-theme .timeline-toolbar .tb-btn:hover:not(:disabled) { background: #414141; }
+.editor-theme .timeline-toolbar .tb-btn[aria-pressed="true"] { background: #414141; color: #fff; }
+.editor-theme .timeline-toolbar .tb-btn > svg { flex: none; display: block; }
+.editor-theme .timeline-toolbar .tb-zoom { gap: 4px; }
+.editor-theme .timeline-toolbar .tb-zoom input[type=range] { width: 110px; height: 28px; margin: 0; }
+.tool-pill-wrap { position: relative; display: flex; align-items: center; height: 28px; flex: none; }
+.editor-theme .timeline-toolbar .tool-pill { box-sizing: border-box; height: 28px; min-height: 28px; margin: 0; padding: 0 6px 0 8px; border: 0; border-radius: 7px; background: #3a3a3a; color: #fff; display: inline-flex; align-items: center; gap: 4px; }
+.editor-theme .timeline-toolbar .tool-pill:hover { background: #474747; }
+.tool-pill > svg { display: block; flex: none; }
+.tool-pill-chev { display: inline-flex; opacity: .75; }
+.tool-menu { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; box-sizing: border-box; width: max-content; padding: 5px; display: grid; grid-template-columns: 14px 16px max-content max-content; column-gap: 8px; background: #2b2b2b; border: 1px solid #474747; border-radius: 10px; box-shadow: 0 14px 40px #000a; }
+.editor-theme .tool-menu button { box-sizing: border-box; width: 100%; height: 34px; min-height: 34px; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: 8px; align-items: center; background: transparent; color: #efefea; font-size: 13px; line-height: 1; text-align: left; }
+.editor-theme .tool-menu button:is(:hover, :focus-visible, [aria-checked="true"]) { background: #3d3d3d; outline: none; }
+.tool-menu button > svg { display: block; flex: none; }
+.tool-tick { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 14px; width: 14px; height: 14px; color: #ef6461; }
+.tool-menu .tool-name { white-space: nowrap; }
+/* 4 columns shared by every row: tick | icon | label | key. The key column starts 16 px after the longest label. */
+.tool-menu .keybox { margin-left: 8px; justify-self: start; white-space: nowrap; }
+
+/* Screen/camera clips: no 1 px same-colour border, so text, words and the name strip all start 8 px from the clip edge. */
+.editor-theme .timeline .track-video .timeline-clip { border-width: 0; }
+/* Clip text: one rule for every lane. A div (not span) so older lane rules for clip spans don't apply. */
+.editor-theme .timeline .timeline-clip > .clip-label { position: absolute; left: 8px; right: 8px; top: 0; bottom: 0; display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; padding: 0; font-size: 12px; line-height: 16px; color: inherit; pointer-events: none; z-index: 1; }
+.editor-theme .timeline .clip-label > .clip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-theme .timeline .clip-label > .clip-pin { display: inline-flex; flex: none; width: 12px; height: 12px; opacity: .85; }
+.editor-theme .timeline .clip-label > .clip-pin > svg { display: block; }
+/* Waveform free: the file name gets its own 14 px strip between the words and the waveform. */
+.editor-theme .timeline .timeline-clip > .clip-namebar { position: absolute; left: 0; right: 0; top: 0; height: 14px; box-sizing: border-box; padding: 0 8px; background: rgba(40, 30, 0, .16); color: inherit; font-size: 10px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; z-index: 1; }
+.editor-theme .timeline .timeline-clip.audio-clip > .clip-namebar { background: rgba(0, 0, 0, .18); }
+.editor-theme .timeline .timeline-clip.has-namebar .real-waveform { top: 15px !important; bottom: 2px !important; height: auto !important; opacity: 1 !important; }
+.editor-theme .timeline .track.track-with-words { height: 72px; }
+.editor-theme .timeline .track.track-with-words .timeline-clip { top: 3px; height: 66px; }
+.editor-theme .timeline .timeline-clip.has-word-strip > .clip-namebar { top: 24px; }
+.editor-theme .timeline .timeline-clip.has-word-strip.has-namebar .real-waveform { top: 39px !important; }
+.editor-theme .timeline .track-with-words .timeline-word-strip button { padding: 0 8px; font-size: 12px; }
+/* Compact: no name strip; the words and waveform keep their places. */
+.editor-theme .timeline-compact .timeline-clip > .clip-namebar { display: none; }
+.editor-theme .timeline-compact .track.track-with-words { height: 56px; }
+.editor-theme .timeline-compact .track.track-with-words .timeline-clip { height: 50px; }
+.editor-theme .timeline-compact .timeline-clip.has-namebar .real-waveform { top: 2px !important; }
+.editor-theme .timeline-compact .timeline-clip.has-word-strip.has-namebar .real-waveform { top: 25px !important; }
+
+/* Back to playhead / current line: like "jump to latest". */
+.editor-theme .timeline-viewport, .transcript-expanded { position: relative; }
+.playhead-pill { position: absolute; z-index: 12; bottom: 12px; transform: translateX(-50%); box-sizing: border-box; height: 32px; margin: 0; padding: 0 14px 0 12px; border: 0; border-radius: 16px; display: inline-flex; align-items: center; gap: 8px; background: #f4f4ef; color: #141414; font: 600 13px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; box-shadow: 0 6px 18px #0009; cursor: pointer; }
+.editor-theme .playhead-pill:hover { background: #ffffff; }
+.playhead-pill .keybox { background: #e4e4de; border-color: #c9c9c2; color: #333; }
+.transcript-pill { left: 50%; }
+/* Centred in the track area: right of the 144 px lane labels. */
+.timeline-pill { left: calc(144px + (100% - 144px) / 2); }
+
+/* Right-click the joint: bring back, transition, join. The joint shows as a white line while its menu is open. */
+.timeline-seam-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; z-index: 7; pointer-events: none; }
+.seam-menu { display: flex; flex-direction: column; min-width: 0; }
+.seam-menu kbd.seam-length { margin-left: auto; }
+.seam-menu .seam-hint { display: block; padding: 0 12px 6px; color: #999; font-size: 11px; line-height: 14px; }
+.seam-menu hr { width: calc(100% - 12px); margin: 4px 6px; border: 0; border-top: 1px solid #444; }
+.seam-menu .seam-label { padding: 6px 12px 4px; color: #f1f1ec; font-size: 13px; }
+.seam-menu .seam-choices { display: flex; gap: 4px; padding: 4px 8px 8px; }
+.editor-theme .seam-menu .seam-choices button { flex: 1; height: 28px; min-height: 28px; padding: 0; justify-content: center; border-radius: 6px; background: #383838; color: #ddd; font-size: 12px; }
+.editor-theme .seam-menu .seam-choices button[aria-checked="true"] { background: #ef6461; color: #21100f; font-weight: 600; }
+.editor-theme .seam-menu .seam-choices button:disabled { opacity: .45; }
+/* Needs sync: an 18 px round ↻ at the graphic's right end (8 px inset, on the name's centre line) and a faint dashed
+   line where the cut was. Nothing else on the clip changes. */
+.editor-theme .timeline .timeline-clip > .clip-label > .clip-sync { flex: 0 0 18px; width: 18px; height: 18px; margin-left: auto; border-radius: 50%; background: rgba(33, 16, 11, .78); display: grid; place-items: center; pointer-events: auto; }
+.editor-theme .timeline .timeline-clip > .clip-label > .clip-sync svg { width: 11px; height: 11px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.editor-theme .timeline .timeline-clip > .clip-cut-mark { position: absolute; top: 4px; bottom: 4px; width: 0; border-left: 1.5px dashed rgba(33, 16, 11, .55); pointer-events: none; z-index: 0; }
+.editor-context-menu > hr { width: calc(100% - 12px); margin: 4px 6px; border: 0; border-top: 1px solid #444; }
+/* Layout lane: a glide chip (18 px, centred on the joint) never covers a label. The label starts 8 px after the chip
+   (joint + 17) and the label before it ends 8 px before the chip (joint − 17), ellipsized. */
+.editor-theme .timeline .timeline-clip.chip-start > .clip-label { left: 17px; }
+.editor-theme .timeline .timeline-clip.chip-end > .clip-label { right: 17px; }
+.editor-theme .timeline .layout-gap > .clip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-theme .timeline .layout-gap.chip-start { padding-left: 16px; }
+.editor-theme .timeline .layout-gap.chip-end { padding-right: 16px; }

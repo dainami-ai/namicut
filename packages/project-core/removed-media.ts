@@ -1,4 +1,5 @@
 import type { Project, Clip, Caption, LayoutSegment, Comment } from "./index";
+import { untagNeedsSync, type PinnedChange } from "./pinned";
 
 /** Only the removed fragments are retained, never a snapshot of the whole project. */
 export type RemovedMedia = {
@@ -13,11 +14,18 @@ export type RemovedMedia = {
   captions: Caption[];
   layouts: LayoutSegment[];
   comments: Comment[];
+  /** Pinned graphics, overlays and layout sections the cut moved or shrank (not removed): their geometry before
+   * (`start` relative to `at`, may be negative) and right after the cut. Bring back puts them back. */
+  pinned?: PinnedRestore[];
 };
+export type PinnedRestore = PinnedChange & { after: { start: number; in?: number; duration: number } };
 const clone = <T>(v: T): T => structuredClone(v);
 const id = () => crypto.randomUUID();
 
-export function rememberCut(p: Project, start: number, end: number, ripple: boolean) {
+/** `pinned` clips and (with `pinLayouts`) layout sections are kept whole: only ones fully inside the cut are stored,
+ * with their own IDs; the caller records any it moves or shrinks in `pinned`. */
+export function rememberCut(p: Project, start: number, end: number, ripple: boolean,
+  pinned: (c: Clip) => boolean = () => false, pinLayouts = false): RemovedMedia {
   const length = end - start;
   const record: RemovedMedia = {
     id: id(), at: start, duration: length, ripple, clips: [], captions: [], layouts: [], comments: [],
@@ -27,6 +35,11 @@ export function rememberCut(p: Project, start: number, end: number, ripple: bool
   for (const c of p.clips) {
     const a = Math.max(start, c.start), b = Math.min(end, c.start + c.duration);
     if (b <= a) continue;
+    if (pinned(c)) {
+      if (c.start >= start && c.start + c.duration <= end)
+        record.clips.push({ ...clone(c), start: c.start - start });
+      continue;
+    }
     const fragment = clone(c);
     fragment.id = id();
     bindings.set(c.id, fragment.id);
@@ -48,7 +61,9 @@ export function rememberCut(p: Project, start: number, end: number, ripple: bool
   });
   record.layouts = (p.layouts || []).flatMap(l => {
     const a = Math.max(start, l.start), b = Math.min(end, l.start + l.duration);
-    return b > a ? [{ ...clone(l), id: id(), start: a - start, duration: b - a }] : [];
+    if (b <= a) return [];
+    if (pinLayouts) return l.start >= start && l.start + l.duration <= end ? [{ ...clone(l), start: l.start - start }] : [];
+    return [{ ...clone(l), id: id(), start: a - start, duration: b - a }];
   });
   record.comments = p.comments.filter(c => c.time >= start && c.time < end)
     .map(c => ({ ...clone(c), time: c.time - start }));
@@ -64,6 +79,7 @@ export function rememberCut(p: Project, start: number, end: number, ripple: bool
     } else if (ripple && r.at >= end) r.at -= length;
   }
   records.splice(insertion < 0 ? records.length : insertion, 0, record);
+  return record;
 }
 
 export function rememberClipRemoval(p: Project, ids: Set<string>) {
@@ -100,10 +116,20 @@ export function restoreMedia(p: Project, cutId: string) {
   }
   const at = r.at, length = r.duration;
   const lineage = new Map<string, string[]>(), links = new Map<string, string>();
+  // Pinned items go back only while they are still where the cut left them; later edits to them are kept.
+  const same = (item: { start: number; duration: number; in?: number }, g: PinnedRestore["after"]) =>
+    item.start === at + g.start && item.duration === g.duration && (g.in === undefined || item.in === g.in);
+  const back = new Map((r.pinned || []).filter(o => {
+    const item = o.kind === "clip" ? p.clips.find(c => c.id === o.id) : p.layouts?.find(l => l.id === o.id);
+    return item && same(item, o.after);
+  }).map(o => [o.id, o]));
+  const graphicLane = (c: Clip) => p.tracks.find(t => t.id === c.trackId)?.kind === "motion";
   if (r.ripple) {
     p.clips = p.clips.flatMap(c => {
       if (c.start >= at) return [{ ...c, start: c.start + length }];
       if (c.start + c.duration <= at) return [c];
+      // A graphic or overlay kept whole across the join is never split.
+      if (graphicLane(c)) return [c];
       if (c.linkId && !links.has(c.linkId)) links.set(c.linkId, id());
       const right = { ...clone(c), id: id(), start: at + length,
         in: c.in + Math.round((at - c.start) * (c.speed ?? 1)),
@@ -121,7 +147,7 @@ export function restoreMedia(p: Project, cutId: string) {
     });
     p.layouts = (p.layouts || []).flatMap(l => {
       if (l.start >= at) return [{ ...l, start: l.start + length }];
-      if (l.start + l.duration <= at) return [l];
+      if (l.start + l.duration <= at || back.has(l.id)) return [l];
       return [{ ...l, duration: at - l.start }, {
         ...clone(l), id: id(), start: at + length, duration: l.start + l.duration - at,
       }];
@@ -134,12 +160,19 @@ export function restoreMedia(p: Project, cutId: string) {
   } else {
     // A gap may have been filled by a later edit. Never overwrite that work.
     for (const saved of r.clips)
-      if (p.clips.some(c => c.trackId === saved.trackId
+      if (p.clips.some(c => c.trackId === saved.trackId && !back.has(c.id) && !(graphicLane(c) && c.start < at)
         && c.start < at + saved.start + saved.duration && c.start + c.duration > at + saved.start))
         throw new Error("This gap contains newer media. Move it before restoring the deleted section");
-    if (r.layouts.some(saved => p.layouts?.some(l =>
+    if (r.layouts.some(saved => p.layouts?.some(l => !back.has(l.id) &&
       l.start < at + saved.start + saved.duration && l.start + l.duration > at + saved.start)))
       throw new Error("This gap contains a newer layout");
+  }
+  for (const o of back.values()) {
+    const item = o.kind === "clip" ? p.clips.find(c => c.id === o.id) : p.layouts!.find(l => l.id === o.id);
+    if (!item) continue;
+    item.start = at + o.start;
+    item.duration = o.duration;
+    if (o.in !== undefined) (item as Clip).in = o.in;
   }
   p.clips.push(...r.clips.map(c => ({ ...clone(c), start: at + c.start })));
   p.captions!.push(...r.captions.map(c => ({
@@ -156,6 +189,7 @@ export function restoreMedia(p: Project, cutId: string) {
       child.at = at + (child.parentOffset || 0);
       delete child.parentId; delete child.parentOffset;
     }
+  untagNeedsSync(p, r.id);
   p.removedMedia = records.filter(c => c.id !== r.id);
 }
 
@@ -202,6 +236,11 @@ export function validateRemovedMedia(p: Project) {
         || c.duration <= 0 || c.start + c.duration > r.duration))
         throw new Error("Invalid removed media fragments");
     if (!Array.isArray(r.comments)) throw new Error("Invalid removed comments");
+    if (r.pinned !== undefined && (!Array.isArray(r.pinned) || r.pinned.some(o => !o || !["clip", "layout"].includes(o.kind)
+      || typeof o.id !== "string" || !Number.isSafeInteger(o.start) || !integer(o.duration) || o.duration <= 0
+      || (o.in !== undefined && !integer(o.in)) || !o.after || !Number.isSafeInteger(o.after.start)
+      || !integer(o.after.duration) || o.after.duration <= 0)))
+      throw new Error("Invalid pinned restore");
     for (const c of r.clips)
       if (!integer(c.in) || !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) <= 0)
         throw new Error("Invalid removed source range");
@@ -214,4 +253,31 @@ export function validateRemovedMedia(p: Project) {
     if (r.parentId && (!integer(r.parentOffset!) || r.parentOffset! > records.find(c => c.id === r.parentId)!.duration))
       throw new Error("Invalid nested deleted section");
   }
+}
+
+/** Open `length` of time at `at` (a main-footage clip edge growing). Later items slide right; graphics and overlays
+ * crossing `at` stay whole, layout sections crossing it grow, other footage crossing it splits. `skip` clips are the
+ * growing clip and its linked sources (the caller sizes them). Cut records at the joint move with it when
+ * `recordsAtJoint` (right edge); a left edge keeps the joint before the clip where it is. */
+export function rippleInsert(p: Project, at: number, length: number, skip: Set<string>, recordsAtJoint: boolean) {
+  const lineage = new Map<string, string[]>(), links = new Map<string, string>();
+  const graphicLane = (c: Clip) => p.tracks.find(t => t.id === c.trackId)?.kind === "motion";
+  p.clips = p.clips.flatMap(c => {
+    if (skip.has(c.id) || c.start + c.duration <= at) return [c];
+    if (c.start >= at) return [{ ...c, start: c.start + length }];
+    if (graphicLane(c)) return [c];
+    if (c.linkId && !links.has(c.linkId)) links.set(c.linkId, id());
+    const right = { ...clone(c), id: id(), start: at + length,
+      in: c.in + Math.round((at - c.start) * (c.speed ?? 1)), duration: c.start + c.duration - at,
+      linkId: c.linkId ? links.get(c.linkId) : c.linkId };
+    lineage.set(c.id, [c.id, right.id]);
+    return [{ ...c, duration: at - c.start }, right];
+  });
+  p.captions = (p.captions || []).map(c => c.start >= at ? { ...c, start: c.start + length } : c);
+  p.layouts = (p.layouts || []).map(l => l.start >= at ? { ...l, start: l.start + length }
+    : l.start + l.duration > at ? { ...l, duration: l.duration + length } : l);
+  p.comments = p.comments.map(c => c.time >= at ? { ...c, time: c.time + length } : c);
+  for (const r of p.removedMedia || [])
+    if (!r.parentId && (r.at > at || (recordsAtJoint && r.at === at))) r.at += length;
+  bindCaptions(p, lineage);
 }

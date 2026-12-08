@@ -51,6 +51,7 @@ import "./measured-silence.test";
 import "./first-cut.test";
 import "./first-cut-apply.test";
 import "./first-cut-tools.test";
+import "./pinned-graphics.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
 import assert from "node:assert/strict";

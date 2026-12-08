@@ -16,7 +16,9 @@ import type { ScreenLookValue, ScreenLookSource } from "./screen-look";
 import { validateGradient } from "./backgrounds";
 export type { Zoom, ZoomStyle } from "./zooms";
 export type { CursorStyle } from "./cursor-data";
-import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
+import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
+import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
+import { joinPairs } from "./seams";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
@@ -101,9 +103,13 @@ export type Clip = {
   punch?: {at:number;duration:number;scale:number;originX:number;originY:number;easing?:"linear"|"power3.out";returnAt?:number};
   fadeIn?: number;
   fadeOut?: number;
+  /** Graphics only: ripple cuts that landed inside this graphic (offset from its start, cut length, cut record id).
+   * Its start is still on its words; moments inside may be early or late until someone re-syncs it. */
+  needsSync?: NeedsSync[];
   volume: number;
   muted: boolean;
 };
+export type NeedsSync = { at: number; duration: number; cutId?: string };
 export type Word = {
   id: string;
   assetId: string;
@@ -383,9 +389,11 @@ export type Command =
           | "punch"
           | "bindings"
         >
-      >;
+      > & { /** Only null (clear) is accepted. */ needsSync?: NeedsSync[] | null };
     }
   | { type: "remove"; id: string }
+  /** Merge `id` with the clip after it when both are one continuous piece of the same recording (all linked sources). */
+  | { type: "join"; id: string }
   | { type: "cutRange"; start: number; end: number; ripple: boolean }
   | { type: "cutWords"; ids: string[] }
   | {
@@ -423,7 +431,7 @@ export type Command =
     };
 export type BatchableCommand = Extract<
   Command,
-  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" }
+  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" }
 >;
 const BATCHABLE_COMMANDS = new Set<string>([
   "cutRange",
@@ -432,6 +440,7 @@ const BATCHABLE_COMMANDS = new Set<string>([
   "layoutAdd",
   "layoutUpdate",
   "restoreMedia",
+  "patch",
 ]);
 export const uid = () => globalThis.crypto.randomUUID();
 const copy = <T>(v: T): T => structuredClone(v);
@@ -859,6 +868,13 @@ export function validate(p: Project): void {
           c.transition.duration <= ticks(5),
         "Invalid transition",
       );
+    if (c.needsSync !== undefined)
+      assert(
+        !!c.motionId && Array.isArray(c.needsSync) && c.needsSync.length >= 1 && c.needsSync.length <= 50 &&
+          c.needsSync.every((n) => n && time(n.at) && time(n.duration) && n.duration > 0 &&
+            (n.cutId === undefined || typeof n.cutId === "string")),
+        "Invalid needsSync",
+      );
     if (c.crop)
       assert(
         Object.values(c.crop).every(Number.isFinite) &&
@@ -1001,10 +1017,87 @@ function bindCutCaptions(p: Project, lineage: Map<string, string[]>) {
     return result;
   });
 }
+/** Merge `left` with the clip after it when both continue the same recording (all linked sources). */
+function joinClips(p: Project, left: Clip, lineage?: Map<string, string[]>) {
+  const pairs = joinPairs(p, left);
+  assert(pairs, "Only clips that continue the same recording can be joined");
+  const gone = new Map(pairs.map(([l, r]) => [r.id, l]));
+  for (const [l, r] of pairs) { l.duration += r.duration; lineage?.set(r.id, [l.id]); }
+  p.clips = p.clips.filter((c) => !gone.has(c.id));
+  for (const cue of p.captions || []) {
+    const l = cue.clipId ? gone.get(cue.clipId) : undefined;
+    if (l) { cue.clipId = l.id; cue.instanceId = l.instanceId; }
+  }
+}
+/** Ripple trim of a main-footage clip edge by `delta` (start edge: + shortens; end edge: − shortens). Shortening is a
+ * ripple cut of the trimmed part. Growing opens time at the edge; if a cut made at that joint continues this clip's
+ * source, it is brought back first and the unwanted rest cut again, so graphics and Bring back stay right. */
+function rippleTrim(p: Project, c: Clip, group: Clip[], edge: "start" | "end", delta: number) {
+  const rate = (v: Clip) => v.speed ?? 1;
+  const end = c.start + c.duration;
+  if (edge === "end" && delta < 0) return cut(p, end + delta, end, true);
+  if (edge === "start" && delta > 0) return cut(p, c.start, c.start + delta, true);
+  const grow = Math.abs(delta), at = edge === "end" ? end : c.start;
+  const record = (p.removedMedia || []).find((r) => !r.parentId && r.ripple && !r.joinConflict && Math.abs(r.at - at) <= 2 &&
+    r.clips.some((s) => s.assetId === c.assetId && !s.motionId && (edge === "end"
+      ? s.start === 0 && Math.abs(s.in - (c.in + Math.round(c.duration * rate(c)))) <= 2
+      : s.start + s.duration === r.duration && Math.abs(s.in + Math.round(s.duration * rate(s)) - c.in) <= 2)));
+  if (record) {
+    const length = record.duration, before = new Set(p.clips.map((x) => x.id));
+    restoreMedia(p, record.id);
+    const back = p.clips.find((x) => !before.has(x.id) && x.assetId === c.assetId && !x.motionId && x.trackId === c.trackId);
+    // Keep only `grow` of what came back, next to the clip (the rest stays a cut at the new joint).
+    if (grow < length) {
+      if (edge === "end") cut(p, at + grow, at + length, true);
+      else cut(p, at, at + length - grow, true);
+    }
+    // The clip and what came back are one recording again: merge them.
+    const first = p.clips.find((x) => x.id === (edge === "end" ? c.id : back?.id));
+    if (first && joinPairs(p, first)) joinClips(p, first);
+    const now = p.clips.find((x) => x.id === (edge === "start" && first ? first.id : c.id)) ?? first;
+    if (grow > length && now) rippleTrim(p, now, linkedClips(p, now), edge, edge === "end" ? grow - length : length - grow);
+    return;
+  }
+  rippleInsert(p, at, grow, new Set(group.map((v) => v.id)), edge === "end");
+  for (const v of group) {
+    if (edge === "start") v.in -= Math.round(grow * rate(v));
+    v.duration += grow;
+  }
+}
 function cut(p: Project, start: number, end: number, ripple: boolean) {
   assert(time(start) && time(end) && end > start, "Invalid cut range");
-  rememberCut(p, start, end, ripple);
-  cutLayouts(p, start, end, ripple);
+  // Graphics/overlays (and, in a ripple cut, layout sections) are pinned to their words: kept whole or shrunk to one
+  // piece, never sliced. Bring back restores the ones a cut moved or shrank.
+  const plans = new Map<string, Clip[]>();
+  for (const c of p.clips) {
+    if (!pinnedClip(p, c) || c.start + c.duration <= start || c.start >= end) continue;
+    const plan = cutPinnedClip(c, start, end, ripple);
+    if (plan) plans.set(c.id, plan);
+  }
+  trimPinnedTails(p, plans, start, end, ripple);
+  const record = rememberCut(p, start, end, ripple, (c) => plans.has(c.id), ripple);
+  if (ripple) tagNeedsSync(p, plans, start, end, record.id);
+  const pinned: PinnedRestore[] = [];
+  const note = (kind: PinnedRestore["kind"], before: { id: string; start: number; duration: number; in?: number },
+    after: { start: number; duration: number; in?: number }, withIn: boolean) => {
+    if (before.start === after.start && before.duration === after.duration && (!withIn || before.in === after.in)) return;
+    pinned.push({ kind, id: before.id, start: before.start - start, duration: before.duration,
+      ...(withIn ? { in: before.in } : {}),
+      after: { start: after.start - start, duration: after.duration, ...(withIn ? { in: after.in } : {}) } });
+  };
+  if (ripple) {
+    const before = p.layouts || [];
+    p.layouts = before.flatMap((l) => cutPinnedLayout(l, start, end));
+    for (const l of before) {
+      const next = p.layouts.find((n) => n.id === l.id);
+      if (next && (l.start < end && l.start + l.duration > start)) note("layout", l, next, false);
+    }
+  } else cutLayouts(p, start, end, ripple);
+  for (const c of p.clips) {
+    const next = plans.get(c.id)?.[0];
+    if (next) note("clip", c, next, !c.motionId);
+  }
+  if (pinned.length) record.pinned = pinned;
   const rightLinks = new Map<string, string>();
   const lineage = new Map<string, string[]>();
   const rightLink = (c: Clip) => {
@@ -1023,6 +1116,8 @@ function cut(p: Project, start: number, end: number, ripple: boolean) {
           start: c.start - (ripple ? end - start : 0),
         },
       ];
+    const plan = plans.get(c.id);
+    if (plan) return plan;
     const result: Clip[] = [];
     if (c.start < start) result.push({ ...c, duration: start - c.start });
     if (ce > end)
@@ -1168,7 +1263,7 @@ export function apply(
     for (const sub of command.commands) {
       assert(
         sub && typeof sub === "object" && BATCHABLE_COMMANDS.has((sub as Command).type),
-        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate and restoreMedia",
+        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia and patch",
       );
       cur = apply(cur, sub, cur.revision);
     }
@@ -1179,7 +1274,11 @@ export function apply(
   }
   const p = upgradeProject(project);
   const beforeClips = copy(p.clips);
+  const followsFootage = ["patch", "speed", "moveTake", "split", "remove", "removeTrack", "join"].includes(command.type);
+  const beforePinned = followsFootage ? { clips: beforeClips, captions: copy(p.captions), layouts: copy(p.layouts) } : undefined;
   const captionLineage = new Map<string, string[]>();
+  /** A ripple trim already moved captions, graphics and layouts (like a cut); the follow-up passes must not again. */
+  let rippled = false;
   switch (command.type) {
     case "guidanceSelect":
       p.library = { ...p.library };
@@ -1683,6 +1782,7 @@ export function apply(
     case "speed": {
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");
+      delete c.needsSync;
       assert(
         Number.isFinite(command.speed) &&
           command.speed >= 0.25 &&
@@ -1868,13 +1968,22 @@ export function apply(
         "fadeOut",
         "punch",
         "bindings",
+        "needsSync",
       ];
       for (const k of Object.keys(command.value))
         assert(allowed.includes(k), "Unsupported clip property");
+      assert(command.value.needsSync == null, "needsSync can only be cleared (null)");
+      // Mark as synced (needsSync: null), or any retime of the graphic itself, clears its needs-sync tag.
+      if (command.value.needsSync === null || (c.motionId && ["start", "in", "duration"].some((k) => (command.value as any)[k] !== undefined)))
+        delete c.needsSync;
       // Screen recordings zoom with zoom blocks (zoomAdd/zoomAuto); camera and other clips keep Punch in (slow push-ins on the speaker).
       assert(!command.value.punch || c.trackId !== "video", "Punch in was replaced by zooms: use zoomAdd or zoomAuto");
       const group = linkedClips(p, c),
         value = { ...command.value };
+      // Trimming the main footage (or its linked audio) ripples like CapCut: later clips slide to close or open the
+      // gap, graphics follow their words, and a shortened edge is a cut that Bring back can restore.
+      const main = mainFootageTrack(p);
+      const ripple = group.some((v) => v.trackId === main && v.assetId && !v.motionId);
       const moving =
         value.start !== undefined &&
         value.in === undefined &&
@@ -1895,16 +2004,18 @@ export function apply(
         const requested = value.start - c.start;
         const lower = Math.max(
           ...group.map((v) =>
-            Math.max(-v.start, -Math.floor(v.in / (v.speed ?? 1))),
+            Math.max(ripple ? -Infinity : -v.start, -Math.floor(v.in / (v.speed ?? 1))),
           ),
         );
         const upper = Math.min(...group.map((v) => v.duration - 1));
         const delta = Math.max(lower, Math.min(upper, requested));
-        for (const v of group) {
-          v.start += delta;
-          v.in += Math.round(delta * (v.speed ?? 1));
-          v.duration -= delta;
-        }
+        if (ripple && delta) { rippleTrim(p, c, group, "start", delta); rippled = true; }
+        else
+          for (const v of group) {
+            v.start += delta;
+            v.in += Math.round(delta * (v.speed ?? 1));
+            v.duration -= delta;
+          }
         delete value.start;
         delete value.in;
         delete value.duration;
@@ -1926,10 +2037,13 @@ export function apply(
           }),
         );
         const delta = Math.max(lower, Math.min(upper, requested));
-        for (const v of group) v.duration += delta;
+        if (ripple && delta) { rippleTrim(p, c, group, "end", delta); rippled = true; }
+        else for (const v of group) v.duration += delta;
         delete value.duration;
       }
-      Object.assign(c, value);
+      delete value.needsSync;
+      // A ripple trim rebuilds the clip list; apply the rest of the patch to the clip as it is now.
+      Object.assign(p.clips.find((x) => x.id === c.id) ?? c, value);
       break;
     }
     case "remove":
@@ -1944,6 +2058,12 @@ export function apply(
         p.clips = p.clips.filter((c) => !ids.has(c.id));
       }
       break;
+    case "join": {
+      const left = p.clips.find((c) => c.id === command.id);
+      assert(left, "Clip not found");
+      joinClips(p, left, captionLineage);
+      break;
+    }
     case "cutRange":
       cut(p, command.start, command.end, command.ripple);
       break;
@@ -2022,6 +2142,7 @@ export function apply(
         if(command.duration!==undefined)motion.duration=command.duration;
         motion.revision++;
       }
+      for(const c of p.clips) if(shared.some(m=>m.id===c.motionId)) delete c.needsSync;
       for(const [clipId,duration] of Object.entries(command.clipDurations || {})) {
         const clip=p.clips.find(c=>c.id===clipId && shared.some(m=>m.id===c.motionId));
         assert(clip && time(duration) && duration>0,"Scene clip length must belong to the updated scene");
@@ -2039,6 +2160,8 @@ export function apply(
           m = {...copy(m), id: uid()}; p.motions.push(m); clip.motionId = m.id;
         }
       }
+      // A re-sync (new source, parameters or timing) clears the needs-sync tag on the instances it changes.
+      for (const c of p.clips) if (c.motionId === m.id && (!command.clipId || c.id === command.clipId)) delete c.needsSync;
       if (command.package !== undefined) m.package = command.package;
       if (command.media !== undefined) m.media = command.media;
       if (command.source !== undefined) m.source = command.source;
@@ -2207,10 +2330,11 @@ export function apply(
       "split",
       "moveTake",
       "duplicate",
-    ].includes(command.type)
+    ].includes(command.type) && !rippled
   )
     remapSourceCaptions(p, beforeClips, captionLineage);
-  if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type))
+  if (beforePinned && !rippled) followFootage(beforePinned, p, captionLineage);
+  if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type) && !rippled)
     relocateDeletedJoins(p,beforeClips);
   remapReviews(project, p, captionLineage, command.type);
   p.revision++;
