@@ -193,7 +193,34 @@
   font-weight: 300;
   color: #777067;
 }
+.nami-settings-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px;
+  border-top: 1px solid #ffffff0d;
+  font-size: 12px;
+  line-height: 1;
+  color: #938d85;
+}
+.nami-version-tag {
+  box-sizing: border-box;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid #ffffff20;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #ddd8d2;
+}
 @media (max-width: 540px) {
+  .nami-settings-footer {
+    padding: 12px 18px;
+  }
   .nami-settings-backdrop {
     padding: 12px;
   }

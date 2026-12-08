@@ -1,6 +1,9 @@
 import { build } from "esbuild";
-import { mkdir, copyFile, cp, rm } from "node:fs/promises";
+import { mkdir, copyFile, cp, rm, readFile } from "node:fs/promises";
+const { version } = JSON.parse(await readFile("package.json", "utf8"));
 const define = {
+  // The one place the app version comes from: package.json.
+  "__NAMI_VERSION__": JSON.stringify(version),
   "process.env.NAMI_MOTION_PLAYER": JSON.stringify(process.env.NAMI_MOTION_PLAYER || "hyperframes"),
 };
 // Package only this build's product outputs, never old diagnostic/test bundles.

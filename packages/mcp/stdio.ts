@@ -7,6 +7,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { callEditor } from "./client";
 import { TOOLS } from "./tools";
+declare const __NAMI_VERSION__: string | undefined; // set from package.json by scripts/build.mjs
 const index = process.argv.indexOf("--connection");
 if (index < 0 || !process.argv[index + 1])
   throw new Error(
@@ -14,7 +15,7 @@ if (index < 0 || !process.argv[index + 1])
   );
 const connectionFile = process.argv[index + 1];
 const server = new Server(
-  { name: "namicut", version: "0.1.7" },
+  { name: "namicut", version: typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev" },
   { capabilities: { tools: {} } },
 );
 server.setRequestHandler(ListToolsRequestSchema, async () => ({

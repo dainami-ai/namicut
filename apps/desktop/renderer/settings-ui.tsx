@@ -49,6 +49,8 @@ export function ProfileAvatar({
     </span>
   );
 }
+declare const __NAMI_VERSION__: string | undefined; // set from package.json by scripts/build.mjs
+export const APP_VERSION = typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev";
 export function SettingsDialog({
   workspace,
   busy = false,
@@ -242,6 +244,10 @@ export function SettingsDialog({
             </button>
           </section>
         </div>
+        <footer className="nami-settings-footer" aria-label={`NamiCut version ${APP_VERSION}`}>
+          <span>NamiCut</span>
+          <span className="nami-version-tag">v{APP_VERSION}</span>
+        </footer>
       </div>
     </div>,
     document.body,

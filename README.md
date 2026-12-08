@@ -7,7 +7,7 @@ A local macOS screen recorder and video editor built for people and their AI age
 - **Add graphics, layouts, zooms and captions**, then export on your Mac.
 - **Work with agents**: Claude Code, Codex and others connect over a local MCP server and edit the same project.
 
-Everything stays on your Mac. Version 0.1.7, in development.
+Everything stays on your Mac. Version 0.2.0, in development.
 
 ## Run
 
