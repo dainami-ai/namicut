@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { audioRuns, PlaybackTransport, type AudioMedia, type AudioRun } from "../apps/desktop/renderer/playback-transport";
-import { anchoredZoom, playheadOffscreen } from "../apps/desktop/renderer/timeline-viewport";
+import { anchoredZoom, followPage, isManualScroll, playheadOffscreen } from "../apps/desktop/renderer/timeline-viewport";
 import { createProject, fullRect, ticks } from "../packages/project-core/index";
 class FakeAudio implements AudioMedia {
   time = 0; writes: number[] = []; playbackRate = 1; volume = 1; readyState = 4;
@@ -124,4 +124,16 @@ test("Back to playhead shows only when the playhead line is off screen", () => {
   assert.equal(playheadOffscreen(1200, 1200), false);
   assert.equal(playheadOffscreen(130, 1200), true);
   assert.equal(playheadOffscreen(1201, 1200), true);
+});
+
+test("Following while playing pages near the right edge and ignores the browser's own scroll rounding", () => {
+  // 1420 px view at 55 px/s: no page while the playhead is inside, a page 200 px in once it nears the right edge.
+  assert.equal(followPage(144 + 20 * 55, 0, 1420), null);
+  assert.equal(followPage(144 + 23.9 * 55, 0, 1420), 144 + 23.9 * 55 - 200);
+  assert.equal(followPage(144 + 5 * 55, 1000, 1420), Math.max(0, 144 + 5 * 55 - 200), "playhead left of the view: page back");
+  assert.equal(followPage(150, 0, 1420), null, "playhead at the start stays put");
+  // A scroll the code set (2311.37) reads back rounded to device pixels (2311.5): that is not a person scrolling.
+  assert.equal(isManualScroll(2311.5, 2311.37), false);
+  assert.equal(isManualScroll(2311, 2311.37), false);
+  assert.equal(isManualScroll(2251, 2311.37), true);
 });

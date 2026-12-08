@@ -5,9 +5,8 @@ import {PreviewAudioPool} from "./preview-audio";
 import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
-import type { ReviewNote, ReviewCapture } from "../../../packages/project-core/review";
 import { audioRuns, PlaybackTransport } from "./playback-transport";
-import { anchoredZoom, playheadOffscreen, PLAYHEAD_CLIP_LEFT } from "./timeline-viewport";
+import { anchoredZoom, playheadOffscreen, PLAYHEAD_CLIP_LEFT, followPage, isManualScroll } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
@@ -504,28 +503,6 @@ function App() {
     if (p.layouts?.some((l) => l.id === selected)) return edit({ type: "layoutRemove", id: selected });
     if (p.captions?.some((c) => c.id === selected)) return edit({ type: "removeCaption", id: selected });
     return deleteClip(selected);
-  }
-  // Ask agent to re-sync: a normal review note on the graphic, at the cut inside it. Agents read open notes.
-  async function askResync(clipId: string) {
-    const tagged = stateRef.current.project?.clips.find((c) => c.id === clipId);
-    if (!tagged?.needsSync) return;
-    const cut = tagged.needsSync[tagged.needsSync.length - 1];
-    const at = tagged.start + Math.min(cut.at, tagged.duration - 1);
-    seek(at);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const fresh = await send("state");
-    const c = fresh?.project?.clips.find((x: Clip) => x.id === clipId);
-    if (!c?.needsSync) return;
-    const evidence: ReviewCapture | null = await send("reviewCapture", { time: at, revision: fresh.project.revision });
-    if (!evidence) return;
-    const cuts = c.needsSync.map((n: { at: number; duration: number }) => `${(n.duration / 1e6).toFixed(1)} s at ${timecode(c.start + n.at)}`).join(", ");
-    const note: ReviewNote = {
-      id: uid(), version: 1, time: at, end: c.start + c.duration,
-      text: `Re-sync "${c.name}": a cut (${cuts}) landed inside this graphic. Its start is still on its words; re-time the moments inside it to the words. That clears its needs-sync tag.`,
-      target: { kind: "clip", clipId: c.id, sourceTime: c.in + Math.round((at - c.start) * (c.speed ?? 1)) },
-      marks: [], evidence, status: "open", current: { time: at, clipId: c.id }, history: [],
-    };
-    await send("reviewSave", { note, revision: fresh.project.revision });
   }
   async function deleteClip(clipId: string) {
     if (!p) return;
@@ -1139,12 +1116,14 @@ function App() {
         manualTimelineUntil.current = performance.now() + 1500;
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; setZoom(timelineView.current.zoom); });
       } else {
-        const delta = event.shiftKey ? (event.deltaX || event.deltaY) : event.deltaX;
+        // A trackpad swipe up or down always carries a few px sideways. Only a mostly-sideways swipe scrolls the
+        // timeline (and stops following); the rest scrolls the lanes.
+        const delta = event.shiftKey ? (event.deltaX || event.deltaY) : Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : 0;
         if (delta) {
           event.preventDefault(); manualTimelineUntil.current = performance.now() + 1500; followPlayhead.current = false;
           scrollTimeline(timelineView.current.scrollLeft + delta * (event.deltaMode === 1 ? 16 : 1));
           if (!event.shiftKey && timelineScroll.current) timelineScroll.current.scrollTop += event.deltaY;
-        } else if ((event.target as HTMLElement).closest(".timeline-layout-scroll")) {
+        } else if (event.deltaX || (event.target as HTMLElement).closest(".timeline-layout-scroll")) {
           event.preventDefault(); if (timelineScroll.current) timelineScroll.current.scrollTop += event.deltaY;
         }
       }
@@ -1152,18 +1131,32 @@ function App() {
     viewport.addEventListener("wheel", wheel, {passive: false});
     return () => { viewport.removeEventListener("wheel", wheel); cancelAnimationFrame(frame); };
   }, [home, overview]);
+  /** A page turn while playing glides (280 ms); a manual scroll or zoom stops it. */
+  const followGlide = useRef(0);
+  function glideTimeline(to: number) {
+    cancelAnimationFrame(followGlide.current);
+    const from = timelineView.current.scrollLeft, start = performance.now();
+    const step = (now: number) => {
+      if (!followPlayhead.current || now < manualTimelineUntil.current) { followGlide.current = 0; return; }
+      const k = Math.min(1, (now - start) / 280);
+      scrollTimeline(from + (to - from) * (1 - (1 - k) ** 3));
+      followGlide.current = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    followGlide.current = requestAnimationFrame(step);
+  }
+  useEffect(() => () => cancelAnimationFrame(followGlide.current), []);
   useEffect(() => {
-    if (!timelineScroll.current || !followPlayhead.current || performance.now() < manualTimelineUntil.current) return;
-    const el = timelineScroll.current, x = 144 + seconds(time) * timelineView.current.zoom;
-    if (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144) scrollTimeline(Math.max(0, x - 200));
+    if (!timelineScroll.current || !followPlayhead.current || followGlide.current || performance.now() < manualTimelineUntil.current) return;
+    const to = followPage(144 + seconds(time) * timelineView.current.zoom, timelineView.current.scrollLeft, timelineScroll.current.clientWidth);
+    if (to != null) playing ? glideTimeline(to) : scrollTimeline(to);
   }, [time, playing]);
   useEffect(() => { if (playing) backToPlayhead(false); }, [playing]);
   /** Pill, F or play: follow again and bring the playhead (timeline) and current line (transcript) into view. */
   function backToPlayhead(scroll = true) {
     followPlayhead.current = true;
     manualTimelineUntil.current = 0;
-    const el = timelineScroll.current, x = 144 + seconds(time) * timelineView.current.zoom;
-    if (scroll && el && (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144)) scrollTimeline(Math.max(0, x - 200));
+    const el = timelineScroll.current, to = el && followPage(144 + seconds(time) * timelineView.current.zoom, timelineView.current.scrollLeft, el.clientWidth);
+    if (scroll && to != null) scrollTimeline(to);
     window.dispatchEvent(new Event("nami:follow-playhead"));
   }
   function seek(t: number) {
@@ -1422,7 +1415,6 @@ function App() {
           onCloseGap={closeGap}
           close={() => setContext(null)}
           openClip={openClipSection}
-          onAskResync={askResync}
         />
       )}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
@@ -2502,7 +2494,7 @@ function App() {
               className="timeline-scroll"
               ref={timelineScroll}
               onScroll={(e) => {
-                if (e.currentTarget.scrollLeft !== timelineView.current.scrollLeft) {
+                if (isManualScroll(e.currentTarget.scrollLeft, timelineView.current.scrollLeft)) {
                   followPlayhead.current = false;
                   scrollTimeline(e.currentTarget.scrollLeft);
                 }
@@ -2976,7 +2968,7 @@ function App() {
             </div>
             <div className="timeline-horizontal-scroll" ref={horizontalScroll} style={{width:timelineViewportWidth}}
               aria-label="Timeline horizontal scroll" onScroll={e => {
-                if (Math.abs(e.currentTarget.scrollLeft - timelineView.current.scrollLeft) > 0.5) {
+                if (isManualScroll(e.currentTarget.scrollLeft, timelineView.current.scrollLeft)) {
                   manualTimelineUntil.current = performance.now() + 1500;
                   followPlayhead.current = false;
                 }
@@ -3927,8 +3919,8 @@ function TimelineClipBody({
             {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
           </span>
           {clip.needsSync && seconds(len) * zoom >= SYNC_BADGE_MIN_PX && (
-            <span className="clip-sync" role="img" aria-label="Needs sync" data-tip="Cut inside this graphic"
-              data-more="Its start is still on its words; moments inside may be early or late. Ask your agent to re-sync, or right-click › Mark as synced.">
+            <span className="clip-sync" role="img" aria-label="Needs sync" data-tip="A cut went through this graphic."
+              data-more="Ask your agent to fix tagged graphics, or adjust its timing yourself.">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" /><path d="M4 3v5h5" /><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" /><path d="M20 21v-5h-5" /></svg>
             </span>
           )}

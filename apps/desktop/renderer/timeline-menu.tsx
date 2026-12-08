@@ -17,7 +17,6 @@ export function TimelineMenu({
   onCloseGap,
   close,
   openClip,
-  onAskResync,
 }: {
   context: { x: number; y: number; clipId?: string; trackId?: string; gap?: TimelineGap; seam?: Seam };
   project: Project;
@@ -29,8 +28,6 @@ export function TimelineMenu({
   close: () => void;
   /** Open Clip › Timing on this clip, scrolled to the section (Speed… / Transition…). */
   openClip: (clipId: string, section: "speed" | "transitions") => void;
-  /** Adds a review note asking the agent to re-sync a graphic a cut went through. */
-  onAskResync?: (clipId: string) => unknown;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Open at the pointer; flip up only by the menu's real height when it would leave the window.
@@ -96,11 +93,6 @@ export function TimelineMenu({
               <button role="menuitem" onClick={() => run({ type: "patch", id: clip.id, value: { needsSync: null } })}>
                 Mark as synced
               </button>
-              {onAskResync && (
-                <button role="menuitem" onClick={() => { close(); void onAskResync(clip.id); }}>
-                  Ask agent to re-sync
-                </button>
-              )}
               <hr />
             </>
           )}

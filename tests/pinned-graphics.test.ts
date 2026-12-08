@@ -1,4 +1,5 @@
 import test from "node:test";
+import { TOOLS } from "../packages/mcp/tools";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -388,4 +389,9 @@ test("trimming the camera's linked audio ripples too", () => {
   assert.deepEqual(at(q, "A"), [0, ticks(9)]);
   assert.deepEqual(at(q, "A-mic"), [0, ticks(9)]);
   assert.deepEqual(at(q, "B"), [ticks(9), ticks(10)]);
+});
+
+test("Agents are told to find needsSync clips when asked to fix the tagged graphics", () => {
+  const text = JSON.stringify(TOOLS);
+  assert.match(text, /fix the tagged graphics, find every clip with needsSync/);
 });
