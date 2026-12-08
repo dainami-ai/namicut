@@ -79,12 +79,34 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
     const node=[...(root.current?.querySelectorAll<HTMLElement>("[data-spacing]")||[])].find(el=>el.dataset.spacing===key);
     if(node){node.focus();caret(node,strip(node).length);}
   },[formatting]);
-  useEffect(()=>{
-    if(formatting||Date.now()-manual.current<2000)return;
-    const node=active?[...(root.current?.querySelectorAll<HTMLElement>("[data-word]")||[])].find(n=>n.dataset.word===active)
+  // Follow the current line until the reader scrolls by hand; play, F or the pill turn following back on.
+  const follow=useRef(true);
+  const [away,setAway]=useState<"up"|"down"|null>(null);
+  // Between words, the current line is the last word already spoken (or the first word).
+  const currentNode=()=>{
+    const key=active??(activeGap?undefined:(list.findLast(w=>w.start<=time)??list[0])?.key);
+    return key?[...(root.current?.querySelectorAll<HTMLElement>("[data-word]")||[])].find(n=>n.dataset.word===key)
       :activeGap?root.current?.querySelector<HTMLElement>('[data-gap="'+activeGap.start+'"]'):null;
+  };
+  const measureAway=()=>{
+    const node=currentNode();
+    if(!node||!root.current){setAway(null);return;}
+    const a=root.current.getBoundingClientRect(),b=node.getBoundingClientRect();
+    setAway(b.bottom<a.top?"up":b.top>a.bottom?"down":null);
+  };
+  const toCurrent=()=>{
+    const node=currentNode();
     if(node&&root.current){const a=root.current.getBoundingClientRect(),b=node.getBoundingClientRect();if(b.top<a.top+15||b.bottom>a.bottom-15)root.current.scrollTop+=b.top-a.top-a.height*.3;}
+  };
+  useEffect(()=>{
+    if(!formatting&&follow.current)toCurrent();
+    measureAway();
   },[active,activeGap?.start,formatting]);
+  useEffect(()=>{
+    const back=()=>{follow.current=true;toCurrent();measureAway();};
+    window.addEventListener("nami:follow-playhead",back);
+    return()=>window.removeEventListener("nami:follow-playhead",back);
+  });
   useEffect(()=>{
     const close=(e:MouseEvent)=>{if(!(e.target as HTMLElement).closest(".transcript-menu"))setMenu(null);};
     const key=(e:KeyboardEvent)=>{if(e.key==="Escape")setMenu(null);};
@@ -119,13 +141,14 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
       if(next){e.preventDefault();pendingFocus.current=next.dataset.spacing!;next.focus();caret(next,e.key==="ArrowLeft"?strip(next).length:0);}
     }
   }
-  return <div ref={root} className={"transcript transcript-paragraph"+(formatting?" formatting":"")}
-    tabIndex={0} aria-label="Editable transcript" onWheel={()=>manual.current=Date.now()}
+  return <><div ref={root} className={"transcript transcript-paragraph"+(formatting?" formatting":"")}
+    tabIndex={0} aria-label="Editable transcript" onWheel={()=>{manual.current=Date.now();follow.current=false;}}
+    onScroll={measureAway} onMouseDown={e=>{if(e.target===e.currentTarget)follow.current=false;}}
     onKeyDown={e=>{
       if((e.target as HTMLElement).closest("input,[contenteditable=true]"))return;
       if(e.code==="Space"){e.preventDefault();e.stopPropagation();if(!e.repeat&&!disabled)onTogglePlayback();}
       if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();e.stopPropagation();if(!e.repeat)void remove();}
-      if((e.metaKey||e.ctrlKey)&&e.key==="a"){e.preventDefault();e.stopPropagation();chooseWords(list.map(w=>w.key));}
+      if(e.metaKey&&!e.ctrlKey&&e.key==="a"){e.preventDefault();e.stopPropagation();chooseWords(list.map(w=>w.key));}
     }}>
     {entries.map((entry,n)=>{
       const word=entry.kind==="word"?entry.word:null;
@@ -182,9 +205,13 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
     })}
     {!list.length&&<div className="transcript-empty">{assetIds.some(id=>project.assets.find(a=>a.id===id)?.speech)?"No speech detected in the selected audio.":"Transcribe your timeline audio to get started."}</div>}
     {menu&&<div role="menu" className="editor-context-menu transcript-menu" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-225)),top:Math.max(8,Math.min(menu.y,window.innerHeight-130))}}>
-      {menu.entry.kind==="cut"?<button role="menuitem" onClick={async()=>{const entry=menu.entry;if(entry.kind!=="cut")return;setMenu(null);await edit({type:"restoreMedia",id:entry.id});onRangeSelect(null);}}>Restore media</button>
+      {menu.entry.kind==="cut"?<button role="menuitem" onClick={async()=>{const entry=menu.entry;if(entry.kind!=="cut")return;setMenu(null);await edit({type:"restoreMedia",id:entry.id});onRangeSelect(null);}}>Bring back cut part</button>
         :<>{menu.entry.kind==="word"&&<button role="menuitem" onClick={()=>{const entry=menu.entry;if(entry.kind==="word"){cancelCorrection.current=false;setEditing(entry.word.key);}setMenu(null);}}>Edit word</button>}
         <button role="menuitem" disabled={menu.entry.kind==="gap"&&menu.entry.gap.kind==="untranscribed"} onClick={()=>void remove(menu.entry.kind==="gap"?menu.entry.gap:null,menu.entry.kind==="word"?[menu.entry.word.key]:[])}>Delete</button></>}
     </div>}
-  </div>;
+  </div>
+  {away&&<button className="playhead-pill transcript-pill" onClick={()=>window.dispatchEvent(new Event("nami:follow-playhead"))}>
+    {away==="up"?"↑":"↓"} Back to current line <kbd className="keybox">F</kbd>
+  </button>}
+  </>;
 }

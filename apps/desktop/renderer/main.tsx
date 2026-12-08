@@ -30,6 +30,10 @@ import { SettingsDialog } from "./settings-ui";
 import { LibraryBrowser } from "./library-browser";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { TimelineMenu } from "./timeline-menu";
+import { seamNear, type Seam } from "../../../packages/project-core/seams";
+import { footageAt } from "../../../packages/project-core/pinned";
+/** How close (px) to where two clips meet a right-click opens the joint menu. */
+const SEAM_HIT_PX = 8;
 import { ProjectNavigation } from "./project-navigation";
 import { ScenesPanel } from "./scenes-ui";
 import { useSceneBoard } from "./scene-board";
@@ -129,6 +133,11 @@ const empty: State = {
   mcpCommand: "",
   templates: [],
 };
+/** 00:25.4 */
+const shortTimecode = (t: number) => {
+  const s = seconds(t);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+};
 const timecode = (t: number) => {
   const s = seconds(t);
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`;
@@ -224,6 +233,10 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
       </>
     ),
     check: <path d="m5 12 4 4L19 6" />,
+    minus: <path d="M5 12h14" />,
+    chevronDown: <path d="m6 9 6 6 6-6" />,
+    splitAt: <path d="M12 3v18M4 7h5v10H4M20 7h-5v10h5" />,
+    pin: <><path d="M12 17v5" /><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2v.8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z" /></>,
     close: <path d="m6 6 12 12M18 6 6 18" />,
     zoom: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.8-4.8M10.5 7.5v6M7.5 10.5h6" /></>,
   };
@@ -307,9 +320,8 @@ function App() {
     y: number;
     clipId?: string;
     trackId?: string;
-    cutId?: string;
-    cutIds?: string[];
     gap?: TimelineGap;
+    seam?: Seam;
   } | null>(null);
   const [sceneId, setSceneId] = useState("");
   const [overlayTrack, setOverlayTrack] = useState("motion");
@@ -473,6 +485,23 @@ function App() {
     const r = await edit({ type: "cutRange", start: markRange.start, end: markRange.end, ripple: true });
     if (r) { clearRange(); seek(markRange.start); }
   }
+  // The toolbar Delete does what ⌫ does: a range, words, a gap, a zoom/layout/caption or a clip. Footage gaps close.
+  const canDeleteSelection = !!(markRange && markRange.end > markRange.start) || words.length > 0 || !!selectedGap || !!selected;
+  async function deleteSelection() {
+    if (markRange && markRange.end > markRange.start && !words.length) return cutMarked();
+    if (!selected && words.length && p) {
+      const start = wordRanges(p, words)[0]?.start;
+      const result = await edit({ type: "cutWords", ids: words });
+      if (result) { setWords([]); setTranscriptRange(null); if (start !== undefined) seek(start); }
+      return;
+    }
+    if (selectedGap) return closeGap(selectedGap);
+    if (!selected || !p) return;
+    if (p.zooms?.some((z) => z.id === selected)) { setSelected(""); return edit({ type: "zoomRemove", id: selected }); }
+    if (p.layouts?.some((l) => l.id === selected)) return edit({ type: "layoutRemove", id: selected });
+    if (p.captions?.some((c) => c.id === selected)) return edit({ type: "removeCaption", id: selected });
+    return deleteClip(selected);
+  }
   async function deleteClip(clipId: string) {
     if (!p) return;
     const cmd = deleteClipCommand(p, clipId);
@@ -529,6 +558,8 @@ function App() {
     p.assets.some(a => a.id === c.assetId && a.kind !== "audio"));
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(900);
   const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
+  /** The timeline and transcript follow the playhead until the user scrolls by hand; play, F or the pill resume it. */
+  const followPlayhead = useRef(true);
   useEffect(() => {
     const element = timelineScroll.current;
     if (!element || home || overview) return;
@@ -1085,7 +1116,7 @@ function App() {
       } else {
         const delta = event.shiftKey ? (event.deltaX || event.deltaY) : event.deltaX;
         if (delta) {
-          event.preventDefault(); manualTimelineUntil.current = performance.now() + 1500;
+          event.preventDefault(); manualTimelineUntil.current = performance.now() + 1500; followPlayhead.current = false;
           scrollTimeline(timelineView.current.scrollLeft + delta * (event.deltaMode === 1 ? 16 : 1));
           if (!event.shiftKey && timelineScroll.current) timelineScroll.current.scrollTop += event.deltaY;
         } else if ((event.target as HTMLElement).closest(".timeline-layout-scroll")) {
@@ -1097,11 +1128,21 @@ function App() {
     return () => { viewport.removeEventListener("wheel", wheel); cancelAnimationFrame(frame); };
   }, [home, overview]);
   useEffect(() => {
-    if (!timelineScroll.current || performance.now() < manualTimelineUntil.current) return;
+    if (!timelineScroll.current || !followPlayhead.current || performance.now() < manualTimelineUntil.current) return;
     const el = timelineScroll.current, x = 144 + seconds(time) * timelineView.current.zoom;
     if (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144) scrollTimeline(Math.max(0, x - 200));
   }, [time, playing]);
+  useEffect(() => { if (playing) backToPlayhead(false); }, [playing]);
+  /** Pill, F or play: follow again and bring the playhead (timeline) and current line (transcript) into view. */
+  function backToPlayhead(scroll = true) {
+    followPlayhead.current = true;
+    manualTimelineUntil.current = 0;
+    const el = timelineScroll.current, x = 144 + seconds(time) * timelineView.current.zoom;
+    if (scroll && el && (x > el.scrollLeft + el.clientWidth - 60 || x < el.scrollLeft + 144)) scrollTimeline(Math.max(0, x - 200));
+    window.dispatchEvent(new Event("nami:follow-playhead"));
+  }
   function seek(t: number) {
+    followPlayhead.current = true;
     seekGeneration.current++;
     reviewPlaybackEnd.current=null;
     setPlaying(false);
@@ -1134,10 +1175,7 @@ function App() {
         )
       )
         return;
-      const tool = timelineToolShortcut(
-        e,
-        !!timelineRef.current?.contains(document.activeElement),
-      );
+      const tool = timelineToolShortcut(e);
       if (tool) {
         e.preventDefault();
         setTimelineTool(tool);
@@ -1170,6 +1208,11 @@ function App() {
       if ((e.key === "Backspace" || e.key === "Delete") && markRange && markRange.end > markRange.start && !words.length) {
         e.preventDefault();
         if (!e.repeat) void cutMarked();
+        return;
+      }
+      if (plain && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        if (!e.repeat) backToPlayhead();
         return;
       }
       if (e.shiftKey && plain && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
@@ -2350,119 +2393,82 @@ function App() {
             style={{ display: home || overview ? "none" : undefined }}
           >
             <div className="timeline-toolbar">
-              <div>
-                <div
-                  className="timeline-tools"
-                  role="group"
-                  aria-label="Timeline tool"
-                >
-                  <button
-                    data-tip="Select" data-keys="Esc" data-more="Pick, move and trim clips"
-                    aria-label="Select tool"
-                    aria-pressed={timelineTool === "select"}
-                    onClick={() => setTimelineTool("select")}
-                  >
-                    <Icon name="pointer" size={16} />
+              <div className="tb-row">
+                <ToolPill tool={timelineTool} onTool={setTimelineTool} />
+                <i className="tb-sep" aria-hidden="true" />
+                <div className="tb-group">
+                  <button className="tb-btn" disabled={!p || busy} onClick={() => edit({ type: "overlayTrack" })}>
+                    <Icon name="plus" size={14} />Overlay
                   </button>
                   <button
-                    data-tip="Blade" data-keys="⌘B" data-more="Click a clip to cut it there"
-                    aria-label="Blade tool"
-                    aria-pressed={timelineTool === "blade"}
-                    onClick={() => setTimelineTool("blade")}
+                    className={"tb-btn " + (p?.captionsEnabled !== false ? "cc-enabled" : "")}
+                    disabled={!p?.captions?.length || busy}
+                    onClick={() => edit({ type: "captionsEnabled", enabled: p?.captionsEnabled === false })}
                   >
-                    <Icon name="cut" size={16} />
+                    {p?.captionsEnabled === false ? "Show captions" : "Hide captions"}
                   </button>
                 </div>
-                <button
-                  disabled={!p || busy}
-                  onClick={() => edit({ type: "overlayTrack" })}
-                >
-                  ＋ Overlay
-                </button>
-                <button
-                  disabled={!p?.captions?.length || busy}
-                  className={p?.captionsEnabled !== false ? "cc-enabled" : ""}
-                  onClick={() =>
-                    edit({
-                      type: "captionsEnabled",
-                      enabled: p?.captionsEnabled === false,
-                    })
-                  }
-                >
-                  {p?.captionsEnabled === false
-                    ? "Show captions"
-                    : "Hide captions"}
-                </button>
-                <span className="muted">{p?.clips.length || 0} clips</span>
-                <button
-                  disabled={busy || (selectedLayout || defaultLayoutSelected ? !canSplitLayout : !clip)}
-                  data-tip="Split at playhead" data-keys="S" data-more="Mark in I · Mark out O · cut the range ⌫ · trim to playhead Q W"
-                  onClick={() =>
-                    selectedLayout || defaultLayoutSelected
-                      ? splitLayout(selectedLayout, time)
-                      : edit({ type: "split", id: selected, at: time })
-                  }
-                >
-                  {tight ? "Split" : "Split at playhead"}
-                </button>
-                <button
-                  disabled={(!clip && !selectedLayout && !selectedGap) || busy}
-                  aria-label="Delete" data-tip="Delete" data-keys="⌫" data-more="Duplicate ⌘D · undo ⌘Z"
-                  onClick={() =>
-                    selectedGap
-                      ? void closeGap(selectedGap)
-                      : selectedLayout
-                        ? void edit({ type: "layoutRemove", id: selected })
-                        : void deleteClip(selected)
-                  }
-                >
-                  <Icon name="trash" size={15} />
-                </button>
+                <i className="tb-sep" aria-hidden="true" />
+                <div className="tb-group">
+                  <button
+                    className="tb-btn tb-icon"
+                    aria-label="Split at playhead"
+                    disabled={busy || (selectedLayout || defaultLayoutSelected ? !canSplitLayout : !clip)}
+                    data-tip="Split at playhead" data-keys="S" data-more="Mark in I · Mark out O · trim to playhead Q W"
+                    onClick={() =>
+                      selectedLayout || defaultLayoutSelected
+                        ? splitLayout(selectedLayout, time)
+                        : edit({ type: "split", id: selected, at: time })
+                    }
+                  >
+                    <Icon name="splitAt" size={16} />
+                  </button>
+                  <button
+                    className="tb-btn tb-icon"
+                    disabled={!canDeleteSelection || busy}
+                    aria-label="Delete" data-tip="Delete" data-keys="⌫" data-more="Clip, words, range or gap · the gap closes"
+                    onClick={() => void deleteSelection()}
+                  >
+                    <Icon name="trash" size={16} />
+                  </button>
+                  {rangeIn !== null && (
+                    <button className="tb-btn tb-icon" aria-label="Clear range" data-tip="Clear range" data-keys="X" onClick={clearRange}>
+                      <Icon name="close" size={14} />
+                    </button>
+                  )}
+                </div>
               </div>
               {narrow && (
-                <button className="timeline-more-button" aria-label="More timeline tools" aria-expanded={toolsMenu} onClick={() => setToolsMenu(!toolsMenu)}>⋯</button>
+                <button className="timeline-more-button tb-btn tb-icon" aria-label="More timeline tools" aria-expanded={toolsMenu} onClick={() => setToolsMenu(!toolsMenu)}>⋯</button>
               )}
               <div className={"timeline-toolbar-more" + (narrow ? " as-menu" : "") + (narrow && toolsMenu ? " open" : "")}>
-                <span className="muted">Zoom</span>
-                <input
-                  type="range"
-                  aria-label="Timeline zoom"
-                  step="any"
-                  min="15"
-                  max="150"
-                  value={zoom}
-                  onChange={(e) => zoomTimeline(Number(e.target.value))}
-                />
-                <button
-                  disabled={!p || busy}
-                  className={rangeIn !== null ? "active" : ""}
-                  data-tip="Mark in" data-keys="I" data-more="Mark out O · X clears the range"
-                  onClick={() => { setRangeIn(time); setRangeOut(null); }}
-                >
-                  Mark in
-                </button>
-                <button
-                  disabled={!markRange || markRange.end <= markRange.start || busy}
-                  data-tip="Cut the range" data-keys="⌫" data-more="Removes I…O and closes the gap"
-                  onClick={() => void cutMarked()}
-                >
-                  Cut range
-                </button>
-                {rangeIn !== null && (
-                  <button aria-label="Clear range" data-tip="Clear range" data-keys="X" onClick={clearRange}>
-                    ×
+                <div className="tb-group tb-zoom">
+                  <button className="tb-btn tb-icon" aria-label="Zoom out" data-tip="Zoom out" onClick={() => zoomTimeline(Math.max(15, zoom / 1.25))}>
+                    <Icon name="minus" size={14} />
                   </button>
-                )}
-                <button aria-label="Toggle all track groups" title="Expand or collapse all track groups"
-                  onClick={() => setCollapsedGroups(Object.values(collapsedGroups).some(Boolean) ? {} : {visual:true,audio:true,captions:true})}>
-                  <Icon name="layers" size={15}/>{Object.values(collapsedGroups).some(Boolean) ? "Expand" : "Collapse"}
-                </button>
-                <button aria-pressed={compactTimeline} aria-label="Compact timeline" onClick={() => {
-                  setCompactTimeline(v => { localStorage.setItem("compactTimeline", String(!v)); return !v; });
-                }}>Compact</button>
-                <span className="revision">
-                  {p ? `r${p.revision}` : "No project"}
-                </span>
+                  <input
+                    type="range"
+                    aria-label="Timeline zoom"
+                    step="any"
+                    min="15"
+                    max="150"
+                    value={zoom}
+                    onChange={(e) => zoomTimeline(Number(e.target.value))}
+                  />
+                  <button className="tb-btn tb-icon" aria-label="Zoom in" data-tip="Zoom in" onClick={() => zoomTimeline(Math.min(150, zoom * 1.25))}>
+                    <Icon name="plus" size={14} />
+                  </button>
+                </div>
+                <i className="tb-sep" aria-hidden="true" />
+                <div className="tb-group">
+                  <button className="tb-btn" aria-label="Toggle all track groups" title="Expand or collapse all track groups"
+                    onClick={() => setCollapsedGroups(Object.values(collapsedGroups).some(Boolean) ? {} : {visual:true,audio:true,captions:true})}>
+                    <Icon name="layers" size={15}/>{Object.values(collapsedGroups).some(Boolean) ? "Expand" : "Collapse"}
+                  </button>
+                  <button className="tb-btn" aria-pressed={compactTimeline} aria-label="Compact timeline" onClick={() => {
+                    setCompactTimeline(v => { localStorage.setItem("compactTimeline", String(!v)); return !v; });
+                  }}>Compact</button>
+                </div>
               </div>
             </div>
             <div className="timeline-viewport" ref={timelineViewport}>
@@ -2470,8 +2476,10 @@ function App() {
               className="timeline-scroll"
               ref={timelineScroll}
               onScroll={(e) => {
-                if (e.currentTarget.scrollLeft !== timelineView.current.scrollLeft)
+                if (e.currentTarget.scrollLeft !== timelineView.current.scrollLeft) {
+                  followPlayhead.current = false;
                   scrollTimeline(e.currentTarget.scrollLeft);
+                }
               }}
             >
               <div
@@ -2504,15 +2512,6 @@ function App() {
                       </span>
                     ),
                   )}
-                  {p?.removedMedia?.filter(c=>!c.parentId).map(c=><button key={c.id} className="timeline-cut-marker"
-                    style={{left:144+seconds(c.at)*zoom}} aria-label="Cut here. Click to jump, right-click to restore"
-                    data-tip="Cut here" data-more="Click to jump · Right-click to restore" data-tip-side="right"
-                    onClick={e=>{e.stopPropagation();seek(c.at);}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();
-                      // Cut notches that sit on top of each other: offer every cut here, newest first.
-                      const here=p!.removedMedia!.filter(r=>!r.parentId&&Math.abs(seconds(r.at-c.at))*zoom<12).reverse();
-                      setContext({x:e.clientX,y:e.clientY,cutId:c.id,cutIds:here.map(r=>r.id)});}}>
-                    <i className="cut-notch" aria-hidden="true"/>
-                  </button>)}
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
                 </div>
@@ -2729,10 +2728,20 @@ function App() {
                               (!!c.linkId && c.linkId === clip?.linkId)
                             }
                             disabled={busy}
+                            pinned={track.kind === "motion" && !!p && !!footageAt(p, c.start)}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
                               setSelectedGap(null);
+                              // Right-click where two clips meet opens the joint menu (bring back, transition, join).
+                              const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                              const seam = p && track.kind !== "motion"
+                                ? seamNear(p, track.id, c.start + ticks((e.clientX - box.left) / zoom), ticks(SEAM_HIT_PX / zoom))
+                                : undefined;
+                              if (seam) {
+                                setContext({ x: e.clientX, y: e.clientY, seam });
+                                return;
+                              }
                               setSelected(c.id);
                               setContext({
                                 x: e.clientX,
@@ -2925,12 +2934,26 @@ function App() {
             </div>}
             <div className="timeline-playhead-layer" style={{clipPath: "inset(0 0 0 137px)", width: timelineViewportWidth}} aria-hidden="true">
               <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>
+              {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineScrollLeft - 1}} />}
             </div>
+            {p && (() => {
+              const x = 144 + seconds(time) * zoom - timelineScrollLeft;
+              if (x >= 144 && x <= timelineViewportWidth) return null;
+              const right = x > timelineViewportWidth;
+              return (
+                <button className="playhead-pill timeline-pill"
+                  onClick={() => backToPlayhead()}>
+                  {!right && "← "}Back to playhead · {shortTimecode(time)}{right && " →"} <kbd className="keybox">F</kbd>
+                </button>
+              );
+            })()}
             </div>
             <div className="timeline-horizontal-scroll" ref={horizontalScroll} style={{width:timelineViewportWidth}}
               aria-label="Timeline horizontal scroll" onScroll={e => {
-                if (Math.abs(e.currentTarget.scrollLeft - timelineView.current.scrollLeft) > 0.5)
+                if (Math.abs(e.currentTarget.scrollLeft - timelineView.current.scrollLeft) > 0.5) {
                   manualTimelineUntil.current = performance.now() + 1500;
+                  followPlayhead.current = false;
+                }
                 scrollTimeline(e.currentTarget.scrollLeft);
               }}>
               <div style={{width:timelineWidth,height:1}} />
@@ -3601,6 +3624,61 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
   </button>;
 }
 
+type TimelineTool = "select" | "blade";
+const TOOLS: { id: TimelineTool; label: string; icon: string; keys: string; more: string }[] = [
+  { id: "select", label: "Select", icon: "pointer", keys: "⌃A", more: "Pick, move and trim clips" },
+  { id: "blade", label: "Split", icon: "cut", keys: "⌃S", more: "Click a clip to split it there" },
+];
+/** One pill shows the tool you're on; click it for the list (CapCut style). ⌃A / ⌃S switch from anywhere. */
+function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTool) => void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null), pill = useRef<HTMLButtonElement>(null);
+  const current = TOOLS.find((t) => t.id === tool) ?? TOOLS[0];
+  useEffect(() => {
+    if (!open) return;
+    wrap.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+    const down = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("mousedown", down);
+    return () => window.removeEventListener("mousedown", down);
+  }, [open]);
+  const choose = (t: TimelineTool) => { onTool(t); setOpen(false); pill.current?.focus({ preventScroll: true }); };
+  return (
+    <div className="tool-pill-wrap" ref={wrap}>
+      <button ref={pill} className="tool-pill" aria-haspopup="menu" aria-expanded={open} aria-label={`Tool: ${current.label}`}
+        data-tip={current.label} data-keys={current.keys} data-more="Click to switch tools"
+        onClick={() => setOpen(!open)}
+        onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setOpen(true); } }}>
+        <Icon name={current.icon} size={16} />
+        <span className="tool-pill-chev"><Icon name="chevronDown" size={12} /></span>
+      </button>
+      {open && (
+        <div className="tool-menu" role="menu" aria-label="Timeline tool"
+          onKeyDown={(e) => {
+            const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+            const i = items.indexOf(document.activeElement as HTMLButtonElement);
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+            } else if ((e.key === "Enter" || e.key === " ") && i >= 0) {
+              e.preventDefault(); e.stopPropagation(); choose(TOOLS[i].id);
+            } else if (e.key === "Escape" || e.key === "Tab") {
+              e.preventDefault(); e.stopPropagation(); setOpen(false); pill.current?.focus({ preventScroll: true });
+            }
+          }}>
+          {TOOLS.map((t) => (
+            <button key={t.id} role="menuitemradio" aria-checked={t.id === tool} onClick={() => choose(t.id)} title={t.more}>
+              <span className="tool-tick" aria-hidden="true">{t.id === tool && <Icon name="check" size={14} />}</span>
+              <Icon name={t.icon} size={16} />
+              <span className="tool-name">{t.label}</span>
+              <kbd className="keybox">{t.keys}</kbd>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Keep event handlers current even when an unchanged timeline tile skips a playback render.
 function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
   const latest=useRef(props);latest.current=props;
@@ -3629,12 +3707,15 @@ function TimelineClipBody({
   zoom,
   selected,
   glow = false,
+  pinned = false,
   disabled,
   onSelect,
   onSeek,
   onPatch,
 }: {
   glow?: boolean;
+  /** A graphic/overlay pinned to the footage under its start (it moves with those words). */
+  pinned?: boolean;
   cutMode?: boolean;
   fps?: number;
   onCut?: (time: number) => unknown;
@@ -3742,7 +3823,7 @@ function TimelineClipBody({
     len = preview.duration;
   return (
     <div
-      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
+      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${asset?.hasAudio ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
       style={{
         left: 144 + seconds(startTime) * zoom,
         width: Math.max(8, seconds(len) * zoom),
@@ -3803,13 +3884,21 @@ function TimelineClipBody({
           {block.text}
         </button>)}
       </div>}
-      <span className="clip-icon">
-        {clip.motionId ? "✧" : asset?.kind === "audio" ? "∿" : "▣"}
-      </span>
-      <span>
-        {clip.name}
-        {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
-      </span>
+      {asset?.hasAudio ? (
+        // The file name sits on its own strip above the waveform, never on it. Full name on hover.
+        <div className="clip-namebar" aria-hidden="true">
+          {clip.name}
+          {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
+        </div>
+      ) : (
+        <div className="clip-label">
+          {pinned && <span className="clip-pin" title="Pinned to the words under its start"><Icon name="pin" size={12} /></span>}
+          <span className="clip-text">
+            {clip.name}
+            {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
+          </span>
+        </div>
+      )}
       <span className="trim right" onMouseDown={(e) => start(e, "right")} />
     </div>
   );

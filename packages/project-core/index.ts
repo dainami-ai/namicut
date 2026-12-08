@@ -16,7 +16,9 @@ import type { ScreenLookValue, ScreenLookSource } from "./screen-look";
 import { validateGradient } from "./backgrounds";
 export type { Zoom, ZoomStyle } from "./zooms";
 export type { CursorStyle } from "./cursor-data";
-import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia } from "./removed-media";
+import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
+import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage } from "./pinned";
+import { joinPairs } from "./seams";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
@@ -386,6 +388,8 @@ export type Command =
       >;
     }
   | { type: "remove"; id: string }
+  /** Merge `id` with the clip after it when both are one continuous piece of the same recording (all linked sources). */
+  | { type: "join"; id: string }
   | { type: "cutRange"; start: number; end: number; ripple: boolean }
   | { type: "cutWords"; ids: string[] }
   | {
@@ -423,7 +427,7 @@ export type Command =
     };
 export type BatchableCommand = Extract<
   Command,
-  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" }
+  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" }
 >;
 const BATCHABLE_COMMANDS = new Set<string>([
   "cutRange",
@@ -432,6 +436,7 @@ const BATCHABLE_COMMANDS = new Set<string>([
   "layoutAdd",
   "layoutUpdate",
   "restoreMedia",
+  "patch",
 ]);
 export const uid = () => globalThis.crypto.randomUUID();
 const copy = <T>(v: T): T => structuredClone(v);
@@ -1003,8 +1008,36 @@ function bindCutCaptions(p: Project, lineage: Map<string, string[]>) {
 }
 function cut(p: Project, start: number, end: number, ripple: boolean) {
   assert(time(start) && time(end) && end > start, "Invalid cut range");
-  rememberCut(p, start, end, ripple);
-  cutLayouts(p, start, end, ripple);
+  // Graphics/overlays (and, in a ripple cut, layout sections) are pinned to their words: kept whole or shrunk to one
+  // piece, never sliced. Bring back restores the ones a cut moved or shrank.
+  const plans = new Map<string, Clip[]>();
+  for (const c of p.clips) {
+    if (!pinnedClip(p, c) || c.start + c.duration <= start || c.start >= end) continue;
+    const plan = cutPinnedClip(c, start, end, ripple);
+    if (plan) plans.set(c.id, plan);
+  }
+  const record = rememberCut(p, start, end, ripple, (c) => plans.has(c.id), ripple);
+  const pinned: PinnedRestore[] = [];
+  const note = (kind: PinnedRestore["kind"], before: { id: string; start: number; duration: number; in?: number },
+    after: { start: number; duration: number; in?: number }, withIn: boolean) => {
+    if (before.start === after.start && before.duration === after.duration && (!withIn || before.in === after.in)) return;
+    pinned.push({ kind, id: before.id, start: before.start - start, duration: before.duration,
+      ...(withIn ? { in: before.in } : {}),
+      after: { start: after.start - start, duration: after.duration, ...(withIn ? { in: after.in } : {}) } });
+  };
+  if (ripple) {
+    const before = p.layouts || [];
+    p.layouts = before.flatMap((l) => cutPinnedLayout(l, start, end));
+    for (const l of before) {
+      const next = p.layouts.find((n) => n.id === l.id);
+      if (next && (l.start < end && l.start + l.duration > start)) note("layout", l, next, false);
+    }
+  } else cutLayouts(p, start, end, ripple);
+  for (const c of p.clips) {
+    const next = plans.get(c.id)?.[0];
+    if (next) note("clip", c, next, !c.motionId);
+  }
+  if (pinned.length) record.pinned = pinned;
   const rightLinks = new Map<string, string>();
   const lineage = new Map<string, string[]>();
   const rightLink = (c: Clip) => {
@@ -1023,6 +1056,8 @@ function cut(p: Project, start: number, end: number, ripple: boolean) {
           start: c.start - (ripple ? end - start : 0),
         },
       ];
+    const plan = plans.get(c.id);
+    if (plan) return plan;
     const result: Clip[] = [];
     if (c.start < start) result.push({ ...c, duration: start - c.start });
     if (ce > end)
@@ -1168,7 +1203,7 @@ export function apply(
     for (const sub of command.commands) {
       assert(
         sub && typeof sub === "object" && BATCHABLE_COMMANDS.has((sub as Command).type),
-        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate and restoreMedia",
+        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia and patch",
       );
       cur = apply(cur, sub, cur.revision);
     }
@@ -1179,6 +1214,8 @@ export function apply(
   }
   const p = upgradeProject(project);
   const beforeClips = copy(p.clips);
+  const followsFootage = ["patch", "speed", "moveTake", "split", "remove", "removeTrack", "join"].includes(command.type);
+  const beforePinned = followsFootage ? { clips: beforeClips, captions: copy(p.captions), layouts: copy(p.layouts) } : undefined;
   const captionLineage = new Map<string, string[]>();
   switch (command.type) {
     case "guidanceSelect":
@@ -1944,6 +1981,20 @@ export function apply(
         p.clips = p.clips.filter((c) => !ids.has(c.id));
       }
       break;
+    case "join": {
+      const left = p.clips.find((c) => c.id === command.id);
+      assert(left, "Clip not found");
+      const pairs = joinPairs(p, left);
+      assert(pairs, "Only clips that continue the same recording can be joined");
+      const gone = new Map(pairs.map(([l, r]) => [r.id, l]));
+      for (const [l, r] of pairs) { l.duration += r.duration; captionLineage.set(r.id, [l.id]); }
+      p.clips = p.clips.filter((c) => !gone.has(c.id));
+      for (const cue of p.captions || []) {
+        const l = cue.clipId ? gone.get(cue.clipId) : undefined;
+        if (l) { cue.clipId = l.id; cue.instanceId = l.instanceId; }
+      }
+      break;
+    }
     case "cutRange":
       cut(p, command.start, command.end, command.ripple);
       break;
@@ -2210,6 +2261,7 @@ export function apply(
     ].includes(command.type)
   )
     remapSourceCaptions(p, beforeClips, captionLineage);
+  if (beforePinned) followFootage(beforePinned, p, captionLineage);
   if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type))
     relocateDeletedJoins(p,beforeClips);
   remapReviews(project, p, captionLineage, command.type);

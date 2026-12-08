@@ -404,7 +404,7 @@ export function remapReviews(
       if (
         !choices.length &&
         old &&
-        ["split", "cutRange", "cutWords"].includes(command)
+        ["split", "cutRange", "cutWords", "join"].includes(command)
       ) {
         const ids = lineage.get(old.id);
         choices = after.clips.filter(
