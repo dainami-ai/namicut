@@ -1,5 +1,6 @@
 import test from "node:test";
 import { TOOLS } from "../packages/mcp/tools";
+import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails } from "../packages/project-core/gestures";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -394,4 +395,31 @@ test("trimming the camera's linked audio ripples too", () => {
 test("Agents are told to find needsSync clips when asked to fix the tagged graphics", () => {
   const text = JSON.stringify(TOOLS);
   assert.match(text, /fix the tagged graphics, find every clip with needsSync/);
+});
+
+test("the live drag preview of a ripple trim puts every clip where the edit on release does", () => {
+  const p = fixture();
+  // A's end 6 s in: g2 (starts inside the removed part) waits at the joint and its tail stops at g3.
+  for (const [id, mode, delta] of [["B", "right", ticks(-2)], ["B", "right", ticks(3)], ["B", "left", ticks(1)], ["B", "left", ticks(-2)],
+    ["A", "right", ticks(-6)]] as const) {
+    const dragged = clip(p, id)!;
+    const value = trimGesture(dragged, mode, delta, ticks(30), true);
+    const span = rippleSpan(dragged, mode, value)!;
+    const tails = rippleTails(p.clips, span);
+    const done = run(p, { type: "patch", id, value });
+    for (const c of p.clips) {
+      const shown = c.id === id ? { ...c, ...rippleGroupValue(c, mode, span) }
+        : { ...c, start: rippleStart(span, c.start), duration: tails.get(c.id) ?? c.duration };
+      const real = clip(done, c.id);
+      if (!real) continue; // removed by the cut
+      assert.equal(shown.start, real.start, `${id} ${mode} ${delta}: ${c.id} start`);
+      if (c.id === id || c.motionId) assert.deepEqual([shown.in, shown.duration], [real.in, real.duration], `${id} ${mode} ${delta}: ${c.id} in/duration`);
+    }
+  }
+  const A = clip(p, "A")!, cutA = rippleSpan(A, "right", trimGesture(A, "right", ticks(-6), ticks(30), true))!;
+  assert.deepEqual([...rippleTails(p.clips, cutA)], [["g2", ticks(2)]], "g2's tail stops where g3 now starts");
+  // A section ending exactly at the joint keeps its length; one crossing it stretches or shrinks.
+  assert.equal(rippleEnd({ at: ticks(20), shift: ticks(3) }, ticks(20)), ticks(20));
+  assert.equal(rippleEnd({ at: ticks(20), shift: ticks(3) }, ticks(25)), ticks(28));
+  assert.equal(rippleStart({ at: ticks(18), shift: ticks(-2) }, ticks(19)), ticks(18), "inside the removed part: waits at its start");
 });

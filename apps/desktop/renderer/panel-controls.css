@@ -519,3 +519,10 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline .timeline-clip > .clip-label > .clip-sync svg { width: 11px; height: 11px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .editor-theme .timeline .timeline-clip > .clip-cut-mark { position: absolute; top: 4px; bottom: 4px; width: 0; border-left: 1.5px dashed rgba(33, 16, 11, .55); pointer-events: none; z-index: 0; }
 .editor-context-menu > hr { width: calc(100% - 12px); margin: 4px 6px; border: 0; border-top: 1px solid #444; }
+/* Layout lane: a glide chip (18 px, centred on the joint) never covers a label. The label starts 8 px after the chip
+   (joint + 17) and the label before it ends 8 px before the chip (joint − 17), ellipsized. */
+.editor-theme .timeline .timeline-clip.chip-start > .clip-label { left: 17px; }
+.editor-theme .timeline .timeline-clip.chip-end > .clip-label { right: 17px; }
+.editor-theme .timeline .layout-gap > .clip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-theme .timeline .layout-gap.chip-start { padding-left: 16px; }
+.editor-theme .timeline .layout-gap.chip-end { padding-right: 16px; }

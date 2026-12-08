@@ -31,7 +31,7 @@ import { LibraryBrowser } from "./library-browser";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { TimelineMenu } from "./timeline-menu";
 import { seamNear, type Seam } from "../../../packages/project-core/seams";
-import { footageAt } from "../../../packages/project-core/pinned";
+import { footageAt, mainFootageTrack } from "../../../packages/project-core/pinned";
 /** How close (px) to where two clips meet a right-click opens the joint menu. */
 const SEAM_HIT_PX = 8;
 /** The needs-sync badge hides on graphics too narrow to show it beside their name. */
@@ -72,6 +72,7 @@ import {
   duration,
   activeClips,
   wordRanges,
+  linkedClips,
   uid,
   fullRect,
   LayoutSegment,
@@ -83,7 +84,7 @@ import "./editor-theme.css";
 import "./zoom.css";
 import "./review.css";
 import "./panel-controls.css";
-import { trimGesture } from "../../../packages/project-core/gestures";
+import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, type RippleSpan } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
 import { visualRunKeys, upcomingVideoClips } from "../../../packages/project-core/visual-runs";
@@ -480,6 +481,29 @@ function App() {
   }, [p?.id, pointerClips.join(","), words.join(","), reviewNotes.join(","), state.mcpEnabled]);
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
+  // Ripple trim drag (main footage or its linked audio): later clips, graphics, captions and layouts slide live while the
+  // edge moves; the edit itself runs once on release (one undo step).
+  const [rippleDrag, setRippleDrag] = useState<{ ids: Set<string>; mode: string; span: RippleSpan } | null>(null);
+  const rippleIds = useMemo(() => {
+    if (!p) return new Set<string>();
+    const main = mainFootageTrack(p);
+    return new Set(p.clips.filter((c) => linkedClips(p, c).some((v) => v.trackId === main && v.assetId && !v.motionId)).map((c) => c.id));
+  }, [p]);
+  const clipSourceDuration = (c: Clip) => {
+    if (c.motionId) return p?.motions.find((m) => m.id === c.motionId)?.duration;
+    const a = p?.assets.find((x) => x.id === c.assetId);
+    return a?.kind === "image" ? Infinity : a?.duration;
+  };
+  function trimDrag(c: Clip, mode: string, delta: number | null) {
+    const span = delta === null || !p ? null : rippleSpan(c, mode, trimGesture(c, mode, delta, clipSourceDuration(c), true));
+    setRippleDrag(span && p ? { ids: new Set(linkedClips(p, c).map((v) => v.id)), mode, span } : null);
+  }
+  const rippleTailCuts = useMemo(() => rippleDrag && p ? rippleTails(p.clips, rippleDrag.span) : null, [rippleDrag, p]);
+  const rippleShift = (c: { id: string; start: number }) =>
+    rippleDrag && !rippleDrag.ids.has(c.id) ? rippleStart(rippleDrag.span, c.start) - c.start : 0;
+  const rippleRange = <T extends { start: number; duration: number }>(r: T): T => rippleDrag
+    ? { ...r, start: rippleStart(rippleDrag.span, r.start), duration: rippleEnd(rippleDrag.span, r.start + r.duration) - rippleStart(rippleDrag.span, r.start) }
+    : r;
   const total = p ? duration(p) : 0;
   const markRange = rangeIn === null ? null : { start: Math.min(rangeIn, rangeOut ?? time), end: Math.max(rangeIn, rangeOut ?? time) };
   async function cutMarked() {
@@ -636,6 +660,9 @@ function App() {
   }
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
   const glideMarks = useMemo(() => (p ? glideStarts(p, total) : []), [p, total]);
+  /** A layout segment whose start or end carries a glide chip keeps its label clear of the chip. */
+  const chipSides = (start: number, end: number) =>
+    (glideMarks.includes(start) ? " chip-start" : "") + (glideMarks.includes(end) ? " chip-end" : "");
   const activeLayout = p ? evaluateLayout(p, time) : undefined;
   const defaultLayoutSelected = right === "layout" && !selected && hasVisualClips;
   const layoutCutRange = selectedLayout ?? (defaultLayoutSelected && p
@@ -2575,6 +2602,7 @@ function App() {
                           muted: true,
                         }}
                         zoom={zoom}
+                        shift={rippleShift(c)}
                         selected={selected === c.id}
                         disabled={busy}
                         onSelect={() => {
@@ -2728,16 +2756,12 @@ function App() {
                               edit({ type: "split", id: c.id, at })
                             }
                             asset={p?.assets.find((a) => a.id === c.assetId)}
-                            sourceDuration={
-                              c.motionId
-                                ? p?.motions.find((m) => m.id === c.motionId)
-                                    ?.duration
-                                : p?.assets.find((a) => a.id === c.assetId)
-                                      ?.kind === "image"
-                                  ? Infinity
-                                  : p?.assets.find((a) => a.id === c.assetId)
-                                      ?.duration
-                            }
+                            sourceDuration={clipSourceDuration(c)}
+                            ripple={rippleIds.has(c.id)}
+                            onTrimDrag={(mode, d) => trimDrag(c, mode, d)}
+                            shift={rippleShift(c)}
+                            rippleEdit={rippleDrag?.ids.has(c.id) ? rippleGroupValue(c, rippleDrag.mode, rippleDrag.span)
+                              : rippleTailCuts?.has(c.id) ? { duration: rippleTailCuts.get(c.id) } : undefined}
                             zoom={zoom}
                             glow={!!glow && glow.projectId === p?.id && glow.ids.includes(c.id)}
                             selected={
@@ -2877,7 +2901,7 @@ function App() {
                 </div>
                 {p &&
                   layoutGaps(p, total).map((g) => (
-                    <DefaultLayoutClip key={g.start} range={g} zoom={zoom} fps={p.canvas.fps}
+                    <DefaultLayoutClip key={g.start} range={rippleRange(g)} zoom={zoom} fps={p.canvas.fps} chips={chipSides(g.start, g.start + g.duration)}
                       label={p.layoutStyle?.auto ? autoLabel(p, g.start) : "Default layout"}
                       cutMode={timelineTool === "blade"} disabled={busy}
                       selected={defaultLayoutSelected && layoutCursor >= g.start && layoutCursor < g.start + g.duration}
@@ -2900,6 +2924,8 @@ function App() {
                       muted: true,
                     }}
                     zoom={zoom}
+                    rippleEdit={rippleDrag ? rippleRange({ start: l.start, duration: l.duration }) : undefined}
+                    chips={chipSides(l.start, l.start + l.duration)}
                     selected={selected === l.id}
                     disabled={busy}
                     sourceDuration={Math.max(total, l.start + l.duration)}
@@ -2928,7 +2954,7 @@ function App() {
                 ))}
                 {glideMarks.map((t) => (
                   <i key={t} className="layout-glide-marker" title="Glides in" aria-hidden="true"
-                    style={{ left: 144 + seconds(t) * zoom }}>⟿</i>
+                    style={{ left: 144 + seconds(rippleDrag ? rippleStart(rippleDrag.span, t) : t) * zoom }}>⟿</i>
                 ))}
               </div>
               </div>
@@ -3619,15 +3645,15 @@ function autoLabel(p: Project, at: number) {
   const s = layoutStateAt(p, at);
   return s ? "Auto · " + kindLabel(s.kind, isPortrait(p.canvas)) : "Default layout";
 }
-function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut, label = "Default layout"}: {
-  range: {start: number; duration: number}; zoom: number; fps: number; label?: string;
+function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut, label = "Default layout", chips = ""}: {
+  range: {start: number; duration: number}; zoom: number; fps: number; label?: string; chips?: string;
   cutMode: boolean; disabled: boolean; selected: boolean; cursor: number;
   onSelect: (at: number) => void; onCut: (at: number) => unknown;
 }) {
   const [hoverCut, setHoverCut] = useState<number | null>(null);
   const atPointer = (e: React.MouseEvent<HTMLButtonElement>) =>
     bladeTime(range.start, range.duration, e.clientX - e.currentTarget.getBoundingClientRect().left, zoom, fps);
-  return <button className={`layout-gap ${selected ? "selected" : ""}`} disabled={disabled}
+  return <button className={`layout-gap ${selected ? "selected" : ""}${chips}`} disabled={disabled}
     style={{left: 144 + seconds(range.start) * zoom, width: Math.max(8, seconds(range.duration) * zoom)}}
     aria-label="Default layout" aria-pressed={selected} data-cuttable="true"
     title={cutMode ? "Cut default layout" : "Default layout · select to edit or split"}
@@ -3637,7 +3663,7 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
       else onSelect(e.detail !== 0 ? atPointer(e) ?? range.start
         : cursor >= range.start && cursor < range.start + range.duration ? cursor : range.start);
     }}>
-    {label}
+    <span className="clip-text">{label}</span>
     {cutMode && hoverCut !== null && <i className="blade-guide" style={{left: seconds(hoverCut - range.start) * zoom}} />}
   </button>;
 }
@@ -3710,6 +3736,7 @@ function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
     onSelect:(add?:boolean)=>latest.current.onSelect(add),
     onSeek:(t:number)=>latest.current.onSeek(t),
     onPatch:(v:Partial<Clip>)=>latest.current.onPatch(v),
+    onTrimDrag:(mode:string,d:number|null)=>latest.current.onTrimDrag?.(mode,d),
   }),[]);
   return <StableTimelineClip {...props} {...handlers}/>;
 }
@@ -3729,6 +3756,11 @@ function TimelineClipBody({
   selected,
   glow = false,
   pinned = false,
+  chips = "",
+  ripple = false,
+  onTrimDrag,
+  shift = 0,
+  rippleEdit,
   disabled,
   onSelect,
   onSeek,
@@ -3737,6 +3769,14 @@ function TimelineClipBody({
   glow?: boolean;
   /** A graphic/overlay pinned to the footage under its start (it moves with those words). */
   pinned?: boolean;
+  /** Layout lane: " chip-start" / " chip-end" when a glide chip sits on that edge. */
+  chips?: string;
+  /** Main footage (or linked to it): trimming an edge ripples, and the app shows later items sliding while dragging. */
+  ripple?: boolean;
+  onTrimDrag?: (mode: string, delta: number | null) => void;
+  /** Ripple drag in progress elsewhere: this item slides by `shift`, or (dragged group, layouts) takes `rippleEdit`. */
+  shift?: number;
+  rippleEdit?: Partial<Clip>;
   cutMode?: boolean;
   fps?: number;
   onCut?: (time: number) => unknown;
@@ -3787,12 +3827,15 @@ function TimelineClipBody({
       ticks((e.clientX - element.getBoundingClientRect().left) / zoom);
     setMode(kind);
     setDelta(0);
+    // A ripple trim's preview (this clip, its linked clips and everything after) is drawn by the app.
+    const rippling = ripple && (kind === "left" || kind === "right");
     // Screen and camera clips stay on their own lane (layouts place them by role); overlays move freely.
     const laneUnder = (event: MouseEvent) => document.elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>("[data-track-id]")?.dataset.trackId;
     const blocked = (target?: string) => kind === "move" && !!target && target !== clip.trackId && !laneMoveAllowed(clip.trackId, target);
     function move(event: MouseEvent) {
-      setDelta(ticks((event.clientX - origin) / zoom));
+      if (rippling) onTrimDrag?.(kind, ticks((event.clientX - origin) / zoom));
+      else setDelta(ticks((event.clientX - origin) / zoom));
       document.documentElement.classList.toggle("lane-blocked", blocked(laneUnder(event)));
     }
     function clear() {
@@ -3806,6 +3849,7 @@ function TimelineClipBody({
     function cancel() {
       clear();
       setDelta(0);
+      if (rippling) onTrimDrag?.(kind, null);
     }
     function escape(event: KeyboardEvent) {
       if (event.key === "Escape") cancel();
@@ -3816,19 +3860,24 @@ function TimelineClipBody({
       if (
         Math.abs(event.clientX - origin) < 3 &&
         Math.abs(event.clientY - e.clientY) < 3
-      )
+      ) {
+        if (rippling) onTrimDrag?.(kind, null);
         return;
+      }
       const target = laneUnder(event);
       if (blocked(target)) return; // dropped on a lane it can't go to: snaps back
-      onPatch({
+      const done = onPatch({
         ...trimGesture(
           clip,
           kind,
           ticks((event.clientX - origin) / zoom),
           sourceDuration,
+          rippling,
         ),
         ...(kind === "move" && target ? { trackId: target } : {}),
       });
+      // Keep the slid preview until the edit lands (it sets the new project first), so nothing jumps back.
+      if (rippling) Promise.resolve(done).finally(() => onTrimDrag?.(kind, null));
     }
     cleanup.current = cancel;
     window.addEventListener("mousemove", move, true);
@@ -3838,13 +3887,15 @@ function TimelineClipBody({
   }
   const preview = {
     ...clip,
-    ...trimGesture(clip, mode, delta, sourceDuration),
+    ...(rippleEdit ?? trimGesture(clip, mode, delta, sourceDuration)),
   };
-  const startTime = preview.start,
+  const startTime = preview.start + shift,
     len = preview.duration;
+  // Words stay on their footage while an edge is trimmed: offset the strip by the source the edge took or gave.
+  const wordShift = -(preview.in - clip.in) / (clip.speed ?? 1);
   return (
     <div
-      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${asset?.hasAudio ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}`}
+      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${asset?.hasAudio ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
       style={{
         left: 144 + seconds(startTime) * zoom,
         width: Math.max(8, seconds(len) * zoom),
@@ -3896,7 +3947,7 @@ function TimelineClipBody({
       {!!wordBlocks.length && <div className="timeline-word-strip" aria-label="Timed transcript">
         {wordBlocks.map(block => <button key={block.words[0].key}
           className={block.words.some(w => selectedWords.includes(w.key)) ? "chosen" : ""}
-          style={{left:seconds(block.start-clip.start)*zoom, width:Math.max(1,seconds(block.end-block.start)*zoom)}}
+          style={{left:seconds(block.start-clip.start+wordShift)*zoom, width:Math.max(1,seconds(block.end-block.start)*zoom)}}
           title={`${block.text} · ${timecode(block.start)}–${timecode(block.end)}${block.words.some(w=>w.timingUncertain) ? " · Uncertain timing" : ""}`}
           aria-label={`${block.text}, ${timecode(block.start)}`} disabled={disabled}
           onMouseDown={e => { if (!cutMode) e.stopPropagation(); }}
