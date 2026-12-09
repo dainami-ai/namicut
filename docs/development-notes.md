@@ -418,6 +418,7 @@ completed app build and the system OpenSSL for ephemeral test certificates.
   past one screen frame a little faster or slower (5%), past three a jump. Graphics without that report fall back to
   the old 150 ms check.
 - Measured (06:15–07:05 of a 9-minute 4K edit, see the Part 02d spec): graphics within one frame of the clock on
-  88–94% of frames, worst 53 ms (main allows up to 150 ms). Limit: a slow punch-in moves about 0.13 px per screen frame at the editor's size,
-  below what the screen shows without pixel snapping, so filmed slow zooms still hold on about 45% of frames
-  (main: about 60%). Freezes of 150 ms or more on cold graphic entries remain in both builds.
+  88–94% of frames, worst 53 ms (main allows up to 150 ms). A slow punch-in (1.09 over 8 s) moves about 0.13 px
+  per screen frame at the editor's size; filmed, it holds on 35–37% of frames (main 50–54%), the same as
+  HyperFrames' own player at that speed (36–37%): the screen shows such small moves in pixel-snapped steps.
+  `will-change: transform` did not change this. Freezes of 150 ms or more on cold graphic entries remain in both builds.
