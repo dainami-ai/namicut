@@ -13,6 +13,8 @@ export interface PreviewPort {
   pause(): void;
   play(): void;
   seek(time: number): void;
+  /** The graphic's last reported time while playing (seconds) and when it arrived (performance.now ms). */
+  sample?(): { time: number; at: number } | null;
   post(message: object): void;
   show(visible: boolean): void;
   destroy(): void;
@@ -21,7 +23,16 @@ type Slot = {
   motion: Motion; port: PreviewPort; ready: boolean; bridge: boolean; painted: boolean;
   params?: string; request?: { id: number; time: number; params: string };
   started: number; loadMs?: number; timer?: ReturnType<typeof setTimeout>; warmed?: boolean;
+  /** Speed factor that steers it back to the clock (1 = none), and when follow() last moved it. */
+  nudge?: number; movedAt?: number; followedAt?: number;
 };
+/** Steering of a playing graphic, in screen frames of drift: speed it up or slow it down past one frame,
+ * jump past three. A graphic seek is cheap (no video decoder), so it does not wait like video does. */
+const SCREEN_FRAME = 1 / 60, NUDGE = 0.05, JUMP_FRAMES = 3;
+/** A jump lands this much later in the graphic, about one message hop. */
+const JUMP_LEAD = 0.008;
+/** Reports that may still be from before a jump are not trusted for this long. */
+const SETTLE_MS = 60;
 /** How long a hidden warm-up plays before it goes back to the first frame. */
 export const WARMUP_MS = 600;
 const identity=(m:Motion)=>JSON.stringify([m.id,m.source,m.package?m.parameters:null]);
@@ -127,6 +138,7 @@ export class MotionPreviewSession {
     if (v.suspended) return;
     slot.port.pause();
     slot.port.seek(v.time);
+    slot.movedAt = this.now();
     slot.request = { id: ++this.requestId, time: v.time, params: JSON.stringify(v.motion.parameters) };
     slot.params = slot.request.params;
     slot.port.post({ kind: "nami:seek", requestId: slot.request.id, time: v.time, parameters: v.motion.parameters });
@@ -139,6 +151,7 @@ export class MotionPreviewSession {
     slot.warmed = true;
     slot.port.rate(1);
     slot.port.seek(v.time);
+    slot.movedAt = this.now();
     slot.port.play();
     setTimeout(() => {
       if (this.disposed || this.front !== slot || !this.state) return;
@@ -156,14 +169,45 @@ export class MotionPreviewSession {
       slot.port.post({ kind: "nami:parameters", parameters: v.motion.parameters });
       slot.params = params;
     }
-    slot.port.rate(v.rate);
     if (!v.playing || v.suspended) {
+      slot.nudge = 1;
+      slot.port.rate(v.rate);
       slot.port.pause();
       if (!v.suspended) slot.port.seek(v.time);
     } else {
-      if (slot.port.paused || Math.abs(slot.port.currentTime - v.time) > 0.15) slot.port.seek(v.time);
+      slot.port.rate(v.rate * (slot.nudge ?? 1));
+      // follow() keeps it on the clock every frame; this only catches a graphic that nothing follows.
+      const followed = slot.followedAt !== undefined && this.now() - slot.followedAt < 250;
+      if (slot.port.paused || (!followed && Math.abs(slot.port.currentTime - v.time) > 0.15)) {
+        slot.port.seek(v.time);
+        slot.movedAt = this.now();
+      }
       if (slot.port.paused) slot.port.play();
     }
+  }
+
+  /**
+   * Called on every screen frame while playing with the clock's time for this graphic (seconds). The graphic plays
+   * on its own clock inside its page; this keeps it within a frame of NamiCut's clock: past one frame it runs a
+   * little faster or slower, past three it jumps. Returns the drift it saw (seconds, ahead > 0), or null.
+   */
+  follow(time: number, now = this.now()): number | null {
+    const v = this.state, slot = this.front;
+    if (!v || !slot || !v.playing || v.suspended || v.active === false || slot.port.paused || !slot.port.sample) return null;
+    const sample = slot.port.sample();
+    if (!sample || now - sample.at > 250) return null;
+    slot.followedAt = now;
+    if (sample.at < (slot.movedAt ?? -Infinity) + SETTLE_MS) return null;
+    const rate = v.rate * (slot.nudge ?? 1);
+    const drift = sample.time + ((now - sample.at) / 1000) * rate - time;
+    const frame = SCREEN_FRAME * v.rate;
+    let nudge = 1;
+    if (Math.abs(drift) > JUMP_FRAMES * frame) {
+      slot.port.seek(time + JUMP_LEAD * v.rate);
+      slot.movedAt = now;
+    } else if (Math.abs(drift) > frame) nudge = drift > 0 ? 1 - NUDGE : 1 + NUDGE;
+    if (nudge !== slot.nudge) { slot.nudge = nudge; slot.port.rate(v.rate * nudge); }
+    return drift;
   }
 
   private fail(slot: Slot, message: string) {

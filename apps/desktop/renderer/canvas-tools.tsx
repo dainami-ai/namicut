@@ -1,4 +1,3 @@
-import { punchScale } from "../../../packages/project-core/punch";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -7,15 +6,11 @@ import {
   Rect,
   fullRect,
 } from "../../../packages/project-core/index";
-import {
-  frameHeightPx,
-  frameGeometry,
-  frameSVG,
-  isFullBleedBox,
-  shapeStyle,
-  transitionStyle,
-} from "../../../packages/project-core/visuals";
+import { frameHeightPx, frameSVG } from "../../../packages/project-core/visuals";
 import "./appearance.css";
+import { usePainter, writeStyle, type PlaybackClock } from "./playback-clock";
+import { layerBox, paintLayer, type LayerFrame } from "./layer-paint";
+export type { LayerFrame } from "./layer-paint";
 
 export function CanvasLayer({
   clip,
@@ -31,6 +26,8 @@ export function CanvasLayer({
   time = clip.start + clip.duration,
   layoutControlled = false,
   snaps,
+  clock,
+  at,
 }: {
   clip: Clip;
   asset?: Project["assets"][number];
@@ -49,6 +46,10 @@ export function CanvasLayer({
   layoutControlled?: boolean;
   /** Snap spots (bubble centres, 0..1 of the canvas) shown while dragging. */
   snaps?: { x: number; y: number }[];
+  /** With `at`: the layer's look follows this clock on every paint, not only when it renders. */
+  clock?: PlaybackClock;
+  /** The clip, its time and visibility at a playhead time. Without it: the props. */
+  at?: (time: number) => LayerFrame;
 }) {
   const ref = useRef<HTMLDivElement>(null),
     cleanup = useRef<(() => void) | null>(null);
@@ -112,38 +113,23 @@ export function CanvasLayer({
     window.addEventListener("namicut:crop", start);
     return () => window.removeEventListener("namicut:crop", start);
   }, [clip.id]);
-  const layoutOpacity = (clip as Clip & { layoutOpacity?: number }).layoutOpacity ?? 1;
-  const rect = draft || clip.rect,
-    crop = cropping ? fullRect() : clip.crop || fullRect();
-  const aw = asset?.width || canvas.width,
-    ah = asset?.height || canvas.height;
-  const rw = rect.width * canvas.width,
-    rh = rect.height * canvas.height,
-    geometry = cropping
-      ? { content: { x: 0, y: 0, width: rw, height: rh }, margin: 0, radius: 0 }
-      : frameGeometry(clip, rw, rh),
-    contentWidth = geometry.content.width,
-    contentHeight = geometry.content.height,
-    scale = (clip.fit === "cover" ? Math.max : Math.min)(
-      contentWidth / (aw * crop.width),
-      contentHeight / (ah * crop.height),
-    );
-  const imageStyle: React.CSSProperties = {
-    position: "absolute",
-    width: ((aw * scale) / contentWidth) * 100 + "%",
-    height: ((ah * scale) / contentHeight) * 100 + "%",
-    left:
-      (((contentWidth - aw * crop.width * scale) / 2 - aw * crop.x * scale) /
-        contentWidth) *
-        100 +
-      "%",
-    top:
-      (((contentHeight - ah * crop.height * scale) / 2 - ah * crop.y * scale) /
-        contentHeight) *
-        100 +
-      "%",
-    pointerEvents: "none",
-  };
+  const { rect, crop, aw, ah, rw, rh, geometry, scale } = layerBox(clip, asset, canvas, draft, cropping);
+  // Everything that moves with time (place, zoom, punch, transition, which clip shows) is painted straight onto
+  // the page on every screen frame while playing, never through a render: see paintLayer.
+  const outer = useRef(new Map<string, string>()), frameBox = useRef<HTMLDivElement>(null), frameStyle = useRef(new Map<string, string>()),
+    contentBox = useRef<HTMLDivElement>(null), contentStyle = useRef(new Map<string, string>()),
+    imageBox = useRef<HTMLDivElement>(null), imageStyle = useRef(new Map<string, string>()),
+    punchBox = useRef<HTMLDivElement>(null), punchStyle = useRef(new Map<string, string>());
+  usePainter(clock, (playhead) => {
+    const frame = at ? at(playhead) : { clip, time, hidden: !!hidden, warm };
+    const look = paintLayer(frame, asset, canvas, draft, cropping);
+    writeStyle(ref.current, look.outer, outer.current);
+    if (ref.current) ref.current.ariaHidden = frame.hidden ? "true" : null;
+    writeStyle(frameBox.current, look.frame, frameStyle.current);
+    writeStyle(contentBox.current, look.content, contentStyle.current);
+    writeStyle(imageBox.current, look.image, imageStyle.current);
+    writeStyle(punchBox.current, look.punch, punchStyle.current);
+  });
   function start(e: React.MouseEvent, handle: string) {
     if (disabled || e.button !== 0) return;
     if (layoutControlled && !snaps && !cropping) {
@@ -323,43 +309,17 @@ export function CanvasLayer({
             )}
     </>
   );
-  const fullBleed = !draft && !cropping && isFullBleedBox(rect, clip, geometry.radius);
   return (
     <div
       ref={ref}
-      aria-hidden={hidden || undefined}
       className={
         "canvas-object " + (selected && !disabled ? "selected-object" : "")
       }
-      style={{
-        left: fullBleed ? "-1px" : rect.x * 100 + "%",
-        top: fullBleed ? "-1px" : rect.y * 100 + "%",
-        width: fullBleed ? "calc(100% + 2px)" : rect.width * 100 + "%",
-        height: fullBleed ? "calc(100% + 2px)" : rect.height * 100 + "%",
-        pointerEvents: hidden || asset?.kind === "audio" ? "none" : undefined,
-        ...transitionStyle(clip, time),
-        ...(layoutOpacity < 1 ? { opacity: layoutOpacity * (transitionStyle(clip, time).opacity ?? 1) } : {}),
-        visibility: hidden && !warm ? "hidden" : undefined,
-        ...(warm ? { opacity: warm === "paint" ? 0.002 : 0 } : {}),
-      }}
       onMouseDown={(e) => start(e, "move")}
     >
-      <div
-        className="object-frame"
-        style={cropping ? {} : shapeStyle(clip, rw, rh)}
-      >
-        <div
-          className="object-content"
-          style={{
-            left: (geometry.content.x / rw) * 100 + "%",
-            top: (geometry.content.y / rh) * 100 + "%",
-            width: (contentWidth / rw) * 100 + "%",
-            height: (contentHeight / rh) * 100 + "%",
-            right: "auto",
-            bottom: "auto",
-          }}
-        >
-          <div style={imageStyle}><div style={{width:"100%",height:"100%",transform:`scale(${punchScale(clip,time)})`,transformOrigin:`${(clip.punch?.originX ?? .5)*100}% ${(clip.punch?.originY ?? .5)*100}%`}}>{children}</div></div>
+      <div ref={frameBox} className="object-frame">
+        <div ref={contentBox} className="object-content" style={{ right: "auto", bottom: "auto" }}>
+          <div ref={imageBox} style={{ position: "absolute", pointerEvents: "none" }}><div ref={punchBox} style={{ width: "100%", height: "100%" }}>{children}</div></div>
           {cropDraft && (
             <div
               className="crop-selection"
@@ -458,3 +418,4 @@ export function CanvasLayer({
     </div>
   );
 }
+
