@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { seconds, ticks, type Project } from "../../../packages/project-core/index";
 import type { Page } from "../../../packages/project-core/page";
 import type { PartsFile } from "../../../packages/project-core/parts";
+import { useClockValue, type PlaybackClock } from "./playback-clock";
 import {
   activePartAt,
   formatPartTime,
@@ -83,7 +84,7 @@ export function PartsLane({
   partsFile,
   page,
   zoom,
-  time,
+  clock,
   selectedPartId,
   lit,
   onSelectPiece,
@@ -93,7 +94,7 @@ export function PartsLane({
   partsFile: PartsFile;
   page: Page | null;
   zoom: number;
-  time: number;
+  clock: PlaybackClock;
   selectedPartId: string;
   lit: boolean;
   onSelectPiece: (piece: PartPiece) => void;
@@ -111,9 +112,10 @@ export function PartsLane({
     return map;
   }, [partsFile.parts, page]);
 
-  if (!partsFile.parts.length) return null;
+  // Redraws only when the playhead moves into another part, not on every tick.
+  const active = useClockValue(clock, (time) => activePartAt(pieces, time));
 
-  const active = activePartAt(pieces, time);
+  if (!partsFile.parts.length) return null;
 
   return (
     <div

@@ -5,7 +5,9 @@ import {PreviewAudioPool} from "./preview-audio";
 import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
-import { audioRuns, PlaybackTransport } from "./playback-transport";
+import { audioRuns, PlaybackTransport, rollNudge } from "./playback-transport";
+import { PlaybackClock, LiveTime, useClockValue, useClockEffect } from "./playback-clock";
+import { cutTimes, cutAhead, preroll, runEnds, lastFrameBeforeOut, switchLead } from "./cut-sync";
 import { anchoredZoom, playheadOffscreen, PLAYHEAD_CLIP_LEFT, followPage, isManualScroll } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
@@ -314,7 +316,6 @@ function App() {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [compactTimeline, setCompactTimeline] = useState(localStorage.getItem("compactTimeline") === "true");
   const [previewRate, setPreviewRate] = useState(1);
-  const [playbackReady, setPlaybackReady] = useState(false);
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [multi, setMulti] = useState<string[]>([]);
   const [selectedGap, setSelectedGap] = useState<(TimelineGap & { trackId: string }) | null>(null);
@@ -377,10 +378,11 @@ function App() {
   const well = useRef<HTMLDivElement>(null);
   const seekGeneration=useRef(0);
   const [wellSize, setWellSize] = useState({ width: 800, height: 450 });
+  // The playhead lives outside React state: a tick redraws only the parts that show it, not the whole editor.
+  const clock = useMemo(() => new PlaybackClock(), []), setTime = clock.set, now = clock.get, setPlaybackReady = clock.ready.set;
   const [tab, setTab] = useState("text"),
     [right, setRight] = useState("media"),
     [selected, setSelected] = useState(""),
-    [time, setTime] = useState(0),
     [playing, setPlaying] = useState(false),
     [error, setError] = useState(""),
     [projects, setProjects] = useState<ProjectRow[]>([]),
@@ -505,7 +507,9 @@ function App() {
     ? { ...r, start: rippleStart(rippleDrag.span, r.start), duration: rippleEnd(rippleDrag.span, r.start + r.duration) - rippleStart(rippleDrag.span, r.start) }
     : r;
   const total = p ? duration(p) : 0;
-  const markRange = rangeIn === null ? null : { start: Math.min(rangeIn, rangeOut ?? time), end: Math.max(rangeIn, rangeOut ?? time) };
+  // An open mark (I pressed, O not yet) ends at the playhead; a closed one never follows it.
+  const openMarkEnd = useClockValue(clock, t => rangeIn !== null && rangeOut === null ? t : 0);
+  const markRange = rangeIn === null ? null : { start: Math.min(rangeIn, rangeOut ?? openMarkEnd), end: Math.max(rangeIn, rangeOut ?? openMarkEnd) };
   async function cutMarked() {
     if (!markRange || markRange.end <= markRange.start) return;
     const r = await edit({ type: "cutRange", start: markRange.start, end: markRange.end, ripple: true });
@@ -538,8 +542,8 @@ function App() {
       setMulti([]);
       setSelectedGap(null);
       if (cmd.type === "cutRange") {
-        if (time >= cmd.start && time < cmd.end) seek(cmd.start);
-        else if (time >= cmd.end) seek(time - (cmd.end - cmd.start));
+        if (now() >= cmd.start && now() < cmd.end) seek(cmd.start);
+        else if (now() >= cmd.end) seek(now() - (cmd.end - cmd.start));
       }
     }
   }
@@ -547,8 +551,8 @@ function App() {
     const r = await edit({ type: "cutRange", start: gap.start, end: gap.end, ripple: true });
     if (r) {
       setSelectedGap(null);
-      if (time >= gap.start && time < gap.end) seek(gap.start);
-      else if (time >= gap.end) seek(time - (gap.end - gap.start));
+      if (now() >= gap.start && now() < gap.end) seek(gap.start);
+      else if (now() >= gap.end) seek(now() - (gap.end - gap.start));
     }
   }
   useEffect(() => {
@@ -571,7 +575,7 @@ function App() {
   }
   function addZoomAtPlayhead() {
     if (!p) return;
-    const next = zoomAtPlayhead(p, time);
+    const next = zoomAtPlayhead(p, now());
     if (!next) return setError("Move the playhead over a screen recording, away from other zooms, to add a zoom.");
     if ("select" in next) return openZoom(next.select);
     const before = new Set((p.zooms || []).map((z) => z.id));
@@ -653,7 +657,7 @@ function App() {
     if (narrow && drawer && right === id) { closePanels(); return; }
     if (expanded && expanded !== "panel") setExpanded("");
     setReview(false);
-    if (id === "layout" && hasVisualClips) openLayout(selectedLayout || activeLayout, time);
+    if (id === "layout" && hasVisualClips) openLayout(selectedLayout || activeLayout, now());
     else if (id === "zoom") { setRight("zoom"); if (!selectedZoom) setSelected(""); }
     else setRight(id);
     if (narrow) { setDrawer(true); setNarrowTranscript(false); }
@@ -663,17 +667,18 @@ function App() {
   /** A layout segment whose start or end carries a glide chip keeps its label clear of the chip. */
   const chipSides = (start: number, end: number) =>
     (glideMarks.includes(start) ? " chip-start" : "") + (glideMarks.includes(end) ? " chip-end" : "");
-  const activeLayout = p ? evaluateLayout(p, time) : undefined;
+  const activeLayout = useClockValue(clock, t => p ? evaluateLayout(p, t) : undefined);
   const defaultLayoutSelected = right === "layout" && !selected && hasVisualClips;
-  const layoutCutRange = selectedLayout ?? (defaultLayoutSelected && p
-    ? layoutGaps(p, total).find(g => time >= g.start && time < g.start + g.duration)
-    : undefined);
-  const canSplitLayout = !!layoutCutRange && time > layoutCutRange.start && time < layoutCutRange.start + layoutCutRange.duration;
+  const canSplitLayout = useClockValue(clock, t => {
+    const range = selectedLayout ?? (defaultLayoutSelected && p
+      ? layoutGaps(p, total).find(g => t >= g.start && t < g.start + g.duration)
+      : undefined);
+    return !!range && t > range.start && t < range.start + range.duration;
+  });
   // The Layout panel shows the selected section; with a screen/camera picked on the video it shows the section there.
   const pickedSource = !!p && right === "layout" && !!selected && p.clips.some((c) => c.id === selected && (c.trackId === "video" || c.trackId === "camera"));
   const panelLayout = selectedLayout ?? (pickedSource ? p!.layouts?.find((l) => layoutCursor >= l.start && layoutCursor < l.start + l.duration) : undefined);
   const layoutTarget = panelLayout;
-  const canvas = p ? evaluatedCanvas(p, time) : undefined;
   const gap = p
     ? layoutGaps(p, total).find(
         (g) => layoutCursor >= g.start && layoutCursor < g.start + g.duration,
@@ -719,13 +724,13 @@ function App() {
       node?.scrollIntoView({block:"nearest", inline:"nearest"}); node?.focus({preventScroll:true});
     });
   }
-  function openLayout(l?: LayoutSegment, at = time) {
+  function openLayout(l?: LayoutSegment, at = now()) {
     setRight("layout");
     setSelected(l?.id || "");
     setMulti([]);
     setLayoutCursor(at);
     setPlaying(false);
-    if (l && (time < l.start || time >= l.start + l.duration)) seek(l.start);
+    if (l && (now() < l.start || now() >= l.start + l.duration)) seek(l.start);
     else if (!l) seek(at);
     if (inspectorRef.current) inspectorRef.current.scrollTop = 0;
   }
@@ -737,7 +742,7 @@ function App() {
     if (!p) return;
     const target = override === undefined ? panelLayout : override;
     if (target) {
-      if (time < target.start || time >= target.start + target.duration)
+      if (now() < target.start || now() >= target.start + target.duration)
         seek(target.start);
       return edit({
         type: "layoutUpdate",
@@ -746,7 +751,7 @@ function App() {
         resetBackground,
       });
     }
-    const at = override === null ? time : layoutCursor;
+    const at = override === null ? now() : layoutCursor;
     const range = layoutGaps(p, total).find(
       (g) => at >= g.start && at < g.start + g.duration,
     );
@@ -778,14 +783,14 @@ function App() {
         : c?.trackId === "camera"
           ? "camera"
           : null;
-    const computed = source && p ? layoutStateAt(p, time) : undefined;
+    const computed = source && p ? layoutStateAt(p, now()) : undefined;
     if (source && p && computed) {
       // Computed layouts: the camera snaps to a spot, its size is project-wide, crop stays on the clip.
       if (value.crop) return edit({ type: "patch", id, value: { crop: value.crop } });
       if (value.appearance?.shape && source === "camera")
         return edit({ type: "layoutStyle", value: { cameraShape: value.appearance.shape === "circle" ? "circle" : "rounded" } });
       if (!value.rect || source !== "camera" || computed.kind !== "bubble") return;
-      const l = evaluateLayout(p, time);
+      const l = evaluateLayout(p, now());
       const snap = snapBubble(p, computed, value.rect);
       if (snap.size !== undefined) await edit({ type: "layoutStyle", value: { cameraSize: snap.size } });
       const v = { position: snap.position };
@@ -793,7 +798,7 @@ function App() {
       return changeLayout({ kind: "bubble", name: "Screen + camera", ...v }, l ?? null);
     }
     if (source && p) {
-      const l = evaluateLayout(p, time);
+      const l = evaluateLayout(p, now());
       const base = l?.[source] || {
         rect: c!.rect,
         crop: c!.crop,
@@ -874,11 +879,6 @@ function App() {
     return [role, take || (track !== role ? track : undefined)].filter(Boolean).join(" · ");
   })() : undefined;
   const reviewPlaybackEnd = useRef<number | null>(null);
-  useEffect(() => {
-    if (playing && reviewPlaybackEnd.current !== null && time >= reviewPlaybackEnd.current) {
-      setTime(reviewPlaybackEnd.current);setPlaying(false);reviewPlaybackEnd.current=null;
-    }
-  }, [time,playing]);
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const busy = !!state.busy || state.capturing;
@@ -1073,6 +1073,8 @@ function App() {
   }, [p?.id]);
   const playbackRuns = useMemo(() => p ? audioRuns(p) : [], [p]);
   // Canvas, transcript and motion-source edits must not restart an unchanged sound mix.
+  const cuts = useRef<number[]>([]);
+  cuts.current = useMemo(() => (p ? cutTimes(p) : []), [p]);
   const audioPlanKey = useMemo(() => JSON.stringify([p?.id, state.projectDirectory, playbackRuns]), [p?.id, state.projectDirectory, playbackRuns]);
   const audioPool=useMemo(()=>new PreviewAudioPool(),[]);
   useEffect(()=>()=>audioPool.dispose(),[audioPool]);
@@ -1080,31 +1082,42 @@ function App() {
   useEffect(() => () => transport.dispose(), [transport]);
   useEffect(() => {
     if (!playing || home || overview) {
-      transport.pause(); setPlaybackReady(false);
+      transport.pause(); setPlaybackReady(false); clock.sync(null);
       if (home || overview) setPlaying(false);
       return;
     }
-    transport.start(seconds(time), previewRate, performance.now());
+    transport.start(seconds(now()), previewRate, performance.now());
     const generation=seekGeneration.current;
-    let frame = 0, nextPaint = performance.now();
+    let frame = 0, nextPaint = performance.now(), shown = now(), lastStep = performance.now();
     function step() {
       if(generation!==seekGeneration.current)return;
       const now=performance.now();
       const next = ticks(transport.tick(now));
-      setPlaybackReady(transport.state === "playing");
+      const running = transport.state === "playing";
+      // Videos steer to this, not to the painted time: that one is up to a frame and a half old.
+      clock.sync({ time: next, at: now, rate: running ? previewRate * 1000 : 0 });
+      setPlaybackReady(running);
       if (transport.error) { setError(transport.error); setPlaying(false); return; }
-      if (next >= total) { setTime(total); setPlaying(false); return; }
+      // Stop the picture in the same update as the last time, not one render later.
+      if (next >= total) { setPlaybackReady(false); setTime(total); setPlaying(false); return; }
+      const rangeEnd = reviewPlaybackEnd.current;
+      if (rangeEnd !== null && next >= rangeEnd) { setPlaybackReady(false); setTime(rangeEnd); setPlaying(false); reviewPlaybackEnd.current = null; return; }
       // Preserve the 30fps phase instead of restarting the interval after each
       // paint; small RAF jitter otherwise turns every other frame into every third.
-      if (now >= nextPaint - 0.5) {
-        setTime(next);
+      // A cut is painted on the animation frame before the position reaches it. Waiting for the 30fps tick
+      // showed one or two frames of the removed range first.
+      const cut = running ? cutAhead(cuts.current, shown, next, Math.min(20, Math.max(4, now - lastStep)) * previewRate * 1000) : null;
+      lastStep = now;
+      if (cut !== null && cut < total) setTime(shown = cut);
+      else if (now >= nextPaint - 0.5) {
+        setTime(shown = Math.max(shown, next));
         nextPaint += 1000 / 30;
         if(nextPaint < now)nextPaint=now+1000/30;
       }
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); transport.pause(); };
+    return () => { cancelAnimationFrame(frame); transport.pause(); clock.sync(null); };
   }, [playing, total, previewRate, transport, home, overview]);
   function scrollTimeline(left: number) {
     const el = horizontalScroll.current;
@@ -1118,7 +1131,7 @@ function App() {
   }
   function zoomTimeline(value: number, pointerX?: number) {
     const current = timelineView.current;
-    const anchor = pointerX ?? Math.max(144, Math.min(timelineViewportWidth, 144 + seconds(time) * current.zoom - current.scrollLeft));
+    const anchor = pointerX ?? Math.max(144, Math.min(timelineViewportWidth, 144 + seconds(now()) * current.zoom - current.scrollLeft));
     const next = anchoredZoom(current.zoom, value, current.scrollLeft, anchor);
     timelineView.current = next; pendingZoomScroll.current = next.scrollLeft;
     manualTimelineUntil.current = performance.now() + 1500;
@@ -1172,17 +1185,19 @@ function App() {
     followGlide.current = requestAnimationFrame(step);
   }
   useEffect(() => () => cancelAnimationFrame(followGlide.current), []);
-  useEffect(() => {
+  function followPlayheadPage() {
     if (!timelineScroll.current || !followPlayhead.current || followGlide.current || performance.now() < manualTimelineUntil.current) return;
-    const to = followPage(144 + seconds(time) * timelineView.current.zoom, timelineView.current.scrollLeft, timelineScroll.current.clientWidth);
-    if (to != null) playing ? glideTimeline(to) : scrollTimeline(to);
-  }, [time, playing]);
+    const to = followPage(144 + seconds(now()) * timelineView.current.zoom, timelineView.current.scrollLeft, timelineScroll.current.clientWidth);
+    if (to != null) playingRef.current ? glideTimeline(to) : scrollTimeline(to);
+  }
+  useClockEffect(clock, followPlayheadPage);
+  useEffect(followPlayheadPage, [playing]);
   useEffect(() => { if (playing) backToPlayhead(false); }, [playing]);
   /** Pill, F or play: follow again and bring the playhead (timeline) and current line (transcript) into view. */
   function backToPlayhead(scroll = true) {
     followPlayhead.current = true;
     manualTimelineUntil.current = 0;
-    const el = timelineScroll.current, to = el && followPage(144 + seconds(time) * timelineView.current.zoom, timelineView.current.scrollLeft, el.clientWidth);
+    const el = timelineScroll.current, to = el && followPage(144 + seconds(now()) * timelineView.current.zoom, timelineView.current.scrollLeft, el.clientWidth);
     if (scroll && to != null) scrollTimeline(to);
     window.dispatchEvent(new Event("nami:follow-playhead"));
   }
@@ -1196,7 +1211,7 @@ function App() {
   const seekRef = useRef(seek);
   seekRef.current = seek;
   const frameSteps = useMemo(() => new FrameSteps((flush) => requestAnimationFrame(flush), (t) => seekRef.current(t)), []);
-  useLayoutEffect(() => frameSteps.sync(time), [time]);
+  useClockEffect(clock, t => frameSteps.sync(t));
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -1238,15 +1253,15 @@ function App() {
       if (plain && !e.shiftKey && (e.key === "i" || e.key === "o" || e.key === "x" || e.key === "q" || e.key === "w")) {
         e.preventDefault();
         if (e.repeat) return;
-        if (e.key === "i") { setRangeIn(time); setRangeOut(null); }
-        else if (e.key === "o") { setRangeOut(time); if (rangeIn === null) setRangeIn(0); }
+        if (e.key === "i") { setRangeIn(now()); setRangeOut(null); }
+        else if (e.key === "o") { setRangeOut(now()); if (rangeIn === null) setRangeIn(0); }
         else if (e.key === "x") clearRange();
-        else if (clip && time > clip.start && time < clip.start + clip.duration) {
+        else if (clip && now() > clip.start && now() < clip.start + clip.duration) {
           // Q / W: trim the selected clip's start / end to the playhead (linked tracks follow).
           const speed = clip.speed ?? 1;
           void edit({ type: "patch", id: clip.id, value: e.key === "q"
-            ? { start: time, in: clip.in + Math.round((time - clip.start) * speed), duration: clip.start + clip.duration - time }
-            : { duration: time - clip.start } });
+            ? { start: now(), in: clip.in + Math.round((now() - clip.start) * speed), duration: clip.start + clip.duration - now() }
+            : { duration: now() - clip.start } });
         }
         return;
       }
@@ -1262,7 +1277,7 @@ function App() {
       }
       if (e.shiftKey && plain && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
         e.preventDefault();
-        seek(time + (e.key === "ArrowLeft" ? -1_000_000 : 1_000_000));
+        seek(now() + (e.key === "ArrowLeft" ? -1_000_000 : 1_000_000));
         return;
       }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "t") {
@@ -1324,13 +1339,13 @@ function App() {
         );
       }
       if (e.key === "s" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const at = selectedZoom && p ? screenClips(p).find((c) => time >= c.start && time < c.start + c.duration) : undefined;
+        const at = selectedZoom && p ? screenClips(p).find((c) => now() >= c.start && now() < c.start + c.duration) : undefined;
         if (selectedZoom && at) {
-          const s = toSource(at, time);
+          const s = toSource(at, now());
           if (at.assetId === selectedZoom.assetId && s > selectedZoom.start && s < selectedZoom.end) void edit({ type: "zoomSplit", id: selectedZoom.id, at: s });
         } else if (selectedLayout || defaultLayoutSelected) {
-          if (canSplitLayout) void splitLayout(selectedLayout, time);
-        } else if (clip) void edit({ type: "split", id: selected, at: time });
+          if (canSplitLayout) void splitLayout(selectedLayout, now());
+        } else if (clip) void edit({ type: "split", id: selected, at: now() });
       }
     }
     window.addEventListener("keydown", key);
@@ -1344,7 +1359,6 @@ function App() {
     canSplitLayout,
     clip,
     busy,
-    time,
     home,
     overview,
     record,
@@ -1427,7 +1441,7 @@ function App() {
         } as React.CSSProperties
       }
     >
-      {context && p && (
+      {context && p && (<LiveTime clock={clock}>{time =>
         <TimelineMenu
           context={context}
           project={p}
@@ -1443,10 +1457,10 @@ function App() {
           close={() => setContext(null)}
           openClip={openClipSection}
         />
-      )}
+      }</LiveTime>)}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
-      {showLibrary && <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}
+      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
       {showSettings && (
         <SettingsDialog
           workspace={state.workspace}
@@ -1769,7 +1783,7 @@ function App() {
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
             )}
-            <TranscriptSidebar project={p} time={time} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
+            <TranscriptSidebar project={p} clock={clock} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
               seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
               expandButton={expandButton("transcript")}
               onCollapse={foldTranscript}
@@ -1827,7 +1841,7 @@ function App() {
               <div className={`preview-well ${review && right === "review" ? "review-open" : ""}`} ref={well}>
                 {p && !p.clips.length ? (
                   <p className="empty-viewer">No media on the timeline</p>
-                ) : p ? (
+                ) : p ? (<LiveTime clock={clock}>{(time, playbackReady) =>
                   <div
                     className={`stage ${review ? "reviewing" : ""}`}
                     data-project-id={p.id} data-revision={p.revision} data-time={time} data-playing={playing}
@@ -1840,10 +1854,11 @@ function App() {
                         wellSize.height,
                         (wellSize.width * p.canvas.height) / p.canvas.width,
                       ),
-                      background: `${canvasBackground(canvas!)} center / cover no-repeat`,
+                      background: `${canvasBackground(evaluatedCanvas(p, time))} center / cover no-repeat`,
                     }}
                   >
                     <Preview
+                      clock={clock}
                       cursorVersion={cursorVersion}
                       suspended={home || overview}
                       project={previewProject!}
@@ -1859,12 +1874,12 @@ function App() {
                         setSelected(id); setMulti([]); setWords([]);
                         // Screen/camera are placed by Layout; graphics and overlays are edited in Clip.
                         const c = p.clips.find((c) => c.id === id);
-                        if (c && (c.trackId === "video" || c.trackId === "camera")) { setLayoutCursor(time); openPanel("layout"); }
+                        if (c && (c.trackId === "video" || c.trackId === "camera")) { setLayoutCursor(now()); openPanel("layout"); }
                         else if (c) openPanel("properties");
                       }}
                     />
                   </div>
-                ) : (
+                }</LiveTime>) : (
                   <div className="welcome">
                     <img src="./brand-mark.svg" alt="" />
                     <span className="eyebrow">NAMICUT</span>
@@ -1907,7 +1922,7 @@ function App() {
                     data-tip="Play / pause" data-keys="Space" data-more="← → one frame · ⇧← ⇧→ one second"
                     disabled={!total}
                     onClick={() => {
-                      if (time >= total) setTime(0);
+                      if (now() >= total) setTime(0);
                       setPlaying((v) => !v);
                     }}
                     aria-label={playing ? "Pause" : "Play"}
@@ -1915,7 +1930,7 @@ function App() {
                     <Icon name={playing ? "pause" : "play"} />
                   </button>
                   <span>
-                    {timecode(time)} <i>/ {timecode(total)}</i>
+                    <LiveTime clock={clock}>{time => timecode(time)}</LiveTime> <i>/ {timecode(total)}</i>
                   </span>
                 </div>
                 <select
@@ -2074,7 +2089,7 @@ function App() {
                     {clipIsVisual && <section className="clip-property-page" hidden={clipPane!=="position"} aria-label="Position and size">
                     {layoutPlaced ? (<>
                       <div className="pc-empty">Where the {clip.trackId === "camera" ? "camera" : "screen"} appears is set in Layout.</div>
-                      <div className="pc-btns one"><button onClick={() => openLayout(activeLayout, time)}>Open Layout <kbd>⌘2</kbd></button></div>
+                      <div className="pc-btns one"><button onClick={() => openLayout(activeLayout, now())}>Open Layout <kbd>⌘2</kbd></button></div>
                     </>) : (<Section title="Position and size">
                     <div className="field-grid pc-grid">
                       {(["x", "y", "width", "height"] as const).map((key) => (
@@ -2170,14 +2185,14 @@ function App() {
                   </Panel>
                 ))}
               {right === "canvas" && p && (
-                <CanvasPanel
+                <LiveTime clock={clock}>{time => <CanvasPanel
                   onPaddingDraft={setPaddingDraft}
                   project={p}
                   time={time}
                   send={send}
                   edit={edit}
                   busy={busy}
-                />
+                />}</LiveTime>
               )}
               {right === "zoom" && p && !hasScreenClips && (
                 <Panel title="Zoom" chip="No screen recording">
@@ -2191,7 +2206,7 @@ function App() {
                   <div className="pc-btns"><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button><button onClick={() => setRecord(true)}><i className="pc-rec-dot" aria-hidden="true" />Record</button></div>
                 </Panel>
               )}
-              {right === "zoom" && p && hasScreenClips && (
+              {right === "zoom" && p && hasScreenClips && (<LiveTime clock={clock}>{time =>
                 <ZoomPanel
                   project={p}
                   time={time}
@@ -2204,7 +2219,7 @@ function App() {
                   addZoom={addZoomAtPlayhead}
                   select={setSelected}
                 />
-              )}
+              }</LiveTime>)}
               {right === "layout" && p && hasVisualClips && (
                 <LayoutPanel
                   key={p.id + ":" + (panelLayout?.id || layoutStart)}
@@ -2212,7 +2227,7 @@ function App() {
                     const c = p.clips.find((c) => c.id === id);
                     if (!c) return;
                     setSelected(id); setMulti([]); setPlaying(false);
-                    if (time < c.start || time >= c.start + c.duration) seek(Math.max(c.start, layoutStart));
+                    if (now() < c.start || now() >= c.start + c.duration) seek(Math.max(c.start, layoutStart));
                     requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("namicut:crop", { detail: id }))));
                   }}
                   project={p}
@@ -2315,7 +2330,7 @@ function App() {
                 <Panel title="Graphics" className="graphics-panel">
                   <div className="library-connect graphics-library-row">
                     <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary(true);}}><Icon name="folder" size={16}/>My Library</button>
-                    <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:time,trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
+                    <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:now(),trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
 
                   </div>
                   <FieldRow label="Add to" className="overlay-choice">
@@ -2343,7 +2358,7 @@ function App() {
                           const v = await send("motion", {
                             templateId: t.id,
                             trackId: overlayTrack,
-                            start: time,
+                            start: now(),
                             revision: p?.revision,
                           });
                           if (v?.project) {
@@ -2365,7 +2380,7 @@ function App() {
                   </Section>
                 </Panel>
               )}
-              {right === "page" && p && !home && !overview && (
+              {right === "page" && p && !home && !overview && (<LiveTime clock={clock}>{time =>
                 <PagePanel
                   key={"page-" + p.id}
                   projectId={p.id}
@@ -2378,7 +2393,7 @@ function App() {
                     setOverview(true);
                   }}
                 />
-              )}
+              }</LiveTime>)}
               {right === "agent" && (
                 <Panel title="Agents"><div className="pc-block">
                 <AgentsPanel
@@ -2405,7 +2420,7 @@ function App() {
                 </div></Panel>
               )}
               </PanelExpand.Provider>
-              {p && <ReviewWorkspace key={p.id} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} time={time} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+              {p && <ReviewWorkspace key={p.id} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} clock={clock} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>
           </div>
@@ -2462,8 +2477,8 @@ function App() {
                     data-tip="Split at playhead" data-keys="S" data-more="Mark in I · Mark out O · trim to playhead Q W"
                     onClick={() =>
                       selectedLayout || defaultLayoutSelected
-                        ? splitLayout(selectedLayout, time)
-                        : edit({ type: "split", id: selected, at: time })
+                        ? splitLayout(selectedLayout, now())
+                        : edit({ type: "split", id: selected, at: now() })
                     }
                   >
                     <Icon name="splitAt" size={16} />
@@ -2566,7 +2581,7 @@ function App() {
                     partsFile={partsFile}
                     page={editorPage}
                     zoom={zoom}
-                    time={time}
+                    clock={clock}
                     selectedPartId={selectedPartId}
                     lit={litParts}
                     onSelectPiece={(piece) => {
@@ -2894,7 +2909,7 @@ function App() {
                     }
                     aria-label="Layout at playhead"
                     disabled={busy}
-                    onClick={() => openLayout(activeLayout, time)}
+                    onClick={() => openLayout(activeLayout, now())}
                   >
                     +
                   </button>
@@ -2905,7 +2920,7 @@ function App() {
                       label={p.layoutStyle?.auto ? autoLabel(p, g.start) : "Default layout"}
                       cutMode={timelineTool === "blade"} disabled={busy}
                       selected={defaultLayoutSelected && layoutCursor >= g.start && layoutCursor < g.start + g.duration}
-                      cursor={time} onSelect={at => openLayout(undefined, at)}
+                      cursor={now} onSelect={at => openLayout(undefined, at)}
                       onCut={at => splitLayout(undefined, at)} />
                   ))}
                 {(p?.layouts || []).map((l) => (
@@ -2977,10 +2992,10 @@ function App() {
               </div>
             </div>}
             <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${PLAYHEAD_CLIP_LEFT}px)`, width: timelineViewportWidth}} aria-hidden="true">
-              <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>
+              <LiveTime clock={clock}>{time => <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>}</LiveTime>
               {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineScrollLeft - 1}} />}
             </div>
-            {p && (() => {
+            {p && <LiveTime clock={clock}>{time => {
               const x = 144 + seconds(time) * zoom - timelineScrollLeft;
               if (!playheadOffscreen(x, timelineViewportWidth)) return null;
               const right = x > timelineViewportWidth;
@@ -2990,7 +3005,7 @@ function App() {
                   {!right && "← "}Back to playhead · {shortTimecode(time)}{right && " →"} <kbd className="keybox">F</kbd>
                 </button>
               );
-            })()}
+            }}</LiveTime>}
             </div>
             <div className="timeline-horizontal-scroll" ref={horizontalScroll} style={{width:timelineViewportWidth}}
               aria-label="Timeline horizontal scroll" onScroll={e => {
@@ -3221,6 +3236,7 @@ function Field({
   );
 }
 function Preview({
+  clock,
   cursorVersion,
   suspended,
   previewRate,
@@ -3233,6 +3249,7 @@ function Preview({
   disabled,
   patch,
 }: {
+  clock: PlaybackClock;
   cursorVersion: number;
   suspended: boolean;
   previewRate: number;
@@ -3247,6 +3264,7 @@ function Preview({
 }) {
   const segments = useMemo(() => captionSegments(project), [project]);
   const runKeys = useMemo(() => visualRunKeys(project), [project]);
+  const runOut = useMemo(() => runEnds(project, runKeys), [project, runKeys]);
   // At the end of the timeline, draw the last exported frame rather than an empty canvas.
   const time = viewerTime(duration(project), project.canvas.fps, playhead);
   const readyRuns = useRef(new Set<string>());
@@ -3400,12 +3418,14 @@ function Preview({
           waitingForHold ||
           (experimentalMotionPlayer && !!m && !active && entry.role !== "held");
         const key = layerKey(entry.runKey, c.id, keys);
-        const mediaTime =
-          entry.role === "upcoming"
-            ? seconds(original.in)
-            : seconds((evalTime - c.start) * (c.speed ?? 1) + c.in);
-        const mediaPlaying =
-          entry.role === "base" && playing && active && !track?.hidden;
+        // An upcoming clip runs hidden through the last moments before its cut, so the cut is only a switch.
+        const roll = entry.role === "upcoming" ? preroll(original, time, previewRate, transportPlaying) : null;
+        const mediaTime = roll
+          ? seconds(roll.time)
+          : seconds((evalTime - c.start) * (c.speed ?? 1) + c.in);
+        const mediaPlaying = roll
+          ? roll.rolling && playing
+          : entry.role === "base" && playing && active && !track?.hidden;
         return (
           <CanvasLayer
             key={key}
@@ -3449,6 +3469,9 @@ function Preview({
                   playing={mediaPlaying}
                   transportPlaying={entry.role === "base" && transportPlaying}
                   standby={entry.role === "upcoming"}
+                  clock={clock}
+                  place={original}
+                  out={original.in + Math.round(((runOut.get(entry.runKey) ?? original.start + original.duration) - original.start) * (original.speed ?? 1))}
                   onReady={(ready) => onMediaReady(entry.runKey, ready)}
                   clip={{ ...c, muted: true }}
                   previewRate={previewRate}
@@ -3489,6 +3512,9 @@ function Media({
   standby = false,
   onReady,
   clip,
+  clock,
+  place,
+  out,
 }: {
   previewRate: number;
   assetId: string;
@@ -3496,6 +3522,11 @@ function Media({
   playing: boolean;
   transportPlaying?: boolean;
   standby?: boolean;
+  /** With `place` (the clip on the timeline), a playing video steers itself to the playback clock. */
+  clock?: PlaybackClock;
+  place?: { start: number; in: number; speed?: number };
+  /** Source time (µs) where this video's run ends: it stops on its last frame before that. */
+  out?: number;
   onReady?: (ready: boolean) => void;
   clip: Clip;
 }) {
@@ -3508,7 +3539,10 @@ function Media({
     busy = useRef(0),
     seeks = useRef(0),
     frameReady = useRef(false),
-    onReadyRef = useRef(onReady);
+    onReadyRef = useRef(onReady),
+    atOut = useRef(false),
+    // Source seconds per video frame, measured from the frames it presents (0 until known).
+    frameStep = useRef(0);
   target.current = { time, playing, standby };
   onReadyRef.current = onReady;
   useEffect(() => () => {
@@ -3569,7 +3603,12 @@ function Media({
     const v = ref.current;
     if (!v) return;
     v.muted = clip.muted;
-    if (v.playbackRate !== (clip.speed ?? 1) * previewRate) v.playbackRate = (clip.speed ?? 1) * previewRate;
+    // The preview video is always silent (sound comes from the transport). With pitch-keeping on, every change
+    // away from normal speed stalls the element about 27 ms, which made the steering below chase its own tail.
+    if (v.preservesPitch) v.preservesPitch = false;
+    // While it plays, the steering loop below owns its speed and place.
+    const steered = playing && !v.paused && !!clock && !!place;
+    if (!steered && v.playbackRate !== (clip.speed ?? 1) * previewRate) v.playbackRate = (clip.speed ?? 1) * previewRate;
     v.volume = Math.min(1, clip.volume);
     if (
       v.readyState >= 1 &&
@@ -3579,16 +3618,98 @@ function Media({
       !(v.paused && Math.abs(requested.current - time) < 1e-6) &&
       // Paused, any difference can be another frame (one frame at 60 fps is under 17 ms).
       // During playback (including brief preparing frames at cuts), give hardware 4K60 decoders room without seek-thrashing.
+      !steered &&
       Math.abs(v.currentTime - time) > (playing || transportPlaying ? 0.08 : 0.0005) &&
       (!(playing || transportPlaying) || performance.now() - lastCorrection.current > 500)
     )
       if (!busy.current) {
         seekTo(v, time);
       }
-    if (playing && v.paused) void v.play().catch(() => {});
+    if (playing && v.paused && !atOut.current) void v.play().catch(() => {});
     else if (!playing && !v.paused) v.pause();
     markReady(v);
   }, [time, playing, transportPlaying, standby, clip.muted, clip.volume, clip.speed, previewRate]);
+  // Stop on the last frame before the out-point. Left running, the video shows one or two frames of the removed
+  // range before the editor hides it.
+  useEffect(() => {
+    const v = ref.current;
+    if (!playing || out === undefined || !v?.requestVideoFrameCallback) return;
+    const end = seconds(out);
+    let handle = 0, last = NaN, frame = 0, timer = 0;
+    const stop = () => {
+      window.clearTimeout(timer);
+      if (v.paused) return;
+      atOut.current = true;
+      v.pause();
+    };
+    const seen = (_now: number, meta: VideoFrameCallbackMetadata) => {
+      const step = meta.mediaTime - last;
+      if (step > 0.002 && step < 0.2) frameStep.current = frame = frame ? Math.min(frame, step) : step;
+      last = meta.mediaTime;
+      if (frame && !v.paused && lastFrameBeforeOut(meta.mediaTime, frame, end)) return stop();
+      // A paused video keeps showing the last frame it handed to the screen, and it hands a frame over up to one
+      // screen frame before that frame's time. So the pause has to land after the last frame was handed over and
+      // before the next one is: between the last frame's time and one screen frame before the out-point (23 ms
+      // at 1×, 15 ms at 1.5×, 7 ms at 2× for 25 fps; measured). This callback usually comes in time at 1×. At
+      // 1.5× and 2× it came late now and then and one removed frame showed, so each frame also sets a timer to
+      // the middle of that window.
+      if (frame) {
+        const rate = v.playbackRate, aim = end - frame + Math.max(0, frame - rate / 60) / 2;
+        const left = (aim - v.currentTime) / rate;
+        window.clearTimeout(timer);
+        if (left < 0.25) timer = window.setTimeout(stop, Math.max(0, left * 1000));
+      }
+      handle = v.requestVideoFrameCallback(seen);
+    };
+    handle = v.requestVideoFrameCallback(seen);
+    return () => {
+      v.cancelVideoFrameCallback(handle);
+      window.clearTimeout(timer);
+      atOut.current = false;
+    };
+  }, [playing, out]);
+  // A playing video follows the playback clock by small speed changes (at most 10 %), not by jumps.
+  // Hidden, rolling in before its cut, it is steered finely, so it is on its first frame at the switch; nobody
+  // sees its frames then. Shown, it is left alone while it is within 80 ms (as before, when it ran free and was
+  // jumped back past 80 ms; at 1.5× that jump came about twice a second) and then eased back to 8 ms. Not finer:
+  // one speed change can cost a shown 4K60 video up to 8 frames in the next 3 s, and in one run of three a 1080p
+  // video went on dropping a frame every quarter second for many seconds after one (measured).
+  useEffect(() => {
+    if (!playing || !clock || !place) return;
+    const speed = place.speed ?? 1, base = speed * previewRate;
+    let frame = 0, lastFrame = 0, screen = 1 / 60, drift = 0, correcting = false;
+    const steer = (stamp: number) => {
+      frame = requestAnimationFrame(steer);
+      // Seconds per screen frame: the shortest time between two animation frames.
+      if (lastFrame && stamp - lastFrame > 3) screen = Math.min(screen, (stamp - lastFrame) / 1000);
+      lastFrame = stamp;
+      // Not the frame's own timestamp: that is earlier than the clock's last report made in this same frame.
+      const now = performance.now();
+      const v = ref.current;
+      if (!v || v.paused || v.seeking || busy.current || v.readyState < 2) return;
+      const target = seconds((clock.at(now) - place.start) * speed + place.in) + (standby ? switchLead(frameStep.current || 1 / 30, screen, base) : 0);
+      const error = v.currentTime - target;
+      if (Math.abs(error) > 0.25) {
+        drift = 0;
+        if (now - lastCorrection.current > 500) seekTo(v, target);
+        return;
+      }
+      let rate = base;
+      if (standby) rate = base * rollNudge(error);
+      else {
+        drift += (error - drift) * 0.2; // one reading is 2–5 ms off either way
+        correcting = Math.abs(drift) > (correcting ? 0.008 : 0.08);
+        // One steady 5 % step until it is back, so the speed changes twice and not on every frame.
+        if (correcting) rate = base * (drift > 0 ? 0.95 : 1.05);
+      }
+      if (Math.abs(v.playbackRate - rate) > 0.004) v.playbackRate = rate;
+    };
+    frame = requestAnimationFrame(steer);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (ref.current && ref.current.playbackRate !== base) ref.current.playbackRate = base;
+    };
+  }, [playing, standby, clock, place?.start, place?.in, place?.speed, previewRate]);
   return (
     <video
       ref={ref}
@@ -3647,7 +3768,7 @@ function autoLabel(p: Project, at: number) {
 }
 function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut, label = "Default layout", chips = ""}: {
   range: {start: number; duration: number}; zoom: number; fps: number; label?: string; chips?: string;
-  cutMode: boolean; disabled: boolean; selected: boolean; cursor: number;
+  cutMode: boolean; disabled: boolean; selected: boolean; cursor: () => number;
   onSelect: (at: number) => void; onCut: (at: number) => unknown;
 }) {
   const [hoverCut, setHoverCut] = useState<number | null>(null);
@@ -3660,8 +3781,8 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
     onMouseMove={e => { if (cutMode) setHoverCut(atPointer(e)); }} onMouseLeave={() => setHoverCut(null)}
     onClick={e => {
       if (cutMode && e.detail !== 0) { const at = atPointer(e); if (at !== null) onCut(at); }
-      else onSelect(e.detail !== 0 ? atPointer(e) ?? range.start
-        : cursor >= range.start && cursor < range.start + range.duration ? cursor : range.start);
+      else { const at = cursor(); onSelect(e.detail !== 0 ? atPointer(e) ?? range.start
+        : at >= range.start && at < range.start + range.duration ? at : range.start); }
     }}>
     <span className="clip-text">{label}</span>
     {cutMode && hoverCut !== null && <i className="blade-guide" style={{left: seconds(hoverCut - range.start) * zoom}} />}

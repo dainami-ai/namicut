@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useClockEffect, type PlaybackClock } from "./playback-clock";
 import {
   uid,
   duration,
@@ -53,7 +54,7 @@ type Draft = {
 type Props = {
   agents?: AgentRow[];
   project: Project;
-  time: number;
+  clock: PlaybackClock;
   playing: boolean;
   enabled: boolean;
   seek: (time: number) => void;
@@ -94,7 +95,7 @@ function Glyph({ name }: { name: string }) {
 export function ReviewWorkspace({
   agents = [],
   project: p,
-  time,
+  clock,
   playing,
   enabled,
   seek,
@@ -176,9 +177,7 @@ export function ReviewWorkspace({
   useEffect(() => {
     if (playing) setShowFrozen(false);
   }, [playing]);
-  useEffect(() => {
-    setShowFrozen(false);
-  }, [time]);
+  useClockEffect(clock, () => setShowFrozen(false));
   const currentView = view
     ? p.reviews?.find((n) => n.id === view.id) || view
     : null;
@@ -235,7 +234,7 @@ export function ReviewWorkspace({
     setDraft((d) => (d ? { ...d, ...value } : d));
   }
   async function capture(replace = false) {
-    const captureTime = time;
+    const captureTime = clock.get();
     seek(captureTime);
     setShowFrozen(false);
     await perform("Capturing frame…", async () => {
