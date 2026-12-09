@@ -7,6 +7,7 @@ import "./style-compatibility.test";
 import "./review.test";
 import "./playback-transport.test";
 import "./playback-clock.test";
+import "./cut-sync.test";
 import "./timeline-view.test";
 import "./motion-capture-audio.test";
 import "./motion-bridge.test";

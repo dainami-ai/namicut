@@ -32,9 +32,23 @@ export class PlaybackClock extends LiveValue<number> {
    * a time tick that arrives before "hold for this cut" starts the next video early and leaves it ahead of the sound.
    */
   readonly ready = new LiveValue(false);
+  private fine: { time: number; at: number; rate: number } | null = null;
   constructor() {
     super(0);
   }
+  /**
+   * Playback reports the exact position on every animation frame; the stored time is painted only 30 times a
+   * second. `at` is `performance.now()`, `rate` is timeline µs per millisecond (0 while the sound is starting).
+   * Pass null when playback stops.
+   */
+  sync = (fine: { time: number; at: number; rate: number } | null) => {
+    this.fine = fine;
+  };
+  /** The position at `now`, carried forward from the last report. Not playing: the painted time. */
+  at = (now: number) => {
+    const fine = this.fine;
+    return fine ? fine.time + Math.max(0, Math.min(50, now - fine.at)) * fine.rate : this.get();
+  };
 }
 
 /**

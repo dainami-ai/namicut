@@ -5,8 +5,9 @@ import {PreviewAudioPool} from "./preview-audio";
 import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
-import { audioRuns, PlaybackTransport } from "./playback-transport";
+import { audioRuns, PlaybackTransport, rollNudge } from "./playback-transport";
 import { PlaybackClock, LiveTime, useClockValue, useClockEffect } from "./playback-clock";
+import { cutTimes, cutAhead, preroll, runEnds, lastFrameBeforeOut, switchLead } from "./cut-sync";
 import { anchoredZoom, playheadOffscreen, PLAYHEAD_CLIP_LEFT, followPage, isManualScroll } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
@@ -1072,6 +1073,8 @@ function App() {
   }, [p?.id]);
   const playbackRuns = useMemo(() => p ? audioRuns(p) : [], [p]);
   // Canvas, transcript and motion-source edits must not restart an unchanged sound mix.
+  const cuts = useRef<number[]>([]);
+  cuts.current = useMemo(() => (p ? cutTimes(p) : []), [p]);
   const audioPlanKey = useMemo(() => JSON.stringify([p?.id, state.projectDirectory, playbackRuns]), [p?.id, state.projectDirectory, playbackRuns]);
   const audioPool=useMemo(()=>new PreviewAudioPool(),[]);
   useEffect(()=>()=>audioPool.dispose(),[audioPool]);
@@ -1079,18 +1082,21 @@ function App() {
   useEffect(() => () => transport.dispose(), [transport]);
   useEffect(() => {
     if (!playing || home || overview) {
-      transport.pause(); setPlaybackReady(false);
+      transport.pause(); setPlaybackReady(false); clock.sync(null);
       if (home || overview) setPlaying(false);
       return;
     }
     transport.start(seconds(now()), previewRate, performance.now());
     const generation=seekGeneration.current;
-    let frame = 0, nextPaint = performance.now();
+    let frame = 0, nextPaint = performance.now(), shown = now(), lastStep = performance.now();
     function step() {
       if(generation!==seekGeneration.current)return;
       const now=performance.now();
       const next = ticks(transport.tick(now));
-      setPlaybackReady(transport.state === "playing");
+      const running = transport.state === "playing";
+      // Videos steer to this, not to the painted time: that one is up to a frame and a half old.
+      clock.sync({ time: next, at: now, rate: running ? previewRate * 1000 : 0 });
+      setPlaybackReady(running);
       if (transport.error) { setError(transport.error); setPlaying(false); return; }
       // Stop the picture in the same update as the last time, not one render later.
       if (next >= total) { setPlaybackReady(false); setTime(total); setPlaying(false); return; }
@@ -1098,15 +1104,20 @@ function App() {
       if (rangeEnd !== null && next >= rangeEnd) { setPlaybackReady(false); setTime(rangeEnd); setPlaying(false); reviewPlaybackEnd.current = null; return; }
       // Preserve the 30fps phase instead of restarting the interval after each
       // paint; small RAF jitter otherwise turns every other frame into every third.
-      if (now >= nextPaint - 0.5) {
-        setTime(next);
+      // A cut is painted on the animation frame before the position reaches it. Waiting for the 30fps tick
+      // showed one or two frames of the removed range first.
+      const cut = running ? cutAhead(cuts.current, shown, next, Math.min(20, Math.max(4, now - lastStep)) * previewRate * 1000) : null;
+      lastStep = now;
+      if (cut !== null && cut < total) setTime(shown = cut);
+      else if (now >= nextPaint - 0.5) {
+        setTime(shown = Math.max(shown, next));
         nextPaint += 1000 / 30;
         if(nextPaint < now)nextPaint=now+1000/30;
       }
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); transport.pause(); };
+    return () => { cancelAnimationFrame(frame); transport.pause(); clock.sync(null); };
   }, [playing, total, previewRate, transport, home, overview]);
   function scrollTimeline(left: number) {
     const el = horizontalScroll.current;
@@ -1847,6 +1858,7 @@ function App() {
                     }}
                   >
                     <Preview
+                      clock={clock}
                       cursorVersion={cursorVersion}
                       suspended={home || overview}
                       project={previewProject!}
@@ -3224,6 +3236,7 @@ function Field({
   );
 }
 function Preview({
+  clock,
   cursorVersion,
   suspended,
   previewRate,
@@ -3236,6 +3249,7 @@ function Preview({
   disabled,
   patch,
 }: {
+  clock: PlaybackClock;
   cursorVersion: number;
   suspended: boolean;
   previewRate: number;
@@ -3250,6 +3264,7 @@ function Preview({
 }) {
   const segments = useMemo(() => captionSegments(project), [project]);
   const runKeys = useMemo(() => visualRunKeys(project), [project]);
+  const runOut = useMemo(() => runEnds(project, runKeys), [project, runKeys]);
   // At the end of the timeline, draw the last exported frame rather than an empty canvas.
   const time = viewerTime(duration(project), project.canvas.fps, playhead);
   const readyRuns = useRef(new Set<string>());
@@ -3403,12 +3418,14 @@ function Preview({
           waitingForHold ||
           (experimentalMotionPlayer && !!m && !active && entry.role !== "held");
         const key = layerKey(entry.runKey, c.id, keys);
-        const mediaTime =
-          entry.role === "upcoming"
-            ? seconds(original.in)
-            : seconds((evalTime - c.start) * (c.speed ?? 1) + c.in);
-        const mediaPlaying =
-          entry.role === "base" && playing && active && !track?.hidden;
+        // An upcoming clip runs hidden through the last moments before its cut, so the cut is only a switch.
+        const roll = entry.role === "upcoming" ? preroll(original, time, previewRate, transportPlaying) : null;
+        const mediaTime = roll
+          ? seconds(roll.time)
+          : seconds((evalTime - c.start) * (c.speed ?? 1) + c.in);
+        const mediaPlaying = roll
+          ? roll.rolling && playing
+          : entry.role === "base" && playing && active && !track?.hidden;
         return (
           <CanvasLayer
             key={key}
@@ -3452,6 +3469,9 @@ function Preview({
                   playing={mediaPlaying}
                   transportPlaying={entry.role === "base" && transportPlaying}
                   standby={entry.role === "upcoming"}
+                  clock={clock}
+                  place={original}
+                  out={original.in + Math.round(((runOut.get(entry.runKey) ?? original.start + original.duration) - original.start) * (original.speed ?? 1))}
                   onReady={(ready) => onMediaReady(entry.runKey, ready)}
                   clip={{ ...c, muted: true }}
                   previewRate={previewRate}
@@ -3492,6 +3512,9 @@ function Media({
   standby = false,
   onReady,
   clip,
+  clock,
+  place,
+  out,
 }: {
   previewRate: number;
   assetId: string;
@@ -3499,6 +3522,11 @@ function Media({
   playing: boolean;
   transportPlaying?: boolean;
   standby?: boolean;
+  /** With `place` (the clip on the timeline), a playing video steers itself to the playback clock. */
+  clock?: PlaybackClock;
+  place?: { start: number; in: number; speed?: number };
+  /** Source time (µs) where this video's run ends: it stops on its last frame before that. */
+  out?: number;
   onReady?: (ready: boolean) => void;
   clip: Clip;
 }) {
@@ -3511,7 +3539,10 @@ function Media({
     busy = useRef(0),
     seeks = useRef(0),
     frameReady = useRef(false),
-    onReadyRef = useRef(onReady);
+    onReadyRef = useRef(onReady),
+    atOut = useRef(false),
+    // Source seconds per video frame, measured from the frames it presents (0 until known).
+    frameStep = useRef(0);
   target.current = { time, playing, standby };
   onReadyRef.current = onReady;
   useEffect(() => () => {
@@ -3572,7 +3603,12 @@ function Media({
     const v = ref.current;
     if (!v) return;
     v.muted = clip.muted;
-    if (v.playbackRate !== (clip.speed ?? 1) * previewRate) v.playbackRate = (clip.speed ?? 1) * previewRate;
+    // The preview video is always silent (sound comes from the transport). With pitch-keeping on, every change
+    // away from normal speed stalls the element about 27 ms, which made the steering below chase its own tail.
+    if (v.preservesPitch) v.preservesPitch = false;
+    // While it plays, the steering loop below owns its speed and place.
+    const steered = playing && !v.paused && !!clock && !!place;
+    if (!steered && v.playbackRate !== (clip.speed ?? 1) * previewRate) v.playbackRate = (clip.speed ?? 1) * previewRate;
     v.volume = Math.min(1, clip.volume);
     if (
       v.readyState >= 1 &&
@@ -3582,16 +3618,98 @@ function Media({
       !(v.paused && Math.abs(requested.current - time) < 1e-6) &&
       // Paused, any difference can be another frame (one frame at 60 fps is under 17 ms).
       // During playback (including brief preparing frames at cuts), give hardware 4K60 decoders room without seek-thrashing.
+      !steered &&
       Math.abs(v.currentTime - time) > (playing || transportPlaying ? 0.08 : 0.0005) &&
       (!(playing || transportPlaying) || performance.now() - lastCorrection.current > 500)
     )
       if (!busy.current) {
         seekTo(v, time);
       }
-    if (playing && v.paused) void v.play().catch(() => {});
+    if (playing && v.paused && !atOut.current) void v.play().catch(() => {});
     else if (!playing && !v.paused) v.pause();
     markReady(v);
   }, [time, playing, transportPlaying, standby, clip.muted, clip.volume, clip.speed, previewRate]);
+  // Stop on the last frame before the out-point. Left running, the video shows one or two frames of the removed
+  // range before the editor hides it.
+  useEffect(() => {
+    const v = ref.current;
+    if (!playing || out === undefined || !v?.requestVideoFrameCallback) return;
+    const end = seconds(out);
+    let handle = 0, last = NaN, frame = 0, timer = 0;
+    const stop = () => {
+      window.clearTimeout(timer);
+      if (v.paused) return;
+      atOut.current = true;
+      v.pause();
+    };
+    const seen = (_now: number, meta: VideoFrameCallbackMetadata) => {
+      const step = meta.mediaTime - last;
+      if (step > 0.002 && step < 0.2) frameStep.current = frame = frame ? Math.min(frame, step) : step;
+      last = meta.mediaTime;
+      if (frame && !v.paused && lastFrameBeforeOut(meta.mediaTime, frame, end)) return stop();
+      // A paused video keeps showing the last frame it handed to the screen, and it hands a frame over up to one
+      // screen frame before that frame's time. So the pause has to land after the last frame was handed over and
+      // before the next one is: between the last frame's time and one screen frame before the out-point (23 ms
+      // at 1×, 15 ms at 1.5×, 7 ms at 2× for 25 fps; measured). This callback usually comes in time at 1×. At
+      // 1.5× and 2× it came late now and then and one removed frame showed, so each frame also sets a timer to
+      // the middle of that window.
+      if (frame) {
+        const rate = v.playbackRate, aim = end - frame + Math.max(0, frame - rate / 60) / 2;
+        const left = (aim - v.currentTime) / rate;
+        window.clearTimeout(timer);
+        if (left < 0.25) timer = window.setTimeout(stop, Math.max(0, left * 1000));
+      }
+      handle = v.requestVideoFrameCallback(seen);
+    };
+    handle = v.requestVideoFrameCallback(seen);
+    return () => {
+      v.cancelVideoFrameCallback(handle);
+      window.clearTimeout(timer);
+      atOut.current = false;
+    };
+  }, [playing, out]);
+  // A playing video follows the playback clock by small speed changes (at most 10 %), not by jumps.
+  // Hidden, rolling in before its cut, it is steered finely, so it is on its first frame at the switch; nobody
+  // sees its frames then. Shown, it is left alone while it is within 80 ms (as before, when it ran free and was
+  // jumped back past 80 ms; at 1.5× that jump came about twice a second) and then eased back to 8 ms. Not finer:
+  // one speed change can cost a shown 4K60 video up to 8 frames in the next 3 s, and in one run of three a 1080p
+  // video went on dropping a frame every quarter second for many seconds after one (measured).
+  useEffect(() => {
+    if (!playing || !clock || !place) return;
+    const speed = place.speed ?? 1, base = speed * previewRate;
+    let frame = 0, lastFrame = 0, screen = 1 / 60, drift = 0, correcting = false;
+    const steer = (stamp: number) => {
+      frame = requestAnimationFrame(steer);
+      // Seconds per screen frame: the shortest time between two animation frames.
+      if (lastFrame && stamp - lastFrame > 3) screen = Math.min(screen, (stamp - lastFrame) / 1000);
+      lastFrame = stamp;
+      // Not the frame's own timestamp: that is earlier than the clock's last report made in this same frame.
+      const now = performance.now();
+      const v = ref.current;
+      if (!v || v.paused || v.seeking || busy.current || v.readyState < 2) return;
+      const target = seconds((clock.at(now) - place.start) * speed + place.in) + (standby ? switchLead(frameStep.current || 1 / 30, screen, base) : 0);
+      const error = v.currentTime - target;
+      if (Math.abs(error) > 0.25) {
+        drift = 0;
+        if (now - lastCorrection.current > 500) seekTo(v, target);
+        return;
+      }
+      let rate = base;
+      if (standby) rate = base * rollNudge(error);
+      else {
+        drift += (error - drift) * 0.2; // one reading is 2–5 ms off either way
+        correcting = Math.abs(drift) > (correcting ? 0.008 : 0.08);
+        // One steady 5 % step until it is back, so the speed changes twice and not on every frame.
+        if (correcting) rate = base * (drift > 0 ? 0.95 : 1.05);
+      }
+      if (Math.abs(v.playbackRate - rate) > 0.004) v.playbackRate = rate;
+    };
+    frame = requestAnimationFrame(steer);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (ref.current && ref.current.playbackRate !== base) ref.current.playbackRate = base;
+    };
+  }, [playing, standby, clock, place?.start, place?.in, place?.speed, previewRate]);
   return (
     <video
       ref={ref}
