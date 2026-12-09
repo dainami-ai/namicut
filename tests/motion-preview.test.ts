@@ -184,3 +184,20 @@ test("a graphic about to enter runs once hidden, then waits on its first frame",
     assert.equal(f.slots[0].paused, true, "only once per loaded graphic");
   } finally { f.session.dispose(); }
 });
+
+test("a graphic that enters while playing shows even when its first frame comes back late", () => {
+  const f = fixture();
+  try {
+    let t = 10;
+    f.session.update({ ...f.state, time: t, playing: true, active: true }); f.ready(0);
+    // Each answer arrives 200 ms after it was asked for; time has moved on by then.
+    for (let i = 0; i < 5 && !f.slots[0].visible; i++) {
+      t += 0.2;
+      f.session.update({ ...f.state, time: t, playing: true, active: true });
+      f.ack(0);
+    }
+    assert.equal(f.slots[0].visible, true);
+    assert.equal(f.slots[0].paused, false, "playing on from the current time");
+    assert.ok(Math.abs(f.slots[0].currentTime - t) < 0.001);
+  } finally { f.session.dispose(); }
+});

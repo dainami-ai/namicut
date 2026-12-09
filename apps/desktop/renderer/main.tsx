@@ -51,7 +51,7 @@ import {
 } from "../../../packages/project-core/captions";
 import { TranscriptionTools } from "./transcription-ui";
 import { CanvasLayer } from "./canvas-tools";
-import { previewURL, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
+import { previewURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
@@ -1090,6 +1090,8 @@ function App() {
     setPreviewPlaying(previewRunning);
     void window.nami.call("previewPlaying", { playing: previewRunning }).catch(() => {});
   }, [previewRunning]);
+  const previewQuality = usePreviewQuality();
+  useEffect(() => { void window.nami.call("previewQuality", { quality: previewQuality }).catch(() => {}); }, [previewQuality]);
   useEffect(() => {
     (window as any).__namiPreviewOriginals = (on: boolean) => { setPreviewOriginals(on); return true; };
     return () => { delete (window as any).__namiPreviewOriginals; };
@@ -3568,7 +3570,70 @@ function Media({
   clip: Clip;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
-  const src = usePreviewSource(assetId);
+  const wanted = usePreviewSource(assetId);
+  // Swapping a <video>'s file empties it until the new file's first frame. So before the swap, the frame on
+  // screen is copied to a canvas over the video, and the canvas goes away once the new file shows the same time.
+  const [src, setSrc] = useState(wanted);
+  const cover = useRef<HTMLCanvasElement | null>(null);
+  const [covering, setCovering] = useState(false);
+  useLayoutEffect(() => {
+    if (wanted === src) return;
+    const v = ref.current, c = cover.current;
+    if (v && c && v.readyState >= 2 && v.videoWidth) {
+      const scale = Math.min(1, 1920 / v.videoWidth);
+      c.width = Math.round(v.videoWidth * scale);
+      c.height = Math.round(v.videoHeight * scale);
+      try { c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height); setCovering(true); } catch {}
+    }
+    setSrc(wanted);
+  }, [wanted, src]);
+  const uncover = (v: HTMLVideoElement) => {
+    if (!covering || v.readyState < 2 || v.seeking || Math.abs(v.currentTime - target.current.time) > 0.05) return;
+    const done = () => setCovering(false);
+    v.requestVideoFrameCallback ? v.requestVideoFrameCallback(done) : done();
+  };
+  useEffect(() => {
+    if (!covering) return;
+    const timer = setTimeout(() => setCovering(false), 3000); // a file that never shows a frame
+    return () => clearTimeout(timer);
+  }, [covering]);
+  // Sharp when paused (see preview-source): the original on top, shown once it is on the exact paused frame.
+  const stillSrc = usePreviewStill(assetId);
+  const still = useRef<HTMLVideoElement | null>(null);
+  const [stillAt, setStillAt] = useState<number | null>(null);
+  const stillWant = useRef(NaN), stillBusy = useRef(false);
+  const paused = !(playing || transportPlaying);
+  const stillOn = !!stillSrc && !standby;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const seekStill = (v: HTMLVideoElement, t: number) => {
+    stillWant.current = t;
+    stillBusy.current = true;
+    setStillAt(null);
+    v.currentTime = t + 1.5e-6;
+  };
+  const stillSeeked = (v: HTMLVideoElement) => {
+    const t = stillWant.current;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      stillBusy.current = false;
+      const want = target.current.time;
+      if (!pausedRef.current) return;
+      if (t === want) setStillAt(t);
+      else if (Number.isFinite(want)) seekStill(v, want);
+    };
+    v.requestVideoFrameCallback?.(done);
+    setTimeout(done, 250);
+  };
+  useEffect(() => {
+    const v = still.current;
+    if (!v || !stillOn) return;
+    if (!v.paused) v.pause();
+    if (!paused || v.readyState < 1 || stillBusy.current || !Number.isFinite(time)) return;
+    if (stillWant.current !== time || stillAt === null) seekStill(v, time);
+  }, [time, paused, stillOn, stillSrc]);
   const lastCorrection = useRef(0);
   // `requested` is the last source time asked of the <video>. A seek is `busy` until its frame is on screen:
   // seeking again before that can leave an older frame showing while currentTime reads the new time.
@@ -3749,6 +3814,7 @@ function Media({
     };
   }, [playing, standby, clock, place?.start, place?.in, place?.speed, previewRate]);
   return (
+    <>
     <video
       ref={ref}
       data-review-time={time}
@@ -3763,9 +3829,9 @@ function Media({
         else markReady(v);
         if (target.current.playing && v.paused) void v.play().catch(() => {});
       }}
-      onLoadedData={(e) => markReady(e.currentTarget)}
-      onCanPlay={(e) => markReady(e.currentTarget)}
-      onSeeked={(e) => seeked(e.currentTarget)}
+      onLoadedData={(e) => { markReady(e.currentTarget); uncover(e.currentTarget); }}
+      onCanPlay={(e) => { markReady(e.currentTarget); uncover(e.currentTarget); }}
+      onSeeked={(e) => { seeked(e.currentTarget); uncover(e.currentTarget); }}
       onError={(e) =>
         console.error(
           "NAMI_MEDIA_ERROR",
@@ -3777,6 +3843,22 @@ function Media({
       playsInline
       preload="auto"
     />
+    <canvas ref={cover} className="preview-swap-cover" aria-hidden="true" style={{ display: covering ? "block" : "none", objectFit: clip.fit }} />
+    {stillOn && (
+      <video
+        ref={still}
+        className="preview-still"
+        src={stillSrc}
+        muted
+        playsInline
+        preload="auto"
+        data-review-time={time}
+        style={{ objectFit: clip.fit, visibility: showStill({ paused, stillAt, time }) ? "visible" : "hidden" }}
+        onLoadedMetadata={(e) => { if (pausedRef.current && Number.isFinite(target.current.time)) seekStill(e.currentTarget, target.current.time); }}
+        onSeeked={(e) => stillSeeked(e.currentTarget)}
+      />
+    )}
+    </>
   );
 }
 function MotionFrame({ motion, time, clipId }: { motion: Motion; time: number; clipId?:string }) {

@@ -95,7 +95,10 @@ export class MotionPreviewSession {
     if (event.kind === "frame") {
       if (event.requestId !== slot.request?.id || !this.state) return;
       const { time, motion, playing } = this.state;
-      if (Math.abs(slot.request.time - time) > (playing ? 0.08 : 0.001) ||
+      // While playing, time moves on while the frame is drawn. Asking again whenever the answer came back more
+      // than 80 ms late could go on for the whole graphic (it never showed when the Mac was busy); take the
+      // frame and let sync() move the player to the current time.
+      if ((!playing && Math.abs(slot.request.time - time) > 0.001) ||
           slot.request.params !== JSON.stringify(motion.parameters)) {
         slot.request = undefined;
         this.prepare(slot);

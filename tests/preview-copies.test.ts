@@ -62,6 +62,7 @@ function fakeEncoder() {
   };
   return { jobs, encode };
 }
+const fast = (q: PreviewCopies) => (q.setEnabled(true), q);
 const settle = async (q: PreviewCopies) => { for (let i = 0; i < 50 && [...q.status.values()].some(s => s.state !== "ready" && s.state !== "failed"); i++) await new Promise(r => setTimeout(r, 5)); };
 
 test("copies are made once per heavy video, timeline order first, and reused after a restart", async () => {
@@ -69,10 +70,15 @@ test("copies are made once per heavy video, timeline order first, and reused aft
   let project: Project = apply(p, { type: "insert", assetId: "screen", start: 0 }, p.revision);
   project = apply(project, { type: "insert", assetId: "render", start: ticks(20) }, project.revision);
   const { jobs, encode } = fakeEncoder();
-  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  const q = fast(new PreviewCopies(encode, async f => path.basename(f, ".mp4")));
   q.sync(project, dir, async id => files[id]);
   await settle(q);
-  assert.deepEqual(jobs.map(j => j.assetId), ["screen", "camera"]);
+  assert.deepEqual(jobs.map(j => j.assetId), ["screen"], "a library file not on the timeline gets no copy");
+  assert.equal(q.status.get("camera"), undefined);
+  project = apply(project, { type: "insert", assetId: "camera", start: ticks(40) }, project.revision);
+  q.sync(project, dir, async id => files[id]);
+  await settle(q);
+  assert.deepEqual(jobs.map(j => j.assetId), ["screen", "camera"], "placing it starts its copy");
   assert.deepEqual(heavyAssets(project).map(a => a.id), ["screen", "camera"]);
   assert.deepEqual(jobs.map(j => [j.width, j.height]), [[1410, 1080], [1920, 1080]]);
   assert.equal(q.status.get("camera")?.state, "ready");
@@ -81,7 +87,7 @@ test("copies are made once per heavy video, timeline order first, and reused aft
   assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")).sort(), ["camera.mp4", "screen.mp4"]);
   // A fresh app finds the finished copies and makes nothing.
   const again = fakeEncoder();
-  const q2 = new PreviewCopies(again.encode, async f => path.basename(f, ".mp4"));
+  const q2 = fast(new PreviewCopies(again.encode, async f => path.basename(f, ".mp4")));
   q2.sync(project, dir, async id => files[id]);
   await settle(q2);
   assert.equal(again.jobs.length, 0);
@@ -92,12 +98,12 @@ test("agent edits (cut, add graphic, layout, caption) start no copy jobs", async
   const { dir, p, files } = fixture();
   let project: Project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
   const { jobs, encode } = fakeEncoder();
-  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  const q = fast(new PreviewCopies(encode, async f => path.basename(f, ".mp4")));
   const sync = () => q.sync(project, dir, async id => files[id]);
   sync();
   await settle(q);
   const started = q.jobsStarted;
-  assert.equal(started, 2);
+  assert.equal(started, 1);
   const edits: any[] = [
     { type: "cutRange", start: ticks(2), end: ticks(3), ripple: true },
     { type: "motion", start: ticks(4), motion: { id: "title", name: "Title", engine: "hyperframes/1", revision: 1, source: "<div></div>", parameters: {}, duration: ticks(2) } },
@@ -123,9 +129,10 @@ test("a copy that is cut short is thrown away and redone; export pause holds the
     fs.writeFileSync(job.output, "half");
     return { done: fail ? Promise.reject(new Error("boom")) : Promise.resolve() };
   };
-  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  const placed = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
+  const q = fast(new PreviewCopies(encode, async f => path.basename(f, ".mp4")));
   q.pause("export", true);
-  q.sync(p, dir, async id => files[id]);
+  q.sync(placed, dir, async id => files[id]);
   await new Promise(r => setTimeout(r, 30));
   assert.equal(jobs.length, 0, "nothing runs while an export runs");
   q.pause("export", false);
@@ -133,10 +140,88 @@ test("a copy that is cut short is thrown away and redone; export pause holds the
   assert.equal(q.status.get("camera")?.state, "failed");
   assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")), [], "no partial copy is left");
   fail = false;
-  const q2 = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
-  q2.sync(p, dir, async id => files[id]);
+  const q2 = fast(new PreviewCopies(encode, async f => path.basename(f, ".mp4")));
+  q2.sync(placed, dir, async id => files[id]);
   await settle(q2);
   assert.equal(q2.status.get("camera")?.state, "ready");
   await q2.clear();
   assert.equal(fs.existsSync(path.join(dir, ".cache", "previews")), false);
+});
+
+test("Full stops and throws away the running copy; Fast starts it again", async () => {
+  const { dir, p, files } = fixture();
+  const project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
+  const signals: string[] = [];
+  let finish: (() => void) | undefined, fail: ((e: Error) => void) | undefined, runs = 0;
+  const encode: PreviewEncoder = job => {
+    runs++;
+    fs.writeFileSync(job.output, "half");
+    const done = new Promise<void>((res, rej) => { finish = () => { fs.writeFileSync(job.output, "copy"); res(); }; fail = rej; });
+    return { done, child: { kill: (s: string) => { signals.push(s); if (s === "SIGTERM") fail!(new Error("Stopped")); return true; } } as any };
+  };
+  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  q.sync(project, dir, async id => files[id]);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(runs, 0, "nothing runs before the editor says Fast");
+  q.setEnabled(true);
+  q.sync(project, dir, async id => files[id]);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(runs, 1);
+  q.setEnabled(false);
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(signals.includes("SIGTERM"), "the running copy is stopped");
+  assert.equal(q.status.get("camera")?.state, "waiting");
+  assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")), [], "its partial file is gone");
+  q.sync(project, dir, async id => files[id]);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(runs, 1, "Full makes nothing");
+  q.setEnabled(true);
+  q.sync(project, dir, async id => files[id]);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(runs, 2, "Fast starts it again");
+  finish!();
+  await settle(q);
+  assert.equal(q.status.get("camera")?.state, "ready");
+});
+
+test("Fast plays the copy and shows the sharp original when paused; Full plays originals only", async () => {
+  const s = await import("../apps/desktop/renderer/preview-source");
+  s.setPreviewQuality("fast");
+  s.setPreviewPlaying(false);
+  s.setPreviewRows([{ assetId: "cam", state: "ready", progress: 1 }]);
+  assert.equal(s.previewURL("cam"), "nami-media://preview/cam", "plays the light copy");
+  assert.equal(s.stillURL("cam"), "nami-media://asset/cam", "the original waits on top for pauses");
+  // The original shows only while paused and only once it is on the exact frame; otherwise the copy shows.
+  assert.equal(s.showStill({ paused: true, stillAt: 387, time: 387 }), true);
+  assert.equal(s.showStill({ paused: true, stillAt: null, time: 387 }), false, "still seeking: the copy shows");
+  assert.equal(s.showStill({ paused: true, stillAt: 386.983333, time: 387 }), false, "an old frame never shows");
+  assert.equal(s.showStill({ paused: false, stillAt: 387, time: 387 }), false, "playing: the copy shows at once");
+  // A copy that becomes ready mid-play waits for the pause.
+  s.setPreviewPlaying(true);
+  s.setPreviewRows([{ assetId: "cam", state: "ready", progress: 1 }, { assetId: "scr", state: "ready", progress: 1 }]);
+  assert.equal(s.previewURL("scr"), "nami-media://asset/scr");
+  s.setPreviewPlaying(false);
+  assert.equal(s.previewURL("scr"), "nami-media://preview/scr");
+  s.setPreviewQuality("full");
+  assert.equal(s.previewURL("cam"), "nami-media://asset/cam");
+  assert.equal(s.stillURL("cam"), undefined, "Full: one original, nothing on top");
+  s.setPreviewQuality("fast");
+  s.setPreviewRows([]);
+});
+
+test("stopping a hardware copy does not start a software copy in its place", async () => {
+  const { ffmpegEncoder } = await import("../packages/project-core/preview-copies");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-preview-stop-"));
+  const input = path.join(dir, "in.mp4"), output = path.join(dir, "out.part.mp4");
+  const ffmpeg = process.env.NAMI_FFMPEG || "/opt/homebrew/bin/ffmpeg";
+  if (!fs.existsSync(ffmpeg)) return;
+  const { spawnSync } = await import("node:child_process");
+  spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1440:r=60:d=30", "-c:v", "libx264", "-preset", "ultrafast", input]);
+  const job = ffmpegEncoder({ assetId: "a", input, output, duration: 30_000_000, width: 1920, height: 1080 }, () => {});
+  for (let i = 0; i < 100 && !job.child; i++) await new Promise(r => setTimeout(r, 20));
+  job.stop!();
+  await assert.rejects(job.done, /Stopped/);
+  await new Promise(r => setTimeout(r, 200));
+  const left = spawnSync("pgrep", ["-f", output]).stdout.toString().trim();
+  assert.equal(left, "", "no encoder left running");
 });

@@ -94,3 +94,18 @@ export function usePreviewSummary() {
     return summaryCache.value;
   });
 }
+
+/**
+ * Sharp when paused: in Fast, a video playing from its copy also keeps its original loaded on top. The original
+ * shows only while paused and only once it shows the exact frame asked for; until then (and while playing or
+ * dragging the playhead) the copy underneath shows, so there is never an empty picture.
+ */
+export function stillURL(assetId: string) {
+  return copies.has(assetId) ? `nami-media://asset/${encodeURIComponent(assetId)}` : undefined;
+}
+export function usePreviewStill(assetId: string) {
+  return useSyncExternalStore(subscribe, () => stillURL(assetId));
+}
+export function showStill(o: { paused: boolean; stillAt: number | null; time: number }) {
+  return o.paused && o.stillAt !== null && Math.abs(o.stillAt - o.time) < 1e-6;
+}

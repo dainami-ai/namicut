@@ -387,11 +387,16 @@ completed app build and the system OpenSSL for ephemeral test certificates.
   last MB + format version, so the same file anywhere has the same key). Copies fit inside 1920×1080, keep every
   frame's original time (`-fps_mode passthrough`, the source timescale; variable-rate screen recordings stay
   variable-rate), copy the sound as is (`-c:a copy`) and have a keyframe every 0.5 s. Made one at a time by the
-  bundled ffmpeg at low priority (`h264_videotoolbox` when present, else libx264), timeline videos first.
+  bundled ffmpeg at low priority (`h264_videotoolbox` when present, else libx264), only for videos used on the
+  timeline, in the order they play; a library file gets a copy once it is placed.
 - The queue starts on project open and import, only when the set of heavy videos changes; edits never start it.
   It pauses (SIGSTOP) while an export runs and while the preview plays. Partial copies are deleted and redone.
-- Settings → Preview quality: Fast (default) plays a ready copy, Full always plays originals. Picture and sound use
-  the same choice, and it only changes while paused. Export, agent frames (export engine) and review captures (the
+- Settings → Preview quality: Fast (default) plays a ready copy, Full always plays originals and cancels copy work
+  (the running copy is stopped and thrown away; Fast starts it again). Picture and sound use the same choice, and it
+  only changes while paused; a swap holds the last frame on a canvas until the new file shows the same time.
+- Sharp when paused (Fast): the original is loaded on top of the copy and shown only while paused, once it is on the
+  exact frame; while it seeks (frame steps, dragging the playhead) the copy shows. Play hides it at once: the copy
+  underneath is already on that frame. This keeps a second (4K) decoder open per heavy video in Fast. Export, agent frames (export engine) and review captures (the
   editor switches to originals for the capture) always read the originals. Settings shows the space used and can
   delete the open project's copies; they are made again the next time the project opens or media is added.
 - Graphics about 2 s from entering play once hidden (drawn at near-zero opacity so pictures are rastered), then

@@ -30,7 +30,8 @@ async function prepareFrame(projectId: string, revision: number, time: number, w
   // Notes show the originals, not the light preview copies: switch the paused picture to them first.
   if ((window as any).__namiPreviewOriginals?.(true)) {
     const until = performance.now() + 3000;
-    while ([...stage!.querySelectorAll<HTMLVideoElement>("video")].some((v) => v.src.includes("//preview/")) && performance.now() < until)
+    while (([...stage!.querySelectorAll<HTMLVideoElement>("video")].some((v) => v.src.includes("//preview/")) ||
+      [...stage!.querySelectorAll<HTMLElement>(".preview-swap-cover")].some((c) => c.style.display !== "none")) && performance.now() < until)
       await new Promise((r) => setTimeout(r, 25));
   }
   const start = performance.now();

@@ -1890,6 +1890,12 @@ async function dispatch(
       if (agent) throw new Error("Preview is controlled in the app");
       previews.pause("playing", a.playing === true);
       return true;
+    case "previewQuality":
+      // Full cancels copy work (the running copy is stopped and thrown away); Fast starts or resumes it.
+      if (agent) throw new Error("Preview quality is set in the app");
+      previews.setEnabled(a.quality === "fast");
+      syncPreviews();
+      return true;
     case "previewCopies":
       return { bytes: await previews.bytes(), previews: previewRows(), paused: previews.isPaused, jobsStarted: previews.jobsStarted };
     case "previewCopiesClear":

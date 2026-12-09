@@ -70,7 +70,7 @@ export function previewArgs(input: string, output: string, o: { width: number; h
 
 export type PreviewJob = { assetId: string; input: string; output: string; duration: number; width: number; height: number };
 /** Runs one copy job. Reports progress 0..1. Returns the child so the queue can pause or stop it. */
-export type PreviewEncoder = (job: PreviewJob, progress: (fraction: number) => void) => { done: Promise<void>; child?: ChildProcess };
+export type PreviewEncoder = (job: PreviewJob, progress: (fraction: number) => void) => { done: Promise<void>; child?: ChildProcess; stop?: () => void };
 
 let hardware: Promise<boolean> | undefined;
 function hasHardware() {
@@ -103,23 +103,30 @@ export const ffmpegEncoder: PreviewEncoder = (job, progress) => {
       child.on("error", reject);
       child.on("close", (code, signal) => (code === 0 ? resolve() : reject(new Error(signal ? "Stopped" : errors.trim() || "Preview copy failed"))));
     });
+  // A stopped job must not look like a failed hardware encode: that used to start a software encode in its place.
+  let stopped = false;
   const handle = {
     child: undefined as ChildProcess | undefined,
+    stop() {
+      stopped = true;
+      try { child?.kill("SIGCONT"); child?.kill("SIGTERM"); } catch {}
+    },
     done: (async () => {
       const [hw, scale] = await Promise.all([hasHardware(), timescale(job.input)]);
-      const go = (h: boolean) => { const p = attempt(h, scale); handle.child = child; return p; };
+      const go = (h: boolean) => {
+        if (stopped) throw new Error("Stopped");
+        const p = attempt(h, scale); handle.child = child; return p;
+      };
       try {
         await go(hw);
       } catch (e) {
-        if (!hw || (e as Error).message === "Stopped") throw e;
+        if (!hw || stopped) throw stopped ? new Error("Stopped") : e;
         await go(false);
       }
     })(),
   };
   return handle;
 };
-
-type Entry = { assetId: string; key?: string; file?: string };
 
 /** One background queue for the open project. Only the set of heavy videos starts work: edits never do. */
 export class PreviewCopies {
@@ -128,10 +135,12 @@ export class PreviewCopies {
   private directory = "";
   private signature = "";
   private queue: { asset: Asset; resolve: () => Promise<string> }[] = [];
-  private current?: { assetId: string; job: { child?: ChildProcess }; stopped: boolean };
+  private current?: { assetId: string; job: { child?: ChildProcess; stop?: () => void }; stopped: boolean };
   private paused = new Set<string>();
   private keys = new Map<string, string>();
   private running = false;
+  /** Off until the editor says Fast is on; Full cancels all copy work. */
+  private enabled = false;
   /** Copy jobs started since launch (for tests and agents). */
   jobsStarted = 0;
   onChange?: () => void;
@@ -139,6 +148,7 @@ export class PreviewCopies {
 
   /** Call on every project change. Cheap unless the project or its heavy videos changed. */
   sync(project: Project | null | undefined, directory: string, resolve: (assetId: string) => Promise<string>) {
+    if (!this.enabled) return;
     const heavy = project ? heavyAssets(project) : [];
     const signature = `${directory}\n${heavy.map(a => `${a.id}:${a.path}:${a.linked?.hash || ""}`).join("\n")}`;
     if (signature === this.signature) return;
@@ -158,6 +168,20 @@ export class PreviewCopies {
     void this.pump();
   }
 
+  /** Fast on: copy work may run (call sync next). Off (Full): the running copy is stopped and thrown away. */
+  setEnabled(on: boolean) {
+    if (on === this.enabled) return;
+    this.enabled = on;
+    this.signature = "";
+    if (!on) {
+      this.stop();
+      for (const [id, s] of this.status) if (s.state !== "ready") this.status.set(id, { state: "waiting", progress: 0 });
+    }
+    this.changed();
+  }
+  get isEnabled() {
+    return this.enabled;
+  }
   /** Ready copy for preview, or undefined (play the original). */
   file(assetId: string) {
     return this.ready.get(assetId);
@@ -188,7 +212,7 @@ export class PreviewCopies {
     this.ready.clear();
     this.status.clear();
     if (this.directory) await fs.rm(path.join(this.directory, ".cache", "previews"), { recursive: true, force: true });
-    this.signature = `${this.directory}\ncleared`;
+    // The signature is kept, so nothing is remade until the project is opened again or its heavy videos change.
     this.changed();
   }
   stop() {
@@ -199,6 +223,7 @@ export class PreviewCopies {
   private stopCurrent() {
     if (!this.current) return;
     this.current.stopped = true;
+    if (this.current.job.stop) return this.current.job.stop();
     try { this.current.job.child?.kill("SIGCONT"); this.current.job.child?.kill("SIGTERM"); } catch {}
   }
   private changed() {
@@ -253,7 +278,7 @@ export class PreviewCopies {
         await job.done;
       } catch (e) {
         await fs.rm(part, { force: true });
-        if (current.stopped) return;
+        if (current.stopped) return set({ state: "waiting", progress: 0 });
         throw e;
       } finally {
         clearInterval(watch);
@@ -269,11 +294,11 @@ export class PreviewCopies {
   }
 }
 
-/** Heavy videos, those on the timeline first in the order they play. */
+/** Heavy videos used on the timeline, in the order they first play. Library files not placed get no copy. */
 export function heavyAssets(project: Project): Asset[] {
   const first = new Map<string, number>();
   for (const c of project.clips) if (c.assetId) first.set(c.assetId, Math.min(first.get(c.assetId) ?? Infinity, c.start));
-  return project.assets.filter(isHeavyVideo).sort((a, b) => (first.get(a.id) ?? Infinity) - (first.get(b.id) ?? Infinity));
+  return project.assets.filter(a => isHeavyVideo(a) && first.has(a.id)).sort((a, b) => first.get(a.id)! - first.get(b.id)!);
 }
 
 async function exists(file: string) {
