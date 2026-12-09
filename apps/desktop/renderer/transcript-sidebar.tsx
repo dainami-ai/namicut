@@ -3,8 +3,9 @@ import type {Project,Command} from "../../../packages/project-core/index";
 import {TranscriptWords,type TranscriptRange} from "./transcript-panel";
 import {SpeechTimingCheck,TranscriptionTools} from "./transcription-ui";
 import {CaptionTools} from "./caption-tools";
-export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send,busy,collapsed,onCollapse,expandButton,onTogglePlayback,onPausePlayback,onRangeSelect,timelineRange}:{
-  project:Project|null;time:number;selected:string[];onSelect:(v:string[])=>void;seek:(t:number)=>void;
+import {LiveTime,type PlaybackClock} from "./playback-clock";
+export function TranscriptSidebar({project,clock,selected,onSelect,seek,edit,send,busy,collapsed,onCollapse,expandButton,onTogglePlayback,onPausePlayback,onRangeSelect,timelineRange}:{
+  project:Project|null;clock:PlaybackClock;selected:string[];onSelect:(v:string[])=>void;seek:(t:number)=>void;
   edit:(c:Command)=>Promise<any>;send:(method:string,args?:any)=>Promise<any>;busy:boolean;
   collapsed:boolean;onCollapse:(v:boolean)=>void;expandButton?:React.ReactNode;onTogglePlayback:()=>void;onPausePlayback:()=>void;
   onRangeSelect:(r:TranscriptRange|null)=>void;timelineRange:TranscriptRange|null;
@@ -77,10 +78,10 @@ export function TranscriptSidebar({project,time,selected,onSelect,seek,edit,send
         </details>
         {project&&<CaptionTools project={project} assetIds={assetIds} busy={busy} edit={transcriptEdit} openRequest={captionsRequest}/>}
       </div>
-      {!collapsed&&project&&<TranscriptWords project={project} assetIds={assetIds} time={time} selected={selected}
+      {!collapsed&&project&&<LiveTime clock={clock}>{time=><TranscriptWords project={project} assetIds={assetIds} time={time} selected={selected}
         onSelect={onSelect} seek={seek} edit={transcriptEdit} disabled={busy} formatting={formatting}
         onFormattingChange={changeFormatting} onTogglePlayback={()=>{finishFormatting();onTogglePlayback();}}
-        onRangeSelect={onRangeSelect} timelineRange={timelineRange}/>}
+        onRangeSelect={onRangeSelect} timelineRange={timelineRange}/>}</LiveTime>}
     </div>
   </aside>;
 }
