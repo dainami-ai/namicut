@@ -3180,6 +3180,8 @@ async function disableMcp() {
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
 app.on("will-quit", () => previews.stop());
+// A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
+process.on("exit", () => previews.stop());
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
   await exportJobs.init();
