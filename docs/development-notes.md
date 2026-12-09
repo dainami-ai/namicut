@@ -380,3 +380,23 @@ manifest-confined assets and denied native access. `npm run test:community` exer
 real preview documents, media preparation and both export capture paths with hostile
 fixtures, plus local HTTPS download/corruption/cancellation tests. It requires a
 completed app build and the system OpenSSL for ephemeral test certificates.
+
+## Preview copies (Fast / Full) and graphics warm-up
+
+- Videos bigger than 1920×1080 get a light H.264 copy in `<project>/.cache/previews/<key>` (key: size + first and
+  last MB + format version, so the same file anywhere has the same key). Copies fit inside 1920×1080, keep every
+  frame's original time (`-fps_mode passthrough`, the source timescale; variable-rate screen recordings stay
+  variable-rate), copy the sound as is (`-c:a copy`) and have a keyframe every 0.5 s. Made one at a time by the
+  bundled ffmpeg at low priority (`h264_videotoolbox` when present, else libx264), timeline videos first.
+- The queue starts on project open and import, only when the set of heavy videos changes; edits never start it.
+  It pauses (SIGSTOP) while an export runs and while the preview plays. Partial copies are deleted and redone.
+- Settings → Preview quality: Fast (default) plays a ready copy, Full always plays originals. Picture and sound use
+  the same choice, and it only changes while paused. Export, agent frames (export engine) and review captures (the
+  editor switches to originals for the capture) always read the originals. Settings shows the space used and can
+  delete the open project's copies; they are made again the next time the project opens or media is added.
+- Graphics about 2 s from entering play once hidden (drawn at near-zero opacity so pictures are rastered), then
+  wait on their first frame.
+- Measured (06:15–07:05 of a 9-minute 4K edit): Fast had no freeze ≥150 ms (main: 2–4 per run, up to 433 ms) and
+  half the clock slip. Limits: the test camera file is 60 fps with only 30 distinct pictures a second, so unique-frame
+  counts cannot reach 60; a copy is not used until the next pause after it is ready; copies are per project (not shared
+  across projects yet); the first entry of one graphic still held 83 ms in one cold run.

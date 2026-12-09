@@ -1,0 +1,142 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { apply, createProject, ticks, type Project } from "../packages/project-core/index";
+import { heavyAssets, isHeavyVideo, previewArgs, previewKey, previewSize, PreviewCopies, type PreviewEncoder, type PreviewJob } from "../packages/project-core/preview-copies";
+
+test("preview copies: only videos over 1080p, fitted inside 1920×1080 with the aspect kept", () => {
+  assert.equal(isHeavyVideo({ kind: "video", width: 3840, height: 2160 }), true);
+  assert.equal(isHeavyVideo({ kind: "video", width: 2118, height: 1622 }), true);
+  assert.equal(isHeavyVideo({ kind: "video", width: 1920, height: 1080 }), false);
+  assert.equal(isHeavyVideo({ kind: "image", width: 4000, height: 3000 }), false);
+  assert.deepEqual(previewSize(3840, 2160), { width: 1920, height: 1080 });
+  assert.deepEqual(previewSize(2118, 1622), { width: 1410, height: 1080 });
+  assert.deepEqual(previewSize(2880, 1622), { width: 1918, height: 1080 });
+  assert.deepEqual(previewSize(2160, 3840), { width: 608, height: 1080 });
+});
+
+test("preview copies keep every frame's time and the sound as is", () => {
+  const args = previewArgs("in.mov", "out.mov", { width: 1410, height: 1080, timescale: 600, hardware: true }).join(" ");
+  assert.match(args, /-fps_mode passthrough/);
+  assert.match(args, /-video_track_timescale 600/);
+  assert.match(args, /-c:a copy/);
+  assert.match(args, /-map 0:v:0 -map 0:a:0\?/);
+  assert.match(args, /h264_videotoolbox/);
+  assert.match(args, /force_key_frames expr:gte\(t,n_forced\*0.5\)/);
+  assert.doesNotMatch(args, /-r |fps=/);
+  assert.match(previewArgs("a.mp4", "b.mp4", { width: 2, height: 2, hardware: false }).join(" "), /libx264/);
+});
+
+test("preview key follows the content, not the path", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-preview-key-"));
+  const a = path.join(dir, "a.mp4"), b = path.join(dir, "elsewhere.mp4"), c = path.join(dir, "c.mp4");
+  fs.writeFileSync(a, Buffer.alloc(3 << 20, 1));
+  fs.copyFileSync(a, b);
+  const other = Buffer.alloc(3 << 20, 1); other[other.length - 1] = 2;
+  fs.writeFileSync(c, other);
+  assert.equal(await previewKey(a), await previewKey(b));
+  assert.notEqual(await previewKey(a), await previewKey(c));
+});
+
+function fixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-preview-"));
+  const p = createProject("Preview copies");
+  const files: Record<string, string> = {};
+  const add = (id: string, width: number, height: number) => {
+    files[id] = path.join(dir, id + ".mp4");
+    fs.writeFileSync(files[id], id);
+    p.assets.push({ id, name: id + ".mp4", path: `media/${id}.mp4`, kind: "video", duration: ticks(20), width, height, hasAudio: true });
+  };
+  add("camera", 3840, 2160);
+  add("screen", 2118, 1622);
+  add("render", 1920, 1080);
+  return { dir, p, files };
+}
+function fakeEncoder() {
+  const jobs: PreviewJob[] = [];
+  const encode: PreviewEncoder = (job, progress) => {
+    jobs.push(job);
+    return { done: (async () => { progress(0.5); fs.writeFileSync(job.output, "copy"); })() };
+  };
+  return { jobs, encode };
+}
+const settle = async (q: PreviewCopies) => { for (let i = 0; i < 50 && [...q.status.values()].some(s => s.state !== "ready" && s.state !== "failed"); i++) await new Promise(r => setTimeout(r, 5)); };
+
+test("copies are made once per heavy video, timeline order first, and reused after a restart", async () => {
+  const { dir, p, files } = fixture();
+  let project: Project = apply(p, { type: "insert", assetId: "screen", start: 0 }, p.revision);
+  project = apply(project, { type: "insert", assetId: "render", start: ticks(20) }, project.revision);
+  const { jobs, encode } = fakeEncoder();
+  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  q.sync(project, dir, async id => files[id]);
+  await settle(q);
+  assert.deepEqual(jobs.map(j => j.assetId), ["screen", "camera"]);
+  assert.deepEqual(heavyAssets(project).map(a => a.id), ["screen", "camera"]);
+  assert.deepEqual(jobs.map(j => [j.width, j.height]), [[1410, 1080], [1920, 1080]]);
+  assert.equal(q.status.get("camera")?.state, "ready");
+  assert.equal(q.status.get("render"), undefined);
+  assert.equal(q.file("camera"), path.join(dir, ".cache", "previews", "camera.mp4"));
+  assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")).sort(), ["camera.mp4", "screen.mp4"]);
+  // A fresh app finds the finished copies and makes nothing.
+  const again = fakeEncoder();
+  const q2 = new PreviewCopies(again.encode, async f => path.basename(f, ".mp4"));
+  q2.sync(project, dir, async id => files[id]);
+  await settle(q2);
+  assert.equal(again.jobs.length, 0);
+  assert.equal(q2.status.get("screen")?.state, "ready");
+});
+
+test("agent edits (cut, add graphic, layout, caption) start no copy jobs", async () => {
+  const { dir, p, files } = fixture();
+  let project: Project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
+  const { jobs, encode } = fakeEncoder();
+  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  const sync = () => q.sync(project, dir, async id => files[id]);
+  sync();
+  await settle(q);
+  const started = q.jobsStarted;
+  assert.equal(started, 2);
+  const edits: any[] = [
+    { type: "cutRange", start: ticks(2), end: ticks(3), ripple: true },
+    { type: "motion", start: ticks(4), motion: { id: "title", name: "Title", engine: "hyperframes/1", revision: 1, source: "<div></div>", parameters: {}, duration: ticks(2) } },
+    { type: "layoutAdd", layout: { id: "section", start: 0, duration: ticks(1), kind: "camera" } },
+    { type: "captionsEnabled", enabled: true },
+    () => { const c = project.clips.find(c => c.assetId === "camera" && c.start <= ticks(10) && c.start + c.duration > ticks(10))!; return { type: "split", id: c.id, at: ticks(10) }; },
+  ];
+  for (const command of edits) {
+    project = apply(project, typeof command === "function" ? command() : command, project.revision);
+    sync();
+    await settle(q);
+  }
+  assert.equal(q.jobsStarted, started);
+  assert.equal(jobs.length, started);
+});
+
+test("a copy that is cut short is thrown away and redone; export pause holds the queue", async () => {
+  const { dir, p, files } = fixture();
+  const jobs: string[] = [];
+  let fail = true;
+  const encode: PreviewEncoder = job => {
+    jobs.push(job.assetId);
+    fs.writeFileSync(job.output, "half");
+    return { done: fail ? Promise.reject(new Error("boom")) : Promise.resolve() };
+  };
+  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  q.pause("export", true);
+  q.sync(p, dir, async id => files[id]);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(jobs.length, 0, "nothing runs while an export runs");
+  q.pause("export", false);
+  await settle(q);
+  assert.equal(q.status.get("camera")?.state, "failed");
+  assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")), [], "no partial copy is left");
+  fail = false;
+  const q2 = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  q2.sync(p, dir, async id => files[id]);
+  await settle(q2);
+  assert.equal(q2.status.get("camera")?.state, "ready");
+  await q2.clear();
+  assert.equal(fs.existsSync(path.join(dir, ".cache", "previews")), false);
+});

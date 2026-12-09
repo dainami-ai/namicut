@@ -1,0 +1,96 @@
+import { useSyncExternalStore } from "react";
+
+/**
+ * Which file the preview plays for each video: its light preview copy (Fast, once the copy is ready) or the
+ * original (Full, or no copy yet). The choice only changes while paused, never mid-play. Picture and sound
+ * use the same choice.
+ */
+export type PreviewQuality = "fast" | "full";
+export type PreviewRow = { assetId: string; state: "waiting" | "making" | "ready" | "failed"; progress: number; error?: string };
+
+const KEY = "previewQuality";
+let quality: PreviewQuality = readQuality();
+let rows: PreviewRow[] = [];
+let paused = false;
+let playing = false;
+let originals = false;
+let copies = new Set<string>();
+let version = 0;
+const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((l) => l());
+const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
+
+function readQuality(): PreviewQuality {
+  try {
+    return localStorage.getItem(KEY) === "full" ? "full" : "fast";
+  } catch {
+    return "fast";
+  }
+}
+function commit() {
+  if (playing) return;
+  const next = new Set(quality === "fast" && !originals ? rows.filter((r) => r.state === "ready").map((r) => r.assetId) : []);
+  if (next.size === copies.size && [...next].every((id) => copies.has(id))) return;
+  copies = next;
+  version++;
+}
+
+export function previewURL(assetId: string) {
+  const id = encodeURIComponent(assetId);
+  return copies.has(assetId) ? `nami-media://preview/${id}` : `nami-media://asset/${id}`;
+}
+/** Changes whenever any source choice changes (the sound plan rebuilds on it). */
+export const previewSourceVersion = () => version;
+
+export function setPreviewRows(next: PreviewRow[] | undefined, isPaused?: boolean) {
+  rows = next ?? [];
+  if (isPaused !== undefined) paused = isPaused;
+  commit();
+  notify();
+}
+export function setPreviewPlaying(value: boolean) {
+  if (playing === value) return;
+  playing = value;
+  commit();
+  notify();
+}
+export function setPreviewQuality(value: PreviewQuality) {
+  quality = value;
+  try {
+    localStorage.setItem(KEY, value);
+  } catch {}
+  commit();
+  notify();
+}
+/** Review captures read the originals; the editor is paused while they run. */
+export function setPreviewOriginals(value: boolean) {
+  originals = value;
+  commit();
+  notify();
+}
+
+export function usePreviewSource(assetId: string) {
+  return useSyncExternalStore(subscribe, () => previewURL(assetId));
+}
+export function usePreviewVersion() {
+  return useSyncExternalStore(subscribe, previewSourceVersion);
+}
+export function usePreviewQuality() {
+  return useSyncExternalStore(subscribe, () => quality);
+}
+export function usePreviewRow(assetId: string) {
+  return useSyncExternalStore(subscribe, () => rows.find((r) => r.assetId === assetId));
+}
+let summaryCache = { key: "", value: { total: 0, ready: 0, making: false, paused: false, index: 0 } };
+/** "Making preview copies 1 of 3": the one being made, counted among those not ready when work began. */
+export function usePreviewSummary() {
+  return useSyncExternalStore(subscribe, () => {
+    const key = JSON.stringify([rows.map((r) => r.state), paused]);
+    if (key !== summaryCache.key) {
+      const making = rows.findIndex((r) => r.state === "making");
+      const ready = rows.filter((r) => r.state === "ready").length;
+      summaryCache = { key, value: { total: rows.length, ready, making: making >= 0, paused, index: ready + 1 } };
+    }
+    return summaryCache.value;
+  });
+}

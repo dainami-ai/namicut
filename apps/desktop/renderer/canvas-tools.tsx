@@ -38,7 +38,9 @@ export function CanvasLayer({
   selected: boolean;
   disabled: boolean;
   hidden?: boolean;
-  warm?: boolean;
+  /** Kept loaded but unseen. "paint": also drawn at a near-zero opacity, so the browser rasters and decodes
+   * its pictures before it shows (a layer at opacity 0 is never drawn). */
+  warm?: boolean | "paint";
   select: () => void;
   patch: (v: Partial<Clip>) => void;
   children: React.ReactNode;
@@ -338,7 +340,7 @@ export function CanvasLayer({
         ...transitionStyle(clip, time),
         ...(layoutOpacity < 1 ? { opacity: layoutOpacity * (transitionStyle(clip, time).opacity ?? 1) } : {}),
         visibility: hidden && !warm ? "hidden" : undefined,
-        ...(warm ? { opacity: 0 } : {}),
+        ...(warm ? { opacity: warm === "paint" ? 0.002 : 0 } : {}),
       }}
       onMouseDown={(e) => start(e, "move")}
     >

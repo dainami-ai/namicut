@@ -51,6 +51,7 @@ import {
 } from "../../../packages/project-core/captions";
 import { TranscriptionTools } from "./transcription-ui";
 import { CanvasLayer } from "./canvas-tools";
+import { previewURL, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
@@ -1009,6 +1010,7 @@ function App() {
   useEffect(() => {
     void send("state");
     return window.nami.subscribe((e) => {
+      if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
       if (e.type === "beside") {
         // "Show me in NamiCut" always lands in the editor on that video, even from the Projects page.
@@ -1031,6 +1033,7 @@ function App() {
             .catch((err) => setError(String(err)));
         stateRef.current = e.state;
         setState(e.state);
+        setPreviewRows(e.state.previews);
       }
       if (e.type === "takeReady") {
         setHome(false);
@@ -1075,11 +1078,22 @@ function App() {
   // Canvas, transcript and motion-source edits must not restart an unchanged sound mix.
   const cuts = useRef<number[]>([]);
   cuts.current = useMemo(() => (p ? cutTimes(p) : []), [p]);
-  const audioPlanKey = useMemo(() => JSON.stringify([p?.id, state.projectDirectory, playbackRuns]), [p?.id, state.projectDirectory, playbackRuns]);
+  const previewVersion = usePreviewVersion();
+  const audioPlanKey = useMemo(() => JSON.stringify([p?.id, state.projectDirectory, playbackRuns, previewVersion]), [p?.id, state.projectDirectory, playbackRuns, previewVersion]);
   const audioPool=useMemo(()=>new PreviewAudioPool(),[]);
   useEffect(()=>()=>audioPool.dispose(),[audioPool]);
-  const transport=useMemo(()=>new PlaybackTransport(playbackRuns,assetId=>audioPool.create(mediaURL(assetId)),media=>audioPool.release(media)),[audioPlanKey]);
+  const transport=useMemo(()=>new PlaybackTransport(playbackRuns,assetId=>audioPool.create(previewURL(assetId)),media=>audioPool.release(media)),[audioPlanKey]);
   useEffect(() => () => transport.dispose(), [transport]);
+  // Copies switch in only while paused; copy-making waits while the preview plays.
+  const previewRunning = playing && !home && !overview;
+  useEffect(() => {
+    setPreviewPlaying(previewRunning);
+    void window.nami.call("previewPlaying", { playing: previewRunning }).catch(() => {});
+  }, [previewRunning]);
+  useEffect(() => {
+    (window as any).__namiPreviewOriginals = (on: boolean) => { setPreviewOriginals(on); return true; };
+    return () => { delete (window as any).__namiPreviewOriginals; };
+  }, []);
   useEffect(() => {
     if (!playing || home || overview) {
       transport.pause(); setPlaybackReady(false); clock.sync(null);
@@ -2313,6 +2327,7 @@ function App() {
                               : "Audio source"}
                             {a.takeId ? <span className="asset-take"> · Take</span> : ""}
                           </small>
+                          {a.kind === "video" && <PreviewCopyLine assetId={a.id} />}
                         </button>
                       ))}
                       {!p?.assets.length && (
@@ -3042,6 +3057,8 @@ function App() {
                 <b aria-current="step">Edit</b>
               </nav>
             ) : <span />}
+            <span className="status-right">
+            <PreviewCopyStatus />
             <button
               className={`agents-status ${state.mcpEnabled ? "on" : ""}`}
               onClick={() => { setHome(false); setOverview(false); openPanel("agent"); }}
@@ -3050,6 +3067,7 @@ function App() {
                 ? `● Agents on · ${(state.agents || []).filter(isWorking).length} working`
                 : "Agent access off"}
             </button>
+            </span>
           </footer>
         </div>
       </div>
@@ -3413,10 +3431,14 @@ function Preview({
             : entry.role === "upcoming"
               ? false
               : active && !track?.hidden && c.layoutVisible !== false && !waitingForHold;
+        // A graphic about to enter (or just after a seek, the next one) warms up: drawn faintly and run once hidden.
+        const warmup = !!m && experimentalMotionPlayer && entry.role === "base" && original.start > time && original.start - time <= MOTION_WARMUP_US;
         const warmLayer =
           entry.role === "upcoming" ||
           waitingForHold ||
-          (experimentalMotionPlayer && !!m && !active && entry.role !== "held");
+          (experimentalMotionPlayer && !!m && !active && entry.role !== "held")
+            ? (warmup ? "paint" as const : true)
+            : false;
         const key = layerKey(entry.runKey, c.id, keys);
         // An upcoming clip runs hidden through the last moments before its cut, so the cut is only a switch.
         const roll = entry.role === "upcoming" ? preroll(original, time, previewRate, transportPlaying) : null;
@@ -3451,6 +3473,7 @@ function Preview({
                 time={motionPreviewTime(c, waitingForHold ? c.start : evalTime)}
                 playing={playing && visible && entry.role === "base"}
                 rate={(c.speed ?? 1) * previewRate}
+                warmup={warmup}
                 onStatus={(status) => onMediaReady(entry.runKey, status.kind === "ready")}
               /> : <MotionFrame
                 clipId={c.id}
@@ -3497,11 +3520,25 @@ function Preview({
     </>
   );
 }
+/** Graphics warm up this long before they enter. */
+const MOTION_WARMUP_US = 2_000_000;
 /** One layer per split run; falls back to the clip id if a run key is already on screen. */
 function layerKey(run: string, id: string, used: Set<string>) {
   const key = used.has(run) ? id : run;
   used.add(key);
   return key;
+}
+/** Under a heavy video in Media: how far its light preview copy is. */
+function PreviewCopyLine({ assetId }: { assetId: string }) {
+  const row = usePreviewRow(assetId);
+  if (!row) return null;
+  const text = row.state === "ready" ? "Preview copy ready" : row.state === "making" ? `Preview copy ${Math.floor(row.progress * 100)}%` : row.state === "failed" ? "Copy failed · plays original" : "Preview copy soon";
+  return <small className={`asset-preview-copy is-${row.state}`} title={row.error || "A light copy for smooth preview. Export always uses the original."}>{text}</small>;
+}
+function PreviewCopyStatus() {
+  const s = usePreviewSummary();
+  if (!s.making) return null;
+  return <span className="status-preview-copies" title="Light copies for smooth preview. Export always uses the originals.">{s.paused ? "Preview copies paused" : `Making preview copies ${Math.min(s.index, s.total)} of ${s.total}`}</span>;
 }
 function Media({
   previewRate,
@@ -3531,6 +3568,7 @@ function Media({
   clip: Clip;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
+  const src = usePreviewSource(assetId);
   const lastCorrection = useRef(0);
   // `requested` is the last source time asked of the <video>. A seek is `busy` until its frame is on screen:
   // seeking again before that can leave an older frame showing while currentTime reads the new time.
@@ -3714,7 +3752,7 @@ function Media({
     <video
       ref={ref}
       data-review-time={time}
-      src={mediaURL(assetId)}
+      src={src}
       muted
       style={{ objectFit: clip.fit }}
       onLoadedMetadata={(e) => {

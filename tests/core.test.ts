@@ -998,3 +998,4 @@ import './library-instructions.test';
 import "./frame-step.test";
 import "./panel-controls.test";
 import "./style-pack.test";
+import "./preview-copies.test";
