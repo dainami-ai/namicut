@@ -116,6 +116,7 @@ test("Smooth time runs on evenly between the sound's uneven steps, never ahead b
   }
   const steps = out.slice(10).map((t, i, a) => (i ? t - a[i - 1] : 0)).slice(1);
   assert.ok(steps.every((s) => s >= 0), "never back");
+  assert.ok(out.every(Number.isSafeInteger), "whole microseconds, like every timeline time");
   assert.ok(steps.filter((s) => s === 0).length <= 2, `moves on (nearly) every frame: ${steps.join(",")}`);
   assert.ok(Math.abs(out[60] - 1_000_000) <= 40_000, "stays within a step of the sound");
   assert.equal(smooth.at(200_000, 1100, 1000), 200_000, "a seek back is followed at once");

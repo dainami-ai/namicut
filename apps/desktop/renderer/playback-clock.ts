@@ -125,7 +125,8 @@ export class SmoothTime {
     const run = r.from + (now - r.fromMs) * rate;
     const held = Math.min(Math.max(run, time), time + Math.max(0, ...r.steps));
     if (held !== run) { r.from = held; r.fromMs = now; }
-    return (this.last = Math.max(held, this.last));
+    // Timeline time is whole microseconds: edits at the playhead (split, marks) reject fractions.
+    return (this.last = Math.max(Math.round(held), this.last));
   }
 }
 
