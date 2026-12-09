@@ -6,7 +6,7 @@ import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
 import { audioRuns, PlaybackTransport, rollNudge } from "./playback-transport";
-import { PlaybackClock, LiveTime, useClockValue, useClockEffect } from "./playback-clock";
+import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect } from "./playback-clock";
 import { cutTimes, cutAhead, preroll, runEnds, lastFrameBeforeOut, switchLead } from "./cut-sync";
 import { anchoredZoom, playheadOffscreen, PLAYHEAD_CLIP_LEFT, followPage, isManualScroll } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
@@ -1105,11 +1105,14 @@ function App() {
     transport.start(seconds(now()), previewRate, performance.now());
     const generation=seekGeneration.current;
     let frame = 0, nextPaint = performance.now(), shown = now(), lastStep = performance.now();
+    const smooth = new SmoothTime();
     function step() {
       if(generation!==seekGeneration.current)return;
       const now=performance.now();
-      const next = ticks(transport.tick(now));
+      const sound = ticks(transport.tick(now));
       const running = transport.state === "playing";
+      // The sound's position moves in uneven steps; the picture runs on evenly between them.
+      const next = smooth.at(sound, now, running ? previewRate * 1000 : 0);
       // Videos steer to this, not to the painted time: that one is up to a frame and a half old.
       clock.sync({ time: next, at: now, rate: running ? previewRate * 1000 : 0 });
       setPlaybackReady(running);

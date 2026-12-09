@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PlaybackClock } from "../apps/desktop/renderer/playback-clock";
+import { PlaybackClock, SmoothTime } from "../apps/desktop/renderer/playback-clock";
 import { paintLayer } from "../apps/desktop/renderer/layer-paint";
 import { MotionPreviewSession, type PreviewPort, type PlayerEvent } from "../packages/motion/preview-session";
 import { template } from "../packages/motion/index";
@@ -104,4 +104,19 @@ test("A playing graphic is steered to the clock every frame: nothing within a fr
   g.port.last = { time: 2.2, at: 1020 };
   assert.equal(g.session.follow(2.02, 1020), null, "reports sent before the jump landed are not trusted");
   g.session.dispose();
+});
+
+test("Smooth time runs on evenly between the sound's uneven steps, never ahead by more than a step, never back", () => {
+  const smooth = new SmoothTime();
+  // Sound reports in 40 ms steps; frames every 16.7 ms at 1x (1000 µs per ms).
+  const out: number[] = [];
+  for (let i = 0; i <= 60; i++) {
+    const ms = i * 16.667, sound = Math.floor(ms / 40) * 40_000;
+    out.push(smooth.at(sound, ms, 1000));
+  }
+  const steps = out.slice(10).map((t, i, a) => (i ? t - a[i - 1] : 0)).slice(1);
+  assert.ok(steps.every((s) => s >= 0), "never back");
+  assert.ok(steps.filter((s) => s === 0).length <= 2, `moves on (nearly) every frame: ${steps.join(",")}`);
+  assert.ok(Math.abs(out[60] - 1_000_000) <= 40_000, "stays within a step of the sound");
+  assert.equal(smooth.at(200_000, 1100, 1000), 200_000, "a seek back is followed at once");
 });
