@@ -27,6 +27,13 @@ async function prepareFrame(projectId: string, revision: number, time: number, w
   };
   check();
   const visible = (e: Element) => !e.closest('[aria-hidden="true"]');
+  // Notes show the originals, not the light preview copies: switch the paused picture to them first.
+  if ((window as any).__namiPreviewOriginals?.(true)) {
+    const until = performance.now() + 3000;
+    while (([...stage!.querySelectorAll<HTMLVideoElement>("video")].some((v) => v.src.includes("//preview/")) ||
+      [...stage!.querySelectorAll<HTMLElement>(".preview-swap-cover")].some((c) => c.style.display !== "none")) && performance.now() < until)
+      await new Promise((r) => setTimeout(r, 25));
+  }
   const start = performance.now();
   while (true) {
     check();
@@ -221,7 +228,7 @@ export async function captureReviewFrame(
     if (!win.isDestroyed())
       await win.webContents
         .executeJavaScript(
-          "document.querySelector('.stage')?.classList.remove('review-capturing')",
+          "document.querySelector('.stage')?.classList.remove('review-capturing');window.__namiPreviewOriginals?.(false)",
         )
         .catch(() => {});
   }

@@ -68,7 +68,7 @@ export function MotionPlayer(props: PreviewState & { onStatus?: (status: Preview
     session.current = controller;
     return () => { controller.dispose(); session.current = null; };
   }, []);
-  useEffect(() => session.current?.update(props), [props.motion, props.time, props.playing, props.rate, props.suspended,props.active]);
+  useEffect(() => session.current?.update(props), [props.motion, props.time, props.playing, props.rate, props.suspended,props.active,props.warmup]);
   const message = status.kind === "error"
     ? `${status.retained ? "Showing previous version. " : ""}${status.message}`
     : status.kind === "updating" ? "Updating animation · showing previous version" : "Preparing animation…";

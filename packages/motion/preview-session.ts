@@ -1,6 +1,8 @@
 import type { Motion } from "../project-core/index";
 
-export type PreviewState = { clipId?:string; active?:boolean; motion: Motion; time: number; playing: boolean; rate: number; suspended?: boolean };
+export type PreviewState = { clipId?:string; active?:boolean; motion: Motion; time: number; playing: boolean; rate: number; suspended?: boolean;
+  /** The graphic enters within about 2 s: run it hidden once so its first real entry is not its first play. */
+  warmup?: boolean };
 export type PreviewStatus = { kind: "loading" | "updating" | "ready" | "error"; message?: string; retained: boolean; loadMs?: number; swapMs?: number };
 export type PlayerEvent = { kind: "ready" | "painted" | "bridge" } |
   { kind: "frame"; requestId: number } | { kind: "error"; message: string };
@@ -18,8 +20,10 @@ export interface PreviewPort {
 type Slot = {
   motion: Motion; port: PreviewPort; ready: boolean; bridge: boolean; painted: boolean;
   params?: string; request?: { id: number; time: number; params: string };
-  started: number; loadMs?: number; timer?: ReturnType<typeof setTimeout>;
+  started: number; loadMs?: number; timer?: ReturnType<typeof setTimeout>; warmed?: boolean;
 };
+/** How long a hidden warm-up plays before it goes back to the first frame. */
+export const WARMUP_MS = 600;
 const identity=(m:Motion)=>JSON.stringify([m.id,m.source,m.package?m.parameters:null]);
 /** A request-generation tag, not a security credential. */
 export function parameterKey(parameters:Motion["parameters"]):string {
@@ -56,6 +60,7 @@ export class MotionPreviewSession {
         this.report({ kind: "ready", retained: false });
       }
       this.sync(this.front!);
+      this.warm(this.front!);
       return;
     }
     this.front?.port.pause();
@@ -90,7 +95,10 @@ export class MotionPreviewSession {
     if (event.kind === "frame") {
       if (event.requestId !== slot.request?.id || !this.state) return;
       const { time, motion, playing } = this.state;
-      if (Math.abs(slot.request.time - time) > (playing ? 0.08 : 0.001) ||
+      // While playing, time moves on while the frame is drawn. Asking again whenever the answer came back more
+      // than 80 ms late could go on for the whole graphic (it never showed when the Mac was busy); take the
+      // frame and let sync() move the player to the current time.
+      if ((!playing && Math.abs(slot.request.time - time) > 0.001) ||
           slot.request.params !== JSON.stringify(motion.parameters)) {
         slot.request = undefined;
         this.prepare(slot);
@@ -103,6 +111,7 @@ export class MotionPreviewSession {
       slot.port.show(true);
       previous?.port.destroy();
       this.sync(slot);
+      this.warm(slot);
       this.report({ kind: "ready", retained: false, loadMs: slot.loadMs, swapMs: this.now() - slot.started });
       return;
     }
@@ -121,6 +130,23 @@ export class MotionPreviewSession {
     slot.request = { id: ++this.requestId, time: v.time, params: JSON.stringify(v.motion.parameters) };
     slot.params = slot.request.params;
     slot.port.post({ kind: "nami:seek", requestId: slot.request.id, time: v.time, parameters: v.motion.parameters });
+  }
+
+  /** Plays the hidden graphic briefly, then puts it back: scripts, fonts and pictures are ready before it shows. */
+  private warm(slot: Slot) {
+    const v = this.state!;
+    if (!v.warmup || slot.warmed || v.suspended || v.active) return;
+    slot.warmed = true;
+    slot.port.rate(1);
+    slot.port.seek(v.time);
+    slot.port.play();
+    setTimeout(() => {
+      if (this.disposed || this.front !== slot || !this.state) return;
+      const now = this.state;
+      if (now.active && now.playing) return; // it is on screen by now; sync owns it
+      slot.port.pause();
+      if (!now.suspended) slot.port.seek(now.time);
+    }, WARMUP_MS);
   }
 
   private sync(slot: Slot) {

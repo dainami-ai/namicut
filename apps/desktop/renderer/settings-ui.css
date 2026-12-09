@@ -237,3 +237,8 @@
     gap: 10px;
   }
 }
+/* Playback: Fast / Full preview quality and preview copy space. */
+.nami-settings-playback .nami-settings-row + .nami-settings-row { margin-top: 16px; }
+.nami-settings-segmented { flex: none; display: flex; padding: 2px; gap: 2px; border: 1px solid #ffffff15; border-radius: 8px; background: #1c1c1b; }
+.nami-settings-dialog .nami-settings-segmented button { border: 0; background: transparent; padding: 6px 14px; border-radius: 6px; color: #938d85; }
+.nami-settings-dialog .nami-settings-segmented button.is-on { background: #403c37; color: #ece6de; }

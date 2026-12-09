@@ -171,6 +171,7 @@ import { verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
 
 import { waveform } from "../../packages/project-core/waveform";
+import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { speechMatch } from "../../packages/project-core/replace-media";
 // Development/review profiles can be isolated from the user's normal app.
 // Preserve the existing profile and model cache across the product rename.
@@ -404,7 +405,24 @@ const agentCommand = () =>
 function emit(event: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send("nami:event", event);
 }
-store.onChange = () => emit({ type: "state", state: state() });
+/** Light preview copies of heavy videos for the shown project. Only its heavy-video set starts work, never an edit. */
+const previews = new PreviewCopies();
+function previewRows(s: ProjectStore = store) {
+  if (!s.project) return [];
+  const same = s.directory === store.directory;
+  return heavyAssets(s.project).map((a) => {
+    const row = (same && previews.status.get(a.id)) || { state: "waiting", progress: 0 };
+    return { assetId: a.id, ...row, progress: Math.round(row.progress * 100) / 100 };
+  });
+}
+let previewEmit: ReturnType<typeof setTimeout> | undefined;
+previews.onChange = () => {
+  // Progress comes often; the screen needs it a few times a second at most.
+  if (previewEmit) return;
+  previewEmit = setTimeout(() => { previewEmit = undefined; emit({ type: "previews", previews: previewRows(), paused: previews.isPaused }); }, 250);
+};
+const syncPreviews = () => previews.sync(store.project, store.directory, (id) => store.assetPath(id));
+store.onChange = () => { syncPreviews(); emit({ type: "state", state: state() }); };
 agents.onChange = () => emit({ type: "agents", rows: agentRows() });
 /** "Show me in NamiCut": NamiCut sits beside the window an agent's chat is in. */
 const NORMAL_MINIMUM = { w: 720, h: 600 };
@@ -560,8 +578,10 @@ function showExportActivity() {
   exportStages.clear();
   for (const j of jobs) exportStages.set(j.id, j.stage);
 }
-exportJobs.onChange = () => { emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
+exportJobs.onChange = () => { previews.pause("export", exportJobs.hasActive()); emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
 function state(s: ProjectStore = store) {
+  // Opening, showing or importing can change the shown project's heavy videos; this check is cheap otherwise.
+  syncPreviews();
   return {
     project: s.snapshot(),
     /** Scenes in video order with their active take and timeline span (spans are null when not on the timeline). */
@@ -574,6 +594,8 @@ function state(s: ProjectStore = store) {
     busy: s.busy,
     exportStatus,
     exportJobs: exportJobs.list(store.root),
+    /** Light copies the preview plays for videos over 1080p (export and stills always read the originals). */
+    previews: previewRows(s),
     mcpEnabled: !!mcp,
     agents: agentRows(),
     beside: beside?.public() ?? null,
@@ -1863,6 +1885,23 @@ async function dispatch(
         ["area", "window", "display"].includes(a.mode) ? a.mode : "area",
       );
     }
+    case "previewPlaying":
+      // Copy-making waits while the preview plays, so playback keeps the Mac's video engine to itself.
+      if (agent) throw new Error("Preview is controlled in the app");
+      previews.pause("playing", a.playing === true);
+      return true;
+    case "previewQuality":
+      // Full cancels copy work (the running copy is stopped and thrown away); Fast starts or resumes it.
+      if (agent) throw new Error("Preview quality is set in the app");
+      previews.setEnabled(a.quality === "fast");
+      syncPreviews();
+      return true;
+    case "previewCopies":
+      return { bytes: await previews.bytes(), previews: previewRows(), paused: previews.isPaused, jobsStarted: previews.jobsStarted };
+    case "previewCopiesClear":
+      if (agent) throw new Error("Delete preview copies in Settings");
+      await previews.clear();
+      return { bytes: await previews.bytes(), previews: previewRows() };
     case "waveform": {
       const asset = store.project?.assets.find((v) => v.id === a.assetId);
       if (!asset?.hasAudio) return [];
@@ -3146,6 +3185,9 @@ async function disableMcp() {
   await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
+app.on("will-quit", () => previews.stop());
+// A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
+process.on("exit", () => previews.stop());
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
   await exportJobs.init();
@@ -3257,6 +3299,11 @@ app.whenReady().then(async () => {
           ),
           request,
         );
+      // The preview's light copy when it is ready, else the original. Export and stills never use this.
+      if (u.hostname === "preview") {
+        const id = decodeURIComponent(u.pathname.slice(1));
+        return mediaResponse(previews.file(id) ?? (await store.assetPath(id)), request);
+      }
       if (u.hostname !== "asset") return new Response("", { status: 404 });
       const file = await store.assetPath(
         decodeURIComponent(u.pathname.slice(1)),

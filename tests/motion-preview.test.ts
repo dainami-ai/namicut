@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MotionPreviewSession, type PreviewPort, type PlayerEvent, type PreviewStatus } from "../packages/motion/preview-session";
+import { MotionPreviewSession, WARMUP_MS, type PreviewPort, type PlayerEvent, type PreviewStatus } from "../packages/motion/preview-session";
 import { previewClips, motionPreviewTime } from "../packages/motion/preview-clips";
 import { template } from "../packages/motion/index";
 import { createProject, apply, ticks } from "../packages/project-core/index";
@@ -166,4 +166,38 @@ test("quick graphics load ahead: every graphic starting within 2.5 s is warm (up
   for (const c of p.clips) c.duration = ticks(1);
   assert.deepEqual(previewClips(p, ticks(0.5), true).map(c => c.start / 1e6), [0, 1, 2, 3]);
   assert.deepEqual(previewClips(p, ticks(5.5), true).map(c => c.start / 1e6), [4, 12], "far graphics: still the next one, plus the last one");
+});
+
+test("a graphic about to enter runs once hidden, then waits on its first frame", async () => {
+  const f = fixture();
+  try {
+    const hidden = { ...f.state, time: 0, active: false };
+    f.session.update(hidden); f.ready(0); f.ack(0);
+    assert.equal(f.slots[0].paused, true);
+    f.session.update({ ...hidden, warmup: true });
+    assert.equal(f.slots[0].paused, false, "plays hidden to warm up");
+    await new Promise(r => setTimeout(r, WARMUP_MS + 30));
+    assert.equal(f.slots[0].paused, true);
+    assert.equal(f.slots[0].currentTime, 0, "back on its first frame");
+    f.session.update({ ...hidden, warmup: false });
+    f.session.update({ ...hidden, warmup: true });
+    assert.equal(f.slots[0].paused, true, "only once per loaded graphic");
+  } finally { f.session.dispose(); }
+});
+
+test("a graphic that enters while playing shows even when its first frame comes back late", () => {
+  const f = fixture();
+  try {
+    let t = 10;
+    f.session.update({ ...f.state, time: t, playing: true, active: true }); f.ready(0);
+    // Each answer arrives 200 ms after it was asked for; time has moved on by then.
+    for (let i = 0; i < 5 && !f.slots[0].visible; i++) {
+      t += 0.2;
+      f.session.update({ ...f.state, time: t, playing: true, active: true });
+      f.ack(0);
+    }
+    assert.equal(f.slots[0].visible, true);
+    assert.equal(f.slots[0].paused, false, "playing on from the current time");
+    assert.ok(Math.abs(f.slots[0].currentTime - t) < 0.001);
+  } finally { f.session.dispose(); }
 });

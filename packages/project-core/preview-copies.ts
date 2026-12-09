@@ -1,0 +1,319 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { promises as fs } from "node:fs";
+import { setPriority } from "node:os";
+import path from "node:path";
+import { binary, run } from "./store";
+import { uid, type Asset, type Project } from "./index";
+
+/**
+ * Preview copies: a light H.264 copy of each video bigger than 1080p, made in the background, one at a time.
+ * Preview may play the copy; export, stills and review frames always read the original. Copies keep the
+ * original's timestamps (no frame-rate change, the same timescale) and its sound untouched, so a copy shows the
+ * same frame at the same time. They live in `<project>/.cache/previews/<key>` and are keyed by content, not path.
+ */
+export const PREVIEW_FORMAT = "v1";
+export const PREVIEW_BOX = { width: 1920, height: 1080 };
+/** Seconds between keyframes. Measured on the 4K60 camera: seek+decode 141 ms (vs 125 ms all-keyframe and
+ * 1497 ms for the original) at 0.41 MB per second of video (vs 3.1 MB/s all-keyframe). */
+export const PREVIEW_KEYFRAME_SECONDS = 0.5;
+
+export type PreviewState = "waiting" | "making" | "ready" | "failed";
+export type PreviewStatus = { state: PreviewState; progress: number; error?: string };
+
+export const isHeavyVideo = (a: Pick<Asset, "kind" | "width" | "height">) =>
+  a.kind === "video" && (a.width || 0) * (a.height || 0) > PREVIEW_BOX.width * PREVIEW_BOX.height;
+
+/** Fits inside 1920×1080 with the aspect kept; even sides for H.264. */
+export function previewSize(width: number, height: number) {
+  const scale = Math.min(1, PREVIEW_BOX.width / width, PREVIEW_BOX.height / height);
+  const even = (v: number) => Math.max(2, Math.round((v * scale) / 2) * 2);
+  return { width: even(width), height: even(height) };
+}
+
+/** Size, the first and last megabyte, and the format version: the same file anywhere has the same key. */
+export async function previewKey(file: string): Promise<string> {
+  const h = await fs.open(file, "r");
+  try {
+    const { size } = await h.stat();
+    const part = Math.min(size, 1 << 20);
+    const head = Buffer.alloc(part), tail = Buffer.alloc(part);
+    await h.read(head, 0, part, 0);
+    await h.read(tail, 0, part, Math.max(0, size - part));
+    return createHash("sha256").update(`${PREVIEW_FORMAT}:${size}:`).update(head).update(tail).digest("hex").slice(0, 32);
+  } finally {
+    await h.close();
+  }
+}
+
+/** A .mov stays .mov so any sound it carries can be copied as is. */
+export const previewExtension = (file: string) => (path.extname(file).toLowerCase() === ".mov" ? ".mov" : ".mp4");
+
+export function previewArgs(input: string, output: string, o: { width: number; height: number; timescale?: number; hardware: boolean }) {
+  return [
+    "-v", "error", "-nostdin", "-y", "-progress", "pipe:1", "-i", input,
+    "-map", "0:v:0", "-map", "0:a:0?",
+    "-vf", `scale=${o.width}:${o.height}`,
+    ...(o.hardware
+      ? ["-c:v", "h264_videotoolbox", "-q:v", "55", "-realtime", "0"]
+      : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-threads", "2"]),
+    "-pix_fmt", "yuv420p",
+    "-force_key_frames", `expr:gte(t,n_forced*${PREVIEW_KEYFRAME_SECONDS})`,
+    // Every frame keeps its own time: variable-rate screen recordings stay variable-rate.
+    "-fps_mode", "passthrough",
+    ...(o.timescale ? ["-video_track_timescale", String(o.timescale)] : []),
+    "-c:a", "copy",
+    "-movflags", "+faststart",
+    output,
+  ];
+}
+
+export type PreviewJob = { assetId: string; input: string; output: string; duration: number; width: number; height: number };
+/** Runs one copy job. Reports progress 0..1. Returns the child so the queue can pause or stop it. */
+export type PreviewEncoder = (job: PreviewJob, progress: (fraction: number) => void) => { done: Promise<void>; child?: ChildProcess; stop?: () => void };
+
+let hardware: Promise<boolean> | undefined;
+function hasHardware() {
+  return (hardware ??= run(binary("ffmpeg"), ["-hide_banner", "-encoders"]).then(t => /h264_videotoolbox/.test(t), () => false));
+}
+async function timescale(file: string) {
+  try {
+    const p = JSON.parse(await run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=time_base", "-of", "json", file]));
+    const den = Number(String(p.streams?.[0]?.time_base || "").split("/")[1]);
+    return Number.isSafeInteger(den) && den > 0 && den <= 1_000_000 ? den : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The bundled ffmpeg, at low priority, with the hardware encoder when there is one. */
+export const ffmpegEncoder: PreviewEncoder = (job, progress) => {
+  let child: ChildProcess | undefined;
+  const attempt = (hw: boolean, scale?: number) =>
+    new Promise<void>((resolve, reject) => {
+      child = spawn(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw }), { stdio: ["ignore", "pipe", "pipe"] });
+      try { if (child.pid) setPriority(child.pid, 15); } catch {}
+      let errors = "", out = "";
+      child.stdout!.on("data", (d: Buffer) => {
+        out = (out + d).slice(-2000);
+        const m = [...out.matchAll(/out_time_us=(\d+)/g)].pop();
+        if (m && job.duration > 0) progress(Math.min(0.99, Number(m[1]) / job.duration));
+      });
+      child.stderr!.on("data", d => (errors = (errors + d).slice(-1000)));
+      child.on("error", reject);
+      child.on("close", (code, signal) => (code === 0 ? resolve() : reject(new Error(signal ? "Stopped" : errors.trim() || "Preview copy failed"))));
+    });
+  // A stopped job must not look like a failed hardware encode: that used to start a software encode in its place.
+  let stopped = false;
+  const handle = {
+    child: undefined as ChildProcess | undefined,
+    stop() {
+      stopped = true;
+      try { child?.kill("SIGCONT"); child?.kill("SIGTERM"); } catch {}
+    },
+    done: (async () => {
+      const [hw, scale] = await Promise.all([hasHardware(), timescale(job.input)]);
+      const go = (h: boolean) => {
+        if (stopped) throw new Error("Stopped");
+        const p = attempt(h, scale); handle.child = child; return p;
+      };
+      try {
+        await go(hw);
+      } catch (e) {
+        if (!hw || stopped) throw stopped ? new Error("Stopped") : e;
+        await go(false);
+      }
+    })(),
+  };
+  return handle;
+};
+
+/** One background queue for the open project. Only the set of heavy videos starts work: edits never do. */
+export class PreviewCopies {
+  status = new Map<string, PreviewStatus>();
+  private ready = new Map<string, string>();
+  private directory = "";
+  private signature = "";
+  private queue: { asset: Asset; resolve: () => Promise<string> }[] = [];
+  private current?: { assetId: string; job: { child?: ChildProcess; stop?: () => void }; stopped: boolean };
+  private paused = new Set<string>();
+  private keys = new Map<string, string>();
+  private running = false;
+  /** Off until the editor says Fast is on; Full cancels all copy work. */
+  private enabled = false;
+  /** Copy jobs started since launch (for tests and agents). */
+  jobsStarted = 0;
+  onChange?: () => void;
+  constructor(private encode: PreviewEncoder = ffmpegEncoder, private key: (file: string) => Promise<string> = previewKey) {}
+
+  /** Call on every project change. Cheap unless the project or its heavy videos changed. */
+  sync(project: Project | null | undefined, directory: string, resolve: (assetId: string) => Promise<string>) {
+    if (!this.enabled) return;
+    const heavy = project ? heavyAssets(project) : [];
+    const signature = `${directory}\n${heavy.map(a => `${a.id}:${a.path}:${a.linked?.hash || ""}`).join("\n")}`;
+    if (signature === this.signature) return;
+    if (directory !== this.directory) {
+      this.stop();
+      this.status.clear();
+      this.ready.clear();
+      this.directory = directory;
+    }
+    this.signature = signature;
+    const ids = new Set(heavy.map(a => a.id));
+    for (const id of [...this.status.keys()]) if (!ids.has(id)) { this.status.delete(id); this.ready.delete(id); }
+    if (this.current && !ids.has(this.current.assetId)) this.stopCurrent();
+    this.queue = heavy.filter(a => this.status.get(a.id)?.state !== "ready" && this.current?.assetId !== a.id).map(a => ({ asset: a, resolve: () => resolve(a.id) }));
+    for (const q of this.queue) if (!this.status.has(q.asset.id) || this.status.get(q.asset.id)!.state === "failed") this.status.set(q.asset.id, { state: "waiting", progress: 0 });
+    this.changed();
+    void this.pump();
+  }
+
+  /** Fast on: copy work may run (call sync next). Off (Full): the running copy is stopped and thrown away. */
+  setEnabled(on: boolean) {
+    if (on === this.enabled) return;
+    this.enabled = on;
+    this.signature = "";
+    if (!on) {
+      this.stop();
+      for (const [id, s] of this.status) if (s.state !== "ready") this.status.set(id, { state: "waiting", progress: 0 });
+    }
+    this.changed();
+  }
+  get isEnabled() {
+    return this.enabled;
+  }
+  /** Ready copy for preview, or undefined (play the original). */
+  file(assetId: string) {
+    return this.ready.get(assetId);
+  }
+  /** Stops work while something heavier runs (an export, playback). Reasons stack. */
+  pause(reason: string, on: boolean) {
+    const before = this.paused.size > 0;
+    on ? this.paused.add(reason) : this.paused.delete(reason);
+    const now = this.paused.size > 0;
+    if (before === now) return;
+    try { this.current?.job.child?.kill(now ? "SIGSTOP" : "SIGCONT"); } catch {}
+    if (!now) void this.pump();
+  }
+  get isPaused() {
+    return this.paused.size > 0;
+  }
+  summary() {
+    const rows = [...this.status.values()];
+    return { total: rows.length, ready: rows.filter(r => r.state === "ready").length, making: rows.findIndex(r => r.state === "making") >= 0, paused: this.isPaused };
+  }
+  async bytes() {
+    return folderBytes(path.join(this.directory, ".cache", "previews"));
+  }
+  /** Removes this project's copies. They are made again next time the project opens or media is added. */
+  async clear() {
+    this.stop();
+    this.queue = [];
+    this.ready.clear();
+    this.status.clear();
+    if (this.directory) await fs.rm(path.join(this.directory, ".cache", "previews"), { recursive: true, force: true });
+    // The signature is kept, so nothing is remade until the project is opened again or its heavy videos change.
+    this.changed();
+  }
+  stop() {
+    this.queue = [];
+    this.stopCurrent();
+  }
+
+  private stopCurrent() {
+    if (!this.current) return;
+    this.current.stopped = true;
+    if (this.current.job.stop) return this.current.job.stop();
+    try { this.current.job.child?.kill("SIGCONT"); this.current.job.child?.kill("SIGTERM"); } catch {}
+  }
+  private changed() {
+    this.onChange?.();
+  }
+  private async pump() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      while (!this.isPaused && this.queue.length) {
+        const { asset, resolve } = this.queue.shift()!;
+        const directory = this.directory;
+        await this.make(asset, resolve, directory).catch(() => {});
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+  private async make(asset: Asset, resolve: () => Promise<string>, directory: string) {
+    const set = (s: PreviewStatus) => { if (this.directory === directory) { this.status.set(asset.id, s); this.changed(); } };
+    let input: string;
+    try {
+      input = await resolve();
+      const stat = await fs.stat(input);
+      const memo = `${input}:${stat.size}:${stat.mtimeMs}`;
+      const key = this.keys.get(memo) ?? (await this.key(input));
+      this.keys.set(memo, key);
+      const folder = path.join(directory, ".cache", "previews");
+      const output = path.join(folder, key + previewExtension(input));
+      if (await exists(output)) {
+        if (this.directory === directory) this.ready.set(asset.id, output);
+        return set({ state: "ready", progress: 1 });
+      }
+      await fs.mkdir(folder, { recursive: true });
+      // A copy cut short (quit, crash) is thrown away and made again.
+      for (const name of await fs.readdir(folder)) if (name.startsWith(key + ".") && name.includes(".part")) await fs.rm(path.join(folder, name), { force: true });
+      const part = path.join(folder, `${key}.${uid().slice(0, 8)}.part${previewExtension(input)}`);
+      const size = previewSize(asset.width || PREVIEW_BOX.width, asset.height || PREVIEW_BOX.height);
+      set({ state: "making", progress: 0 });
+      this.jobsStarted++;
+      let last = 0;
+      const job = this.encode({ assetId: asset.id, input, output: part, duration: asset.duration, ...size }, f => {
+        if (f - last < 0.01) return;
+        last = f;
+        set({ state: "making", progress: f });
+      });
+      const current = (this.current = { assetId: asset.id, job, stopped: false });
+      // The encoder starts its process a moment later; a pause asked for meanwhile still applies.
+      let seen: ChildProcess | undefined;
+      const watch = setInterval(() => { if (job.child && job.child !== seen) { seen = job.child; if (this.isPaused) try { seen.kill("SIGSTOP"); } catch {} } }, 100);
+      try {
+        await job.done;
+      } catch (e) {
+        await fs.rm(part, { force: true });
+        if (current.stopped) return set({ state: "waiting", progress: 0 });
+        throw e;
+      } finally {
+        clearInterval(watch);
+        if (this.current === current) this.current = undefined;
+      }
+      if (current.stopped || this.directory !== directory) return void (await fs.rm(part, { force: true }));
+      await fs.rename(part, output);
+      this.ready.set(asset.id, output);
+      set({ state: "ready", progress: 1 });
+    } catch (e) {
+      set({ state: "failed", progress: 0, error: String((e as Error)?.message || e).slice(0, 300) });
+    }
+  }
+}
+
+/** Heavy videos used on the timeline, in the order they first play. Library files not placed get no copy. */
+export function heavyAssets(project: Project): Asset[] {
+  const first = new Map<string, number>();
+  for (const c of project.clips) if (c.assetId) first.set(c.assetId, Math.min(first.get(c.assetId) ?? Infinity, c.start));
+  return project.assets.filter(a => isHeavyVideo(a) && first.has(a.id)).sort((a, b) => first.get(a.id)! - first.get(b.id)!);
+}
+
+async function exists(file: string) {
+  try {
+    return (await fs.stat(file)).isFile();
+  } catch {
+    return false;
+  }
+}
+async function folderBytes(folder: string) {
+  try {
+    let total = 0;
+    for (const name of await fs.readdir(folder)) total += (await fs.stat(path.join(folder, name)).catch(() => ({ size: 0 }))).size;
+    return total;
+  } catch {
+    return 0;
+  }
+}
