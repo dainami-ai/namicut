@@ -1683,15 +1683,15 @@ function App() {
             <span className="saved" role="status">{state.busy}</span>
           )}
           {beside?.active && beside.hostVisible && <BesideMenu beside={beside} send={send} />}
-          {p && (
+          {p && !home && !overview && !record && (
             <div className="view-more panels-menu">
-              <button className="home-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={panelsMenu} disabled={overview}
+              <button className="home-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={panelsMenu}
                 data-tip="Show or hide panels" data-more="Transcript, side panel and timeline"
                 onClick={() => setPanelsMenu(!panelsMenu)}>
-                <Icon name="panels" size={16} /><span>Panels</span>
-                <svg className="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m3 4.5 3 3 3-3" /></svg>
+                <Icon name="panels" size={14} /><span>Panels</span>
+                <svg className="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m3 4.5 3 3 3-3" /></svg>
               </button>
-              {panelsMenu && !overview && (() => {
+              {panelsMenu && (() => {
                 const on = { transcript: !transcriptFolded, side: narrow ? drawer : layout.side, timeline: layout.timeline, big: !!layout.big };
                 const row = (act: "transcript" | "side" | "timeline" | "big" | "reset", icon: string, name: string, key?: string, sub?: string) => (
                   <button role={act === "reset" ? "menuitem" : "menuitemcheckbox"} aria-checked={act === "reset" ? undefined : on[act]} onClick={() => panelsAction(act)}>

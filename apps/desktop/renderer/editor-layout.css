@@ -45,11 +45,12 @@ body.drag-row, body.drag-row * { cursor: row-resize !important; user-select: non
 
 /* ---------- Panels menu (looks like "Projects"; the menu is the timeline tool menu) ---------- */
 .panels-menu { position: relative; display: flex; }
-.editor-theme .topbar .panels-menu > .home-button { box-sizing: border-box; height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 11px !important; font-size: 13px; line-height: 1; white-space: nowrap; background: rgb(51, 51, 51) !important; border: 1px solid rgb(65, 65, 65) !important; border-radius: 7px; color: inherit; }
+/* Same scale as its neighbour, the Overview | Editor switch: 34 px box, 11 px text, 14 px icon. */
+.editor-theme .topbar .panels-menu > .home-button { box-sizing: border-box; height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px !important; font-size: 11px; line-height: 1; white-space: nowrap; background: rgb(51, 51, 51) !important; border: 1px solid rgb(65, 65, 65) !important; border-radius: 7px; color: inherit; }
 .editor-theme .topbar .panels-menu > .home-button:hover:not(:disabled),
 .editor-theme .topbar .panels-menu > .home-button[aria-expanded="true"] { background: rgb(65, 65, 65) !important; }
-.editor-theme .topbar .panels-menu > .home-button > svg:first-child { width: 16px; height: 16px; flex: none; }
-.editor-theme .topbar .panels-menu > .home-button svg.chev { width: 12px; height: 12px; flex: none; color: var(--editor-muted, #b6b6b1); }
+.editor-theme .topbar .panels-menu > .home-button > svg:first-child { width: 14px; height: 14px; flex: none; }
+.editor-theme .topbar .panels-menu > .home-button svg.chev { width: 10px; height: 10px; flex: none; color: var(--editor-muted, #b6b6b1); }
 .editor-theme .panels-menu .clip-options-menu.panels-list { left: 0; right: auto; top: 40px; width: max-content; z-index: 120; }
 .editor-theme .panels-menu .panels-list > button { gap: 8px; padding: 0 8px; white-space: nowrap; font-size: 12.5px; color: #efefea; }
 .editor-theme .panels-menu .panels-list > button:has(small) { height: auto; min-height: 0; padding-top: 6px; padding-bottom: 6px; align-items: flex-start; }
