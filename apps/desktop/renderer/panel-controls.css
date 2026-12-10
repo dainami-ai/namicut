@@ -530,43 +530,6 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 /* ===== Timeline zoom (up to 1000 px/s) & smart background transcription =====
    Every toolbar control stays 28 px tall on one centre line; key boxes 20 px;
    transcript split action matches the 28 px, radius 6 grid of Check speech timing. */
-.editor-theme .timeline-toolbar .tb-btn.tb-fit {
-  height: 28px;
-  min-height: 28px;
-  padding: 0 6px 0 8px;
-  gap: 5px;
-  background: var(--editor-field, #333333);
-  border: 1px solid var(--editor-border, #414141);
-  color: var(--editor-text, #f4f4ef);
-  font-size: 12px;
-}
-.editor-theme .timeline-toolbar .tb-btn.tb-fit:hover:not(:disabled) {
-  background: #454545;
-  border-color: #555555;
-}
-.editor-theme .timeline-toolbar .tb-zoom-readout {
-  box-sizing: border-box;
-  height: 28px;
-  min-width: 66px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: 1px solid #383838;
-  background: #242424;
-  color: var(--editor-muted, #b6b6b1);
-  font: 11px/26px ui-monospace, "SF Mono", Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  white-space: nowrap;
-  flex: none;
-}
-.editor-theme .timeline-toolbar .tb-zoom-readout.high {
-  border-color: rgba(239, 100, 97, 0.45);
-  color: #ffb8b5;
-}
-@media (max-width: 1120px) {
-  .editor-theme .timeline-toolbar .tb-zoom-readout { display: none; }
-}
-
 /* Sub-second minor & frame ruler ticks */
 .editor-theme .ruler .tick-minor {
   position: absolute;

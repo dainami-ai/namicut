@@ -64,7 +64,6 @@ export function WorkspaceHome({
     <main className="workspace-home">
       <div className="workspace-home-heading">
         <div>
-          <span className="home-eyebrow">YOUR WORKSPACE</span>
           <h1>Your videos</h1>
           <p className="file-path" title={workspace}>
             {workspace || "Choose where your projects live."}
@@ -77,24 +76,15 @@ export function WorkspaceHome({
       <div className="home-start-actions">
         <button disabled={busy} onClick={() => create("record")}>
           <span>◉</span>
-          <div>
-            <strong>New recording</strong>
-            <small>Screen, camera, or both</small>
-          </div>
+          <strong>New recording</strong>
         </button>
         <button disabled={busy} onClick={() => create("import")}>
           <span>＋</span>
-          <div>
-            <strong>Import video</strong>
-            <small>Bring footage straight into Edit</small>
-          </div>
+          <strong>Import video</strong>
         </button>
         <button disabled={busy} onClick={() => create("page")}>
           <span>▤</span>
-          <div>
-            <strong>Plan on Page</strong>
-            <small>Script, notes & materials for agents</small>
-          </div>
+          <strong>Plan on Page</strong>
         </button>
       </div>
       <div className="flow-location">
@@ -264,10 +254,6 @@ export function WorkspaceHome({
           </p>
         </div>
       )}
-      <p className="home-library-note">
-        Projects are saved in real folders on your computer. Sidebar collections
-        organize the app without moving files.
-      </p>
     </main>
   );
 }

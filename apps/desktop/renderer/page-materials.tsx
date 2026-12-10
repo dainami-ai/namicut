@@ -239,7 +239,6 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
         <span className="page-film-poster page-film-empty" aria-hidden>▶</span>
         <div className="page-source-text">
           <strong>Filmed video</strong>
-          <small>Not filmed yet. Record here, or add a video you filmed somewhere else.</small>
         </div>
         <div className="page-source-actions">
           <button disabled={!view || busy} onClick={onRecord}>◉ Record</button>
@@ -415,14 +414,10 @@ function MaterialsTray({ view, run, setError, picksCount = 0 }: { view: Material
             {items.map((it) => <MaterialRow key={it.assetId} item={it} run={run} />)}
             {copies.map((c) => <CopyRow key={c.id} copy={c} run={run} />)}
           </ul>
-          <p className="page-materials-foot">
-            {picksCount > 0
-              ? `Searched for every part · ${plural(picksCount, "moment", "moments")} picked`
-              : "Agents search these by what's on screen and what's said. Drop more files here."}
-          </p>
+          {picksCount > 0 && <p className="page-materials-foot">{plural(picksCount, "moment", "moments")} picked</p>}
         </>
       ) : (
-        <p className="page-materials-empty">Drop long recordings, clips or images here. Agents search them by what's on screen and what's said.</p>
+        <p className="page-materials-empty">Drop files here.</p>
       )}
     </section>
   );

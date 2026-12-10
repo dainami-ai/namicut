@@ -12,9 +12,11 @@ import { sceneSpans } from "../../../packages/project-core/scenes";
 import type { Page } from "../../../packages/project-core/page";
 import { promptSections } from "./prompt-sections";
 import "./recording-studio.css";
+import { ProjectTitle } from "./project-title";
 type Props = {
   open: boolean;
   continueEditing: () => void;
+  onRename: (name: string) => void;
   project: Project;
   directory: string;
   busy: boolean;
@@ -30,7 +32,7 @@ type Props = {
 };
 export function RecordingStudio({
   open,
-  continueEditing,
+  continueEditing, onRename,
   project,
   directory,
   busy,
@@ -295,7 +297,7 @@ export function RecordingStudio({
         <header className="studio-header">
           <div className="studio-title">
             <h1>Record</h1>
-            <span title={project.name}>{project.name}</span>
+            <ProjectTitle name={project.name} disabled={locked || picking || busy} onSave={onRename} />
           </div>
           <div className="studio-header-actions">
             <button className="studio-close" aria-label="Close Record" title="Close" disabled={locked || picking} onClick={close}>

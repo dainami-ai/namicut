@@ -39,11 +39,15 @@
   letter-spacing: -0.4px;
   white-space: nowrap;
 }
-.studio-title > span {
+.studio-title .flow-title {
+  height: 32px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--card);
   color: #aaa;
   font-size: 12px;
-  border-left: 1px solid #454545;
-  padding-left: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

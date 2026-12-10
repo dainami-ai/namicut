@@ -225,7 +225,6 @@ export function ProjectOverview({
             <div className="home-section-heading">
               <div>
                 <h2>Export history</h2>
-                <p className="home-muted">Completed versions · your original edit stays editable</p>
               </div>
               <button className="home-primary" disabled={busy || !project.clips.length} onClick={onExport}>
                 New export…

@@ -15,8 +15,6 @@ import {
   PLAYHEAD_CLIP_LEFT,
   followPage,
   isManualScroll,
-  MIN_TIMELINE_ZOOM,
-  MAX_TIMELINE_ZOOM,
   ZOOM_SLIDER_STEPS,
   zoomToSlider,
   sliderToZoom,
@@ -28,6 +26,7 @@ import { recordingAudio, packTimelineRows, timelineWordIndex, timelineWordBlocks
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
 import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
+import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
@@ -370,7 +369,6 @@ function App() {
   type ProjectTab = "edit" | "page" | "publish";
   const [projectTab, setProjectTab] = useState<ProjectTab>("edit");
   const tabMemory = useRef(new Map<string, ProjectTab>());
-  const [renameTitle, setRenameTitle] = useState(false);
   const [redoTarget, setRedoTarget] = useState("");
   const [replaced, setReplaced] = useState(false);
   const starting = useRef(false);
@@ -378,7 +376,6 @@ function App() {
   function showTab(next: ProjectTab, id = stateRef.current.project?.id) {
     if (id) tabMemory.current.set(id, next);
     setProjectTab(next);
-    setRenameTitle(false);
     setPlaying(false);
   }
   function enterProject(v: any) {
@@ -1582,7 +1579,7 @@ function App() {
     starting.current = true;
     try {
       if (!state.workspace && !(await chooseWorkspace())?.workspace) return;
-      const v = await send("create", { name: kind === "record" ? "Recording" : "Untitled video", parent: projectParent || undefined });
+      const v = await send("create", { parent: projectParent || undefined });
       if (!v?.project) return;
       setProjectParent("");
       if (folderId) await send("organize", { type: "moveProject", id: v.project.id, parentId: folderId });
@@ -1712,15 +1709,8 @@ function App() {
         >
           Projects
         </button>}
-        {!home && p && (renameTitle ? <input className="flow-title" aria-label="Project title" autoFocus maxLength={120} defaultValue={p.name}
-          onFocus={e => e.target.select()} onKeyDown={e => {
-            e.stopPropagation();
-            if (e.key === "Escape") { e.currentTarget.value = p.name; setRenameTitle(false); }
-            if (e.key === "Enter") e.currentTarget.blur();
-          }} onBlur={e => {
-            const name = e.currentTarget.value.trim(); setRenameTitle(false);
-            if (name && name !== p.name) void send("projectAction", { type: "rename", id: p.id, name });
-          }}/> : <button className="flow-title" title="Rename project" disabled={busy} onClick={() => setRenameTitle(true)}>{p.name}</button>)}
+        {!home && p && <ProjectTitle key={p.id + projectTab} name={p.name} disabled={busy}
+          onSave={name => void send("projectAction", {type:"rename", id:p.id, name})} />}
         <div
           className="top-actions"
           style={{ visibility: home ? "hidden" : undefined }}
@@ -2638,19 +2628,6 @@ function App() {
               )}
               <div className={"timeline-toolbar-more" + (narrow ? " as-menu" : "") + (narrow && toolsMenu ? " open" : "")}>
                 <div className="tb-group tb-zoom">
-                  <button
-                    className="tb-btn tb-fit"
-                    aria-label="Fit timeline to view"
-                    data-tip="Fit timeline"
-                    data-keys="⇧Z"
-                    onClick={fitTimeline}
-                  >
-                    <span>Fit</span>
-                    <kbd className="keybox">⇧Z</kbd>
-                  </button>
-                  <button className="tb-btn tb-icon" aria-label="Zoom out" data-tip="Zoom out" data-keys="⌘-" onClick={() => zoomTimeline(Math.max(MIN_TIMELINE_ZOOM, zoom / 1.35))}>
-                    <Icon name="minus" size={14} />
-                  </button>
                   <input
                     type="range"
                     aria-label="Timeline zoom"
@@ -2660,16 +2637,6 @@ function App() {
                     value={zoomToSlider(zoom)}
                     onChange={(e) => zoomTimeline(sliderToZoom(Number(e.target.value)))}
                   />
-                  <button className="tb-btn tb-icon" aria-label="Zoom in" data-tip="Zoom in" data-keys="⌘+" onClick={() => zoomTimeline(Math.min(MAX_TIMELINE_ZOOM, zoom * 1.35))}>
-                    <Icon name="plus" size={14} />
-                  </button>
-                  <span
-                    className={"tb-zoom-readout" + (zoom > 150 ? " high" : "")}
-                    title={`${Math.round(zoom)} px/s · ${(zoom / (p?.canvas.fps || 30)).toFixed(1)} px per frame`}
-                    aria-live="off"
-                  >
-                    {Math.round(zoom)} px/s
-                  </span>
                 </div>
                 <i className="tb-sep" aria-hidden="true" />
                 <div className="tb-group">
@@ -3234,6 +3201,7 @@ function App() {
       {p && (
         <RecordingStudio
           key={p.id}
+          onRename={name => void send("projectAction", {type:"rename", id:p.id, name})}
           open={record}
           continueEditing={() => {
             setRecord(false);

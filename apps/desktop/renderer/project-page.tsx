@@ -99,7 +99,6 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
       <section className="project-page-doc" aria-label="Page">
         <PageNotices doc={doc} />
         <h2 className="page-title">{project.name}</h2>
-        <p className="home-muted page-subtitle">Everything about this video. Type / for blocks.</p>
         <PageSources
           projectId={project.id}
           projectName={project.name}
@@ -121,7 +120,6 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           matchView={matchView}
           partForCell={partForCell}
           partForBlock={partForBlock}
-          emptyHint={<p className="home-muted page-agent-hint">Or ask your agent: “Write the script and a scene board on the NamiCut Page.”</p>}
         />
       </section>
       <aside className="project-summary page-details">
@@ -159,13 +157,11 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
         </section>
         <section className="page-details-part">
           <span className="home-eyebrow">OS BRIEF</span>
-          {brief ? (
+          {brief && (
             <div className="page-brief" title={brief}>
               <strong>{briefName}</strong>
               {briefFolder && <small>{briefFolder}</small>}
             </div>
-          ) : (
-            <p className="home-muted page-brief-empty">Link the brief or script doc this video comes from. NamiCut never changes it.</p>
           )}
           <div className="page-brief-actions">
             {brief && (
@@ -176,7 +172,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
             </button>
           </div>
         </section>
-        <div className="page-brief-actions">
+        <div className="page-folder-actions">
           <button onClick={() => void act(() => window.nami.call("fileAction", { target: "project" }))}>Show folder ↗</button>
           <button onClick={() => void act(() => window.nami.call("fileAction", { target: "project", action: "copy" }))}>Copy path</button>
           <button onClick={onEdit}>Open Edit →</button>
