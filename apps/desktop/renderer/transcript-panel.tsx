@@ -43,6 +43,7 @@ export function TranscriptWords(props:Parameters<typeof TranscriptWordsBody>[0])
     edit:(c:Command)=>latest.current.edit(c),onFormattingChange:(v:boolean)=>latest.current.onFormattingChange(v),
     onTogglePlayback:()=>latest.current.onTogglePlayback(),onRangeSelect:(r:TranscriptRange|null)=>latest.current.onRangeSelect(r),
     onTranscribeAsset:(assetId:string)=>latest.current.onTranscribeAsset?.(assetId),
+    onCancelAsset:(assetId:string)=>latest.current.onCancelAsset?.(assetId),
   }),[]);
   return <StableTranscriptWords {...props} {...handlers} time={time}/>;
 }
@@ -52,13 +53,13 @@ const StableTranscriptWords=React.memo(TranscriptWordsBody,(a,b)=>Object.keys({.
 }));
 function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,disabled,
   formatting,onFormattingChange,onTogglePlayback,onRangeSelect,timelineRange,
-  queue,onTranscribeAsset,
+  queue,onTranscribeAsset,onCancelAsset,
 }:{
   project:Project;assetIds:string[];time:number;selected:string[];onSelect:(ids:string[])=>void;
   seek:(t:number)=>void;edit:(c:Command)=>Promise<any>;disabled:boolean;
   formatting:boolean;onFormattingChange:(v:boolean)=>void;onTogglePlayback:()=>void;
   onRangeSelect:(r:TranscriptRange|null)=>void;timelineRange?:TranscriptRange|null;
-  queue?:TranscriptionQueueState;onTranscribeAsset?:(assetId:string)=>unknown;
+  queue?:TranscriptionQueueState;onTranscribeAsset?:(assetId:string)=>unknown;onCancelAsset?:(assetId:string)=>unknown;
 }){
   const list=useMemo(()=>transcriptPlayback(project,assetIds),[project,assetIds.join(",")]);
   const gaps=useMemo(()=>transcriptGaps(project,assetIds),[project,assetIds.join(",")]);
@@ -188,18 +189,32 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         const isActive=queue?.active?.assetId===c.assetId;
         const isQueued=!isActive&&!!queue?.queued.some(q=>q.assetId===c.assetId);
         const err=queue?.errors?.[c.assetId];
-        return <div key={entry.key} className={"transcript-untranscribed-card"+(isActive||isQueued?" working":"")} data-untranscribed-asset={c.assetId}
-          onClick={()=>seek(c.start)}>
-          <div className="transcript-untranscribed-meta">
-            <strong title={c.name}>{c.name}</strong>
-            <small>{isActive?`${queue?.active?.message||"Transcribing…"}`:isQueued?"Queued for background transcription…":err?err:`Not transcribed · ${formatShortDuration(c.duration)}`}</small>
-          </div>
-          {!isActive&&!isQueued&&onTranscribeAsset&&(
-            <button className="primary transcript-inline-btn" onClick={e=>{e.stopPropagation();void onTranscribeAsset(c.assetId);}}>
-              Transcribe
-            </button>
+        const pct=isActive?(queue?.active?.percent??0):0;
+        return <span key={entry.key} className="transcript-inline-slot">
+          <button
+            className={"transcript-untranscribed-pill"+(isActive||isQueued?" working":"")+(err?" failed":"")}
+            data-untranscribed-asset={c.assetId}
+            title={isActive?`${c.name} · ${queue?.active?.message||"Transcribing…"} · Click to seek`:isQueued?`${c.name} · Queued for transcription`:err?`${c.name} · ${err} · Click to retry`:`${c.name} (${formatShortDuration(c.duration)}) · Click to transcribe`}
+            onClick={()=>{
+              seek(c.start);
+              if(!isActive&&!isQueued&&onTranscribeAsset)void onTranscribeAsset(c.assetId);
+            }}
+          >
+            {isActive&&<i className="transcript-pill-fill" style={{width:`${Math.max(8,pct)}%`}} aria-hidden="true"/>}
+            <span className="transcript-pill-dot" aria-hidden="true"/>
+            <span className="transcript-pill-label">
+              {isActive?`Transcribing${pct?` ${pct}%`:"…"}`:isQueued?"Queued…":err?"Retry transcribe":`Transcribe · ${formatShortDuration(c.duration)}`}
+            </span>
+          </button>
+          {(isActive||isQueued)&&onCancelAsset&&(
+            <button
+              className="transcript-pill-cancel"
+              aria-label={`Cancel transcribing ${c.name}`}
+              title="Cancel transcription"
+              onClick={e=>{e.stopPropagation();void onCancelAsset(c.assetId);}}
+            >×</button>
           )}
-        </div>;
+        </span>;
       }
       const word=entry.kind==="word"?entry.word:null;
       const chosen=word?selected.includes(word.key):entry.kind==="gap"?chosenGap===entry.gap:false;

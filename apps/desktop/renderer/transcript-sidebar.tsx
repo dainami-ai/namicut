@@ -226,20 +226,6 @@ export function TranscriptSidebar({
     setFormatting(false);
   }
 
-  async function handlePrimaryTranscribe() {
-    if (!transcription.modelReady) {
-      if (transcribeDetails.current) transcribeDetails.current.open = true;
-      return;
-    }
-    if (missingIds.length > 0) {
-      await transcription.enqueue(missingIds, { onlyMissing: true });
-      return;
-    }
-    if (transcribeDetails.current) {
-      transcribeDetails.current.open = !transcribeDetails.current.open;
-    }
-  }
-
   const activeJob = transcription.queue.active;
   const queuedCount = transcription.queue.queued.length;
   const wordCounts = new Map<string, number>();
@@ -319,79 +305,80 @@ export function TranscriptSidebar({
           {expandButton}
         </div>
         <div className="transcript-actions">
-          <div className={"transcribe-split" + (missingIds.length > 0 ? " has-missing" : "")}>
-            <button
-              className={
-                "transcribe-split-main" + (missingIds.length > 0 ? " primary" : "")
-              }
-              disabled={!assetIds.length}
+          <details
+            className="transcript-popover transcribe-popover"
+            ref={transcribeDetails}
+          >
+            <summary
+              className={missingIds.length > 0 ? "primary" : ""}
               title={
                 missingIds.length > 0
-                  ? "Transcribe only the clips that do not have a transcript yet (runs in background)"
-                  : "All clips transcribed · click for options"
+                  ? `${missingIds.length} speech clip${missingIds.length > 1 ? "s" : ""} not transcribed yet`
+                  : "Local transcription options"
               }
-              onClick={() => void handlePrimaryTranscribe()}
             >
-              <span className="transcribe-split-label">
-                {activeJob && missingIds.length === 0
-                  ? "Transcribing…"
+              <span>
+                {activeJob
+                  ? `Transcribing${activeJob.percent ? ` ${activeJob.percent}%` : "…"}`
                   : missingIds.length > 0
                     ? `Transcribe (${missingIds.length})`
                     : "Transcribe"}
               </span>
-            </button>
-            <details
-              className="transcript-popover transcribe-popover transcribe-split-details"
-              ref={transcribeDetails}
-            >
-              <summary
-                aria-label="Transcription options"
-                className={missingIds.length > 0 ? "primary" : ""}
+              <svg
+                className="dd-chevron"
+                width="12"
+                height="12"
+                viewBox="0 0 12 12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
               >
-                <svg
-                  className="dd-chevron"
-                  width="12"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="m3 4.5 3 3 3-3" />
-                </svg>
-              </summary>
-              <div className="transcript-popover-body">
-                <TranscriptionTools
-                  assetIds={assetIds}
-                  speechIds={speechIds}
-                  missingIds={missingIds}
-                  busy={busy}
-                  send={send}
-                  state={transcription}
-                  onStarted={() => {
+                <path d="m3 4.5 3 3 3-3" />
+              </svg>
+            </summary>
+            <div className="transcript-popover-body">
+              <TranscriptionTools
+                assetIds={assetIds}
+                speechIds={speechIds}
+                missingIds={missingIds}
+                busy={busy}
+                send={send}
+                state={transcription}
+                onStarted={() => {
+                  if (transcribeDetails.current)
+                    transcribeDetails.current.open = false;
+                }}
+              />
+              {activeJob && (
+                <button
+                  className="transcript-cancel-menu-btn"
+                  onClick={() => {
+                    void transcription.cancel();
                     if (transcribeDetails.current)
                       transcribeDetails.current.open = false;
                   }}
-                />
-                {assetIds.length === 1 && (
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      void send("transcriptImport", {
-                        assetId: assetIds[0],
-                        revision: project?.revision,
-                      })
-                    }
-                  >
-                    Import transcript JSON
-                  </button>
-                )}
-              </div>
-            </details>
-          </div>
+                >
+                  Cancel transcription
+                </button>
+              )}
+              {assetIds.length === 1 && (
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void send("transcriptImport", {
+                      assetId: assetIds[0],
+                      revision: project?.revision,
+                    })
+                  }
+                >
+                  Import transcript JSON
+                </button>
+              )}
+            </div>
+          </details>
           <SpeechTimingCheck
             assetIds={assetIds}
             missing={sources.some((a) => !a.speech)}
@@ -399,7 +386,7 @@ export function TranscriptSidebar({
             send={send}
           />
         </div>
-        <div className="transcript-secondary-actions">
+        <div className={"transcript-secondary-actions" + (activeJob ? " is-transcribing" : "")}>
           <details className="transcript-popover transcript-sources">
             <summary>
               <span className="transcript-source-label">
@@ -417,7 +404,7 @@ export function TranscriptSidebar({
                 className="transcript-source-chevron dd-chevron"
                 width="12"
                 height="12"
-                viewBox="0 0 16 16"
+                viewBox="0 0 12 12"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.5"
@@ -425,7 +412,7 @@ export function TranscriptSidebar({
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="m4 6 4 4 4-4" />
+                <path d="m3 4.5 3 3 3-3" />
               </svg>
             </summary>
             <div className="transcript-popover-body transcript-sources-list">
@@ -455,26 +442,19 @@ export function TranscriptSidebar({
               openRequest={captionsRequest}
             />
           )}
-        </div>
-        {activeJob && (
-          <div className="transcript-queue-banner" role="status">
-            <div className="transcript-queue-info">
-              <span className="transcript-queue-text">
-                {activeJob.name.replace(/\.[^.]+$/, "")} · {activeJob.message}
-                {queuedCount > 0 ? ` (+${queuedCount} queued)` : ""}
-              </span>
-              <div className="transcript-queue-bar">
-                <i style={{ width: `${Math.max(4, activeJob.percent)}%` }} />
-              </div>
-            </div>
-            <button
-              className="transcript-queue-cancel"
-              onClick={() => void transcription.cancel()}
+          {activeJob && (
+            <div
+              className="transcript-hairline-progress"
+              role="progressbar"
+              aria-valuenow={activeJob.percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              title={`${activeJob.name.replace(/\.[^.]+$/, "")} · ${activeJob.message}${queuedCount > 0 ? ` (+${queuedCount} queued)` : ""}`}
             >
-              Cancel
-            </button>
-          </div>
-        )}
+              <i style={{ width: `${Math.max(8, activeJob.percent)}%` }} />
+            </div>
+          )}
+        </div>
         {!collapsed && project && (
           <LiveTime clock={clock}>
             {(time) => (
@@ -504,6 +484,7 @@ export function TranscriptSidebar({
                   }
                   void transcription.enqueue([id], { onlyMissing: false });
                 }}
+                onCancelAsset={(id) => void transcription.cancel(id)}
               />
             )}
           </LiveTime>
