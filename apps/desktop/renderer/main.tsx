@@ -54,7 +54,7 @@ const SYNC_BADGE_MIN_PX = 64;
 import { ProjectNavigation } from "./project-navigation";
 import { MediaPanel } from "./media-panel";
 
-import { sceneSpans } from "../../../packages/project-core/scenes";
+import { sceneSpans, showTimelineSceneLabel } from "../../../packages/project-core/scenes";
 import { TranscriptSidebar } from "./transcript-sidebar";
 import type { TranscriptRange } from "./transcript-panel";
 import {
@@ -2771,7 +2771,7 @@ function App() {
                     onSeek={seek}
                   />
                 )}
-                    scenes={group === "visual" && p && (p.scenes?.length || 0) > 1 ? sceneSpans(p).filter(sp => !sp.scene.recordingChunk).map(sp => ({ id: sp.scene.id, n: p.scenes!.indexOf(sp.scene) + 1,
+                    scenes={group === "visual" && p && (p.scenes?.length || 0) > 1 ? sceneSpans(p).filter(sp => showTimelineSceneLabel(p, sp.scene)).map(sp => ({ id: sp.scene.id, n: p.scenes!.indexOf(sp.scene) + 1,
                       name: sp.scene.name, start: sp.start, end: sp.end, selected: sp.scene.id === activeScene })) : undefined}
                     lit={group === "visual" && (litParts || litScenes)}
                     onScene={(id) => { setSceneId(id); const sp = p && sceneSpans(p).find(v => v.scene.id === id); if (sp) seek(sp.start); }}>

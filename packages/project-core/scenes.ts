@@ -134,6 +134,13 @@ function place(p: Project, m: Moved, at: number) {
   if (m.removed.length) (p.removedMedia ||= []).push(...m.removed);
 }
 
+/** Early sequential recordings predate recordingChunk. Keep their default labels on the clips. */
+export function showTimelineSceneLabel(project: Project, scene: Scene) {
+  if (scene.recordingChunk !== undefined) return !scene.recordingChunk;
+  if (scene.board || scene.script || scene.onScreen || !/^Clip [1-9]\d*$/.test(scene.name)) return true;
+  return !activeTake(project, scene)?.capture;
+}
+
 export function nextRecordingName(p: Project) {
   return `Clip ${new Set(p.takes.map(t => t.sceneId)).size + 1}`;
 }

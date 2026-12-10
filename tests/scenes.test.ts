@@ -4,7 +4,7 @@ import { readingTranscript } from "../packages/project-core/speech";
 import { recordingAudio } from "../apps/desktop/renderer/timeline-view";
 import { audioRuns } from "../apps/desktop/renderer/playback-transport";
 import { timelineWords, apply, createProject, duration, ticks, upgradeProject, validate, type Asset, type Command, type Project } from "../packages/project-core/index";
-import { sceneSpan, sceneBoard, tableRowIds, scenesOverview } from "../packages/project-core/scenes";
+import { sceneSpan, sceneBoard, showTimelineSceneLabel, tableRowIds, scenesOverview } from "../packages/project-core/scenes";
 import { ProjectStore } from "../packages/project-core/store";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -367,4 +367,17 @@ test("each capture picture controls its own sound, including both sounds on a si
   const screenOnly = recordingAudio({...p, clips:p.clips.filter(c=>c.trackId!=="camera")});
   assert.equal(screenOnly.owner.get(id("microphone")),id("video"));
   assert.equal(screenOnly.owner.get(id("system-audio")),id("video"));
+});
+
+test("legacy recording labels stay on clips while authored timeline sections remain available", () => {
+  const plan = threeScenes();
+  const p = record(plan, plan.scenes![0].id, "shot", 2);
+  const scene = p.scenes![0];
+  const take = p.takes[0];
+  take.capture = { clock: "host", sources: [{ assetId: take.assetIds[0], role: "screen", startOffset: 0 }] };
+  assert.equal(showTimelineSceneLabel(p, scene), true);
+  const legacy = { ...scene, name: "Clip 1" };
+  assert.equal(showTimelineSceneLabel(p, legacy), false);
+  assert.equal(showTimelineSceneLabel(p, { ...legacy, board: { blockId: "table", rowId: "intro" } }), true);
+  assert.equal(showTimelineSceneLabel(p, { ...scene, recordingChunk: true }), false);
 });
