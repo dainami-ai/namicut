@@ -1982,10 +1982,6 @@ function App() {
               )}
               <div className="viewer-toolbar">
                 <div>
-                  <span className="breadcrumb">PROJECT</span>
-                  <span>{p ? "Edit" : "Welcome"}</span>
-                </div>
-                <div>
                   <button
                     className={review ? "selected-tool" : ""}
                     onClick={() => {

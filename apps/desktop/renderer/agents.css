@@ -239,13 +239,9 @@
 @container viewer (max-width: 420px) {
   .agent-bar .agent-logo, .agent-bar-label, .agent-bar-short { display: none; }
 }
-/* Video box toolbar: one row; the "Edit" label and Review's word go first when the box is narrow. */
-.viewer-toolbar { flex-wrap: nowrap !important; gap: 8px; min-width: 0; }
+/* Video box toolbar: one row of buttons on the right; Review's word goes when the box is narrow. */
+.viewer-toolbar { flex-wrap: nowrap !important; gap: 8px; min-width: 0; justify-content: flex-end; }
 .viewer-toolbar > div { min-width: 0; flex-wrap: nowrap !important; }
-@container viewer (max-width: 560px) {
-  .viewer-toolbar > div:first-child { display: none; }
-  .viewer-toolbar { justify-content: flex-end; }
-}
 @container viewer (max-width: 420px) {
   .viewer-toolbar .review-word { display: none; }
 }
