@@ -96,12 +96,88 @@ export function TranscriptSidebar({
       )
       .map((c) => c.assetId!),
   );
-  const missingIds = [...speechAssetSet].filter((id) => {
+  const speechIds = [...speechAssetSet];
+  const missingIds = speechIds.filter((id) => {
     if (transcribedSet.has(id)) return false;
     const isActive = transcription.queue.active?.assetId === id;
     const isQueued = transcription.queue.queued.some((q) => q.assetId === id);
     return !isActive && !isQueued;
   });
+  const speechSources = sources.filter(
+    (a) => speechAssetSet.has(a.id) || transcribedSet.has(a.id),
+  );
+  const otherSources = sources.filter(
+    (a) => !speechAssetSet.has(a.id) && !transcribedSet.has(a.id),
+  );
+  const renderSourceRow = (a: (typeof sources)[number], isSpeech: boolean) => {
+    const count = wordCounts.get(a.id) ?? 0;
+    const isRunning = activeJob?.assetId === a.id;
+    const isQueued =
+      !isRunning && transcription.queue.queued.some((q) => q.assetId === a.id);
+    const shortName = a.name.replace(/\.[^.]+$/, "");
+    return (
+      <div key={a.id} className="transcript-source-row">
+        <label className="transcript-check">
+          <input
+            type="checkbox"
+            checked={!excluded.includes(a.id)}
+            disabled={!excluded.includes(a.id) && assetIds.length === 1}
+            onChange={(e) => {
+              const value = e.target.checked
+                ? excluded.filter((id) => id !== a.id)
+                : [...excluded, a.id];
+              setExcluded(value);
+              localStorage.setItem(
+                "transcriptSources:" + project?.id,
+                JSON.stringify(value),
+              );
+              onSelect([]);
+              onRangeSelect(null);
+            }}
+          />
+          <span className="transcript-source-name" title={a.name}>
+            {shortName}
+          </span>
+        </label>
+        {(isRunning || isQueued || count > 0 || isSpeech) && (
+          <span
+            className={
+              "transcript-source-status " +
+              (isRunning || isQueued || count > 0 ? "ok" : "miss")
+            }
+          >
+            {isRunning
+              ? `${activeJob?.percent ?? 0}%`
+              : isQueued
+                ? "Queued"
+                : count > 0
+                  ? `${count}w`
+                  : "None"}
+          </span>
+        )}
+        {!isRunning && !isQueued && (
+          <button
+            className="transcript-source-btn"
+            title={
+              count > 0
+                ? `Re-transcribe ${shortName}`
+                : `Transcribe ${shortName}`
+            }
+            onClick={() => {
+              if (!transcription.modelReady) {
+                if (transcribeDetails.current)
+                  transcribeDetails.current.open = true;
+                return;
+              }
+              void transcription.enqueue([a.id], { onlyMissing: false });
+            }}
+          >
+            {count > 0 ? "Redo" : "Transcribe"}
+          </button>
+        )}
+      </div>
+    );
+  };
 
   useEffect(() => {
     let saved: string[] = [];
@@ -256,11 +332,13 @@ export function TranscriptSidebar({
               }
               onClick={() => void handlePrimaryTranscribe()}
             >
-              {activeJob && missingIds.length === 0
-                ? "Transcribing…"
-                : missingIds.length > 0
-                  ? `Transcribe (${missingIds.length})`
-                  : "Transcribe"}
+              <span className="transcribe-split-label">
+                {activeJob && missingIds.length === 0
+                  ? "Transcribing…"
+                  : missingIds.length > 0
+                    ? `Transcribe (${missingIds.length})`
+                    : "Transcribe"}
+              </span>
             </button>
             <details
               className="transcript-popover transcribe-popover transcribe-split-details"
@@ -288,6 +366,7 @@ export function TranscriptSidebar({
               <div className="transcript-popover-body">
                 <TranscriptionTools
                   assetIds={assetIds}
+                  speechIds={speechIds}
                   missingIds={missingIds}
                   busy={busy}
                   send={send}
@@ -320,31 +399,14 @@ export function TranscriptSidebar({
             send={send}
           />
         </div>
-        {activeJob && (
-          <div className="transcript-queue-banner" role="status">
-            <div className="transcript-queue-info">
-              <span className="transcript-queue-text">
-                {activeJob.name.replace(/\.[^.]+$/, "")} · {activeJob.message}
-                {queuedCount > 0 ? ` (+${queuedCount} queued)` : ""}
-              </span>
-              <div className="transcript-queue-bar">
-                <i style={{ width: `${Math.max(4, activeJob.percent)}%` }} />
-              </div>
-            </div>
-            <button
-              className="transcript-queue-cancel"
-              onClick={() => void transcription.cancel()}
-            >
-              Cancel
-            </button>
-          </div>
-        )}
         <div className="transcript-secondary-actions">
           <details className="transcript-popover transcript-sources">
             <summary>
               <span className="transcript-source-label">
                 {assetIds.length === sources.length
-                  ? `All audio${sources.length > 1 ? ` (${sources.length})` : ""}`
+                  ? speechSources.length > 0 && otherSources.length > 0
+                    ? `Speech (${speechSources.length})`
+                    : `All audio${sources.length > 1 ? ` (${sources.length})` : ""}`
                   : assetIds.length === 1
                     ? sources
                         .find((a) => a.id === assetIds[0])
@@ -367,78 +429,20 @@ export function TranscriptSidebar({
               </svg>
             </summary>
             <div className="transcript-popover-body transcript-sources-list">
-              {sources.map((a) => {
-                const count = wordCounts.get(a.id) ?? 0;
-                const isRunning = activeJob?.assetId === a.id;
-                const isQueued =
-                  !isRunning &&
-                  transcription.queue.queued.some((q) => q.assetId === a.id);
-                const shortName = a.name.replace(/\.[^.]+$/, "");
-                return (
-                  <div key={a.id} className="transcript-source-row">
-                    <label className="transcript-check">
-                      <input
-                        type="checkbox"
-                        checked={!excluded.includes(a.id)}
-                        disabled={
-                          !excluded.includes(a.id) && assetIds.length === 1
-                        }
-                        onChange={(e) => {
-                          const value = e.target.checked
-                            ? excluded.filter((id) => id !== a.id)
-                            : [...excluded, a.id];
-                          setExcluded(value);
-                          localStorage.setItem(
-                            "transcriptSources:" + project?.id,
-                            JSON.stringify(value),
-                          );
-                          onSelect([]);
-                          onRangeSelect(null);
-                        }}
-                      />
-                      <span className="transcript-source-name" title={a.name}>
-                        {shortName}
-                      </span>
-                    </label>
-                    <span
-                      className={
-                        "transcript-source-status " +
-                        (isRunning || isQueued || count > 0 ? "ok" : "miss")
-                      }
-                    >
-                      {isRunning
-                        ? `${activeJob?.percent ?? 0}%`
-                        : isQueued
-                          ? "Queued"
-                          : count > 0
-                            ? `${count}w`
-                            : "None"}
-                    </span>
-                    {!isRunning && !isQueued && (
-                      <button
-                        className="transcript-source-btn"
-                        title={
-                          count > 0
-                            ? `Re-transcribe ${shortName}`
-                            : `Transcribe ${shortName}`
-                        }
-                        onClick={() => {
-                          if (!transcription.modelReady) {
-                            if (transcribeDetails.current)
-                              transcribeDetails.current.open = true;
-                            return;
-                          }
-                          void transcription.enqueue([a.id], {
-                            onlyMissing: false,
-                          });
-                        }}
-                      >
-                        {count > 0 ? "Redo" : "Transcribe"}
-                      </button>
-                    )}
+              {speechSources.map((a) => renderSourceRow(a, true))}
+              {otherSources.length > 0 && (
+                <details
+                  className="transcript-other-audio"
+                  open={speechSources.length === 0}
+                >
+                  <summary>
+                    Other audio &amp; SFX ({otherSources.length})
+                  </summary>
+                  <div className="transcript-other-audio-list">
+                    {otherSources.map((a) => renderSourceRow(a, false))}
                   </div>
-                );
-              })}
+                </details>
+              )}
               {!sources.length && <span>No timeline audio</span>}
             </div>
           </details>
@@ -452,6 +456,25 @@ export function TranscriptSidebar({
             />
           )}
         </div>
+        {activeJob && (
+          <div className="transcript-queue-banner" role="status">
+            <div className="transcript-queue-info">
+              <span className="transcript-queue-text">
+                {activeJob.name.replace(/\.[^.]+$/, "")} · {activeJob.message}
+                {queuedCount > 0 ? ` (+${queuedCount} queued)` : ""}
+              </span>
+              <div className="transcript-queue-bar">
+                <i style={{ width: `${Math.max(4, activeJob.percent)}%` }} />
+              </div>
+            </div>
+            <button
+              className="transcript-queue-cancel"
+              onClick={() => void transcription.cancel()}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
         {!collapsed && project && (
           <LiveTime clock={clock}>
             {(time) => (

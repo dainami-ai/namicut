@@ -219,6 +219,7 @@ export function SpeechTimingCheck({
 
 export function TranscriptionTools({
   assetIds,
+  speechIds,
   missingIds,
   busy,
   send,
@@ -226,6 +227,7 @@ export function TranscriptionTools({
   onStarted,
 }: {
   assetIds: string[];
+  speechIds?: string[];
   missingIds?: string[];
   busy: boolean;
   send: (method: string, args?: any) => Promise<any>;
@@ -237,7 +239,9 @@ export function TranscriptionTools({
   const [downloading, setDownloading] = useState(false);
 
   const ids = [...new Set(assetIds.filter(Boolean))];
-  const missing = [...new Set((missingIds ?? ids).filter(Boolean))];
+  const speech = [...new Set((speechIds ?? ids).filter(Boolean))];
+  const missing = [...new Set((missingIds ?? speech).filter(Boolean))];
+  const hasSeparateOtherAudio = ids.length > speech.length && speech.length > 0;
   const selected = ctrl.selectedModel;
   const ready = ctrl.selectedModelReady;
   const progress = ctrl.downloadProgress;
@@ -321,20 +325,37 @@ export function TranscriptionTools({
               >
                 {missing.length > 1
                   ? `Transcribe missing (${missing.length})`
-                  : "Transcribe missing"}
+                  : "Transcribe missing (1)"}
               </button>
             )}
-            <button
-              className={missing.length === 0 ? "primary" : ""}
-              disabled={!ids.length || !!progress}
-              title="Re-transcribe every selected source from scratch"
-              onClick={async () => {
-                await ctrl.enqueue(ids, { onlyMissing: false });
-                onStarted?.();
-              }}
-            >
-              {ids.length > 1 ? "Re-transcribe all audio" : "Re-transcribe"}
-            </button>
+            {speech.length > 0 && (
+              <button
+                disabled={!speech.length || !!progress}
+                title="Re-transcribe all camera/speech scenes in the background"
+                onClick={async () => {
+                  await ctrl.enqueue(speech, { onlyMissing: false });
+                  onStarted?.();
+                }}
+              >
+                {hasSeparateOtherAudio
+                  ? `Transcribe all scenes (${speech.length})`
+                  : speech.length > 1
+                    ? `Transcribe all (${speech.length})`
+                    : "Re-transcribe"}
+              </button>
+            )}
+            {hasSeparateOtherAudio && (
+              <button
+                disabled={!ids.length || !!progress}
+                title="Transcribe every selected audio source including B-roll and SFX"
+                onClick={async () => {
+                  await ctrl.enqueue(ids, { onlyMissing: false });
+                  onStarted?.();
+                }}
+              >
+                Transcribe all audio ({ids.length})
+              </button>
+            )}
           </>
         )}
         {(downloading || progress) && (
