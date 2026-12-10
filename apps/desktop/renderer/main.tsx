@@ -28,7 +28,7 @@ import {
 } from "../../../packages/project-core/layouts";
 import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
 import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
-import { SettingsDialog } from "./settings-ui";
+import { SettingsDialog, UpdateDot } from "./settings-ui";
 import { LibraryBrowser } from "./library-browser";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { TimelineMenu } from "./timeline-menu";
@@ -1797,6 +1797,7 @@ function App() {
                 onClick={() => setShowSettings(true)}
               >
                 ⚙
+                <UpdateDot />
               </button>
             </nav>
             {railTip && (

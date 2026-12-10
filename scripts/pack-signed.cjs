@@ -13,20 +13,11 @@ function findIdentity() {
   return names[0];
 }
 
-async function main() {
-  const notarize = process.argv.includes("--notarize");
-  const notaryArgs = process.env.NAMI_NOTARY_PROFILE
-    ? ["--keychain-profile", process.env.NAMI_NOTARY_PROFILE]
-    : process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER
-      ? ["--key", process.env.APPLE_API_KEY, "--key-id", process.env.APPLE_API_KEY_ID, "--issuer", process.env.APPLE_API_ISSUER]
-      : null;
-  if (notarize && !notaryArgs) throw Error("Configure a notarytool Keychain profile or App Store Connect API key to notarize.");
-  // package.json sets identity: null for unsigned dev packs, so the identity must be named explicitly here.
-  const identity = process.env.NAMI_SIGNING_IDENTITY || findIdentity();
-  console.log(`Signing with: ${identity}`);
-  // Pass only overrides: electron-builder loads the base configuration from package.json itself.
-  const config = {
+/** electron-builder overrides for a signed (optionally notarized) build. Base configuration comes from package.json. */
+function signedConfig({ identity, notarize, notaryArgs, extra = {} }) {
+  return {
     forceCodeSigning: true,
+    ...extra,
     mac: {
       identity,
       hardenedRuntime: true,
@@ -49,10 +40,26 @@ async function main() {
       }
     },
   };
-  await build({ config, targets: Platform.MAC.createTarget("dir", Arch.arm64), publish: "never" });
+}
+
+/** Signs the app, then writes release/mac-arm64/NamiCut.app plus the zip, blockmap and latest-mac.yml in-app updates use. */
+async function pack({ notarize = false, extra } = {}) {
+  const notaryArgs = process.env.NAMI_NOTARY_PROFILE
+    ? ["--keychain-profile", process.env.NAMI_NOTARY_PROFILE]
+    : process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER
+      ? ["--key", process.env.APPLE_API_KEY, "--key-id", process.env.APPLE_API_KEY_ID, "--issuer", process.env.APPLE_API_ISSUER]
+      : null;
+  if (notarize && !notaryArgs) throw Error("Configure a notarytool Keychain profile or App Store Connect API key to notarize.");
+  // package.json sets identity: null for unsigned dev packs, so the identity must be named explicitly here.
+  const identity = process.env.NAMI_SIGNING_IDENTITY || findIdentity();
+  console.log(`Signing with: ${identity}`);
+  // The zip target also leaves the signed app in release/mac-arm64; it is zipped after afterSign, so it carries the staple.
+  await build({ config: signedConfig({ identity, notarize, notaryArgs, extra }), targets: Platform.MAC.createTarget(["zip"], Arch.arm64), publish: "never" });
   console.log(notarize ? "Signed and notarized local app built. Nothing published." : "Signed local app built (not notarized). Nothing published.");
 }
-main().catch((error) => {
+module.exports = { pack };
+if (require.main !== module) return;
+pack({ notarize: process.argv.includes("--notarize") }).catch((error) => {
   console.error("Signed packaging failed:", error.message);
   process.exitCode = 1;
 });

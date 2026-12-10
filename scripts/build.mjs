@@ -1,9 +1,11 @@
 import { build } from "esbuild";
 import { mkdir, copyFile, cp, rm, readFile } from "node:fs/promises";
-const { version } = JSON.parse(await readFile("package.json", "utf8"));
+const { version, build: packaging } = JSON.parse(await readFile("package.json", "utf8"));
 const define = {
   // The one place the app version comes from: package.json.
   "__NAMI_VERSION__": JSON.stringify(version),
+  // The update feed: package.json build.publish is the one place it is configured.
+  "__NAMI_UPDATE_FEED__": JSON.stringify(packaging?.publish ?? null),
   "process.env.NAMI_MOTION_PLAYER": JSON.stringify(process.env.NAMI_MOTION_PLAYER || "hyperframes"),
 };
 // Package only this build's product outputs, never old diagnostic/test bundles.

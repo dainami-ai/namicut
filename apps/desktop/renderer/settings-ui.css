@@ -193,35 +193,8 @@
   font-weight: 300;
   color: #777067;
 }
-.nami-settings-footer {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 24px;
-  border-top: 1px solid #ffffff0d;
-  font-size: 12px;
-  line-height: 1;
-  color: #938d85;
-}
-.nami-version-tag {
-  box-sizing: border-box;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 7px;
-  border: 1px solid #ffffff20;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: #ddd8d2;
-}
 @media (max-width: 540px) {
-  .nami-settings-footer {
-    padding: 12px 18px;
-  }
-  .nami-settings-backdrop {
+    .nami-settings-backdrop {
     padding: 12px;
   }
   .nami-settings-dialog {
@@ -242,3 +215,27 @@
 .nami-settings-segmented { flex: none; display: flex; padding: 2px; gap: 2px; border: 1px solid #ffffff15; border-radius: 8px; background: #1c1c1b; }
 .nami-settings-dialog .nami-settings-segmented button { border: 0; background: transparent; padding: 6px 14px; border-radius: 6px; color: #938d85; }
 .nami-settings-dialog .nami-settings-segmented button.is-on { background: #403c37; color: #ece6de; }
+/* Version: current version, update check, download progress and restart. */
+.nami-settings-version > * + * { margin-top: 14px; }
+.nami-version-current { color: #ddd8d2; font-variant-numeric: tabular-nums; }
+.nami-settings-dialog .nami-update-line { font-size: 12px; color: #bbb3a9; margin-top: 8px; }
+.nami-settings-dialog .nami-update-line.is-ok { color: #9fcf9f; }
+.nami-settings-dialog .nami-update-line.is-error { color: #e6a294; }
+.nami-update-card { border: 1px solid #ffffff15; border-radius: 10px; background: #1c1c1b; padding: 12px 12px 12px 14px; }
+.nami-update-card h3 { font-variant-numeric: tabular-nums; }
+.nami-settings-dialog .nami-update-notes { font-size: 11px; color: #938d85; overflow-wrap: anywhere; }
+.nami-settings-dialog button.nami-update-primary { background: #ef6461; border-color: #ef6461; color: #fff; }
+.nami-settings-dialog button.nami-update-primary:hover:not(:disabled) { background: #f27774; }
+.nami-update-percent { flex: none; min-width: 40px; text-align: right; font-size: 12px; color: #ddd8d2; font-variant-numeric: tabular-nums; }
+.nami-update-progress { display: block; width: 100%; height: 6px; margin-top: 10px; }
+.nami-settings-dialog .nami-update-blocked { font-size: 11px; margin-top: 8px; color: #bbb3a9; }
+.nami-settings-dialog button.nami-settings-switch { flex: none; box-sizing: border-box; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: #3a3a3a; position: relative; }
+.nami-settings-switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #bdbdbd; transition: left .15s; }
+.nami-settings-dialog button.nami-settings-switch.on { background: #ef6461; }
+.nami-settings-switch.on::after { left: 18px; background: #fff; }
+/* A small dot on Settings entry points when an update is ready to install. */
+.nami-update-dot { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #ef6461; box-shadow: 0 0 0 2px #1a1a1a; pointer-events: none; }
+.nami-avatar-wrap { position: relative; display: inline-flex; flex: none; }
+.nami-avatar-wrap > .nami-update-dot { top: -1px; right: -1px; }
+.editor-rail .rail-settings { position: relative; }
+.editor-rail .rail-settings > .nami-update-dot { top: 7px; right: 7px; }

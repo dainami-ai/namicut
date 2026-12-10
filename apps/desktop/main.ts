@@ -138,6 +138,7 @@ import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
+import { Updates, resolveFeed } from "./updates";
 import {
   Command,
   Motion,
@@ -392,6 +393,19 @@ let capturing = false,
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 ? 2 : 1);
 let exportStatus: any = null;
+declare const __NAMI_UPDATE_FEED__: unknown; // package.json build.publish, set by scripts/build.mjs
+/** Settings → Version. Restart to update waits for recordings and exports. */
+const updates = new Updates({
+  version: app.getVersion(),
+  feed: resolveFeed(typeof __NAMI_UPDATE_FEED__ === "undefined" ? null : __NAMI_UPDATE_FEED__, process.env.NAMI_UPDATE_FEED),
+  settingsFile: path.join(app.getPath("userData"), "updates.json"),
+  supported: app.isPackaged,
+  // Loaded on first check, not at launch.
+  loadUpdater: () => require("electron-updater").autoUpdater,
+  blocked: () => capturing ? "Finish the recording first." : exportJobs.hasActive() ? "Wait for exports to finish." : "",
+  emit: (view) => emit({ type: "updates", view }),
+  log: (line) => console.log(line),
+});
 const copyFolders = new Map<string, string>();
 let mcp: Server | null = null;
 const mcpFile = path.join(app.getPath("userData"), "mcp-connection.json");
@@ -578,7 +592,7 @@ function showExportActivity() {
   exportStages.clear();
   for (const j of jobs) exportStages.set(j.id, j.stage);
 }
-exportJobs.onChange = () => { previews.pause("export", exportJobs.hasActive()); emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
+exportJobs.onChange = () => { updates.refresh(); previews.pause("export", exportJobs.hasActive()); emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
 function state(s: ProjectStore = store) {
   // Opening, showing or importing can change the shown project's heavy videos; this check is cheap otherwise.
   syncPreviews();
@@ -1896,6 +1910,20 @@ async function dispatch(
       previews.setEnabled(a.quality === "fast");
       syncPreviews();
       return true;
+    case "updateState":
+      return updates.state();
+    case "updateCheck":
+      if (agent) throw new Error("Check for updates in Settings");
+      return updates.check();
+    case "updateDownload":
+      if (agent) throw new Error("Download updates in Settings");
+      return updates.download();
+    case "updateInstall":
+      if (agent) throw new Error("Restart to update in Settings");
+      return updates.install();
+    case "updateAuto":
+      if (agent) throw new Error("Change update settings in Settings");
+      return updates.setAuto(a.auto !== false);
     case "previewCopies":
       return { bytes: await previews.bytes(), previews: previewRows(), paused: previews.isPaused, jobsStarted: previews.jobsStarted };
     case "previewCopiesClear":
@@ -2576,7 +2604,7 @@ async function dispatch(
       captureRevision = store.project.revision;
       const recording = ui.view(captureProject);
       capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
-      capturing = true;
+      capturing = true; updates.refresh();
       store.onChange();
       const child = capture;
       // NamiCut-only options: the scene name on the bar and the teleprompter (never sent to the recorder).
@@ -2609,7 +2637,7 @@ async function dispatch(
               win.restore();
               win.show();
               win.focus();
-              capturing = false;
+              capturing = false; updates.refresh();
               capture = null;
               const take = captureImport(Array.isArray(e.files) ? e.files : [], e.screenFPS);
               const files = take.names;
@@ -2664,7 +2692,7 @@ async function dispatch(
         closeRecorderBar();
         win.restore();
         win.show();
-        capturing = false;
+        capturing = false; updates.refresh();
         capture = null;
         store.onChange();
         emit({ type: "error", message: e.message });
@@ -2674,7 +2702,7 @@ async function dispatch(
           closeRecorderBar();
           win.restore();
           win.show();
-          capturing = false;
+          capturing = false; updates.refresh();
           capture = null;
           store.onChange();
           if (!stopped)
@@ -3387,6 +3415,8 @@ app.whenReady().then(async () => {
     if (!process.env.NAMI_PYTHON && cfg.pythonPath) pythonPath = cfg.pythonPath;
   } catch {}
   await win.loadFile(path.join(__dirname, "index.html"));
+  // Checks run in the background after launch, then every 6 hours while "Check automatically" is on.
+  void updates.start().catch((e) => console.error("Updates could not start", e));
   const verifyIndex = process.argv.indexOf("--verify");
   if (verifyIndex >= 0) {
     try {
