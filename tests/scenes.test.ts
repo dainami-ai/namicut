@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readingTranscript } from "../packages/project-core/speech";
+import { recordingAudio } from "../apps/desktop/renderer/timeline-view";
 import { audioRuns } from "../apps/desktop/renderer/playback-transport";
 import { timelineWords, apply, createProject, duration, ticks, upgradeProject, validate, type Asset, type Command, type Project } from "../packages/project-core/index";
 import { sceneSpan, sceneBoard, tableRowIds, scenesOverview } from "../packages/project-core/scenes";
@@ -354,4 +355,16 @@ test("a split through speech keeps one readable word and both edit targets per p
   p = edit(p, { type:"insert", assetId:"av", start:ticks(3) });
   p = edit(p, { type:"split", id:p.clips[0].id, at:ticks(1.5) });
   assert.deepEqual(readingTranscript(p).map(w=>[w.start,w.end,w.pieceKeys.length]), [[ticks(1),ticks(2),2],[ticks(4),ticks(5),1]]);
+});
+
+test("each capture picture controls its own sound, including both sounds on a single picture", () => {
+  const sources = [...media("dual", 3), { ...media("dual", 3)[2], id:"dual-system", name:"system-audio.m4a", path:"recordings/dual/system-audio.m4a" }];
+  const p = edit(createProject("Audio ownership"), {type:"import", takeId:"dual", assets:sources});
+  const id = (trackId:string) => p.clips.find(c=>c.trackId===trackId)!.id;
+  const linked = recordingAudio(p);
+  assert.equal(linked.owner.get(id("microphone")),id("camera"));
+  assert.equal(linked.owner.get(id("system-audio")),id("video"));
+  const screenOnly = recordingAudio({...p, clips:p.clips.filter(c=>c.trackId!=="camera")});
+  assert.equal(screenOnly.owner.get(id("microphone")),id("video"));
+  assert.equal(screenOnly.owner.get(id("system-audio")),id("video"));
 });

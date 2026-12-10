@@ -55,14 +55,16 @@ export function recordingAudio(project: Project) {
     group.push(c);
     groups.set(c.linkId, group);
   }
-  const byPicture = new Map<string, Clip>(), folded = new Set<string>();
+  const byPicture = new Map<string, Clip>(), owner = new Map<string, string>(), folded = new Set<string>();
   for (const clips of groups.values()) {
     const screen = clips.find(c => c.trackId === "video");
     const camera = clips.find(c => c.trackId === "camera");
     for (const id of ["microphone", "system-audio"]) {
       const audio = clips.find(c => c.trackId === id);
       const picture = id === "microphone" ? camera ?? screen : screen ?? camera;
-      if (!audio || !picture || byPicture.has(picture.id) || !audio.assetId) continue;
+      if (!audio || !picture || !audio.assetId) continue;
+      owner.set(audio.id, picture.id);
+      if (byPicture.has(picture.id)) continue;
       if (!audio.instanceId || audio.instanceId !== picture.instanceId || (audio.speed ?? 1) !== (picture.speed ?? 1)) continue;
       if (audio.start >= picture.start + picture.duration || picture.start >= audio.start + audio.duration) continue;
       if (project.assets.some(a => a.id === picture.assetId && a.hasAudio && picture.sourceStream !== "picture")) continue;
@@ -70,5 +72,5 @@ export function recordingAudio(project: Project) {
       folded.add(audio.id);
     }
   }
-  return { byPicture, folded };
+  return { byPicture, owner, folded };
 }

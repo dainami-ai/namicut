@@ -56,10 +56,12 @@ export function TimelineMenu({
     deleteCmd = clip ? deleteClipCommand(project, clip.id) : null;
   // Same rule as Clip › Track: screen, camera and audio clips stay on their lane.
   // Same rules as the Clip panel: no Speed… on graphics, no Mute on clips without sound.
+  const attachedAudio = recordingAudio(project);
   const sources = clip && track?.kind !== "audio" && project.tracks.find(t => t.id === clip.trackId)?.kind !== "audio"
-    ? linkedClips(project,clip).filter(c => project.tracks.find(t => t.id === c.trackId)?.kind === "audio" ||
+    ? linkedClips(project,clip).filter(c => (project.tracks.find(t => t.id === c.trackId)?.kind === "audio" &&
+        (!attachedAudio.owner.has(c.id) || attachedAudio.owner.get(c.id) === clip.id)) ||
         (c.id === clip.id && !c.sourceStream && project.assets.some(a => a.id === c.assetId && a.kind === "video" && a.hasAudio))) : [];
-  const audioAssetId = clip && (recordingAudio(project).byPicture.get(clip.id)?.assetId ??
+  const audioAssetId = clip && (attachedAudio.byPicture.get(clip.id)?.assetId ??
     (clip.sourceStream !== "picture" && project.assets.some(a => a.id === clip.assetId && a.hasAudio) ? clip.assetId : undefined));
   const settings = clip ? clipSettings(clip, project.assets, project.motions) : { speed: false, transitions: false, sound: false };
   const layers = clip ? layerChoices(clip, project.tracks, project.assets.find((a) => a.id === clip.assetId)?.kind) : null;
