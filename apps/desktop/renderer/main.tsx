@@ -8,7 +8,20 @@ import { ReviewWorkspace } from "./review-ui";
 import { audioRuns, PlaybackTransport, rollNudge } from "./playback-transport";
 import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect } from "./playback-clock";
 import { cutTimes, cutAhead, preroll, runEnds, lastFrameBeforeOut, switchLead } from "./cut-sync";
-import { anchoredZoom, playheadOffscreen, PLAYHEAD_CLIP_LEFT, followPage, isManualScroll } from "./timeline-viewport";
+import {
+  anchoredZoom,
+  playheadOffscreen,
+  PLAYHEAD_CLIP_LEFT,
+  followPage,
+  isManualScroll,
+  MIN_TIMELINE_ZOOM,
+  MAX_TIMELINE_ZOOM,
+  ZOOM_SLIDER_STEPS,
+  zoomToSlider,
+  sliderToZoom,
+  fitTimelineZoom,
+  visibleRulerTicks,
+} from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
@@ -49,7 +62,7 @@ import {
   captionSegments,
   captionSVG,
 } from "../../../packages/project-core/captions";
-import { TranscriptionTools } from "./transcription-ui";
+import { TranscriptionTools, useTranscriptionState } from "./transcription-ui";
 import { CanvasLayer, type LayerFrame } from "./canvas-tools";
 import { previewURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
@@ -662,9 +675,27 @@ function App() {
     observer.observe(element);
     return () => observer.disconnect();
   }, [home, overview]);
-  const tickSeconds = zoom >= 80 ? 1 : zoom >= 35 ? 2 : 5;
   const timelineWidth = Math.max(timelineViewportWidth, seconds(total) * zoom + 220);
-  const tickCount = Math.floor((timelineWidth - 144) / (tickSeconds * zoom)) + 1;
+  const rulerTicks = useMemo(
+    () =>
+      visibleRulerTicks({
+        zoom,
+        scrollLeft: timelineScrollLeft,
+        viewportWidth: timelineViewportWidth,
+        timelineWidth,
+        fps: p?.canvas.fps || 30,
+      }),
+    [zoom, timelineScrollLeft, timelineViewportWidth, timelineWidth, p?.canvas.fps],
+  );
+  const transcription = useTranscriptionState(p?.id, send);
+  function transcribeSingleAsset(assetId: string) {
+    if (!transcription.modelReady) {
+      foldTranscript(false);
+      setError("Download a local transcription model in the Transcript panel first.");
+      return;
+    }
+    void transcription.enqueue([assetId], { onlyMissing: false });
+  }
   // Rail: 8 panels, ⌘1–⌘8 in this order. An item that can't act is greyed and still opens to say why.
   const RAIL: [string, string, string, string, string][] = [
     ["canvas", "Canvas", "canvas", "⌘1", "Video size, padding and background"],
@@ -1249,6 +1280,13 @@ function App() {
     manualTimelineUntil.current = performance.now() + 1500;
     setZoom(next.zoom);
   }
+  function fitTimeline() {
+    const nextZoom = fitTimelineZoom(total, timelineViewportWidth);
+    timelineView.current = { zoom: nextZoom, scrollLeft: 0 };
+    pendingZoomScroll.current = 0;
+    manualTimelineUntil.current = performance.now() + 1500;
+    setZoom(nextZoom);
+  }
   useLayoutEffect(() => {
     timelineView.current.zoom = zoom;
     scrollTimeline(pendingZoomScroll.current ?? timelineView.current.scrollLeft);
@@ -1403,6 +1441,17 @@ function App() {
       if (plain && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         if (!e.repeat) backToPlayhead();
+        return;
+      }
+      if (plain && e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (!e.repeat) fitTimeline();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "=" || e.key === "+" || e.key === "-")) {
+        e.preventDefault();
+        const factor = e.key === "-" ? 1 / 1.35 : 1.35;
+        zoomTimeline(timelineView.current.zoom * factor);
         return;
       }
       if (e.shiftKey && plain && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
@@ -1584,6 +1633,7 @@ function App() {
           edit={edit}
           onDeleteClip={deleteClip}
           onCloseGap={closeGap}
+          onTranscribeAsset={transcribeSingleAsset}
           close={() => setContext(null)}
           openClip={openClipSection}
         />
@@ -1951,7 +2001,8 @@ function App() {
               onCollapse={foldTranscript}
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
-              timelineRange={markRange}/>
+              timelineRange={markRange}
+              transcription={transcription}/>
             <Splitter
               label="Transcript panel width"
               reverse
@@ -2686,21 +2737,38 @@ function App() {
               )}
               <div className={"timeline-toolbar-more" + (narrow ? " as-menu" : "") + (narrow && toolsMenu ? " open" : "")}>
                 <div className="tb-group tb-zoom">
-                  <button className="tb-btn tb-icon" aria-label="Zoom out" data-tip="Zoom out" onClick={() => zoomTimeline(Math.max(15, zoom / 1.25))}>
+                  <button
+                    className="tb-btn tb-fit"
+                    aria-label="Fit timeline to view"
+                    data-tip="Fit timeline"
+                    data-keys="⇧Z"
+                    onClick={fitTimeline}
+                  >
+                    <span>Fit</span>
+                    <kbd className="keybox">⇧Z</kbd>
+                  </button>
+                  <button className="tb-btn tb-icon" aria-label="Zoom out" data-tip="Zoom out" data-keys="⌘-" onClick={() => zoomTimeline(Math.max(MIN_TIMELINE_ZOOM, zoom / 1.35))}>
                     <Icon name="minus" size={14} />
                   </button>
                   <input
                     type="range"
                     aria-label="Timeline zoom"
-                    step="any"
-                    min="15"
-                    max="150"
-                    value={zoom}
-                    onChange={(e) => zoomTimeline(Number(e.target.value))}
+                    step="1"
+                    min="0"
+                    max={ZOOM_SLIDER_STEPS}
+                    value={zoomToSlider(zoom)}
+                    onChange={(e) => zoomTimeline(sliderToZoom(Number(e.target.value)))}
                   />
-                  <button className="tb-btn tb-icon" aria-label="Zoom in" data-tip="Zoom in" onClick={() => zoomTimeline(Math.min(150, zoom * 1.25))}>
+                  <button className="tb-btn tb-icon" aria-label="Zoom in" data-tip="Zoom in" data-keys="⌘+" onClick={() => zoomTimeline(Math.min(MAX_TIMELINE_ZOOM, zoom * 1.35))}>
                     <Icon name="plus" size={14} />
                   </button>
+                  <span
+                    className={"tb-zoom-readout" + (zoom > 150 ? " high" : "")}
+                    title={`${Math.round(zoom)} px/s · ${(zoom / (p?.canvas.fps || 30)).toFixed(1)} px per frame`}
+                    aria-live="off"
+                  >
+                    {Math.round(zoom)} px/s
+                  </span>
                 </div>
                 <i className="tb-sep" aria-hidden="true" />
                 <div className="tb-group">
@@ -2743,18 +2811,17 @@ function App() {
                   }
                 >
                   <span className="track-label">TRACKS</span>
-                  {Array.from(
-                    { length: tickCount },
-                    (_, i) => (
-                      <span
-                        className="tick"
-                        key={i}
-                        style={{ left: 144 + i * tickSeconds * zoom }}
-                      >
-                        {timecode(ticks(i * tickSeconds)).slice(0, 5)}
-                      </span>
-                    ),
-                  )}
+                  {rulerTicks.frames.map((t) => (
+                    <i className="tick-frame" key={t.key} style={{ left: t.left }} aria-hidden="true" />
+                  ))}
+                  {rulerTicks.minor.map((t) => (
+                    <i className="tick-minor" key={t.key} style={{ left: t.left }} aria-hidden="true" />
+                  ))}
+                  {rulerTicks.major.map((t) => (
+                    <span className="tick" key={t.key} style={{ left: t.left }}>
+                      {t.label}
+                    </span>
+                  ))}
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
                 </div>
@@ -2850,7 +2917,7 @@ function App() {
                   )
                   .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
                     <div
-                      className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
+                      className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length || (c.trackId === "camera" && p?.assets.some(a => a.id === c.assetId && a.hasAudio))) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
                       key={`${track.id}-${rowIndex}`}
                       data-track-id={track.id}
                       onContextMenu={(e) => {
@@ -2961,6 +3028,18 @@ function App() {
                             rippleEdit={rippleDrag?.ids.has(c.id) ? rippleGroupValue(c, rippleDrag.mode, rippleDrag.span)
                               : rippleTailCuts?.has(c.id) ? { duration: rippleTailCuts.get(c.id) } : undefined}
                             zoom={zoom}
+                            scrollLeft={timelineScrollLeft}
+                            viewportWidth={timelineViewportWidth}
+                            transcribeState={
+                              c.trackId === "camera" && c.assetId && p?.assets.some((a) => a.id === c.assetId && a.hasAudio) && !p.transcript.some((w) => w.assetId === c.assetId)
+                                ? transcription.queue.active?.assetId === c.assetId
+                                  ? { kind: "active", message: transcription.queue.active.message, percent: transcription.queue.active.percent }
+                                  : transcription.queue.queued.some((q) => q.assetId === c.assetId)
+                                    ? { kind: "queued" }
+                                    : { kind: "missing" }
+                                : undefined
+                            }
+                            onTranscribeAsset={transcribeSingleAsset}
                             glow={!!glow && glow.projectId === p?.id && glow.ids.includes(c.id)}
                             selected={
                               c.id === selected ||
@@ -4163,6 +4242,7 @@ function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
     onSeek:(t:number)=>latest.current.onSeek(t),
     onPatch:(v:Partial<Clip>)=>latest.current.onPatch(v),
     onTrimDrag:(mode:string,d:number|null)=>latest.current.onTrimDrag?.(mode,d),
+    onTranscribeAsset:(assetId:string)=>latest.current.onTranscribeAsset?.(assetId),
   }),[]);
   return <StableTimelineClip {...props} {...handlers}/>;
 }
@@ -4179,6 +4259,10 @@ function TimelineClipBody({
   timelineWords = [], selectedWords = [], onWordsSelect,
   asset,
   zoom,
+  scrollLeft,
+  viewportWidth,
+  transcribeState,
+  onTranscribeAsset,
   selected,
   glow = false,
   pinned = false,
@@ -4213,6 +4297,10 @@ function TimelineClipBody({
   onWordsSelect?: (words: TimelineWord[], extend: boolean) => void;
   asset?: Project["assets"][number];
   zoom: number;
+  scrollLeft?: number;
+  viewportWidth?: number;
+  transcribeState?: { kind: "missing" } | { kind: "queued" } | { kind: "active"; message: string; percent: number };
+  onTranscribeAsset?: (assetId: string) => unknown;
   selected: boolean;
   disabled: boolean;
   onContextMenu?: (e: React.MouseEvent) => void;
@@ -4319,12 +4407,15 @@ function TimelineClipBody({
     len = preview.duration;
   // Words stay on their footage while an edge is trimmed: offset the strip by the source the edge took or gave.
   const wordShift = -(preview.in - clip.in) / (clip.speed ?? 1);
+  const clipLeftPx = seconds(startTime) * zoom;
+  const clipWidthPx = Math.max(8, seconds(len) * zoom);
+  const showWordZone = wordBlocks.length > 0 || !!transcribeState;
   return (
     <div
-      className={`timeline-clip ${wordBlocks.length ? "has-word-strip" : ""} ${asset?.hasAudio ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
+      className={`timeline-clip ${showWordZone ? "has-word-strip" : ""} ${asset?.hasAudio ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
       style={{
-        left: 144 + seconds(startTime) * zoom,
-        width: Math.max(8, seconds(len) * zoom),
+        left: 144 + clipLeftPx,
+        width: clipWidthPx,
       }}
       data-clip-id={clip.id}
       role="button"
@@ -4368,6 +4459,10 @@ function TimelineClipBody({
           sourceDuration={asset.duration}
           start={preview.in}
           duration={Math.round(len * (clip.speed ?? 1))}
+          clipLeft={clipLeftPx}
+          clipWidth={clipWidthPx}
+          scrollLeft={scrollLeft}
+          viewportWidth={viewportWidth}
         />
       )}
       {!!wordBlocks.length && <div className="timeline-word-strip" aria-label="Timed transcript">
@@ -4382,6 +4477,36 @@ function TimelineClipBody({
           {block.text}
         </button>)}
       </div>}
+      {!wordBlocks.length && transcribeState && (
+        <div
+          className={`timeline-word-strip clip-untranscribed-strip ${transcribeState.kind !== "missing" ? "working" : ""}`}
+          aria-label={transcribeState.kind === "missing" ? "Untranscribed clip" : "Transcribing clip"}
+        >
+          {transcribeState.kind === "active" ? (
+            <span className="clip-untranscribed-text">
+              Transcribing… {transcribeState.percent}%
+            </span>
+          ) : transcribeState.kind === "queued" ? (
+            <span className="clip-untranscribed-text">Queued for transcription…</span>
+          ) : (
+            <>
+              {clipWidthPx >= 150 && <span className="clip-untranscribed-text">No transcript</span>}
+              {clipWidthPx >= 72 && clip.assetId && onTranscribeAsset && (
+                <button
+                  className="clip-transcribe-btn"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onTranscribeAsset(clip.assetId!);
+                  }}
+                >
+                  Transcribe
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {asset?.hasAudio ? (
         // The file name sits on its own strip above the waveform, never on it. Full name on hover.
         <div className="clip-namebar" aria-hidden="true">

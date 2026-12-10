@@ -15,6 +15,7 @@ export function TimelineMenu({
   edit,
   onDeleteClip,
   onCloseGap,
+  onTranscribeAsset,
   close,
   openClip,
 }: {
@@ -25,6 +26,7 @@ export function TimelineMenu({
   edit: (c: Command) => Promise<any>;
   onDeleteClip?: (clipId: string) => unknown;
   onCloseGap?: (gap: TimelineGap) => unknown;
+  onTranscribeAsset?: (assetId: string) => unknown;
   close: () => void;
   /** Open Clip › Timing on this clip, scrolled to the section (Speed… / Transition…). */
   openClip: (clipId: string, section: "speed" | "transitions") => void;
@@ -92,6 +94,23 @@ export function TimelineMenu({
             <>
               <button role="menuitem" onClick={() => run({ type: "patch", id: clip.id, value: { needsSync: null } })}>
                 Mark as synced
+              </button>
+              <hr />
+            </>
+          )}
+          {clip.assetId && onTranscribeAsset && project.assets.some((a) => a.id === clip.assetId && a.hasAudio) && (
+            <>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  const assetId = clip.assetId!;
+                  close();
+                  void onTranscribeAsset(assetId);
+                }}
+              >
+                {project.transcript.some((w) => w.assetId === clip.assetId)
+                  ? "Re-transcribe this clip"
+                  : "Transcribe this clip"}
               </button>
               <hr />
             </>

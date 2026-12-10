@@ -526,3 +526,432 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline .layout-gap > .clip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-theme .timeline .layout-gap.chip-start { padding-left: 16px; }
 .editor-theme .timeline .layout-gap.chip-end { padding-right: 16px; }
+
+/* ===== Timeline zoom (up to 1000 px/s) & smart background transcription =====
+   Every toolbar control stays 28 px tall on one centre line; key boxes 20 px;
+   transcript split action matches the 28 px, radius 6 grid of Check speech timing. */
+.editor-theme .timeline-toolbar .tb-btn.tb-fit {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 6px 0 8px;
+  gap: 5px;
+  background: var(--editor-field, #333333);
+  border: 1px solid var(--editor-border, #414141);
+  color: var(--editor-text, #f4f4ef);
+  font-size: 12px;
+}
+.editor-theme .timeline-toolbar .tb-btn.tb-fit:hover:not(:disabled) {
+  background: #454545;
+  border-color: #555555;
+}
+.editor-theme .timeline-toolbar .tb-zoom-readout {
+  box-sizing: border-box;
+  height: 28px;
+  min-width: 66px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid #383838;
+  background: #242424;
+  color: var(--editor-muted, #b6b6b1);
+  font: 11px/26px ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+  flex: none;
+}
+.editor-theme .timeline-toolbar .tb-zoom-readout.high {
+  border-color: rgba(239, 100, 97, 0.45);
+  color: #ffb8b5;
+}
+@media (max-width: 1120px) {
+  .editor-theme .timeline-toolbar .tb-zoom-readout { display: none; }
+}
+
+/* Sub-second minor & frame ruler ticks */
+.editor-theme .ruler .tick-minor {
+  position: absolute;
+  bottom: 0;
+  height: 7px;
+  width: 0;
+  border-left: 1px solid #2f2f2f;
+  pointer-events: none;
+}
+.editor-theme .ruler .tick-frame {
+  position: absolute;
+  bottom: 0;
+  height: 4px;
+  width: 0;
+  border-left: 1px solid #28333a;
+  pointer-events: none;
+}
+
+/* Camera clip untranscribed / active strip inside the 24 px word zone */
+.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: #2c2821;
+  border-bottom: 1px dashed #695738;
+  box-sizing: border-box;
+}
+.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip.working {
+  background: #1b3126;
+  border-bottom: 1px solid #2f6147;
+}
+.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip .clip-untranscribed-text {
+  font-size: 11px;
+  line-height: 1;
+  color: #e6cfa8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip.working .clip-untranscribed-text {
+  color: #9ff5c4;
+}
+.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip button.clip-transcribe-btn {
+  position: static;
+  flex: none;
+  height: 18px;
+  min-height: 18px;
+  line-height: 16px;
+  padding: 0 7px;
+  margin: 0;
+  border: 1px solid #8a6f45;
+  border-radius: 4px;
+  background: #443723;
+  color: #ffe8c2;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: center;
+}
+.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip button.clip-transcribe-btn:hover {
+  background: #ef6461;
+  border-color: #ef6461;
+  color: #20100f;
+}
+
+/* Transcript sidebar: unified 2×2 action grid — all 4 controls share 28 px height, 10 px left text inset,
+   and identical 12 px chevron 10 px from the right edge. Hairline 2 px progress bar sits on the divider (0 px jump). */
+.editor-theme .transcript-library :is(.transcript-actions, .transcript-secondary-actions) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  position: relative;
+}
+.editor-theme .transcript-library .transcript-actions > button,
+.editor-theme .transcript-library .transcript-popover > summary {
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  width: 100%;
+  border: 1px solid var(--editor-border, #414141) !important;
+  background: var(--editor-field, #333333);
+  border-radius: 6px;
+  padding: 0 10px !important;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  white-space: nowrap;
+}
+.editor-theme .transcript-library .transcript-actions > button {
+  justify-content: flex-start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.editor-theme .transcript-library .transcript-popover > summary::after {
+  display: none !important;
+}
+.editor-theme .transcript-library .transcript-popover > summary > .dd-chevron {
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  display: block;
+  margin: 0;
+  color: var(--editor-muted, #b6b6b1);
+  transition: transform 140ms ease;
+}
+.editor-theme .transcript-library .transcript-popover[open] > summary > .dd-chevron {
+  transform: rotate(180deg);
+}
+.editor-theme .transcript-library .transcribe-popover > summary.primary {
+  background: #ef6461 !important;
+  border-color: #ef6461 !important;
+  color: #20100f !important;
+  font-weight: 650;
+}
+.editor-theme .transcript-library .transcribe-popover > summary.primary:hover {
+  background: #ff8580 !important;
+  border-color: #ff8580 !important;
+}
+.editor-theme .transcript-library .transcribe-popover > summary.primary > .dd-chevron {
+  color: #20100f;
+}
+.editor-theme .transcript-library .transcribe-popover .transcript-popover-body {
+  left: 0;
+  right: auto;
+  min-width: 236px;
+  width: 252px;
+}
+.editor-theme .transcript-popover-body .transcript-auto-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  margin: 0 !important;
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--editor-text, #f4f4ef);
+  cursor: pointer;
+}
+.editor-theme .transcript-popover-body .transcription-model-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+}
+.editor-theme .transcript-popover-body .transcription-model-actions > button,
+.editor-theme .transcript-popover-body .transcript-cancel-menu-btn {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  border-radius: 6px;
+}
+.editor-theme .transcript-popover-body .transcript-cancel-menu-btn {
+  margin-top: 6px;
+  background: transparent;
+  border: 1px solid #593b3a;
+  color: #f3a6a3;
+}
+.editor-theme .transcript-popover-body .transcript-cancel-menu-btn:hover {
+  background: #3a2626;
+}
+
+/* Hairline progress line directly on the header bottom border — 0 px layout shift while loading */
+.editor-theme .transcript-hairline-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: rgba(74, 222, 128, 0.16);
+  overflow: hidden;
+  pointer-events: none;
+}
+.editor-theme .transcript-hairline-progress > i {
+  display: block;
+  height: 100%;
+  background: #4ade80;
+  transition: width 220ms ease-out;
+}
+
+/* Per-source popover rows: exact 28 px height and 0 px label margin so checkbox, name, status and button align */
+.editor-theme .transcript-sources-list {
+  min-width: 248px;
+  width: 268px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.editor-theme .transcript-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  min-height: 28px;
+}
+.editor-theme .transcript-popover-body .transcript-source-row > label.transcript-check {
+  flex: 1;
+  min-width: 0;
+  margin: 0 !important;
+  height: 28px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  overflow-wrap: normal;
+  line-height: 1;
+}
+.editor-theme .transcript-source-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+}
+.editor-theme .transcript-source-status {
+  flex: none;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.editor-theme .transcript-source-status.ok { color: #86efac; }
+.editor-theme .transcript-source-status.miss { color: #fbbf24; }
+.editor-theme .transcript-source-btn {
+  flex: none;
+  height: 22px;
+  min-height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--editor-border, #414141);
+  background: var(--editor-field, #333333);
+  color: var(--editor-text, #f4f4ef);
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.editor-theme .transcript-source-btn:hover {
+  background: #ef6461;
+  border-color: #ef6461;
+  color: #20100f;
+}
+.editor-theme .transcript-other-audio {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid #353535;
+}
+.editor-theme .transcript-other-audio > summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 11px;
+  color: var(--editor-muted, #b6b6b1);
+  padding: 2px 0;
+  user-select: none;
+}
+.editor-theme .transcript-other-audio > summary::-webkit-details-marker { display: none; }
+.editor-theme .transcript-other-audio > summary::before {
+  content: "▸ ";
+  display: inline-block;
+  margin-right: 2px;
+}
+.editor-theme .transcript-other-audio[open] > summary::before {
+  content: "▾ ";
+}
+.editor-theme .transcript-other-audio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+/* Seamless inline untranscribed pill inside paragraph flow (matches pause-dots rhythm, never breaks lines like a banner) */
+@keyframes transcript-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+.editor-theme .transcript-inline-slot {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 4px;
+  gap: 2px;
+}
+.editor-theme .transcript-untranscribed-pill {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0 8px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid #524838;
+  background: #2b2721;
+  color: #e2cfa8;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.editor-theme .transcript-untranscribed-pill:hover {
+  background: #ef6461;
+  border-color: #ef6461;
+  color: #20100f;
+}
+.editor-theme .transcript-untranscribed-pill.working {
+  background: #1c2c23;
+  border-color: #2f5b42;
+  color: #a8f5c7;
+}
+.editor-theme .transcript-untranscribed-pill.working:hover {
+  background: #22362b;
+  border-color: #3c7555;
+  color: #c5fada;
+}
+.editor-theme .transcript-untranscribed-pill.failed {
+  border-color: #7c3f3d;
+  background: #332020;
+  color: #f4a9a7;
+}
+.editor-theme .transcript-pill-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(74, 222, 128, 0.18);
+  transition: width 220ms ease-out;
+  pointer-events: none;
+}
+.editor-theme .transcript-pill-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+  opacity: 0.75;
+}
+.editor-theme .transcript-untranscribed-pill.working .transcript-pill-dot {
+  background: #4ade80;
+  opacity: 1;
+  animation: transcript-dot-pulse 1.2s ease-in-out infinite;
+}
+.editor-theme .transcript-pill-label {
+  position: relative;
+  line-height: 1;
+}
+.editor-theme .transcript-pill-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid #355442;
+  background: #1c2c23;
+  color: #a8f5c7;
+  font-size: 13px;
+  line-height: 1;
+}
+.editor-theme .transcript-pill-cancel:hover {
+  background: #462b2b;
+  border-color: #824a48;
+  color: #ffc2c0;
+}

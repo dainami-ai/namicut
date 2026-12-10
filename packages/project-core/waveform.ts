@@ -12,7 +12,7 @@ export async function waveform(
 ): Promise<number[]> {
   const stat = await fs.stat(file);
   const key = createHash("sha256")
-    .update(`${file}:${stat.size}:${stat.mtimeMs}:v1`)
+    .update(`${file}:${stat.size}:${stat.mtimeMs}:v2`)
     .digest("hex");
   const cache = path.join(directory, ".cache", "waveforms", key + ".json");
   try {
@@ -22,7 +22,7 @@ export async function waveform(
   const job = audioQueue.then(async () => {
     const count = Math.max(
       1,
-      Math.min(100000, Math.ceil((duration / 1e6) * 80)),
+      Math.min(240000, Math.ceil((duration / 1e6) * 200)),
     );
     const samplesPerBin = Math.max(
       1,

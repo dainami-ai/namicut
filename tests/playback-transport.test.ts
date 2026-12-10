@@ -77,9 +77,9 @@ test("timeline zoom preserves pointer time across scroll offsets and clamps only
     assert.ok(Math.abs((next.scrollLeft+x-144)/next.zoom-before)<1e-9);
     const back=anchoredZoom(next.zoom,55,next.scrollLeft,x);assert.ok(Math.abs(back.scrollLeft-left)<1e-9);
   }
-  assert.equal(anchoredZoom(55,1000,500,300).zoom,150);
-  assert.equal(anchoredZoom(55,1,0,900).zoom,15);
-  assert.equal(anchoredZoom(55,15,0,900).scrollLeft,0);
+  assert.equal(anchoredZoom(55,5000,500,300).zoom,1000);
+  assert.equal(anchoredZoom(55,1,0,900).zoom,8);
+  assert.equal(anchoredZoom(55,8,0,900).scrollLeft,0);
 });
 
 
