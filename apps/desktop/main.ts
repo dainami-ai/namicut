@@ -340,7 +340,9 @@ const materials = new MaterialsService({
     return r.canceled ? null : r.filePaths;
   },
   transcribe: transcribeAsset,
-  replace: async (view, oldAssetId, file) => {
+  replace: async (view, oldAssetId, file, pickedInApp) => {
+    if (pickedInApp && view.project!.assets.find((a) => a.id === oldAssetId)?.linked)
+      await grantAssetRoot(view.root, file, true);
     const before = new Set(view.project!.assets.map((a) => a.id));
     const r = await dispatch("replaceMedia", { revision: view.project!.revision, replacements: [{ assetId: oldAssetId, path: file }], transcript: "clear" }, false, { store: view });
     if (r?.needsChoice) throw new Error("The new video's speech differs; use Replace footage in the editor");
@@ -1101,11 +1103,26 @@ async function dispatch(
         dir = store.directory;
       const asset = p.assets.find((v) => v.id === a.id);
       if (!asset) throw new Error("Source not found");
-      if(asset.linked){
-        const picked=await dialog.showOpenDialog(win,{title:`Locate original ${asset.name}`,properties:["openFile"]});
-        if(picked.canceled)return null;
-        const link=await linkedReference(picked.filePaths[0],await assetRoots(store.root));
-        await store.commit({type:"assetRelink",id:asset.id,linked:link},p.revision,{projectId:p.id,directory:dir});
+      if (asset.linked) {
+        const workspace = store.root;
+        const picked = await dialog.showOpenDialog(win, {
+          title: `Locate original ${asset.name}`,
+          properties: ["openFile"],
+        });
+        if (picked.canceled) return null;
+        const file = await fs.realpath(picked.filePaths[0]);
+        const link = await linkedReference(file, [
+          { id: "selection", name: asset.name, path: file, kind: "file" },
+        ]);
+        if (link.hash !== asset.linked.hash)
+          throw new Error("Relink must preserve original media bytes");
+        if (workspace !== store.root || p.id !== store.project?.id)
+          throw new Error("Project changed. Reopen the source to relink it.");
+        const grant = await grantAssetRoot(workspace, file, true);
+        await store.commit(
+          { type: "assetRelink", id: asset.id, linked: { ...link, rootId: grant.id } },
+          p.revision, { projectId: p.id, directory: dir },
+        );
         return true;
       }
       const target = path.resolve(dir, asset.path);
@@ -2715,13 +2732,19 @@ async function dispatch(
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
       const lines = createInterface({ input: child.stdout });
       let stopped = false;
+      let recordingStarted = false;
+      let captureFailed = false;
       lines.on("line", (line) => {
         void (async () => {
           try {
             const e = JSON.parse(line);
             emit({ type: "capture", ...e });
             recorderEvent(e);
-            if (e.event === "recording") win.minimize();
+            if (e.event === "error") captureFailed = true;
+            if (e.event === "recording") {
+              recordingStarted = true;
+              win.minimize();
+            }
             if (e.event === "stopped") {
               if (stopped) return;
               stopped = true;
@@ -2733,6 +2756,11 @@ async function dispatch(
               capture = null;
               const take = captureImport(Array.isArray(e.files) ? e.files : [], e.screenFPS);
               const files = take.names;
+              if (!files.length) {
+                store.onChange();
+                if (recordingStarted && !captureFailed) throw new Error("No recorded frames were saved");
+                return;
+              }
               const cursorFile = path.join(captureDirectory, "cursor.json");
               const cursorPath = path.relative(recording.directory, cursorFile);
               const cursor = e.cursor === "cursor.json" && !cursorPath.startsWith("..") &&
@@ -2745,7 +2773,6 @@ async function dispatch(
                 throw new Error(
                   "Recording saved, but project changed. Import it from the recordings folder.",
                 );
-              if (!files.length) throw new Error("No recorded frames were saved");
               await job(recording, "Saving take…", () =>
                   recording.importFiles(
                     files.map((name) => path.join(captureDirectory, name)),
@@ -2801,7 +2828,7 @@ async function dispatch(
           capturing = false; updates.refresh();
           capture = null;
           store.onChange();
-          if (!stopped)
+          if (!stopped && !captureFailed)
             emit({
               type: "error",
               message: `Recorder stopped (${code}). Files remain in the project's recordings folder. ${errors}`,
