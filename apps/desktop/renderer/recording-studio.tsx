@@ -7,8 +7,8 @@ import {
   CAPTURE_FRAME_RATES,
   type CaptureSelection,
 } from "../../../packages/project-core/capture-selection";
-import { clock } from "./scenes-ui";
-import { sceneSpans } from "../../../packages/project-core/scenes";
+import { RecordedClips } from "./recorded-clips";
+import { nextRecordingName, sceneSpans } from "../../../packages/project-core/scenes";
 import type { Page } from "../../../packages/project-core/page";
 import { promptSections } from "./prompt-sections";
 import "./recording-studio.css";
@@ -23,6 +23,7 @@ type Props = {
   countdown: number;
   capturing: boolean;
   redoTarget: string;
+  onRedoTarget: (sceneId: string) => void;
   page: Page | null;
   replaced: boolean;
   close: () => void;
@@ -38,7 +39,7 @@ export function RecordingStudio({
   busy,
   countdown,
   capturing,
-  redoTarget, page, replaced,
+  redoTarget, onRedoTarget, page, replaced,
   close, edit, start, review,
 }: Props) {
   const dialog = useRef<HTMLElement>(null);
@@ -272,7 +273,7 @@ export function RecordingStudio({
     const chunk = chunks.find(c => c.scene.id === id);
     if (id && !chunk) { setFailure("The recording to replace has moved off the timeline."); return; }
     start({ ...config, chunkAction: id ? "replace" : "append", sceneId:id,
-      sceneLabel: chunk?.scene.name ?? `Clip ${chunks.length+1}`, countdownSeconds:3,
+      sceneLabel: chunk?.scene.name ?? nextRecordingName(project), countdownSeconds:3,
       teleprompter: setting?.on && prompt.trim() ? {text:prompt, wpm} : null });
   }
   const sourceList = [
@@ -421,17 +422,9 @@ export function RecordingStudio({
             </div>
           </div>
           <div className="st-col st-scenes" data-m="col-scenes">
-            {last && <div className="st-card flow-review" role="status">
-              <strong>✓ {last.scene.name} {replaced ? "replaced" : "added to timeline"} · {clock(last.end-last.start)}</strong>
-              <div className="flow-actions"><button disabled={!canRecord} onClick={() => recordChunk()}>＋ Record next</button>
-                <button disabled={!canRecord} onClick={() => recordChunk(last.scene.id)}>↻ Redo last</button>
-                <button disabled={locked} onClick={continueEditing}>Edit video →</button></div>
-            </div>}
-            <section className="flow-recordings"><h2>Recorded clips</h2>
-              {!chunks.length && <p>No recordings yet.</p>}
-              {chunks.map(c => <div className="flow-chunk" key={c.scene.id}><span>{c.scene.name} · {clock(c.end-c.start)}</span>
-                <button disabled={!canRecord} onClick={() => recordChunk(c.scene.id)}>↻ Redo</button></div>)}
-            </section>
+            <span className="st-announcement" role="status">{last && `${last.scene.name} ${replaced ? "replaced" : "added to timeline"}`}</span>
+            <RecordedClips key={review} project={project} scenes={chunks.map(c => c.scene)} target={redoTarget}
+              initialScene={target?.scene.id ?? last?.scene.id} locked={locked || picking} onRedo={onRedoTarget} />
             <div className={`st-tp ${setting?.on ? "" : "off"}`}>
               <div className="st-tp-head">
                 <button role="switch" aria-checked={!!setting?.on} aria-label="Teleprompter" className={`sw ${setting?.on ? "on" : ""}`}
@@ -456,7 +449,8 @@ export function RecordingStudio({
         </div>
         <footer className="st-foot">
           <div className="st-target" title={directory}><span>Timeline target</span>
-            <strong>{target ? `Replaces ${target.scene.name}` : project.clips.length ? `Appends as Clip ${chunks.length+1}` : "Starts at 0:00"}</strong>
+            <strong>{target ? `Replaces ${target.scene.name}` : project.clips.length ? `Appends as ${nextRecordingName(project)}` : "Starts at 0:00"}</strong>
+            {target && <button className="st-cancel-redo" disabled={locked} onClick={() => onRedoTarget("")}>Cancel redo</button>}
           </div>
           <button className="primary st-recbtn" disabled={!canRecord} onClick={() => recordChunk(redoTarget || undefined)}>
             <span className="dot"/>{countdown ? `Starting in ${countdown}…` : capturing ? "Recording…" : target ? `Redo ${target.scene.name}` : "Start recording"}

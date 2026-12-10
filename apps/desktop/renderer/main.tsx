@@ -3214,6 +3214,7 @@ function App() {
           countdown={countdown}
           capturing={state.capturing}
           redoTarget={redoTarget}
+          onRedoTarget={setRedoTarget}
           page={editorPage}
           review={reviewTake}
           replaced={replaced}

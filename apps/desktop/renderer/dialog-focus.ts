@@ -17,7 +17,7 @@ export function useDialogFocus(
       ).filter((e) => e.getClientRects().length > 0);
     targets()[0]?.focus();
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || (e.target instanceof Element && e.target.closest("dialog:modal") !== dialog.closest("dialog:modal"))) return;
       const items = targets();
       if (!items.length) {
         e.preventDefault();

@@ -4,7 +4,7 @@ import { offBoard, sceneSpan, type SceneBoard } from "../../../packages/project-
 import "./scenes.css";
 import { Panel } from "./panel-controls";
 
-const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
+export const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 export const clock = (us: number) => {
   const s = Math.round(seconds(us));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

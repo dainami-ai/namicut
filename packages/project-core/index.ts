@@ -7,7 +7,7 @@ import {
   clipQuiet,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
-import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
+import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, nextRecordingName, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
 import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
 import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
@@ -1931,8 +1931,7 @@ export function apply(
         assert(command.sceneId && command.insert !== false, "Recording target required");
         if (command.chunkAction === "append") {
           assert(!p.scenes!.some(s => s.id === command.sceneId), "Recording target already exists");
-          const number = new Set(p.takes.map(t => t.sceneId)).size + 1;
-          p.scenes!.push({ id: command.sceneId, name: `Clip ${number}`, recordingChunk: true });
+          p.scenes!.push({ id: command.sceneId, name: nextRecordingName(p), recordingChunk: true });
         } else assert(command.chunkAction === "replace", "Unknown recording action");
       }
       const scene = command.sceneId

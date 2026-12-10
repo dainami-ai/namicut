@@ -134,6 +134,10 @@ function place(p: Project, m: Moved, at: number) {
   if (m.removed.length) (p.removedMedia ||= []).push(...m.removed);
 }
 
+export function nextRecordingName(p: Project) {
+  return `Clip ${new Set(p.takes.map(t => t.sceneId)).size + 1}`;
+}
+
 export function sceneSpans(p: Project) {
   return (p.scenes || []).flatMap((scene) => {
     const span = sceneSpan(p, scene);
