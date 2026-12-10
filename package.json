@@ -1,13 +1,16 @@
 {
   "name": "namicut",
   "productName": "NamiCut",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
   "description": "A local recording and editing workspace for people and their agents.",
   "license": "Apache-2.0",
-  "repository": { "type": "git", "url": "git+https://github.com/mrdainami/namicut.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrdainami/namicut.git"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:native": "node scripts/build-native.mjs",
