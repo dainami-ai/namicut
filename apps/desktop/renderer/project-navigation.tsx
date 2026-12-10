@@ -2,7 +2,7 @@ import { agentOn, type AgentRow } from "./agents-ui";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Splitter } from "./workspace-ui";
-import { ProfileAvatar, useLocalProfile } from "./settings-ui";
+import { ProfileAvatar, useLocalProfile, UpdateDot } from "./settings-ui";
 import type { Catalog } from "../../../packages/project-core/catalog";
 import "./navigation-scenes.css";
 
@@ -552,7 +552,10 @@ export function ProjectNavigation({
           aria-label="Profile and settings"
           onClick={onSettings}
         >
-          <ProfileAvatar name={profileName} />
+          <span className="nami-avatar-wrap">
+            <ProfileAvatar name={profileName} />
+            <UpdateDot />
+          </span>
           {!folded && (
             <>
               <span className="nav-profile-copy">

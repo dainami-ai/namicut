@@ -1,0 +1,283 @@
+// In-app updates: check, download with progress, restart to install. Never installs or restarts on its own.
+// The feed comes from package.json build.publish (the one config point). A private GitHub feed gets its token
+// from the user's GitHub CLI login at check time; the token stays in memory and never reaches disk, logs or the UI.
+import { execFile } from "node:child_process";
+import { existsSync, promises as fs } from "node:fs";
+import path from "node:path";
+
+export type UpdateFeed = { provider: "github"; owner: string; repo: string; private?: boolean } | { provider: "generic"; url: string };
+export type UpdatePhase = "idle" | "checking" | "latest" | "available" | "downloading" | "ready" | "installing" | "error" | "none" | "signin" | "unsupported";
+export type UpdateView = {
+  version: string;
+  phase: UpdatePhase;
+  auto: boolean;
+  lastChecked: number | null;
+  next?: { version: string; notes: string };
+  percent?: number;
+  message?: string;
+  /** Why "Restart to update" is off right now (recording or exporting), else empty. */
+  blocked: string;
+};
+/** The part of electron-updater's autoUpdater this controller uses. */
+export type Updater = {
+  autoDownload: boolean;
+  autoInstallOnAppQuit: boolean;
+  allowPrerelease: boolean;
+  allowDowngrade: boolean;
+  logger: unknown;
+  setFeedURL(options: object): void;
+  checkForUpdates(): Promise<{ updateInfo: { version: string; releaseNotes?: unknown }; isUpdateAvailable?: boolean } | null>;
+  downloadUpdate(): Promise<unknown>;
+  quitAndInstall(isSilent?: boolean, forceRunAfter?: boolean): void;
+  on(event: string, listener: (...args: any[]) => void): unknown;
+};
+
+export const SIX_HOURS = 6 * 60 * 60 * 1000;
+export const SIGN_IN = "Sign in with the GitHub CLI (gh auth login) to get updates.";
+
+/** The feed to use. A loopback URL in NAMI_UPDATE_FEED switches to a local test feed; anything else is ignored. */
+export function resolveFeed(configured: unknown, testFeed?: string): UpdateFeed | null {
+  if (testFeed) {
+    try {
+      const u = new URL(testFeed);
+      if (u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname))
+        return { provider: "generic", url: u.href };
+    } catch {}
+  }
+  const list = Array.isArray(configured) ? configured : [configured];
+  const github = list.find((p: any) => p && p.provider === "github" && typeof p.owner === "string" && typeof p.repo === "string") as any;
+  return github ? { provider: "github", owner: github.owner, repo: github.repo, private: github.private === true } : null;
+}
+
+/** Where gh usually lives. Apps opened from Finder have no Homebrew PATH. NAMI_GH names another gh (or a missing one, to test). */
+const ghPaths = () => (process.env.NAMI_GH ? [process.env.NAMI_GH] : ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]);
+/** The GitHub CLI token, or null when gh is missing or not signed in. */
+export function ghToken(paths = ghPaths()): Promise<string | null> {
+  const gh = paths.find((p) => existsSync(p));
+  if (!gh) return Promise.resolve(null);
+  return new Promise((resolve) =>
+    execFile(gh, ["auth", "token", "--hostname", "github.com"], { timeout: 10_000, env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } }, (error, stdout) => {
+      const token = String(stdout || "").trim();
+      resolve(!error && /^[A-Za-z0-9_]{20,255}$/.test(token) ? token : null);
+    }),
+  );
+}
+
+/** Release notes as short plain text: GitHub sends HTML, generic feeds plain text or a list. */
+export function plainNotes(notes: unknown, max = 280): string {
+  const text = (Array.isArray(notes) ? notes.map((n: any) => n?.note ?? "").join("\n") : typeof notes === "string" ? notes : "")
+    .replace(/<\/(p|li|h\d|div)>|<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .split("\n").map((l) => l.replace(/^\s*([-*#]+|\d+[.)])\s+/, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim()).filter(Boolean)
+    .reduce((all, line) => (all ? all + (/[.!?:]$/.test(all) ? " " : " · ") : "") + line, "");
+  return text.length > max ? text.slice(0, max - 1).trimEnd() + "…" : text;
+}
+
+/** One plain line for the UI: no stack traces, URLs or secrets. */
+/** A feed with no published update for this Mac is not a failure: "nothing to install" in plain words. */
+export function nothingPublished(error: unknown): string | null {
+  const e = error as any, raw = String(e?.message ?? e ?? ""), code = String(e?.code ?? "");
+  if (/\b(401|403)\b/.test(raw)) return null;
+  const tag = raw.match(/\/releases\/tag\/(v?\d+\.\d+\.\d+)/)?.[1];
+  if (/ERR_UPDATER_CHANNEL_FILE_NOT_FOUND/.test(code) || /Cannot find latest-mac\.yml/i.test(raw))
+    return tag ? `The latest release (${tag}) has no update for this Mac yet.` : "No update has been published yet.";
+  if (/ERR_UPDATER_LATEST_VERSION_NOT_FOUND/.test(code) || /please ensure a production release exists/i.test(raw)) return "No update has been published yet.";
+  return null;
+}
+export function plainError(error: unknown, secrets: string[] = []): string {
+  const e = error as any;
+  const raw = String(e?.message ?? e ?? "");
+  const code = String(e?.code ?? "");
+  const text = scrub(raw, secrets);
+  if (/ERR_UPDATER_LATEST_VERSION_NOT_FOUND|ERR_UPDATER_CHANNEL_FILE_NOT_FOUND/.test(code) || /please ensure a production release exists|Cannot find latest-mac\.yml/i.test(raw))
+    return /\b(401|403)\b/.test(raw) ? "GitHub refused the request. Run gh auth login again." : "No update has been published yet.";
+  if (/\b(401|403)\b/.test(raw) && /github/i.test(raw)) return "GitHub refused the request. Run gh auth login again.";
+  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|net::|socket hang up/i.test(raw))
+    return "Can't reach the update server. Check your connection and try again.";
+  if (/sha512 checksum mismatch|checksum/i.test(raw)) return "The download was damaged. Try again.";
+  if (/code signature|signature|codesign|did not pass validation|SecCode|designated requirement/i.test(raw))
+    return "The update's signature could not be verified, so it was not installed.";
+  if (/ENOSPC/.test(raw)) return "Not enough disk space to download the update.";
+  const line = text.split("\n")[0].replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+  return line ? `Update failed: ${line.length > 120 ? line.slice(0, 119) + "…" : line}` : "Update failed. Try again.";
+}
+
+export function scrub(text: string, secrets: string[] = []): string {
+  let out = text;
+  for (const s of secrets) if (s) out = out.split(s).join("[hidden]");
+  return out.replace(/\b(gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[hidden]");
+}
+
+type Settings = { auto: boolean; lastChecked: number | null };
+
+export class Updates {
+  private view: UpdateView;
+  private timer: NodeJS.Timeout | null = null;
+  private token = "";
+  private updater: Updater | null = null;
+  private checking: Promise<void> | null = null;
+  constructor(
+    private options: {
+      version: string;
+      feed: UpdateFeed | null;
+      settingsFile: string;
+      /** Packaged apps only: electron-updater does nothing in a development build. */
+      supported: boolean;
+      loadUpdater: () => Updater;
+      token?: () => Promise<string | null>;
+      blocked: () => string;
+      emit: (view: UpdateView) => void;
+      log?: (line: string) => void;
+    },
+  ) {
+    this.view = { version: options.version, phase: options.supported && options.feed ? "idle" : "unsupported", auto: true, lastChecked: null, blocked: "" };
+    if (this.view.phase === "unsupported") this.view.message = "Updates work in the installed app.";
+  }
+  state(): UpdateView {
+    return { ...this.view, blocked: this.options.blocked() };
+  }
+  /** Settings come from disk; the first automatic check waits so launch is never slowed. */
+  async start(firstDelay = 15_000) {
+    const saved = await this.read();
+    this.set({ auto: saved.auto, lastChecked: saved.lastChecked });
+    this.schedule(firstDelay);
+  }
+  stop() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+  async setAuto(auto: boolean) {
+    this.set({ auto });
+    await this.write();
+    this.schedule(auto ? Math.max(0, (this.view.lastChecked ?? 0) + SIX_HOURS - Date.now()) : -1);
+    return this.state();
+  }
+  /** Re-send the state (recording or exporting started or stopped). */
+  refresh() {
+    this.options.emit(this.state());
+  }
+  async check(): Promise<UpdateView> {
+    if (this.view.phase === "unsupported") return this.state();
+    // Never re-check over a download in progress or one that is ready to install.
+    if (["downloading", "ready", "installing"].includes(this.view.phase)) return this.state();
+    if (!this.checking) this.checking = this.runCheck().finally(() => (this.checking = null));
+    await this.checking;
+    return this.state();
+  }
+  async download(): Promise<UpdateView> {
+    if (this.view.phase !== "available" || !this.updater) return this.state();
+    this.set({ phase: "downloading", percent: 0, message: undefined });
+    try {
+      await this.updater.downloadUpdate();
+      // "update-downloaded" moves the state to ready; this covers updaters that resolve without the event.
+      if ((this.view.phase as UpdatePhase) === "downloading") this.set({ phase: "ready", percent: 100 });
+    } catch (e) {
+      this.fail(e);
+    }
+    return this.state();
+  }
+  install(): UpdateView {
+    const blocked = this.options.blocked();
+    if (blocked) throw new Error(blocked);
+    if (this.view.phase !== "ready" || !this.updater) throw new Error("No update is ready to install");
+    this.set({ phase: "installing", message: undefined });
+    // Squirrel checks the new app's signature against this one before it swaps; a failure arrives as "error".
+    this.updater.quitAndInstall(false, true);
+    return this.state();
+  }
+
+  private async runCheck() {
+    const feed = this.options.feed!;
+    this.set({ phase: "checking", message: undefined });
+    try {
+      const updater = this.ensureUpdater();
+      if (feed.provider === "github" && feed.private) {
+        const token = await (this.options.token ?? ghToken)();
+        if (!token) {
+          this.token = "";
+          this.set({ phase: "signin", message: SIGN_IN });
+          return;
+        }
+        this.token = token;
+        updater.setFeedURL({ provider: "github", owner: feed.owner, repo: feed.repo, private: true, token });
+      } else if (feed.provider === "github") updater.setFeedURL({ provider: "github", owner: feed.owner, repo: feed.repo });
+      else updater.setFeedURL({ provider: "generic", url: feed.url });
+      const result = await updater.checkForUpdates();
+      const lastChecked = Date.now();
+      const info = result?.updateInfo;
+      const newer = !!info && (result!.isUpdateAvailable ?? newerVersion(info.version, this.options.version));
+      this.set(
+        newer
+          ? { phase: "available", lastChecked, next: { version: info!.version, notes: plainNotes(info!.releaseNotes) } }
+          : { phase: "latest", lastChecked, next: undefined },
+      );
+      await this.write();
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      if (this.view.auto) this.schedule(SIX_HOURS);
+    }
+  }
+  private ensureUpdater(): Updater {
+    if (this.updater) return this.updater;
+    const u = this.options.loadUpdater();
+    u.autoDownload = false;
+    // No silent installs: the update is only applied when the user clicks "Restart to update".
+    u.autoInstallOnAppQuit = false;
+    u.allowPrerelease = false;
+    u.allowDowngrade = false;
+    const say = (level: string) => (message: unknown) => this.options.log?.(`[updates] ${level}: ${scrub(String(message), [this.token])}`);
+    u.logger = { info: say("info"), warn: say("warn"), error: say("error"), debug: () => {} };
+    u.on("download-progress", (p: { percent?: number }) => {
+      const percent = Math.max(0, Math.min(100, Math.round(p?.percent ?? 0)));
+      if (this.view.phase === "downloading" && percent !== this.view.percent) this.set({ percent });
+    });
+    u.on("update-downloaded", (info: { version?: string }) => {
+      if (this.view.phase === "downloading") this.set({ phase: "ready", percent: 100, next: this.view.next ?? { version: info?.version ?? "", notes: "" } });
+    });
+    u.on("error", (e: unknown) => {
+      if (this.view.phase === "installing" || this.view.phase === "downloading") this.fail(e);
+    });
+    this.updater = u;
+    return u;
+  }
+  private fail(e: unknown) {
+    const none = this.view.phase === "checking" ? nothingPublished(e) : null;
+    if (none) return this.set({ phase: "none", message: none, lastChecked: Date.now(), next: undefined });
+    this.set({ phase: "error", message: plainError(e, [this.token]), percent: undefined });
+  }
+  private schedule(ms: number) {
+    this.stop();
+    if (ms < 0 || !this.view.auto || this.view.phase === "unsupported") return;
+    this.timer = setTimeout(() => void this.check(), ms);
+    this.timer.unref?.();
+  }
+  private set(patch: Partial<UpdateView>) {
+    this.view = { ...this.view, ...patch };
+    this.options.emit(this.state());
+  }
+  private async read(): Promise<Settings> {
+    try {
+      const s = JSON.parse(await fs.readFile(this.options.settingsFile, "utf8"));
+      return { auto: s.auto !== false, lastChecked: Number.isFinite(s.lastChecked) ? s.lastChecked : null };
+    } catch {
+      return { auto: true, lastChecked: null };
+    }
+  }
+  private async write() {
+    const s: Settings = { auto: this.view.auto, lastChecked: this.view.lastChecked };
+    const tmp = `${this.options.settingsFile}.${process.pid}.tmp`;
+    await fs.mkdir(path.dirname(this.options.settingsFile), { recursive: true });
+    await fs.writeFile(tmp, JSON.stringify(s));
+    await fs.rename(tmp, this.options.settingsFile);
+  }
+}
+
+/** True when a is a newer x.y.z than b (pre-release tags are never offered). */
+export function newerVersion(a: string, b: string): boolean {
+  const p = (v: string) => v.replace(/^v/, "").split("-")[0].split(".").map((n) => Number(n) || 0);
+  const [x, y] = [p(a), p(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}

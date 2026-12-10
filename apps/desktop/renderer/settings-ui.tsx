@@ -245,11 +245,8 @@ export function SettingsDialog({
               <span aria-hidden="true">›</span>
             </button>
           </section>
+          <VersionSettings />
         </div>
-        <footer className="nami-settings-footer" aria-label={`NamiCut version ${APP_VERSION}`}>
-          <span>NamiCut</span>
-          <span className="nami-version-tag">v{APP_VERSION}</span>
-        </footer>
       </div>
     </div>,
     document.body,
@@ -297,5 +294,126 @@ function PlaybackSettings() {
         </div>
       )}
     </section>
+  );
+}
+
+/** What the main process says about updates (Settings → Version). */
+export type UpdateView = {
+  version: string;
+  phase: "idle" | "checking" | "latest" | "available" | "downloading" | "ready" | "installing" | "error" | "none" | "signin" | "unsupported";
+  auto: boolean;
+  lastChecked: number | null;
+  next?: { version: string; notes: string };
+  percent?: number;
+  message?: string;
+  blocked: string;
+};
+let updateView: UpdateView | null = null;
+const updateListeners = new Set<(v: UpdateView) => void>();
+let updateWatch = false;
+function watchUpdates() {
+  if (updateWatch || !window.nami) return;
+  updateWatch = true;
+  const set = (v: UpdateView) => { updateView = v; updateListeners.forEach((l) => l(v)); };
+  window.nami.subscribe((e: any) => { if (e?.type === "updates" && e.view) set(e.view); });
+  void window.nami.call("updateState", {}).then((v: any) => v && set(v)).catch(() => {});
+}
+/** The shared update state; every Settings entry point shows a dot when an update is ready. */
+export function useUpdates() {
+  const [view, setView] = useState<UpdateView | null>(updateView);
+  useEffect(() => {
+    watchUpdates();
+    updateListeners.add(setView);
+    if (updateView) setView(updateView);
+    return () => void updateListeners.delete(setView);
+  }, []);
+  return view;
+}
+export const useUpdateReady = () => useUpdates()?.phase === "ready";
+export function UpdateDot() {
+  return useUpdateReady() ? <span className="nami-update-dot" aria-label="Update ready" title="Update ready to install" /> : null;
+}
+
+function lastCheckedText(t: number | null, now: number) {
+  if (!t) return "Not checked yet";
+  const minutes = Math.floor((now - t) / 60_000);
+  if (minutes < 1) return "Last checked: just now";
+  if (minutes < 60) return `Last checked: ${minutes} min ago`;
+  const d = new Date(t), today = new Date(now).toDateString() === d.toDateString();
+  return `Last checked: ${today ? "today" : d.toLocaleDateString(undefined, { day: "numeric", month: "short" })} at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+/** Settings → Version: current version, check, download with progress, restart to update. */
+function VersionSettings() {
+  const view = useUpdates();
+  const [now, setNow] = useState(Date.now());
+  const [error, setError] = useState("");
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
+  const version = view?.version || APP_VERSION;
+  const phase = view?.phase || "idle";
+  const call = (method: string, args: object = {}) => {
+    setError("");
+    void window.nami.call(method, args).catch((e: any) => setError(String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "")));
+  };
+  const busy = phase === "checking" || phase === "downloading" || phase === "installing";
+  const unsupported = phase === "unsupported";
+  return (
+    <section className="nami-settings-section nami-settings-version" aria-labelledby="nami-version-title">
+      <div className="nami-settings-row">
+        <div>
+          <h3 id="nami-version-title">Version</h3>
+          <p>
+            <span className="nami-version-current">NamiCut {version}</span>
+            {!unsupported && <> · {phase === "checking" ? "Checking…" : lastCheckedText(view?.lastChecked ?? null, now)}</>}
+          </p>
+        </div>
+        <button disabled={busy || unsupported || phase === "ready"} onClick={() => call("updateCheck")}>
+          {phase === "checking" ? "Checking…" : "Check for updates"}
+        </button>
+      </div>
+      <UpdateStatus view={view} onDownload={() => call("updateDownload")} onRestart={() => call("updateInstall")} />
+      {error && <p className="nami-settings-error" role="alert">{error}</p>}
+      {!unsupported && (
+        <div className="nami-settings-row">
+          <div>
+            <h3>Check automatically</h3>
+            <p>When NamiCut opens and every 6 hours</p>
+          </div>
+          <button
+            className={`nami-settings-switch ${view?.auto !== false ? "on" : ""}`}
+            role="switch"
+            aria-checked={view?.auto !== false}
+            aria-label="Check for updates automatically"
+            onClick={() => call("updateAuto", { auto: view?.auto === false })}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+function UpdateStatus({ view, onDownload, onRestart }: { view: UpdateView | null; onDownload: () => void; onRestart: () => void }) {
+  if (!view) return null;
+  const { phase, next } = view;
+  if (phase === "latest") return <p className="nami-update-line is-ok" role="status">You're on the latest version.</p>;
+  if (phase === "error" || phase === "none" || phase === "signin" || phase === "unsupported")
+    return <p className={`nami-update-line ${phase === "error" ? "is-error" : ""}`} role={phase === "error" ? "alert" : "status"}>{view.message}</p>;
+  if (!next || !["available", "downloading", "ready", "installing"].includes(phase)) return null;
+  return (
+    <div className="nami-update-card" role="status">
+      <div className="nami-settings-row">
+        <div>
+          <h3>{phase === "ready" || phase === "installing" ? `NamiCut ${next.version} is ready` : phase === "downloading" ? `Downloading NamiCut ${next.version}…` : `NamiCut ${next.version} is available`}</h3>
+          {next.notes && <p className="nami-update-notes">{next.notes}</p>}
+        </div>
+        {phase === "available" && <button className="nami-update-primary" onClick={onDownload}>Download</button>}
+        {phase === "downloading" && <span className="nami-update-percent">{view.percent ?? 0}%</span>}
+        {(phase === "ready" || phase === "installing") && (
+          <button className="nami-update-primary" disabled={!!view.blocked || phase === "installing"} onClick={onRestart}>
+            {phase === "installing" ? "Restarting…" : "Restart to update"}
+          </button>
+        )}
+      </div>
+      {phase === "downloading" && <progress className="nami-update-progress" max={100} value={view.percent ?? 0} aria-label="Download progress" />}
+      {phase === "ready" && view.blocked && <p className="nami-update-blocked">{view.blocked} Then restart to update.</p>}
+    </div>
   );
 }

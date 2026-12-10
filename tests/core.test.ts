@@ -1000,3 +1000,4 @@ import "./frame-step.test";
 import "./panel-controls.test";
 import "./style-pack.test";
 import "./preview-copies.test";
+import "./updates.test";
