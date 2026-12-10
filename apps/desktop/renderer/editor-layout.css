@@ -102,3 +102,25 @@ body.drag-row, body.drag-row * { cursor: row-resize !important; user-select: non
 .fs-pill { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); background: #1f1f1fe6; border: 1px solid #ffffff24; border-radius: 999px; padding: 7px 16px; color: #fff; font-size: 13px; display: flex; gap: 8px; align-items: center; transition: opacity .4s; white-space: nowrap; }
 .fs-pill.gone { opacity: 0; }
 .fs-pill kbd { font: inherit; font-size: 11px; color: #cfcfca; border: 1px solid #ffffff30; border-radius: 4px; padding: 0 5px; line-height: 16px; }
+
+/* ---------- Timeline toolbar on the video bar's scale ----------
+   Same as the video controls next to it: 11 px text (Playback 1×), 30 px controls with 7 px corners, 16 px icons
+   (the full screen button), a 44 px row (the video's top bar). The tool menu matches the Panels menu. */
+.editor-theme .timeline-toolbar { height: 44px; min-height: 44px; }
+.editor-theme .timeline-toolbar > .tb-row,
+.editor-theme .timeline-toolbar > .timeline-toolbar-more:not(.as-menu),
+.editor-theme .timeline-toolbar .tb-group,
+.tool-pill-wrap { height: 30px; }
+.editor-theme .timeline-toolbar .tb-btn { height: 30px; min-height: 30px; min-width: 30px; padding: 0 8px; gap: 6px; border-radius: 7px; font-size: 11px; }
+.editor-theme .timeline-toolbar .tb-btn.tb-icon { width: 30px; padding: 0; }
+.editor-theme .timeline-toolbar :is(.tb-btn, .tool-pill) > svg { width: 16px; height: 16px; }
+.editor-theme .timeline-toolbar .tb-zoom input[type=range] { height: 30px; }
+.editor-theme .timeline-toolbar .tool-pill { height: 30px; min-height: 30px; font-size: 11px; }
+.editor-theme .timeline-toolbar .tool-pill .tool-pill-chev svg { width: 12px; height: 12px; }
+.editor-theme .tool-menu button { height: 32px; min-height: 32px; font-size: 12.5px; }
+.editor-theme .tool-menu .keybox { font-size: 11px; }
+.timeline-toolbar-more.as-menu.open > button { font-size: 12.5px; }
+
+/* Full screen bar: one scale — 13 px time, 12 px speed menu, 18 px icons in 30 px buttons. */
+.fs-row .fs-time { font-size: 13px; }
+.editor-theme .preview-well .fs-row select.preview-speed { font-size: 12px !important; }
