@@ -87,6 +87,7 @@ import "./editor-theme.css";
 import "./zoom.css";
 import "./review.css";
 import "./panel-controls.css";
+import "./editor-layout.css";
 import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, type RippleSpan } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
@@ -95,6 +96,8 @@ import { deleteClipCommand, trackGaps, findTrackGapAt, type TimelineGap } from "
 import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
+import { COMPACT_TIMELINE, DEFAULT_SIZES, SIDE_MIN, TRANSCRIPT_MIN, dragTimeline, dragWidth, loadLayout, openSide, railClick, resetPanels, saveLayout, toggleBig, type PanelLayout, type Panels } from "./editor-layout";
+import { FullscreenControls, fullScreenIcon } from "./fullscreen-view";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
@@ -170,6 +173,14 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M15 8V4H4v11h4"/></>,
     chevron: <path d="m9 5 7 7-7 7" />,
     expand: <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />,
+    closePanel: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M9.5 4.5v15" /><path d="m16 10-2 2 2 2" /></>,
+    panels: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M8.5 4.5v9.5M15.5 4.5v9.5M3.5 14h17" /></>,
+    panelTranscript: <><rect x="4" y="3.5" width="16" height="17" rx="2.5" /><path d="M8 8.5h8M8 12h8M8 15.5h5" /></>,
+    panelSide: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M9.5 4.5v15" /></>,
+    panelTimeline: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M3.5 13h17M7 16.5h5M14 16.5h3" /></>,
+    panelBig: <><rect x="3.5" y="5.5" width="17" height="13" rx="2" /><path d="M8 9.5v-1h1.5M16 9.5v-1h-1.5M8 14.5v1h1.5M16 14.5v1h-1.5" /></>,
+    panelReset: <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></>,
+    panelCheck: <path d="m5 12.5 4.5 4.5L19 7.5" />,
     shrink: <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />,
     layers: <><path d="m12 3 10 5-10 5L2 8Z"/><path d="m2 12 10 5 10-5M2 16l10 5 10-5"/></>,
     pointer: <path d="m5 3 14 10-7 1-3 7Z" />,
@@ -367,6 +378,24 @@ function App() {
   const [timelineHeight, setTimelineHeight] = useState(
     Number(localStorage.getItem("timelineHeight")) || 290,
   );
+  // Panels: side panel, timeline and compact timeline show/hide + the Big preview memory (global, remembered).
+  const [layout, setLayout] = useState<PanelLayout>(() => loadLayout(localStorage));
+  useEffect(() => saveLayout(localStorage, layout), [layout]);
+  const endBig = () => setLayout((l) => (l.big ? { ...l, big: null } : l));
+  /** Switching the side panel to a panel also opens it when it's closed (every journey into it keeps working). */
+  const setRight = (id: string) => { setRightPanel(id); setLayout(openSide); };
+  const [panelsMenu, setPanelsMenu] = useState(false);
+  // The Panels menu closes on a click outside it, Esc, and any switch of view; it never comes back by itself.
+  useEffect(() => {
+    if (!panelsMenu) return;
+    const outside = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest?.(".panels-menu")) setPanelsMenu(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setPanelsMenu(false); } };
+    document.addEventListener("mousedown", outside, true);
+    document.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", esc, true); };
+  }, [panelsMenu]);
+  // Full screen video: the preview box itself goes full screen (same stage, same paint loop).
+  const [fullScreen, setFullScreen] = useState(false);
   const [wholeTakeSpeed, setWholeTakeSpeed] = useState(false);
   // Canvas › Padding while its slider is dragged: the preview follows before the edit is saved.
   const [paddingDraft, setPaddingDraft] = useState<number | null>(null);
@@ -382,7 +411,7 @@ function App() {
   // The playhead lives outside React state: a tick redraws only the parts that show it, not the whole editor.
   const clock = useMemo(() => new PlaybackClock(), []), setTime = clock.set, now = clock.get, setPlaybackReady = clock.ready.set;
   const [tab, setTab] = useState("text"),
-    [right, setRight] = useState("media"),
+    [right, setRightPanel] = useState("media"),
     [selected, setSelected] = useState(""),
     [playing, setPlaying] = useState(false),
     [error, setError] = useState(""),
@@ -460,8 +489,36 @@ function App() {
   const closePanels = () => { setDrawer(false); setNarrowTranscript(false); setExpanded(""); };
   // A box that is closed can't stay expanded.
   useEffect(() => {
-    if ((expanded === "panel" && narrow && !drawer) || (expanded === "transcript" && transcriptFolded)) setExpanded("");
-  }, [expanded, narrow, drawer, transcriptFolded]);
+    if ((expanded === "panel" && (narrow ? !drawer : !layout.side)) || (expanded === "transcript" && transcriptFolded)) setExpanded("");
+  }, [expanded, narrow, drawer, transcriptFolded, layout.side]);
+  const closeSide = () => {
+    if (expanded === "panel") setExpanded("");
+    if (narrow) setDrawer(false);
+    else setLayout((l) => ({ ...l, side: false }));
+  };
+  /** Full screen video: Esc, the exit button or ⌃⌘F again leave it; the window comes back as it was. */
+  function toggleFullScreen() {
+    if (document.fullscreenElement) { void document.exitFullscreen().catch(() => {}); return; }
+    const el = well.current;
+    if (!el || !stateRef.current.project?.clips.length || home || overview || record) return;
+    setPanelsMenu(false);
+    void el.requestFullscreen().catch((err) => setError("Full screen isn't available: " + String(err?.message || err)));
+  }
+  const toggleFullScreenRef = useRef(toggleFullScreen);
+  toggleFullScreenRef.current = toggleFullScreen;
+  useEffect(() => {
+    const change = () => setFullScreen(!!well.current && document.fullscreenElement === well.current);
+    // The View menu's "Full screen video" (a real click, so the page may go full screen).
+    const menu = () => toggleFullScreenRef.current();
+    document.addEventListener("fullscreenchange", change);
+    window.addEventListener("namicut:fullscreen-video", menu);
+    return () => { document.removeEventListener("fullscreenchange", change); window.removeEventListener("namicut:fullscreen-video", menu); };
+  }, []);
+  const closeButton = (
+    <button className="box-expand panel-close" aria-label="Close panel" data-tip="Close panel" data-more="Click the lit rail icon to close it too" onClick={closeSide}>
+      <Icon name="closePanel" size={15} />
+    </button>
+  );
   const expandButton = (box: "viewer" | "panel" | "transcript") => (
     <button
       className={"box-expand" + (expanded === box ? " on" : "")}
@@ -585,6 +642,9 @@ function App() {
       openZoom(added?.id || "");
     });
   }
+  // The compact timeline shows one lane: the main footage (screen, else camera).
+  const mainLane = p?.clips.some((c) => c.trackId === "video") || !p?.clips.some((c) => c.trackId === "camera") ? "video" : "camera";
+  useEffect(() => setPanelsMenu(false), [home, overview, record]);
   const hasVisualClips = !!p?.clips.some(c => c.motionId ||
     p.assets.some(a => a.id === c.assetId && a.kind !== "audio"));
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(900);
@@ -656,6 +716,8 @@ function App() {
   }, []);
   function railOpen(id: string) {
     if (narrow && drawer && right === id) { closePanels(); return; }
+    // The lit icon again closes the side panel; any icon opens it on that panel.
+    if (!narrow && railClick(layout, right, id).close) { closeSide(); return; }
     if (expanded && expanded !== "panel") setExpanded("");
     setReview(false);
     if (id === "layout" && hasVisualClips) openLayout(selectedLayout || activeLayout, now());
@@ -975,11 +1037,39 @@ function App() {
     const saved = localStorage.getItem("transcriptCollapsed:" + p.id);
     setTranscriptCollapsed(saved === null ? screenClips(p).length > 0 : saved === "true");
   }, [p?.id]);
+  function setFold(value: boolean) {
+    setTranscriptCollapsed(value);
+    if (p) localStorage.setItem("transcriptCollapsed:" + p.id, String(value));
+  }
   function foldTranscript(value: boolean) {
     if (value && expanded === "transcript") setExpanded("");
     if (narrow) { setNarrowTranscript(!value); if (!value) setDrawer(false); return; }
-    setTranscriptCollapsed(value);
-    if (p) localStorage.setItem("transcriptCollapsed:" + p.id, String(value));
+    setFold(value);
+    endBig();
+  }
+  /** Panels menu: Big preview / Reset set the whole layout at once (transcript fold included). */
+  function applyPanels(next: Panels) {
+    setLayout({ side: next.side, timeline: next.timeline, compact: next.compact, big: next.big });
+    if (next.transcript === transcriptCollapsed) setFold(!next.transcript);
+    setExpanded("");
+    setDrawer(false);
+    setNarrowTranscript(false);
+  }
+  function panelsAction(action: "transcript" | "side" | "timeline" | "big" | "reset") {
+    setPanelsMenu(false);
+    if (action === "transcript") foldTranscript(!transcriptFolded);
+    else if (action === "side") {
+      if (narrow) { setDrawer(!drawer); setNarrowTranscript(false); }
+      else if (layout.side) closeSide();
+      else setLayout((l) => ({ ...openSide(l), big: null }));
+    } else if (action === "timeline") setLayout((l) => ({ ...l, timeline: !l.timeline, big: null }));
+    else if (action === "big") applyPanels(toggleBig({ ...layout, transcript: !transcriptCollapsed }));
+    else {
+      applyPanels(resetPanels());
+      setRightWidth(DEFAULT_SIZES.rightWidth); localStorage.setItem("rightWidth", String(DEFAULT_SIZES.rightWidth));
+      setLeftWidth(DEFAULT_SIZES.leftWidth); localStorage.setItem("leftWidth", String(DEFAULT_SIZES.leftWidth));
+      setTimelineHeight(DEFAULT_SIZES.timelineHeight); localStorage.setItem("timelineHeight", String(DEFAULT_SIZES.timelineHeight));
+    }
   }
   const scenesBoard = useSceneBoard(p ?? null, !!p && (record || right === "media"), edit);
   // Status bar path + Parts lane labels: read-only Page snapshot (never syncs scenes).
@@ -1236,6 +1326,24 @@ function App() {
   useClockEffect(clock, t => frameSteps.sync(t));
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (e.metaKey && e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        if (!e.repeat) toggleFullScreenRef.current();
+        return;
+      }
+      // Full screen: play, frame and second steps, Esc. Nothing that edits.
+      if (document.fullscreenElement && document.fullscreenElement === well.current) {
+        const t = e.target as HTMLElement;
+        if (t.matches?.("select") && e.key !== "Escape") return;
+        if (e.code === "Space") { e.preventDefault(); if (!e.repeat) { if (now() >= total) setTime(0); setPlaying((v) => !v); } }
+        else if (e.key === "Escape") { e.preventDefault(); toggleFullScreenRef.current(); }
+        else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          if (e.shiftKey) seek(now() + (e.key === "ArrowLeft" ? -1_000_000 : 1_000_000));
+          else frameSteps.step(p?.canvas.fps || 30, e.key === "ArrowLeft" ? -1 : 1, total);
+        } else if (e.metaKey || e.ctrlKey || e.key.length === 1 || e.key === "Backspace" || e.key === "Delete") e.preventDefault();
+        return;
+      }
       if (
         home ||
         overview ||
@@ -1459,7 +1567,7 @@ function App() {
         {
           "--left-width": leftWidth + "px",
           "--right-width": `${rightWidth}px`,
-          "--timeline-height": `${timelineHeight}px`,
+          "--timeline-height": `${layout.compact ? COMPACT_TIMELINE : timelineHeight}px`,
         } as React.CSSProperties
       }
     >
@@ -1575,6 +1683,37 @@ function App() {
             <span className="saved" role="status">{state.busy}</span>
           )}
           {beside?.active && beside.hostVisible && <BesideMenu beside={beside} send={send} />}
+          {p && !home && !overview && !record && (
+            <div className="view-more panels-menu">
+              <button className="home-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={panelsMenu}
+                data-tip="Show or hide panels" data-more="Transcript, side panel and timeline"
+                onClick={() => setPanelsMenu(!panelsMenu)}>
+                <Icon name="panels" size={14} /><span>Panels</span>
+                <svg className="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m3 4.5 3 3 3-3" /></svg>
+              </button>
+              {panelsMenu && (() => {
+                const on = { transcript: !transcriptFolded, side: narrow ? drawer : layout.side, timeline: layout.timeline, big: !!layout.big };
+                const row = (act: "transcript" | "side" | "timeline" | "big" | "reset", icon: string, name: string, key?: string, sub?: string) => (
+                  <button role={act === "reset" ? "menuitem" : "menuitemcheckbox"} aria-checked={act === "reset" ? undefined : on[act]} onClick={() => panelsAction(act)}>
+                    <Icon name={icon} size={16} />
+                    <span className="pm-text"><span>{name}</span>{sub && <small>{sub}</small>}</span>
+                    {key && <kbd>{key}</kbd>}
+                    <span className="pm-check" aria-hidden="true">{act !== "reset" && on[act] && <Icon name="panelCheck" size={14} />}</span>
+                  </button>
+                );
+                return (
+                  <div className="clip-options-menu panels-list" role="menu" aria-label="Panels">
+                    {row("transcript", "panelTranscript", "Transcript", "⌘T")}
+                    {row("side", "panelSide", "Side panel")}
+                    {row("timeline", "panelTimeline", "Timeline")}
+                    <hr />
+                    {row("big", "panelBig", "Big preview", undefined, "Hide both panels, small timeline")}
+                    {row("reset", "panelReset", "Reset layout", undefined, "Show everything at default sizes")}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
           {p && (
             <div className="project-view-tabs">
               <button
@@ -1662,7 +1801,7 @@ function App() {
             narrow={narrow}
           />
         )}
-        <div className="document-area">
+        <div className={"document-area" + (layout.timeline ? "" : " timeline-hidden")}>
           {error && (
             <div className="error" role="alert">
               <span>{error}</span>
@@ -1764,7 +1903,7 @@ function App() {
             />
           )}
           <div
-            className={"editor-body"+(transcriptFolded?" transcript-collapsed":"")+(narrow&&drawer?" drawer-open":"")+(narrow&&!transcriptFolded?" transcript-drawer":"")+(expanded?" expand-"+expanded:"")}
+            className={"editor-body"+(transcriptFolded?" transcript-collapsed":"")+(!narrow&&!layout.side?" side-closed":"")+(narrow&&drawer?" drawer-open":"")+(narrow&&!transcriptFolded?" transcript-drawer":"")+(expanded?" expand-"+expanded:"")}
             onKeyDown={(e)=>{if(e.key!=="Escape")return;if(expanded)setExpanded("");else if(narrow)closePanels();}}
             style={{ display: home || overview ? "none" : undefined }}
           >
@@ -1777,7 +1916,7 @@ function App() {
                     <button
                       data-rail={label}
                       className={why ? "rail-off" : undefined}
-                      aria-pressed={right === id && (!narrow || drawer)}
+                      aria-pressed={right === id && (narrow ? drawer : layout.side) && expanded !== "viewer" && expanded !== "transcript"}
                       aria-label={label}
                       aria-keyshortcuts={`Meta+${index + 1}`}
                       data-shortcut={key}
@@ -1802,7 +1941,7 @@ function App() {
             </nav>
             {railTip && (
               <div className="rail-tip" role="tooltip" style={railTip.bottom !== undefined ? { left: railTip.x, bottom: railTip.bottom } : { left: railTip.x, top: railTip.y }}>
-                <b>{railTip.label}</b>{railTip.key && <> <kbd>{railTip.key}</kbd></>}
+                <b>{railTip.label}</b>{railTip.key && railTip.key.split(" ").map((k) => <React.Fragment key={k}> <kbd>{k}</kbd></React.Fragment>)}
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
             )}
@@ -1813,17 +1952,22 @@ function App() {
               onTogglePlayback={()=>setPlaying(v=>!v)} onPausePlayback={()=>setPlaying(false)}
               onRangeSelect={range=>{setRangeIn(null);setTranscriptRange(range);}}
               timelineRange={markRange}/>
-            {!transcriptFolded && <Splitter
+            <Splitter
               label="Transcript panel width"
               reverse
               value={leftWidth}
-              min={210}
+              min={TRANSCRIPT_MIN}
               max={Math.min(420, window.innerWidth - rightWidth - 350)}
               onChange={(v) => {
                 setLeftWidth(v);
                 localStorage.setItem("leftWidth", String(v));
               }}
-            />}
+              snap={{
+                closed: transcriptFolded,
+                drag: (start, delta, closed) => dragWidth(start, delta, TRANSCRIPT_MIN, Math.min(420, window.innerWidth - rightWidth - 350), closed),
+                onSnap: (closed) => foldTranscript(closed),
+              }}
+            />
             <main className="viewer">
               {onScreenAgent && (
                 <AgentBar
@@ -1837,10 +1981,6 @@ function App() {
                 />
               )}
               <div className="viewer-toolbar">
-                <div>
-                  <span className="breadcrumb">PROJECT</span>
-                  <span>{p ? "Edit" : "Welcome"}</span>
-                </div>
                 <div>
                   <button
                     className={review ? "selected-tool" : ""}
@@ -1890,10 +2030,10 @@ function App() {
                       transportPlaying={playing}
                       previewRate={previewRate}
                       selected={selected}
-                      disabled={review || playing || busy}
+                      disabled={review || playing || busy || fullScreen}
                       patch={patchVisual}
                       select={(id) => {
-                        if (review) return;
+                        if (review || fullScreen) return;
                         setSelected(id); setMulti([]); setWords([]);
                         // Screen/camera are placed by Layout; graphics and overlays are edited in Clip.
                         const c = p.clips.find((c) => c.id === id);
@@ -1923,6 +2063,11 @@ function App() {
                     </button>
                     <small>Your files stay in a folder you choose.</small>
                   </div>
+                )}
+                {fullScreen && p && (
+                  <FullscreenControls host={well.current} clock={clock} total={total} playing={playing} rate={previewRate} timecode={timecode}
+                    onPlay={() => { if (now() >= total) setTime(0); setPlaying((v) => !v); }}
+                    onStart={() => seek(0)} onSeek={seek} onRate={setPreviewRate} onExit={toggleFullScreen} />
                 )}
               </div>
               <div className="transport">
@@ -1969,24 +2114,33 @@ function App() {
                     </option>
                   ))}
                 </select>
+                <button className="fs-open" aria-label="Full screen" data-tip="Full screen" data-keys="Cmd Ctrl F"
+                  disabled={!p?.clips.length} onClick={toggleFullScreen}>
+                  {fullScreenIcon(16)}
+                </button>
               </div>
             </main>
               <Splitter
                 label="Layout panel width"
                 value={rightWidth}
-                min={230}
+                min={SIDE_MIN}
                 max={Math.min(400, window.innerWidth - leftWidth - 350)}
                 onChange={(v) => {
                   setRightWidth(v);
                   localStorage.setItem("rightWidth", String(v));
+                }}
+                snap={{
+                  closed: !layout.side,
+                  drag: (start, delta, closed) => dragWidth(start, delta, SIDE_MIN, Math.min(400, window.innerWidth - leftWidth - 350), closed),
+                  onSnap: (closed) => { if (closed) closeSide(); else setLayout((l) => ({ ...openSide(l), big: null })); },
                 }}
               />
             <aside
               className="inspector"
               ref={inspectorRef}
             >
-              {right === "review" && expandButton("panel")}
-              <PanelExpand.Provider value={expandButton("panel")}>
+              {right === "review" && <span className="inspector-head-end">{closeButton}{expandButton("panel")}</span>}
+              <PanelExpand.Provider value={<>{closeButton}{expandButton("panel")}</>}>
               {right === "properties" &&
                 (selectedCaption ? (
                   <Panel title="Clip" chip="Caption" key={selectedCaption.id}>
@@ -2451,7 +2605,7 @@ function App() {
           {!home && !overview && (
             <Splitter
               label="Timeline height"
-              value={timelineHeight}
+              value={layout.compact ? COMPACT_TIMELINE : timelineHeight}
               min={160}
               max={Math.min(500, window.innerHeight - 370)}
               vertical
@@ -2460,10 +2614,15 @@ function App() {
                 setTimelineHeight(v);
                 localStorage.setItem("timelineHeight", String(v));
               }}
+              snap={{
+                closed: layout.compact,
+                drag: (start, delta, compact) => dragTimeline(start, delta, Math.min(500, window.innerHeight - 370), compact),
+                onSnap: (compact) => setLayout((l) => ({ ...l, compact, big: null })),
+              }}
             />
           )}
           <section
-            className={`timeline tool-${timelineTool} ${compactTimeline ? "timeline-compact" : ""}`}
+            className={`timeline tool-${timelineTool} ${compactTimeline ? "timeline-compact" : ""}${layout.compact ? " tl-compact" : ""}`}
             ref={timelineRef}
             tabIndex={0}
             onMouseDownCapture={(e) => {
@@ -2691,7 +2850,7 @@ function App() {
                   )
                   .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
                     <div
-                      className={`track track-${track.kind} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
+                      className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
                       key={`${track.id}-${rowIndex}`}
                       data-track-id={track.id}
                       onContextMenu={(e) => {

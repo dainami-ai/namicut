@@ -23,6 +23,7 @@ import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRo
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
+import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
@@ -130,6 +131,7 @@ import {
   screen,
   systemPreferences,
   safeStorage,
+  Menu,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
 import { promises as fs, rmSync } from "node:fs";
@@ -3368,9 +3370,14 @@ app.whenReady().then(async () => {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
-  win.webContents.session.setPermissionRequestHandler((_w, _p, cb) =>
-    cb(false),
+  // Only full screen (Publish/Library/Page videos' ⤢ and the editor's full screen video); everything else stays denied.
+  win.webContents.session.setPermissionRequestHandler((_w, permission, cb) =>
+    cb(allowPagePermission(permission)),
   );
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.name, () => {
+    // A real menu click counts as a user gesture, so the page may go full screen.
+    if (win && !win.isDestroyed()) void win.webContents.executeJavaScript('window.dispatchEvent(new Event("namicut:fullscreen-video"))', true);
+  }) as Electron.MenuItemConstructorOptions[]));
   ipcMain.handle("nami:call", (event, method, args) => {
     if (
       event.sender !== win.webContents ||

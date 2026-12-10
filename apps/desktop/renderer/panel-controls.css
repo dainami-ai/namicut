@@ -315,7 +315,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .transcript-heading { box-sizing: border-box; height: 44px; min-height: 44px; }
 .editor-theme .transcript-heading h2 { font-size: 11px; font-weight: 650; letter-spacing: .7px; text-transform: uppercase; color: #bdbdc5; }
 .editor-theme .box-expand, .editor-theme .inspector .pc-head-end .box-expand, .editor-theme .transcript-heading .box-expand { width: 28px; height: 28px; min-height: 0 !important; min-width: 0; }
-/* M11 — the right-hand toolbar group stays on the right when "Edit" hides. */
+/* M11 — the toolbar buttons stay on the right. */
 .editor-theme .viewer-toolbar > div:last-child { margin-left: auto; }
 /* N1 — skip to start: a 30×30 SVG button like Play. */
 .editor-theme .transport .playback button.skip-start { box-sizing: border-box; width: 30px; height: 30px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
