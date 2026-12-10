@@ -281,6 +281,7 @@ export function RecordingStudio({
     ...(sources?.windows || []).map((s: any) => ({ ...s, kind: "window" })),
   ];
 
+  const sourceError = previewError || failure || (screenOn && sources?.desktopError);
   if (!open) return null;
   return (
     <div className="modal-backdrop studio-backdrop">
@@ -362,9 +363,9 @@ export function RecordingStudio({
                   </select>
                 </div>
                 </>}
-                {(previewError || failure) && (
+                {sourceError && (
                   <div role="alert" className="st-error">
-                    <span>{previewError || failure}</span>
+                    <span>{sourceError}</span>
                     <button onClick={() => { setEpoch((v) => v + 1); void refresh(); }}>Retry</button>
                   </div>
                 )}

@@ -152,6 +152,7 @@ export async function pickDesktop(
   sources: any,
   mode: string,
 ): Promise<any> {
+  if (!sources.displays?.length) throw new Error(sources.desktopError || "No display is available. Check Screen Recording permission and try again.");
   if (overlays.size) throw new Error("Finish the current selection");
   main.hide();
   return new Promise((resolve) => {

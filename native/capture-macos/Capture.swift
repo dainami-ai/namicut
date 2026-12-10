@@ -30,6 +30,24 @@ func cleanupWithinTwoSeconds(_ operation: (@escaping () -> Void) -> Void) async 
     }
 }
 
+@available(macOS 12.3, *)
+func desktopSources(within seconds: Double) async throws -> SCShareableContent {
+    try await withCheckedThrowingContinuation { continuation in
+        let gate = CompletionGate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+            gate.once { continuation.resume(throwing: CaptureError(message: "macOS did not return the screen sources. Try again or choose a camera.")) }
+        }
+        // Native regression fixture for a screen service that never invokes its callback.
+        if ProcessInfo.processInfo.environment["NAMI_CAPTURE_TEST_HANG_DISCOVERY"] == "1" { return }
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
+            gate.once {
+                if let content { continuation.resume(returning: content) }
+                else { continuation.resume(throwing: error ?? CaptureError(message: "Screen sources are unavailable.")) }
+            }
+        }
+    }
+}
+
 enum StreamStart { case started, failed(Error), timedOut }
 /// ScreenCaptureKit can leave startCapture unanswered (seen for system audio when the
 /// launching app's capture permission is pending). Never wait for it unbounded.
@@ -482,10 +500,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     var fixedWarnings: Set<String> = []
     var systemAudioError: String?
     /// Recording carries on without system sound; the user sees why.
-    func systemAudioUnavailable(_ audio: SCStream, reason: String) {
+    func systemAudioUnavailable(_ audio: SCStream?, reason: String) {
         sinks.removeValue(forKey: "system-audio.m4a")
         systemAudioError = reason
-        Task { _ = await cleanupWithinTwoSeconds { done in audio.stopCapture { _ in done() } } }
+        if let audio { Task { _ = await cleanupWithinTwoSeconds { done in audio.stopCapture { _ in done() } } } }
         queue.sync {
             fixedWarnings.insert("systemAudioUnavailable"); activeWarnings.insert("systemAudioUnavailable")
             warningLog.append(["code": "systemAudioUnavailable", "active": true, "t": 0, "reason": reason])
@@ -521,8 +539,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         let systemAudio = c["systemAudio"] as? Bool ?? false
         var content: SCShareableContent?
         if screenEnabled || systemAudio {
-            do { content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
-            catch { if screenEnabled { throw error } }
+            do { content = try await desktopSources(within: screenEnabled ? 10 : 3) }
+            catch {
+                if screenEnabled { throw error }
+                systemAudioError = error.localizedDescription
+            }
         }
         let identifier = c["sourceId"] as? Int ?? 0
         stage("Configuring capture streams")
@@ -636,8 +657,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             }
         }
         else if systemAudio {
-            systemAudioError = "Screen recording permission is required for system sound."
-            emit(["event":"warning", "code":"systemAudioUnavailable", "active":true, "message":systemAudioError!])
+            systemAudioUnavailable(nil, reason: systemAudioError ?? "Screen recording permission is required for system sound.")
         }
         if let filter {
             let s = SCStream(filter: filter, configuration: config, delegate: self)
@@ -872,15 +892,22 @@ func readTextLines() {
     if CommandLine.arguments.contains("permissions") { emit(["screen": CGPreflightScreenCaptureAccess(), "camera": AVCaptureDevice.authorizationStatus(for: .video).rawValue, "microphone": AVCaptureDevice.authorizationStatus(for: .audio).rawValue]); return }
     if CommandLine.arguments.contains("sources") {
         do {
-            let content = (CGPreflightScreenCaptureAccess() || CommandLine.arguments.contains("--request-screen")) ?
-                try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) : nil
+            let requestScreen = CommandLine.arguments.contains("--request-screen")
+            var content: SCShareableContent?
+            var desktopError: String?
+            if requestScreen || CGPreflightScreenCaptureAccess() {
+                do { content = try await desktopSources(within: requestScreen ? 30 : 3) }
+                catch { desktopError = error.localizedDescription }
+            }
             let displays = (content?.displays ?? []).map { ["id": Int($0.displayID), "name": "Display \($0.displayID)", "width": $0.width, "height": $0.height, "x": $0.frame.minX, "y": $0.frame.minY, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height] as [String: Any] }
             let stacking = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).enumerated().reduce(into: [Int: Int]()) { result, pair in if let id = pair.element[kCGWindowNumber as String] as? Int { result[id] = pair.offset } }
             let windows = (content?.windows ?? []).sorted { (stacking[Int($0.windowID)] ?? Int.max) < (stacking[Int($1.windowID)] ?? Int.max) }.filter { $0.windowLayer == 0 && $0.owningApplication != nil && !($0.title ?? "").isEmpty && $0.frame.width > 50 && $0.frame.height > 50 }.map { ["id": Int($0.windowID), "name": "\($0.owningApplication?.applicationName ?? "") · \($0.title ?? "Window")", "x": $0.frame.minX, "y": $0.frame.minY, "pid": Int($0.owningApplication?.processID ?? -1), "width": $0.frame.width, "height": $0.frame.height, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height, "pixelScale": Double(SCContentFilter(desktopIndependentWindow: $0).pointPixelScale)] as [String: Any] }
             let cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
             let microphones = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
             let applications = (content?.applications ?? []).filter { !$0.applicationName.isEmpty }.map { ["pid": Int($0.processID), "name": $0.applicationName, "bundleId": $0.bundleIdentifier] as [String: Any] }
-            emit(["displays": displays, "windows": windows, "cameras": cameras, "microphones": microphones, "applications": applications])
+            var result: [String: Any] = ["displays": displays, "windows": windows, "cameras": cameras, "microphones": microphones, "applications": applications]
+            if let desktopError { result["desktopError"] = desktopError }
+            emit(result)
         }
         return
     }
