@@ -89,11 +89,32 @@ export function Splitter({
   );
 }
 const peaksCache = new Map<string, Promise<number[]>>();
+const MAX_WAVEFORM_CANVAS_PX = 4096;
 /** Peak indexes under the 2 px column at x. */
 export function waveformSpan(x: number, width: number, start: number, duration: number, sourceDuration: number, count: number): [number, number] {
   const from = Math.max(0, Math.floor(((start + (duration * x) / width) / sourceDuration) * count));
   const to = Math.min(count, Math.ceil(((start + (duration * (x + 2)) / width) / sourceDuration) * count));
   return [from, Math.max(from + (from < count ? 1 : 0), to)];
+}
+/** Visible horizontal slice of a clip inside the timeline viewport, capped below Chromium's Retina canvas limit. */
+export function waveformVisibleSlice(
+  clipLeft: number,
+  clipWidth: number,
+  scrollLeft?: number,
+  viewportWidth?: number,
+  pad = 160,
+): { offset: number; width: number } {
+  const total = Math.max(0, Math.ceil(clipWidth));
+  if (!total) return { offset: 0, width: 0 };
+  if (scrollLeft === undefined || viewportWidth === undefined) {
+    return { offset: 0, width: Math.min(total, MAX_WAVEFORM_CANVAS_PX) };
+  }
+  const visStart = Math.max(0, scrollLeft - pad);
+  const visEnd = scrollLeft + Math.max(200, viewportWidth) + pad;
+  const start = Math.max(0, Math.floor(visStart - clipLeft));
+  const end = Math.min(total, Math.ceil(visEnd - clipLeft));
+  const width = Math.max(0, Math.min(end - start, MAX_WAVEFORM_CANVAS_PX));
+  return { offset: start, width };
 }
 /** Bar height: loud speech fills the lane, quiet noise stays a flat line (below ~4% of the loudest peak draws nothing). */
 export function waveformHeight(peak: number, maximum: number, room: number) {
@@ -105,16 +126,25 @@ export function Waveform({
   sourceDuration,
   start,
   duration,
+  clipLeft,
+  clipWidth,
+  scrollLeft,
+  viewportWidth,
 }: {
   assetId: string;
   sourceDuration: number;
   start: number;
   duration: number;
+  clipLeft?: number;
+  clipWidth?: number;
+  scrollLeft?: number;
+  viewportWidth?: number;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<number[]>([]);
   const [box, setBox] = useState({ width: 0, height: 0 });
-  const width = box.width;
+  const totalWidth = clipWidth ?? box.width;
+  const slice = waveformVisibleSlice(clipLeft ?? 0, totalWidth, scrollLeft, viewportWidth);
   const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -143,32 +173,37 @@ export function Waveform({
   }, []);
   useEffect(() => {
     const c = canvas.current;
-    if (!c || !width) return;
-    // Draw at the size the lane shows (no squashing), in the colour the lane's CSS picks: dark on yellow clips,
-    // light on dark ones. A hairline marks the middle so silence reads as obviously flat.
+    if (!c || !totalWidth || !slice.width) {
+      if (c && !slice.width) c.width = 0;
+      return;
+    }
+    // Draw only the visible slice at the size the lane shows (no squashing, never exceeding Retina canvas limits).
+    // A hairline marks the middle so silence reads as obviously flat.
     const height = Math.max(8, box.height || 38), ratio = devicePixelRatio || 1;
-    c.width = Math.ceil(width * ratio);
+    c.width = Math.ceil(slice.width * ratio);
     c.height = Math.ceil(height * ratio);
     const ctx = c.getContext("2d")!;
     ctx.scale(ratio, ratio);
-    ctx.clearRect(0, 0, width, height);
+    ctx.clearRect(0, 0, slice.width, height);
     ctx.fillStyle = getComputedStyle(c).color || "#f0e4d7";
     const mid = height / 2, room = height - 2;
-    if (peaks.length) { ctx.globalAlpha = 0.45; ctx.fillRect(0, mid - 0.5, width, 1); ctx.globalAlpha = 1; }
+    if (peaks.length) { ctx.globalAlpha = 0.45; ctx.fillRect(0, mid - 0.5, slice.width, 1); ctx.globalAlpha = 1; }
     const maximum = peaks.reduce((m, p) => Math.max(m, p), 0.001);
-    for (let x = 0; x < width; x += 2) {
-      const [from, to] = waveformSpan(x, width, start, duration, sourceDuration, peaks.length);
+    const firstBar = slice.offset % 2 === 0 ? 0 : 1;
+    for (let x = firstBar; x < slice.width; x += 2) {
+      const [from, to] = waveformSpan(slice.offset + x, totalWidth, start, duration, sourceDuration, peaks.length);
       let peak = 0;
       for (let i = from; i < to; i++) peak = Math.max(peak, peaks[i]);
       const h = waveformHeight(peak, maximum, room);
       if (h > 0) ctx.fillRect(x, mid - h / 2, 1.5, h);
     }
-  }, [width, box.height, peaks, start, duration, sourceDuration]);
+  }, [totalWidth, slice.offset, slice.width, box.height, peaks, start, duration, sourceDuration]);
   return (
     <>
       <canvas
         ref={canvas}
         className="real-waveform"
+        style={clipWidth !== undefined ? { left: slice.offset, width: Math.max(1, slice.width), visibility: slice.width ? "visible" : "hidden" } : undefined}
         aria-label={
           failure
             ? "Waveform unavailable"

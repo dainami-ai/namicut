@@ -368,9 +368,9 @@ test("audio envelopes measure source samples and cache without changing media", 
     ]);
     const before = await readFile(file),
       peaks = await waveform(file, folder, ticks(2));
-    assert.equal(peaks.length, 160);
-    assert.ok(peaks.slice(0, 75).every((v) => v === 0));
-    assert.ok(peaks.slice(85).some((v) => v > 0.4));
+    assert.equal(peaks.length, 400);
+    assert.ok(peaks.slice(0, 190).every((v) => v === 0));
+    assert.ok(peaks.slice(210).some((v) => v > 0.4));
     assert.deepEqual(await waveform(file, folder, ticks(2)), peaks);
     assert.deepEqual(await readFile(file), before);
   } finally {

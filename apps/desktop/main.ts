@@ -174,6 +174,11 @@ import { verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
 
 import { waveform } from "../../packages/project-core/waveform";
+import {
+  TranscriptionQueue,
+  takeSpeechAssets,
+  cameraImportSpeechAssets,
+} from "./transcription-queue";
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { speechMatch } from "../../packages/project-core/replace-media";
 // Development/review profiles can be isolated from the user's normal app.
@@ -254,6 +259,43 @@ indexer.onEvent((projectId, index) => emit({ type: "materials", projectId, index
 async function viewFor(projectId: string) {
   if (typeof projectId !== "string" || !projectId) throw new Error("Open a project first");
   return store.sessions.some((s) => s.id === projectId) ? store.view(projectId) : store.load(projectId);
+}
+const transcriptionPrefsFile = () => path.join(app.getPath("userData"), "transcription-prefs.json");
+async function readTranscriptionPrefs(): Promise<{ autoTranscribe: boolean }> {
+  try {
+    const raw = JSON.parse(await fs.readFile(transcriptionPrefsFile(), "utf8"));
+    return { autoTranscribe: raw?.autoTranscribe !== false };
+  } catch {
+    return { autoTranscribe: true };
+  }
+}
+async function writeTranscriptionPrefs(next: { autoTranscribe: boolean }) {
+  const value = { autoTranscribe: next.autoTranscribe !== false };
+  await atomic(transcriptionPrefsFile(), value);
+  emit({ type: "transcriptionPrefs", prefs: value });
+  return value;
+}
+const transcriptionQueue = new TranscriptionQueue({
+  viewFor,
+  resolveModel: async (preferred, strict) => {
+    if (strict && preferred) {
+      const ready = (await modelStatus()).models.find((m) => m.id === preferred && m.ready);
+      return ready ? ready.id : null;
+    }
+    return installedModel(preferred);
+  },
+  transcribe: transcribeLocal,
+  cancelCurrent: cancelTranscription,
+  emit: (e) => emit(e),
+  onCommit: (projectId) => {
+    if (store.project?.id === projectId) store.onChange();
+  },
+});
+async function maybeAutoTranscribe(projectId: string, assetIds: string[]) {
+  if (!assetIds.length) return;
+  const prefs = await readTranscriptionPrefs();
+  if (!prefs.autoTranscribe) return;
+  await transcriptionQueue.enqueue(projectId, assetIds, { onlyMissing: true, auto: true }).catch(() => {});
 }
 /** Local transcription of one asset, committed as one undo step (the editor's Transcribe and the film card). */
 async function transcribeAsset(view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void, strict = false) {
@@ -1748,8 +1790,40 @@ async function dispatch(
       return downloadModel(a.id, emit);
     case "transcriptionCancel":
       if (agent) throw new Error("Cancel in the app");
+      transcriptionQueue.cancel(store.project?.id);
       cancelTranscription();
       return true;
+    case "transcriptionEnqueue": {
+      if (agent) throw new Error("Run transcription in the editor");
+      if (!store.project) throw new Error("Open a project");
+      const assetIds = Array.isArray(a?.assetIds)
+        ? a.assetIds.filter((id: unknown): id is string => typeof id === "string" && !!id)
+        : typeof a?.assetId === "string" && a.assetId
+          ? [a.assetId]
+          : [];
+      return transcriptionQueue.enqueue(store.project.id, assetIds, {
+        modelId: typeof a?.modelId === "string" ? a.modelId : undefined,
+        onlyMissing: a?.onlyMissing === true,
+      });
+    }
+    case "transcriptionQueueStatus":
+      if (agent) throw new Error("Manage transcription in the app");
+      return transcriptionQueue.status(
+        typeof a?.projectId === "string" ? a.projectId : store.project?.id,
+      );
+    case "transcriptionQueueCancel":
+      if (agent) throw new Error("Cancel in the app");
+      transcriptionQueue.cancel(
+        typeof a?.projectId === "string" ? a.projectId : store.project?.id,
+        typeof a?.assetId === "string" ? a.assetId : undefined,
+      );
+      return transcriptionQueue.status(store.project?.id);
+    case "transcriptionPrefs":
+      if (agent) throw new Error("Manage preferences in the app");
+      if (typeof a?.autoTranscribe === "boolean") {
+        return writeTranscriptionPrefs({ autoTranscribe: a.autoTranscribe });
+      }
+      return readTranscriptionPrefs();
     case "layouts": {
       const file = path.join(store.root, ".nami-editor/layouts.json");
       if (!(await fs.lstat(file).catch(() => null))) return [];
@@ -2349,9 +2423,15 @@ async function dispatch(
       if (a.start !== undefined && (!Number.isSafeInteger(a.start) || a.start < 0)) throw new Error("start must be timeline microseconds");
       if (a.trackId !== undefined && !["video", "camera"].includes(a.trackId)) throw new Error("trackId must be video or camera");
       const placement = agent ? (a.start === undefined ? { insert: false } : { start: a.start, ...(a.trackId ? { trackId: a.trackId } : {}) }) : {};
+      const beforeIds = new Set((store.project?.assets ?? []).map((x) => x.id));
       await job(store, "Importing media…", () =>
         store.importFiles(files, a.revision, { trusted: !agent, mode:a.mode, ...placement }),
       );
+      if (!agent && store.project) {
+        const addedIds = store.project.assets.map((x) => x.id).filter((id) => !beforeIds.has(id));
+        const autoIds = cameraImportSpeechAssets(store.project, addedIds);
+        void maybeAutoTranscribe(store.project.id, autoIds);
+      }
       return state(store);
     }
     case "motionFile": {
@@ -2674,6 +2754,9 @@ async function dispatch(
               const saved = recording.project?.takes.at(-1);
               // A first recording becomes the Page's filmed video.
               await materials.filmFromTake(recording, saved?.id).catch(() => {});
+              if (recording.project && saved) {
+                void maybeAutoTranscribe(recording.project.id, takeSpeechAssets(recording.project, saved));
+              }
               const last = recording.project?.clips
                 .filter((c) => files.includes(c.name))
                 .at(-1);

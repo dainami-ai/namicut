@@ -1,115 +1,258 @@
 import React, { useEffect, useRef, useState } from "react";
-type LocalModel = { id: string; name: string; ready: boolean; mb: number };
-export function SpeechTimingCheck({ assetIds, missing, busy, send }: {
-  assetIds: string[]; missing: boolean; busy: boolean;
-  send: (method: string, args?: any) => Promise<any>;
-}) {
-  const [working, setWorking] = useState(false);
-  return <button className="speech-timing-action" title={missing ? "Detect speech and align words to the selected audio" : "Recheck word alignment; preserve your text corrections"} disabled={busy || working || !assetIds.length} onClick={async () => {
-      setWorking(true);
-      try { for (const assetId of assetIds) if (await send("repairTranscript", { assetId, modelId: localStorage.getItem("transcription-model") || undefined }) === null) break; }
-      finally { setWorking(false); }
-    }}>{working ? "Checking…" : "Check speech timing"}</button>;
-}
-export function TranscriptionTools({
-  assetIds,
-  busy,
-  send,
-}: {
-  assetIds: string[];
-  busy: boolean;
-  send: (method: string, args?: any) => Promise<any>;
-}) {
-  const [models, setModels] = useState<LocalModel[]>([]),
-    [model, setModel] = useState(
-      localStorage.getItem("transcription-model") || "small",
-    ),
-    [progress, setProgress] = useState<any>(null),
-    [working, setWorking] = useState(false),
-    [batch, setBatch] = useState<{ current: number; total: number } | null>(
-      null,
-    ),
-    [cancelling, setCancelling] = useState(false);
-  const cancelled = useRef(false),
-    mounted = useRef(true);
-  async function refresh() {
+
+export type LocalModel = { id: string; name: string; ready: boolean; mb: number };
+
+export type TranscriptionQueueState = {
+  active: {
+    projectId: string;
+    assetId: string;
+    name: string;
+    message: string;
+    percent: number;
+  } | null;
+  queued: { projectId: string; assetId: string; name: string }[];
+  errors: Record<string, string>;
+};
+
+export const EMPTY_QUEUE: TranscriptionQueueState = {
+  active: null,
+  queued: [],
+  errors: {},
+};
+
+export function useTranscriptionState(
+  projectId: string | undefined,
+  send: (method: string, args?: any) => Promise<any>,
+) {
+  const [queue, setQueue] = useState<TranscriptionQueueState>(EMPTY_QUEUE);
+  const [autoTranscribe, setAutoTranscribeState] = useState(true);
+  const [models, setModels] = useState<LocalModel[]>([]);
+  const [model, setModelState] = useState(
+    localStorage.getItem("transcription-model") || "small",
+  );
+  const [downloadProgress, setDownloadProgress] = useState<{
+    id: string;
+    message: string;
+    percent?: number;
+  } | null>(null);
+  const mounted = useRef(true);
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+
+  async function refreshModels() {
     const v = await send("models");
     if (v && mounted.current) {
-      setModels(v.models);
-      setProgress(v.progress);
-      setModel((current) =>
-        v.models.some((m: LocalModel) => m.id === current) ? current : "small",
+      setModels(v.models || []);
+      setDownloadProgress(v.progress || null);
+      setModelState((current) =>
+        (v.models || []).some((m: LocalModel) => m.id === current) ? current : "small",
       );
     }
   }
+
+  async function refreshQueue(pid = projectIdRef.current) {
+    if (!pid) {
+      setQueue(EMPTY_QUEUE);
+      return;
+    }
+    const status = await send("transcriptionQueueStatus", { projectId: pid });
+    if (status && mounted.current && projectIdRef.current === pid) {
+      setQueue(status);
+    }
+  }
+
+  async function refreshPrefs() {
+    const prefs = await send("transcriptionPrefs");
+    if (prefs && mounted.current && typeof prefs.autoTranscribe === "boolean") {
+      setAutoTranscribeState(prefs.autoTranscribe);
+    }
+  }
+
   useEffect(() => {
     mounted.current = true;
-    void refresh();
-    const unsubscribe = window.nami.subscribe((e) => {
+    void refreshModels();
+    void refreshPrefs();
+    const unsubscribe = window.nami.subscribe((e: any) => {
+      if (!mounted.current) return;
       if (e.type === "transcription") {
-        setProgress(e.progress);
-        if (!e.progress) void refresh();
+        setDownloadProgress(e.progress || null);
+        if (!e.progress) void refreshModels();
+      } else if (e.type === "transcriptionQueue") {
+        if (!e.projectId || e.projectId === projectIdRef.current) {
+          setQueue(e.queue || EMPTY_QUEUE);
+        }
+      } else if (e.type === "transcriptionPrefs" && typeof e.prefs?.autoTranscribe === "boolean") {
+        setAutoTranscribeState(e.prefs.autoTranscribe);
       }
     });
     return () => {
       mounted.current = false;
-      cancelled.current = true;
       unsubscribe();
     };
   }, []);
-  const selected = models.find((m) => m.id === model),
-    ready = selected?.ready;
-  const ids = [...new Set(assetIds.filter(Boolean))];
-  const description = (m: LocalModel) =>
-    `Whisper ${m.id} · ${m.id.endsWith(".en") ? "English only" : "Multilingual, automatically detects the spoken language"} · Runs locally on this Mac`;
-  async function start() {
-    if (working) return;
-    cancelled.current = false;
-    setCancelling(false);
-    setWorking(true);
-    try {
-      if (!ready) {
-        const result = await send("modelDownload", { id: model });
-        if (result !== null && !cancelled.current) await refresh();
-      } else {
-        for (let i = 0; i < ids.length; i++) {
-          if (cancelled.current || !mounted.current) break;
-          setBatch({ current: i + 1, total: ids.length });
-          const result = await send("transcribe", {
-            assetId: ids[i],
-            modelId: model,
-          });
-          if (result === null || cancelled.current) break;
-        }
-      }
-    } finally {
-      if (mounted.current) {
-        setWorking(false);
-        setBatch(null);
-        setCancelling(false);
-      }
+
+  useEffect(() => {
+    void refreshQueue(projectId);
+  }, [projectId]);
+
+  function setModel(next: string) {
+    setModelState(next);
+    localStorage.setItem("transcription-model", next);
+  }
+
+  async function setAutoTranscribe(next: boolean) {
+    setAutoTranscribeState(next);
+    const updated = await send("transcriptionPrefs", { autoTranscribe: next });
+    if (updated && mounted.current && typeof updated.autoTranscribe === "boolean") {
+      setAutoTranscribeState(updated.autoTranscribe);
     }
   }
+
+  async function downloadSelectedModel() {
+    const result = await send("modelDownload", { id: model });
+    if (result !== null && mounted.current) await refreshModels();
+  }
+
+  async function enqueue(
+    assetIds: string[],
+    opts: { onlyMissing?: boolean; modelId?: string } = {},
+  ) {
+    const ids = [...new Set(assetIds.filter(Boolean))];
+    if (!ids.length) return null;
+    const chosen = opts.modelId || model;
+    const result = await send("transcriptionEnqueue", {
+      assetIds: ids,
+      modelId: chosen,
+      onlyMissing: opts.onlyMissing === true,
+    });
+    if (result?.snapshot && mounted.current) {
+      setQueue(result.snapshot);
+    }
+    return result;
+  }
+
+  async function cancel(assetId?: string) {
+    const result = await send("transcriptionQueueCancel", {
+      projectId: projectIdRef.current,
+      ...(assetId ? { assetId } : {}),
+    });
+    if (result && mounted.current) setQueue(result);
+  }
+
+  const selectedModel = models.find((m) => m.id === model);
+  const modelReady = !!selectedModel?.ready;
+
+  return {
+    queue,
+    autoTranscribe,
+    setAutoTranscribe,
+    models,
+    model,
+    setModel,
+    selectedModel,
+    modelReady,
+    downloadProgress,
+    downloadSelectedModel,
+    enqueue,
+    cancel,
+    refreshModels,
+  };
+}
+
+export function SpeechTimingCheck({
+  assetIds,
+  missing,
+  busy,
+  send,
+}: {
+  assetIds: string[];
+  missing: boolean;
+  busy: boolean;
+  send: (method: string, args?: any) => Promise<any>;
+}) {
+  const [working, setWorking] = useState(false);
+  return (
+    <button
+      className="speech-timing-action"
+      title={
+        missing
+          ? "Detect speech and align words to the selected audio"
+          : "Recheck word alignment; preserve your text corrections"
+      }
+      disabled={busy || working || !assetIds.length}
+      onClick={async () => {
+        setWorking(true);
+        try {
+          for (const assetId of assetIds)
+            if (
+              (await send("repairTranscript", {
+                assetId,
+                modelId: localStorage.getItem("transcription-model") || undefined,
+              })) === null
+            )
+              break;
+        } finally {
+          setWorking(false);
+        }
+      }}
+    >
+      {working ? "Checking…" : "Check speech timing"}
+    </button>
+  );
+}
+
+export function TranscriptionTools({
+  assetIds,
+  missingIds,
+  busy,
+  send,
+  state,
+  onStarted,
+}: {
+  assetIds: string[];
+  missingIds?: string[];
+  busy: boolean;
+  send: (method: string, args?: any) => Promise<any>;
+  state?: ReturnType<typeof useTranscriptionState>;
+  onStarted?: () => void;
+}) {
+  const local = useTranscriptionState(undefined, send);
+  const ctrl = state ?? local;
+  const [downloading, setDownloading] = useState(false);
+
+  const ids = [...new Set(assetIds.filter(Boolean))];
+  const missing = [...new Set((missingIds ?? ids).filter(Boolean))];
+  const selected = ctrl.selectedModel;
+  const ready = ctrl.modelReady;
+  const progress = ctrl.downloadProgress;
+  const description = (m: LocalModel) =>
+    `Whisper ${m.id} · ${m.id.endsWith(".en") ? "English only" : "Multilingual, automatically detects the spoken language"} · Runs locally on this Mac`;
+
+  async function runDownload() {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      await ctrl.downloadSelectedModel();
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <div className="transcription-models">
       <select
         aria-label="Local transcription model"
-        title={
-          selected ? description(selected) : "Choose a local Whisper model"
-        }
-        value={model}
-        onChange={(e) => {
-          setModel(e.target.value);
-          localStorage.setItem("transcription-model", e.target.value);
-        }}
-        disabled={busy || working || !!progress}
+        title={selected ? description(selected) : "Choose a local Whisper model"}
+        value={ctrl.model}
+        onChange={(e) => ctrl.setModel(e.target.value)}
+        disabled={busy || downloading || !!progress}
       >
         {[false, true].map((english) => (
           <optgroup
             key={String(english)}
             label={english ? "English only" : "Multilingual"}
           >
-            {models
+            {ctrl.models
               .filter((m) => m.id.endsWith(".en") === english)
               .map((m) => (
                 <option key={m.id} value={m.id} title={description(m)}>
@@ -121,16 +264,17 @@ export function TranscriptionTools({
       </select>
       {selected && (
         <span className="model-installation" role="status">
-          {ready ? "Installed" : `Download: ${selected.mb} MB`}
+          {ready ? "Installed · runs in background" : `Download: ${selected.mb} MB`}
         </span>
       )}
-      {batch && (
-        <span className="transcription-batch" role="status">
-          {cancelling
-            ? "Cancelling…"
-            : `Transcribing source ${batch.current} of ${batch.total}`}
-        </span>
-      )}
+      <label className="transcript-check transcript-auto-toggle">
+        <input
+          type="checkbox"
+          checked={ctrl.autoTranscribe}
+          onChange={(e) => void ctrl.setAutoTranscribe(e.target.checked)}
+        />
+        <span>Auto-transcribe new takes</span>
+      </label>
       {progress && (
         <div className="download-progress">
           <progress max="100" value={progress.percent || 0} />
@@ -139,32 +283,47 @@ export function TranscriptionTools({
           </span>
         </div>
       )}
-      <div>
-        <button
-          className="primary"
-          disabled={
-            !selected || (ready && !ids.length) || busy || working || !!progress
-          }
-          onClick={start}
-        >
-          {ready
-            ? ids.length > 1
-              ? "Transcribe all"
-              : "Transcribe"
-            : "Download model"}
-        </button>
-        {(working || progress) && (
+      <div className="transcription-model-actions">
+        {!ready ? (
           <button
-            disabled={cancelling}
-            onClick={async () => {
-              cancelled.current = true;
-              setCancelling(true);
-              try {
-                await send("transcriptionCancel");
-              } finally {
-                if (mounted.current) setCancelling(false);
-              }
-            }}
+            className="primary"
+            disabled={!selected || busy || downloading || !!progress}
+            onClick={() => void runDownload()}
+          >
+            Download model
+          </button>
+        ) : (
+          <>
+            {missing.length > 0 && (
+              <button
+                className="primary"
+                disabled={!missing.length || !!progress}
+                onClick={async () => {
+                  await ctrl.enqueue(missing, { onlyMissing: true });
+                  onStarted?.();
+                }}
+              >
+                {missing.length > 1
+                  ? `Transcribe missing (${missing.length})`
+                  : "Transcribe missing"}
+              </button>
+            )}
+            <button
+              className={missing.length === 0 ? "primary" : ""}
+              disabled={!ids.length || !!progress}
+              title="Re-transcribe every selected source from scratch"
+              onClick={async () => {
+                await ctrl.enqueue(ids, { onlyMissing: false });
+                onStarted?.();
+              }}
+            >
+              {ids.length > 1 ? "Re-transcribe all audio" : "Re-transcribe"}
+            </button>
+          </>
+        )}
+        {(downloading || progress) && (
+          <button
+            onClick={() => void send("transcriptionCancel")}
           >
             Cancel
           </button>
