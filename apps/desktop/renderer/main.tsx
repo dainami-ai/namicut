@@ -385,6 +385,15 @@ function App() {
   /** Switching the side panel to a panel also opens it when it's closed (every journey into it keeps working). */
   const setRight = (id: string) => { setRightPanel(id); setLayout(openSide); };
   const [panelsMenu, setPanelsMenu] = useState(false);
+  // The Panels menu closes on a click outside it, Esc, and any switch of view; it never comes back by itself.
+  useEffect(() => {
+    if (!panelsMenu) return;
+    const outside = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest?.(".panels-menu")) setPanelsMenu(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setPanelsMenu(false); } };
+    document.addEventListener("mousedown", outside, true);
+    document.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", esc, true); };
+  }, [panelsMenu]);
   // Full screen video: the preview box itself goes full screen (same stage, same paint loop).
   const [fullScreen, setFullScreen] = useState(false);
   const [wholeTakeSpeed, setWholeTakeSpeed] = useState(false);
@@ -633,6 +642,9 @@ function App() {
       openZoom(added?.id || "");
     });
   }
+  // The compact timeline shows one lane: the main footage (screen, else camera).
+  const mainLane = p?.clips.some((c) => c.trackId === "video") || !p?.clips.some((c) => c.trackId === "camera") ? "video" : "camera";
+  useEffect(() => setPanelsMenu(false), [home, overview, record]);
   const hasVisualClips = !!p?.clips.some(c => c.motionId ||
     p.assets.some(a => a.id === c.assetId && a.kind !== "audio"));
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(900);
@@ -1904,7 +1916,7 @@ function App() {
                     <button
                       data-rail={label}
                       className={why ? "rail-off" : undefined}
-                      aria-pressed={right === id && (narrow ? drawer : layout.side)}
+                      aria-pressed={right === id && (narrow ? drawer : layout.side) && expanded !== "viewer" && expanded !== "transcript"}
                       aria-label={label}
                       aria-keyshortcuts={`Meta+${index + 1}`}
                       data-shortcut={key}
@@ -2608,7 +2620,7 @@ function App() {
               }}
               snap={{
                 closed: layout.compact,
-                drag: (start, delta) => dragTimeline(start, delta, Math.min(500, window.innerHeight - 370)),
+                drag: (start, delta, compact) => dragTimeline(start, delta, Math.min(500, window.innerHeight - 370), compact),
                 onSnap: (compact) => setLayout((l) => ({ ...l, compact, big: null })),
               }}
             />
@@ -2842,7 +2854,7 @@ function App() {
                   )
                   .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
                     <div
-                      className={`track track-${track.kind} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
+                      className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
                       key={`${track.id}-${rowIndex}`}
                       data-track-id={track.id}
                       onContextMenu={(e) => {

@@ -29,13 +29,7 @@ body.drag-row, body.drag-row * { cursor: row-resize !important; user-select: non
 #root .app .editor-body.transcript-collapsed { grid-template-columns: 67px var(--right-width) 5px minmax(200px, 1fr) 5px 36px !important; }
 #root .app .editor-body.side-closed { grid-template-columns: 67px 0 0 minmax(200px, 1fr) 5px var(--left-width) !important; }
 #root .app .editor-body.side-closed.transcript-collapsed { grid-template-columns: 67px 0 0 minmax(200px, 1fr) 5px 36px !important; }
-/* 1100–1250 px keeps today's clamped widths. */
-@media (max-width: 1250px) {
-  #root .app .editor-body { grid-template-columns: 67px minmax(210px, 240px) 5px minmax(180px, 1fr) 5px minmax(280px, var(--left-width)) !important; }
-  #root .app .editor-body.transcript-collapsed { grid-template-columns: 67px minmax(210px, 240px) 5px minmax(180px, 1fr) 5px 36px !important; }
-  #root .app .editor-body.side-closed { grid-template-columns: 67px 0 0 minmax(180px, 1fr) 5px minmax(280px, var(--left-width)) !important; }
-  #root .app .editor-body.side-closed.transcript-collapsed { grid-template-columns: 67px 0 0 minmax(180px, 1fr) 5px 36px !important; }
-}
+/* 1100–1250 px: the same columns, so dragging a divider resizes there too (its max keeps room for the video). */
 /* Narrow (< 1100 px): one drawer at a time, same 5 px gaps. */
 #root .app.narrow .editor-body.editor-body.editor-body { grid-template-columns: 67px 0 0 minmax(0, 1fr) 5px 36px !important; }
 #root .app.narrow .editor-body.editor-body.editor-body.drawer-open { grid-template-columns: 67px 288px 5px minmax(0, 1fr) 5px 36px !important; }
@@ -124,3 +118,9 @@ body.drag-row, body.drag-row * { cursor: row-resize !important; user-select: non
 /* Full screen bar: one scale — 13 px time, 12 px speed menu, 18 px icons in 30 px buttons. */
 .fs-row .fs-time { font-size: 13px; }
 .editor-theme .preview-well .fs-row select.preview-speed { font-size: 12px !important; }
+
+/* ---------- Fix round (Antigravity check) ---------- */
+/* Compact timeline: toolbar + ruler + the main footage lane (clips, words, waveform). Other lanes hide. */
+.timeline.tl-compact .timeline-viewport :is(.timeline-group-header, .track:not(.compact-main), .timeline-layout-scroll, .timeline-zoom-scroll, .lane-filler) { display: none !important; }
+/* Review header: the note count sits after the title, clear of Close panel + ⤢. */
+.inspector:has(> .inspector-head-end) .review-heading { justify-content: flex-start; padding-right: 72px; }

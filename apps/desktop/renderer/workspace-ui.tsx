@@ -27,8 +27,8 @@ export function Splitter({
   useEffect(() => () => cleanup.current?.(), []);
   function start(e: React.MouseEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
+    // No focus on a mouse drag: the coral focus line is for keyboard focus only.
     e.preventDefault();
-    e.currentTarget.focus();
     cleanup.current?.();
     const origin = vertical ? e.clientY : e.clientX;
     const startClosed = !!snap?.closed;
@@ -40,6 +40,8 @@ export function Splitter({
       if (!snap) return adjust(value + delta);
       const r = snap.drag(value, delta, startClosed);
       if (!r.closed) onChange(r.value);
+      // Snapping shut keeps the size from before the drag (not the minimum it passed on the way).
+      else if (!startClosed && !closed) onChange(value);
       if (r.closed !== closed) { closed = r.closed; snap.onSnap(r.closed); }
       setDragging(r.warn ? "will-snap" : "dragging");
     }

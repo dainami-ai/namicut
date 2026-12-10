@@ -36,9 +36,12 @@ test("timeline divider snaps to the compact 112 px timeline about 40 px under 16
   assert.deepEqual(dragTimeline(290, -140, 500), { closed: false, value: TIMELINE_MIN, warn: false });
   assert.equal(dragTimeline(290, -150, 500).warn, true);
   assert.deepEqual(dragTimeline(290, -171, 500), { closed: true, value: COMPACT_TIMELINE, warn: false });
-  // From compact, dragging up gives the normal size back.
-  assert.equal(dragTimeline(COMPACT_TIMELINE, 0, 500).closed, true);
-  assert.deepEqual(dragTimeline(COMPACT_TIMELINE, 100, 500), { closed: false, value: 212, warn: false });
+  // From compact, a click does nothing; a real drag up gives the normal size back.
+  assert.equal(dragTimeline(COMPACT_TIMELINE, 0, 500, true).closed, true);
+  assert.equal(dragTimeline(COMPACT_TIMELINE, 19, 500, true).closed, true);
+  assert.deepEqual(dragTimeline(COMPACT_TIMELINE, 100, 500, true), { closed: false, value: 200, warn: false });
+  // The compact timeline fits toolbar, ruler, one full footage lane with words and the scroll bar.
+  assert.equal(COMPACT_TIMELINE, 44 + 30 + 72 + 14 + 2);
 });
 
 test("panels show and hide, Big preview remembers the layout, Reset shows everything", () => {

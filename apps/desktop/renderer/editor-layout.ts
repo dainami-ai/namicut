@@ -10,8 +10,11 @@ export const TIMELINE_MIN = 160;
 export const TIMELINE_SNAP_PAST = 40;
 /** The divider starts showing "will snap" this far below the timeline's minimum. */
 export const TIMELINE_WARN_PAST = 15;
-/** Compact timeline: toolbar + ruler + one slim row. */
-export const COMPACT_TIMELINE = 112;
+/**
+ * Compact timeline: toolbar (44) + ruler (30) + the main footage lane with its words and waveform (72) + the
+ * scroll bar (14) + borders (2). It shows one lane in full, so it can be a touch taller than the smallest normal one.
+ */
+export const COMPACT_TIMELINE = 162;
 export const SIDE_MIN = 230;
 export const TRANSCRIPT_MIN = 210;
 export const DEFAULT_SIZES = { rightWidth: 270, leftWidth: 332, timelineHeight: 290 } as const;
@@ -90,8 +93,8 @@ export function dragWidth(start: number, delta: number, min: number, max: number
 }
 
 /** The timeline divider: below `min - TIMELINE_SNAP_PAST` it snaps to compact; drag up for the normal size again. */
-export function dragTimeline(start: number, delta: number, max: number, min = TIMELINE_MIN): DragResult {
-  const raw = start + delta;
+export function dragTimeline(start: number, delta: number, max: number, startCompact = false, min = TIMELINE_MIN): DragResult {
+  const raw = (startCompact ? min - TIMELINE_SNAP_PAST - REOPEN_AFTER : start) + delta;
   if (raw < min - TIMELINE_SNAP_PAST) return { closed: true, value: COMPACT_TIMELINE, warn: false };
   return { closed: false, value: Math.max(min, Math.min(max, Math.round(raw))), warn: raw < min - TIMELINE_WARN_PAST };
 }
