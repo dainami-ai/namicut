@@ -1,0 +1,104 @@
+/* Editor layout (Part 02b): side panel closes, timeline hides or goes compact, one constant gap, Panels menu,
+   the tighter Playback menu and full screen video. `#root` + !important beats the older layered grid rules. */
+
+/* ---------- Side panel closed / timeline hidden or compact ---------- */
+.app:not(.narrow) .editor-body.side-closed > .inspector { display: none !important; }
+.document-area.timeline-hidden > .timeline,
+.document-area.timeline-hidden > .panel-splitter.horizontal { display: none !important; }
+/* Hidden timeline: the boxes keep the 8 px the timeline had from the bottom edge. */
+.editor-theme .document-area.timeline-hidden > .editor-body { padding-bottom: 8px; }
+.timeline.tl-compact .timeline-viewport { min-height: 0; }
+
+/* ---------- Dividers: live drag, "will snap", and the closed edge you can drag back out ---------- */
+.editor-theme .panel-splitter.dragging { background: #ef6461; }
+.editor-theme .panel-splitter.will-snap { background: repeating-linear-gradient(0deg, #ef6461 0 6px, transparent 6px 10px); }
+.editor-theme .panel-splitter.horizontal.will-snap { background: repeating-linear-gradient(90deg, #ef6461 0 6px, transparent 6px 10px); }
+body.drag-col, body.drag-col * { cursor: col-resize !important; user-select: none !important; }
+body.drag-row, body.drag-row * { cursor: row-resize !important; user-select: none !important; }
+/* Side panel closed: its divider has no column; its grab area is the gap between the rail and the video. */
+.app:not(.narrow) .editor-body.side-closed > .panel-splitter[aria-label="Layout panel width"] { background: transparent; overflow: visible; }
+.app:not(.narrow) .editor-body.side-closed > .panel-splitter[aria-label="Layout panel width"]::after { inset: 0 0 0 -5px; }
+.app:not(.narrow) .editor-body.side-closed > .panel-splitter[aria-label="Layout panel width"]:is(:hover, :focus-visible, .dragging)::after { background: #ef6461; }
+
+/* ---------- One constant gap (5 px, the video | transcript gap) in every state ----------
+   The rail sits 6 px in and is 56 px wide, so its column is 67 px; every gap column stays 5 px even when the
+   transcript is folded. The side panel has no left margin. */
+#root .app .editor-body > .editor-rail { width: 56px; box-sizing: border-box; justify-self: start; }
+#root .app .editor-body > .inspector { margin-left: 0 !important; }
+#root .app .editor-body { grid-template-columns: 67px var(--right-width) 5px minmax(200px, 1fr) 5px var(--left-width) !important; }
+#root .app .editor-body.transcript-collapsed { grid-template-columns: 67px var(--right-width) 5px minmax(200px, 1fr) 5px 36px !important; }
+#root .app .editor-body.side-closed { grid-template-columns: 67px 0 0 minmax(200px, 1fr) 5px var(--left-width) !important; }
+#root .app .editor-body.side-closed.transcript-collapsed { grid-template-columns: 67px 0 0 minmax(200px, 1fr) 5px 36px !important; }
+/* 1100–1250 px keeps today's clamped widths. */
+@media (max-width: 1250px) {
+  #root .app .editor-body { grid-template-columns: 67px minmax(210px, 240px) 5px minmax(180px, 1fr) 5px minmax(280px, var(--left-width)) !important; }
+  #root .app .editor-body.transcript-collapsed { grid-template-columns: 67px minmax(210px, 240px) 5px minmax(180px, 1fr) 5px 36px !important; }
+  #root .app .editor-body.side-closed { grid-template-columns: 67px 0 0 minmax(180px, 1fr) 5px minmax(280px, var(--left-width)) !important; }
+  #root .app .editor-body.side-closed.transcript-collapsed { grid-template-columns: 67px 0 0 minmax(180px, 1fr) 5px 36px !important; }
+}
+/* Narrow (< 1100 px): one drawer at a time, same 5 px gaps. */
+#root .app.narrow .editor-body.editor-body.editor-body { grid-template-columns: 67px 0 0 minmax(0, 1fr) 5px 36px !important; }
+#root .app.narrow .editor-body.editor-body.editor-body.drawer-open { grid-template-columns: 67px 288px 5px minmax(0, 1fr) 5px 36px !important; }
+#root .app.narrow .editor-body.editor-body.editor-body.transcript-drawer { grid-template-columns: 67px 0 0 minmax(0, 1fr) 5px 300px !important; }
+/* ⤢ Fill the editor. */
+#root .app .editor-body.editor-body.editor-body.editor-body.expand-viewer { grid-template-columns: 67px 0 0 minmax(0, 1fr) 0 0 !important; }
+#root .app .editor-body.editor-body.editor-body.editor-body.expand-panel { grid-template-columns: 67px minmax(0, 1fr) 0 0 0 0 !important; }
+#root .app .editor-body.editor-body.editor-body.editor-body.expand-transcript { grid-template-columns: 67px 0 0 0 0 minmax(0, 1fr) !important; }
+
+/* ---------- Close panel (next to ⤢, same look) ---------- */
+.inspector > .inspector-head-end { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; align-items: center; gap: 6px; }
+.inspector > .inspector-head-end > .box-expand { position: static !important; }
+
+/* ---------- Panels menu (looks like "Projects"; the menu is the timeline tool menu) ---------- */
+.panels-menu { position: relative; display: flex; }
+.editor-theme .topbar .panels-menu > .home-button { box-sizing: border-box; height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 11px !important; font-size: 13px; line-height: 1; white-space: nowrap; background: rgb(51, 51, 51) !important; border: 1px solid rgb(65, 65, 65) !important; border-radius: 7px; color: inherit; }
+.editor-theme .topbar .panels-menu > .home-button:hover:not(:disabled),
+.editor-theme .topbar .panels-menu > .home-button[aria-expanded="true"] { background: rgb(65, 65, 65) !important; }
+.editor-theme .topbar .panels-menu > .home-button > svg:first-child { width: 16px; height: 16px; flex: none; }
+.editor-theme .topbar .panels-menu > .home-button svg.chev { width: 12px; height: 12px; flex: none; color: var(--editor-muted, #b6b6b1); }
+.editor-theme .panels-menu .clip-options-menu.panels-list { left: 0; right: auto; top: 40px; width: max-content; z-index: 120; }
+.editor-theme .panels-menu .panels-list > button { gap: 8px; padding: 0 8px; white-space: nowrap; font-size: 12.5px; color: #efefea; }
+.editor-theme .panels-menu .panels-list > button:has(small) { height: auto; min-height: 0; padding-top: 6px; padding-bottom: 6px; align-items: flex-start; }
+.editor-theme .panels-menu .panels-list > button:has(small) > svg:first-child { margin-top: 1px; }
+.editor-theme .panels-menu .panels-list .pm-text { display: flex; flex-direction: column; gap: 1px; margin-right: auto; text-align: left; }
+.editor-theme .panels-menu .panels-list .pm-text small { font-size: 11px; color: var(--editor-muted, #9a9aa2); line-height: 14px; }
+.editor-theme .panels-menu .panels-list > button > kbd { margin-left: 16px; }
+.editor-theme .panels-menu .panels-list .pm-check { flex: 0 0 14px; width: 14px; height: 14px; color: #ef6461; display: inline-flex; margin-left: 10px; }
+.editor-theme .panels-menu .panels-list .pm-check svg { width: 14px; height: 14px; stroke-width: 2; }
+.editor-theme .panels-menu .panels-list > button:has(small) .pm-check { align-self: center; }
+.editor-theme .panels-menu .panels-list > hr { width: 100%; margin: 0; border: 0; border-top: 1px solid #ffffff1a; }
+
+/* ---------- Transport: Playback menu fits "Playback 0.25×", then the full screen button (10 px gap) ---------- */
+.editor-theme .viewer .transport { justify-content: flex-start; }
+.editor-theme .viewer .transport > .preview-speed { margin-left: auto; }
+.editor-theme .viewer .transport .preview-speed,
+.editor-theme .preview-well .fs-row .preview-speed { flex: 0 0 120px !important; width: 120px !important; min-width: 0 !important; padding: 0 26px 0 10px !important; background-position: right 8px center !important; text-align-last: center; }
+.editor-theme .transport button.fs-open { box-sizing: border-box; width: 30px; height: 30px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; border: 0; }
+/* A very narrow video box drops the total time, never the speed label. */
+@container viewer (max-width: 400px) { .editor-theme .transport .playback > span > i { display: none; } }
+
+/* ---------- Full screen video: the preview box fills the screen on black ---------- */
+.editor-theme .preview-well:fullscreen { padding: 0 !important; background: #000 !important; position: relative; }
+.preview-well:fullscreen .stage { border: 0 !important; outline: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
+/* Nothing on the picture is clickable in full screen (no selection, handles or review notes). */
+.preview-well:fullscreen .stage, .preview-well:fullscreen .stage * { pointer-events: none !important; }
+.preview-well:fullscreen.fs-idle, .preview-well:fullscreen.fs-idle * { cursor: none !important; }
+.fs-chrome { position: absolute; inset: 0; pointer-events: none; z-index: 50; color: #fff; }
+.fs-fade { position: absolute; left: 0; right: 0; bottom: 0; height: 170px; background: linear-gradient(transparent, #000c 70%); transition: opacity .35s; }
+.fs-controls { position: absolute; left: 32px; right: 32px; bottom: 28px; transition: opacity .35s; pointer-events: auto; }
+.fs-chrome.idle .fs-controls, .fs-chrome.idle .fs-fade { opacity: 0; }
+.fs-chrome.idle .fs-controls { pointer-events: none; }
+.fs-scrub { position: relative; height: 16px; margin-bottom: 14px; cursor: pointer; }
+.fs-scrub .fs-track { position: absolute; left: 0; right: 0; top: 6px; height: 4px; border-radius: 2px; background: #ffffff38; }
+.fs-scrub .fs-fill { position: absolute; left: 0; top: 6px; height: 4px; border-radius: 2px; background: #ef6461; }
+.fs-scrub .fs-knob { position: absolute; top: 1px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #0008; }
+.fs-row { display: flex; align-items: center; gap: 10px; }
+.fs-row .fs-grow { flex: 1; }
+.editor-theme .fs-row button.fs-btn { box-sizing: border-box; width: 30px; height: 30px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; border: 0; border-radius: 7px; background: transparent; color: #fff; }
+.editor-theme .fs-row button.fs-btn:hover { background: #ffffff1f; }
+.editor-theme .fs-row .preview-speed { box-sizing: border-box; height: 30px !important; min-height: 30px !important; padding-top: 0 !important; padding-bottom: 0 !important; font-size: 11px; color: #fff; background-color: #ffffff1a; border: 1px solid #ffffff24; border-radius: 7px; }
+.fs-row .fs-time { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 15px; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fs-row .fs-time i { font-style: normal; color: #b6b6b1; }
+.fs-pill { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); background: #1f1f1fe6; border: 1px solid #ffffff24; border-radius: 999px; padding: 7px 16px; color: #fff; font-size: 13px; display: flex; gap: 8px; align-items: center; transition: opacity .4s; white-space: nowrap; }
+.fs-pill.gone { opacity: 0; }
+.fs-pill kbd { font: inherit; font-size: 11px; color: #cfcfca; border: 1px solid #ffffff30; border-radius: 4px; padding: 0 5px; line-height: 16px; }

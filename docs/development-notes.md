@@ -432,3 +432,13 @@ The feed is `package.json` → `build.publish` (GitHub `mrdainami/namicut`, full
 Squirrel.Mac checks that the new app is signed with the same Developer ID before it swaps, so updates need `npm run pack:signed` builds (notarize real releases so Gatekeeper accepts them). `pack:signed` now writes `release/NamiCut-<version>-arm64-mac.zip`, its `.blockmap` and `latest-mac.yml` beside `release/mac-arm64/NamiCut.app` (the zip is made after notarization, so it carries the staple). `npm run release` uploads those three files to the GitHub release `v<version>`, titled and described from the matching `CHANGELOG.md` entry (the same notes go into `latest-mac.yml`, which is where the private feed reads in-app notes). It is a dry run unless given `-- --yes`, and refuses a dirty checkout, a version mismatch, an unsigned or un-notarized app, a missing changelog entry, or assets that already exist. A release without `latest-mac.yml` (for example v0.3.0) reads in the app as "The latest release (v0.3.0) has no update for this Mac yet."
 
 Not done: delta/background installs, Windows/Intel, a public feed. Apps older than this feature (0.3.0 and before) have no updater and need one manual install.
+
+## Editor layout and full screen video
+
+- Panels menu (top bar): Transcript, Side panel, Timeline, Big preview (toggle, remembers the previous layout) and Reset layout. Side panel, timeline, compact timeline and the Big preview memory are global (`editorPanels` in localStorage); the transcript fold stays per project.
+- Dividers snap: side panel / transcript about 70 px past their minimum close; the timeline about 40 px under 160 px goes to a 112 px compact timeline. A closed side panel or folded transcript can be dragged back out from its edge (after about 20 px).
+- Anything that switches the side panel (`setRight`) also opens it when closed. The lit rail icon and the ✕ beside ⤢ close it.
+- Every box gap is 5 px (rail column 67 px, side panel has no left margin) — `renderer/editor-layout.css`.
+- Full screen video puts the preview box (`.preview-well`) itself full screen, so the same stage and paint loop draw it. Its time and scrub bar are written on the clock's paint, not rendered by React. Nothing on the picture is clickable in full screen.
+- The main window allows only the `fullscreen` page permission (`permissions.ts`); this also fixes the Publish/Exports, Library and Page video ⤢ buttons. View → "Full screen video" (⌃⌘F) replaces Electron's Toggle Full Screen; the green window button still does window full screen.
+- Not verified: entering video full screen while the window is already in macOS full screen (Electron should return to window full screen on exit).

@@ -9,6 +9,7 @@ export function Splitter({
   onChange,
   vertical = false,
   reverse = false,
+  snap,
 }: {
   label: string;
   value: number;
@@ -17,8 +18,11 @@ export function Splitter({
   onChange: (v: number) => void;
   vertical?: boolean;
   reverse?: boolean;
+  /** Drag past the minimum to snap the box shut (or compact). `drag` maps (start, delta) to the result. */
+  snap?: { closed: boolean; drag: (start: number, delta: number, startClosed: boolean) => { closed: boolean; value: number; warn: boolean }; onSnap: (closed: boolean) => void };
 }) {
   const cleanup = useRef<(() => void) | null>(null);
+  const [dragging, setDragging] = useState<"" | "dragging" | "will-snap">("");
   const adjust = (v: number) => onChange(Math.max(min, Math.min(max, v)));
   useEffect(() => () => cleanup.current?.(), []);
   function start(e: React.MouseEvent<HTMLDivElement>) {
@@ -27,17 +31,24 @@ export function Splitter({
     e.currentTarget.focus();
     cleanup.current?.();
     const origin = vertical ? e.clientY : e.clientX;
+    const startClosed = !!snap?.closed;
+    let closed = startClosed;
+    document.body.classList.add(vertical ? "drag-row" : "drag-col");
+    setDragging("dragging");
     function update(event: MouseEvent) {
-      adjust(
-        value +
-          ((vertical ? event.clientY : event.clientX) - origin) *
-            (reverse ? -1 : 1),
-      );
+      const delta = ((vertical ? event.clientY : event.clientX) - origin) * (reverse ? -1 : 1);
+      if (!snap) return adjust(value + delta);
+      const r = snap.drag(value, delta, startClosed);
+      if (!r.closed) onChange(r.value);
+      if (r.closed !== closed) { closed = r.closed; snap.onSnap(r.closed); }
+      setDragging(r.warn ? "will-snap" : "dragging");
     }
     function clear() {
       window.removeEventListener("mousemove", update, true);
       window.removeEventListener("mouseup", finish, true);
       window.removeEventListener("blur", clear);
+      document.body.classList.remove("drag-row", "drag-col");
+      setDragging("");
       cleanup.current = null;
     }
     function finish(event: MouseEvent) {
@@ -58,7 +69,7 @@ export function Splitter({
       aria-valuemin={min}
       aria-valuemax={max}
       tabIndex={0}
-      className={`panel-splitter ${vertical ? "horizontal" : ""}`}
+      className={`panel-splitter ${vertical ? "horizontal" : ""} ${dragging}${dragging === "will-snap" ? " dragging" : ""}`}
       onMouseDown={start}
       onKeyDown={(e) => {
         if (
