@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { HyperframesPlayer } from "@hyperframes/player";
 import { MotionPreviewSession, parameterKey, type PreviewState, type PreviewStatus } from "../../../packages/motion/preview-session";
+import type { PlaybackClock } from "./playback-clock";
+
+/** Set `window.__namiMotionDrift = []` to collect each followed graphic's drift from the clock (ms, ahead > 0). */
+declare global { interface Window { __namiMotionDrift?: number[] } }
 
 /** NamiCut owns time, edits and media. Each motion document stays opaque and silent. */
-export function MotionPlayer(props: PreviewState & { onStatus?: (status: PreviewStatus) => void }) {
+export function MotionPlayer(props: PreviewState & {
+  onStatus?: (status: PreviewStatus) => void;
+  /** With `timeAt`: the playing graphic is kept on this clock on every paint. */
+  clock?: PlaybackClock;
+  /** The graphic's own time (seconds) at a playhead time. */
+  timeAt?: (playhead: number) => number;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const session = useRef<MotionPreviewSession | null>(null);
   const [status, setStatus] = useState<PreviewStatus>({ kind: "loading", retained: false });
@@ -35,8 +45,11 @@ export function MotionPlayer(props: PreviewState & { onStatus?: (status: Preview
       const ready = () => receive({ kind: "ready" });
       const painted = () => receive({ kind: "painted" });
       const error = (event: Event) => receive({ kind: "error", message: (event as CustomEvent).detail?.message || "Animation could not load." });
+      let sample: { time: number; at: number } | null = null;
       const message = (event: MessageEvent) => {
         if (event.source !== p.iframeElement.contentWindow) return;
+        if (event.data?.source === "hf-preview" && event.data.type === "state")
+          sample = event.data.isPlaying && Number.isFinite(event.data.currentTime) ? { time: event.data.currentTime, at: performance.now() } : null;
         if (event.data?.kind === "nami:ready") receive({ kind: "bridge" });
         if (event.data?.kind === "nami:frame") receive({ kind: "frame", requestId: event.data.requestId });
         if (event.data?.kind === "nami:motion-error") receive({ kind: "error", message: String(event.data.message) });
@@ -52,7 +65,8 @@ export function MotionPlayer(props: PreviewState & { onStatus?: (status: Preview
         get paused() { return p.paused; },
         rate: value => { if (p.playbackRate !== value) p.playbackRate = value; },
         pause: () => { if (!p.paused) p.pause(); },
-        play: () => p.play(), seek: time => p.seek(time),
+        play: () => p.play(), seek: time => { sample = null; p.seek(time); },
+        sample: () => sample,
         post: data => p.iframeElement.contentWindow?.postMessage(data, "*"),
         show: visible => { p.style.opacity = visible ? "1" : "0"; },
         destroy: () => {
@@ -69,6 +83,13 @@ export function MotionPlayer(props: PreviewState & { onStatus?: (status: Preview
     return () => { controller.dispose(); session.current = null; };
   }, []);
   useEffect(() => session.current?.update(props), [props.motion, props.time, props.playing, props.rate, props.suspended,props.active,props.warmup]);
+  const timeAt = useRef(props.timeAt);
+  timeAt.current = props.timeAt;
+  useEffect(() => props.clock?.onPaint((playhead) => {
+    const at = timeAt.current;
+    const drift = at ? session.current?.follow(at(playhead)) : null;
+    if (drift != null) window.__namiMotionDrift?.push(Math.round(drift * 1e4) / 10);
+  }), [props.clock]);
   const message = status.kind === "error"
     ? `${status.retained ? "Showing previous version. " : ""}${status.message}`
     : status.kind === "updating" ? "Updating animation · showing previous version" : "Preparing animation…";

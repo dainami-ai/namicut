@@ -6,7 +6,7 @@ import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
 import { audioRuns, PlaybackTransport, rollNudge } from "./playback-transport";
-import { PlaybackClock, LiveTime, useClockValue, useClockEffect } from "./playback-clock";
+import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect } from "./playback-clock";
 import { cutTimes, cutAhead, preroll, runEnds, lastFrameBeforeOut, switchLead } from "./cut-sync";
 import { anchoredZoom, playheadOffscreen, PLAYHEAD_CLIP_LEFT, followPage, isManualScroll } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
@@ -50,7 +50,7 @@ import {
   captionSVG,
 } from "../../../packages/project-core/captions";
 import { TranscriptionTools } from "./transcription-ui";
-import { CanvasLayer } from "./canvas-tools";
+import { CanvasLayer, type LayerFrame } from "./canvas-tools";
 import { previewURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
@@ -1105,11 +1105,14 @@ function App() {
     transport.start(seconds(now()), previewRate, performance.now());
     const generation=seekGeneration.current;
     let frame = 0, nextPaint = performance.now(), shown = now(), lastStep = performance.now();
+    const smooth = new SmoothTime();
     function step() {
       if(generation!==seekGeneration.current)return;
       const now=performance.now();
-      const next = ticks(transport.tick(now));
+      const sound = ticks(transport.tick(now));
       const running = transport.state === "playing";
+      // The sound's position moves in uneven steps; the picture runs on evenly between them.
+      const next = smooth.at(sound, now, running ? previewRate * 1000 : 0);
       // Videos steer to this, not to the painted time: that one is up to a frame and a half old.
       clock.sync({ time: next, at: now, rate: running ? previewRate * 1000 : 0 });
       setPlaybackReady(running);
@@ -1130,10 +1133,13 @@ function App() {
         nextPaint += 1000 / 30;
         if(nextPaint < now)nextPaint=now+1000/30;
       }
+      // Panels follow the stored time 30 times a second; the picture is painted from the exact time on every
+      // frame. A cut painted ahead (above) holds until the position reaches it, so nothing steps back.
+      clock.paint(Math.max(shown, next));
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); transport.pause(); clock.sync(null); };
+    return () => { cancelAnimationFrame(frame); transport.pause(); clock.sync(null); clock.paint(null); };
   }, [playing, total, previewRate, transport, home, overview]);
   function scrollTimeline(left: number) {
     const el = horizontalScroll.current;
@@ -3286,7 +3292,8 @@ function Preview({
   const runKeys = useMemo(() => visualRunKeys(project), [project]);
   const runOut = useMemo(() => runEnds(project, runKeys), [project, runKeys]);
   // At the end of the timeline, draw the last exported frame rather than an empty canvas.
-  const time = viewerTime(duration(project), project.canvas.fps, playhead);
+  const total = duration(project);
+  const time = viewerTime(total, project.canvas.fps, playhead);
   const readyRuns = useRef(new Set<string>());
   const [, bumpReady] = useState(0);
   const lastVideoByTrack = useRef(new Map<string, { clip: Clip; runKey: string; time: number }>());
@@ -3442,6 +3449,20 @@ function Preview({
             ? (warmup ? "paint" as const : true)
             : false;
         const key = layerKey(entry.runKey, c.id, keys);
+        // The same choices at any playhead time, for the paint loop: it shows and hides layers, and moves zoom,
+        // punch and transitions, on every screen frame between renders.
+        const at = (playhead: number): LayerFrame => {
+          if (entry.role === "held") return { clip: c, time: evalTime, hidden: !visible, warm: warmLayer };
+          const now = viewerTime(total, project.canvas.fps, playhead);
+          const on = now >= original.start && now < original.start + original.duration;
+          const t = on || entry.role === "base" ? now : original.start;
+          const clip = t === evalTime ? c : evaluatedClip(project, original, t);
+          const shows = on && !track?.hidden && clip.layoutVisible !== false && !waitingForHold;
+          const warm = (entry.role === "upcoming" && !on) || waitingForHold || (experimentalMotionPlayer && !!m && !on)
+            ? (experimentalMotionPlayer && !!m && entry.role === "base" && original.start > now && original.start - now <= MOTION_WARMUP_US ? "paint" as const : true)
+            : false;
+          return { clip, time: t, hidden: !shows, warm };
+        };
         // An upcoming clip runs hidden through the last moments before its cut, so the cut is only a switch.
         const roll = entry.role === "upcoming" ? preroll(original, time, previewRate, transportPlaying) : null;
         const mediaTime = roll
@@ -3454,6 +3475,8 @@ function Preview({
           <CanvasLayer
             key={key}
             clip={c}
+            clock={clock}
+            at={at}
             time={evalTime}
             hidden={!visible}
             warm={warmLayer}
@@ -3473,6 +3496,8 @@ function Preview({
                 suspended={suspended}
                 motion={m}
                 time={motionPreviewTime(c, waitingForHold ? c.start : evalTime)}
+                clock={clock}
+                timeAt={(playhead) => motionPreviewTime(c, viewerTime(total, project.canvas.fps, playhead))}
                 playing={playing && visible && entry.role === "base"}
                 rate={(c.speed ?? 1) * previewRate}
                 warmup={warmup}

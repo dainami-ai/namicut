@@ -405,3 +405,20 @@ completed app build and the system OpenSSL for ephemeral test certificates.
   half the clock slip. Limits: the test camera file is 60 fps with only 30 distinct pictures a second, so unique-frame
   counts cannot reach 60; a copy is not used until the next pause after it is ready; copies are per project (not shared
   across projects yet); the first entry of one graphic still held 83 ms in one cold run.
+
+## One paint loop (preview)
+
+- While playing, one animation-frame loop reads the time and paints everything that moves with it straight onto
+  the page: punch-in, screen zoom (crop), layout glides and opacity, clip entrances, and which clip shows at a cut.
+  React no longer renders these values (`layer-paint.ts`, same `punchScale` / `transitionStyle` math as export);
+  the preview still renders 30 times a second for captions, the cursor overlay and which layers exist.
+- The time comes from the sound, which Chromium moves in uneven 10–50 ms steps. The loop runs on at the play rate
+  between them, within one recent step of the sound and never back (HyperFrames' between-updates rule).
+- Graphics keep playing in their own page but are steered to NamiCut's clock every frame from their reported time:
+  past one screen frame a little faster or slower (5%), past three a jump. Graphics without that report fall back to
+  the old 150 ms check.
+- Measured (06:15–07:05 of a 9-minute 4K edit, see the Part 02d spec): graphics within one frame of the clock on
+  88–94% of frames, worst 53 ms (main allows up to 150 ms). A slow punch-in (1.09 over 8 s) moves about 0.13 px
+  per screen frame at the editor's size; filmed, it holds on 35–37% of frames (main 50–54%), the same as
+  HyperFrames' own player at that speed (36–37%): the screen shows such small moves in pixel-snapped steps.
+  `will-change: transform` did not change this. Freezes of 150 ms or more on cold graphic entries remain in both builds.

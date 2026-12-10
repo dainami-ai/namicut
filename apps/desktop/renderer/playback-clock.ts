@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 /** One value kept outside React state. Whoever subscribes is told when it changes; nobody else renders. */
 export class LiveValue<T> {
@@ -49,6 +49,85 @@ export class PlaybackClock extends LiveValue<number> {
     const fine = this.fine;
     return fine ? fine.time + Math.max(0, Math.min(50, now - fine.at)) * fine.rate : this.get();
   };
+  private painters = new Set<(time: number) => void>();
+  private live: number | null = null;
+  /**
+   * The time the picture shows. While playing: the time the play loop painted on this animation frame, which runs
+   * ahead of the stored time (that one moves 30 times a second for the panels). Otherwise the stored time.
+   */
+  shown = () => this.live ?? this.get();
+  /** `painter(time)` runs on every paint: every animation frame while playing. Returns the remover. */
+  onPaint = (painter: (time: number) => void) => {
+    this.painters.add(painter);
+    return () => {
+      this.painters.delete(painter);
+    };
+  };
+  /**
+   * The play loop calls this once per animation frame with the time to show. Everything that moves with time
+   * (zoom, transitions, which clip shows) is written to the page here, so it changes on every screen frame.
+   * `null` when playback stops: it paints once more at the stored time.
+   */
+  paint = (time: number | null) => {
+    this.live = time;
+    const at = this.shown();
+    for (const painter of [...this.painters]) painter(at);
+  };
+}
+
+/**
+ * Keeps an element's look in step with the picture without rendering it: `painter(time)` runs on every paint while
+ * playing and after every render of the caller (paused, scrubbing, frame steps), always at `clock.shown()`.
+ * Without a clock it paints only after renders (the painter then ignores the time).
+ */
+export function usePainter(clock: PlaybackClock | undefined, painter: (time: number) => void) {
+  const latest = useRef(painter);
+  latest.current = painter;
+  useLayoutEffect(() => {
+    latest.current(clock ? clock.shown() : 0);
+  });
+  useLayoutEffect(() => clock?.onPaint((time) => latest.current(time)), [clock]);
+}
+
+/** Writes only the style values that changed since the last write; "" removes one. */
+export function writeStyle(el: HTMLElement | null, style: Record<string, string>, last: Map<string, string>) {
+  if (!el) return;
+  for (const key in style) {
+    const value = style[key];
+    if (last.get(key) === value) continue;
+    last.set(key, value);
+    (el.style as unknown as Record<string, string>)[key] = value;
+  }
+}
+
+/** A sound step longer than this is a jump (a seek or a stall), not Chromium's normal update step. */
+const MAX_STEP = 250_000;
+const STEPS_KEPT = 8;
+/**
+ * Chromium moves a playing sound's currentTime in uneven 10-50 ms steps. Read as is, the picture holds a frame and
+ * then jumps. This runs on at the play rate between those steps, kept within [sound time, sound time + its largest
+ * recent step], never back. Logic and numbers from HyperFrames' TransportClock (`_betweenUpdates`).
+ */
+export class SmoothTime {
+  private reading: { time: number; steps: number[]; from: number; fromMs: number } | null = null;
+  private last = -Infinity;
+  /** `time`: the sound's position (µs). `now`: performance.now(). `rate`: µs per ms, 0 while the sound waits. */
+  at(time: number, now: number, rate: number): number {
+    const r = this.reading;
+    const ahead = r ? Math.max(0, ...r.steps) : 0;
+    if (!r || time < this.last - ahead) {
+      this.reading = { time, steps: [], from: time, fromMs: now };
+      return (this.last = time < this.last - ahead ? time : Math.max(time, this.last));
+    }
+    const step = time - r.time;
+    if (step > 0 && step <= MAX_STEP) r.steps = [...r.steps.slice(1 - STEPS_KEPT), step];
+    r.time = time;
+    const run = r.from + (now - r.fromMs) * rate;
+    const held = Math.min(Math.max(run, time), time + Math.max(0, ...r.steps));
+    if (held !== run) { r.from = held; r.fromMs = now; }
+    // Timeline time is whole microseconds: edits at the playhead (split, marks) reject fractions.
+    return (this.last = Math.max(Math.round(held), this.last));
+  }
 }
 
 /**
