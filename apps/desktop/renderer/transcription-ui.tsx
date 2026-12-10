@@ -36,17 +36,25 @@ export function useTranscriptionState(
     percent?: number;
   } | null>(null);
   const mounted = useRef(true);
+  const userPickedModel = useRef(false);
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
 
   async function refreshModels() {
     const v = await send("models");
     if (v && mounted.current) {
-      setModels(v.models || []);
+      const list: LocalModel[] = v.models || [];
+      setModels(list);
       setDownloadProgress(v.progress || null);
-      setModelState((current) =>
-        (v.models || []).some((m: LocalModel) => m.id === current) ? current : "small",
-      );
+      setModelState((current) => {
+        const cur = list.find((m) => m.id === current);
+        if (cur?.ready || (cur && userPickedModel.current)) return current;
+        const bestReady = ["small.en", "small", "base.en", "base", "tiny.en"].find((id) =>
+          list.some((m) => m.id === id && m.ready),
+        );
+        if (bestReady) return bestReady;
+        return cur ? current : "small";
+      });
     }
   }
 
@@ -96,6 +104,7 @@ export function useTranscriptionState(
   }, [projectId]);
 
   function setModel(next: string) {
+    userPickedModel.current = true;
     setModelState(next);
     localStorage.setItem("transcription-model", next);
   }
@@ -113,13 +122,22 @@ export function useTranscriptionState(
     if (result !== null && mounted.current) await refreshModels();
   }
 
+  const selectedModel = models.find((m) => m.id === model);
+  const bestInstalledModel =
+    ["small.en", "small", "base.en", "base", "tiny.en"].find((id) =>
+      models.some((m) => m.id === id && m.ready),
+    ) ?? null;
+  const modelReady = !!selectedModel?.ready || !!bestInstalledModel;
+
   async function enqueue(
     assetIds: string[],
     opts: { onlyMissing?: boolean; modelId?: string } = {},
   ) {
     const ids = [...new Set(assetIds.filter(Boolean))];
     if (!ids.length) return null;
-    const chosen = opts.modelId || model;
+    const chosen =
+      opts.modelId ||
+      (selectedModel?.ready ? model : bestInstalledModel || model);
     const result = await send("transcriptionEnqueue", {
       assetIds: ids,
       modelId: chosen,
@@ -139,9 +157,6 @@ export function useTranscriptionState(
     if (result && mounted.current) setQueue(result);
   }
 
-  const selectedModel = models.find((m) => m.id === model);
-  const modelReady = !!selectedModel?.ready;
-
   return {
     queue,
     autoTranscribe,
@@ -151,6 +166,7 @@ export function useTranscriptionState(
     setModel,
     selectedModel,
     modelReady,
+    selectedModelReady: !!selectedModel?.ready,
     downloadProgress,
     downloadSelectedModel,
     enqueue,
@@ -223,7 +239,7 @@ export function TranscriptionTools({
   const ids = [...new Set(assetIds.filter(Boolean))];
   const missing = [...new Set((missingIds ?? ids).filter(Boolean))];
   const selected = ctrl.selectedModel;
-  const ready = ctrl.modelReady;
+  const ready = ctrl.selectedModelReady;
   const progress = ctrl.downloadProgress;
   const description = (m: LocalModel) =>
     `Whisper ${m.id} · ${m.id.endsWith(".en") ? "English only" : "Multilingual, automatically detects the spoken language"} · Runs locally on this Mac`;
