@@ -45,3 +45,30 @@ export function timelineWordBlocks(words: readonly TimelineWord[], zoom: number)
 export function timelineGroupForClip(project: Project, clip: Clip) {
   return project.tracks.find(t => t.id === clip.trackId)?.kind === "audio" ? "audio" : "visual";
 }
+
+/** Pair synchronous captured sources for display. Stored media and edit identities stay independent. */
+export function recordingAudio(project: Project) {
+  const groups = new Map<string, Clip[]>();
+  for (const c of project.clips) {
+    if (!c.linkId) continue;
+    const group = groups.get(c.linkId) ?? [];
+    group.push(c);
+    groups.set(c.linkId, group);
+  }
+  const byPicture = new Map<string, Clip>(), folded = new Set<string>();
+  for (const clips of groups.values()) {
+    const screen = clips.find(c => c.trackId === "video");
+    const camera = clips.find(c => c.trackId === "camera");
+    for (const id of ["microphone", "system-audio"]) {
+      const audio = clips.find(c => c.trackId === id);
+      const picture = id === "microphone" ? camera ?? screen : screen ?? camera;
+      if (!audio || !picture || byPicture.has(picture.id) || !audio.assetId) continue;
+      if (!audio.instanceId || audio.instanceId !== picture.instanceId || (audio.speed ?? 1) !== (picture.speed ?? 1)) continue;
+      if (audio.start >= picture.start + picture.duration || picture.start >= audio.start + audio.duration) continue;
+      if (project.assets.some(a => a.id === picture.assetId && a.hasAudio && picture.sourceStream !== "picture")) continue;
+      byPicture.set(picture.id, audio);
+      folded.add(audio.id);
+    }
+  }
+  return { byPicture, folded };
+}

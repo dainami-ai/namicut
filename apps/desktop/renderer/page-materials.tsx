@@ -22,7 +22,7 @@ function total(us: number) {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** One project's film and materials, kept current from the app's events (no file watching). */
-function useMaterials(projectId: string, revision: number) {
+export function useMaterials(projectId: string, revision: number) {
   const [view, setView] = useState<MaterialsView | null>(null);
   const [error, setError] = useState("");
   const live = useRef(projectId);
@@ -364,7 +364,7 @@ function MaterialRow({ item, run }: { item: MaterialView; run: (m: string, a?: a
     </li>
   );
 }
-function CopyRow({ copy, run }: { copy: Copy; run: (m: string, a?: any) => Promise<any> }) {
+export function CopyRow({ copy, run }: { copy: Copy; run: (m: string, a?: any) => Promise<any> }) {
   return (
     <li className="page-material">
       <span className="page-material-thumb" />

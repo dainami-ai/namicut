@@ -9,6 +9,8 @@ export type ProjectRow = {
   updatedAt?: string;
   directory?: string;
   stage?: string;
+  clips?: number;
+  materials?: number;
   scenes?: number;
   takes?: number;
   sources?: number;
@@ -26,7 +28,7 @@ export function WorkspaceHome({
   busy,
   create,
   open,
-  chooseWorkspace,
+  chooseWorkspace, location, chooseLocation, clearLocation,
   rename,
   openFolder,
 }: {
@@ -37,6 +39,7 @@ export function WorkspaceHome({
   create: (intent: string) => void;
   open: (id: string) => void;
   chooseWorkspace: () => void;
+  location: string; chooseLocation: () => void; clearLocation: () => void;
   rename: (id: string, name: string) => Promise<any>;
   openFolder: (id?: string) => void;
 }) {
@@ -72,27 +75,31 @@ export function WorkspaceHome({
         </button>
       </div>
       <div className="home-start-actions">
-        <button disabled={!workspace || busy} onClick={() => create("record")}>
+        <button disabled={busy} onClick={() => create("record")}>
           <span>◉</span>
           <div>
             <strong>New recording</strong>
-            <small>Screen, camera & audio</small>
+            <small>Screen, camera, or both</small>
           </div>
         </button>
-        <button disabled={!workspace || busy} onClick={() => create("import")}>
+        <button disabled={busy} onClick={() => create("import")}>
           <span>＋</span>
           <div>
-            <strong>Import media</strong>
-            <small>Start with your own files</small>
+            <strong>Import video</strong>
+            <small>Bring footage straight into Edit</small>
           </div>
         </button>
-        <button disabled={!workspace || busy} onClick={() => create("edit")}>
+        <button disabled={busy} onClick={() => create("page")}>
           <span>▤</span>
           <div>
-            <strong>New project</strong>
-            <small>An empty editing canvas</small>
+            <strong>Plan on Page</strong>
+            <small>Script, notes & materials for agents</small>
           </div>
         </button>
+      </div>
+      <div className="flow-location">
+        <button disabled={busy || !workspace} onClick={chooseLocation}>Choose project location…</button>
+        {location && <><span className="file-path">{location}</span><button onClick={clearLocation}>Use default</button></>}
       </div>
       <div className="home-library-toolbar">
         <h2>
@@ -214,7 +221,7 @@ export function WorkspaceHome({
               <p>
                 {p.unavailable
                   ? "Folder or project could not be read"
-                  : `${p.scenes || 0} scenes · ${p.sources || 0} sources · ${p.hasFinal ? "Final selected" : p.exportCount ? `${p.exportCount} exports` : "No export yet"}`}
+                  : `${p.clips || 0} clips · ${p.materials || 0} materials · ${p.hasFinal ? "Final selected" : p.exportCount ? `${p.exportCount} exports` : "No export yet"}`}
               </p>
               {!!p.publish?.apps.length && (
                 <span className="home-pub-apps" aria-label={`Sent to ${p.publish.apps.map((a) => a.app).join(", ")}`}>

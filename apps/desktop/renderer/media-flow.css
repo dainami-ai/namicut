@@ -1,0 +1,286 @@
+.editor-theme .timeline .timeline-clip.source-clip > .clip-namebar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 14px;
+  line-height: 14px;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(0, 0, 0, 0.09);
+  color: inherit;
+  pointer-events: none;
+}
+.editor-theme .timeline .source-clip .timeline-word-strip {
+  top: 14px;
+  height: 24px;
+  color: inherit;
+  background: transparent;
+}
+.editor-theme
+  .timeline
+  .source-clip
+  .timeline-word-strip
+  button:not(.clip-transcribe-btn) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  padding-inline: 2px;
+  box-shadow: none;
+}
+.editor-theme
+  .timeline
+  .source-clip
+  .timeline-word-strip
+  button:is(.chosen, :hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.editor-theme .timeline .source-clip.has-word-strip .real-waveform {
+  top: 39px;
+}
+.clip-filmstrip,
+.clip-preview-error {
+  position: absolute;
+  top: 15px;
+  bottom: 1px;
+  height: calc(100% - 16px);
+  display: flex;
+  pointer-events: none;
+}
+.clip-filmstrip img {
+  width: 90px;
+  object-fit: cover;
+  border-right: 1px solid #0003;
+}
+.clip-preview-error {
+  font-size: 11px;
+  padding-inline: 6px;
+}
+.editor-theme .timeline .timeline-group-header .track-parts {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  height: auto;
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+.timeline-group-header .track-parts .track-label {
+  display: none;
+}
+.editor-theme .timeline .timeline-group-header button.part-segment {
+  pointer-events: auto;
+  top: 3px;
+  height: 20px;
+  min-height: 0;
+  padding: 0 5px;
+  border: 0;
+  border-left: 2px solid #777;
+  background: none;
+  border-radius: 0;
+  color: inherit;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: left;
+}
+.editor-theme
+  .timeline
+  .timeline-group-header
+  .part-segment:is(.selected, .active) {
+  border-left-color: #ef6461;
+}
+.timeline-group-header:has(.track-parts) .group-overview {
+  top: auto;
+  height: 5px;
+  z-index: 2;
+}
+.timeline-group-header:has(.track-parts) .group-mark {
+  top: 0 !important;
+}
+.editor-theme .media-pool {
+  display: block;
+  min-width: 0;
+}
+.media-pool [hidden] {
+  display: none !important;
+}
+.media-pool :is(.pool-tools, .pool-caption, .pool-tabs, .pool-file-actions) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.editor-theme .media-pool .pool-tabs {
+  margin-bottom: 10px;
+  border-bottom: 1px solid #414141;
+}
+.editor-theme .pc-fields .media-pool .pool-tabs button {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  white-space: nowrap;
+  padding-inline: 3px;
+  color: #bbb;
+}
+.editor-theme .pc-fields .media-pool .pool-tabs button[aria-pressed="true"] {
+  color: #fff;
+  border-bottom: 2px solid #d2b85a;
+}
+.media-pool .pool-tools {
+  margin-bottom: 8px;
+}
+.media-pool .pool-tools input {
+  width: 0;
+  min-width: 0;
+  flex: 1;
+}
+.editor-theme .pc-fields .media-pool .pool-tools button {
+  width: 28px;
+  padding: 0;
+}
+.editor-theme .pc-fields .media-pool .pool-tools :is(input, button),
+.editor-theme .pc-fields .media-pool select {
+  height: 32px;
+  min-height: 32px;
+  box-sizing: border-box;
+}
+.media-pool select,
+.media-pool .pool-warning {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.pool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(112px, 100%), 1fr));
+  gap: 10px 8px;
+  align-items: start;
+}
+.pool-card,
+.pool-caption {
+  min-width: 0;
+}
+.editor-theme .pc-fields .media-pool button.pool-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16/9;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #484848;
+  border-radius: 6px;
+  background: #272727;
+}
+.media-pool .pool-thumb[aria-pressed="true"] {
+  outline: 2px solid #ddbd71;
+  outline-offset: -2px;
+}
+.pool-thumb :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  position: absolute;
+  inset: 0;
+}
+.pool-thumb .c {
+  inset: auto 5% 7% auto;
+  width: 28%;
+  height: 38%;
+  border-radius: 4px;
+}
+.pool-thumb small {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  font-size: 10px;
+  background: #171717df;
+  color: white;
+  border-radius: 3px;
+  padding: 1px 3px;
+}
+.pool-kind,
+.pool-offline {
+  font-size: 12px;
+}
+.pool-offline {
+  color: #ffcfb3;
+}
+.pool-caption {
+  margin-top: 2px;
+}
+.editor-theme .pc-fields .media-pool .pool-caption button {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0 2px;
+  height: 24px;
+  min-width: 0;
+}
+.editor-theme .pc-fields .media-pool .pool-caption button:first-child {
+  display: block;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.pool-grid.as-list {
+  grid-template-columns: 1fr;
+}
+.pool-grid.as-list .pool-card {
+  display: grid;
+  grid-template-columns: 54px 1fr;
+  align-items: center;
+  gap: 7px;
+}
+.pool-file-actions {
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.pool-details {
+  display: grid;
+  gap: 7px;
+}
+.pool-details h3 {
+  margin: 0;
+}
+.pool-details small {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #bbb;
+}
+.pool-details details > div {
+  padding: 7px 0;
+}
+.pool-details summary {
+  cursor: pointer;
+}
+.pool-details .pool-back {
+  justify-self: start;
+}
+.pool-details strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.editor-theme .timeline-compact .source-clip .timeline-word-strip {
+  top: 0;
+}
+.editor-theme .timeline-compact .source-clip.has-word-strip .real-waveform {
+  top: 25px;
+}
+.editor-theme .timeline-group-header:has(.part-segment):has(.group-scenes) {
+  height: 54px;
+}
+.editor-theme .timeline-group-header:has(.part-segment) .group-scenes {
+  top: 22px;
+}
+
+.media-pool .pool-copying { list-style: none; margin: 0 0 8px; padding: 0; }

@@ -176,6 +176,11 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
             </button>
           </div>
         </section>
+        <div className="page-brief-actions">
+          <button onClick={() => void act(() => window.nami.call("fileAction", { target: "project" }))}>Show folder ↗</button>
+          <button onClick={() => void act(() => window.nami.call("fileAction", { target: "project", action: "copy" }))}>Copy path</button>
+          <button onClick={onEdit}>Open Edit →</button>
+        </div>
       </aside>
     </div>
   );

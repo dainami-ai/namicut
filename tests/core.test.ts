@@ -38,6 +38,7 @@ import "./beside.test";
 import "./page.test";
 import "./publish-pack.test";
 import "./scenes.test";
+import "./prompt-sections.test";
 import "./posts.test";
 import "./publishing-senders.test";
 import "./publishing-providers.test";

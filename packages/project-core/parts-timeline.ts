@@ -57,7 +57,7 @@ const SECTION_HEADER = /^(section|scene|part|chapter)$/i;
 
 /** Clips on the timeline carrying `assetId`, preferring video tracks if any exist so audio duplicates never double pieces. */
 function filmClips(project: Pick<Project, "clips" | "tracks">, assetId: string): Clip[] {
-  const matching = project.clips.filter((c) => c.assetId === assetId);
+  const matching = project.clips.filter((c) => c.assetId === assetId && c.sourceStream !== "audio");
   if (!matching.length) return [];
   const trackKind = new Map(project.tracks.map((t) => [t.id, t.kind]));
   const video = matching.filter((c) => trackKind.get(c.trackId) === "video");
@@ -301,7 +301,7 @@ export function mapSourceRangeToTimeline(
 ): { start: number; end: number } | null {
   let lo = Infinity, hi = -Infinity;
   for (const c of project.clips as Clip[]) {
-    if (c.assetId !== assetId) continue;
+    if (c.assetId !== assetId || c.sourceStream === "audio") continue;
     const rate = c.speed ?? 1;
     const clipSrcStart = c.in;
     const clipSrcEnd = c.in + Math.round(c.duration * rate);

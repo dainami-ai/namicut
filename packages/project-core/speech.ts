@@ -113,6 +113,33 @@ export function transcriptPlayback(project: Project, assetIds?: string[]) {
   });
 }
 
+/** Keep one reading-panel word when a linked edit bisects it, with both cut targets. */
+export function readingTranscript(project: Project, assetIds?: string[]) {
+  type ReadingWord = ReturnType<typeof transcriptPlayback>[number] & { pieceKeys: string[] };
+  const clips = new Map(project.clips.map(c => [c.id, c]));
+  const words: ReadingWord[] = [];
+  const previous = new Map<string, { word: ReadingWord; clip: Clip }>();
+  for (const part of transcriptPlayback(project, assetIds)) {
+    const clip = clips.get(part.clipId)!;
+    const id = JSON.stringify([part.instanceId || part.clipId, part.assetId, part.id]);
+    const last = previous.get(id);
+    if (last && last.word.end === part.start &&
+        last.clip.start + last.clip.duration === clip.start &&
+        last.clip.in + Math.round(last.clip.duration * (last.clip.speed ?? 1)) === clip.in) {
+      last.word.end = part.end;
+      last.word.intervals.push(...part.intervals);
+      last.word.uncertain ||= part.uncertain;
+      last.word.pieceKeys.push(part.key);
+      last.clip = clip;
+    } else {
+      const word = { ...part, pieceKeys: [part.key] };
+      words.push(word);
+      previous.set(id, { word, clip });
+    }
+  }
+  return words;
+}
+
 export type TranscriptGap = SpeechRange & { kind: "quiet" | "untranscribed" };
 export function transcriptGaps(project: Project, assetIds?: string[]): TranscriptGap[] {
   const words = transcriptPlayback(project, assetIds);
@@ -120,7 +147,7 @@ export function transcriptGaps(project: Project, assetIds?: string[]): Transcrip
   if (!words.length) return [];
   const transcribed = new Set(words.map(w => w.clipId));
   const clips = project.clips.filter(c =>
-    (!assetIds || (c.assetId && assetIds.includes(c.assetId))) &&
+    c.sourceStream !== "picture" && (!assetIds || (c.assetId && assetIds.includes(c.assetId))) &&
     project.assets.some(a => a.id === c.assetId && a.hasAudio) &&
     !c.muted && c.volume !== 0 && !project.tracks.find(t => t.id === c.trackId)?.muted);
   const occupied = merged([
@@ -144,7 +171,7 @@ export function transcriptGaps(project: Project, assetIds?: string[]): Transcrip
 export function timelineQuiet(project:Project, assetIds?:string[]):SpeechRange[] {
   const quiet:SpeechRange[]=[], activity:SpeechRange[]=[];
   for(const clip of project.clips) {
-    if(!clip.assetId || (assetIds && !assetIds.includes(clip.assetId)) || clip.muted || clip.volume===0 || project.tracks.find(t=>t.id===clip.trackId)?.muted) continue;
+    if(clip.sourceStream === "picture" || !clip.assetId || (assetIds && !assetIds.includes(clip.assetId)) || clip.muted || clip.volume===0 || project.tracks.find(t=>t.id===clip.trackId)?.muted) continue;
     const asset=project.assets.find(a=>a.id===clip.assetId);
     if(!asset?.hasAudio) continue;
     const analysis=(asset as typeof asset & {speech?:SpeechAnalysis}).speech;

@@ -4,6 +4,7 @@ import { BrowserWindow, ipcMain, screen } from "electron";
 import path from "node:path";
 let hud: BrowserWindow | null = null;
 let prompter: BrowserWindow | null = null;
+let promptRunning = false;
 let hudBase: Electron.Rectangle | null = null;
 const warnings = new Map<string, string>();
 const WARNING_HEIGHT = 34;
@@ -53,28 +54,56 @@ export function showTeleprompter(area: Electron.Rectangle, text: string, wpm: nu
   const bounds = { width: 640, height: 128, x: Math.round(area.x + (area.width - 640) / 2), y: area.y + 32 };
   const w = new BrowserWindow({ ...options(), ...bounds, focusable: true });
   prompter = w;
+  promptRunning = false;
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   w.setContentProtection(true);
   w.on("closed", () => { if (prompter === w) prompter = null; });
-  const words = text.split(/\s+/).filter(Boolean);
+  w.webContents.once("did-finish-load", () => {
+    if (!w.isDestroyed()) w.webContents.send("capture:status", {event:"prompt", words:text.split(/\s+/).filter(Boolean), running:promptRunning});
+  });
   void w.loadURL(
     page(
-      `<style>body{height:100vh;overflow:hidden}.t{height:128px;border-radius:16px;background:#141414f0;border:1px solid #ffffff1c;padding:12px 16px 16px;display:flex;flex-direction:column}.h{height:24px;flex:none;display:grid;grid-template-columns:8px minmax(0,1fr) auto 64px 64px;column-gap:8px;align-items:center;color:#a8a8a8;font-size:12px}.h b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.r{width:8px;height:8px;border-radius:50%;background:#ef6461}.h button{height:24px;padding:0;font-size:12px;border-radius:6px;background:#ffffff12;border:0;color:#ddd}.v{margin-top:8px;height:72px;overflow:hidden;position:relative}#l{margin:0;font-size:26px;line-height:36px;color:#7b7b7b;font-weight:500;transition:transform .35s ease}#l i{font-style:normal}#l i.on{color:#fff;font-weight:600}</style><div class="t"><div class="h"><span class="r"></span><b>${escape(label)}</b><span id="wpm"></span><button id="slow">Slower</button><button id="fast">Faster</button></div><div class="v"><p id="l">${words.map((v, i) => `<i data-i="${i}">${escape(v)}</i>`).join(" ")}</p></div></div>`,
-      `let wpm=${Math.round(wpm)},pos=0,running=false,last=Date.now();const n=${words.length},l=document.getElementById('l'),items=[...l.querySelectorAll('i')];
-const ends=items.map(e=>/[.!?]$/.test(e.textContent));
-function sentence(i){let a=i;while(a>0&&!ends[a-1])a--;let b=i;while(b<n-1&&!ends[b])b++;return[a,b]}
-function draw(){const i=Math.min(n-1,Math.floor(pos));const [a,b]=sentence(Math.max(0,i));items.forEach((e,k)=>e.className=k>=a&&k<=b?'on':'');const top=items[Math.max(0,a)]?.offsetTop||0;l.style.transform='translateY('+(-top)+'px)';document.getElementById('wpm').textContent=wpm+' wpm'}
-setInterval(()=>{const now=Date.now();if(running)pos=Math.min(n,pos+(now-last)/60000*wpm);last=now;draw()},100);
+      `<style>body{height:100vh;overflow:hidden}.t{height:128px;border-radius:16px;background:#141414f0;border:1px solid #ffffff1c;padding:12px 16px 16px;display:flex;flex-direction:column}.h{height:24px;flex:none;display:grid;grid-template-columns:8px minmax(0,1fr) auto 64px 64px;column-gap:8px;align-items:center;color:#a8a8a8;font-size:12px}.h b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.r{width:8px;height:8px;border-radius:50%;background:#ef6461}.h button{height:24px;padding:0;font-size:12px;border-radius:6px;background:#ffffff12;border:0;color:#ddd}.v{margin-top:8px;height:72px;overflow:hidden;position:relative}#l{margin:0;font-size:26px;line-height:36px;color:#7b7b7b;font-weight:500;transition:transform .35s ease}#l i{font-style:normal}#l i.on{color:#fff;font-weight:600}</style><div class="t"><div class="h"><span class="r"></span><b>${escape(label)}</b><span id="wpm"></span><button id="slow">Slower</button><button id="fast">Faster</button></div><div class="v"><p id="l"></p></div></div>`,
+      `let wpm=${Math.round(wpm)},pos=0,running=false,last=Date.now(),words=[],first=-1,drawn=-1;
+const l=document.getElementById('l'),ends=[],starts=[];
+function draw(){
+  document.getElementById('wpm').textContent=wpm+' wpm';
+  if(!words.length)return;
+  const i=Math.min(words.length-1,Math.floor(pos));
+  if(i===drawn)return;
+  const group=Math.floor(i/32)*32;
+  if(group!==first){
+    first=group;
+    const nodes=[];
+    for(let k=group;k<Math.min(words.length,group+64);k++){
+      const node=document.createElement('i');node.textContent=words[k];nodes.push(node,document.createTextNode(' '));
+    }
+    l.replaceChildren(...nodes);
+  }
+  const items=l.children;
+  for(let k=0;k<items.length;k++)items[k].className=first+k>=starts[i]&&first+k<=ends[i]?'on':'';
+  l.style.transform='translateY('+(-items[i-first].offsetTop)+'px)';
+  drawn=i;
+}
+setInterval(()=>{const now=Date.now();if(running)pos=Math.min(Math.max(0,words.length-1),pos+(now-last)/60000*wpm);last=now;draw()},100);
 document.getElementById('slow').onclick=()=>{wpm=Math.max(80,wpm-10);draw()};document.getElementById('fast').onclick=()=>{wpm=Math.min(240,wpm+10);draw()};
-addEventListener('keydown',e=>{if(e.key==='ArrowDown'){const[,b]=sentence(Math.floor(pos));pos=Math.min(n-1,b+1)}if(e.key==='ArrowUp'){const[a]=sentence(Math.floor(pos));const[p]=sentence(Math.max(0,a-1));pos=p}draw()});
-addEventListener('wheel',e=>{pos=Math.max(0,Math.min(n-1,pos+e.deltaY/40));draw()});
-window.captureUI.status(e=>{if(e.event==='countdown'){document.querySelector('.h b').textContent='Starting in '+e.remaining+'… · '+${js(label)}}if(e.event==='recording'){running=true;document.querySelector('.h b').textContent=${js(label)}}if(e.event==='paused')running=false});draw();`,
+addEventListener('keydown',e=>{const i=Math.floor(pos);if(e.key==='ArrowDown')pos=Math.min(words.length-1,(ends[i]??i)+1);if(e.key==='ArrowUp')pos=starts[Math.max(0,(starts[i]??i)-1)]??0;draw()});
+addEventListener('wheel',e=>{pos=Math.max(0,Math.min(words.length-1,pos+e.deltaY/40));draw()});
+window.captureUI.status(e=>{if(e.event==='prompt'){
+  words=e.words;running=e.running;last=Date.now();
+  let start=0,end=words.length-1;
+  for(let i=0;i<words.length;i++){starts[i]=start;if(/[.!?]$/.test(words[i]))start=i+1}
+  for(let i=words.length-1;i>=0;i--){if(/[.!?]$/.test(words[i]))end=i;ends[i]=end}
+  draw();
+}if(e.event==='countdown'){document.querySelector('.h b').textContent='Starting in '+e.remaining+'… · '+${js(label)}}if(e.event==='recording'){running=true;document.querySelector('.h b').textContent=${js(label)}}if(e.event==='paused')running=false});draw();`,
     ),
   );
 }
 /** Live capture warnings (screen frozen, mic silent, camera busy) grow the bar upwards. */
 export function recorderEvent(e: any) {
+  if (e.event === "recording") promptRunning = true;
+  if (e.event === "paused" || e.event === "stopped") promptRunning = false;
   if (e?.event === "warning" && typeof e.code === "string") {
     if (e.active) warnings.set(e.code, String(e.message || e.code).slice(0, 200));
     else warnings.delete(e.code);

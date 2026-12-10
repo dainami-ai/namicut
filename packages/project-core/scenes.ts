@@ -208,6 +208,8 @@ export function useTakeInPlace(p: Project, take: Take, makeClip: (assetId: strin
   if (!scene) throw new Error("Scene not found");
   if (take.archived) throw new Error("Restore this take first");
   const span = sceneSpan(p, scene);
+  if (span && sceneSpans(p).some(other => other.scene.id !== scene.id && other.start < span.end && span.start < other.end))
+    throw new Error("This recording overlaps another chunk. Separate the chunks before replacing a take.");
   if (span && scene.selectedTakeId === take.id) throw new Error("This take is already in the video");
   let pattern: LayoutSegment[] = [], looks: Clip[] = [];
   let at: number, oldLength = 0;

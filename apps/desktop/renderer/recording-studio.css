@@ -1,6 +1,6 @@
 .recording-studio {
-  width: min(1240px, calc(100vw - 40px));
-  height: min(850px, calc(100vh - 48px));
+  width: min(1140px, calc(100vw - 40px));
+  height: min(820px, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
   background: #232323;
@@ -66,7 +66,7 @@
   border-color: transparent;
 }
 .studio-backdrop {
-  z-index: 50;
+  z-index: 220;
 }
 /* Record window. Spacing 4/8/12/16. Radii: cards 12; controls and tiles 7; thumbnails 6.
    One control height per row: 32 (the main Record button 44). */
@@ -105,8 +105,7 @@
 .st-head .push { margin-left: auto; }
 .st-list { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .st-card { flex: none; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-/* The last source card stretches so Sources and the teleprompter card end on one line. */
-.st-src-list > .st-card:last-child { flex: 1 0 auto; }
+
 .st-src { height: 32px; flex: none; display: grid; grid-template-columns: 28px 84px minmax(0, 1fr); column-gap: 8px; align-items: center; }
 .st-src strong { font-size: 12px; font-weight: 600; white-space: nowrap; }
 .st-off { opacity: .5; }
@@ -208,3 +207,9 @@
   .st-body { padding-inline: 18px; }
   .st-foot { padding-inline: 18px; }
 }
+
+.st-scenes { overflow-y: auto; gap: 12px; }
+.st-tp select, .st-src select, .st-tp textarea { width: 100%; }
+.st-tp textarea { resize: vertical; min-height: 76px; padding: 8px 12px; color: inherit; background: #292929; border: 1px solid var(--line); border-radius: 7px; font: inherit; }
+.flow-recordings { flex: 0 1 auto; max-height: 45%; overflow: auto; }
+.flow-recordings h2 { margin: 0 0 8px; }

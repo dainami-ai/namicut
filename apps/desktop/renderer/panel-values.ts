@@ -80,11 +80,11 @@ export function laneMoveAllowed(from: string, to: string) {
  * Graphics move between graphics lanes; other overlays between any picture lane.
  */
 export function layerChoices<T extends { id: string; kind: string }>(
-  clip: { trackId: string; motionId?: string; assetId?: string },
+  clip: { trackId: string; motionId?: string; assetId?: string; sourceStream?: string },
   tracks: T[], assetKind?: string,
 ): T[] | null {
   if (!clip.motionId && (clip.trackId === "video" || clip.trackId === "camera")) return null;
-  if (!clip.motionId && assetKind === "audio") return null;
+  if (!clip.motionId && (assetKind === "audio" || clip.sourceStream === "audio")) return null;
   return tracks.filter((t) => (clip.motionId ? t.kind === "motion" : t.kind !== "audio"));
 }
 
@@ -93,11 +93,11 @@ export function layerChoices<T extends { id: string; kind: string }>(
  * timeline's right-click menu too: Speed is greyed for graphics, Transitions always applies, Mute needs sound.
  */
 export function clipSettings(
-  clip: { motionId?: string; assetId?: string },
+  clip: { motionId?: string; assetId?: string; sourceStream?: string },
   assets: { id: string; hasAudio?: boolean }[],
   motions: { id: string; media?: { hasAudio?: boolean }[] }[],
 ) {
   const motion = clip.motionId ? motions.find((m) => m.id === clip.motionId) : undefined;
-  const sound = !!assets.find((a) => a.id === clip.assetId)?.hasAudio || !!motion?.media?.some((m) => m.hasAudio);
+  const sound = clip.sourceStream !== "picture" && !!assets.find((a) => a.id === clip.assetId)?.hasAudio || !!motion?.media?.some((m) => m.hasAudio);
   return { speed: !clip.motionId, transitions: true, sound };
 }

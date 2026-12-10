@@ -44,7 +44,7 @@ export function joinPairs(p: Project, left: Clip): [Clip, Clip][] | undefined {
         c !== v &&
         c.trackId === v.trackId &&
         c.start === end &&
-        c.assetId === v.assetId &&
+        c.assetId === v.assetId && c.sourceStream === v.sourceStream &&
         c.motionId === v.motionId &&
         !!c.assetId &&
         rate(c) === rate(v) &&

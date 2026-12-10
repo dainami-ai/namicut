@@ -4,6 +4,7 @@ import { autoZoomCandidates, zoomStyleOf, type AutoCandidate } from "./zooms";
 import { linkedReference, resolveAssetFile } from "./linked-media";
 import { compositionAudio } from "./composition-media";
 import { approvedFile, assetRoots } from "./asset-roots";
+import { readMaterials } from "./materials";
 import { readDelivery } from "./delivery";
 import { discoverLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
@@ -273,6 +274,7 @@ export class ProjectSession {
       start?: number;
       trackId?: "video" | "camera";
       sceneId?: string;
+      chunkAction?: "append" | "replace";
       offsets?: Record<string, number>;
       durations?: Record<string, number>;
       trusted?: boolean;
@@ -325,6 +327,7 @@ export class ProjectSession {
         assets,
         takeId: options.takeId,
         sceneId: options.sceneId,
+        chunkAction: options.chunkAction,
         ...(capture ? { capture } : {}),
         ...(zooms?.length ? { zooms } : {}),
       },
@@ -549,6 +552,8 @@ export class ProjectStore {
         const hasPreview =
           delivery.exports.some((r) => !r.kind || r.kind === "video") ||
           p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
+        const recordingByAsset = new Map((p as Project).takes.flatMap(t =>
+          t.assetIds.map(id => [id, t.sceneId || t.id] as const)));
         rows.push({
           hasPreview,
           exportCount: delivery.exports.length,
@@ -558,6 +563,10 @@ export class ProjectStore {
           updatedAt: p.updatedAt,
           directory: dir,
           relative,
+          clips: new Set((p as Project).clips.map(c => {
+            return recordingByAsset.get(c.assetId || "") || c.assetId || c.motionId || c.id;
+          })).size,
+          materials: await readMaterials(dir).then(m => m.materials.length).catch(() => 0),
           scenes: p.scenes?.length || 0,
           takes: p.takes.length,
           sources: p.assets.length,

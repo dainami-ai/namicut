@@ -7,8 +7,10 @@ import {
   CAPTURE_FRAME_RATES,
   type CaptureSelection,
 } from "../../../packages/project-core/capture-selection";
-import { RecordScenes, clock, takeLength, sceneTakes, isActive } from "./scenes-ui";
-import type { SceneBoard } from "../../../packages/project-core/scenes";
+import { clock } from "./scenes-ui";
+import { sceneSpans } from "../../../packages/project-core/scenes";
+import type { Page } from "../../../packages/project-core/page";
+import { promptSections } from "./prompt-sections";
 import "./recording-studio.css";
 type Props = {
   open: boolean;
@@ -18,19 +20,13 @@ type Props = {
   busy: boolean;
   countdown: number;
   capturing: boolean;
-  sceneId: string;
-  onScene: (id: string) => void;
+  redoTarget: string;
+  page: Page | null;
+  replaced: boolean;
   close: () => void;
-  send: (method: string, args?: any) => Promise<any>;
   edit: (command: any) => Promise<any>;
   start: (config: any) => void;
-  board: SceneBoard | null;
-  /** The take just recorded (shown for review when it is a spare). */
   review: string;
-  onReviewDone: () => void;
-  onRename: (scene: NonNullable<Project["scenes"]>[number], name: string) => void;
-  onMove: (id: string, index: number) => void;
-  onOpenPage: () => void;
 };
 export function RecordingStudio({
   open,
@@ -40,18 +36,8 @@ export function RecordingStudio({
   busy,
   countdown,
   capturing,
-  sceneId,
-  onScene,
-  close,
-  send,
-  edit,
-  start,
-  board,
-  review,
-  onReviewDone,
-  onRename,
-  onMove,
-  onOpenPage,
+  redoTarget, page, replaced,
+  close, edit, start, review,
 }: Props) {
   const dialog = useRef<HTMLElement>(null);
   useDialogFocus(dialog, open);
@@ -60,6 +46,7 @@ export function RecordingStudio({
     [selection, setSelection] = useState<CaptureSelection | null>(null),
     [picking, setPicking] = useState(false),
     [epoch, setEpoch] = useState(0);
+  const [screenOn, setScreenOn] = useState(true);
   const [cameraId, setCamera] = useState(""),
     [mirror, setMirror] = useState(() => {
       try {
@@ -72,7 +59,6 @@ export function RecordingStudio({
     [microphone, setMic] = useState(false),
     [microphoneId, setMicId] = useState(""),
     [systemAudio, setSystem] = useState(false),
-    [cameraSize, setCameraSize] = useState<{ width: number; height: number } | null>(null),
     [appPid, setAppPid] = useState("");
   const screenImage = useRef<HTMLImageElement>(null);
   const cameraImage = useRef<HTMLImageElement>(null);
@@ -103,9 +89,10 @@ export function RecordingStudio({
       (s: any) => s.id === selection.sourceId,
     );
   const dimensions = captureDimensions(source, selection?.region);
-  const config = selection
+  const visual = screenOn ? selection : cameraId ? { kind: "camera" } : null;
+  const config = visual
     ? {
-        ...selection,
+        ...visual,
         fps,
         cameraId,
         cameraMirrored: mirror,
@@ -131,7 +118,7 @@ export function RecordingStudio({
     const sessionId = uid();
     const openedAt = Date.now();
     let alive = true,
-      first = false,
+      first = !screenOn,
       cameraFirst = !cameraId,
       initialized = false,
       failed = false,
@@ -169,6 +156,7 @@ export function RecordingStudio({
               last = Date.now();
               setScreen(true);
             } else {
+              if (!screenOn) last = Date.now();
               cameraFirst = true;
               setCameraFrame(true);
             }
@@ -212,7 +200,7 @@ export function RecordingStudio({
         setReady(false);
       } else if (first && Date.now() - last > 10000) {
         setPreviewError(
-          "No recent screen frames. Check that this source is still available.",
+          "No recent preview frames. Check that this source is still available.",
         );
         setReady(false);
       } else if (first && !cameraFirst && Date.now() - openedAt > 5000)
@@ -262,31 +250,34 @@ export function RecordingStudio({
   }
   const mode = selection?.region ? "area" : selection?.kind;
   const locked = !!countdown || capturing || busy;
-  const scenes = project.scenes || [];
-  const scene = scenes.find((s) => s.id === sceneId) || scenes[0];
-  const sceneIndex = scene ? scenes.indexOf(scene) : -1;
-  const label = (s = scene) => (s ? `${scenes.indexOf(s) + 1} · ${s.name}` : "Recording");
+  const chunks = sceneSpans(project).sort((a,b) => a.start - b.start);
+  const target = chunks.find(c => c.scene.id === redoTarget);
+  const last = chunks.find(c => c.scene.selectedTakeId === review);
   const setting = project.teleprompter;
   const wpm = setting?.wpm ?? 150;
-  const prompter = (s = scene) => !!s?.script && (setting?.on ?? true);
-  const canRecord = ready && !locked && !picking && !!selection;
-  function recordScene(id: string) {
-    const s = scenes.find((v) => v.id === id);
-    if (!s || !config || !canRecord) return;
-    onScene(id);
-    start({
-      ...config, sceneId: id, countdownSeconds: 3, sceneLabel: label(s),
-      teleprompter: prompter(s) ? { text: s.script, wpm } : null,
-    });
+  const [prompt, setPrompt] = useState(setting?.text ?? "");
+  const [sourceKey, setSourceKey] = useState(setting?.source ?? "standalone");
+  useEffect(() => { setPrompt(setting?.text ?? ""); setSourceKey(setting?.source ?? "standalone"); }, [setting?.text, setting?.source]);
+  const sections = React.useMemo(() => promptSections(page), [page]);
+  const savingPrompt = useRef<Promise<any>>(Promise.resolve(true));
+  function savePrompt() {
+    if (prompt === (setting?.text ?? "") && sourceKey === (setting?.source ?? "standalone")) return;
+    savingPrompt.current = edit({type:"teleprompter", text:prompt, source:sourceKey});
   }
-  const reviewTake = project.takes.find((t) => t.id === review && !t.archived);
-  const reviewScene = reviewTake && scenes.find((s) => s.id === reviewTake.sceneId);
-  const reviewing = !!reviewTake && !!reviewScene && !isActive(project, reviewScene, reviewTake) && !capturing && !countdown;
+  const canRecord = ready && !locked && !picking && !!config && prompt.length <= 500000;
+  async function recordChunk(id?: string) {
+    if (!config || !canRecord || !await savingPrompt.current) return;
+    const chunk = chunks.find(c => c.scene.id === id);
+    if (id && !chunk) { setFailure("The recording to replace has moved off the timeline."); return; }
+    start({ ...config, chunkAction: id ? "replace" : "append", sceneId:id,
+      sceneLabel: chunk?.scene.name ?? `Clip ${chunks.length+1}`, countdownSeconds:3,
+      teleprompter: setting?.on && prompt.trim() ? {text:prompt, wpm} : null });
+  }
   const sourceList = [
     ...(sources?.displays || []).map((s: any) => ({ ...s, kind: "display" })),
     ...(sources?.windows || []).map((s: any) => ({ ...s, kind: "window" })),
   ];
-  const takeNumber = scene ? sceneTakes(project, scene).length + 1 : 1;
+
   if (!open) return null;
   return (
     <div className="modal-backdrop studio-backdrop">
@@ -318,18 +309,18 @@ export function RecordingStudio({
           <div className="st-col st-sources" data-m="col-sources">
             <div className="st-head">
               <h2>Sources</h2>
-              <span className="muted">Recorded every take</span>
+
             </div>
             <div className="st-list st-src-list" data-m="src-list">
               <div className="st-card">
                 <div className="st-src">
-                  <span className={`sw ${selection ? "on" : ""}`} role="img" aria-label={selection ? "Screen is recorded" : "No screen chosen"} />
+                  <button role="switch" aria-checked={screenOn} aria-label="Screen" className={`sw ${screenOn ? "on" : ""}`} disabled={locked || picking} onClick={() => setScreenOn(!screenOn)} />
                   <strong>Screen</strong>
                   <select
                     aria-label="Screen to record"
                     title={selection?.region ? `Area of ${source?.name || "display"}` : source?.name || "Choose a screen"}
-                    disabled={locked || picking}
-                    value={selection ? `${selection.kind}:${selection.sourceId}${selection.region ? ":area" : ""}` : ""}
+                    disabled={locked || picking || !screenOn}
+                    value={screenOn && selection ? `${selection.kind}:${selection.sourceId}${selection.region ? ":area" : ""}` : ""}
                     onChange={(e) => {
                       const [kind, id] = e.target.value.split(":");
                       if (!kind) return;
@@ -337,14 +328,14 @@ export function RecordingStudio({
                       setEpoch((v) => v + 1);
                     }}
                   >
-                    {!selection && <option value="">Choose a screen</option>}
+                    {(!selection || !screenOn) && <option value="">{screenOn ? "Choose a screen" : "Off"}</option>}
                     {selection?.region && <option value={`${selection.kind}:${selection.sourceId}:area`}>Area of {source?.name || "display"}</option>}
                     {sourceList.map((s: any) => (
                       <option key={`${s.kind}-${s.id}`} value={`${s.kind}:${s.id}`}>{s.name}</option>
                     ))}
                   </select>
                 </div>
-                <div className="st-pv" style={{ aspectRatio: selection ? `${dimensions.width} / ${dimensions.height}` : "16 / 10" }}>
+                {screenOn && <><div className="st-pv" style={{ aspectRatio: "16 / 9" }}>
                   <img ref={screenImage} hidden={!screen} alt="Screen live preview" />
                   {!screen && (
                     <div className="st-pv-empty">
@@ -367,6 +358,7 @@ export function RecordingStudio({
                     ))}
                   </select>
                 </div>
+                </>}
                 {(previewError || failure) && (
                   <div role="alert" className="st-error">
                     <span>{previewError || failure}</span>
@@ -387,13 +379,9 @@ export function RecordingStudio({
                   </select>
                 </div>
                 {cameraId && (
-                  <div className={`st-pv ${mirror ? "mirror" : ""}`} style={{ aspectRatio: cameraSize ? `${cameraSize.width} / ${cameraSize.height}` : "16 / 9" }}>
-                    <img ref={cameraImage} hidden={!camera} alt="Camera live preview"
-                      onLoad={(e) => {
-                        const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
-                        if (width && height && (width !== cameraSize?.width || height !== cameraSize?.height)) setCameraSize({ width, height });
-                      }} />
-                    {!camera && <div className="st-pv-empty">{selection ? "Opening camera…" : "Choose a screen to preview"}</div>}
+                  <div className={`st-pv ${mirror ? "mirror" : ""}`} style={{ aspectRatio: "16 / 9" }}>
+                    <img ref={cameraImage} hidden={!camera} alt="Camera live preview" />
+                    {!camera && <div className="st-pv-empty">Opening camera…</div>}
                     <button className="st-mirror" aria-label="Mirror camera" aria-pressed={mirror} title="Mirror" disabled={locked}
                       onClick={() => {
                         setMirror(!mirror);
@@ -431,70 +419,46 @@ export function RecordingStudio({
             </div>
           </div>
           <div className="st-col st-scenes" data-m="col-scenes">
-            {reviewing ? (
-              <Review
-                project={project}
-                take={reviewTake!}
-                scene={reviewScene!}
-                label={label(reviewScene)}
-                busy={locked}
-                canRecord={canRecord}
-                back={onReviewDone}
-                use={async () => { if (await edit({ type: "useTake", takeId: reviewTake!.id })) onReviewDone(); }}
-                again={() => recordScene(reviewScene!.id)}
-                archive={async () => { if (await edit({ type: "takeArchive", id: reviewTake!.id, archived: true })) onReviewDone(); }}
-              />
-            ) : (
-              <>
-                <RecordScenes
-                  project={project}
-                  board={board}
-                  selected={scene?.id || ""}
-                  onSelect={onScene}
-                  onRecord={recordScene}
-                  canRecord={canRecord}
-                  onRename={onRename}
-                  onMove={onMove}
-                  edit={edit}
-                  busy={locked}
-                  freshTake={review}
-                  onOpenPage={onOpenPage}
-                />
-                <div className={`st-tp ${prompter() ? "" : "off"}`} data-m="tp">
-                  <div className="st-tp-head">
-                    <button role="switch" aria-checked={prompter()} aria-label="Teleprompter" className={`sw ${prompter() ? "on" : ""}`}
-                      disabled={locked || !scene?.script} title={scene?.script ? undefined : "This scene has no spoken line"}
-                      onClick={() => void edit({ type: "teleprompter", on: !prompter() })} />
-                    <strong>Teleprompter</strong>
-                    <span className="why">{scene?.script ? "Shows your line while you record. It isn't recorded." : "No spoken line yet. Add one on the Page."}</span>
-                    {prompter() && (
-                      <>
-                        <span className="muted">Speed</span>
-                        <select aria-label="Teleprompter speed" value={wpm} disabled={locked} onChange={(e) => void edit({ type: "teleprompter", wpm: Number(e.target.value) })}>
-                          {[...new Set([100, 120, 150, 180, 210, wpm])].sort((a, b) => a - b).map((v) => (
-                            <option key={v} value={v}>{v} wpm</option>
-                          ))}
-                        </select>
-                      </>
-                    )}
-                  </div>
-                  {prompter() && <p title={scene!.script}>“{scene!.script}”</p>}
-                </div>
-              </>
-            )}
+            {last && <div className="st-card flow-review" role="status">
+              <strong>✓ {last.scene.name} {replaced ? "replaced" : "added to timeline"} · {clock(last.end-last.start)}</strong>
+              <div className="flow-actions"><button disabled={!canRecord} onClick={() => recordChunk()}>＋ Record next</button>
+                <button disabled={!canRecord} onClick={() => recordChunk(last.scene.id)}>↻ Redo last</button>
+                <button disabled={locked} onClick={continueEditing}>Edit video →</button></div>
+            </div>}
+            <section className="flow-recordings"><h2>Recorded clips</h2>
+              {!chunks.length && <p>No recordings yet.</p>}
+              {chunks.map(c => <div className="flow-chunk" key={c.scene.id}><span>{c.scene.name} · {clock(c.end-c.start)}</span>
+                <button disabled={!canRecord} onClick={() => recordChunk(c.scene.id)}>↻ Redo</button></div>)}
+            </section>
+            <div className={`st-tp ${setting?.on ? "" : "off"}`}>
+              <div className="st-tp-head">
+                <button role="switch" aria-checked={!!setting?.on} aria-label="Teleprompter" className={`sw ${setting?.on ? "on" : ""}`}
+                  disabled={locked} onClick={() => edit({type:"teleprompter",on:!setting?.on})}/>
+                <strong>Teleprompter</strong><span/>
+                {setting?.on && <><label htmlFor="prompt-speed">Speed</label><select id="prompt-speed" value={wpm} disabled={locked}
+                  onChange={e => edit({type:"teleprompter",wpm:Number(e.target.value)})}>
+                  {[...new Set([100,120,150,180,210,wpm])].sort((a,b)=>a-b).map(v => <option key={v} value={v}>{v} wpm</option>)}
+                </select></>}
+              </div>
+              {setting?.on && <><select aria-label="Teleprompter source" disabled={locked} value={sourceKey}
+                onChange={e => { const key=e.target.value; const text=sections.find(s=>s.id===key)?.text ?? prompt;
+                  setSourceKey(key); setPrompt(text); if(text.length <= 500000) savingPrompt.current=edit({type:"teleprompter",source:key,text}); }}>
+                <option value="standalone">Standalone</option>
+                {sections.map(s=><option key={s.id} value={s.id}>Pull from Page — {s.label}</option>)}
+                {sourceKey !== "standalone" && !sections.some(s=>s.id===sourceKey) && <option value={sourceKey}>Saved Page excerpt</option>}
+              </select><textarea aria-label="Teleprompter text" placeholder="Type or paste your script" rows={6} value={prompt}
+                disabled={locked} onChange={e=>setPrompt(e.target.value)} onBlur={() => { if(prompt.length <= 500000) savePrompt(); }}/>
+                {prompt.length > 500000 && <p role="alert">Shorten the prompt to 500,000 characters before recording.</p>}</>}
+            </div>
           </div>
         </div>
         <footer className="st-foot">
-          <div className="st-target" title={directory}>
-            <span>Recording into</span>
-            <strong>{label(reviewing ? reviewScene : scene)}</strong>
+          <div className="st-target" title={directory}><span>Timeline target</span>
+            <strong>{target ? `Replaces ${target.scene.name}` : project.clips.length ? `Appends as Clip ${chunks.length+1}` : "Starts at 0:00"}</strong>
           </div>
-          {reviewing ? <span /> : (
-            <button className="primary st-recbtn" disabled={!canRecord || !scene} onClick={() => scene && recordScene(scene.id)}>
-              <span className="dot" />
-              {countdown ? `Starting in ${countdown}…` : capturing ? "Recording…" : `Record take ${takeNumber}`}
-            </button>
-          )}
+          <button className="primary st-recbtn" disabled={!canRecord} onClick={() => recordChunk(redoTarget || undefined)}>
+            <span className="dot"/>{countdown ? `Starting in ${countdown}…` : capturing ? "Recording…" : target ? `Redo ${target.scene.name}` : "Start recording"}
+          </button>
           <button className="end" disabled={locked || picking} onClick={continueEditing}>
             Continue to editing
             <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 6h8M7 3l3 3-3 3" /></svg>
@@ -502,78 +466,5 @@ export function RecordingStudio({
         </footer>
       </section>
     </div>
-  );
-}
-
-const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
-/** Plays the new take right in the Record window: screen, camera bubble and sound together. */
-function Review({ project, take, scene, label, busy, canRecord, back, use, again, archive }: {
-  project: Project; take: Project["takes"][number]; scene: NonNullable<Project["scenes"]>[number]; label: string;
-  busy: boolean; canRecord: boolean; back: () => void; use: () => void; again: () => void; archive: () => void;
-}) {
-  const assets = project.assets.filter((a) => take.assetIds.includes(a.id));
-  const camera = assets.find((a) => a.kind === "video" && /camera/i.test(a.name));
-  const screen = assets.find((a) => a.kind === "video" && a !== camera);
-  const sounds = assets.filter((a) => a.kind === "audio");
-  const refs = useRef<(HTMLMediaElement | null)[]>([]);
-  const [t, setT] = useState(0), [playing, setPlaying] = useState(false);
-  const length = takeLength(project, take);
-  const active = sceneTakes(project, scene).find((v) => isActive(project, scene, v));
-  const all = () => refs.current.filter((m): m is HTMLMediaElement => !!m);
-  const seek = (s: number) => {
-    for (const m of all()) m.currentTime = Math.max(0, s - ((assets.find((a) => m.dataset.asset === a.id)?.offset || 0) / 1e6));
-    setT(s);
-  };
-  const toggle = () => {
-    if (playing) all().forEach((m) => m.pause());
-    else {
-      seek(t >= length / 1e6 - 0.05 ? 0 : t);
-      all().forEach((m) => void m.play().catch(() => {}));
-    }
-    setPlaying(!playing);
-  };
-  useEffect(() => () => all().forEach((m) => m.pause()), []);
-  const ref = (i: number) => (m: HTMLMediaElement | null) => { refs.current[i] = m; };
-  return (
-    <>
-      <div className="st-head">
-        <button className="lbtn back" onClick={back}>
-          <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 6H2M5 3 2 6l3 3" /></svg>Scenes
-        </button>
-        <span className="muted">{label}</span>
-      </div>
-      <section className="st-review" data-m="review" aria-label={`Review ${take.name}`}>
-        <div className="st-head">
-          <h2>{take.name}</h2>
-          <span className="muted">{clock(length)} · just recorded</span>
-          <span className="muted push">{active ? `${active.name} is in the video now` : ""}</span>
-        </div>
-        <div className="st-player">
-          {screen && <video ref={ref(0)} data-asset={screen.id} className="s" src={media(screen.id)} preload="auto" muted
-            onTimeUpdate={(e) => setT(e.currentTarget.currentTime + (screen.offset || 0) / 1e6)} onEnded={() => setPlaying(false)} />}
-          {camera && <video ref={ref(1)} data-asset={camera.id} className={`c ${screen ? "" : "solo"}`} src={media(camera.id)} preload="auto" muted />}
-          {sounds.map((a, i) => <audio key={a.id} ref={ref(2 + i)} data-asset={a.id} src={media(a.id)} preload="auto" />)}
-          <div className="st-pbar">
-            <button className="pl" aria-label={playing ? "Pause" : "Play"} onClick={toggle}>
-              {playing
-                ? <svg className="ico" width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><path d="M2 1.5h2v7H2zM6 1.5h2v7H6z" /></svg>
-                : <svg className="ico" width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><path d="M2.5 1.5v7l6-3.5z" /></svg>}
-            </button>
-            <span>{clock(t * 1e6)}</span>
-            <span className="tr" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * length / 1e6); }}>
-              <i style={{ width: `${Math.min(100, (t * 1e6 / Math.max(1, length)) * 100)}%` }} />
-            </span>
-            <span>{clock(length)}</span>
-          </div>
-        </div>
-        {scene.script && <p className="st-line" title={scene.script}>“{scene.script}”</p>}
-        <div className="st-act">
-          <button className="primary" disabled={busy} onClick={use}>Use this take</button>
-          <button disabled={busy || !canRecord} onClick={again}>Record again</button>
-          <button disabled={busy} onClick={archive}>Archive</button>
-          <span className="muted">Each take keeps its own cuts.</span>
-        </div>
-      </section>
-    </>
   );
 }

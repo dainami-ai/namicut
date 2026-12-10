@@ -3,9 +3,11 @@ import {
   Project,
   Command,
   type BatchableCommand,
+  linkedClips,
 } from "../../../packages/project-core/index";
 import { deleteClipCommand, type TimelineGap } from "../../../packages/project-core/timeline-gaps";
 import { cutsAtSeam, joinPairs, type Seam } from "../../../packages/project-core/seams";
+import { recordingAudio } from "./timeline-view";
 import { clipSettings, layerChoices } from "./panel-values";
 export function TimelineMenu({
   context,
@@ -29,7 +31,7 @@ export function TimelineMenu({
   onTranscribeAsset?: (assetId: string) => unknown;
   close: () => void;
   /** Open Clip › Timing on this clip, scrolled to the section (Speed… / Transition…). */
-  openClip: (clipId: string, section: "speed" | "transitions") => void;
+  openClip: (clipId: string, section: "speed" | "transitions" | "audio") => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Open at the pointer; flip up only by the menu's real height when it would leave the window.
@@ -54,6 +56,11 @@ export function TimelineMenu({
     deleteCmd = clip ? deleteClipCommand(project, clip.id) : null;
   // Same rule as Clip › Track: screen, camera and audio clips stay on their lane.
   // Same rules as the Clip panel: no Speed… on graphics, no Mute on clips without sound.
+  const sources = clip && track?.kind !== "audio" && project.tracks.find(t => t.id === clip.trackId)?.kind !== "audio"
+    ? linkedClips(project,clip).filter(c => project.tracks.find(t => t.id === c.trackId)?.kind === "audio" ||
+        (c.id === clip.id && !c.sourceStream && project.assets.some(a => a.id === c.assetId && a.kind === "video" && a.hasAudio))) : [];
+  const audioAssetId = clip && (recordingAudio(project).byPicture.get(clip.id)?.assetId ??
+    (clip.sourceStream !== "picture" && project.assets.some(a => a.id === clip.assetId && a.hasAudio) ? clip.assetId : undefined));
   const settings = clip ? clipSettings(clip, project.assets, project.motions) : { speed: false, transitions: false, sound: false };
   const layers = clip ? layerChoices(clip, project.tracks, project.assets.find((a) => a.id === clip.assetId)?.kind) : null;
   const run = (c: Command) => {
@@ -98,17 +105,16 @@ export function TimelineMenu({
               <hr />
             </>
           )}
-          {clip.assetId && onTranscribeAsset && project.assets.some((a) => a.id === clip.assetId && a.hasAudio) && (
+          {audioAssetId && onTranscribeAsset && (
             <>
               <button
                 role="menuitem"
                 onClick={() => {
-                  const assetId = clip.assetId!;
                   close();
-                  void onTranscribeAsset(assetId);
+                  void onTranscribeAsset(audioAssetId);
                 }}
               >
-                {project.transcript.some((w) => w.assetId === clip.assetId)
+                {project.transcript.some((w) => w.assetId === audioAssetId)
                   ? "Re-transcribe this clip"
                   : "Transcribe this clip"}
               </button>
@@ -149,6 +155,12 @@ export function TimelineMenu({
               Speed…
             </button>
           )}
+          {sources.map(s => <button role="menuitem" key={s.id} onClick={() => run({type:"separateAudio",id:clip.id,sourceId:s.id})}>
+            Separate audio · {s.id === clip.id ? "Embedded audio" : project.tracks.find(t => t.id === s.trackId)?.name}
+          </button>)}
+          {sources.filter(s => s.id !== clip.id).map(s => <button role="menuitem" key={s.id} onClick={() => { close(); openClip(s.id,"audio"); }}>
+            Edit {project.tracks.find(t => t.id === s.trackId)?.name}
+          </button>)}
           {layers && (
             <label>
               Move to layer

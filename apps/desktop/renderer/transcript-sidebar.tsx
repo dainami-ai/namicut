@@ -80,7 +80,7 @@ export function TranscriptSidebar({
   const transcribedSet = new Set((project?.transcript ?? []).map((w) => w.assetId));
   const activeClips = (project?.clips ?? []).filter(
     (c) =>
-      c.assetId &&
+      c.sourceStream !== "picture" && c.assetId &&
       assetIds.includes(c.assetId) &&
       !c.muted &&
       c.volume !== 0 &&

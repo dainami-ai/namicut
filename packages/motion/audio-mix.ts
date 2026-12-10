@@ -42,7 +42,7 @@ export async function exportAudio(
     const asset = p.assets.find((a) => a.id === c.assetId);
     if (
       (range && (c.start>=range.end||c.start+c.duration<=range.start)) ||
-      !asset?.hasAudio ||
+      !asset?.hasAudio || c.sourceStream === "picture" ||
       c.muted ||
       c.volume <= 0 ||
       p.tracks.find((t) => t.id === c.trackId)?.muted

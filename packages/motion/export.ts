@@ -386,11 +386,11 @@ export async function exportProject(
       }
       for (let i = pieces.length - 1; i >= 0; i--)
         if (!pieces[i].frames && pieces[i].clip.layoutVisible === false) pieces.splice(i, 1);
-      const hasAudio = !!asset?.hasAudio,
+      const hasAudio = !!asset?.hasAudio && original.sourceStream !== "picture",
         audible =
           !options.losslessVideoOnly && hasAudio && !original.muted && !track?.muted && original.volume > 0;
       const visible =
-        !track?.hidden && asset?.kind !== "audio" && pieces.length > 0;
+        original.sourceStream !== "audio" && !track?.hidden && asset?.kind !== "audio" && pieces.length > 0;
       if (!audible && !visible) continue;
       const baseOffset=options.losslessVideoOnly?Math.max(0,rangeStart-original.start):0;
       let file: string;
