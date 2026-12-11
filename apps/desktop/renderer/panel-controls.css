@@ -926,3 +926,18 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
   border-color: #824a48;
   color: #ffc2c0;
 }
+
+/* Short windows: the rail gets tighter so every tool and Settings stay fully visible down to the
+   600 px minimum window height (full rail = 356 px inside its padding). Below 302 px only the icons show; the tooltip
+   still names each tool. Scrolls only as a last resort. */
+.editor-theme .editor-rail { container-type: size; overflow-y: auto; scrollbar-width: none; }
+.editor-theme .editor-rail::-webkit-scrollbar { display: none; }
+@container (max-height: 355px) {
+  .editor-theme .editor-rail > button { height: 34px; padding: 2px 2px 1px; gap: 2px; }
+  .editor-theme .editor-rail > .rail-settings { height: 30px; min-height: 30px; }
+}
+@container (max-height: 301px) {
+  .editor-theme .editor-rail > button { height: 28px; padding: 0 2px; }
+  .editor-theme .editor-rail > button:not(.rail-settings) > span { display: none; }
+  .editor-theme .editor-rail > .rail-settings { height: 26px; min-height: 26px; }
+}
