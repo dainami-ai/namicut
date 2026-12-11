@@ -176,7 +176,7 @@ export function clash(mine: Touches, theirs: Touches): { objects: TouchedObject[
 /** Who made a change. Agents keep their session, app name, numbered label ("Codex 2") and colour index. */
 export type ChangeOwner =
   | { kind: "user" }
-  | { kind: "agent"; sessionId?: string; client: string; label?: string; color?: number };
+  | { kind: "agent"; sessionId?: string; client: string; label?: string; color?: number; team?: string; helper?: string };
 
 /** A change as the stale-edit check sees it. Every revision bump (commit, undo, redo) gets one. */
 export type Receipt = {
@@ -189,6 +189,9 @@ export type Receipt = {
   touches: Touches;
   /** The agent call that made it (in memory only), so the call can return its changeId. */
   callId?: string;
+  /** Set on an undo or redo of earlier changes (by receipt or the plain history): which changes it took back or put back. */
+  action?: "undo" | "redo";
+  targets?: string[];
 };
 
 /** Receipts kept in memory and in the change list. */
@@ -235,16 +238,16 @@ export function changeSummary(change: { kind?: string; command?: string; meta?: 
   return "Edited the video";
 }
 
-const NOUNS: Record<TouchKind, string> = {
+export const NOUNS: Record<TouchKind, string> = {
   clip: "clip", layout: "layout section", zoom: "zoom", motion: "graphic", caption: "caption", word: "word",
   comment: "comment", review: "review note", removedMedia: "removed section", track: "track", asset: "media file",
   scene: "scene", take: "take", spacing: "transcript spacing", setting: "setting",
 };
-const clock = (us: number) => {
+export const clock = (us: number) => {
   const s = Math.max(0, Math.round(us / 100_000) / 10), m = Math.floor(s / 60);
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 };
-const ago = (at: string, now: number) => {
+export const ago = (at: string, now: number) => {
   const s = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
   return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
 };

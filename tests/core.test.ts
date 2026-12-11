@@ -25,6 +25,7 @@ import "./agent-access.test";
 import "./sessions.test";
 import "./agent-sessions.test";
 import "./change-receipts.test";
+import "./undo-by-receipt.test";
 import "./agent-apps.test";
 import "./background-frames.test";
 import "./scene-length.test";
