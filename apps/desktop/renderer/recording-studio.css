@@ -64,10 +64,17 @@
   margin: 0;
 }
 .recording-studio .studio-close {
+  position: relative;
   width: 36px;
   padding: 0;
   background: transparent;
   border-color: transparent;
+}
+/* A 44x44 hit area around the same 36 px button; the icon does not move. */
+.recording-studio .studio-close::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
 }
 .studio-backdrop {
   z-index: 220;

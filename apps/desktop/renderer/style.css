@@ -1205,6 +1205,8 @@ button.export:hover:not(:disabled) {
 .modal-backdrop {
   position: fixed;
   inset: 0;
+  /* The top bar drags the window; a dialog drawn over it must still take clicks there. */
+  -webkit-app-region: no-drag;
   background: #090909be;
   backdrop-filter: blur(8px);
   display: flex;
