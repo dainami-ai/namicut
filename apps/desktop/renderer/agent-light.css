@@ -26,13 +26,13 @@
 }
 @keyframes al-ghost { 0% { opacity: .9; } 100% { opacity: 0; } }
 
-/* Pointer: a small pin on the top edge of the agent's last target; glides to the next. Never over trim handles. */
+/* Pointer: an arrow pointing at the top edge of the agent's last target; glides to the next. Never over trim handles. */
 .al-pin-anchor { position: absolute; width: 0; height: 0; pointer-events: none; }
 .al-cursor { position: absolute; left: anchor(left); top: anchor(top); width: 0; height: 0; z-index: 3; pointer-events: none; }
-.al-cursor svg { position: absolute; left: -5px; top: -5px; width: 10px; height: 8px; overflow: visible; filter: drop-shadow(0 1px 1.5px #000c); transform-origin: 5px 7px; pointer-events: auto; cursor: default; }
-.al-cursor svg path { fill: var(--al); stroke: #111; stroke-width: 1; stroke-linejoin: round; }
-.al-cursor.al-changed svg { animation: al-press .35s ease-out; }
-.al-cursor.al-reading svg { animation: al-scan 1.6s ease-in-out infinite; }
+.al-arrow { position: absolute; left: -2.5px; top: -1.875px; width: 20px; height: 20px; overflow: visible; filter: drop-shadow(0 1px 2px #000a); transform-origin: 2.5px 1.875px; }
+.al-arrow path { fill: var(--al); stroke: #111; stroke-width: 1.2; stroke-linejoin: round; pointer-events: visiblePainted; }
+.al-cursor.al-changed .al-arrow { animation: al-press .35s ease-out; }
+.al-cursor.al-reading .al-arrow { animation: al-scan 1.6s ease-in-out infinite; }
 /* Name tag: inline after the clip's title when it fits, else on hover/focus. */
 .al-tag { position: absolute; left: 0; top: 0; transform: translate(var(--tx, 0px), var(--ty, 0px)); display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px 0 3px; border-radius: 9px; background: var(--al); color: #111; font: 600 11px/18px Inter, -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; box-shadow: 0 1px 4px #0008; transition: opacity .15s; }
 .al-cursor.al-tag-hover .al-tag { opacity: 0; pointer-events: none; z-index: 2; }
@@ -42,7 +42,7 @@
 .al-tag .agent-logo img { width: 10px; height: 10px; }
 .al-tag .agent-logo svg { width: 10px; height: 10px; }
 @keyframes al-press { 0% { transform: scale(1); } 40% { transform: scale(.7); } 100% { transform: scale(1); } }
-@keyframes al-scan { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+@keyframes al-scan { 0%, 100% { transform: translateY(0); } 50% { transform: rotate(-6deg); } }
 
 /* Ruler: each agent's area as a thin line (same area = one striped line), its name just above it. */
 .timeline .ruler .al-ruler-mark { position: absolute; height: 2px; border-radius: 1px; z-index: 3; pointer-events: none; opacity: .95; }
@@ -71,7 +71,7 @@
 /* Reduced motion: no gliding, scanning or blooming; lights still show, then go. */
 @media (prefers-reduced-motion: reduce) {
   .al-cursor { transition: none; }
-  .al-cursor svg { animation: none !important; }
+  .al-arrow { animation: none !important; }
   .al-box.al-reading { animation: none; }
   .al-box.al-changed { animation: al-fade-only 3.1s steps(1, end) both; }
   .al-box.al-changed.al-gone { animation: al-fade-only 1.4s steps(1, end) both; }

@@ -329,6 +329,7 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
       lastRange.set(l.sessionId, { projectId: l.projectId, start: us(Math.min(...own.map((b) => b.x0!))), end: us(Math.max(...own.map((b) => b.x0! + b.width))) });
     }
     const v = el.getBoundingClientRect(), strip = el.querySelector(".timeline-scroll")?.getBoundingClientRect();
+    const arrowSpace = 20;
     const cursors: Cursor[] = [], taken: { x: number; y: number; w: number }[] = [], pins: { x: number; y: number }[] = [];
     // Stable order (agent id), so a busy agent never pushes another's name around.
     for (const { r, l } of [...cursorLights].sort((a, b) => (a.r.id < b.r.id ? -1 : 1))) {
@@ -340,9 +341,9 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
       const lo = b.left + 14, hi = b.left + b.width - 14;
       let x = hi <= lo ? b.left + b.width / 2 : Math.min(hi, Math.max(lo, b.textEnd !== undefined ? b.textEnd + 10 : b.left + b.width * 0.5));
       // Two agents on one clip: side by side, not on top of each other.
-      while (pins.some((p) => Math.abs(p.x - x) < 12 && Math.abs(p.y - b.top) < 4) && x + 12 <= Math.max(hi, x)) x += 12;
+      while (pins.some((p) => Math.abs(p.x - x) < arrowSpace && Math.abs(p.y - b.top) < 4) && x + arrowSpace <= hi) x += arrowSpace;
       pins.push({ x, y: b.top });
-      const inlineX = x + 8, inlineY = b.top + b.height / 2 - 9;
+      const inlineX = x + arrowSpace, inlineY = b.top + b.height / 2 - 9;
       const fits = !b.range && !b.gone && b.height >= 18 && inlineX + w <= b.left + b.width - 10 && !taken.some((t) => Math.abs(t.y - inlineY) < 18 && inlineX < t.x + t.w && t.x < inlineX + w);
       const inline = fits && b.inView && !!strip && x >= strip.left - v.left + 144 && inlineX + w <= strip.right - v.left;
       if (inline) taken.push({ x: inlineX, y: inlineY, w });
@@ -350,7 +351,7 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
       const above = b.top - (strip ? strip.top - v.top : 0) > 54;
       cursors.push({
         box: b, id: r.id, color: agentColor(r.color ?? l.color), tag, client: r.client, x, y: b.top, phase: l.phase, pulse: l.key,
-        tagMode: inline ? "inline" : "hover", tx: inline ? 8 : -6, ty: inline ? b.height / 2 - 9 : above ? -24 : 8, spot: spot.has(r.id),
+        tagMode: inline ? "inline" : "hover", tx: inline ? arrowSpace : -6, ty: inline ? b.height / 2 - 9 : above ? -24 : arrowSpace, spot: spot.has(r.id),
       });
     }
     if (grew) queueMicrotask(bump);
@@ -433,7 +434,7 @@ function TimelineCursor({ cursor: c, zoom }: { cursor: Cursor; zoom: number }) {
     {createPortal(<span ref={pin} aria-hidden="true"
       className={`al-cursor al-${c.phase} al-tag-${c.tagMode}${c.spot ? " al-spot" : ""}`}
       style={{ positionAnchor: anchor, "--al": c.color, "--tx": `${Math.round(c.tx)}px`, "--ty": `${Math.round(c.ty)}px` } as React.CSSProperties}>
-      <svg key={c.pulse} viewBox="0 0 10 8"><path d="M1 1h8L5 7Z" /></svg>
+      <svg key={c.pulse} className="al-arrow" viewBox="0 0 16 16"><path d="M2 1.5 13.5 8 8 9.2 5.4 14.2Z" /></svg>
       <span className="al-tag"><AgentLogo name={c.client} />{c.tag}</span>
     </span>, lane)}
   </>;

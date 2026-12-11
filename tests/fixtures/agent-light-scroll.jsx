@@ -29,8 +29,9 @@ window.checkScroll = async () => {
   const offsets = () => {
     const item = clip.getBoundingClientRect();
     const edge = document.querySelector(".al-box").getBoundingClientRect();
-    const pin = document.querySelector(".al-cursor").getBoundingClientRect();
-    return [edge.left - item.left, edge.top - item.top, pin.left - item.left, pin.top - item.top];
+    const arrow = document.querySelector(".al-arrow path");
+    const tip = arrow.getPointAtLength(0).matrixTransform(arrow.getScreenCTM());
+    return [edge.left - item.left, edge.top - item.top, tip.x - item.left, tip.y - item.top];
   };
   const before = offsets();
   const strip = document.querySelector(".timeline-scroll");
