@@ -1,0 +1,158 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useDialogFocus } from "./dialog-focus";
+import "./project-menu.css";
+
+/** One stroke icon set for project actions (1.8 stroke, drawn at 15 px). */
+export function ActionIcon({ name, size = 15 }: { name: string; size?: number }) {
+  const paths: Record<string, React.ReactNode> = {
+    pencil: <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />,
+    folder: <path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
+    archive: <><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" /></>,
+    trash: <path d="M4 7h16M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7M6.5 7l.9 12.2c.1.9.8 1.8 1.8 1.8h5.6c1 0 1.7-.9 1.8-1.8L17.5 7M10 11v6M14 11v6" />,
+    unarchive: <path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6M4 4v4.6h4.6" />,
+    more: <><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none" /></>,
+    chevron: <path d="m7 10 5 5 5-5" />,
+    "move-folder": <><path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /><path d="M10 13.5h5M13 11l2.5 2.5L13 16" /></>,
+  };
+  return (
+    <svg className="action-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths[name]}
+    </svg>
+  );
+}
+
+export type MenuProject = { id: string; name: string; stage?: string; blocked?: string; unavailable?: string };
+export type MenuAnchor = { rect: DOMRect; align: "left" | "right" } | { x: number; y: number };
+
+/**
+ * The project menu: Rename, Show in Finder, Archive (or Unarchive) and Move to Trash. Used by the
+ * Home card ⋯, right-click, the sidebar row ⋯ and the top-bar name. Opens under what was clicked.
+ */
+export function ProjectMenu({
+  project, anchor, busy, send, onClose, onRename, onTrash, extra,
+}: {
+  project: MenuProject;
+  anchor: MenuAnchor;
+  busy?: boolean;
+  send: (m: string, a?: any) => Promise<any>;
+  onClose: () => void;
+  onRename: () => void;
+  /** Called once the user confirmed; the caller leaves the project if it is open, then trashes it. */
+  onTrash: () => void;
+  extra?: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<React.CSSProperties>({ visibility: "hidden" });
+  useLayoutEffect(() => {
+    const menu = ref.current!;
+    const { width, height } = menu.getBoundingClientRect();
+    let left: number, top: number;
+    if ("rect" in anchor) {
+      left = anchor.align === "right" ? anchor.rect.right - width : anchor.rect.left;
+      top = anchor.rect.bottom + 4;
+      if (top + height > window.innerHeight - 8) top = Math.max(8, anchor.rect.top - height - 4);
+    } else {
+      left = anchor.x;
+      top = anchor.y;
+      if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8);
+    }
+    left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+    setPlace({ left, top });
+    menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, []);
+  useEffect(() => {
+    const outside = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("mousedown", outside, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("mousedown", outside, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+  const archived = project.stage === "Archived";
+  const off = busy || !!project.unavailable;
+  const act = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+  return createPortal(
+    <div
+      ref={ref}
+      className="project-menu"
+      role="menu"
+      aria-label={`${project.name} options`}
+      style={place}
+      onMouseDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+        const at = items.indexOf(document.activeElement as HTMLButtonElement);
+        items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      }}
+    >
+      {archived ? (
+        <button role="menuitem" disabled={off} onClick={act(() => void send("projectAction", { type: "unarchive", id: project.id }))}>
+          <ActionIcon name="unarchive" /><span>Unarchive</span>
+        </button>
+      ) : (
+        <button role="menuitem" disabled={off} onClick={act(onRename)}>
+          <ActionIcon name="pencil" /><span>Rename</span>
+        </button>
+      )}
+      <button role="menuitem" disabled={busy} onClick={act(() => void send("projectAction", { type: "reveal", id: project.id }))}>
+        <ActionIcon name="folder" /><span>Show in Finder</span>
+      </button>
+      {extra}
+      <hr />
+      {!archived && (
+        <button role="menuitem" disabled={off} onClick={act(() => void send("projectAction", { type: "archive", id: project.id }))}>
+          <ActionIcon name="archive" /><span>Archive</span>
+        </button>
+      )}
+      <span className="project-menu-tip" title={project.blocked || undefined}>
+        <button role="menuitem" className="danger" disabled={off || !!project.blocked} onClick={act(onTrash)}>
+          <ActionIcon name="trash" /><span>Move to Trash…</span>
+        </button>
+      </span>
+    </div>,
+    document.body,
+  );
+}
+
+/** "Move to Trash?" Never deletes for good: the folder goes to the Mac's Trash. */
+export function TrashDialog({ name, onCancel, onConfirm }: { name: string; onCancel: () => void; onConfirm: () => Promise<void> | void }) {
+  const dialog = useRef<HTMLElement>(null);
+  const [working, setWorking] = useState(false);
+  useDialogFocus(dialog, true);
+  return (
+    <div className="modal-backdrop trash-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !working) onCancel(); }}>
+      <section ref={dialog} className="modal trash-dialog" role="alertdialog" aria-modal="true" aria-labelledby="trash-title"
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" && !working) onCancel(); }}>
+        <h2 id="trash-title">Move “{name}” to Trash?</h2>
+        <p>The project folder, its recordings and exports go to your Mac’s Trash.</p>
+        <p>You can put it back from the Trash in Finder until you empty it.</p>
+        <div className="trash-actions">
+          <button disabled={working} onClick={onCancel}>Cancel</button>
+          <button className="danger" disabled={working} onClick={async () => {
+            setWorking(true);
+            try { await onConfirm(); } finally { setWorking(false); }
+          }}>Move to Trash</button>
+        </div>
+      </section>
+    </div>
+  );
+}

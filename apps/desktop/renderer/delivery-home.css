@@ -264,11 +264,29 @@
   display: block;
   flex: 1;
 }
-.home-project-name button:last-child {
+.home-project-name button:nth-child(2) {
   color: #777;
   font-size: 16px;
   flex: none;
   padding: 3px;
+}
+/* The card's ⋯: opens the project menu, right-aligned under it. */
+.home-project-name .home-project-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 24px;
+  margin-left: -4px;
+  padding: 0;
+  border-radius: 5px;
+  color: #9b9b9b;
+}
+.home-project-name .home-project-more:hover:not(:disabled),
+.home-project-name .home-project-more.on {
+  background: #ffffff14;
+  color: #eee;
 }
 .home-project-detail p {
   font-size: 10px;

@@ -64,6 +64,7 @@ import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/proj
 import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
 import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, noteTrashed, trashableFolder } from "../../packages/project-core/project-trash";
 import { isExportTerminal } from "../../packages/export/types";
+import { archiveChanges, unarchiveChanges } from "../../packages/project-core/home-types";
 import {
   resolveOutput,
   outputName,
@@ -2342,6 +2343,23 @@ async function dispatch(
         await shell.openPath(dir);
         return state(store);
       }
+      if (a.type === "archive" || a.type === "unarchive") {
+        const draft = await readDraft(dir);
+        await saveDraft(dir, a.type === "archive" ? archiveChanges(draft) : unarchiveChanges(draft), draft.version);
+        store.onChange();
+        return state(store);
+      }
+      if (a.type === "trash") {
+        const blocked = trashBlocked(a.id);
+        if (blocked) throw new Error(blocked);
+        const folder = await trashableFolder(store.root, dir, a.id, await discoverLocations(store.root));
+        // The open project closes first (the app shows Home), then its folder goes to the Trash.
+        store.forget(a.id);
+        await noteTrashed(store.root, a.id, path.relative(store.root, folder));
+        await shell.trashItem(folder);
+        store.onChange();
+        return state(store);
+      }
       if (a.type !== "rename") throw new Error("Unknown project action");
       const open = ui.sessions.find((s) => s.id === a.id);
       if (open)
@@ -2370,8 +2388,10 @@ async function dispatch(
       return state(store);
     }
     case "projects":
-      // Empty drafts stay out of every list until they hold something.
-      return (await store.list()).filter((row: any) => !row.draft);
+      // Empty drafts stay out of every list until they hold something. `blocked` says why Trash is off.
+      return (await store.list())
+        .filter((row: any) => !row.draft)
+        .map((row) => ({ ...row, blocked: trashBlocked(row.id) || undefined }));
     case "workspace": {
       if (agent) throw new Error("Choose a workspace in the app");
       ensureIdle(store, agent);

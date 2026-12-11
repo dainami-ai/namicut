@@ -94,3 +94,22 @@ test("a project moved to the Trash is hidden and shows again once put back", asy
   await fs.rename(aside, dir);
   assert.equal((await fresh.list()).some((r) => r.id === id), true);
 });
+
+test("archive keeps the stage and unarchive puts it back", async () => {
+  const { archiveChanges, unarchiveChanges, emptyDraft } = await import("../packages/project-core/home-types");
+  const { saveDraft, readDraft } = await import("../packages/project-core/project-home");
+  const { store } = await workspace();
+  await store.create("Kept project");
+  const dir = store.directory;
+  let draft = await saveDraft(dir, { stage: "Editing" }, 0);
+  draft = await saveDraft(dir, archiveChanges(draft), draft.version);
+  assert.equal(draft.stage, "Archived");
+  assert.equal(draft.archivedFrom, "Editing");
+  // Archiving twice keeps the first stage.
+  assert.deepEqual(archiveChanges(draft), {});
+  draft = await saveDraft(dir, unarchiveChanges(await readDraft(dir)), draft.version);
+  assert.equal(draft.stage, "Editing");
+  assert.equal((await readDraft(dir)).archivedFrom, undefined);
+  // Archived before this change (no saved stage): back to Planning.
+  assert.equal(unarchiveChanges({ ...emptyDraft(), stage: "Archived" }).stage, "Planning");
+});

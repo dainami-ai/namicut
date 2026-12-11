@@ -30,6 +30,7 @@ import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
+import { TrashDialog } from "./project-menu";
 import { WorkspaceHome, type ProjectRow } from "./workspace-home";
 import "./delivery-home.css";
 import { ProjectOverview } from "./project-overview";
@@ -1566,6 +1567,21 @@ function App() {
     markRange?.start,
     markRange?.end,
   ]);
+  // Project actions (menus on cards, sidebar rows and the top-bar name) refresh the lists after.
+  const [trashing, setTrashing] = useState<{ id: string; name: string } | null>(null);
+  async function projectSend(method: string, args: any = {}) {
+    const value = await send(method, args);
+    if (method === "projectAction") setProjects((await send("projects")) || []);
+    return value;
+  }
+  async function trashProject(id: string) {
+    // The open project closes first: go Home, then its folder goes to the Trash.
+    if (stateRef.current.project?.id === id) {
+      setHome(true);
+      setPlaying(false);
+    }
+    await projectSend("projectAction", { type: "trash", id });
+  }
   // Going Home leaves the open project; an empty draft started from Home is dropped then.
   useEffect(() => {
     if (home && p?.id) void send("leaveProject", { id: p.id });
@@ -1633,6 +1649,16 @@ function App() {
           openClip={openClipSection}
         />
       }</LiveTime>)}
+      {trashing && (
+        <TrashDialog
+          name={trashing.name}
+          onCancel={() => setTrashing(null)}
+          onConfirm={async () => {
+            await trashProject(trashing.id);
+            setTrashing(null);
+          }}
+        />
+      )}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
@@ -1813,7 +1839,7 @@ function App() {
         {(home || overview) && (
           <ProjectNavigation
             workspace={state.workspace}
-            projects={projects}
+            projects={projects.filter((row) => row.stage !== "Archived")}
             agents={state.agents || []}
             current={home ? undefined : p?.id}
             busy={busy}
@@ -1892,9 +1918,9 @@ function App() {
               open={async (id) => {
                 enterProject(await send("open", { id }));
               }}
-              rename={(id, name) =>
-                send("projectAction", { type: "rename", id, name })
-              }
+              rename={(id, name) => projectSend("projectAction", { type: "rename", id, name })}
+              send={projectSend}
+              onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
             />
           )}
           {!home && overview && p && (

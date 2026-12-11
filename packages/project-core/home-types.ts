@@ -35,3 +35,13 @@ export function emptyDraft(): PublishDraft {
     updatedAt: "",
   };
 }
+/** Archive keeps the stage the project had, so Unarchive can put it back. Files are not touched. */
+export function archiveChanges(draft: PublishDraft): Partial<PublishDraft> {
+  if (draft.stage === "Archived") return {};
+  return { stage: "Archived", archivedFrom: draft.stage };
+}
+export function unarchiveChanges(draft: PublishDraft): Partial<PublishDraft> {
+  if (draft.stage !== "Archived") return {};
+  const back = draft.archivedFrom && STAGES.includes(draft.archivedFrom) && (draft.archivedFrom as string) !== "Archived" ? draft.archivedFrom : "Planning";
+  return { stage: back, archivedFrom: undefined };
+}

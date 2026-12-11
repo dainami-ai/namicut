@@ -3,6 +3,7 @@ import { STAGES } from "../../../packages/project-core/home-types";
 import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
 import "./publish-pack.css";
 import { AppIcon } from "./app-logos";
+import { ActionIcon, ProjectMenu, type MenuAnchor } from "./project-menu";
 export type ProjectRow = {
   id: string;
   name: string;
@@ -20,6 +21,8 @@ export type ProjectRow = {
   hasFinal?: boolean;
   /** Derived from post records: Scheduled beats Posted. The stage itself never changes. */
   publish?: { state: "Scheduled" | "Posted" | null; apps: { app: string; live: boolean }[] };
+  /** Why Move to Trash is off right now (recording, exporting or an agent editing). */
+  blocked?: string;
 };
 export function WorkspaceHome({
   agents = [],
@@ -31,6 +34,8 @@ export function WorkspaceHome({
   chooseWorkspace, location, chooseLocation, clearLocation,
   rename,
   openFolder,
+  send,
+  onTrash,
 }: {
   agents?: AgentRow[];
   workspace: string;
@@ -42,7 +47,10 @@ export function WorkspaceHome({
   location: string; chooseLocation: () => void; clearLocation: () => void;
   rename: (id: string, name: string) => Promise<any>;
   openFolder: (id?: string) => void;
+  send: (m: string, a?: any) => Promise<any>;
+  onTrash: (project: ProjectRow) => void;
 }) {
+  const [menu, setMenu] = useState<{ project: ProjectRow; anchor: MenuAnchor } | null>(null);
   const [search, setSearch] = useState(""),
     [stage, setStage] = useState("All stages"),
     [view, setView] = useState("grid"),
@@ -53,7 +61,8 @@ export function WorkspaceHome({
     .filter(
       (p) =>
         p.name.toLowerCase().includes(search.toLowerCase()) &&
-        (stage === "All stages" || (stage === "Scheduled" || stage === "Posted" ? p.publish?.state === stage : p.stage === stage)),
+        // Archived projects only show under the Archived filter.
+        (stage === "All stages" ? p.stage !== "Archived" : stage === "Scheduled" || stage === "Posted" ? p.publish?.state === stage && p.stage !== "Archived" : p.stage === stage),
     )
     .sort((a, b) =>
       sort === "name"
@@ -142,7 +151,12 @@ export function WorkspaceHome({
       </div>
       <div className={`home-projects ${view}`}>
         {rows.map((p) => (
-          <article className="home-project-card" key={p.id}>
+          <article className="home-project-card" key={p.id}
+            onContextMenu={(e) => {
+              if (busy || (e.target as HTMLElement).closest("input")) return;
+              e.preventDefault();
+              setMenu({ project: p, anchor: { x: e.clientX, y: e.clientY } });
+            }}>
             <button
               className="home-project-cover"
               disabled={busy || !!p.unavailable}
@@ -179,6 +193,8 @@ export function WorkspaceHome({
                   maxLength={120}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  onBlur={() => setEditing("")}
+                  onFocus={(e) => e.target.select()}
                   onKeyDown={async (e) => {
                     if (e.key === "Escape") setEditing("");
                     if (e.key === "Enter" && name.trim()) {
@@ -205,6 +221,19 @@ export function WorkspaceHome({
                     }}
                   >
                     ✎
+                  </button>
+                  <button
+                    className={`home-project-more ${menu?.project.id === p.id ? "on" : ""}`}
+                    aria-label={`More actions for ${p.name}`}
+                    aria-haspopup="menu"
+                    title="More"
+                    disabled={busy}
+                    onClick={(e) => {
+                      if (menu?.project.id === p.id) return setMenu(null);
+                      setMenu({ project: p, anchor: { rect: e.currentTarget.getBoundingClientRect(), align: "right" } });
+                    }}
+                  >
+                    <ActionIcon name="more" size={16} />
                   </button>
                 </div>
               )}
@@ -239,6 +268,20 @@ export function WorkspaceHome({
           </article>
         ))}
       </div>
+      {menu && (
+        <ProjectMenu
+          project={menu.project}
+          anchor={menu.anchor}
+          busy={busy}
+          send={send}
+          onClose={() => setMenu(null)}
+          onRename={() => {
+            setName(menu.project.name);
+            setEditing(menu.project.id);
+          }}
+          onTrash={() => onTrash(menu.project)}
+        />
+      )}
       {!rows.length && (
         <div className="home-empty-state">
           <span>▣</span>
