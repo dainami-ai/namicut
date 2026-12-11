@@ -24,6 +24,8 @@ import "./visuals.test";
 import "./agent-access.test";
 import "./sessions.test";
 import "./agent-sessions.test";
+import "./change-receipts.test";
+import "./undo-by-receipt.test";
 import "./agent-apps.test";
 import "./background-frames.test";
 import "./scene-length.test";
@@ -56,6 +58,7 @@ import "./measured-silence.test";
 import "./first-cut.test";
 import "./first-cut-apply.test";
 import "./first-cut-tools.test";
+import "./agent-activity.test";
 import "./pinned-graphics.test";
 import { trimGesture } from "../packages/project-core/gestures";
 import test from "node:test";
@@ -283,9 +286,11 @@ test("atomic persistence, concurrent revision checks, undo/redo and reopen", asy
     await s.create("Persistence");
     const outcomes = await Promise.allSettled([
       s.commit({ type: "canvas", value: { width: 1080, height: 1920 } }, 0),
-      s.commit({ type: "rename", name: "Stale" }, 0),
+      s.commit({ type: "canvas", value: { width: 720 } }, 0),
     ]);
+    // Both read revision 0 and change the same setting: the second is refused (different things would both land).
     assert.equal(outcomes.filter((x) => x.status === "fulfilled").length, 1);
+    assert.match(String((outcomes[1] as PromiseRejectedResult).reason), /changed since revision 0/);
     await s.history("undo", 1);
     assert.equal(s.project!.canvas.width, 1920);
     assert.equal(s.project!.revision, 2);
@@ -1003,5 +1008,6 @@ import "./panel-controls.test";
 import "./style-pack.test";
 import "./preview-copies.test";
 import "./updates.test";
+import "./agent-preview.test";
 import "./project-trash.test";
 import "./undo-steps.test";

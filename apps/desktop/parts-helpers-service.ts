@@ -145,7 +145,7 @@ function stripPickExtra(p: PlacePickInput): PartPick {
 
 /**
  * Coordinates Edit-from-Page parallel helpers, Stop/Resume, and single-undo lead placement.
- * Helpers call `read` and `write` without holding the edit lock; the lead calls `place` under the edit lock.
+ * Helpers call `read` and `write` in parallel; the lead calls `place` to put a part on the timeline.
  */
 export class PartsHelpersService {
   private stopped = new Set<string>();
@@ -274,7 +274,8 @@ export class PartsHelpersService {
     if (!project) throw new Error("Open a project first");
     const projectId = project.id, directory = store.directory;
     if (this.stopped.has(projectId)) throw new Error(STOPPED);
-    if (project.revision !== revision)
+    // An out-of-date read still places when nothing since clashes (the commit below checks each change).
+    if (!store.session?.canRebase(revision))
       throw new Error("Project changed. Read state before placing a part.");
     if (!args?.partId || typeof args.partId !== "string")
       throw new Error("Provide partId to place");

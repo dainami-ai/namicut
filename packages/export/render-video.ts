@@ -19,6 +19,7 @@ export async function renderVideo(
   runtime: string,
   signal: AbortSignal,
   report: (p: ExportProgress) => void,
+  options: { preview?: boolean } = {},
 ) {
   const { settings, range } = request.job,
     p = structuredClone(request.project),
@@ -68,14 +69,14 @@ export async function renderVideo(
       });
       done += frameCount(c);
     }
-    let captions: string | undefined;
+    let captions: string | null | undefined;
     if (
       settings.captions &&
       p.captionsEnabled !== false &&
       p.captions?.length
     ) {
       report({ stage: "assembling", message: "Preparing captions" });
-      captions = await renderCaptions(p, temp, signal);
+      captions = options.preview ? await renderCaptions(p, temp, signal, range) : await renderCaptions(p, temp, signal);
     }
     // One frame rule for composition, encoding and verification.
     const total = exportFrameCount(range, fps);
@@ -239,6 +240,7 @@ export async function renderVideo(
             preparedMotion: prepared,
             motionOffsets,
             preparedCaptions: captions,
+            captionOrigin: options.preview ? range.start : undefined,
             motionRuntime: runtime,
             signal: composeAbort.signal,
             sourceFrames,

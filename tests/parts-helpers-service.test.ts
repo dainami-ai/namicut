@@ -37,8 +37,8 @@ test("AgentSessions.stopProject stops every session pinned to one project and le
   agents.pin(h1, "P1");
   agents.pin(h2, "P1");
   agents.pin(other, "P2");
-  agents.claimWrite(h1, "P1");
-  agents.claimWrite(other, "P2");
+  agents.noteWrite(h1, "P1");
+  agents.noteWrite(other, "P2");
 
   const stopped = agents.stopProject("P1");
   assert.deepEqual(stopped.sort(), ["h1", "h2"]);

@@ -8,7 +8,7 @@ import { rawFrameBytes } from "../project-core/frames";
 import { atomic, binary, run } from "../project-core/store";
 import { exportProject } from "../motion/export";
 import { renderHyperframesMotion } from "../motion/hyperframes-export";
-import { renderCaptions } from "../motion/caption-export";
+import { renderCaptionFrame } from "../motion/caption-export";
 import { planSnapshot } from "./snapshot";
 import type { SnapshotFile } from "./types";
 
@@ -73,10 +73,14 @@ export async function composeFrame(
     temp: string;
     maxEdge?: number;
     chromePath?: string;
+    /** Compose at this width instead of the canvas size (previews draw small frames faster). */
+    width?: number;
   },
 ): Promise<Buffer> {
   const range = frameRange(project, time);
-  const settings = resolveOutput(project, { kind: "video", size: "original", fps: project.canvas.fps });
+  const settings = resolveOutput(project, options.width
+    ? { kind: "video", size: "custom", width: options.width, fps: project.canvas.fps }
+    : { kind: "video", size: "original", fps: project.canvas.fps });
   const p = structuredClone(project);
   p.canvas.width = settings.width;
   p.canvas.height = settings.height;
@@ -101,8 +105,8 @@ export async function composeFrame(
     }
     const captions =
       p.captionsEnabled !== false && p.captions?.length
-        ? await renderCaptions(p, options.temp, options.signal)
-        : undefined;
+        ? await renderCaptionFrame(p, time, options.temp)
+        : null;
     const raw = path.join(options.temp, "frame.yuv");
     const stream = createWriteStream(raw);
     const flushed = finished(stream);
@@ -118,6 +122,7 @@ export async function composeFrame(
         preparedMotion: prepared,
         motionOffsets,
         preparedCaptions: captions,
+        captionOrigin: time,
         motionRuntime: options.runtime,
         signal: options.signal,
       });

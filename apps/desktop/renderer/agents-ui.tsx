@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import "./agents.css";
 
 /** One agent session as reported by the app. */
@@ -15,7 +16,17 @@ export type AgentRow = {
   task?: { projectId: string; packetId: string; noteIds: string[]; since: number };
   /** The app this agent's chat is in ("Terminal", "Codex", "Cloudroom"), when NamiCut could tell. */
   host?: string;
+  /** Numbered name on its video ("Codex 2") and colour index. */
+  label?: string;
+  color?: number;
+  /** Where it said it works (timeline microseconds), its team and helper name (editor_focus / editor_team). */
+  area?: { start: number; end: number; name?: string; partId?: string };
+  team?: { code: string; name: string; lead: boolean };
+  helperName?: string;
 };
+const mmss = (us: number) => { const s = Math.max(0, Math.round(us / 1e6)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+/** "0:00–0:04 · Hook · " for a row with an area. */
+const areaText = (r: AgentRow) => (r.area ? `${mmss(r.area.start)}–${mmss(r.area.end)}${r.area.name ? ` · ${r.area.name}` : ""} · ` : "");
 export type ChangeEntry = {
   revision: number;
   at: string;
@@ -24,6 +35,16 @@ export type ChangeEntry = {
   undone?: boolean;
   /** Clips an agent change touched (this run only), for Jump. */
   focus?: { clipIds: string[]; start: number };
+  /** Receipt id; rows without one (older changes) can't be undone one by one. */
+  id?: string;
+  /** "undo"/"redo" rows take back or put back other changes; "takeover" moves ownership between agents. */
+  kind?: "undo" | "redo" | "takeover";
+  /** The change that took this one back; Redo is offered while set. */
+  undoneBy?: string;
+  /** Who made it, and who owns it now after a takeover ("Claude Code → Codex"). */
+  madeBy?: string;
+  ownedBy?: string;
+  takeover?: { id: string; userSaid: string; from: string; changeIds: string[] };
 };
 /** NamiCut sitting beside an agent's chat ("show me in NamiCut"). */
 export type BesideState = {
@@ -106,9 +127,9 @@ function stateLine(r: AgentRow) {
 const tone = (r: AgentRow) => (isWorking(r) ? "editing" : r.state);
 
 /** One row shape for every list: logo, a bold line, one grey line, and an optional button. */
-function Item({ logo, title, sub, dot, action, stacked }: { logo?: string; title: React.ReactNode; sub: React.ReactNode; dot?: string; action?: React.ReactNode; stacked?: boolean }) {
+function Item({ logo, title, sub, dot, action, stacked, note, className = "" }: { logo?: string; title: React.ReactNode; sub: React.ReactNode; dot?: string; action?: React.ReactNode; stacked?: boolean; note?: React.ReactNode; className?: string }) {
   return (
-    <div className={`agent-item ${stacked ? "stacked" : ""}`}>
+    <div className={`agent-item ${stacked ? "stacked" : ""} ${className}`}>
       <AgentLogo name={logo} />
       <div className="agent-item-text">
         <strong>{title}</strong>
@@ -118,9 +139,13 @@ function Item({ logo, title, sub, dot, action, stacked }: { logo?: string; title
         </small>
       </div>
       {action}
+      {note}
     </div>
   );
 }
+/** "Can't undo "X": Codex changed the caption after (2 min ago: "…", c_…). …" → short line for a row. */
+export const shortReason = (reason: string) =>
+  reason.replace(/^(Error: )?Can't undo "[^"]*": /, "Can't undo: ").replace(/ \((\d+ (?:s|min|h) ago): "[^"]*", c_[a-f0-9]+\)/g, " ($1)");
 
 /** Agents tab: this video, other videos, and the connection line. */
 export function AgentsPanel({
@@ -128,10 +153,8 @@ export function AgentsPanel({
   agents,
   projectId,
   changes,
-  canUndo,
   send,
   onView,
-  onUndo,
   onManage,
   onJump,
   besideSession = "",
@@ -140,10 +163,11 @@ export function AgentsPanel({
   agents: AgentRow[];
   projectId?: string;
   changes: ChangeEntry[];
-  canUndo: boolean;
+  /** Older props: each row now has its own Undo/Redo (by receipt), so these are unused. */
+  canUndo?: boolean;
   send: Send;
   onView: (projectId: string) => void;
-  onUndo: () => void;
+  onUndo?: () => void;
   onManage: () => void;
   onJump?: (focus: NonNullable<ChangeEntry["focus"]>) => void;
   /** The session NamiCut is sitting beside, if any. */
@@ -158,6 +182,18 @@ export function AgentsPanel({
   const where = (r: AgentRow) => (r.host ? `in ${r.host} · ` : "");
   const [apps, setApps] = useState<AgentApp[]>([]);
   const [allChanges, setAllChanges] = useState(false);
+  /** Why an Undo/Redo the user just pressed was refused, by change id (one line under that row). */
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  async function undoRow(c: ChangeEntry, action: "undo" | "redo") {
+    if (!c.id || !projectId) return;
+    const r = await send("changeUndo", { projectId, changeId: c.id, action }).catch((e: any) => ({ ok: false, reason: String(e?.message || e) }));
+    setReasons((x) => {
+      const next = { ...x };
+      if (r?.ok) delete next[c.id!];
+      else if (r) next[c.id!] = shortReason(String(r.reason || "Can't undo this change."));
+      return next;
+    });
+  }
   useEffect(() => {
     if (enabled) void send("agentApps").then((v) => v && setApps(v));
   }, [enabled]);
@@ -175,12 +211,10 @@ export function AgentsPanel({
   const here = agents.filter((r) => r.projectId === projectId && !(r.state === "idle" && r.closed));
   // Connected chats on other videos are listed too (not only working ones), so Pull beside can reach them.
   const elsewhere = agents.filter((r) => r.projectId && r.projectId !== projectId && (shows(r) || (r.state === "idle" && !r.closed)));
-  // Only what agents did: the user's own edits would bury them. Newest first.
-  const live = changes.filter((c) => !c.undone);
-  const byAgents = live.filter((c) => c.author.kind === "agent").reverse();
+  // Only what agents did (and takeovers): the user's own edits would bury them. Newest first. Undone rows stay,
+  // greyed, with Redo; the "Undo: …" rows themselves are bookkeeping and stay out of the list.
+  const byAgents = changes.filter((c) => (c.author.kind === "agent" || c.kind === "takeover") && c.kind !== "undo" && c.kind !== "redo").reverse();
   const listed = allChanges ? byAgents : byAgents.slice(0, 5);
-  // Undo always takes back the newest change, so only offer it when that change is an agent's.
-  const newest = live.at(-1);
   return (
     <div className="agents-panel">
       <div className="agents-section">This video</div>
@@ -193,9 +227,9 @@ export function AgentsPanel({
               <Item
                 key={r.id}
                 logo={r.client}
-                title={r.client}
+                title={`${r.label || r.client}${r.team?.lead ? " · lead" : ""}`}
                 dot={tone(r)}
-                sub={where(r) + stateLine(r)}
+                sub={areaText(r) + where(r) + stateLine(r)}
                 stacked
                 action={
                   <div className="agent-actions">
@@ -227,35 +261,49 @@ export function AgentsPanel({
           {/* The full list scrolls inside its own box, so the rest of the tab stays in place. */}
           <div className={`agents-card ${allChanges ? "agents-scroll" : ""}`}>
             {listed.length ? (
-              listed.map((c) => (
-                <Item
-                  key={`${c.revision}-${c.at}`}
-                  logo={c.author.client || "Agent"}
-                  title={c.summary}
-                  sub={`${c.author.client || "Agent"} · ${ago(c.at)}`}
-                  stacked={!!c.focus && c === newest}
-                  action={
-                    c.focus || c === newest ? (
+              listed.map((c) =>
+                c.kind === "takeover" ? (
+                  <Item
+                    key={c.id || `${c.revision}-${c.at}`}
+                    logo={c.author.client || "Agent"}
+                    className={`agent-change takeover ${c.undone ? "undone" : ""}`}
+                    title={c.summary}
+                    sub={c.undone ? `Takeover undone · ${ago(c.at)}` : `You said: “${c.takeover?.userSaid || ""}” · ${ago(c.at)}`}
+                    stacked={!c.undone}
+                    action={!c.undone && c.takeover ? (
                       <div className="agent-actions">
-                        {c.focus && onJump && (
+                        <button onClick={() => void send("takeoverUndo", { projectId, takeoverId: c.takeover!.id })} title="Give these changes back to the earlier agent">Undo takeover</button>
+                      </div>
+                    ) : undefined}
+                  />
+                ) : (
+                  <Item
+                    key={c.id || `${c.revision}-${c.at}`}
+                    logo={c.author.client || "Agent"}
+                    className={`agent-change ${c.undone ? "undone" : ""}`}
+                    title={c.summary}
+                    sub={`${c.madeBy || c.author.client || "Agent"}${c.ownedBy ? ` → ${c.ownedBy}` : ""} · ${ago(c.at)}`}
+                    stacked={!!(c.id || c.focus)}
+                    action={c.id || c.focus ? (
+                      <div className="agent-actions">
+                        {c.focus && onJump && !c.undone && (
                           <button onClick={() => onJump(c.focus!)} title="Go to this change on the timeline">Jump</button>
                         )}
-                        {c === newest && (
-                          <button onClick={onUndo} disabled={!canUndo} title="Undo this change">
-                            Undo
-                          </button>
-                        )}
+                        {c.id && !c.undone && <button onClick={() => void undoRow(c, "undo")} title="Undo just this change">Undo</button>}
+                        {c.id && c.undone && c.undoneBy && <button onClick={() => void undoRow(c, "redo")} title="Put this change back">Redo</button>}
                       </div>
-                    ) : undefined
-                  }
-                />
-              ))
+                    ) : undefined}
+                    note={c.id && reasons[c.id] ? <p className="agent-change-reason">{reasons[c.id]}</p> : undefined}
+                  />
+                ),
+              )
             ) : (
               <p className="agents-note">No agent has changed this video yet.</p>
             )}
           </div>
         </>
       )}
+      {projectId && <PreviewsSection projectId={projectId} send={send} />}
       <div className="agents-section">Other videos</div>
       {elsewhere.length ? (
         <div className="agents-card">
@@ -621,6 +669,175 @@ export function BesideNotice({ notice, send, onClose }: { notice: BesideNoticeEv
       )}
       {notice.undo && <button onClick={() => { void send("besideSet", { undo: true }); onClose(); }}>Undo</button>}
       <button className="beside-x" aria-label="Close" onClick={onClose}>✕</button>
+    </div>
+  );
+}
+
+/** A small preview an agent made with editor_preview (video), as listed by the app. */
+type PreviewRow = { id: string; start: number; end: number; createdAt: string; client: string; label?: string; url: string; thumb: string; mode?: "quick" | "quality"; fps?: number };
+/** "0:06", or "0:06.5" between whole seconds. */
+function clock(us: number) {
+  const tenths = Math.round(us / 100_000), s = Math.floor(tenths / 10), rest = tenths % 10;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${rest ? "." + rest : ""}`;
+}
+const rangeText = (r: { start: number; end: number }) => `${clock(r.start)}–${clock(r.end)}`;
+const previewQuality = (row: PreviewRow) =>
+  row.mode && row.fps ? `${row.mode === "quick" ? "Quick" : "Project rate"} · ${row.fps} fps` : "";
+
+/** Agents tab: small videos agents made for you to watch (newest first), each with Play. */
+function PreviewsSection({ projectId, send }: { projectId: string; send: Send }) {
+  const [rows, setRows] = useState<PreviewRow[]>([]);
+  const [all, setAll] = useState(false);
+  const [playing, setPlaying] = useState<PreviewRow | null>(null);
+  const [rendering, setRendering] = useState(false);
+  const renderAtProjectRate = async (row: PreviewRow) => {
+    setRendering(true);
+    try {
+      const result = await send("agentPreview", { projectId, start: row.start, end: row.end, label: row.label, mode: "quality", show: ["video"] });
+      if (result?.video?.previewId) {
+        const previews: PreviewRow[] = await send("agentPreviews", { projectId });
+        const next = previews.find(p => p.id === result.video.previewId);
+        if (next) setPlaying(current => current?.id === row.id ? next : current);
+      }
+    } finally {
+      setRendering(false);
+    }
+  };
+  useEffect(() => {
+    let live = true;
+    const read = () => void send("agentPreviews", { projectId }).then((v) => live && setRows(Array.isArray(v) ? v : []));
+    read();
+    const off = window.nami.subscribe((e: any) => { if (e?.type === "agentPreviews" && e.projectId === projectId) read(); });
+    return () => { live = false; off(); };
+  }, [projectId]);
+  useEffect(() => setPlaying(null), [projectId]);
+  if (!rows.length) return null;
+  const listed = all ? rows : rows.slice(0, 3);
+  return (
+    <>
+      <div className="agents-section">
+        Previews
+        {rows.length > 3 && (
+          <button className="agents-link" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all (${rows.length})`}</button>
+        )}
+      </div>
+      <div className="agents-card">
+        {listed.map((r) => (
+          <div className="agent-item agent-preview-item" key={r.id}>
+            <img className="agent-preview-thumb" src={r.thumb} alt="" />
+            <div className="agent-item-text">
+              <strong title={r.label ? `${rangeText(r)} · ${r.label}` : rangeText(r)}>{rangeText(r)}{r.label ? ` · ${r.label}` : ""}</strong>
+              <small><span>{[r.client, ago(r.createdAt), previewQuality(r)].filter(Boolean).join(" · ")}</span></small>
+            </div>
+            <button onClick={() => setPlaying(r)} title="Play this preview over the video">Play</button>
+          </div>
+        ))}
+      </div>
+      {playing && <PreviewPlayer key={playing.id} row={playing} onClose={() => setPlaying(null)}
+        renderAtProjectRate={playing.mode === "quick" ? () => void renderAtProjectRate(playing) : undefined} rendering={rendering} />}
+    </>
+  );
+}
+
+/** A small player over the video (Esc closes). Times are timeline times, like the editor's. */
+function PreviewPlayer({ row, onClose, renderAtProjectRate, rendering }: {
+  row: PreviewRow; onClose: () => void; renderAtProjectRate?: () => void; rendering: boolean;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [box, setBox] = useState<{ left: number; top: number; width: number } | null>(null);
+  const [t, setT] = useState(0);
+  const [paused, setPaused] = useState(true);
+  const length = (row.end - row.start) / 1e6;
+  // Sits over the editor's video picture and follows it when the window or panels resize.
+  useLayoutEffect(() => {
+    const target = document.querySelector(".viewer .stage") || document.querySelector(".viewer");
+    const place = () => {
+      const r = target?.getBoundingClientRect();
+      if (!r) return setBox({ left: window.innerWidth / 2 - 280, top: 80, width: 560 });
+      // 16:9 picture plus its 40 px title row and 44 px controls (and borders), kept inside the video area.
+      const chrome = 86, width = Math.max(300, Math.min(720, r.width - 32, ((r.height - 16 - chrome) * 16) / 9));
+      const height = (width * 9) / 16 + chrome;
+      setBox({ left: r.left + (r.width - width) / 2, top: Math.max(8, r.top + (r.height - height) / 2), width });
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    if (target) ro.observe(target);
+    window.addEventListener("resize", place);
+    return () => { ro.disconnect(); window.removeEventListener("resize", place); };
+  }, []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
+      else if (e.key === " " && !(e.target instanceof HTMLInputElement && e.target.type !== "range")) {
+        e.preventDefault(); e.stopPropagation();
+        const v = video.current;
+        if (v) v.paused ? void v.play() : v.pause();
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose]);
+  if (!box) return null;
+  const precise = (s: number) => {
+    const us = row.start + s * 1e6, tenths = Math.round(us / 100_000), whole = Math.floor(tenths / 10);
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}.${tenths % 10}`;
+  };
+  return createPortal(
+    <div className="agent-preview-player" style={{ left: box.left, top: box.top, width: box.width }} role="dialog" aria-label={`Preview ${rangeText(row)}`}>
+      <div className="agent-preview-head">
+        <AgentLogo name={row.client} />
+        <strong>Preview {rangeText(row)}</strong>
+        <span>· {row.client}</span>
+        <span className="agents-space" />
+        {renderAtProjectRate && <button disabled={rendering} onClick={renderAtProjectRate}
+          title="Render this range from the current edit at the project frame rate">
+          {rendering ? "Rendering…" : "Render at project rate"}
+        </button>}
+        <button className="agent-preview-close" onClick={onClose} title="Close (Esc)" aria-label="Close preview">
+          <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
+      </div>
+      <video
+        ref={video}
+        src={row.url}
+        autoPlay
+        playsInline
+        onClick={() => { const v = video.current; if (v) v.paused ? void v.play() : v.pause(); }}
+        onTimeUpdate={(e) => setT(e.currentTarget.currentTime)}
+        onPlay={() => setPaused(false)}
+        onPause={() => setPaused(true)}
+      />
+      <div className="agent-preview-controls">
+        <button className="agent-preview-play" onClick={() => { const v = video.current; if (v) v.paused ? void v.play() : v.pause(); }} aria-label={paused ? "Play" : "Pause"}>
+          {paused ? <svg viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" /></svg> : <svg viewBox="0 0 16 16"><path d="M4.5 3.5h2.5v9H4.5zM9 3.5h2.5v9H9z" /></svg>}
+        </button>
+        <span className="agent-preview-time">{precise(t)}</span>
+        <input
+          type="range" min={0} max={length} step={0.04} value={Math.min(t, length)}
+          style={{ ["--fill" as string]: `${(Math.min(t, length) / length) * 100}%` }}
+          onChange={(e) => { const v = video.current; if (v) v.currentTime = Number(e.target.value); setT(Number(e.target.value)); }}
+          aria-label="Position in preview"
+        />
+        <span className="agent-preview-time">{precise(length)}</span>
+        <span className="agent-preview-quality">{previewQuality(row) || "480p"}</span>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** "Codex took over Claude Code's 12 changes. You said: '…'" with Undo takeover. Stays 20 s; the list keeps the row. */
+export type TakeoverNoticeEvent = { projectId: string; takeoverId: string; text: string };
+export function TakeoverNotice({ notice, send, onClose }: { notice: TakeoverNoticeEvent; send: Send; onClose: () => void }) {
+  useEffect(() => {
+    const t = setTimeout(onClose, 20_000);
+    return () => clearTimeout(t);
+  }, [notice]);
+  return (
+    <div className="takeover-notice" role="status">
+      <span>{notice.text}</span>
+      <button onClick={() => { void send("takeoverUndo", { projectId: notice.projectId, takeoverId: notice.takeoverId }); onClose(); }}>Undo takeover</button>
+      <button className="takeover-close" aria-label="Close" onClick={onClose}>✕</button>
     </div>
   );
 }

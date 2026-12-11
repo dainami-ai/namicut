@@ -25,7 +25,7 @@ import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/s
 import { captureReviewFrame } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
-import { AgentSessions, type AgentSession } from "./agent-sessions";
+import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
 import { planFrame } from "../../packages/export/frame";
 import { listApps, connectApp, disconnectApp, AGENT_APP_IDS, type AgentAppId, type AppDeps } from "./agent-apps";
@@ -44,7 +44,14 @@ import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
-import { readChanges, recordChange } from "../../packages/project-core/change-log";
+import { readChanges, recordChange, savedTakeovers } from "../../packages/project-core/change-log";
+import { ChangedError, ago as changeAgo, type ChangeOwner } from "../../packages/project-core/change-touch";
+import { UndoBlocked, ownerAfter, type UndoActor } from "../../packages/project-core/selective-undo";
+import { UndoRefused } from "../../packages/project-core/store";
+/** The user in the app: may undo any change; ⌘Z undoes their own newest. */
+const USER: UndoActor = { kind: "user" };
+const isUser = (o: ChangeOwner) => o.kind === "user";
+import { changedTargets, readingTargets, jumpFocus, type ActivityTarget } from "./agent-activity";
 import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
@@ -141,7 +148,7 @@ import { promises as fs, rmSync } from "node:fs";
 import path from "node:path";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
 import { Updates, resolveFeed } from "./updates";
 import {
@@ -184,6 +191,7 @@ import {
 } from "./transcription-queue";
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { speechMatch } from "../../packages/project-core/replace-media";
+import { makePreview, listPreviews, previewFile } from "./preview-service";
 // Development/review profiles can be isolated from the user's normal app.
 // Preserve the existing profile and model cache across the product rename.
 app.setPath("userData", process.env.NAMI_USER_DATA
@@ -511,14 +519,6 @@ async function loadBeside() {
 const pointers = new Map<string, Pointer>();
 /** Clips each agent change touched (`projectId:revision`), for Jump and the glow. This run only. */
 const touched = new Map<string, { clipIds: string[]; start: number }>();
-const clipSignature = (c: any) => JSON.stringify(c);
-function touchedClips(before: any[], after: any[]) {
-  const old = new Map(before.map((c) => [c.id, clipSignature(c)]));
-  const changed = after.filter((c) => old.get(c.id) !== clipSignature(c));
-  const removed = before.filter((c) => !after.some((a) => a.id === c.id));
-  const start = Math.min(...[...changed, ...removed].map((c) => c.start));
-  return { clipIds: changed.map((c) => c.id), start: Number.isFinite(start) ? start : -1 };
-}
 /** Agents still working on videos other than `projectId`, for "Claude Code is still editing Video A". */
 function othersWorking(projectId: string) {
   return agentRows()
@@ -618,10 +618,15 @@ async function agentApps() {
   return apps.map((a) => ({ ...a, lastUsed: appLastUsed.get(a.name) || 0 }));
 }
 function agentRows() {
-  return agents.rows().map((r) => ({
-    ...r,
-    projectName: ui.sessions.find((s) => s.id === r.projectId)?.project.name || "",
-  }));
+  return agents.rows().map((r) => {
+    const s = agents.get(r.id);
+    return {
+      ...r,
+      // Numbered name on its video ("Codex 2") and colour index (0-7).
+      ...(s && r.projectId ? agents.identity(s, r.projectId) : {}),
+      projectName: ui.sessions.find((s) => s.id === r.projectId)?.project.name || "",
+    };
+  });
 }
 // NamiCut's own icon carries export activity; workers never show icons of their own.
 const exportStages = new Map<string, string>();
@@ -643,6 +648,8 @@ exportJobs.onChange = () => { updates.refresh(); previews.pause("export", export
 function state(s: ProjectStore = store) {
   // Opening, showing or importing can change the shown project's heavy videos; this check is cheap otherwise.
   syncPreviews();
+  const undoStep = s.session?.targetStep(USER, "undo") ?? null;
+  const redoStep = s.session?.targetStep(USER, "redo") ?? null;
   return {
     project: s.snapshot(),
     /** Scenes in video order with their active take and timeline span (spans are null when not on the timeline). */
@@ -650,11 +657,8 @@ function state(s: ProjectStore = store) {
     workspace: s.root,
     projectDirectory: s.directory,
     waitingPublishReview: [...reviews.values()].some(r => r.projectId === s.project?.id && r.requestedBy === "agent" && r.status === "waiting"),
-    canUndo: s.past.length > 0,
-    canRedo: s.future.length > 0,
-    /** Tooltips for Undo/Redo come from the real history, not the change log. */
-    undoStep: s.past.length ? s.nextUndo : null,
-    redoStep: s.future.length ? s.nextRedo : null,
+    canUndo: !!undoStep, canRedo: !!redoStep,
+    undoStep, redoStep,
     capturing,
     /** macOS hides the window buttons in full screen; the top-bar pill then shows only its icon button. */
     fullScreen: !!win && !win.isDestroyed() && win.isFullScreen(),
@@ -779,7 +783,7 @@ async function job<T>(s: ProjectStore, name: string, fn: () => Promise<T>, agent
   }
 }
 async function addMotion(store: ProjectStore, a: any) {
-  if (!store.project || store.project.revision !== a.revision) throw new Error("Project changed. Read state before adding motion.");
+  if (!store.project || !store.session?.canRebase(a.revision)) throw new Error("Project changed. Read state before adding motion.");
   if ([a.path,a.source,a.templateId].filter(Boolean).length > 1) throw new Error("Choose exactly one of path, source or templateId");
   const projectId = store.project.id, directory = store.directory;
   const roots = await assetRoots(store.root);
@@ -1075,11 +1079,12 @@ async function dispatch(
       ensureIdle(store, agent);
       const p = store.snapshot(), directory = store.directory;
       const n = p?.reviews?.find(n=>n.id===a.noteId);
-      if (!p || p.revision!==a.revision || !n) throw new Error("Read the current project and note before comparing");
+      if (!p || !store.session?.canRebase(a.revision) || !n) throw new Error("Read the current project and note before comparing");
       if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
       // Drawn in the background: works while NamiCut is covered, minimised or showing another video.
       const result = await backgroundFrame(store, n.current.time, p.revision, ctx.owner);
-      await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},p.revision,{projectId:p.id,directory});
+      // Committed against the revision the agent read: refused only if someone changed this note since.
+      await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},a.revision,{projectId:p.id,directory});
       const data = await evidenceImage(store.directory,result.id,"clean");
       return {result, ...(agent ? {image:{type:"image",mimeType:"image/png",data:data.toString("base64")}} : {})};
     }
@@ -2308,10 +2313,12 @@ async function dispatch(
     }
     case "inspectFrame": {
       ensureIdle(store, agent);
-      if (!store.project || store.project.revision!==a.revision || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
-      const result=await backgroundFrame(store,a.time,a.revision,ctx.owner);
+      // A frame is a read: an out-of-date (but known) revision draws the latest version and says which.
+      if (!store.project || !store.session?.canRebase(a.revision) || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
+      const drawn=store.project.revision;
+      const result=await backgroundFrame(store,a.time,drawn,ctx.owner);
       const data=await evidenceImage(store.directory,result.id,"clean");
-      return {revision:a.revision,time:a.time,image:{type:"image",mimeType:"image/png",data:data.toString("base64")}};
+      return {revision:drawn,time:a.time,...(drawn!==a.revision?{requestedRevision:a.revision,note:`The video changed since revision ${a.revision}; this frame shows revision ${drawn}.`}:{}),image:{type:"image",mimeType:"image/png",data:data.toString("base64")}};
     }
     case "catalog":
       return store.root
@@ -2445,7 +2452,7 @@ async function dispatch(
     case "edit": {
       ensureIdle(store, agent);
       const context={projectId:store.project?.id || "",directory:store.directory};
-      if(store.project?.revision!==a.revision) throw new Error("Project changed. Read the current revision before editing.");
+      if(!store.session?.canRebase(a.revision)) throw new Error("Project changed. Read the current revision before editing.");
       if (a.command?.type === "reviewSave")
         throw new Error("Use Save note so evidence files are validated before saving");
       if (agent && ["reviewStatus", "resolve"].includes(a.command?.type))
@@ -2480,7 +2487,9 @@ async function dispatch(
       ensureIdle(store, agent);
       if (!["undo", "redo"].includes(a.direction))
         throw new Error("Invalid history direction");
-      await store.history(a.direction, a.revision);
+      // Your own newest change, by receipt: works while agents write in between (no "Project changed").
+      if (!store.session) throw new Error("Open a project first");
+      await store.session.undoChanges(undefined, a.direction, USER, store.meta, isUser);
       return state(store);
     case "import": {
       ensureIdle(store, agent);
@@ -3194,6 +3203,28 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       agents.clear(String(a.id));
       return agentRows();
+    case "agentPreview": {
+      // editor_preview: drawn in the hidden worker from a frozen copy; the playhead never moves.
+      const p = store.snapshot();
+      if (!p || (a.projectId && a.projectId !== p.id)) throw new Error("Open the requested video first");
+      // Read-only: with several agents editing, always preview the newest video instead of refusing an old revision.
+      const made = await makePreview({
+        project: p, directory: store.directory, roots: await assetRoots(store.root), args: a, frames, exportActive: () => exportJobs.hasActive(),
+        frameRoot: path.join(app.getPath("userData"), "frames", "projects", p.id),
+        cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
+        owner: ctx.owner || "", client: ctx.client || (agent ? "Agent" : "You"),
+      });
+      if (made.record) emit({ type: "agentPreviews", projectId: p.id });
+      return { ...made.response, revision: p.revision, ...(made.sheet ? { image: { type: "image", mimeType: "image/png", data: made.sheet.toString("base64") } } : {}) };
+    }
+    case "agentPreviews": {
+      if (agent) throw new Error("Unknown editor operation");
+      if (!a.projectId || a.projectId !== store.project?.id) return [];
+      return (await listPreviews(store.directory)).map((r) => ({
+        id: r.id, start: r.start, end: r.end, createdAt: r.createdAt, client: r.client, label: r.label, revision: r.revision, mode: r.mode, fps: r.fps,
+        url: `nami-media://agent-preview/${r.projectId}/${r.id}.mp4`, thumb: `nami-media://agent-preview/${r.projectId}/${r.id}.jpg`,
+      }));
+    }
     case "agentApps":
       if (agent) throw new Error("Not available to agents");
       return agentApps();
@@ -3213,11 +3244,42 @@ async function dispatch(
       const entries = open
         ? await open.exclusive(() => readChanges(open.directory))
         : await readChanges(await ui.directoryFor(String(a.projectId)));
-      // Agent changes made in this run carry the clips they touched, for Jump.
+      // Agent changes made in this run carry the clips they touched, for Jump. Each row also says who owns it
+      // now (after takeovers) and who made it ("Claude Code → Codex").
+      const takeovers = open ? open.takeovers : savedTakeovers(entries);
       return entries.map((e) => {
         const f = e.author.kind === "agent" ? touched.get(`${a.projectId}:${e.revision}`) : undefined;
-        return f ? { ...e, focus: f } : e;
+        const made = e.owner, now = e.id && made && e.kind !== "takeover" ? ownerAfter(takeovers, { id: e.id, owner: made }) : undefined;
+        const by = (o: ChangeOwner) => (o.kind === "user" ? "You" : o.label || o.client);
+        return {
+          ...e,
+          ...(f ? { focus: f } : {}),
+          ...(made ? { madeBy: by(made) } : {}),
+          ...(now && made && JSON.stringify(now) !== JSON.stringify(made) ? { ownedBy: by(now) } : {}),
+        };
       });
+    }
+    case "changeUndo": {
+      // The user undoes (or redoes) any one change from the Agents tab. A refusal comes back as the row's reason.
+      if (agent) throw new Error("Not available to agents");
+      const open = ui.sessions.find((s) => s.id === a.projectId);
+      if (!open) throw new Error("Open the video first");
+      if (!["undo", "redo"].includes(a.action)) throw new Error("Unknown action");
+      try {
+        const r = await open.undoChanges([String(a.changeId)], a.action, USER, ui.meta, isUser);
+        return { ok: true, changeId: r.changeId };
+      } catch (e: any) {
+        if (e instanceof UndoBlocked || /already undone|not undone|no longer listed|Unknown change/.test(String(e?.message))) return { ok: false, reason: String(e.message) };
+        throw e;
+      }
+    }
+    case "takeoverUndo": {
+      if (agent) throw new Error("Only the user can undo a takeover");
+      const open = ui.sessions.find((s) => s.id === a.projectId);
+      if (!open) throw new Error("Open the video first");
+      await open.undoTakeover(String(a.takeoverId));
+      emit({ type: "changes", projectId: open.id });
+      return true;
     }
     case "mcp":
       if (agent) throw new Error("Enable agent access in the app");
@@ -3231,7 +3293,9 @@ async function dispatch(
       throw new Error("Unknown editor operation");
   }
 }
-/** One agent tool call: identify the session, pick its project, enforce one editor per project. */
+/** Write results by requestId for 10 minutes: a retried write (after a timeout) returns the first result. */
+const agentRequests = new RequestResults();
+/** One agent tool call: identify the session, pick its project, run it. Many agents may edit one project at once. */
 async function agentCall(sessionId: string, client: string, name: string, args: any, pid = 0) {
   if (name === "agent_release") {
     agents.close(sessionId);
@@ -3248,17 +3312,26 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     if (windowHelper.supported)
       void beside?.hostFor(pid).then((h) => h && agents.setHost(session, hostLabel(h))).catch(() => {});
   }
-  const meta = (summary?: unknown) => ({
-    author: { kind: "agent" as const, client: session.client, sessionId: session.id },
-    summary: typeof summary === "string" ? summary : undefined,
-  });
+  const callId = randomUUID();
+  const meta = (summary?: unknown) => {
+    const { label, color } = agents.identity(session);
+    return {
+      author: {
+        kind: "agent" as const, client: session.client, sessionId: session.id, label, color,
+        ...(session.teamCode ? { team: session.teamCode } : {}), ...(session.helperName ? { helper: session.helperName } : {}),
+      },
+      summary: typeof summary === "string" ? summary : undefined,
+      callId,
+    };
+  };
   if (method === "guide") return { guide: AGENT_GUIDE };
   if (method === "projects")
     return (await ui.list()).map((r) => ({
       ...r,
       shown: r.id === ui.displayedId,
       pinned: r.id === session.projectId,
-      editingAgent: agents.writer(r.id)?.client ?? null,
+      editingAgent: agents.writer(r.id) ? agents.identity(agents.writer(r.id)!, r.id).label : null,
+      editingAgents: agents.editors(r.id).map((s) => agents.identity(s, r.id).label),
     }));
   if (method === "open" || method === "create") {
     const view =
@@ -3279,6 +3352,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     nameOf,
   );
   const view = await ui.load(projectId, meta(args.summary));
+  if (method === "team" || method === "focus" || method === "takeover") return teamworkCall(method, view, session, args);
   // Showing a video means "let me see it": NamiCut opens it and comes beside this chat.
   if (method === "show" || method === "showBeside") {
     const r = await showBeside(session.id);
@@ -3292,20 +3366,50 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     const frame = await dispatch("inspectFrame", { time: resolved.frameTime, revision: view.project!.revision }, true, { store: view, owner: session.id, client: session.client }).catch(() => null);
     return frame?.image ? { ...resolved, image: frame.image } : resolved;
   }
-  const { projectId: _target, summary, ...rest } = args;
-  const checking = method === "inspectFrame" || method === "reviewResult";
+  const { projectId: _target, summary, requestId: rawRequest, ...rest } = args;
+  const checking = method === "inspectFrame" || method === "reviewResult" || method === "agentPreview";
   const before = { state: session.state, activity: session.activity };
-  if (WRITE_METHODS.has(method)) {
-    // A chat that ended without saying goodbye (killed, or a one-shot run) must not hold a video.
+  const writing = WRITE_METHODS.has(method) && !(method === "history" && rest.action === "status");
+  const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
+  const repeated = requestKey ? agentRequests.repeat(requestKey) : undefined;
+  if (repeated) return repeated;
+  if (writing) {
+    // A chat that ended without saying goodbye (killed, or a one-shot run) leaves the "editing" list.
     releaseEndedSessions();
-    agents.claimWrite(session, projectId, nameOf(projectId));
+    agents.noteWrite(session, projectId);
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
-  const clipsBefore = WRITE_METHODS.has(method) ? [...(view.project?.clips ?? [])] : null;
+  // Agent light: what this call reads now, and (after it lands) what its own receipts changed.
+  const lightBefore = writing ? view.project : undefined;
+  const light = (phase: "reading" | "changed", targets: ActivityTarget[], changeIds?: string[]) =>
+    targets.length && emit({ type: "agentActivity", projectId, sessionId: session.id, ...agents.identity(session, projectId), phase, targets, ...(changeIds ? { changeIds } : {}) });
+  light("reading", readingTargets(method, rest, view.project));
+  const run = async () => {
+    const result = method === "history"
+      ? await agentHistory(view, session, rest)
+      : await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
+    // Every write reports the receipts it made, so the agent can name (and later undo) exactly its own change.
+    const changeIds = writing ? view.session?.changesFor(callId) ?? [] : [];
+    // Soft warnings: outside your area, inside another agent's, or a whole-video setting from a helper. Never blocks.
+    const made = (view.session?.receipts ?? []).filter((r) => changeIds.includes(r.id) && !r.action);
+    // A cut or insert reports the seconds it removed or added, not the whole long clip it split (that would claim later areas).
+    const ranges = made.flatMap((r) => r.touches.ripple
+      ? [{ start: r.touches.ripple.at, end: r.touches.ripple.at + Math.max(1, Math.abs(r.touches.ripple.delta)) }]
+      : r.touches.range ? [r.touches.range] : []);
+    const warnings = made.length
+      ? agents.warnings(session, projectId, ranges.length ? { start: Math.min(...ranges.map((r) => r.start)), end: Math.max(...ranges.map((r) => r.end)) } : undefined, made.some((r) => r.touches.wholeVideo))
+      : [];
+    return changeIds.length && result && typeof result === "object" && !Array.isArray(result)
+      ? { ...result, changeId: changeIds.at(-1), ...(changeIds.length > 1 ? { changeIds } : {}), ...(warnings.length ? { warnings } : {}) }
+      : result;
+  };
   try {
-    const result = await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
-    if (clipsBefore && view.project) {
-      const t = touchedClips(clipsBefore, view.project.clips);
+    const result = await (requestKey ? agentRequests.remember(requestKey, run()) : run());
+    if (writing && view.project) {
+      const ids = new Set(view.session?.changesFor(callId) ?? []);
+      const targets = changedTargets((view.session?.receipts ?? []).filter((r) => ids.has(r.id)), lightBefore, view.project);
+      light("changed", targets, [...ids]);
+      const t = jumpFocus(targets);
       if (t.clipIds.length || t.start >= 0) {
         touched.set(`${projectId}:${view.project.revision}`, t);
         emit({ type: "agentTouched", projectId, ...t });
@@ -3338,10 +3442,107 @@ function agentState(view: ProjectStore, session: AgentSession, note?: string, ba
       client: session.client,
       pinnedProjectId: session.projectId,
       shownProjectId: ui.displayedId,
-      editingAgent: agents.writer(session.projectId)?.client ?? null,
+      ...agents.identity(session),
+      editingAgent: agents.writer(session.projectId) ? agents.identity(agents.writer(session.projectId)!).label : null,
+      editingAgents: agents.editors(session.projectId).map((s) => agents.identity(s, session.projectId).label),
+      team: agents.teamOf(session) ?? null,
+      area: agents.area(session) ?? null,
     },
+    // Who else works on this video: teams, areas and each one's last 3 changes, so helpers see each other's work.
+    onThisVideo: videoAgents(view, session.projectId),
     ...(note ? { note } : {}),
   };
+}
+/** Agents on one video with their team, area and last 3 changes (by current owner). */
+function videoAgents(view: ProjectStore, projectId: string) {
+  const s = view.session;
+  const now = Date.now();
+  return agents.rows().filter((r) => r.projectId === projectId && !r.closed).map((r) => {
+    const live = agents.get(r.id)!;
+    const last = (s?.receipts ?? []).filter((x) => !x.action && (() => { const o = s!.ownerOf(x); return o.kind === "agent" && o.sessionId === r.id; })()).slice(-3).reverse();
+    return {
+      sessionId: r.id, client: r.client, ...agents.identity(live, projectId), state: r.state,
+      ...(r.team ? { team: r.team } : {}), ...(r.area ? { area: r.area } : {}), ...(r.helperName ? { helperName: r.helperName } : {}),
+      lastChanges: last.map((x) => ({ changeId: x.id, summary: x.summary, ago: changeAgo(x.at, now), undone: s!.undoneBy.has(x.id) })),
+    };
+  });
+}
+/** editor_history for an agent: undo/redo by receipt (own, team, taken over), or status. */
+async function agentHistory(view: ProjectStore, session: AgentSession, a: any) {
+  const s = view.session;
+  if (!s) throw new Error("Open a project first");
+  const action = a.action ?? a.direction ?? "undo";
+  if (!["undo", "redo", "status"].includes(action)) throw new Error("action is undo, redo or status");
+  const actor: UndoActor = { kind: "agent", sessionId: session.id, ...(session.teamCode ? { team: session.teamCode } : {}) };
+  if (action === "status") {
+    const now = Date.now();
+    const rows = s.receipts.filter((r) => {
+      if (r.action) return false;
+      const o = s.ownerOf(r);
+      return o.kind === "agent" && (o.sessionId === session.id || (!!actor.team && o.team === actor.team));
+    }).slice(-20).reverse();
+    const changes = [];
+    for (const r of rows) {
+      const undone = s.undoneBy.has(r.id);
+      const check = await s.undoCheck(r.id, undone ? "redo" : "undo", actor);
+      const o = s.ownerOf(r);
+      changes.push({
+        changeId: r.id, summary: r.summary, who: o.kind === "agent" ? o.label || o.client : "you", ago: changeAgo(r.at, now), undone,
+        ...(undone ? { canRedo: check.ok } : { canUndo: check.ok }), ...(check.ok ? {} : { reason: check.reason }),
+      });
+    }
+    return { revision: s.project.revision, changes };
+  }
+  const ids = Array.isArray(a.changeIds) ? a.changeIds.map(String).slice(0, 50) : undefined;
+  const r = await s.undoChanges(ids, action, actor, view.meta);
+  return { revision: r.project.revision, [action === "undo" ? "undone" : "redone"]: r.targets, summary: r.summary };
+}
+/** editor_team, editor_focus and editor_takeover: who works where, and moving work between agents. */
+async function teamworkCall(method: string, view: ProjectStore, session: AgentSession, a: any) {
+  const projectId = view.project!.id;
+  if (method === "team") {
+    const t = agents.makeTeam(session, String(a.name || ""));
+    return { team: { code: t.code, name: t.name, lead: true }, note: `Put "${t.code}" in each helper's brief. Each helper calls editor_focus {team: "${t.code}", start, end, name} for its section. Everyone in the team can undo each other's changes.` };
+  }
+  if (method === "focus") return { ...agents.focus(session, a), label: agents.identity(session, projectId).label };
+  // Takeover: the user told this agent in chat; their words are recorded and shown.
+  const userSaid = String(a.userSaid || "").replace(/\s+/g, " ").trim();
+  if (userSaid.length < 3) throw new Error("Quote the user's words in userSaid. Take over only when the user asked for it in this chat.");
+  const want = String(a.from || "").trim().toLowerCase();
+  if (!want) throw new Error("Name the agent to take over from (as NamiCut lists it, e.g. \"Claude Code\" or \"Codex 2\").");
+  const s = view.session!;
+  const owners = new Map<string, ChangeOwner & { kind: "agent" }>();
+  for (const r of s.receipts) {
+    const o = s.ownerOf(r);
+    if (o.kind === "agent" && o.sessionId !== session.id) owners.set(o.sessionId || o.label || o.client, o);
+  }
+  const all = [...owners.values()];
+  const name = (o: ChangeOwner & { kind: "agent" }) => (o.label || o.client).toLowerCase();
+  let match = all.filter((o) => name(o) === want || o.sessionId?.toLowerCase() === want);
+  if (!match.length) match = all.filter((o) => o.client.toLowerCase() === want);
+  if (!match.length) match = all.filter((o) => name(o).includes(want) || want.includes(name(o)));
+  const labels = [...new Set(match.map((o) => o.label || o.client))];
+  if (!match.length) throw new Error(`No other agent named "${a.from}" has changes on this video.${all.length ? ` Agents with changes here: ${[...new Set(all.map((o) => o.label || o.client))].join(", ")}.` : ""}`);
+  if (labels.length > 1) throw new Error(`"${a.from}" could mean ${labels.join(" or ")}. Call again with the exact name.`);
+  const keys = new Set(match.map((o) => o.sessionId || o.label || o.client));
+  const { label, color } = agents.identity(session, projectId);
+  const to: ChangeOwner = { kind: "agent", client: session.client, sessionId: session.id, label, color, ...(session.teamCode ? { team: session.teamCode } : {}) };
+  const t = await s.takeover((o) => o.kind === "agent" && keys.has(o.sessionId || o.label || o.client), labels[0], to, userSaid);
+  // Stop the old agent if its chat is still connected.
+  const stopped: string[] = [];
+  for (const id of keys) {
+    const old = agents.get(id);
+    if (old && !old.stopped && !old.closed) {
+      agents.stop(id);
+      frames.cancel(id);
+      beside?.sessionGone(id);
+      stopped.push(id);
+    }
+  }
+  const text = `${label} took over ${t.from}'s ${t.changeIds.length} change${t.changeIds.length === 1 ? "" : "s"}. You said: "${userSaid}"`;
+  emit({ type: "takeover", projectId, takeoverId: t.id, text });
+  emit({ type: "changes", projectId });
+  return { takeoverId: t.id, from: t.from, moved: t.changeIds.length, changeIds: t.changeIds, stoppedOldAgent: stopped.length > 0, note: `You now own these changes and may undo them (editor_history). The user sees: ${text}` };
 }
 async function enableMcp() {
   if (mcp) return;
@@ -3384,8 +3585,12 @@ async function enableMcp() {
         res.end(JSON.stringify(result, (key,value) => name!=="editor_motion_source" && key==="source" && typeof value==="string" && value.length>1000 ? `[${value.length} characters; use editor_motion_source]` : value));
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
+        // A refused out-of-date write also lists the clashing changes (code "changed").
+        const changed = e instanceof ChangedError ? { code: e.code, changes: e.changes }
+          : e instanceof UndoBlocked ? { code: e.code, blockers: e.blockers }
+          : e instanceof UndoRefused ? { code: e.code } : {};
         res.end(
-          JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
+          JSON.stringify({ error: e instanceof Error ? e.message : String(e), ...changed }),
         );
       }
     })();
@@ -3458,6 +3663,11 @@ app.whenReady().then(async () => {
         if(projectId!==store.project?.id) return new Response("Project not open",{status:404});
         const data=await evidenceImage(store.directory,id,kind);
         return new Response(new Uint8Array(data),{headers:{"content-type":"image/png","cache-control":"no-store"}});
+      }
+      if (u.hostname === "agent-preview") {
+        const [projectId, name] = u.pathname.slice(1).split("/");
+        if (projectId !== store.project?.id) return new Response("Project not open", { status: 404 });
+        return mediaResponse(previewFile(store.directory, decodeURIComponent(name || "")), request);
       }
       if (u.hostname === "publish") {
         const [projectId, ...rest] = u.pathname.slice(1).split("/");

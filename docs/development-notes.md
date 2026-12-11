@@ -137,18 +137,27 @@ and `editor_create` pin a session to a project without changing the user's scree
 tool then targets that project even while the user looks at another one. Project tools accept
 an optional `projectId`; one that differs from the pin is refused instead of silently switching.
 A session that never names a project is pinned once to the project on screen at its first call.
-`editor_show` changes the screen and is meant only for when the user asks. One agent edits a
-project at a time; a second agent gets a clear "being edited by …" error until the first is
-stopped, idle for 10 minutes or closed. The user's own edits are never blocked; agents re-read
-after a "Project changed" error. Edits may carry a one-sentence `summary`; NamiCut keeps a
-per-project change list (`.namicut/changes.json`, last 200 entries, project file unchanged) with
-who changed what and which changes were undone. The Agents tab lists only agents' changes (newest five, "Show all" for the rest), and offers Undo only when the newest change is an agent's, because undo always takes back the newest change. `editor_guide` returns the working rules.
+`editor_show` changes the screen and is meant only for when the user asks. There is no edit
+lock: many agents and the user edit one project at once, and writes still run one at a time per
+project. Every revision bump gets a receipt (`change-touch.ts`): the objects it touched by kind and
+id, the timeline seconds, and a ripple when a cut or insert moved the timeline (items that only
+slid are not touched). A write made on an older revision is tried on the latest project and lands
+unless a change since touched the same objects or rippled at or before its seconds; otherwise it
+is refused with who changed what and their changeIds (this covers the app's own edits too). A
+revision older than the kept receipts still gets "Project changed… read it again". Agent writes
+return `changeId`; an optional `requestId` returns the first result for 10 minutes. The same app
+twice is named "Codex", "Codex 2" per video, with a colour index (8, repeating). Edits may carry a
+one-sentence `summary`; NamiCut keeps a per-project change list (`.namicut/changes.json`, last
+500 entries, project file unchanged) with who changed what, the receipt, and which changes were
+undone; `.namicut/changes/<id>.json` holds the before/after of only the touched objects. Undo and
+redo receipts are kept in memory only, so after a reopen a write from before an undo must read again.
+Some tools still need the exact current revision (first cut, frames, review frames, history). The Agents tab lists only agents' changes (newest five, "Show all" for the rest), and offers Undo only when the newest change is an agent's, because undo always takes back the newest change. `editor_guide` returns the working rules.
 
 Agents that can run commands but do not speak MCP can use the `namicut` command
 (`NamiCut.app/Contents/Resources/bin/namicut`; the Connect window's "Any other agent" shows the
 exact path): `namicut guide`, `namicut tools`, `namicut call <tool> '<json>'`. It runs with the
-app's own Node runtime and uses the same tools, pins and edit lock. Each call is its own session
-unless `NAMICUT_SESSION` is set, so pass `projectId` on every project call; frame pictures are
+app's own Node runtime and uses the same tools and pins. Each call is its own session
+unless `NAMICUT_SESSION` is set (`NAMICUT_CLIENT` sets the name shown in NamiCut), so pass `projectId` on every project call; frame pictures are
 written to a temporary PNG file and its path is printed.
 Each open project has its own undo history, so switching the screen no longer clears it.
 

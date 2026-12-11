@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { apply, createProject } from "../packages/project-core/index";
@@ -81,6 +81,62 @@ test("frames for a stopped agent are cancelled, including queued ones", async ()
     const firstDone = assert.rejects(first, /cancelled/);
     frames.cancel("first");
     await firstDone;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a single frame never waits behind previews, and two previews run at once", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-frame-lines-"));
+  try {
+    // Previews hang until cancelled; a frame writes its PNG and answers at once.
+    const worker = path.join(dir, "worker.cjs");
+    await writeFile(worker, `const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[3],"utf8"));
+if(r.kind==="preview"){fs.writeFileSync(r.work+".started",r.root);setInterval(()=>{},1000);}
+else{fs.writeFileSync(r.output,"png");console.log("NAMI_FRAME "+JSON.stringify({type:"result",result:{}}));}`);
+    const frames = new FrameService(process.execPath, worker, "", dir, 30_000);
+    const base = { project: project(), files: [], root: path.join(dir, "r"), cacheRoot: dir, sourceCache: dir };
+    const previews = ["a", "b", "c"].map((o) => frames.preview({ ...base, start: 0, end: 1_000_000 } as any, o));
+    const done = previews.map((p) => assert.rejects(p, /cancelled/));
+    const started = Date.now();
+    assert.equal(String(await frames.render({ ...base, time: 0 }, "d")), "png");
+    assert.ok(Date.now() - started < 5000, "the frame did not wait for the hanging previews");
+    // Two previews started; the third waits for a free slot.
+    const jobs = path.join(dir, "jobs");
+    const startedPreviews = async () => (await readdir(jobs, { recursive: true })).filter((file) => file.endsWith(".started"));
+    for (let i = 0; i < 50 && (await startedPreviews()).length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+    const markers = await startedPreviews();
+    assert.equal(markers.length, 2);
+    const roots = await Promise.all(markers.map((file) => readFile(path.join(jobs, file), "utf8")));
+    assert.equal(new Set([base.root, ...roots]).size, 3, "concurrent workers must not replace each other's snapshots");
+    for (const o of ["a", "b", "c"]) frames.cancel(o);
+    await Promise.all(done);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("auto preview mode switches for concurrent renders and active exports", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-preview-load-"));
+  try {
+    const worker = path.join(dir, "worker.cjs");
+    await writeFile(worker, `const req=JSON.parse(require("fs").readFileSync(process.argv[3],"utf8"));
+console.log("NAMI_FRAME "+JSON.stringify({type:"result",result:{video:{mode:req.mode},timings:{}}}));`);
+    const frames = new FrameService(process.execPath, worker, "", dir);
+    const request = {
+      project: project(), files: [], root: path.join(dir, "root"), cacheRoot: dir, sourceCache: dir,
+      start: 0, end: 1_000_000, show: ["video" as const], times: [], video: path.join(dir, "preview.mp4"),
+    };
+    let exporting = false;
+    const preview = (owner: string, mode: "auto" | "quality" = "auto") =>
+      frames.preview(request, owner, mode, () => exporting);
+    assert.equal((await preview("solo")).video?.mode, "quality");
+    const concurrent = await Promise.all(["one", "two", "three", "four"].map((owner) => preview(owner)));
+    assert.deepEqual(concurrent.map((result) => result.video?.mode), ["quick", "quick", "quick", "quick"]);
+    assert.ok(concurrent.every((result) => typeof result.timings.queue === "number"));
+    exporting = true;
+    assert.equal((await preview("with-export")).video?.mode, "quick");
+    assert.equal((await preview("explicit", "quality")).video?.mode, "quality");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

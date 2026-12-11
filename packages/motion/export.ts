@@ -214,7 +214,10 @@ export async function exportProject(
     videoFrames?: number;
     preparedMotion?: Record<string,string>;
     motionOffsets?: Record<string,number>;
-    preparedCaptions?: string;
+    /** null means the prepared range has no visible caption. */
+    preparedCaptions?: string | null;
+    /** Timeline microseconds corresponding to PTS 0 of the prepared captions. */
+    captionOrigin?: number;
     /** Frame times of source videos, shared by the blocks of one export. */
     sourceFrames?: SourceFrameIndex;
     width?: number;
@@ -232,6 +235,8 @@ export async function exportProject(
     onDetail?: (progress: import("../export/types").ExportProgress)=>void;
     /** Compose the whole range in one FFmpeg run (set for the per-section runs below). */
     oneRun?: boolean;
+    /** Decode source videos on the Mac's media engine (agent previews only; FFmpeg falls back to software). */
+    hardwareDecode?: boolean;
   } = {},
 ): Promise<string> {
   // A streamed block composes one layout section at a time, back to back. FFmpeg opens every
@@ -458,8 +463,10 @@ export async function exportProject(
               return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek})/${speed})/TB'`;
             };
           }
+          const alpha = asset!.kind === "video" ? await alphaInputOptions(file) : [];
           args.push(
-            ...(asset!.kind === "video" ? await alphaInputOptions(file) : []),
+            ...alpha,
+            ...(options.hardwareDecode && asset!.kind === "video" && !alpha.length && process.platform === "darwin" ? ["-hwaccel", "videotoolbox"] : []),
             ...(options.videoStream ? ["-threads", "2"] : []),
             "-ss",
             String(videoSeek ?? seconds(original.in+Math.round(readOffset*(original.speed??1)))),
@@ -596,9 +603,13 @@ export async function exportProject(
         audio.push(`[a${v}]`);
       }
     }
-    if (p.captionsEnabled !== false && p.captions?.length) {
+    if (options.preparedCaptions !== null && p.captionsEnabled !== false && p.captions?.length) {
       onProgress("Rendering captions…");
-      args.push(...(offset?["-ss",String(cachedFrameSeek(offset,fps))]:[]),"-i", options.preparedCaptions || await renderCaptions(p, cache, options.signal));
+      const seek = options.captionOrigin === undefined
+        ? cachedFrameSeek(offset, fps)
+        : Math.max(0, Math.round((rangeStart - options.captionOrigin) * fps / 1e6) / fps - 1e-6);
+      args.push(...(seek ? ["-ss", String(seek)] : []), "-i",
+        options.preparedCaptions ?? await renderCaptions(p, cache, options.signal));
       filters.push(
         `[${layer}][${input++}:v]overlay=eof_action=pass:repeatlast=0[captioned]`,
       );

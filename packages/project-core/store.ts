@@ -9,9 +9,12 @@ import { readDelivery } from "./delivery";
 import { discoverLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
 import { isEmptyDraft, readTrashed } from "./project-trash";
-import { undoStep, type UndoStep } from "./undo-steps";
+import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
 import { publishState } from "./posts";
+import { markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
+import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
+import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -166,19 +169,42 @@ export function binary(name: string) {
 }
 /** Who made a change, and the short sentence the user sees for it. */
 export type ChangeMeta = {
-  author: { kind: "user" | "agent"; client?: string; sessionId?: string };
+  /** label is the numbered name ("Codex 2"); color indexes the 8 agent colours. */
+  author: { kind: "user" | "agent"; client?: string; sessionId?: string; label?: string; color?: number; team?: string; helper?: string };
   summary?: string;
+  /** One agent call; its changes report their changeIds back to it. */
+  callId?: string;
 };
+/** An agent tried to undo a change it has no right to. */
+export class UndoRefused extends Error {
+  readonly code = "notYours";
+}
 export type SessionChange = {
   kind: "commit" | "undo" | "redo";
   command?: string;
   revision: number;
   meta?: ChangeMeta;
+  /** Filled in by the store: the receipt and the before/after of only the touched objects. */
+  receipt?: Receipt;
+  values?: { before: Record<string, Record<string, unknown>>; after: Record<string, Record<string, unknown>> };
+  /** An undo or redo of these earlier changes (by receipt, or the plain history). */
+  action?: "undo" | "redo";
+  targets?: string[];
 };
 /** One open project: its own file, undo history, queue and long-running label. */
 export class ProjectSession {
   past: Project[] = [];
   future: Project[] = [];
+  /** Recent changes (commits, undo, redo) with what each touched; lets out-of-date writes through when they don't clash. */
+  receipts: Receipt[] = [];
+  /** changeId → the change that undid it (cleared by redo). Loaded from the change list on open. */
+  undoneBy = new Map<string, string>();
+  /** Before/after of recent changes, so undo needs no file read (older ones come from `.namicut/changes`). */
+  values = new Map<string, ChangeValues>();
+  /** Agents taking over other agents' changes on this video, oldest first. */
+  takeovers: Takeover[] = [];
+  /** Changes the plain history undid, newest last, so its redo marks the right one. */
+  private redoTargets: string[] = [];
   /** What each past/future entry undoes, kept beside it (the change log is never read for this). */
   pastSteps: UndoStep[] = [];
   futureSteps: UndoStep[] = [];
@@ -207,11 +233,23 @@ export class ProjectSession {
   snapshot() {
     return structuredClone(this.project);
   }
+  /** True when a write made on `revision` can still be checked against the changes since (or is current). */
+  canRebase(revision: number) {
+    const current = this.project.revision;
+    if (revision === current) return true;
+    if (!Number.isInteger(revision) || revision > current) return false;
+    return this.receipts.filter((r) => r.revision > revision && r.revision <= current).length === current - revision;
+  }
+  /** Changes an agent call made, newest last. */
+  changesFor(callId: string) {
+    return this.receipts.filter((r) => r.callId === callId).map((r) => r.id);
+  }
   async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta) {
     return this.exclusive(async () => {
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
       const before = this.project;
+      revision = rebase(before, this.receipts, command, revision);
       const next = apply(before, command, revision);
       // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
       if (next === before) return this.snapshot();
@@ -220,6 +258,7 @@ export class ProjectSession {
       this.pastSteps.push(undoStep(command, before, next, meta));
       if (this.past.length > 100) { this.past.shift(); this.pastSteps.shift(); }
       this.future = [];
+      this.redoTargets = [];
       this.futureSteps = [];
       this.project = next;
       this.workspace.changed(this, { kind: "commit", command: command.type, revision: next.revision, meta });
@@ -239,14 +278,147 @@ export class ProjectSession {
       p.updatedAt = new Date().toISOString();
       validate(p);
       await this.persist(p);
+      // The plain history takes back the newest change (or puts back the last one it took back).
+      const target = direction === "undo"
+        ? this.receipts.find((r) => r.revision === this.project.revision)?.id
+        : this.redoTargets.pop();
+      if (direction === "undo" && target) this.redoTargets.push(target);
       from.pop();
       to.push(this.project);
       const [stepsFrom, stepsTo] = direction === "undo" ? [this.pastSteps, this.futureSteps] : [this.futureSteps, this.pastSteps];
       const step = stepsFrom.pop();
       if (step) stepsTo.push(step);
       this.project = p;
-      this.workspace.changed(this, { kind: direction, revision: p.revision, meta });
+      this.workspace.changed(this, { kind: direction, revision: p.revision, meta, ...(target ? { action: direction, targets: [target] } : {}) });
       return this.snapshot();
+    });
+  }
+  /** Who owns a change now (after takeovers). */
+  ownerOf(r: Pick<Receipt, "id" | "owner">): ChangeOwner {
+    return ownerAfter(this.takeovers, r);
+  }
+  private async valuesFor(id: string): Promise<ChangeValues> {
+    const v = this.values.get(id) ?? (await readChangeValues(this.directory, id).catch(() => null));
+    if (!v?.before || !v?.after) throw new UndoBlocked("Can't undo that change: its saved before/after is gone (it is older than the last 500 changes).", []);
+    return v;
+  }
+  /**
+   * The change `actor` would undo (or redo) with no ids: its own newest change that is not undone (plain edits
+   * only, so repeated undo walks back), or for redo the newest undo it made since its last plain edit.
+   */
+  defaultTarget(actor: UndoActor, action: "undo" | "redo"): Receipt | undefined {
+    const mine = (r: Receipt) => {
+      const o = this.ownerOf(r);
+      return actor.kind === "user" ? o.kind === "user" : o.kind === "agent" && o.sessionId === actor.sessionId;
+    };
+    if (action === "undo") return this.receipts.findLast((r) => !r.action && r.kind === "commit" && mine(r) && !this.undoneBy.has(r.id));
+    for (let i = this.receipts.length - 1; i >= 0; i--) {
+      const r = this.receipts[i];
+      if (!mine(r)) continue;
+      if (!r.action) return undefined;
+      if (r.action === "undo" && r.targets?.some((t) => this.undoneBy.get(t) === r.id)) return this.receipts.find((x) => x.id === r.targets!.find((t) => this.undoneBy.get(t) === r.id));
+    }
+    return undefined;
+  }
+  /** Label the same selective change that the user's Undo or Redo button will apply. */
+  targetStep(actor: UndoActor, action: "undo" | "redo"): UndoStep | null {
+    const target = this.defaultTarget(actor, action);
+    if (!target) return null;
+    const index = this.past.findIndex(p => p.revision + 1 === target.revision);
+    return this.pastSteps[index] ?? { label: shortStep(target.summary) };
+  }
+  /** Works out an undo/redo by receipt without writing: the new project, its targets and summary. Throws if refused. */
+  async planUndo(ids: string[], action: "undo" | "redo", actor: UndoActor, isMe?: (o: ChangeOwner) => boolean) {
+    if (!ids.length) throw new Error(action === "undo" ? "Nothing of yours to undo on this video." : "Nothing of yours to redo on this video.");
+    const byId = new Map(this.receipts.map((r) => [r.id, r]));
+    const targets: Receipt[] = [];
+    for (const id of [...new Set(ids)]) {
+      const r = byId.get(id);
+      if (!r) throw new Error(`Unknown change ${id} on this video (or older than the last ${RECEIPT_LIMIT} changes).`);
+      if (r.action) throw new Error(`${id} is itself an ${r.action}. Undo or redo the original change instead.`);
+      const denied = undoRight(actor, this.ownerOf(r));
+      if (denied) throw new UndoRefused(denied);
+      if (action === "undo" && this.undoneBy.has(id)) throw new Error(`"${r.summary}" is already undone. Use redo to put it back.`);
+      if (action === "redo" && !this.undoneBy.has(id)) throw new Error(`"${r.summary}" is not undone, so there is nothing to redo.`);
+      targets.push(r);
+    }
+    // Undo takes back each change; redo takes back the undo that took it back.
+    const undos = [...new Set(targets.map((t) => this.undoneBy.get(t.id)!))].map((u) => byId.get(u));
+    if (action === "redo" && undos.some((u) => !u)) throw new Error("The undo that took it back is no longer listed, so it can't be redone. Change it by hand.");
+    const steps = action === "undo" ? targets : (undos as Receipt[]);
+    const batch = new Set(steps.map((r) => r.id));
+    let p = this.project;
+    for (const step of [...steps].sort((a, b) => b.revision - a.revision)) {
+      const later = this.receipts.filter((r) => r.revision > step.revision && !batch.has(r.id));
+      p = takeBack(p, step, await this.valuesFor(step.id), later, { isMe });
+    }
+    const named = targets.length === 1 ? targets[0].summary : `${targets.length} changes`;
+    const summary = `${action === "undo" ? "Undo" : "Redo"}: ${named}`.slice(0, 200);
+    const done = action === "undo" ? targets.map((t) => t.id) : steps.flatMap((u) => u.targets ?? []).filter((t) => this.undoneBy.has(t));
+    return { project: p, targets: done, summary };
+  }
+  /**
+   * Undo or redo exact changes by receipt, even with newer changes on top. The result is a new change
+   * ("Undo: …") in the log, and a normal step in the plain history, so the top bar's Undo stays valid.
+   */
+  async undoChanges(ids: string[] | undefined, action: "undo" | "redo", actor: UndoActor, meta?: ChangeMeta, isMe?: (o: ChangeOwner) => boolean) {
+    return this.exclusive(async () => {
+      const list = ids?.length ? ids : [this.defaultTarget(actor, action)?.id].filter((x): x is string => !!x);
+      const plan = await this.planUndo(list, action, actor, isMe);
+      const before = this.project;
+      const next = { ...plan.project, revision: before.revision + 1, updatedAt: new Date().toISOString() } as Project;
+      await this.persist(next);
+      this.past.push(before);
+      this.pastSteps.push({ label: shortStep(plan.summary), ...(actor.kind === "agent" ? { agent: actor.label || "Agent" } : {}) });
+      if (this.past.length > 100) { this.past.shift(); this.pastSteps.shift(); }
+      this.future = [];
+      this.futureSteps = [];
+      this.redoTargets = [];
+      this.project = next;
+      this.workspace.changed(this, {
+        kind: "commit", command: action === "undo" ? "undoChanges" : "redoChanges", revision: next.revision,
+        meta: { ...(meta ?? { author: { kind: "user" } }), summary: plan.summary }, action, targets: plan.targets,
+      });
+      return { project: this.snapshot(), changeId: this.receipts.at(-1)?.id, targets: plan.targets, summary: plan.summary };
+    });
+  }
+  /** Whether `actor` could undo (or redo) a change right now, and why not. Reads only. */
+  async undoCheck(id: string, action: "undo" | "redo", actor: UndoActor, isMe?: (o: ChangeOwner) => boolean) {
+    return this.exclusive(async () => {
+      try {
+        await this.planUndo([id], action, actor, isMe);
+        return { ok: true as const };
+      } catch (e: any) {
+        return { ok: false as const, reason: String(e?.message || e) };
+      }
+    });
+  }
+  /**
+   * Moves every change `from` owns on this video to `to` (the user asked for it in chat; `userSaid` quotes them).
+   * The user's own changes never move. Saved in the change list, so it survives the old chat ending and reopening.
+   */
+  async takeover(from: (o: ChangeOwner) => boolean, fromName: string, to: ChangeOwner, userSaid: string) {
+    return this.exclusive(async () => {
+      const ids = this.receipts.filter((r) => { const o = this.ownerOf(r); return o.kind === "agent" && from(o); }).map((r) => r.id);
+      if (!ids.length) throw new Error(`${fromName} has no changes on this video to take over.`);
+      const t: Takeover = { id: "t_" + newChangeId().slice(2), at: new Date().toISOString(), revision: this.project.revision, from: fromName, to, changeIds: ids, userSaid: userSaid.slice(0, 500) };
+      await recordTakeover(this.directory, t);
+      this.takeovers.push(t);
+      this.workspace.changed(this);
+      return t;
+    });
+  }
+  /** Undo takeover (from the app): the changes go back to their earlier owner. */
+  async undoTakeover(id: string) {
+    return this.exclusive(async () => {
+      const t = this.takeovers.find((x) => x.id === id);
+      if (!t) throw new Error("That takeover is not listed on this video.");
+      if (!t.undone) {
+        await markTakeover(this.directory, id, true);
+        t.undone = true;
+        this.workspace.changed(this);
+      }
+      return t;
     });
   }
   async persist(p: Project) {
@@ -302,7 +474,7 @@ export class ProjectSession {
     const d = this.directory,
       id = this.project.id,
       root = this.workspace.root;
-    if(this.project.revision!==revision)throw new Error("Project changed. Read state before importing");
+    if(!this.canRebase(revision))throw new Error("Project changed. Read state before importing");
     const assets: Asset[] = [];
     for (const file of files) {
       const name = path.basename(file);
@@ -407,6 +579,36 @@ export class ProjectSession {
   }
 }
 
+/** Records what a change touched, in memory at once (the stale-edit check needs it before the next write). */
+function receipt(session: ProjectSession, change: SessionChange) {
+  const after = session.project;
+  const before = change.kind === "undo" ? session.future.at(-1) : session.past.at(-1);
+  if (!before || after.revision !== change.revision) return;
+  const t = touches(before, after);
+  const a = change.meta?.author;
+  change.receipt = {
+    id: newChangeId(),
+    revision: change.revision,
+    kind: change.kind,
+    at: new Date().toISOString(),
+    owner: a?.kind === "agent"
+      ? { kind: "agent", client: a.client || "Agent", ...(a.sessionId ? { sessionId: a.sessionId } : {}),
+          ...(a.label ? { label: a.label } : {}), ...(a.color !== undefined ? { color: a.color } : {}),
+          ...(a.team ? { team: a.team } : {}), ...(a.helper ? { helper: a.helper } : {}) }
+      : { kind: "user" },
+    summary: changeSummary(change),
+    touches: t,
+    ...(change.meta?.callId ? { callId: change.meta.callId } : {}),
+    ...(change.action && change.targets?.length ? { action: change.action, targets: change.targets } : {}),
+  };
+  change.values = { before: touchedValues(before, t), after: touchedValues(after, t) };
+  session.values.set(change.receipt.id, change.values);
+  if (session.values.size > 100) session.values.delete(session.values.keys().next().value!);
+  if (change.action && change.targets)
+    for (const id of change.targets) change.action === "undo" ? session.undoneBy.set(id, change.receipt.id) : session.undoneBy.delete(id);
+  session.receipts.push(change.receipt);
+  if (session.receipts.length > RECEIPT_LIMIT) session.receipts.splice(0, session.receipts.length - RECEIPT_LIMIT);
+}
 /** Workspace-wide state shared by the displayed store and every project-bound view. */
 class Workspace {
   root = "";
@@ -416,6 +618,7 @@ class Workspace {
   onChange = () => {};
   onSessionChange: (session: ProjectSession, change?: SessionChange) => void = () => {};
   changed(session: ProjectSession, change?: SessionChange) {
+    if (change) receipt(session, change);
     if (session.id === this.displayedId) this.onChange();
     this.onSessionChange(session, change);
   }
@@ -735,6 +938,11 @@ export class ProjectStore {
         }
       }
       const session = new ProjectSession(this.ws, d, upgraded);
+      // Receipts survive closing and reopening: out-of-date writes can still be checked against them.
+      const entries = await readChanges(d);
+      session.receipts = savedReceipts(entries, upgraded.revision);
+      session.takeovers = savedTakeovers(entries);
+      for (const e of entries) if (e.id && e.undoneBy) session.undoneBy.set(e.id, e.undoneBy);
       this.ws.sessions.set(id, session);
       return session;
     });

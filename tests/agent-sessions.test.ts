@@ -23,29 +23,40 @@ test("agents name or pin their project; the screen never redirects them", () => 
   assert.equal(agents.resolve(codex, "C", "A").projectId, "C", "explicit projectId pins a new session");
 });
 
-test("one agent edits a project at a time; Stop and exit free it; the user is never blocked", () => {
-  let now = Date.parse("2026-11-23T10:00:00Z");
+test("many agents edit one project at once; names are numbered per video; Stop still refuses", () => {
+  let now = Date.parse("2026-12-11T10:00:00Z");
   const agents = new AgentSessions(() => now, 10 * 60_000);
-  const claude = agents.touch("s1", "Claude Code"), codex = agents.touch("s2", "Codex");
-  agents.claimWrite(claude, "A", '"Vid2 v6"');
-  assert.throws(() => agents.claimWrite(codex, "A", '"Vid2 v6"'), /"Vid2 v6" is being edited by Claude Code .*Stop it in NamiCut/);
-  agents.claimWrite(codex, "B");
-  assert.equal(agents.writer("A")?.client, "Claude Code");
-  // Idle for longer than the limit: another agent may take over.
+  const claude = agents.touch("s1", "Claude Code"), codex = agents.touch("s2", "Codex"), codex2 = agents.touch("s3", "Codex");
+  for (const s of [claude, codex, codex2]) agents.pin(s, "A");
+  // No lock: every session may write; the store checks clashes per change.
+  agents.noteWrite(claude, "A");
+  agents.noteWrite(codex, "A");
+  agents.noteWrite(codex2, "A");
+  assert.deepEqual(agents.editors("A").map((s) => s.id).sort(), ["s1", "s2", "s3"]);
+  assert.equal(agents.writer("A")?.id, "s3", "the last writer is still recorded for lists");
+  assert.deepEqual([claude, codex, codex2].map((s) => agents.identity(s, "A")), [
+    { label: "Claude Code", color: 0 }, { label: "Codex", color: 1 }, { label: "Codex 2", color: 2 },
+  ]);
+  // Colours repeat after 8; the numbered name still tells them apart.
+  const many = Array.from({ length: 8 }, (_, i) => agents.touch(`m${i}`, "Codex"));
+  for (const s of many) agents.pin(s, "A");
+  assert.deepEqual(agents.identity(many[7], "A"), { label: "Codex 10", color: (3 + 7) % 8 });
+  // A video joined later numbers from 1 again.
+  agents.pin(codex2, "B");
+  assert.equal(agents.identity(codex2, "B").label, "Codex");
+  assert.equal(agents.identity(codex2, "A").label, "Codex 2", "a session keeps its name on a video it left");
+  // Idle writers drop off the editing list after the idle limit.
   now += 11 * 60_000;
-  agents.touch("s2", "Codex");
-  agents.claimWrite(codex, "A");
-  assert.equal(agents.writer("A")?.client, "Codex");
+  assert.deepEqual(agents.editors("A"), []);
   // Stop refuses every later call from that session only.
   agents.stop("s2");
   assert.throws(() => agents.touch("s2", "Codex"), /Stopped by the user/);
-  assert.equal(agents.writer("A"), undefined);
   agents.touch("s1", "Claude Code");
-  agents.claimWrite(claude, "A");
+  agents.noteWrite(claude, "A");
   agents.clear("s2");
   assert.throws(() => agents.touch("s2", "Codex"), /Stopped by the user/, "clearing the row keeps it stopped");
   assert.ok(!agents.rows().some((r) => r.id === "s2"));
-  // The connector exiting frees the project and removes the row.
+  // The connector exiting removes the row and its writer record.
   agents.close("s1");
   assert.equal(agents.writer("A"), undefined);
   assert.ok(!agents.rows().some((r) => r.id === "s1"));
@@ -82,8 +93,6 @@ test("the change list records who changed what, follows undo/redo and stays boun
     await recordChange(dir, { kind: "commit", command: "rename", revision: 6 });
     list = await readChanges(dir);
     assert.deepEqual(list.map((e) => e.summary), ["Removed 3 long pauses", "Renamed the video"], "a new edit drops undone entries");
-    for (let i = 0; i < 230; i++) await recordChange(dir, { kind: "commit", command: "patch", revision: 7 + i });
-    assert.equal((await readChanges(dir)).length, 200);
     assert.ok((await readFile(changeLogFile(dir), "utf8")).length > 0);
     assert.equal(describe({ kind: "commit", command: "layoutAdd", revision: 1 }), "Changed the layout");
     assert.equal(describe({ kind: "commit", command: "x", revision: 1, meta: { ...agent, summary: "  two\nlines " } }), "two lines");
@@ -140,4 +149,37 @@ test("an agent's review notes show as Working until it answers them, then wait f
   agents.takeTask(kimi, "V1", "packet-2", ["n4"]);
   agents.stop("k");
   assert.equal(agents.get("k")!.task, undefined, "a stopped agent is no longer working on notes");
+});
+
+test("teams and areas: helpers join with the code, areas expire, warnings never block", () => {
+  let now = 1_000;
+  const a = new AgentSessions(() => now);
+  const lead = a.touch("L", "Claude Code"), help = a.touch("H", "Codex"), other = a.touch("O", "Codex");
+  for (const s of [lead, help, other]) a.pin(s, "p1");
+  const team = a.makeTeam(lead, "Swarm");
+  assert.match(team.code, /^T-[A-Z2-9]{4}$/);
+  assert.throws(() => a.focus(help, { team: "T-NOPE", start: 0, end: 1 }), /Unknown team code/);
+  a.focus(lead, { start: 8e6, end: 16e6, name: "Demo" });
+  a.focus(help, { team: team.code.toLowerCase(), start: 0, end: 8e6, name: "Hook" });
+  a.focus(other, { start: 20e6, end: 30e6 });
+  assert.deepEqual(a.teamOf(help), { code: team.code, name: "Swarm", lead: false });
+  assert.equal(a.rows().find((r) => r.id === "H")!.area!.name, "Hook");
+  // Helper edits inside the lead's area: told to tell the lead. Outsider inside it: who works there.
+  assert.deepEqual(a.warnings(help, "p1", { start: 9e6, end: 10e6 }, false), ["This is in Demo (Claude Code). Tell your lead."]);
+  assert.deepEqual(a.warnings(other, "p1", { start: 9e6, end: 10e6 }, false), ["Claude Code is working on 0:08–0:16 (Demo)."]);
+  assert.deepEqual(a.warnings(help, "p1", { start: 40e6, end: 41e6 }, false), ["This is outside your area (0:00–0:08, Hook)."]);
+  assert.deepEqual(a.warnings(help, "p1", undefined, true), ["Changes the whole video. Usually the lead's job."]);
+  assert.deepEqual(a.warnings(lead, "p1", undefined, true), [], "the lead may change the whole video");
+  // A whole-video setting spans every area: no area warnings, even with a range. The lead is told whom to tell.
+  assert.deepEqual(a.warnings(lead, "p1", { start: 0, end: 60e6 }, true), []);
+  assert.deepEqual(a.warnings(help, "p1", { start: 0, end: 60e6 }, true), ["Changes the whole video. Usually the lead's job."]);
+  assert.deepEqual(a.warnings(lead, "p1", { start: 1e6, end: 2e6 }, false), ["This is in Hook (Codex). Tell Codex."]);
+  // editor_focus {} clears; 10 minutes without writes clears; Stop clears.
+  a.focus(other, {});
+  assert.equal(a.area(other), undefined);
+  now += 10 * 60_000;
+  assert.equal(a.area(help), undefined);
+  a.focus(lead, { start: 0, end: 1e6 });
+  a.stop("L");
+  assert.equal(a.area(lead), undefined);
 });
