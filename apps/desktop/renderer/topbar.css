@@ -9,6 +9,8 @@
   padding: 0 12px 0 10px;
   box-sizing: border-box;
 }
+/* Home has no line under the top bar (the sidebar column runs from the very top). */
+#root .app.home-frame > .topbar { border-bottom: 0; }
 #root .app .topbar .tb-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 #root .app .topbar .tb-center { display: flex; align-items: center; justify-content: center; min-width: 0; }
 #root .app .topbar .tb-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
@@ -123,11 +125,12 @@
   height: 34px;
   min-height: 0;
   padding: 0;
-  border: 0;
+  border: 1px solid #414141;
   border-radius: 8px;
-  background: transparent;
+  background: #333;
 }
-#root .app .topbar .tb-right .tb-icon:hover:not(:disabled) { background: #ffffff12; }
+/* Undo / Redo: framed 34 px tiles like Panels and Record beside them. */
+#root .app .topbar .tb-right .tb-icon:hover:not(:disabled) { background: #414141; }
 #root .app .topbar .panels-menu > .home-button {
   box-sizing: border-box;
   height: 34px;

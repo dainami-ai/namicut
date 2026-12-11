@@ -753,7 +753,15 @@ function App() {
     : id === "layout" && !hasVisualClips ? "Needs a screen or camera clip on the timeline. Click to see how to add one."
     : id === "zoom" && !hasScreenClips ? "Needs a screen recording on the timeline. Click to see how to add one."
     : undefined;
-  const [railTip, setRailTip] = useState<{ x: number; y: number; bottom?: number; label: string; key: string; text: string } | null>(null);
+  const [railTip, setRailTip] = useState<{ x: number; y: number; bottom?: number; centre?: boolean; label: string; key: string; text: string } | null>(null);
+  const railTipRef = useRef<HTMLDivElement>(null);
+  // Above/below tips sit centred on their control; they shift only as far as needed to stay 8 px inside the window.
+  useLayoutEffect(() => {
+    const el = railTipRef.current;
+    if (!el || !railTip?.centre) return;
+    const w = el.offsetWidth;
+    el.style.left = `${Math.round(Math.max(8, Math.min(railTip.x - w / 2, innerWidth - w - 8)))}px`;
+  }, [railTip]);
   // One tooltip look for the rail and every [data-tip] control: name, key, one line.
   useEffect(() => {
     let shown: Element | null = null;
@@ -765,7 +773,7 @@ function App() {
       // Beside (rail), below (top of the window) or above by its bottom edge, so a 2-line tip never covers its own control.
       const r = el.getBoundingClientRect(), below = r.top < 120, side = el.dataset.tipSide === "right";
       setRailTip({
-        x: Math.round(side ? r.right + 8 : Math.min(r.left, innerWidth - 280)),
+        x: Math.round(side ? r.right + 8 : r.left + r.width / 2), centre: !side,
         y: Math.round(side ? r.top + r.height / 2 - 18 : below ? r.bottom + 6 : 0),
         bottom: side || below ? undefined : Math.round(innerHeight - r.top + 6),
         label: el.dataset.tip!, key: el.dataset.keys || "", text: el.dataset.more || "",
@@ -2028,7 +2036,7 @@ function App() {
               </button>
             </nav>
             {railTip && (
-              <div className="rail-tip" role="tooltip" style={railTip.bottom !== undefined ? { left: railTip.x, bottom: railTip.bottom } : { left: railTip.x, top: railTip.y }}>
+              <div ref={railTipRef} className="rail-tip" role="tooltip" style={railTip.bottom !== undefined ? { left: railTip.centre ? 0 : railTip.x, bottom: railTip.bottom } : { left: railTip.centre ? 0 : railTip.x, top: railTip.y }}>
                 <b>{railTip.label}</b>{railTip.key && railTip.key.split(" ").map((k) => <React.Fragment key={k}> <kbd>{k}</kbd></React.Fragment>)}
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
