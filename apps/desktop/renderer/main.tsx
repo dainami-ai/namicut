@@ -138,6 +138,8 @@ type State = {
   canRedo: boolean;
   capturing: boolean;
   fullScreen?: boolean;
+  undoStep?: { label: string; agent?: string } | null;
+  redoStep?: { label: string; agent?: string } | null;
   busy: string;
   mcpEnabled: boolean;
   mcpCommand: string;
@@ -1835,11 +1837,15 @@ function App() {
           {!home && p && (
             <>
               <button className="tb-icon" onClick={() => send("history", { direction: "undo", revision: p?.revision })}
-                disabled={!state.canUndo || busy} aria-label="Undo" data-tip="Undo" data-keys="⌘Z">
+                disabled={!state.canUndo || busy} aria-label="Undo"
+                data-tip={state.canUndo && state.undoStep ? `Undo ${state.undoStep.label}` : state.canUndo ? "Undo" : "Nothing to undo"}
+                data-keys="⌘Z" data-more={state.canUndo && state.undoStep?.agent ? `by ${state.undoStep.agent}` : undefined}>
                 <Icon name="undo" />
               </button>
               <button className="tb-icon" onClick={() => send("history", { direction: "redo", revision: p?.revision })}
-                disabled={!state.canRedo || busy} aria-label="Redo" data-tip="Redo" data-keys="⇧⌘Z">
+                disabled={!state.canRedo || busy} aria-label="Redo"
+                data-tip={state.canRedo && state.redoStep ? `Redo ${state.redoStep.label}` : state.canRedo ? "Redo" : "Nothing to redo"}
+                data-keys="⇧⌘Z" data-more={state.canRedo && state.redoStep?.agent ? `by ${state.redoStep.agent}` : undefined}>
                 <span className="flip"><Icon name="undo" /></span>
               </button>
               <button className="topbar-record" disabled={busy} aria-label="Record" data-tip={tight ? "Record" : undefined}

@@ -652,6 +652,9 @@ function state(s: ProjectStore = store) {
     waitingPublishReview: [...reviews.values()].some(r => r.projectId === s.project?.id && r.requestedBy === "agent" && r.status === "waiting"),
     canUndo: s.past.length > 0,
     canRedo: s.future.length > 0,
+    /** Tooltips for Undo/Redo come from the real history, not the change log. */
+    undoStep: s.past.length ? s.nextUndo : null,
+    redoStep: s.future.length ? s.nextRedo : null,
     capturing,
     /** macOS hides the window buttons in full screen; the top-bar pill then shows only its icon button. */
     fullScreen: !!win && !win.isDestroyed() && win.isFullScreen(),
