@@ -8,6 +8,7 @@ import { readMaterials } from "./materials";
 import { readDelivery } from "./delivery";
 import { discoverLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
+import { isEmptyDraft, readTrashed } from "./project-trash";
 import { readPosts } from "./project-home";
 import { publishState } from "./posts";
 import { promises as fs } from "node:fs";
@@ -483,6 +484,11 @@ export class ProjectStore {
   set busy(label: string) {
     if (this.session) this.session.busy = label;
   }
+  /** Closes a project's session (after its folder went to the Trash). */
+  forget(projectId: string) {
+    this.ws.sessions.delete(projectId);
+    if (this.ws.displayedId === projectId) this.ws.displayedId = "";
+  }
   /** A store bound to one open project, independent of what the screen shows. */
   view(projectId: string, meta: ChangeMeta | undefined = this.meta) {
     if (!this.ws.sessions.has(projectId)) throw new Error("That project is not open");
@@ -531,9 +537,18 @@ export class ProjectStore {
     const root = this.ws.root;
     if (!root) return [];
     const rows = [];
+    const trashed = await readTrashed(root);
     for (const [id, relative] of Object.entries(
       await discoverLocations(root),
     )) {
+      // A project moved to the Trash stays hidden until its folder is put back.
+      if (trashed[id] !== undefined) {
+        try {
+          await fs.access(path.join(root, relative, "project.nami.json"));
+        } catch {
+          continue;
+        }
+      }
       try {
         const dir = await confined(root, path.join(root, relative));
         const p = JSON.parse(
@@ -571,7 +586,10 @@ export class ProjectStore {
           takes: p.takes.length,
           sources: p.assets.length,
           stage: draft.stage,
+          archivedFrom: draft.archivedFrom,
           publish,
+          // A user draft that is still empty: kept out of Home, the sidebar and search.
+          draft: await isEmptyDraft(dir, p),
         });
       } catch (e) {
         rows.push({

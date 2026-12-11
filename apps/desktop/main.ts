@@ -61,7 +61,9 @@ import { motionCsp } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { captureImport } from "../../packages/project-core/capture-take";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
-import { registerLocation } from "../../packages/project-core/project-locations";
+import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
+import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, noteTrashed, trashableFolder } from "../../packages/project-core/project-trash";
+import { isExportTerminal } from "../../packages/export/types";
 import {
   resolveOutput,
   outputName,
@@ -723,6 +725,36 @@ function windowHelperPath() {
     : path.join(app.getAppPath(), "native/window-macos/bin/nami-window");
 }
 /** Recording blocks the screen and its project; other projects stay available to agents. */
+/** Why a project cannot be moved to the Trash right now, or "" when it can. */
+function trashBlocked(projectId: string) {
+  if (capturing && captureProject === projectId) return "Stop the recording first";
+  if (exportJobs.list(store.root).some((j) => j.projectId === projectId && !isExportTerminal(j.stage)))
+    return "Wait for its export to finish";
+  if (agents.projectSessions(projectId).some((s) => s.state === "editing" || s.state === "checking"))
+    return "An agent is editing this project";
+  if (store.sessions.find((s) => s.id === projectId)?.busy) return "Wait for the current operation to finish";
+  return "";
+}
+/**
+ * The user left a project they started from Home without adding anything: move its folder to
+ * the Trash quietly. Only this one project is checked; agent-made projects are never marked.
+ */
+async function dropEmptyDraft(projectId: string) {
+  if (!projectId || trashBlocked(projectId)) return false;
+  const session = store.sessions.find((s) => s.id === projectId);
+  if (!session) return false;
+  try {
+    if (!(await isEmptyDraft(session.directory, session.project))) return false;
+    const folder = await trashableFolder(store.root, session.directory, projectId, await discoverLocations(store.root));
+    store.forget(projectId);
+    await shell.trashItem(folder);
+    store.onChange();
+    return true;
+  } catch (e) {
+    console.warn("Kept an empty draft:", e);
+    return false;
+  }
+}
 function ensureIdle(s: ProjectStore = store, agent = false) {
   if ((capturing && (!agent || s.project?.id === captureProject)) || s.busy)
     throw new Error("Finish the current recording or operation first");
@@ -1624,7 +1656,9 @@ async function dispatch(
       await store.exclusive(() =>
         registerLocation(store.root, p.id, dir, true),
       );
+      const left = store.displayedId;
       await store.open(p.id);
+      if (left !== p.id) await dropEmptyDraft(left);
       return state(store);
     }
     case "chooseProjectParent": {
@@ -2336,7 +2370,8 @@ async function dispatch(
       return state(store);
     }
     case "projects":
-      return store.list();
+      // Empty drafts stay out of every list until they hold something.
+      return (await store.list()).filter((row: any) => !row.draft);
     case "workspace": {
       if (agent) throw new Error("Choose a workspace in the app");
       ensureIdle(store, agent);
@@ -2357,16 +2392,28 @@ async function dispatch(
       });
       return state(store);
     }
-    case "create":
+    case "create": {
       ensureIdle(store, agent);
+      const left = store.displayedId;
       await store.create(
-        String(a.name || "Untitled video"),
+        String(a.name || DEFAULT_PROJECT_NAME),
         agent ? undefined : a.parent,
       );
+      // Started from Home: a draft until the user adds something or renames it.
+      if (!agent) await markDraft(store.directory);
+      if (!agent) await dropEmptyDraft(left);
       return state(store);
-    case "open":
+    }
+    case "open": {
       ensureIdle(store, agent);
+      const left = store.displayedId;
       await store.open(a.id);
+      if (!agent && left !== a.id) await dropEmptyDraft(left);
+      return state(store);
+    }
+    case "leaveProject":
+      if (agent) throw new Error("Only the app leaves a project");
+      await dropEmptyDraft(String(a.id || ""));
       return state(store);
     case "edit": {
       ensureIdle(store, agent);
@@ -3584,7 +3631,15 @@ app.whenReady().then(async () => {
 });
 app.on("window-all-closed", () => app.quit());
 let exportQuitApproved=false,exportQuitPrompt=false;
+let draftChecked = false;
 app.on("before-quit", (event) => {
+  // Quitting also leaves the open project: drop it if it is still an empty draft.
+  if (!draftChecked && store.displayedId && !capturing) {
+    event.preventDefault();
+    draftChecked = true;
+    void dropEmptyDraft(store.displayedId).finally(() => app.quit());
+    return;
+  }
   if(exportJobs.hasActive()&&!exportQuitApproved){event.preventDefault();if(exportQuitPrompt)return;exportQuitPrompt=true;void dialog.showMessageBox(win,{type:"question",message:"Exports are still running",detail:"Quitting stops local exports. You can retry interrupted jobs next time.",buttons:["Keep app open","Quit and stop exports"],defaultId:0,cancelId:0}).then(async answer=>{if(answer.response===1){await exportJobs.shutdown();exportQuitApproved=true;app.quit();}}).finally(()=>{exportQuitPrompt=false;});return;}
 
   if (!capturing) {

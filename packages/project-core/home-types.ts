@@ -16,6 +16,8 @@ export type PublishDraft = {
   brief: string;
   copyFolder: string;
   updatedAt: string;
+  /** The stage a project had before it was archived; Unarchive puts it back. */
+  archivedFrom?: Exclude<(typeof STAGES)[number], "Archived">;
   /** The publishing pack (new). Older builds keep it when they save, and ignore it otherwise. */
   pack?: import("./publish-pack").Pack;
 };

@@ -372,6 +372,7 @@ function App() {
   const [redoTarget, setRedoTarget] = useState("");
   const [replaced, setReplaced] = useState(false);
   const starting = useRef(false);
+  const recordFromHome = useRef(false);
   const overview = projectTab !== "edit";
   function showTab(next: ProjectTab, id = stateRef.current.project?.id) {
     if (id) tabMemory.current.set(id, next);
@@ -1565,6 +1566,10 @@ function App() {
     markRange?.start,
     markRange?.end,
   ]);
+  // Going Home leaves the open project; an empty draft started from Home is dropped then.
+  useEffect(() => {
+    if (home && p?.id) void send("leaveProject", { id: p.id });
+  }, [home]);
   useEffect(() => {
     if (state.workspace)
       void send("projects").then((v) => setProjects(v || []));
@@ -1585,8 +1590,14 @@ function App() {
       if (folderId) await send("organize", { type: "moveProject", id: v.project.id, parentId: folderId });
       showTab(kind === "page" ? "page" : "edit", v.project.id);
       setHome(false);
+      recordFromHome.current = kind === "record";
       if (kind === "record") openRecord();
-      if (kind === "import") await send("import", { revision: v.project.revision });
+      if (kind === "import") {
+        const after = await send("import", { revision: v.project.revision });
+        // Cancelled the file picker: nothing was made, so go back to Home (the draft is dropped).
+        if (!after?.project?.assets?.some((a: any) => !Object.values(after.project.canvas?.wallpaperSet?.assets ?? {}).includes(a.id)))
+          setHome(true);
+      }
       await send("projects");
     } finally { starting.current = false; }
   }
@@ -3218,7 +3229,12 @@ function App() {
           page={editorPage}
           review={reviewTake}
           replaced={replaced}
-          close={() => { setRecord(false); setReviewTake(""); }}
+          close={() => {
+            setRecord(false); setReviewTake("");
+            // Closed a recording started from Home before recording anything: back to Home.
+            if (recordFromHome.current && !p?.takes.length) setHome(true);
+            recordFromHome.current = false;
+          }}
           edit={edit}
           start={async (config) => {
             setCountdown(3);
