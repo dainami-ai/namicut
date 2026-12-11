@@ -4,6 +4,22 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.4.0 — 2026-12-11 — From recording to editing
+
+1. Start from Home with New recording, Import video, or Plan on Page, and rename your untitled video as soon as you start.
+2. Move between Page, Edit, and Publish in the same project and return to your last tab when you reopen it during a session.
+3. Preview recorded takes from a row of thumbnails on the Record screen and redo a single take while keeping the others.
+4. Record your camera and microphone on Mac even when Screen Recording permission is off.
+5. Find recordings, imported files, and project materials together in the Media panel.
+6. Read spoken words above their waveform on the timeline, and separate audio to move the words with the sound while the video shows preview frames.
+7. Split picture and sound together, then use Join clips to reconnect matching pieces.
+8. Keep editing while a local model transcribes one clip or all clips that still need a transcript.
+9. Zoom further into the timeline for precise cuts, drag editor panels into place, and open the video preview full screen.
+
+Known limits: Apple Silicon only. While NamiCut is in private testing, updates need the GitHub CLI signed in.
+
+[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.4.0)
+
 ## 0.3.1 — 2026-12-10 — Updates inside the app
 
 1. Settings has a new Version section that shows your version and checks for updates.
