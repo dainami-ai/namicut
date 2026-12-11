@@ -63,10 +63,28 @@ export function planPreview(p: Project, a: { start?: unknown; end?: unknown; sho
   return { start, end, show, frames, times, adjusted };
 }
 
-/** Fast 480p (short edge) settings with the project's frame rate, like the export's fast preset. */
+/**
+ * Fast 480p (short edge) settings with the project's frame rate, like the export's fast preset, plus two shortcuts
+ * only previews take: a cheaper x264 preset (about a quarter less encoder work for a bigger file) and the Mac's
+ * hardware video decoder for the sources. Exports never get these.
+ */
 export function previewOutput(p: Project) {
   const short = Math.min(p.canvas.width, p.canvas.height), scale = Math.min(1, 480 / short);
-  return resolveOutput(p, { kind: "video", preset: "fast", size: "custom", width: Math.round(p.canvas.width * scale), fps: p.canvas.fps });
+  const output = resolveOutput(p, { kind: "video", preset: "fast", size: "custom", width: Math.round(p.canvas.width * scale), fps: p.canvas.fps });
+  return { ...output, encoderPreset: "superfast", hardwareDecode: true };
+}
+
+/** A heavy video's ready preview copy (the editor's Fast playback file), pinned into the worker at `target`. */
+export type PreviewCopy = { assetId: string; target: string; width: number; height: number };
+/** The project the small video is drawn from: videos with a ready preview copy read the copy instead. */
+export function withPreviewCopies(p: Project, copies: PreviewCopy[] = []) {
+  if (!copies.length) return p;
+  const q = structuredClone(p);
+  for (const c of copies) {
+    const a = q.assets.find((x) => x.id === c.assetId);
+    if (a) Object.assign(a, { path: c.target, width: c.width, height: c.height });
+  }
+  return q;
 }
 
 // ---- Frame sheet: a grid of frames with a timecode on each, drawn without a font library. ----
@@ -261,6 +279,8 @@ export type PreviewRequest = {
   end: number;
   show: PreviewShow[];
   times: number[];
+  /** Preview copies the small video reads instead of the originals (frames and sound always read originals). */
+  copies?: PreviewCopy[];
   /** Folder for the sheet and temporary audio. */
   work: string;
   /** Where the small video goes (a `.partial` name the app renames), and its thumbnail. */
@@ -343,7 +363,7 @@ export async function renderPreview(
   if (r.show.includes("video") && r.video && r.thumb) {
     const t0 = Date.now(), settings = previewOutput(r.project), directory = path.join(r.work, "video");
     await fs.mkdir(directory, { recursive: true });
-    const request = { job: { settings, range }, project: r.project, directory, cacheRoot: r.cacheRoot, sourceCache: r.sourceCache } as unknown as ExportRequest;
+    const request = { job: { settings, range }, project: withPreviewCopies(r.project, r.copies), directory, cacheRoot: r.cacheRoot, sourceCache: r.sourceCache } as unknown as ExportRequest;
     if (options.chromePath) process.env.NAMI_EXPORT_CHROME = options.chromePath;
     await renderVideo(request, r.root, r.video, options.runtime, options.signal, () => {});
     await run(binary("ffmpeg"), ["-v", "error", "-y", "-i", r.video, "-frames:v", "1", "-vf", "scale=-2:120", "-f", "image2", r.thumb], { signal: options.signal });

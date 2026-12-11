@@ -232,6 +232,8 @@ export async function exportProject(
     onDetail?: (progress: import("../export/types").ExportProgress)=>void;
     /** Compose the whole range in one FFmpeg run (set for the per-section runs below). */
     oneRun?: boolean;
+    /** Decode source videos on the Mac's media engine (agent previews only; FFmpeg falls back to software). */
+    hardwareDecode?: boolean;
   } = {},
 ): Promise<string> {
   // A streamed block composes one layout section at a time, back to back. FFmpeg opens every
@@ -458,8 +460,10 @@ export async function exportProject(
               return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek})/${speed})/TB'`;
             };
           }
+          const alpha = asset!.kind === "video" ? await alphaInputOptions(file) : [];
           args.push(
-            ...(asset!.kind === "video" ? await alphaInputOptions(file) : []),
+            ...alpha,
+            ...(options.hardwareDecode && asset!.kind === "video" && !alpha.length && process.platform === "darwin" ? ["-hwaccel", "videotoolbox"] : []),
             ...(options.videoStream ? ["-threads", "2"] : []),
             "-ss",
             String(videoSeek ?? seconds(original.in+Math.round(readOffset*(original.speed??1)))),

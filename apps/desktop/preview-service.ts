@@ -3,7 +3,9 @@ import path from "node:path";
 import { uid, type Project } from "../../packages/project-core/index";
 import type { AssetRoot } from "../../packages/project-core/asset-roots";
 import { planSnapshot } from "../../packages/export/snapshot";
-import { planPreview, timecode, type PreviewResult } from "../../packages/export/preview";
+import { planPreview, timecode, type PreviewCopy, type PreviewResult } from "../../packages/export/preview";
+import { isHeavyVideo, previewExtension, previewKey, previewSize } from "../../packages/project-core/preview-copies";
+import type { SnapshotFile } from "../../packages/export/types";
 import type { FrameService } from "./frame-service";
 
 /** Small preview videos agents make for the user live here, never in Exports. */
@@ -67,6 +69,33 @@ export function previewFile(directory: string, name: string) {
 }
 
 /**
+ * Ready preview copies (the editor's Fast playback files in `.cache/previews`) for the heavy videos of a snapshot,
+ * found by content key, so they are used whichever video is on screen. Screen recordings with zooms or a redrawn
+ * cursor keep their originals: those are placed in source pixels. The copies are added to `files`.
+ */
+export async function readyCopies(project: Project, files: SnapshotFile[], directory: string) {
+  const copies: PreviewCopy[] = [];
+  const screen = new Set([
+    ...(project.zooms || []).map((z) => z.assetId),
+    ...project.takes.flatMap((t) => (t.capture?.cursor ? t.capture.sources.filter((s) => s.role === "screen").map((s) => s.assetId) : [])),
+  ]);
+  for (const a of project.assets) {
+    if (!isHeavyVideo(a) || screen.has(a.id)) continue;
+    const source = files.find((f) => f.target === a.path)?.source;
+    if (!source) continue;
+    try {
+      const name = (await previewKey(source)) + previewExtension(source), file = path.join(directory, ".cache", "previews", name);
+      const st = await fs.stat(file);
+      if (!st.isFile()) continue;
+      const target = `preview-copies/${name}`;
+      if (!files.some((f) => f.target === target)) files.push({ source: file, target, size: st.size, mtimeMs: st.mtimeMs });
+      copies.push({ assetId: a.id, target, ...previewSize(a.width || 0, a.height || 0) });
+    } catch {}
+  }
+  return copies;
+}
+
+/**
  * editor_preview: frames, sound facts and/or a small video of one range of `project`, drawn in the hidden
  * worker from a frozen copy, so editing goes on and the playhead never moves.
  */
@@ -87,6 +116,7 @@ export async function makePreview(options: {
   const id = `pv_${Date.now().toString(36)}_${uid().replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 6)}`;
   const folder = previewFolder(options.directory), wantsVideo = plan.show.includes("video");
   if (wantsVideo) await fs.mkdir(folder, { recursive: true });
+  const copies = wantsVideo ? await readyCopies(snapshot.project, snapshot.files, options.directory) : [];
   const partial = path.join(folder, `${id}.mp4.partial`), thumb = path.join(folder, `${id}.jpg`);
   let result: PreviewResult;
   try {
@@ -101,6 +131,7 @@ export async function makePreview(options: {
         end: plan.end,
         show: plan.show,
         times: plan.times,
+        ...(copies.length ? { copies } : {}),
         ...(wantsVideo ? { video: partial, thumb } : {}),
       },
       options.owner,

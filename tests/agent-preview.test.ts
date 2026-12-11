@@ -8,8 +8,11 @@ import { apply, createProject, duration } from "../packages/project-core/index";
 import { binary } from "../packages/project-core/store";
 import {
   planPreview, renderPreview, soundFacts, cutJumps, integratedLoudness, sheetLayout, drawSheet, timecode, PREVIEW_MAX_US,
+  previewOutput, withPreviewCopies,
 } from "../packages/export/preview";
-import { listPreviews, prunePreviews, previewFolder, previewFile } from "../apps/desktop/preview-service";
+import { listPreviews, prunePreviews, previewFolder, previewFile, readyCopies } from "../apps/desktop/preview-service";
+import { resolveOutput } from "../packages/project-core/output";
+import { previewKey } from "../packages/project-core/preview-copies";
 
 const S = 1_000_000;
 function project(seconds: number, kind: "video" | "audio" = "video") {
@@ -176,6 +179,47 @@ test("the previews folder keeps the newest 10 per video and leaves running ones 
     // Only preview files can be served.
     assert.throws(() => previewFile(directory, "../project.nami.json"), /Not a preview file/);
     assert.equal(previewFile(directory, "pv_12.mp4"), path.join(dir, "pv_12.mp4"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("preview videos take cheap settings and ready preview copies; exports keep theirs", async () => {
+  const p = project(10);
+  const fast = previewOutput(p);
+  assert.equal(fast.height, 480);
+  assert.equal(fast.encoderPreset, "superfast");
+  assert.equal(fast.hardwareDecode, true);
+  const exported = resolveOutput(p, { kind: "video", preset: "fast" });
+  assert.equal(exported.encoderPreset, "veryfast");
+  assert.equal("hardwareDecode" in exported, false);
+
+  const directory = await mkdtemp(path.join(os.tmpdir(), "namicut-preview-copies-"));
+  try {
+    await mkdir(path.join(directory, "media"));
+    await mkdir(path.join(directory, ".cache", "previews"), { recursive: true });
+    const file = (name: string) => path.join(directory, "media", name);
+    for (const name of ["cam.mp4", "screen.mp4", "small.mp4", "nocopy.mp4"]) await writeFile(file(name), name.repeat(100));
+    const q = structuredClone(p);
+    q.assets = [
+      { ...p.assets[0], id: "cam", path: "media/cam.mp4", width: 3840, height: 2160 },
+      { ...p.assets[0], id: "screen", path: "media/screen.mp4", width: 2118, height: 1622 },
+      { ...p.assets[0], id: "small", path: "media/small.mp4", width: 1920, height: 1080 },
+      { ...p.assets[0], id: "nocopy", path: "media/nocopy.mp4", width: 3840, height: 2160 },
+    ];
+    q.zooms = [{ assetId: "screen" } as any];
+    // Ready copies exist for the camera, the zoomed screen and the 1080p clip; none for "nocopy".
+    for (const name of ["cam.mp4", "screen.mp4", "small.mp4"]) await writeFile(path.join(directory, ".cache", "previews", (await previewKey(file(name))) + ".mp4"), "copy");
+    const files = q.assets.map((a) => ({ source: file(path.basename(a.path)), target: a.path, size: 1, mtimeMs: 1 }));
+    const copies = await readyCopies(q, files, directory);
+    // Only the heavy camera: the screen is placed in source pixels (zoom), 1080p gets no copy, "nocopy" has none.
+    assert.deepEqual(copies.map((c) => [c.assetId, c.width, c.height]), [["cam", 1920, 1080]]);
+    assert.equal(files.length, 5);
+    assert.equal(files.at(-1)!.target, copies[0].target);
+    const drawn = withPreviewCopies(q, copies);
+    assert.deepEqual([drawn.assets[0].path, drawn.assets[0].width], [copies[0].target, 1920]);
+    assert.equal(q.assets[0].path, "media/cam.mp4");
+    assert.equal(withPreviewCopies(q, []), q);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
