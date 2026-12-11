@@ -653,6 +653,8 @@ function state(s: ProjectStore = store) {
     canUndo: s.past.length > 0,
     canRedo: s.future.length > 0,
     capturing,
+    /** macOS hides the window buttons in full screen; the top-bar pill then shows only its icon button. */
+    fullScreen: !!win && !win.isDestroyed() && win.isFullScreen(),
     busy: s.busy,
     exportStatus,
     exportJobs: exportJobs.list(store.root),
@@ -3540,7 +3542,8 @@ app.whenReady().then(async () => {
     title: "NamiCut",
     backgroundColor: "#202020",
     titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 18, y: 20 },
+    // Centred inside the top bar's window pill (renderer: .window-pill, 38 px tall, centred on 58 px).
+    trafficLightPosition: { x: 24, y: 22 },
     icon: path.join(app.getAppPath(), "build/icon.png"),
     webPreferences: {
       backgroundThrottling:false,
@@ -3558,6 +3561,8 @@ app.whenReady().then(async () => {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.on("enter-full-screen", () => store.onChange());
+  win.on("leave-full-screen", () => store.onChange());
   // Only full screen (Publish/Library/Page videos' ⤢ and the editor's full screen video); everything else stays denied.
   win.webContents.session.setPermissionRequestHandler((_w, permission, cb) =>
     cb(allowPagePermission(permission)),

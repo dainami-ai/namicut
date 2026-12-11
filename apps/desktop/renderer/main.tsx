@@ -31,6 +31,7 @@ import { RecordingStudio } from "./recording-studio";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
 import { TrashDialog } from "./project-menu";
+import { Brand, PillIcon, TopbarName, WindowPill } from "./topbar";
 import { WorkspaceHome, type ProjectRow } from "./workspace-home";
 import "./delivery-home.css";
 import { ProjectOverview } from "./project-overview";
@@ -136,6 +137,7 @@ type State = {
   canUndo: boolean;
   canRedo: boolean;
   capturing: boolean;
+  fullScreen?: boolean;
   busy: string;
   mcpEnabled: boolean;
   mcpCommand: string;
@@ -506,6 +508,17 @@ function App() {
   // slot and the video shrinks; extra tools move into ⋯ menus. Text keeps its size.
   const narrow = windowWidth < 1100;
   const tight = windowWidth < 860;
+  // Home sidebar: hidden completely or shown (remembered). Below 860 px it opens over the content.
+  const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem("projectsCollapsed") === "true");
+  const [sidebarOverlay, setSidebarOverlay] = useState(false);
+  const sidebarOpen = tight ? sidebarOverlay : !sidebarHidden;
+  function toggleSidebar() {
+    if (tight) return setSidebarOverlay((v) => !v);
+    const next = !sidebarHidden;
+    setSidebarHidden(next);
+    localStorage.setItem("projectsCollapsed", String(next));
+  }
+  useEffect(() => { if (!tight) setSidebarOverlay(false); }, [tight]);
   const [drawer, setDrawer] = useState(false);
   const [narrowTranscript, setNarrowTranscript] = useState(false);
   // ⤢ on a box (video, side panel, transcript) makes it fill the editor; press again to restore.
@@ -1729,29 +1742,40 @@ function App() {
           </section>
         </div>
       )}
-      <header className="topbar">
-        <div className="brand">
-          <img src="./brand-mark.svg" alt="" />
-          <span>
-            NamiCut
-          </span>
+      <header className={`topbar ${home ? "is-home" : "is-project"}`}>
+        <div className="tb-left">
+          {(!home || !sidebarOpen || tight) && (
+            <WindowPill fullScreen={!!state.fullScreen}>
+              {home ? (
+                <button className="pill-button" aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+                  data-tip={sidebarOpen ? "Hide sidebar" : "Show sidebar"} data-keys="⌘\\" onClick={toggleSidebar}>
+                  <PillIcon name="sidebar" />
+                </button>
+              ) : (
+                <button className="pill-button" aria-label="All projects" data-tip="All projects" disabled={busy}
+                  onClick={() => { setHome(true); setPlaying(false); }}>
+                  <PillIcon name="back" />
+                </button>
+              )}
+            </WindowPill>
+          )}
+          {!home && p && (
+            <TopbarName key={p.id} busy={busy} send={projectSend}
+              project={{ id: p.id, name: p.name, stage: projects.find((row) => row.id === p.id)?.stage, blocked: projects.find((row) => row.id === p.id)?.blocked }}
+              onRename={(name) => void projectSend("projectAction", { type: "rename", id: p.id, name })}
+              onTrash={() => setTrashing({ id: p.id, name: p.name })} />
+          )}
         </div>
-        {!home && <button
-          className="home-button"
-          disabled={busy}
-          onClick={() => {
-            setHome(true);
-            setPlaying(false);
-          }}
-        >
-          Projects
-        </button>}
-        {!home && p && <ProjectTitle key={p.id + projectTab} name={p.name} disabled={busy}
-          onSave={name => void send("projectAction", {type:"rename", id:p.id, name})} />}
-        <div
-          className="top-actions"
-          style={{ visibility: home ? "hidden" : undefined }}
-        >
+        <div className="tb-center">
+          {home ? <Brand /> : p && (
+            <div className="project-view-tabs">
+              {(["page", "edit", "publish"] as const).map(t => <button key={t} className={projectTab === t ? "active" : ""} aria-pressed={projectTab === t} onClick={() => showTab(t)}>
+                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}{t === "publish" && delivery.exports.length > 0 && <small>{delivery.exports.length}</small>}
+              </button>)}
+            </div>
+          )}
+        </div>
+        <div className="tb-right">
           {state.busy && (
             <span className="saved" role="status">{state.busy}</span>
           )}
@@ -1759,9 +1783,9 @@ function App() {
           {p && !home && !overview && !record && (
             <div className="view-more panels-menu">
               <button className="home-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={panelsMenu}
-                data-tip="Show or hide panels" data-more="Transcript, side panel and timeline"
+                data-tip={narrow ? "Panels" : "Show or hide panels"} data-more={narrow ? undefined : "Transcript, side panel and timeline"}
                 onClick={() => setPanelsMenu(!panelsMenu)}>
-                <Icon name="panels" size={14} /><span>Panels</span>
+                <Icon name="panels" size={14} /><span className="tb-label">Panels</span>
                 <svg className="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m3 4.5 3 3 3-3" /></svg>
               </button>
               {panelsMenu && (() => {
@@ -1787,53 +1811,24 @@ function App() {
               })()}
             </div>
           )}
-          {p && (
-            <div className="project-view-tabs">
-              {(["page", "edit", "publish"] as const).map(t => <button key={t} className={projectTab === t ? "active" : ""} aria-pressed={projectTab === t} onClick={() => showTab(t)}>
-                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}{t === "publish" && delivery.exports.length > 0 && <small> {delivery.exports.length}</small>}
-              </button>)}
-            </div>
+          {!home && p && (
+            <>
+              <button className="tb-icon" onClick={() => send("history", { direction: "undo", revision: p?.revision })}
+                disabled={!state.canUndo || busy} aria-label="Undo" data-tip="Undo" data-keys="⌘Z">
+                <Icon name="undo" />
+              </button>
+              <button className="tb-icon" onClick={() => send("history", { direction: "redo", revision: p?.revision })}
+                disabled={!state.canRedo || busy} aria-label="Redo" data-tip="Redo" data-keys="⇧⌘Z">
+                <span className="flip"><Icon name="undo" /></span>
+              </button>
+              <button className="topbar-record" disabled={busy} aria-label="Record" data-tip={tight ? "Record" : undefined}
+                title={tight ? undefined : "Record screen, camera, or both"} onClick={() => openRecord()}>
+                <i aria-hidden="true" /><span className="tb-label">Record</span>
+              </button>
+            </>
           )}
-          <button
-            onClick={() =>
-              send("history", { direction: "undo", revision: p?.revision })
-            }
-            disabled={!state.canUndo || busy}
-            aria-label="Undo" data-tip="Undo" data-keys="⌘Z" data-more={lastChange ? `“${lastChange.summary}” (${lastChange.author.kind === "agent" ? lastChange.author.client : "you"})` : undefined}
-          >
-            <Icon name="undo" />
-          </button>
-          <button
-            onClick={() =>
-              send("history", { direction: "redo", revision: p?.revision })
-            }
-            disabled={!state.canRedo || busy}
-            aria-label="Redo" data-tip="Redo" data-keys="⇧⌘Z"
-          >
-            <span className="flip">
-              <Icon name="undo" />
-            </span>
-          </button>
-          {tight && p && !home && (
-            <div className="view-more">
-              <button aria-label="More" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}>⋯</button>
-              {viewMenu && (
-                <div className="view-more-menu" role="menu" onMouseLeave={() => setViewMenu(false)}>
-                  {(["page", "edit", "publish"] as const).map(t => <button key={t} role="menuitemradio" aria-checked={projectTab === t} onClick={() => {showTab(t); setViewMenu(false);}}>{t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}</button>)}
-                  <hr />
-                  <button role="menuitem" disabled={!state.canRedo || busy} onClick={() => { setViewMenu(false); void send("history", { direction: "redo", revision: p?.revision }); }}>Redo</button>
-                </div>
-              )}
-            </div>
-          )}
+          <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
         </div>
-        {p && !home && (
-          <button className="topbar-record" disabled={busy} title="Record screen, camera, or both"
-            onClick={() => openRecord()}>
-            <i aria-hidden="true" />Record
-          </button>
-        )}
-        <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
       </header>
       <div className="workspace-shell">
         {(home || overview) && (

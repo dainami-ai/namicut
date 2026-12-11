@@ -226,6 +226,7 @@ export function WorkspaceHome({
                     className={`home-project-more ${menu?.project.id === p.id ? "on" : ""}`}
                     aria-label={`More actions for ${p.name}`}
                     aria-haspopup="menu"
+                    aria-expanded={menu?.project.id === p.id}
                     title="More"
                     disabled={busy}
                     onClick={(e) => {

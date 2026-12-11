@@ -64,6 +64,8 @@ export function ProjectMenu({
   }, []);
   useEffect(() => {
     const outside = (e: MouseEvent) => {
+      // The button that opened the menu toggles it itself.
+      if ((e.target as Element).closest?.('[aria-haspopup="menu"][aria-expanded="true"]')) return;
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
     const key = (e: KeyboardEvent) => {
