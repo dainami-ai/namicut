@@ -753,6 +753,8 @@ async function dropEmptyDraft(projectId: string) {
     if (!(await isEmptyDraft(session.directory, session.project))) return false;
     const folder = await trashableFolder(store.root, session.directory, projectId, await discoverLocations(store.root));
     store.forget(projectId);
+    // Keep it out of the list (the registry still names it) unless the folder is put back.
+    await noteTrashed(store.root, projectId, path.relative(store.root, folder));
     await shell.trashItem(folder);
     store.onChange();
     return true;
