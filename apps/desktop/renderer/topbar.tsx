@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { ActionIcon, ProjectMenu, type MenuProject } from "./project-menu";
 import "./topbar.css";
 
@@ -50,23 +50,25 @@ export function TopbarName({
 }) {
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const [editing, setEditing] = useState(false);
+  // Enter saves and Esc cancels directly (not through blur, which an unfocused window never sends).
+  const finished = useRef(false);
+  const finish = (value: string | null) => {
+    if (finished.current) return;
+    finished.current = true;
+    setEditing(false);
+    const next = value?.trim();
+    if (next && next !== project.name) onRename(next);
+  };
   if (editing && !busy)
     return (
       <input className="tb-name-input" aria-label="Project name" autoFocus maxLength={120}
         defaultValue={project.name} onFocus={(e) => e.currentTarget.select()}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Enter") e.currentTarget.blur();
-          if (e.key === "Escape") {
-            e.currentTarget.value = project.name;
-            e.currentTarget.blur();
-          }
+          if (e.key === "Enter") finish(e.currentTarget.value);
+          if (e.key === "Escape") finish(null);
         }}
-        onBlur={(e) => {
-          const next = e.currentTarget.value.trim();
-          setEditing(false);
-          if (next && next !== project.name) onRename(next);
-        }} />
+        onBlur={(e) => finish(e.currentTarget.value)} />
     );
   return (
     <>
@@ -78,7 +80,7 @@ export function TopbarName({
       </button>
       {menu && (
         <ProjectMenu project={project} anchor={{ rect: menu, align: "left" }} busy={busy} send={send}
-          onClose={() => setMenu(null)} onRename={() => setEditing(true)} onTrash={onTrash} />
+          onClose={() => setMenu(null)} onRename={() => { finished.current = false; setEditing(true); }} onTrash={onTrash} />
       )}
     </>
   );
