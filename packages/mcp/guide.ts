@@ -4,7 +4,7 @@ export const AGENT_GUIDE = `# Working in NamiCut
 NamiCut is a local video editor on the user's Mac. It must be open while you work.
 
 ## 1. Pick a project
-- editor_projects lists every video. It shows which one the user is looking at and which agent is editing each.
+- editor_projects lists every video. It shows which one the user is looking at and which agents are editing each.
 - editor_open {id} pins this session to that video. Every later project tool targets it, even while the user looks at another video. It never changes the user's screen.
 - editor_create {name} makes a new video and pins you to it, also without changing the screen.
 - Pass projectId on a tool to be explicit. A projectId that differs from your pin is refused; call editor_open to switch.
@@ -15,10 +15,16 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 
 ## 2. Read, then edit
 - editor_state returns the project, its revision and capabilities. Read it before editing.
-- Every edit needs the current revision. "Project changed" means the user or another tool edited it: read state again, then retry.
-- Make small edits and give each one a summary the user will see, e.g. "Removed 3 long pauses".
-- Only one agent edits a video at a time. If another agent is editing it, wait or ask the user to Stop it in NamiCut.
-- editor_history undoes or redoes using the same history as the user.
+- Send the revision you last read with every edit. Several agents and the user may edit the same video at once; there is no lock.
+- If the video changed since your read, your edit still goes through when nothing since touched the same objects (clip, layout, zoom, graphic, caption, word, setting...) and no cut or insert moved the timeline at or before the seconds you edit.
+- Otherwise it is refused ("Not applied: newer changes clash...") with who changed what, when, and their changeIds. Nothing was changed: read state again, then retry on the new state. Don't retry blindly.
+- Every write returns changeId: the receipt for exactly your change. Mention it when you report what you did.
+- Add requestId (any unique string) to a write you might retry after a timeout: the same requestId within 10 minutes returns the first result instead of editing twice.
+- Make small edits and give each one a summary the user will see, e.g. "Removed 3 long pauses". Small edits clash less.
+- Settings for the whole video (canvas, layout/zoom/cursor/caption style, background, style) clash with every other change to them; leave them to one agent.
+- Cuts and inserts move everything after them, so out-of-date edits later in the video are refused after a cut. When several agents work, cut last or let one agent do the cuts.
+- Same app twice is fine: NamiCut names you "Codex", "Codex 2" ... in the order you joined the video.
+- editor_history undoes or redoes using the same history as the user (the newest change, whoever made it).
 - Times are integer microseconds. Never edit project files on disk.
 
 ## Selected styles and instructions
@@ -33,7 +39,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Tastes: when the user states a lasting taste, ask before saving it; then editor_style_prefs {projectId,add:{note,expectedDigest}}.
 
 ## 3. Look at the result
-- editor_frame returns a PNG of one composed frame. editor_review_frame records a result for a review note.
+- editor_frame returns a PNG of one composed frame, drawn in the background; it never moves the user's playhead. editor_review_frame records a result for a review note.
 
 ## 4. Review notes
 - editor_review_packet and editor_review_image read what the user asked for, with pictures. Reading a packet shows its notes as Working in NamiCut.
@@ -54,18 +60,18 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - editor_source_search {query} finds moments in the Materials by what is on screen and what is said, ranked, with thumbnails. Search for words the user would see or say ("Set up my brand"), not descriptions.
 - editor_source_frames {assetId, times | range, crop?, sheet?} shows any source file at source times (microseconds), for example to check a hit or to choose a crop. Use sheet:true to scan a range in one picture.
 - editor_parts_read reads the Page parts matched to the filmed video (source and timeline ranges in microseconds, Draft vs As filmed diffs, repeated lines, new lines, statuses, picks, graphics and routed Review notes).
-- editor_parts_write writes part statuses (waiting|working|placed|needs-user), helper name, notes, pick proposals and graphic references with a version check and NO edit lock, so several helpers can work in parallel.
-- These only read or update parts: they never take the edit lock, so several agents can use them at once.
+- editor_parts_write writes part statuses (waiting|working|placed|needs-user), helper name, notes, pick proposals and graphic references with a version check, so several helpers can work in parallel.
+- These only read or update parts, so several agents can use them at once.
 
 ## Edit from Page (lead and helpers in parallel)
-- Model: **helpers propose, one lead places**. One agent at a time edits the timeline; slow research, searching Materials, auditioning visuals and writing proposals happen in parallel across helper sessions.
+- Model: **helpers propose, one lead places**. The lead edits the timeline; slow research, searching Materials, auditioning visuals and writing proposals happen in parallel across helper sessions.
 - Split parts across helpers: give each helper its own session (e.g. NAMICUT_SESSION=helper-1, helper-2, …), pin to the project with editor_open (or pass projectId), and assign disjoint part IDs.
 - Helper loop (per assigned part):
   1. Read editor_page_read, editor_parts_read, and editor_project_context (style kit, open menu, tastes/prefs, sounds, screen look). Treat counts, rhythms and sound placements as **defaults, not limits** — override them when a part benefits and note a one-line reason. Spoken words (As filmed) win over the draft script.
   2. Mark the part "working" via editor_parts_write (if refused with "Parts changed", read editor_parts_read again and retry with the new version).
   3. Find moments in Materials with editor_source_search and inspect frames with editor_source_frames (crop, sheet:true) before picking. Audition 2–4 visual options by looking, then keep the one that reads fastest (record a short reason in notes).
   4. Write picks ({assetId, in, out, crop?, speed?, zoom?, note?}) and notes via editor_parts_write. If a required asset is missing (e.g. screenshots), set status "needs-user" with a clear question instead of guessing or running paid generation without approval.
-- Lead loop (one session holding the edit lock):
+- Lead loop (one session places the parts):
   1. Read ready proposals with editor_parts_read.
   2. Apply one part at a time in **one undoable step** via editor_part_place {revision, partId, picks?, graphics?, sounds?, screenLook?, layout?, summary}. It places picked ranges (auto-fitting speed to the spoken range unless specified), crop, zoom, style-pack graphics, style sounds and screen look without mutating source media, and marks the part "placed".
   3. Check the result with editor_frame at the part's timeline range. If something needs the user, mark "needs-user" with a plain note.

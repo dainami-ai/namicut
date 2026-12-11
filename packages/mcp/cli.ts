@@ -19,7 +19,8 @@ const HELP = `namicut — let an agent edit videos in NamiCut (NamiCut must be o
                                 namicut call editor_state '{"projectId":"…"}'
 
 Pictures are saved as PNG files and their paths printed. Set NAMICUT_SESSION=<any name> to keep
-one session (pinned project, edit lock) across calls; otherwise pass projectId every time.`;
+one session (pinned project, name in NamiCut) across calls; otherwise pass projectId every time.
+Set NAMICUT_CLIENT=<app name> (e.g. Codex) to show that name in NamiCut instead of "Command-line agent".`;
 
 function connectionFile() {
   const i = process.argv.indexOf("--connection");
@@ -50,7 +51,7 @@ async function main(args: string[]) {
   const session = process.env.NAMICUT_SESSION?.trim();
   const headers = {
     "x-namicut-session": session ? `cli-${session.slice(0, 60)}` : `cli-${process.pid}-${Date.now()}`,
-    "x-namicut-client": "namicut-cli",
+    "x-namicut-client": encodeURIComponent(process.env.NAMICUT_CLIENT?.trim().slice(0, 40) || "namicut-cli"),
   };
   const file = connectionFile();
   try {

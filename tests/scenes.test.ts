@@ -269,7 +269,7 @@ test("agents' path: the store refuses stale revisions, undo of a swap or a move 
     await s.commit({ type: "import", takeId: "t2", sceneId: s.project!.scenes![1].id, assets: media("t2", 3) }, s.project!.revision);
     await s.commit({ type: "import", takeId: "t3", sceneId: scene, assets: media("t3", 6) }, s.project!.revision);
     const stale = s.project!.revision - 1;
-    await assert.rejects(s.commit({ type: "useTake", takeId: "t3" }, stale), /Project changed/);
+    await assert.rejects(s.commit({ type: "takeRename", id: "t3", name: "Old read" }, stale), /changed since revision/);
     const before = structuredClone(s.project!);
     await s.commit({ type: "useTake", takeId: "t3" }, s.project!.revision);
     assert.deepEqual(scenesOverview(s.project!).map((v) => v.span), [{ start: 0, end: ticks(6) }, { start: ticks(6), end: ticks(9) }]);

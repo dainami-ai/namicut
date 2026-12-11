@@ -145,7 +145,7 @@ function stripPickExtra(p: PlacePickInput): PartPick {
 
 /**
  * Coordinates Edit-from-Page parallel helpers, Stop/Resume, and single-undo lead placement.
- * Helpers call `read` and `write` without holding the edit lock; the lead calls `place` under the edit lock.
+ * Helpers call `read` and `write` in parallel; the lead calls `place` to put a part on the timeline.
  */
 export class PartsHelpersService {
   private stopped = new Set<string>();

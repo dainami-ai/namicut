@@ -25,7 +25,7 @@ import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/s
 import { captureReviewFrame } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
-import { AgentSessions, type AgentSession } from "./agent-sessions";
+import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
 import { planFrame } from "../../packages/export/frame";
 import { listApps, connectApp, disconnectApp, AGENT_APP_IDS, type AgentAppId, type AppDeps } from "./agent-apps";
@@ -45,6 +45,7 @@ import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { readChanges, recordChange } from "../../packages/project-core/change-log";
+import { ChangedError } from "../../packages/project-core/change-touch";
 import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
@@ -138,7 +139,7 @@ import { promises as fs, rmSync } from "node:fs";
 import path from "node:path";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
 import { Updates, resolveFeed } from "./updates";
 import {
@@ -615,10 +616,15 @@ async function agentApps() {
   return apps.map((a) => ({ ...a, lastUsed: appLastUsed.get(a.name) || 0 }));
 }
 function agentRows() {
-  return agents.rows().map((r) => ({
-    ...r,
-    projectName: ui.sessions.find((s) => s.id === r.projectId)?.project.name || "",
-  }));
+  return agents.rows().map((r) => {
+    const s = agents.get(r.id);
+    return {
+      ...r,
+      // Numbered name on its video ("Codex 2") and colour index (0-7).
+      ...(s && r.projectId ? agents.identity(s, r.projectId) : {}),
+      projectName: ui.sessions.find((s) => s.id === r.projectId)?.project.name || "",
+    };
+  });
 }
 // NamiCut's own icon carries export activity; workers never show icons of their own.
 const exportStages = new Map<string, string>();
@@ -739,7 +745,7 @@ async function job<T>(s: ProjectStore, name: string, fn: () => Promise<T>, agent
   }
 }
 async function addMotion(store: ProjectStore, a: any) {
-  if (!store.project || store.project.revision !== a.revision) throw new Error("Project changed. Read state before adding motion.");
+  if (!store.project || !store.session?.canRebase(a.revision)) throw new Error("Project changed. Read state before adding motion.");
   if ([a.path,a.source,a.templateId].filter(Boolean).length > 1) throw new Error("Choose exactly one of path, source or templateId");
   const projectId = store.project.id, directory = store.directory;
   const roots = await assetRoots(store.root);
@@ -2371,7 +2377,7 @@ async function dispatch(
     case "edit": {
       ensureIdle(store, agent);
       const context={projectId:store.project?.id || "",directory:store.directory};
-      if(store.project?.revision!==a.revision) throw new Error("Project changed. Read the current revision before editing.");
+      if(!store.session?.canRebase(a.revision)) throw new Error("Project changed. Read the current revision before editing.");
       if (a.command?.type === "reviewSave")
         throw new Error("Use Save note so evidence files are validated before saving");
       if (agent && ["reviewStatus", "resolve"].includes(a.command?.type))
@@ -3157,7 +3163,9 @@ async function dispatch(
       throw new Error("Unknown editor operation");
   }
 }
-/** One agent tool call: identify the session, pick its project, enforce one editor per project. */
+/** Write results by requestId for 10 minutes: a retried write (after a timeout) returns the first result. */
+const agentRequests = new RequestResults();
+/** One agent tool call: identify the session, pick its project, run it. Many agents may edit one project at once. */
 async function agentCall(sessionId: string, client: string, name: string, args: any, pid = 0) {
   if (name === "agent_release") {
     agents.close(sessionId);
@@ -3174,17 +3182,23 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     if (windowHelper.supported)
       void beside?.hostFor(pid).then((h) => h && agents.setHost(session, hostLabel(h))).catch(() => {});
   }
-  const meta = (summary?: unknown) => ({
-    author: { kind: "agent" as const, client: session.client, sessionId: session.id },
-    summary: typeof summary === "string" ? summary : undefined,
-  });
+  const callId = randomUUID();
+  const meta = (summary?: unknown) => {
+    const { label, color } = agents.identity(session);
+    return {
+      author: { kind: "agent" as const, client: session.client, sessionId: session.id, label, color },
+      summary: typeof summary === "string" ? summary : undefined,
+      callId,
+    };
+  };
   if (method === "guide") return { guide: AGENT_GUIDE };
   if (method === "projects")
     return (await ui.list()).map((r) => ({
       ...r,
       shown: r.id === ui.displayedId,
       pinned: r.id === session.projectId,
-      editingAgent: agents.writer(r.id)?.client ?? null,
+      editingAgent: agents.writer(r.id) ? agents.identity(agents.writer(r.id)!, r.id).label : null,
+      editingAgents: agents.editors(r.id).map((s) => agents.identity(s, r.id).label),
     }));
   if (method === "open" || method === "create") {
     const view =
@@ -3218,18 +3232,30 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     const frame = await dispatch("inspectFrame", { time: resolved.frameTime, revision: view.project!.revision }, true, { store: view, owner: session.id, client: session.client }).catch(() => null);
     return frame?.image ? { ...resolved, image: frame.image } : resolved;
   }
-  const { projectId: _target, summary, ...rest } = args;
+  const { projectId: _target, summary, requestId: rawRequest, ...rest } = args;
   const checking = method === "inspectFrame" || method === "reviewResult";
   const before = { state: session.state, activity: session.activity };
-  if (WRITE_METHODS.has(method)) {
-    // A chat that ended without saying goodbye (killed, or a one-shot run) must not hold a video.
+  const writing = WRITE_METHODS.has(method);
+  const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
+  const repeated = requestKey ? agentRequests.repeat(requestKey) : undefined;
+  if (repeated) return repeated;
+  if (writing) {
+    // A chat that ended without saying goodbye (killed, or a one-shot run) leaves the "editing" list.
     releaseEndedSessions();
-    agents.claimWrite(session, projectId, nameOf(projectId));
+    agents.noteWrite(session, projectId);
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
-  const clipsBefore = WRITE_METHODS.has(method) ? [...(view.project?.clips ?? [])] : null;
-  try {
+  const clipsBefore = writing ? [...(view.project?.clips ?? [])] : null;
+  const run = async () => {
     const result = await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
+    // Every write reports the receipts it made, so the agent can name (and later undo) exactly its own change.
+    const changeIds = writing ? view.session?.changesFor(callId) ?? [] : [];
+    return changeIds.length && result && typeof result === "object" && !Array.isArray(result)
+      ? { ...result, changeId: changeIds.at(-1), ...(changeIds.length > 1 ? { changeIds } : {}) }
+      : result;
+  };
+  try {
+    const result = await (requestKey ? agentRequests.remember(requestKey, run()) : run());
     if (clipsBefore && view.project) {
       const t = touchedClips(clipsBefore, view.project.clips);
       if (t.clipIds.length || t.start >= 0) {
@@ -3264,7 +3290,9 @@ function agentState(view: ProjectStore, session: AgentSession, note?: string, ba
       client: session.client,
       pinnedProjectId: session.projectId,
       shownProjectId: ui.displayedId,
-      editingAgent: agents.writer(session.projectId)?.client ?? null,
+      ...agents.identity(session),
+      editingAgent: agents.writer(session.projectId) ? agents.identity(agents.writer(session.projectId)!).label : null,
+      editingAgents: agents.editors(session.projectId).map((s) => agents.identity(s, session.projectId).label),
     },
     ...(note ? { note } : {}),
   };
@@ -3310,8 +3338,10 @@ async function enableMcp() {
         res.end(JSON.stringify(result, (key,value) => name!=="editor_motion_source" && key==="source" && typeof value==="string" && value.length>1000 ? `[${value.length} characters; use editor_motion_source]` : value));
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
+        // A refused out-of-date write also lists the clashing changes (code "changed").
+        const changed = e instanceof ChangedError ? { code: e.code, changes: e.changes } : {};
         res.end(
-          JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
+          JSON.stringify({ error: e instanceof Error ? e.message : String(e), ...changed }),
         );
       }
     })();

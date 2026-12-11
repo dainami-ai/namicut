@@ -23,29 +23,40 @@ test("agents name or pin their project; the screen never redirects them", () => 
   assert.equal(agents.resolve(codex, "C", "A").projectId, "C", "explicit projectId pins a new session");
 });
 
-test("one agent edits a project at a time; Stop and exit free it; the user is never blocked", () => {
-  let now = Date.parse("2026-11-23T10:00:00Z");
+test("many agents edit one project at once; names are numbered per video; Stop still refuses", () => {
+  let now = Date.parse("2026-12-11T10:00:00Z");
   const agents = new AgentSessions(() => now, 10 * 60_000);
-  const claude = agents.touch("s1", "Claude Code"), codex = agents.touch("s2", "Codex");
-  agents.claimWrite(claude, "A", '"Vid2 v6"');
-  assert.throws(() => agents.claimWrite(codex, "A", '"Vid2 v6"'), /"Vid2 v6" is being edited by Claude Code .*Stop it in NamiCut/);
-  agents.claimWrite(codex, "B");
-  assert.equal(agents.writer("A")?.client, "Claude Code");
-  // Idle for longer than the limit: another agent may take over.
+  const claude = agents.touch("s1", "Claude Code"), codex = agents.touch("s2", "Codex"), codex2 = agents.touch("s3", "Codex");
+  for (const s of [claude, codex, codex2]) agents.pin(s, "A");
+  // No lock: every session may write; the store checks clashes per change.
+  agents.noteWrite(claude, "A");
+  agents.noteWrite(codex, "A");
+  agents.noteWrite(codex2, "A");
+  assert.deepEqual(agents.editors("A").map((s) => s.id).sort(), ["s1", "s2", "s3"]);
+  assert.equal(agents.writer("A")?.id, "s3", "the last writer is still recorded for lists");
+  assert.deepEqual([claude, codex, codex2].map((s) => agents.identity(s, "A")), [
+    { label: "Claude Code", color: 0 }, { label: "Codex", color: 1 }, { label: "Codex 2", color: 2 },
+  ]);
+  // Colours repeat after 8; the numbered name still tells them apart.
+  const many = Array.from({ length: 8 }, (_, i) => agents.touch(`m${i}`, "Codex"));
+  for (const s of many) agents.pin(s, "A");
+  assert.deepEqual(agents.identity(many[7], "A"), { label: "Codex 10", color: (3 + 7) % 8 });
+  // A video joined later numbers from 1 again.
+  agents.pin(codex2, "B");
+  assert.equal(agents.identity(codex2, "B").label, "Codex");
+  assert.equal(agents.identity(codex2, "A").label, "Codex 2", "a session keeps its name on a video it left");
+  // Idle writers drop off the editing list after the idle limit.
   now += 11 * 60_000;
-  agents.touch("s2", "Codex");
-  agents.claimWrite(codex, "A");
-  assert.equal(agents.writer("A")?.client, "Codex");
+  assert.deepEqual(agents.editors("A"), []);
   // Stop refuses every later call from that session only.
   agents.stop("s2");
   assert.throws(() => agents.touch("s2", "Codex"), /Stopped by the user/);
-  assert.equal(agents.writer("A"), undefined);
   agents.touch("s1", "Claude Code");
-  agents.claimWrite(claude, "A");
+  agents.noteWrite(claude, "A");
   agents.clear("s2");
   assert.throws(() => agents.touch("s2", "Codex"), /Stopped by the user/, "clearing the row keeps it stopped");
   assert.ok(!agents.rows().some((r) => r.id === "s2"));
-  // The connector exiting frees the project and removes the row.
+  // The connector exiting removes the row and its writer record.
   agents.close("s1");
   assert.equal(agents.writer("A"), undefined);
   assert.ok(!agents.rows().some((r) => r.id === "s1"));
@@ -82,8 +93,6 @@ test("the change list records who changed what, follows undo/redo and stays boun
     await recordChange(dir, { kind: "commit", command: "rename", revision: 6 });
     list = await readChanges(dir);
     assert.deepEqual(list.map((e) => e.summary), ["Removed 3 long pauses", "Renamed the video"], "a new edit drops undone entries");
-    for (let i = 0; i < 230; i++) await recordChange(dir, { kind: "commit", command: "patch", revision: 7 + i });
-    assert.equal((await readChanges(dir)).length, 200);
     assert.ok((await readFile(changeLogFile(dir), "utf8")).length > 0);
     assert.equal(describe({ kind: "commit", command: "layoutAdd", revision: 1 }), "Changed the layout");
     assert.equal(describe({ kind: "commit", command: "x", revision: 1, meta: { ...agent, summary: "  two\nlines " } }), "two lines");

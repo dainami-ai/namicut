@@ -147,8 +147,8 @@ test("saved cuts and display spacing share revision-safe undo, redo and restore 
     const reopened=new ProjectStore();await reopened.setWorkspace(root);await reopened.open(s.project!.id);
     assert.equal(reopened.project!.transcriptSpacing![key],"  \n\n ");
     await reopened.commit({type:"rename",name:"Kept newer name"},reopened.project!.revision);
-    await assert.rejects(reopened.commit({type:"restoreMedia",id:cut},reopened.project!.revision-1),/changed/);
-    await reopened.commit({type:"restoreMedia",id:cut},reopened.project!.revision);
+    // An out-of-date restore still lands: the newer rename touched nothing it touches (receipts survive reopen).
+    await reopened.commit({type:"restoreMedia",id:cut},reopened.project!.revision-1);
     assert.equal(reopened.project!.name,"Kept newer name");
     assert.equal(reopened.project!.clips.reduce((n,c)=>n+c.duration,0),ticks(10));
     await reopened.history("undo",reopened.project!.revision);assert.equal(reopened.project!.removedMedia![0].id,cut);

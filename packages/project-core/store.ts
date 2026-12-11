@@ -10,6 +10,8 @@ import { discoverLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
 import { readPosts } from "./project-home";
 import { publishState } from "./posts";
+import { readChanges, savedReceipts } from "./change-log";
+import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type Receipt } from "./change-touch";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -164,19 +166,27 @@ export function binary(name: string) {
 }
 /** Who made a change, and the short sentence the user sees for it. */
 export type ChangeMeta = {
-  author: { kind: "user" | "agent"; client?: string; sessionId?: string };
+  /** label is the numbered name ("Codex 2"); color indexes the 8 agent colours. */
+  author: { kind: "user" | "agent"; client?: string; sessionId?: string; label?: string; color?: number };
   summary?: string;
+  /** One agent call; its changes report their changeIds back to it. */
+  callId?: string;
 };
 export type SessionChange = {
   kind: "commit" | "undo" | "redo";
   command?: string;
   revision: number;
   meta?: ChangeMeta;
+  /** Filled in by the store: the receipt and the before/after of only the touched objects. */
+  receipt?: Receipt;
+  values?: { before: Record<string, Record<string, unknown>>; after: Record<string, Record<string, unknown>> };
 };
 /** One open project: its own file, undo history, queue and long-running label. */
 export class ProjectSession {
   past: Project[] = [];
   future: Project[] = [];
+  /** Recent changes (commits, undo, redo) with what each touched; lets out-of-date writes through when they don't clash. */
+  receipts: Receipt[] = [];
   busy = "";
   lastUsed = Date.now();
   private tail: Promise<unknown> = Promise.resolve();
@@ -202,11 +212,23 @@ export class ProjectSession {
   snapshot() {
     return structuredClone(this.project);
   }
+  /** True when a write made on `revision` can still be checked against the changes since (or is current). */
+  canRebase(revision: number) {
+    const current = this.project.revision;
+    if (revision === current) return true;
+    if (!Number.isInteger(revision) || revision > current) return false;
+    return this.receipts.filter((r) => r.revision > revision && r.revision <= current).length === current - revision;
+  }
+  /** Changes an agent call made, newest last. */
+  changesFor(callId: string) {
+    return this.receipts.filter((r) => r.callId === callId).map((r) => r.id);
+  }
   async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta) {
     return this.exclusive(async () => {
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
       const before = this.project;
+      revision = rebase(before, this.receipts, command, revision);
       const next = apply(before, command, revision);
       // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
       if (next === before) return this.snapshot();
@@ -292,7 +314,7 @@ export class ProjectSession {
     const d = this.directory,
       id = this.project.id,
       root = this.workspace.root;
-    if(this.project.revision!==revision)throw new Error("Project changed. Read state before importing");
+    if(!this.canRebase(revision))throw new Error("Project changed. Read state before importing");
     const assets: Asset[] = [];
     for (const file of files) {
       const name = path.basename(file);
@@ -397,6 +419,30 @@ export class ProjectSession {
   }
 }
 
+/** Records what a change touched, in memory at once (the stale-edit check needs it before the next write). */
+function receipt(session: ProjectSession, change: SessionChange) {
+  const after = session.project;
+  const before = change.kind === "undo" ? session.future.at(-1) : session.past.at(-1);
+  if (!before || after.revision !== change.revision) return;
+  const t = touches(before, after);
+  const a = change.meta?.author;
+  change.receipt = {
+    id: newChangeId(),
+    revision: change.revision,
+    kind: change.kind,
+    at: new Date().toISOString(),
+    owner: a?.kind === "agent"
+      ? { kind: "agent", client: a.client || "Agent", ...(a.sessionId ? { sessionId: a.sessionId } : {}),
+          ...(a.label ? { label: a.label } : {}), ...(a.color !== undefined ? { color: a.color } : {}) }
+      : { kind: "user" },
+    summary: changeSummary(change),
+    touches: t,
+    ...(change.meta?.callId ? { callId: change.meta.callId } : {}),
+  };
+  change.values = { before: touchedValues(before, t), after: touchedValues(after, t) };
+  session.receipts.push(change.receipt);
+  if (session.receipts.length > RECEIPT_LIMIT) session.receipts.splice(0, session.receipts.length - RECEIPT_LIMIT);
+}
 /** Workspace-wide state shared by the displayed store and every project-bound view. */
 class Workspace {
   root = "";
@@ -406,6 +452,7 @@ class Workspace {
   onChange = () => {};
   onSessionChange: (session: ProjectSession, change?: SessionChange) => void = () => {};
   changed(session: ProjectSession, change?: SessionChange) {
+    if (change) receipt(session, change);
     if (session.id === this.displayedId) this.onChange();
     this.onSessionChange(session, change);
   }
@@ -701,6 +748,8 @@ export class ProjectStore {
         }
       }
       const session = new ProjectSession(this.ws, d, upgraded);
+      // Receipts survive closing and reopening: out-of-date writes can still be checked against them.
+      session.receipts = savedReceipts(await readChanges(d), upgraded.revision);
       this.ws.sessions.set(id, session);
       return session;
     });

@@ -1,6 +1,7 @@
 /**
- * Agent sessions: which agent is connected, which project it is pinned to, and who may edit
- * each project. Pure logic so it can be tested without Electron.
+ * Agent sessions: which agent is connected, which project it is pinned to, and who is editing
+ * each project. Many agents may edit one project at once; stale writes are checked per change by
+ * the store. Pure logic so it can be tested without Electron.
  */
 export type AgentState = "idle" | "editing" | "checking" | "ready" | "stopped";
 
@@ -26,12 +27,17 @@ export type AgentSession = {
 
 export type AgentRow = Omit<AgentSession, "lastWrite">;
 
+/** Agent colours repeat after this many sessions on one video; the numbered name still tells them apart. */
+export const AGENT_COLORS = 8;
+
 const STOPPED = "Stopped by the user in NamiCut. Ask the user before continuing.";
 
 export class AgentSessions {
   private sessions = new Map<string, AgentSession>();
-  /** projectId → sessionId of the one agent allowed to edit it. */
+  /** projectId → sessionId of the agent that wrote last (shown as "editing" in lists). */
   private writers = new Map<string, string>();
+  /** projectId → sessions in the order they joined that video; gives "Codex 2" and the colour index. */
+  private joined = new Map<string, { id: string; client: string }[]>();
   onChange = () => {};
   constructor(
     private readonly now = () => Date.now(),
@@ -87,22 +93,47 @@ export class AgentSessions {
   pin(s: AgentSession, projectId: string) {
     if (s.projectId && s.projectId !== projectId) this.releaseWrite(s);
     s.projectId = projectId;
+    this.join(s, projectId);
     this.onChange();
   }
 
-  /** One agent edits a project at a time. The user's own edits are never blocked. */
-  claimWrite(s: AgentSession, projectId: string, name = projectId) {
-    const holder = this.writers.get(projectId);
-    const other = holder && holder !== s.id ? this.sessions.get(holder) : undefined;
-    if (other && !other.stopped && !other.closed && this.now() - other.lastWrite < this.idleMs) {
-      const since = new Date(other.lastWrite).toTimeString().slice(0, 5);
-      throw new Error(
-        `${name} is being edited by ${other.client} (last change ${since}). Wait, or ask the user to Stop it in NamiCut.`,
-      );
-    }
-    if (other) this.finishWork(other);
+  private join(s: AgentSession, projectId: string) {
+    const list = this.joined.get(projectId) ?? [];
+    const mine = list.find((j) => j.id === s.id);
+    if (mine) mine.client = s.client;
+    else list.push({ id: s.id, client: s.client });
+    this.joined.set(projectId, list);
+  }
+
+  /**
+   * How a session is named on one video: the app name, numbered when the same app joined earlier
+   * ("Codex", "Codex 2"), and a colour index (0–7) by join order. Stays the same after the session ends.
+   */
+  identity(s: AgentSession, projectId = s.projectId) {
+    if (!projectId) return { label: s.client, color: 0 };
+    this.join(s, projectId);
+    const list = this.joined.get(projectId)!;
+    const index = list.findIndex((j) => j.id === s.id);
+    const same = list.slice(0, index + 1).filter((j) => j.client === s.client).length;
+    return { label: same > 1 ? `${s.client} ${same}` : s.client, color: index % AGENT_COLORS };
+  }
+
+  /**
+   * Records that a session is writing to a project. Never refuses: many agents (and the user) edit at
+   * once, and the store refuses only writes that clash with changes made since the writer last read.
+   */
+  noteWrite(s: AgentSession, projectId: string) {
+    this.join(s, projectId);
     this.writers.set(projectId, s.id);
     s.lastWrite = this.now();
+  }
+
+  /** Sessions that wrote to a project recently and are still connected, newest first. */
+  editors(projectId: string) {
+    const now = this.now();
+    return [...this.sessions.values()]
+      .filter((s) => s.projectId === projectId && !s.stopped && !s.closed && s.lastWrite && now - s.lastWrite < this.idleMs)
+      .sort((a, b) => b.lastWrite - a.lastWrite);
   }
 
   writer(projectId: string) {
@@ -121,10 +152,6 @@ export class AgentSessions {
 
   private releaseWrite(s: AgentSession) {
     for (const [project, holder] of this.writers) if (holder === s.id) this.writers.delete(project);
-  }
-  private finishWork(s: AgentSession) {
-    this.releaseWrite(s);
-    if (s.state === "editing" || s.state === "checking") s.state = "idle";
   }
 
   /** The agent read a review packet: its notes show as Working until it answers them. */
@@ -220,5 +247,33 @@ export class AgentSessions {
   /** Projects that agents are pinned to; their sessions stay loaded in memory. */
   pinnedProjects() {
     return new Set([...this.sessions.values()].filter((s) => !s.closed && s.projectId).map((s) => s.projectId));
+  }
+}
+
+/**
+ * Write results kept by requestId for a while (10 minutes): an agent that retries a write after a timeout
+ * gets the first result back instead of a second edit. A failed write is forgotten, so a retry tries again.
+ */
+export class RequestResults {
+  private results = new Map<string, { at: number; result: Promise<any> }>();
+  constructor(
+    private readonly now = () => Date.now(),
+    readonly ttlMs = 10 * 60_000,
+  ) {}
+
+  /** The first result for this key, marked `repeatedRequest`, while it is still kept. */
+  repeat(key: string): Promise<any> | undefined {
+    const now = this.now();
+    for (const [k, v] of this.results) if (now - v.at > this.ttlMs) this.results.delete(k);
+    const first = this.results.get(key);
+    return first?.result.then((r) => (r && typeof r === "object" && !Array.isArray(r) ? { ...r, repeatedRequest: true } : r));
+  }
+
+  remember<T>(key: string, result: Promise<T>): Promise<T> {
+    this.results.set(key, { at: this.now(), result });
+    result.catch(() => {
+      if (this.results.get(key)?.result === result) this.results.delete(key);
+    });
+    return result;
   }
 }
