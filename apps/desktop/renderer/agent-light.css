@@ -42,9 +42,9 @@
 .timeline .ruler .al-ruler-mark { position: absolute; height: 3px; border-radius: 2px; z-index: 3; pointer-events: auto; opacity: .95; }
 
 /* Transcript words an agent reads or changed. */
-.transcript [data-agent-light] { border-radius: 3px; box-shadow: 0 0 0 1.5px var(--al); }
+.transcript-library .transcript button[data-agent-light] { outline: 1.5px solid var(--al); }
 .transcript [data-agent-light="changed"] { background: color-mix(in srgb, var(--al) 24%, transparent) !important; }
-.transcript [data-agent-light="reading"] { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--al) 70%, transparent); }
+.transcript-library .transcript button[data-agent-light="reading"] { outline-style: dashed; }
 
 /* Bar above the video for 2+ agents: stacked logos, each ringed in its agent's colour. */
 .al-stack { display: inline-flex; flex: none; align-items: center; }

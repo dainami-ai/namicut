@@ -18,11 +18,16 @@ export type FrameRequest = {
 };
 
 /**
- * Draws frame pictures in a hidden worker, one at a time, so agents never need the visible
- * editor and never move the user's playhead. Requests from a stopped agent can be cancelled.
+ * Draws frame pictures in hidden workers so agents never need the visible editor and never move
+ * the user's playhead. Two lines: single frames (one at a time, never behind a preview) and
+ * previews (up to two at once). Requests from a stopped agent can be cancelled.
  */
 export class FrameService {
-  private tail: Promise<unknown> = Promise.resolve();
+  /** Free slots per line; a job waits for a slot in its own line only. */
+  private lines = {
+    frame: { free: [0], next: [] as ((slot: number) => void)[] },
+    preview: { free: [1, 2], next: [] as ((slot: number) => void)[] },
+  };
   private running = new Map<string, AbortController>();
   private cancelled = new Map<string, number>();
   private waiting = new Set<{ owner: string; reject: (e: Error) => void }>();
@@ -35,15 +40,17 @@ export class FrameService {
   ) {}
 
   render(request: Omit<FrameRequest, "output">, owner = ""): Promise<Buffer> {
-    return this.enqueue(owner, () => this.run(request, owner));
+    return this.enqueue("frame", owner, () => this.run(request, owner));
   }
 
-  /** A preview (frame sheet, sound facts, small video) waits in the same line as frames. */
+  /** A preview (frame sheet, sound facts, small video) waits in the preview line, never in front of single frames. */
   preview(request: Omit<PreviewRequest, "kind" | "work">, owner = "", timeoutMs = 600_000): Promise<PreviewResult> {
-    return this.enqueue(owner, async () => {
+    return this.enqueue("preview", owner, async (slot) => {
       const dir = path.join(this.workRoot, "jobs", uid());
+      // Each active preview needs its own snapshot, even when the requests span different revisions of one project.
+      const root = request.root + ".preview-" + slot;
       try {
-        const out = await this.spawnWorker({ ...request, kind: "preview", work: path.join(dir, "work") }, dir, owner, timeoutMs, "The preview took too long. Try a shorter range, or ask for fewer of frames, sound and video.");
+        const out = await this.spawnWorker({ ...request, root, kind: "preview", work: path.join(dir, "work") }, dir, owner, timeoutMs, "The preview took too long. Try a shorter range, or ask for fewer of frames, sound and video.");
         const sheet = out.result?.sheet ? await fs.readFile(out.result.sheet.file) : undefined;
         return { ...out.result, ...(sheet ? { sheet: { ...out.result.sheet, png: sheet } } : {}) } as PreviewResult;
       } finally {
@@ -52,7 +59,8 @@ export class FrameService {
     });
   }
 
-  private enqueue<T>(owner: string, job: () => Promise<T>): Promise<T> {
+  private enqueue<T>(lineName: "frame" | "preview", owner: string, job: (slot: number) => Promise<T>): Promise<T> {
+    const line = this.lines[lineName];
     const queuedAt = Date.now();
     let waiter!: { owner: string; reject: (e: Error) => void };
     // A cancelled frame stops waiting at once instead of holding its place in line.
@@ -60,12 +68,22 @@ export class FrameService {
       waiter = { owner, reject };
       this.waiting.add(waiter);
     });
-    const work = this.tail.then(() => {
-      this.waiting.delete(waiter);
-      if ((this.cancelled.get(owner) ?? -1) >= queuedAt) throw new Error("Frame cancelled");
-      return job();
+    const slot = new Promise<number>((resolve) => {
+      const available = line.free.pop();
+      if (available === undefined) line.next.push(resolve);
+      else resolve(available);
     });
-    this.tail = work.catch(() => {});
+    const work = slot.then(async (available) => {
+      try {
+        this.waiting.delete(waiter);
+        if ((this.cancelled.get(owner) ?? -1) >= queuedAt) throw new Error("Frame cancelled");
+        return await job(available);
+      } finally {
+        const next = line.next.shift();
+        if (next) next(available);
+        else line.free.push(available);
+      }
+    });
     void cancelled.catch(() => {});
     return Promise.race([work, cancelled]);
   }
@@ -118,15 +136,20 @@ export class FrameService {
         // A cancel that arrived while the request was being written still stops the worker.
         if (controller.signal.aborted) stop();
         else controller.signal.addEventListener("abort", stop, { once: true });
+        let timedOut = false;
+        let forceStop: ReturnType<typeof setTimeout> | undefined;
         const timer = setTimeout(() => {
+          timedOut = true;
           stop();
-          reject(new Error(tooLong));
+          forceStop = setTimeout(() => child.kill("SIGKILL"), 2000);
         }, timeoutMs);
         child.on("error", (e) => { clearTimeout(timer); reject(e); });
         child.on("close", () => {
           clearTimeout(timer);
+          clearTimeout(forceStop);
           controller.signal.removeEventListener("abort", stop);
-          if (controller.signal.aborted) reject(new Error("Frame cancelled"));
+          if (timedOut) reject(new Error(tooLong));
+          else if (controller.signal.aborted) reject(new Error("Frame cancelled"));
           else if (result?.type === "result") resolve(result);
           else reject(new Error(result?.error || err.trim() || "The frame could not be drawn"));
         });

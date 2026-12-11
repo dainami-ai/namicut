@@ -270,7 +270,7 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
     for (const l of mine)
       for (const t of l.targets)
         if (t.kind === "word" && t.id)
-          document.querySelectorAll<HTMLElement>(`.transcript [data-word$=":${esc(t.id)}"]`).forEach((w) => {
+          document.querySelectorAll<HTMLElement>(`.transcript [data-word-id="${esc(t.id)}"]`).forEach((w) => {
             w.dataset.agentLight = l.phase;
             w.style.setProperty("--al", agentColor(l.color));
           });

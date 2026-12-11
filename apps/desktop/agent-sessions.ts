@@ -269,17 +269,18 @@ export class AgentSessions {
     const mine = this.area(s);
     const span = (a: AgentArea) => `${clock(a.start)}–${clock(a.end)}`;
     const overlaps = (a: AgentArea) => !!range && range.start < a.end && range.end > a.start;
-    if (range) {
+    const lead = this.team(s.teamCode)?.lead === s.id;
+    // A whole-video setting covers every area; only the helper note below applies to it.
+    if (range && !wholeVideo) {
       const others = this.areas(projectId).filter((x) => x.session.id !== s.id && overlaps(x.area));
       for (const o of others) {
         const named = o.area.name ? `${o.area.name} (${o.label})` : `${o.label}'s area ${span(o.area)}`;
         out.push(s.teamCode && o.session.teamCode === s.teamCode
-          ? `This is in ${named}. Tell your lead.`
+          ? `This is in ${named}.${lead ? ` Tell ${o.label}.` : " Tell your lead."}`
           : `${o.label} is working on ${span(o.area)}${o.area.name ? ` (${o.area.name})` : ""}.`);
       }
       if (mine && !overlaps(mine) && !others.length) out.push(`This is outside your area (${span(mine)}${mine.name ? `, ${mine.name}` : ""}).`);
     }
-    const lead = this.team(s.teamCode)?.lead === s.id;
     if (wholeVideo && mine && !lead) out.push("Changes the whole video. Usually the lead's job.");
     return out;
   }

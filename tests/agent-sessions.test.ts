@@ -170,6 +170,10 @@ test("teams and areas: helpers join with the code, areas expire, warnings never 
   assert.deepEqual(a.warnings(help, "p1", { start: 40e6, end: 41e6 }, false), ["This is outside your area (0:00–0:08, Hook)."]);
   assert.deepEqual(a.warnings(help, "p1", undefined, true), ["Changes the whole video. Usually the lead's job."]);
   assert.deepEqual(a.warnings(lead, "p1", undefined, true), [], "the lead may change the whole video");
+  // A whole-video setting spans every area: no area warnings, even with a range. The lead is told whom to tell.
+  assert.deepEqual(a.warnings(lead, "p1", { start: 0, end: 60e6 }, true), []);
+  assert.deepEqual(a.warnings(help, "p1", { start: 0, end: 60e6 }, true), ["Changes the whole video. Usually the lead's job."]);
+  assert.deepEqual(a.warnings(lead, "p1", { start: 1e6, end: 2e6 }, false), ["This is in Hook (Codex). Tell Codex."]);
   // editor_focus {} clears; 10 minutes without writes clears; Stop clears.
   a.focus(other, {});
   assert.equal(a.area(other), undefined);

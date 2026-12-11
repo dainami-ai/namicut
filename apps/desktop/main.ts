@@ -3320,7 +3320,10 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     const changeIds = writing ? view.session?.changesFor(callId) ?? [] : [];
     // Soft warnings: outside your area, inside another agent's, or a whole-video setting from a helper. Never blocks.
     const made = (view.session?.receipts ?? []).filter((r) => changeIds.includes(r.id) && !r.action);
-    const ranges = made.flatMap((r) => (r.touches.range ? [r.touches.range] : []));
+    // A cut or insert reports the seconds it removed or added, not the whole long clip it split (that would claim later areas).
+    const ranges = made.flatMap((r) => r.touches.ripple
+      ? [{ start: r.touches.ripple.at, end: r.touches.ripple.at + Math.max(1, Math.abs(r.touches.ripple.delta)) }]
+      : r.touches.range ? [r.touches.range] : []);
     const warnings = made.length
       ? agents.warnings(session, projectId, ranges.length ? { start: Math.min(...ranges.map((r) => r.start)), end: Math.max(...ranges.map((r) => r.end)) } : undefined, made.some((r) => r.touches.wholeVideo))
       : [];

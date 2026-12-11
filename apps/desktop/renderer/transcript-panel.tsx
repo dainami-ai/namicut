@@ -232,7 +232,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         {word&&editing===word.key?<input autoFocus className="transcript-word-edit" aria-label="Correct transcript word"
           defaultValue={word.text} onKeyDown={e=>{e.stopPropagation();if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape"){cancelCorrection.current=true;e.currentTarget.blur();}}}
           onBlur={e=>{setEditing(null);if(!cancelCorrection.current&&e.currentTarget.value.trim()&&e.currentTarget.value.trim()!==word.text)void edit({type:"wordText",id:word.id,text:e.currentTarget.value.trim()});cancelCorrection.current=false;}}/>
-        :<button disabled={disabled} data-word={word?.key} data-gap={entry.kind==="gap"?entry.gap.start:undefined}
+        :<button disabled={disabled} data-word={word?.key} data-word-id={word?.id} data-gap={entry.kind==="gap"?entry.gap.start:undefined}
           data-cut={entry.kind==="cut"?entry.id:undefined}
           className={(word?"transcript-word":entry.kind==="gap"?"transcript-gap":"transcript-cut-marker")
             +(chosen?" chosen":"")+(current?" "+(word?"current-word":"current-gap"):"")+(word?.uncertain?" uncertain-word":"")}
