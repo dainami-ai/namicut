@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./settings-ui.css";
+import { AgentLightSetting } from "./agent-light";
 import { setPreviewQuality, setPreviewRows, usePreviewQuality } from "./preview-source";
 const PROFILE_KEY = "namiProfileName";
 const PROFILE_EVENT = "nami-local-profile-changed";
@@ -211,6 +212,7 @@ export function SettingsDialog({
           </section>
           <PlaybackSettings />
           <TranscriptionSettings />
+          <AgentLightSetting />
           <section className="nami-settings-section">
             <button
               className="nami-settings-link"

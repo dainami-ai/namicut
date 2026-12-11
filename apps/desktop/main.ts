@@ -46,6 +46,7 @@ import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { readChanges, recordChange } from "../../packages/project-core/change-log";
 import { ChangedError } from "../../packages/project-core/change-touch";
+import { changedTargets, readingTargets, jumpFocus, type ActivityTarget } from "./agent-activity";
 import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
@@ -509,14 +510,6 @@ async function loadBeside() {
 const pointers = new Map<string, Pointer>();
 /** Clips each agent change touched (`projectId:revision`), for Jump and the glow. This run only. */
 const touched = new Map<string, { clipIds: string[]; start: number }>();
-const clipSignature = (c: any) => JSON.stringify(c);
-function touchedClips(before: any[], after: any[]) {
-  const old = new Map(before.map((c) => [c.id, clipSignature(c)]));
-  const changed = after.filter((c) => old.get(c.id) !== clipSignature(c));
-  const removed = before.filter((c) => !after.some((a) => a.id === c.id));
-  const start = Math.min(...[...changed, ...removed].map((c) => c.start));
-  return { clipIds: changed.map((c) => c.id), start: Number.isFinite(start) ? start : -1 };
-}
 /** Agents still working on videos other than `projectId`, for "Claude Code is still editing Video A". */
 function othersWorking(projectId: string) {
   return agentRows()
@@ -3245,7 +3238,11 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     agents.noteWrite(session, projectId);
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
-  const clipsBefore = writing ? [...(view.project?.clips ?? [])] : null;
+  // Agent light: what this call reads now, and (after it lands) what its own receipts changed.
+  const lightBefore = writing ? view.project : undefined;
+  const light = (phase: "reading" | "changed", targets: ActivityTarget[], changeIds?: string[]) =>
+    targets.length && emit({ type: "agentActivity", projectId, sessionId: session.id, ...agents.identity(session, projectId), phase, targets, ...(changeIds ? { changeIds } : {}) });
+  light("reading", readingTargets(method, rest, view.project));
   const run = async () => {
     const result = await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
     // Every write reports the receipts it made, so the agent can name (and later undo) exactly its own change.
@@ -3256,8 +3253,11 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   };
   try {
     const result = await (requestKey ? agentRequests.remember(requestKey, run()) : run());
-    if (clipsBefore && view.project) {
-      const t = touchedClips(clipsBefore, view.project.clips);
+    if (writing && view.project) {
+      const ids = new Set(view.session?.changesFor(callId) ?? []);
+      const targets = changedTargets((view.session?.receipts ?? []).filter((r) => ids.has(r.id)), lightBefore, view.project);
+      light("changed", targets, [...ids]);
+      const t = jumpFocus(targets);
       if (t.clipIds.length || t.start >= 0) {
         touched.set(`${projectId}:${view.project.revision}`, t);
         emit({ type: "agentTouched", projectId, ...t });

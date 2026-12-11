@@ -116,6 +116,7 @@ import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
+import { AgentGroupBar, AgentLightPicture, AgentLightRuler, AgentLightTimeline, agentsOnVideo } from "./agent-light";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 declare global {
@@ -1140,7 +1141,6 @@ function App() {
         setState((old: any) => { const next = { ...old, beside: e.beside }; stateRef.current = next; return next; });
       }
       if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
-      if (e.type === "agentTouched" && e.projectId === projectIdRef.current && e.clipIds?.length) flash(e.projectId, e.clipIds);
       if (e.type === "changes" && e.projectId === projectIdRef.current) loadChanges(e.projectId);
       if (e.type === "review-seek") { seekGeneration.current++; reviewPlaybackEnd.current=null; setPlaying(false); setTime(e.time); }
       if(e.type === "exportJobs"){const previous=stateRef.current;const completed=e.jobs.some((j:any)=>j.stage==="completed"&&j.projectId===previous.project?.id&&previous.exportJobs?.find((old:any)=>old.id===j.id)?.stage!=="completed");setState((old:any)=>{const next={...old,exportJobs:e.jobs};stateRef.current=next;return next;}); if(completed)void window.nami.call("delivery").then(setDelivery).catch(()=>{});}
@@ -1985,7 +1985,8 @@ function App() {
               }}
             />
             <main className="viewer">
-              {onScreenAgent && (
+              {agentsOnVideo(state.agents, p?.id).length > 1 ? <AgentGroupBar rows={agentsOnVideo(state.agents, p?.id)} lastChange={lastChange?.author.kind === "agent" ? lastChange.summary : undefined}
+                onChanges={() => openPanel("agent")} onStopAll={() => agentsOnVideo(state.agents, p?.id).forEach((r) => send("agentStop", { id: r.id }))} /> : onScreenAgent && (
                 <AgentBar
                   row={onScreenAgent}
                   lastChange={lastChange?.author.kind === "agent" ? lastChange.summary : undefined}
@@ -2057,6 +2058,7 @@ function App() {
                         else if (c) openPanel("properties");
                       }}
                     />
+                    <AgentLightPicture project={p} time={time} />
                   </div>
                 }</LiveTime>) : (
                   <div className="welcome">
@@ -2690,6 +2692,7 @@ function App() {
                       {t.label}
                     </span>
                   ))}
+                  <AgentLightRuler projectId={p?.id} zoom={zoom} rows={state.agents} />
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
                 </div>
@@ -3130,6 +3133,7 @@ function App() {
               <LiveTime clock={clock}>{time => <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>}</LiveTime>
               {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineScrollLeft - 1}} />}
             </div>
+            <AgentLightTimeline project={p} zoom={zoom} rows={state.agents} />
             {p && <LiveTime clock={clock}>{time => {
               const x = 144 + seconds(time) * zoom - timelineScrollLeft;
               if (!playheadOffscreen(x, timelineViewportWidth)) return null;
