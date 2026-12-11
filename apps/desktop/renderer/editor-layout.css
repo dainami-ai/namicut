@@ -67,7 +67,7 @@ body.drag-row, body.drag-row * { cursor: row-resize !important; user-select: non
 .editor-theme .viewer .transport { justify-content: flex-start; }
 .editor-theme .viewer .transport > .preview-speed { margin-left: auto; }
 .editor-theme .viewer .transport .preview-speed,
-.editor-theme .preview-well .fs-row .preview-speed { flex: 0 0 120px !important; width: 120px !important; min-width: 0 !important; padding: 0 26px 0 10px !important; background-position: right 8px center !important; text-align-last: center; }
+.editor-theme .preview-well .fs-row .preview-speed { flex: 0 0 120px !important; width: 120px !important; min-width: 0 !important; padding: 0 32px 0 12px !important; background-position: right 11px center !important; text-align-last: center; }
 .editor-theme .transport button.fs-open { box-sizing: border-box; width: 30px; height: 30px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; border: 0; }
 /* A very narrow video box drops the total time, never the speed label. */
 @container viewer (max-width: 400px) { .editor-theme .transport .playback > span > i { display: none; } }
