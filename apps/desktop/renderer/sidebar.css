@@ -10,6 +10,7 @@
   background: #1a1a1a;
   border-right: 1px solid #ffffff0d;
   overflow: hidden;
+  max-width: 380px; /* its own width (220-380, drag to resize); the old 190 px cap below 1250 px is gone */
   gap: 0;
 }
 #root .app .project-navigation.sb:not(.with-pill) { padding-top: 8px; }

@@ -70,5 +70,6 @@
   color: #eee;
   font: inherit;
   font-size: 12px;
+  width: auto; /* the app-wide .danger rule is full width */
 }
 .trash-actions button.danger { background: #c9524a; border-color: #c9524a; color: #fff; }
