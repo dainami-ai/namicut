@@ -44,8 +44,13 @@ import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
-import { readChanges, recordChange } from "../../packages/project-core/change-log";
-import { ChangedError } from "../../packages/project-core/change-touch";
+import { readChanges, recordChange, savedTakeovers } from "../../packages/project-core/change-log";
+import { ChangedError, ago as changeAgo, type ChangeOwner } from "../../packages/project-core/change-touch";
+import { UndoBlocked, ownerAfter, type UndoActor } from "../../packages/project-core/selective-undo";
+import { UndoRefused } from "../../packages/project-core/store";
+/** The user in the app: may undo any change; ⌘Z undoes their own newest. */
+const USER: UndoActor = { kind: "user" };
+const isUser = (o: ChangeOwner) => o.kind === "user";
 import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
@@ -653,8 +658,9 @@ function state(s: ProjectStore = store) {
     workspace: s.root,
     projectDirectory: s.directory,
     waitingPublishReview: [...reviews.values()].some(r => r.projectId === s.project?.id && r.requestedBy === "agent" && r.status === "waiting"),
-    canUndo: s.past.length > 0,
-    canRedo: s.future.length > 0,
+    // ⌘Z undoes your own newest change (agents keep writing around you); agents' changes are undone from the Agents tab.
+    canUndo: !!s.session?.defaultTarget(USER, "undo"),
+    canRedo: !!s.session?.defaultTarget(USER, "redo"),
     capturing,
     busy: s.busy,
     exportStatus,
@@ -1041,11 +1047,12 @@ async function dispatch(
       ensureIdle(store, agent);
       const p = store.snapshot(), directory = store.directory;
       const n = p?.reviews?.find(n=>n.id===a.noteId);
-      if (!p || p.revision!==a.revision || !n) throw new Error("Read the current project and note before comparing");
+      if (!p || !store.session?.canRebase(a.revision) || !n) throw new Error("Read the current project and note before comparing");
       if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
       // Drawn in the background: works while NamiCut is covered, minimised or showing another video.
       const result = await backgroundFrame(store, n.current.time, p.revision, ctx.owner);
-      await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},p.revision,{projectId:p.id,directory});
+      // Committed against the revision the agent read: refused only if someone changed this note since.
+      await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},a.revision,{projectId:p.id,directory});
       const data = await evidenceImage(store.directory,result.id,"clean");
       return {result, ...(agent ? {image:{type:"image",mimeType:"image/png",data:data.toString("base64")}} : {})};
     }
@@ -2272,10 +2279,12 @@ async function dispatch(
     }
     case "inspectFrame": {
       ensureIdle(store, agent);
-      if (!store.project || store.project.revision!==a.revision || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
-      const result=await backgroundFrame(store,a.time,a.revision,ctx.owner);
+      // A frame is a read: an out-of-date (but known) revision draws the latest version and says which.
+      if (!store.project || !store.session?.canRebase(a.revision) || !Number.isSafeInteger(a.time) || a.time<0) throw new Error("Read the current revision and provide frame time in microseconds");
+      const drawn=store.project.revision;
+      const result=await backgroundFrame(store,a.time,drawn,ctx.owner);
       const data=await evidenceImage(store.directory,result.id,"clean");
-      return {revision:a.revision,time:a.time,image:{type:"image",mimeType:"image/png",data:data.toString("base64")}};
+      return {revision:drawn,time:a.time,...(drawn!==a.revision?{requestedRevision:a.revision,note:`The video changed since revision ${a.revision}; this frame shows revision ${drawn}.`}:{}),image:{type:"image",mimeType:"image/png",data:data.toString("base64")}};
     }
     case "catalog":
       return store.root
@@ -2412,7 +2421,9 @@ async function dispatch(
       ensureIdle(store, agent);
       if (!["undo", "redo"].includes(a.direction))
         throw new Error("Invalid history direction");
-      await store.history(a.direction, a.revision);
+      // Your own newest change, by receipt: works while agents write in between (no "Project changed").
+      if (!store.session) throw new Error("Open a project first");
+      await store.session.undoChanges(undefined, a.direction, USER, store.meta, isUser);
       return state(store);
     case "import": {
       ensureIdle(store, agent);
@@ -3145,11 +3156,42 @@ async function dispatch(
       const entries = open
         ? await open.exclusive(() => readChanges(open.directory))
         : await readChanges(await ui.directoryFor(String(a.projectId)));
-      // Agent changes made in this run carry the clips they touched, for Jump.
+      // Agent changes made in this run carry the clips they touched, for Jump. Each row also says who owns it
+      // now (after takeovers) and who made it ("Claude Code → Codex").
+      const takeovers = open ? open.takeovers : savedTakeovers(entries);
       return entries.map((e) => {
         const f = e.author.kind === "agent" ? touched.get(`${a.projectId}:${e.revision}`) : undefined;
-        return f ? { ...e, focus: f } : e;
+        const made = e.owner, now = e.id && made && e.kind !== "takeover" ? ownerAfter(takeovers, { id: e.id, owner: made }) : undefined;
+        const by = (o: ChangeOwner) => (o.kind === "user" ? "You" : o.label || o.client);
+        return {
+          ...e,
+          ...(f ? { focus: f } : {}),
+          ...(made ? { madeBy: by(made) } : {}),
+          ...(now && made && JSON.stringify(now) !== JSON.stringify(made) ? { ownedBy: by(now) } : {}),
+        };
       });
+    }
+    case "changeUndo": {
+      // The user undoes (or redoes) any one change from the Agents tab. A refusal comes back as the row's reason.
+      if (agent) throw new Error("Not available to agents");
+      const open = ui.sessions.find((s) => s.id === a.projectId);
+      if (!open) throw new Error("Open the video first");
+      if (!["undo", "redo"].includes(a.action)) throw new Error("Unknown action");
+      try {
+        const r = await open.undoChanges([String(a.changeId)], a.action, USER, ui.meta, isUser);
+        return { ok: true, changeId: r.changeId };
+      } catch (e: any) {
+        if (e instanceof UndoBlocked || /already undone|not undone|no longer listed|Unknown change/.test(String(e?.message))) return { ok: false, reason: String(e.message) };
+        throw e;
+      }
+    }
+    case "takeoverUndo": {
+      if (agent) throw new Error("Only the user can undo a takeover");
+      const open = ui.sessions.find((s) => s.id === a.projectId);
+      if (!open) throw new Error("Open the video first");
+      await open.undoTakeover(String(a.takeoverId));
+      emit({ type: "changes", projectId: open.id });
+      return true;
     }
     case "mcp":
       if (agent) throw new Error("Enable agent access in the app");
@@ -3186,7 +3228,10 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const meta = (summary?: unknown) => {
     const { label, color } = agents.identity(session);
     return {
-      author: { kind: "agent" as const, client: session.client, sessionId: session.id, label, color },
+      author: {
+        kind: "agent" as const, client: session.client, sessionId: session.id, label, color,
+        ...(session.teamCode ? { team: session.teamCode } : {}), ...(session.helperName ? { helper: session.helperName } : {}),
+      },
       summary: typeof summary === "string" ? summary : undefined,
       callId,
     };
@@ -3219,6 +3264,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     nameOf,
   );
   const view = await ui.load(projectId, meta(args.summary));
+  if (method === "team" || method === "focus" || method === "takeover") return teamworkCall(method, view, session, args);
   // Showing a video means "let me see it": NamiCut opens it and comes beside this chat.
   if (method === "show" || method === "showBeside") {
     const r = await showBeside(session.id);
@@ -3235,7 +3281,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const { projectId: _target, summary, requestId: rawRequest, ...rest } = args;
   const checking = method === "inspectFrame" || method === "reviewResult";
   const before = { state: session.state, activity: session.activity };
-  const writing = WRITE_METHODS.has(method);
+  const writing = WRITE_METHODS.has(method) && !(method === "history" && rest.action === "status");
   const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
   const repeated = requestKey ? agentRequests.repeat(requestKey) : undefined;
   if (repeated) return repeated;
@@ -3247,11 +3293,19 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   } else if (checking) agents.activity(session, "checking", "Checking frames");
   const clipsBefore = writing ? [...(view.project?.clips ?? [])] : null;
   const run = async () => {
-    const result = await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
+    const result = method === "history"
+      ? await agentHistory(view, session, rest)
+      : await dispatch(method, rest, true, { store: view, owner: session.id, client: session.client });
     // Every write reports the receipts it made, so the agent can name (and later undo) exactly its own change.
     const changeIds = writing ? view.session?.changesFor(callId) ?? [] : [];
+    // Soft warnings: outside your area, inside another agent's, or a whole-video setting from a helper. Never blocks.
+    const made = (view.session?.receipts ?? []).filter((r) => changeIds.includes(r.id) && !r.action);
+    const ranges = made.flatMap((r) => (r.touches.range ? [r.touches.range] : []));
+    const warnings = made.length
+      ? agents.warnings(session, projectId, ranges.length ? { start: Math.min(...ranges.map((r) => r.start)), end: Math.max(...ranges.map((r) => r.end)) } : undefined, made.some((r) => r.touches.wholeVideo))
+      : [];
     return changeIds.length && result && typeof result === "object" && !Array.isArray(result)
-      ? { ...result, changeId: changeIds.at(-1), ...(changeIds.length > 1 ? { changeIds } : {}) }
+      ? { ...result, changeId: changeIds.at(-1), ...(changeIds.length > 1 ? { changeIds } : {}), ...(warnings.length ? { warnings } : {}) }
       : result;
   };
   try {
@@ -3293,9 +3347,104 @@ function agentState(view: ProjectStore, session: AgentSession, note?: string, ba
       ...agents.identity(session),
       editingAgent: agents.writer(session.projectId) ? agents.identity(agents.writer(session.projectId)!).label : null,
       editingAgents: agents.editors(session.projectId).map((s) => agents.identity(s, session.projectId).label),
+      team: agents.teamOf(session) ?? null,
+      area: agents.area(session) ?? null,
     },
+    // Who else works on this video: teams, areas and each one's last 3 changes, so helpers see each other's work.
+    onThisVideo: videoAgents(view, session.projectId),
     ...(note ? { note } : {}),
   };
+}
+/** Agents on one video with their team, area and last 3 changes (by current owner). */
+function videoAgents(view: ProjectStore, projectId: string) {
+  const s = view.session;
+  const now = Date.now();
+  return agents.rows().filter((r) => r.projectId === projectId && !r.closed).map((r) => {
+    const live = agents.get(r.id)!;
+    const last = (s?.receipts ?? []).filter((x) => !x.action && (() => { const o = s!.ownerOf(x); return o.kind === "agent" && o.sessionId === r.id; })()).slice(-3).reverse();
+    return {
+      sessionId: r.id, client: r.client, ...agents.identity(live, projectId), state: r.state,
+      ...(r.team ? { team: r.team } : {}), ...(r.area ? { area: r.area } : {}), ...(r.helperName ? { helperName: r.helperName } : {}),
+      lastChanges: last.map((x) => ({ changeId: x.id, summary: x.summary, ago: changeAgo(x.at, now), undone: s!.undoneBy.has(x.id) })),
+    };
+  });
+}
+/** editor_history for an agent: undo/redo by receipt (own, team, taken over), or status. */
+async function agentHistory(view: ProjectStore, session: AgentSession, a: any) {
+  const s = view.session;
+  if (!s) throw new Error("Open a project first");
+  const action = a.action ?? a.direction ?? "undo";
+  if (!["undo", "redo", "status"].includes(action)) throw new Error("action is undo, redo or status");
+  const actor: UndoActor = { kind: "agent", sessionId: session.id, ...(session.teamCode ? { team: session.teamCode } : {}) };
+  if (action === "status") {
+    const now = Date.now();
+    const rows = s.receipts.filter((r) => {
+      if (r.action) return false;
+      const o = s.ownerOf(r);
+      return o.kind === "agent" && (o.sessionId === session.id || (!!actor.team && o.team === actor.team));
+    }).slice(-20).reverse();
+    const changes = [];
+    for (const r of rows) {
+      const undone = s.undoneBy.has(r.id);
+      const check = await s.undoCheck(r.id, undone ? "redo" : "undo", actor);
+      const o = s.ownerOf(r);
+      changes.push({
+        changeId: r.id, summary: r.summary, who: o.kind === "agent" ? o.label || o.client : "you", ago: changeAgo(r.at, now), undone,
+        ...(undone ? { canRedo: check.ok } : { canUndo: check.ok }), ...(check.ok ? {} : { reason: check.reason }),
+      });
+    }
+    return { revision: s.project.revision, changes };
+  }
+  const ids = Array.isArray(a.changeIds) ? a.changeIds.map(String).slice(0, 50) : undefined;
+  const r = await s.undoChanges(ids, action, actor, view.meta);
+  return { revision: r.project.revision, [action === "undo" ? "undone" : "redone"]: r.targets, summary: r.summary };
+}
+/** editor_team, editor_focus and editor_takeover: who works where, and moving work between agents. */
+async function teamworkCall(method: string, view: ProjectStore, session: AgentSession, a: any) {
+  const projectId = view.project!.id;
+  if (method === "team") {
+    const t = agents.makeTeam(session, String(a.name || ""));
+    return { team: { code: t.code, name: t.name, lead: true }, note: `Put "${t.code}" in each helper's brief. Each helper calls editor_focus {team: "${t.code}", start, end, name} for its section. Everyone in the team can undo each other's changes.` };
+  }
+  if (method === "focus") return { ...agents.focus(session, a), label: agents.identity(session, projectId).label };
+  // Takeover: the user told this agent in chat; their words are recorded and shown.
+  const userSaid = String(a.userSaid || "").replace(/\s+/g, " ").trim();
+  if (userSaid.length < 3) throw new Error("Quote the user's words in userSaid. Take over only when the user asked for it in this chat.");
+  const want = String(a.from || "").trim().toLowerCase();
+  if (!want) throw new Error("Name the agent to take over from (as NamiCut lists it, e.g. \"Claude Code\" or \"Codex 2\").");
+  const s = view.session!;
+  const owners = new Map<string, ChangeOwner & { kind: "agent" }>();
+  for (const r of s.receipts) {
+    const o = s.ownerOf(r);
+    if (o.kind === "agent" && o.sessionId !== session.id) owners.set(o.sessionId || o.label || o.client, o);
+  }
+  const all = [...owners.values()];
+  const name = (o: ChangeOwner & { kind: "agent" }) => (o.label || o.client).toLowerCase();
+  let match = all.filter((o) => name(o) === want || o.sessionId?.toLowerCase() === want);
+  if (!match.length) match = all.filter((o) => o.client.toLowerCase() === want);
+  if (!match.length) match = all.filter((o) => name(o).includes(want) || want.includes(name(o)));
+  const labels = [...new Set(match.map((o) => o.label || o.client))];
+  if (!match.length) throw new Error(`No other agent named "${a.from}" has changes on this video.${all.length ? ` Agents with changes here: ${[...new Set(all.map((o) => o.label || o.client))].join(", ")}.` : ""}`);
+  if (labels.length > 1) throw new Error(`"${a.from}" could mean ${labels.join(" or ")}. Call again with the exact name.`);
+  const keys = new Set(match.map((o) => o.sessionId || o.label || o.client));
+  const { label, color } = agents.identity(session, projectId);
+  const to: ChangeOwner = { kind: "agent", client: session.client, sessionId: session.id, label, color, ...(session.teamCode ? { team: session.teamCode } : {}) };
+  const t = await s.takeover((o) => o.kind === "agent" && keys.has(o.sessionId || o.label || o.client), labels[0], to, userSaid);
+  // Stop the old agent if its chat is still connected.
+  const stopped: string[] = [];
+  for (const id of keys) {
+    const old = agents.get(id);
+    if (old && !old.stopped && !old.closed) {
+      agents.stop(id);
+      frames.cancel(id);
+      beside?.sessionGone(id);
+      stopped.push(id);
+    }
+  }
+  const text = `${label} took over ${t.from}'s ${t.changeIds.length} change${t.changeIds.length === 1 ? "" : "s"}. You said: "${userSaid}"`;
+  emit({ type: "takeover", projectId, takeoverId: t.id, text });
+  emit({ type: "changes", projectId });
+  return { takeoverId: t.id, from: t.from, moved: t.changeIds.length, changeIds: t.changeIds, stoppedOldAgent: stopped.length > 0, note: `You now own these changes and may undo them (editor_history). The user sees: ${text}` };
 }
 async function enableMcp() {
   if (mcp) return;
@@ -3339,7 +3488,9 @@ async function enableMcp() {
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
         // A refused out-of-date write also lists the clashing changes (code "changed").
-        const changed = e instanceof ChangedError ? { code: e.code, changes: e.changes } : {};
+        const changed = e instanceof ChangedError ? { code: e.code, changes: e.changes }
+          : e instanceof UndoBlocked ? { code: e.code, blockers: e.blockers }
+          : e instanceof UndoRefused ? { code: e.code } : {};
         res.end(
           JSON.stringify({ error: e instanceof Error ? e.message : String(e), ...changed }),
         );

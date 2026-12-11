@@ -150,3 +150,32 @@ test("an agent's review notes show as Working until it answers them, then wait f
   agents.stop("k");
   assert.equal(agents.get("k")!.task, undefined, "a stopped agent is no longer working on notes");
 });
+
+test("teams and areas: helpers join with the code, areas expire, warnings never block", () => {
+  let now = 1_000;
+  const a = new AgentSessions(() => now);
+  const lead = a.touch("L", "Claude Code"), help = a.touch("H", "Codex"), other = a.touch("O", "Codex");
+  for (const s of [lead, help, other]) a.pin(s, "p1");
+  const team = a.makeTeam(lead, "Swarm");
+  assert.match(team.code, /^T-[A-Z2-9]{4}$/);
+  assert.throws(() => a.focus(help, { team: "T-NOPE", start: 0, end: 1 }), /Unknown team code/);
+  a.focus(lead, { start: 8e6, end: 16e6, name: "Demo" });
+  a.focus(help, { team: team.code.toLowerCase(), start: 0, end: 8e6, name: "Hook" });
+  a.focus(other, { start: 20e6, end: 30e6 });
+  assert.deepEqual(a.teamOf(help), { code: team.code, name: "Swarm", lead: false });
+  assert.equal(a.rows().find((r) => r.id === "H")!.area!.name, "Hook");
+  // Helper edits inside the lead's area: told to tell the lead. Outsider inside it: who works there.
+  assert.deepEqual(a.warnings(help, "p1", { start: 9e6, end: 10e6 }, false), ["This is in Demo (Claude Code). Tell your lead."]);
+  assert.deepEqual(a.warnings(other, "p1", { start: 9e6, end: 10e6 }, false), ["Claude Code is working on 0:08–0:16 (Demo)."]);
+  assert.deepEqual(a.warnings(help, "p1", { start: 40e6, end: 41e6 }, false), ["This is outside your area (0:00–0:08, Hook)."]);
+  assert.deepEqual(a.warnings(help, "p1", undefined, true), ["Changes the whole video. Usually the lead's job."]);
+  assert.deepEqual(a.warnings(lead, "p1", undefined, true), [], "the lead may change the whole video");
+  // editor_focus {} clears; 10 minutes without writes clears; Stop clears.
+  a.focus(other, {});
+  assert.equal(a.area(other), undefined);
+  now += 10 * 60_000;
+  assert.equal(a.area(help), undefined);
+  a.focus(lead, { start: 0, end: 1e6 });
+  a.stop("L");
+  assert.equal(a.area(lead), undefined);
+});

@@ -95,12 +95,14 @@ const BASE_TOOLS = [
     {name:"editor_frame",description:"Inspect the composed frame as PNG without creating a review note or accepting feedback. Drawn in the background; never moves the user's playhead. Requires current revision; time in microseconds.",inputSchema:schema({time:number,revision:number},["time","revision"])},
     {
       name: "editor_history",
-      description: "Undo or redo using the same history as the human editor.",
+      description: "Undo or redo by receipt. action undo|redo with changeIds (from write results or status) takes back (or puts back) exactly those changes, even with newer changes on top, as long as nothing since touched what they changed; a cut or insert is undone only if nothing later touched the seconds after it. Without changeIds: your own newest change (redo: your newest undo). You may undo your own changes, your team's, and changes you took over; never the user's. A refused undo says who is in the way (code \"blocked\", blockers) or that it isn't yours (code \"notYours\"). The result is a new change (\"Undo: …\") with its changeId. action status lists your and your team's recent changes and whether each can be undone now. The older {revision, direction} form means your own newest change.",
       inputSchema: schema(
-        { revision: number, direction: { enum: ["undo", "redo"] } },
-        ["revision", "direction"],
+        { action: { enum: ["undo", "redo", "status"] }, changeIds: { type: "array", maxItems: 50, items: string }, revision: number, direction: { enum: ["undo", "redo"] } },
       ),
     },
+    {name:"editor_team",description:"Lead only, when the user asked you to work with helper agents (that request is their approval): make a team on this video and get a short code. Put the code in each helper's brief; helpers join with editor_focus {team}. Everyone in a team can undo each other's changes.",inputSchema:schema({name:string},["name"])},
+    {name:"editor_focus",description:"Say where you work on this video: start/end in timeline microseconds, name (your section or helper name, e.g. \"Hook\"), optional partId, optional team code to join a team. Shows as your area to the user and other agents. Not a lock: edits elsewhere still work but return warnings. Cleared after 10 minutes without writes, when you stop, or by editor_focus {} with no start/end.",inputSchema:schema({team:string,start:number,end:number,name:string,partId:string})},
+    {name:"editor_takeover",description:"Only when the user told you in this chat to take over another agent's work on this video. Moves that agent's changes here to you (so you can undo them), stops it if it is still connected, and shows the user a notice with Undo takeover. from = the agent's name as NamiCut lists it (e.g. \"Claude Code\", \"Codex 2\"); userSaid = the user's exact words. The user's own changes never move.",inputSchema:schema({from:string,userSaid:string},["from","userSaid"])},
     {
       name: "editor_export",
       description:
@@ -193,6 +195,9 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_replace_media: "replaceMedia",
   editor_frame: "inspectFrame",
   editor_history: "history",
+  editor_team: "team",
+  editor_focus: "focus",
+  editor_takeover: "takeover",
   editor_export: "export",
   editor_export_submit: "exportSubmit",
   editor_export_status: "exportJobStatus",
@@ -223,7 +228,7 @@ export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
-  "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace",
+  "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
 ]);
 /** Operations that change a project. Many agents may run these on one project at once; each returns changeId. */
 export const WRITE_METHODS = new Set([
@@ -249,9 +254,9 @@ const DESCRIPTIONS: Record<string, string> = {
   editor_projects: "List projects in the user-selected workspace, with which one the user is looking at and which agents are editing each.",
   editor_create: "Create a new video project and pin this session to it. Does not change the user's screen.",
   editor_frame:
-    "Return one composed frame (footage, layout, graphics, captions) as PNG, drawn in the background with the export engine. Works while NamiCut is covered, minimised or showing another video, and never moves the user's playhead. Requires the current revision; time in microseconds. The first frame of a project can take several seconds.",
+    "Return one composed frame (footage, layout, graphics, captions) as PNG, drawn in the background with the export engine. Works while NamiCut is covered, minimised or showing another video, and never moves the user's playhead. Send the revision you last read (time in microseconds): if others changed the video since, it draws the latest version and says which revision. The first frame of a project can take several seconds.",
   editor_review_frame:
-    "Record the current composed result for a saved review note, drawn in the background like editor_frame, and mark the note Needs your review. Returns the PNG. Only the user accepts. Requires the current revision; fails if the note's target needs remapping.",
+    "Record the current composed result for a saved review note, drawn in the background like editor_frame, and mark the note Needs your review. Returns the PNG. Only the user accepts. An out-of-date revision is fine when nobody changed the note since; it draws the latest version. Fails if the note's target needs remapping.",
   editor_open:
     "Pin this session to a project from editor_projects. Later project tools target it even while the user looks at another video. Does not change the user's screen.",
 };

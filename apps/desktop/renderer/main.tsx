@@ -116,7 +116,7 @@ import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
-import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent } from "./agents-ui";
+import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 declare global {
   interface Window {
@@ -485,6 +485,7 @@ function App() {
   const onScreenAgent = agentOn(state.agents, p?.id);
   // Side by side with an agent's chat, the clips it just changed, and what the user points at.
   const [besideNotice, setBesideNotice] = useState<BesideNoticeEvent | null>(null);
+  const [takeoverNotice, setTakeoverNotice] = useState<TakeoverNoticeEvent | null>(null);
   const [glow, setGlow] = useState<{ projectId: string; ids: string[] } | null>(null);
   const glowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flash = (projectId: string, ids: string[]) => {
@@ -1142,6 +1143,7 @@ function App() {
       if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
       if (e.type === "agentTouched" && e.projectId === projectIdRef.current && e.clipIds?.length) flash(e.projectId, e.clipIds);
       if (e.type === "changes" && e.projectId === projectIdRef.current) loadChanges(e.projectId);
+      if (e.type === "takeover") setTakeoverNotice({ projectId: e.projectId, takeoverId: e.takeoverId, text: e.text });
       if (e.type === "review-seek") { seekGeneration.current++; reviewPlaybackEnd.current=null; setPlaying(false); setTime(e.time); }
       if(e.type === "exportJobs"){const previous=stateRef.current;const completed=e.jobs.some((j:any)=>j.stage==="completed"&&j.projectId===previous.project?.id&&previous.exportJobs?.find((old:any)=>old.id===j.id)?.stage!=="completed");setState((old:any)=>{const next={...old,exportJobs:e.jobs};stateRef.current=next;return next;}); if(completed)void window.nami.call("delivery").then(setDelivery).catch(()=>{});}
       if (e.type === "state") {
@@ -1624,6 +1626,7 @@ function App() {
       }</LiveTime>)}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
+      {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
       {showSettings && (
         <SettingsDialog

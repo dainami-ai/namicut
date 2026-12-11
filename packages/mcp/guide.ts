@@ -24,7 +24,16 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Settings for the whole video (canvas, layout/zoom/cursor/caption style, background, style) clash with every other change to them; leave them to one agent.
 - Cuts and inserts move everything after them, so out-of-date edits later in the video are refused after a cut. When several agents work, cut last or let one agent do the cuts.
 - Same app twice is fine: NamiCut names you "Codex", "Codex 2" ... in the order you joined the video.
-- editor_history undoes or redoes using the same history as the user (the newest change, whoever made it).
+- Undo by receipt: editor_history {action:"undo", changeIds:[...]} takes back exactly those changes, even with newer changes on top. With no changeIds it undoes your own newest change; {action:"redo"} puts your newest undo back. {action:"status"} lists your (and your team's) changes and whether each can be undone now.
+- You may undo your own changes, your team's, and changes you took over. Never the user's. A refused undo says who changed the same thing after ("blocked") or whose change it is ("notYours"). Don't work around it: tell the user.
+- A cut or insert can be undone only while nothing later touched the seconds after it.
+
+## 2b. Teams, areas and takeover
+- When the user asks you to work with helper agents, that request is their approval. As lead: editor_team {name} returns a code; put it in each helper's brief.
+- Each agent (helper or not) says where it works: editor_focus {team?, start, end, name} (name = your section or helper name, e.g. "Hook"). editor_focus {} clears it. Areas clear after 10 minutes without writes.
+- Areas are hints, not locks. A write outside your area, inside another agent's area, or a whole-video setting from a helper still lands but returns warnings. Read them: stay in your area, leave whole-video settings to the lead, and read again when warned.
+- editor_state lists the agents on this video (onThisVideo): their team, area and last 3 changes.
+- Takeover: only when the user tells you in this chat to take over another agent's work. Call editor_takeover {from:"Claude Code", userSaid:"<the user's exact words>"}. Its changes on this video become yours (you can undo them), it is stopped if still connected, and the user sees a notice with Undo takeover. The user's own changes never move.
 - Times are integer microseconds. Never edit project files on disk.
 
 ## Selected styles and instructions
@@ -39,7 +48,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Tastes: when the user states a lasting taste, ask before saving it; then editor_style_prefs {projectId,add:{note,expectedDigest}}.
 
 ## 3. Look at the result
-- editor_frame returns a PNG of one composed frame, drawn in the background; it never moves the user's playhead. editor_review_frame records a result for a review note.
+- editor_frame returns a PNG of one composed frame, drawn in the background; it never moves the user's playhead. An out-of-date revision is fine: it draws the latest version and says which revision. editor_review_frame records a result for a review note.
 
 ## 4. Review notes
 - editor_review_packet and editor_review_image read what the user asked for, with pictures. Reading a packet shows its notes as Working in NamiCut.

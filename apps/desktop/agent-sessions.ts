@@ -23,14 +23,31 @@ export type AgentSession = {
   pid?: number;
   /** That app's name, e.g. "Terminal", "Codex", "Cloudroom" ("Claude Code in Terminal"). */
   host?: string;
+  /** Team code this session made or joined (editor_team / editor_focus {team}). */
+  teamCode?: string;
+  /** Sub-agent name inside one chat ("Hook"), from editor_focus {name}. */
+  helperName?: string;
+  /** Where it said it works (editor_focus); `at` = when it said so. Timeline microseconds. */
+  focus?: AgentArea & { at: number };
 };
 
-export type AgentRow = Omit<AgentSession, "lastWrite">;
+/** Where an agent works: timeline microseconds, with the section's name or Part. */
+export type AgentArea = { start: number; end: number; name?: string; partId?: string };
+export type AgentTeam = { code: string; name: string; lead: string; projectId: string };
+
+export type AgentRow = Omit<AgentSession, "lastWrite" | "focus"> & {
+  area?: AgentArea;
+  team?: { code: string; name: string; lead: boolean };
+};
 
 /** Agent colours repeat after this many sessions on one video; the numbered name still tells them apart. */
 export const AGENT_COLORS = 8;
 
 const STOPPED = "Stopped by the user in NamiCut. Ask the user before continuing.";
+const clock = (us: number) => {
+  const s = Math.max(0, Math.round(us / 1e6)), m = Math.floor(s / 60);
+  return `${m}:${String(s - m * 60).padStart(2, "0")}`;
+};
 
 export class AgentSessions {
   private sessions = new Map<string, AgentSession>();
@@ -38,6 +55,8 @@ export class AgentSessions {
   private writers = new Map<string, string>();
   /** projectId → sessions in the order they joined that video; gives "Codex 2" and the colour index. */
   private joined = new Map<string, { id: string; client: string }[]>();
+  /** Team code → team (made by a lead with editor_team; helpers join with the code). */
+  private teams = new Map<string, AgentTeam>();
   onChange = () => {};
   constructor(
     private readonly now = () => Date.now(),
@@ -174,6 +193,97 @@ export class AgentSessions {
     this.onChange();
   }
 
+  /** editor_team: the lead makes a team on its video and gets a short code to put in each helper's brief. */
+  makeTeam(s: AgentSession, name: string) {
+    if (!s.projectId) throw new Error("Open a video first (editor_open), then make the team.");
+    const clean = String(name || "").replace(/\s+/g, " ").trim().slice(0, 40) || "Team";
+    let code = "";
+    do code = "T-" + Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
+    while (this.teams.has(code));
+    const team: AgentTeam = { code, name: clean, lead: s.id, projectId: s.projectId };
+    this.teams.set(code, team);
+    s.teamCode = code;
+    this.onChange();
+    return team;
+  }
+
+  team(code: string | undefined) {
+    return code ? this.teams.get(code) : undefined;
+  }
+
+  /** The team a session is in, as rows show it. */
+  teamOf(s: AgentSession) {
+    const t = this.team(s.teamCode);
+    return t ? { code: t.code, name: t.name, lead: t.lead === s.id } : undefined;
+  }
+
+  /**
+   * editor_focus: join a team (optional) and say where you work. No start/end clears the area.
+   * Areas are hints for everyone (warnings, the agent light), never locks.
+   */
+  focus(s: AgentSession, a: { team?: unknown; start?: unknown; end?: unknown; name?: unknown; partId?: unknown }) {
+    if (a.team !== undefined && a.team !== null && a.team !== "") {
+      const code = String(a.team).trim().toUpperCase();
+      const t = this.teams.get(code);
+      if (!t) throw new Error(`Unknown team code "${code}". Ask your lead for the code from editor_team.`);
+      if (s.projectId && t.projectId !== s.projectId) throw new Error(`Team ${code} works on another video. Open that video first (editor_open).`);
+      s.teamCode = code;
+    }
+    if (typeof a.name === "string" && a.name.trim()) s.helperName = a.name.replace(/\s+/g, " ").trim().slice(0, 40);
+    if (a.start === undefined && a.end === undefined) s.focus = undefined;
+    else {
+      const start = Number(a.start), end = Number(a.end);
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start)
+        throw new Error("start and end are timeline microseconds with start < end (or send neither to clear your area).");
+      s.focus = {
+        start, end, at: this.now(),
+        ...(s.helperName ? { name: s.helperName } : {}),
+        ...(typeof a.partId === "string" && a.partId ? { partId: a.partId.slice(0, 80) } : {}),
+      };
+    }
+    this.onChange();
+    return { area: this.area(s) ?? null, team: this.teamOf(s) ?? null };
+  }
+
+  /** A session's area while it is live: cleared by Stop, the chat ending, or 10 minutes without writes. */
+  area(s: AgentSession): AgentArea | undefined {
+    const f = s.focus;
+    if (!f || s.stopped || s.closed || this.now() - Math.max(f.at, s.lastWrite) >= this.idleMs) return undefined;
+    const { at: _at, ...area } = f;
+    return area;
+  }
+
+  /** Other live sessions on a project that have an area, with their names. */
+  areas(projectId: string) {
+    return [...this.sessions.values()]
+      .filter((s) => s.projectId === projectId && this.area(s))
+      .map((s) => ({ session: s, area: this.area(s)!, label: this.identity(s, projectId).label }));
+  }
+
+  /**
+   * Soft warnings for a write that landed: outside your own area, inside another agent's area, or a whole-video
+   * setting changed by a helper. Never blocks. `range` = the seconds the write touched.
+   */
+  warnings(s: AgentSession, projectId: string, range: { start: number; end: number } | undefined, wholeVideo: boolean) {
+    const out: string[] = [];
+    const mine = this.area(s);
+    const span = (a: AgentArea) => `${clock(a.start)}–${clock(a.end)}`;
+    const overlaps = (a: AgentArea) => !!range && range.start < a.end && range.end > a.start;
+    if (range) {
+      const others = this.areas(projectId).filter((x) => x.session.id !== s.id && overlaps(x.area));
+      for (const o of others) {
+        const named = o.area.name ? `${o.area.name} (${o.label})` : `${o.label}'s area ${span(o.area)}`;
+        out.push(s.teamCode && o.session.teamCode === s.teamCode
+          ? `This is in ${named}. Tell your lead.`
+          : `${o.label} is working on ${span(o.area)}${o.area.name ? ` (${o.area.name})` : ""}.`);
+      }
+      if (mine && !overlaps(mine) && !others.length) out.push(`This is outside your area (${span(mine)}${mine.name ? `, ${mine.name}` : ""}).`);
+    }
+    const lead = this.team(s.teamCode)?.lead === s.id;
+    if (wholeVideo && mine && !lead) out.push("Changes the whole video. Usually the lead's job.");
+    return out;
+  }
+
   /** The user pressed Stop: refuse further calls and free the project for others. */
   stop(id: string) {
     const s = this.sessions.get(id);
@@ -207,7 +317,7 @@ export class AgentSessions {
     const now = this.now();
     return [...this.sessions.values()]
       .filter((s) => s.projectId === projectId && !s.stopped && !s.closed && now - s.lastContact < 30 * 60_000)
-      .map(({ lastWrite: _lw, ...row }) => row);
+      .map(({ lastWrite: _lw, focus: _f, ...row }) => row);
   }
 
   /** The connector process ended. Keep the row only if it is waiting for the user. */
@@ -236,7 +346,10 @@ export class AgentSessions {
     return [...this.sessions.values()]
       .filter((s) => !(s.stopped && s.closed))
       .filter((s) => s.state === "ready" || s.state === "stopped" || now - s.lastContact < 30 * 60_000)
-      .map(({ lastWrite, ...row }) => {
+      .map((session) => {
+        const { lastWrite, focus: _f, ...rest } = session;
+        const area = this.area(session), team = this.teamOf(session);
+        const row: AgentRow = { ...rest, ...(area ? { area } : {}), ...(team ? { team } : {}) };
         if ((row.state === "editing" || row.state === "checking") && now - lastWrite > this.idleMs && now - row.lastContact > 60_000)
           return { ...row, state: "idle" as AgentState };
         return row;
