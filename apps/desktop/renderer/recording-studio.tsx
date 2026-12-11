@@ -105,8 +105,9 @@ export function RecordingStudio({
         systemAudioAppPid: appPid ? Number(appPid) : undefined,
       }
     : null;
-  // Preview cadence is independent of the requested recording FPS.
-  const previewConfig = config && { ...config, fps: 30 };
+  // Preview cadence is independent of the requested recording FPS. Mirroring is drawn with CSS on the
+  // preview, so a flip never restarts the camera; only the recording asks the camera to mirror its frames.
+  const previewConfig = config && { ...config, fps: 30, cameraMirrored: false };
   const configKey = JSON.stringify(previewConfig);
   useEffect(() => {
     setReady(false);
@@ -386,7 +387,7 @@ export function RecordingStudio({
                   <div className={`st-pv ${mirror ? "mirror" : ""}`} style={{ aspectRatio: "16 / 9" }}>
                     <img ref={cameraImage} hidden={!camera} alt="Camera live preview" />
                     {!camera && <div className="st-pv-empty">Opening camera…</div>}
-                    <button className="st-mirror" aria-label="Mirror camera" aria-pressed={mirror} title="Mirror" disabled={locked}
+                    <button className="st-mirror" aria-label="Mirror camera" aria-pressed={mirror} title="Mirror camera" disabled={locked}
                       onClick={() => {
                         setMirror(!mirror);
                         try { localStorage.setItem("nami.recording.cameraMirrored", String(!mirror)); } catch { /* this session keeps it */ }

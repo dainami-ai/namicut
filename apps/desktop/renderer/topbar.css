@@ -1,0 +1,160 @@
+/* Top bar: window pill + name on the left, Home brand or Page | Edit | Publish centred, actions right.
+   One centre line (29 px) for all three groups; the middle stays centred and the name shrinks first. */
+#root .app .topbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: 58px;
+  padding: 0 12px 0 10px;
+  box-sizing: border-box;
+}
+/* Home has no line under the top bar (the sidebar column runs from the very top). */
+#root .app.home-frame > .topbar { border-bottom: 0; }
+#root .app .topbar .tb-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#root .app .topbar .tb-center { display: flex; align-items: center; justify-content: center; min-width: 0; }
+#root .app .topbar .tb-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+#root .app .topbar .tb-right > * { flex: none; }
+#root .app .topbar :is(.tb-left, .tb-center, .tb-right) button,
+#root .app .topbar .tb-name-input { -webkit-app-region: no-drag; }
+
+/* The window pill: drawn behind the real macOS buttons (main.ts trafficLightPosition). */
+#root .app .window-pill {
+  display: flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 3px 0 0;
+  border-radius: 19px;
+  background: #262626;
+  border: 1px solid #ffffff12;
+  -webkit-app-region: no-drag;
+}
+#root .app .window-pill.full-screen { padding: 0 3px; }
+#root .app .window-lights { display: block; width: 80px; height: 100%; flex: none; }
+#root .app .window-pill-divider { width: 1px; height: 18px; margin-right: 3px; background: #ffffff1f; flex: none; }
+#root .app .window-pill .pill-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #b4b4b4;
+}
+#root .app .window-pill .pill-button:hover:not(:disabled) { background: #ffffff14; color: #eee; }
+
+/* Project name: one button (name + ⌄), no box. A long name ends in "…". */
+#root .app .topbar .tb-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 60px;
+  max-width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #ededeb;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+}
+#root .app .topbar .tb-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#root .app .topbar .tb-name .action-icon { flex: none; color: #9b9b9b; }
+#root .app .topbar .tb-name:hover, #root .app .topbar .tb-name.on { background: #ffffff0f; }
+#root .app .topbar .tb-name-input {
+  box-sizing: border-box;
+  min-width: 60px;
+  width: min(360px, 100%);
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+/* Brand on Home: a 30 px mark beside 15 px text. */
+#root .app .topbar .brand { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; letter-spacing: -0.02em; }
+#root .app .topbar .brand img { width: 30px; height: 30px; }
+
+/* Page | Edit | Publish */
+#root .app .topbar .project-view-tabs { display: flex; align-items: center; box-sizing: border-box; height: 34px; gap: 2px; padding: 3px; border-radius: 9px; }
+#root .app .topbar .project-view-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  min-height: 0;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1;
+}
+#root .app .topbar .project-view-tabs small {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: #ffffff12;
+  color: #bdbdbd;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Right group: every control 34 px tall. */
+#root .app .topbar .tb-right .tb-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid #414141;
+  border-radius: 8px;
+  background: #333;
+}
+/* Undo / Redo: framed 34 px tiles like Panels and Record beside them. */
+#root .app .topbar .tb-right .tb-icon:hover:not(:disabled) { background: #414141; }
+#root .app .topbar .panels-menu > .home-button {
+  box-sizing: border-box;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px !important;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  border-radius: 8px;
+}
+#root .app .topbar .topbar-record { height: 34px; gap: 8px; font-size: 12px; padding: 0 14px; border-radius: 8px; }
+#root .app .topbar .export-queue-trigger { box-sizing: border-box; height: 34px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 12px; border-radius: 8px; }
+
+/* Below 1100: Panels becomes an icon with ⌄. */
+#root .app.narrow .topbar .panels-menu .tb-label { display: none; }
+#root .app.narrow .topbar .panels-menu > .home-button { gap: 8px; }
+/* Below 860: Panels, Record and Export become 34 px icon buttons; the tabs stay as words, tighter. */
+#root .app.tight .topbar { gap: 8px; padding-right: 10px; }
+#root .app.tight .topbar .tb-right { gap: 6px; }
+#root .app.tight .topbar :is(.topbar-record, .export-queue-trigger) { width: 34px; padding: 0; justify-content: center; }
+#root .app.tight .topbar :is(.topbar-record .tb-label, .export-queue-label) { display: none; }
+#root .app.tight .topbar .panels-menu > .home-button svg.chev { display: none; }
+#root .app.tight .topbar .panels-menu > .home-button { width: 34px; padding: 0 !important; justify-content: center; }
+#root .app.tight .topbar .project-view-tabs button { padding: 0 9px; font-size: 12px; }
+#root .app.tight .topbar .saved { display: none; }

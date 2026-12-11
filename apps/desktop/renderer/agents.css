@@ -179,11 +179,7 @@
 .transcript-heading .box-expand { margin-left: 2px; }
 /* Top bar */
 .app.narrow .topbar { gap: 10px; padding-right: 12px; }
-.app.narrow .topbar .brand span { display: none; }
 .app.narrow .top-actions { gap: 6px; }
-.app.tight .topbar .project-view-tabs { display: none; }
-.app.tight .topbar .top-actions > button[title="Redo"] { display: none; }
-.app.tight .export-queue-label { display: none; }
 .view-more { position: relative; -webkit-app-region: no-drag; }
 .view-more > button { padding: 7px 10px !important; background: transparent !important; border: 0 !important; font-size: 16px; line-height: 1; }
 .view-more-menu, .timeline-toolbar-more.as-menu.open {
