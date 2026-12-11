@@ -93,6 +93,7 @@ const BASE_TOOLS = [
     {name:"editor_update_motion_source",description:"Re-pin a file-backed source after an intentional source-file edit. Reads the file's declared length. If it differs from the scene's current length, nothing is committed and the result is {needsChoice,file,current,choices,clips,blocked?} (microseconds); call again with length \"file\" (adopt the file's length; full-length clips follow it) or \"clip\" (keep every clip as it is). Preserves variables; atomic and undoable.",inputSchema:schema({id:string,revision:number,length:{enum:["file","clip"]}},["id","revision"])},
     {name:"editor_replace_media",description:"Swap the file behind every clip that uses an asset (e.g. a re-recorded or re-exported speaker) without rebuilding cuts. Only assetId changes; timing, layout, audio settings and links stay. One undoable step for all replacements. Paths must be in approved folders. Checks kind and length; for audio with transcript words it compares the speech. With dryRun, or when the speech does not line up and transcript is omitted, returns {needsChoice?,checks:[{assetId,name,path,problems,speech?:{score,offset,same}}]} and commits nothing. transcript \"carry\" keeps the words (same IDs); \"clear\" removes them for re-transcription.",inputSchema:schema({revision:number,replacements:{type:"array",items:schema({assetId:string,path:string},["assetId","path"])},transcript:{enum:["carry","clear"]},dryRun:{type:"boolean"}},["revision","replacements"])},
     {name:"editor_frame",description:"Inspect the composed frame as PNG without creating a review note or accepting feedback. Drawn in the background; never moves the user's playhead. Requires current revision; time in microseconds.",inputSchema:schema({time:number,revision:number},["time","revision"])},
+    {name:"editor_preview",description:"Look at a stretch of the video without exporting: show \"frames\" = one PNG grid of 4-25 composed frames, each labelled with its timeline time; \"sound\" = per-track and mix levels every 0.5 s (dBFS), silent stretches, clipped samples, mix loudness (LUFS) and loud jumps at cuts; \"video\" = a small 480p mp4 with sound saved for the user in NamiCut > Agents > Previews (not an export; NamiCut keeps the last 10 per video). Default show: frames and sound. start/end in timeline microseconds, at most 60 s apart. Drawn in the background with the export engine from a copy of the current revision: the playhead never moves and it works while NamiCut shows another video. Returns how many seconds each part took. Optional revision refuses a changed project; label names the preview for the user.",inputSchema:schema({start:number,end:number,show:{type:"array",items:{enum:["frames","sound","video"]},minItems:1,maxItems:3},frames:{type:"integer",minimum:4,maximum:25},revision:number,label:{type:"string",maxLength:80}},["start","end"])},
     {
       name: "editor_history",
       description: "Undo or redo using the same history as the human editor.",
@@ -192,6 +193,7 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_update_motion_source: "motionRefresh",
   editor_replace_media: "replaceMedia",
   editor_frame: "inspectFrame",
+  editor_preview: "agentPreview",
   editor_history: "history",
   editor_export: "export",
   editor_export_submit: "exportSubmit",
@@ -224,6 +226,7 @@ export const PROJECT_METHODS = new Set([
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
   "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace",
+  "agentPreview",
 ]);
 /** Operations that change a project. Many agents may run these on one project at once; each returns changeId. */
 export const WRITE_METHODS = new Set([

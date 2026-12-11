@@ -183,6 +183,7 @@ import {
 } from "./transcription-queue";
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { speechMatch } from "../../packages/project-core/replace-media";
+import { makePreview, listPreviews, previewFile } from "./preview-service";
 // Development/review profiles can be isolated from the user's normal app.
 // Preserve the existing profile and model cache across the product rename.
 app.setPath("userData", process.env.NAMI_USER_DATA
@@ -3119,6 +3120,28 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       agents.clear(String(a.id));
       return agentRows();
+    case "agentPreview": {
+      // editor_preview: drawn in the hidden worker from a frozen copy; the playhead never moves.
+      const p = store.snapshot();
+      if (!p) throw new Error("Open a video first");
+      // Read-only: with several agents editing, always preview the newest video instead of refusing an old revision.
+      const made = await makePreview({
+        project: p, directory: store.directory, roots: await assetRoots(store.root), args: a, frames,
+        frameRoot: path.join(app.getPath("userData"), "frames", "projects", p.id),
+        cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
+        owner: ctx.owner || "", client: ctx.client || (agent ? "Agent" : "You"),
+      });
+      if (made.record) emit({ type: "agentPreviews", projectId: p.id });
+      return { ...made.response, revision: p.revision, ...(made.sheet ? { image: { type: "image", mimeType: "image/png", data: made.sheet.toString("base64") } } : {}) };
+    }
+    case "agentPreviews": {
+      if (agent) throw new Error("Unknown editor operation");
+      if (!a.projectId || a.projectId !== store.project?.id) return [];
+      return (await listPreviews(store.directory)).map((r) => ({
+        id: r.id, start: r.start, end: r.end, createdAt: r.createdAt, client: r.client, label: r.label, revision: r.revision,
+        url: `nami-media://agent-preview/${r.projectId}/${r.id}.mp4`, thumb: `nami-media://agent-preview/${r.projectId}/${r.id}.jpg`,
+      }));
+    }
     case "agentApps":
       if (agent) throw new Error("Not available to agents");
       return agentApps();
@@ -3226,7 +3249,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     return frame?.image ? { ...resolved, image: frame.image } : resolved;
   }
   const { projectId: _target, summary, requestId: rawRequest, ...rest } = args;
-  const checking = method === "inspectFrame" || method === "reviewResult";
+  const checking = method === "inspectFrame" || method === "reviewResult" || method === "agentPreview";
   const before = { state: session.state, activity: session.activity };
   const writing = WRITE_METHODS.has(method);
   const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
@@ -3414,6 +3437,11 @@ app.whenReady().then(async () => {
         if(projectId!==store.project?.id) return new Response("Project not open",{status:404});
         const data=await evidenceImage(store.directory,id,kind);
         return new Response(new Uint8Array(data),{headers:{"content-type":"image/png","cache-control":"no-store"}});
+      }
+      if (u.hostname === "agent-preview") {
+        const [projectId, name] = u.pathname.slice(1).split("/");
+        if (projectId !== store.project?.id) return new Response("Project not open", { status: 404 });
+        return mediaResponse(previewFile(store.directory, decodeURIComponent(name || "")), request);
       }
       if (u.hostname === "publish") {
         const [projectId, ...rest] = u.pathname.slice(1).split("/");

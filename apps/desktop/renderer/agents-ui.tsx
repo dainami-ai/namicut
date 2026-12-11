@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import "./agents.css";
 
 /** One agent session as reported by the app. */
@@ -256,6 +257,7 @@ export function AgentsPanel({
           </div>
         </>
       )}
+      {projectId && <PreviewsSection projectId={projectId} send={send} />}
       <div className="agents-section">Other videos</div>
       {elsewhere.length ? (
         <div className="agents-card">
@@ -622,5 +624,135 @@ export function BesideNotice({ notice, send, onClose }: { notice: BesideNoticeEv
       {notice.undo && <button onClick={() => { void send("besideSet", { undo: true }); onClose(); }}>Undo</button>}
       <button className="beside-x" aria-label="Close" onClick={onClose}>✕</button>
     </div>
+  );
+}
+
+/** A small preview an agent made with editor_preview (video), as listed by the app. */
+type PreviewRow = { id: string; start: number; end: number; createdAt: string; client: string; label?: string; url: string; thumb: string };
+/** "0:06", or "0:06.5" between whole seconds. */
+function clock(us: number) {
+  const tenths = Math.round(us / 100_000), s = Math.floor(tenths / 10), rest = tenths % 10;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${rest ? "." + rest : ""}`;
+}
+const rangeText = (r: { start: number; end: number }) => `${clock(r.start)}–${clock(r.end)}`;
+
+/** Agents tab: small videos agents made for you to watch (newest first), each with Play. */
+function PreviewsSection({ projectId, send }: { projectId: string; send: Send }) {
+  const [rows, setRows] = useState<PreviewRow[]>([]);
+  const [all, setAll] = useState(false);
+  const [playing, setPlaying] = useState<PreviewRow | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => void send("agentPreviews", { projectId }).then((v) => live && setRows(Array.isArray(v) ? v : []));
+    read();
+    const off = window.nami.subscribe((e: any) => { if (e?.type === "agentPreviews" && e.projectId === projectId) read(); });
+    return () => { live = false; off(); };
+  }, [projectId]);
+  useEffect(() => setPlaying(null), [projectId]);
+  if (!rows.length) return null;
+  const listed = all ? rows : rows.slice(0, 3);
+  return (
+    <>
+      <div className="agents-section">
+        Previews
+        {rows.length > 3 && (
+          <button className="agents-link" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all (${rows.length})`}</button>
+        )}
+      </div>
+      <div className="agents-card">
+        {listed.map((r) => (
+          <div className="agent-item agent-preview-item" key={r.id}>
+            <img className="agent-preview-thumb" src={r.thumb} alt="" />
+            <div className="agent-item-text">
+              <strong title={r.label ? `${rangeText(r)} · ${r.label}` : rangeText(r)}>{rangeText(r)}{r.label ? ` · ${r.label}` : ""}</strong>
+              <small><span>{r.client} · {ago(r.createdAt)}</span></small>
+            </div>
+            <button onClick={() => setPlaying(r)} title="Play this preview over the video">Play</button>
+          </div>
+        ))}
+      </div>
+      {playing && <PreviewPlayer row={playing} onClose={() => setPlaying(null)} />}
+    </>
+  );
+}
+
+/** A small player over the video (Esc closes). Times are timeline times, like the editor's. */
+function PreviewPlayer({ row, onClose }: { row: PreviewRow; onClose: () => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [box, setBox] = useState<{ left: number; top: number; width: number } | null>(null);
+  const [t, setT] = useState(0);
+  const [paused, setPaused] = useState(true);
+  const length = (row.end - row.start) / 1e6;
+  // Sits over the editor's video picture and follows it when the window or panels resize.
+  useLayoutEffect(() => {
+    const target = document.querySelector(".viewer .stage") || document.querySelector(".viewer");
+    const place = () => {
+      const r = target?.getBoundingClientRect();
+      if (!r) return setBox({ left: window.innerWidth / 2 - 280, top: 80, width: 560 });
+      // 16:9 picture plus its 40 px title row and 44 px controls (and borders), kept inside the video area.
+      const chrome = 86, width = Math.max(300, Math.min(720, r.width - 32, ((r.height - 16 - chrome) * 16) / 9));
+      const height = (width * 9) / 16 + chrome;
+      setBox({ left: r.left + (r.width - width) / 2, top: Math.max(8, r.top + (r.height - height) / 2), width });
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    if (target) ro.observe(target);
+    window.addEventListener("resize", place);
+    return () => { ro.disconnect(); window.removeEventListener("resize", place); };
+  }, []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
+      else if (e.key === " " && !(e.target instanceof HTMLInputElement && e.target.type !== "range")) {
+        e.preventDefault(); e.stopPropagation();
+        const v = video.current;
+        if (v) v.paused ? void v.play() : v.pause();
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose]);
+  if (!box) return null;
+  const precise = (s: number) => {
+    const us = row.start + s * 1e6, tenths = Math.round(us / 100_000), whole = Math.floor(tenths / 10);
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}.${tenths % 10}`;
+  };
+  return createPortal(
+    <div className="agent-preview-player" style={{ left: box.left, top: box.top, width: box.width }} role="dialog" aria-label={`Preview ${rangeText(row)}`}>
+      <div className="agent-preview-head">
+        <AgentLogo name={row.client} />
+        <strong>Preview {rangeText(row)}</strong>
+        <span>· {row.client}</span>
+        <span className="agents-space" />
+        <button className="agent-preview-close" onClick={onClose} title="Close (Esc)" aria-label="Close preview">
+          <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
+      </div>
+      <video
+        ref={video}
+        src={row.url}
+        autoPlay
+        playsInline
+        onClick={() => { const v = video.current; if (v) v.paused ? void v.play() : v.pause(); }}
+        onTimeUpdate={(e) => setT(e.currentTarget.currentTime)}
+        onPlay={() => setPaused(false)}
+        onPause={() => setPaused(true)}
+      />
+      <div className="agent-preview-controls">
+        <button className="agent-preview-play" onClick={() => { const v = video.current; if (v) v.paused ? void v.play() : v.pause(); }} aria-label={paused ? "Play" : "Pause"}>
+          {paused ? <svg viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" /></svg> : <svg viewBox="0 0 16 16"><path d="M4.5 3.5h2.5v9H4.5zM9 3.5h2.5v9H9z" /></svg>}
+        </button>
+        <span className="agent-preview-time">{precise(t)}</span>
+        <input
+          type="range" min={0} max={length} step={0.04} value={Math.min(t, length)}
+          style={{ ["--fill" as string]: `${(Math.min(t, length) / length) * 100}%` }}
+          onChange={(e) => { const v = video.current; if (v) v.currentTime = Number(e.target.value); setT(Number(e.target.value)); }}
+          aria-label="Position in preview"
+        />
+        <span className="agent-preview-time">{precise(length)}</span>
+        <span className="agent-preview-quality">480p</span>
+      </div>
+    </div>,
+    document.body,
   );
 }

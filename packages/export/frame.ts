@@ -73,10 +73,14 @@ export async function composeFrame(
     temp: string;
     maxEdge?: number;
     chromePath?: string;
+    /** Compose at this width instead of the canvas size (previews draw small frames faster). */
+    width?: number;
   },
 ): Promise<Buffer> {
   const range = frameRange(project, time);
-  const settings = resolveOutput(project, { kind: "video", size: "original", fps: project.canvas.fps });
+  const settings = resolveOutput(project, options.width
+    ? { kind: "video", size: "custom", width: options.width, fps: project.canvas.fps }
+    : { kind: "video", size: "original", fps: project.canvas.fps });
   const p = structuredClone(project);
   p.canvas.width = settings.width;
   p.canvas.height = settings.height;
