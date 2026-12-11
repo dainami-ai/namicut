@@ -73,3 +73,6 @@
   .al-box.al-changed.al-gone { animation: al-fade-only 1.4s steps(1, end) both; }
 }
 @keyframes al-fade-only { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+.timeline .ruler .al-named-at-cursor:not(:hover) { width: auto !important; background: none; }
+.timeline .ruler .al-named-at-cursor:not(:hover) .al-ruler-text { display: none; }

@@ -693,7 +693,12 @@ function PreviewsSection({ projectId, send }: { projectId: string; send: Send })
   const renderAtProjectRate = async (row: PreviewRow) => {
     setRendering(true);
     try {
-      await send("agentPreview", { projectId, start: row.start, end: row.end, label: row.label, mode: "quality", show: ["video"] });
+      const result = await send("agentPreview", { projectId, start: row.start, end: row.end, label: row.label, mode: "quality", show: ["video"] });
+      if (result?.video?.previewId) {
+        const previews: PreviewRow[] = await send("agentPreviews", { projectId });
+        const next = previews.find(p => p.id === result.video.previewId);
+        if (next) setPlaying(current => current?.id === row.id ? next : current);
+      }
     } finally {
       setRendering(false);
     }
@@ -728,7 +733,7 @@ function PreviewsSection({ projectId, send }: { projectId: string; send: Send })
           </div>
         ))}
       </div>
-      {playing && <PreviewPlayer row={playing} onClose={() => setPlaying(null)}
+      {playing && <PreviewPlayer key={playing.id} row={playing} onClose={() => setPlaying(null)}
         renderAtProjectRate={playing.mode === "quick" ? () => void renderAtProjectRate(playing) : undefined} rendering={rendering} />}
     </>
   );

@@ -227,6 +227,7 @@ test("the app's undo takes back the user's own newest change while an agent keep
     await w.store.commit({ type: "patch", id: c.id, value: { rect: rect(0.3) } }, w.store.project!.revision);
     const codex = w.view(agent("Codex", "s2", "Agent keeps writing"));
     await codex.commit({ type: "patch", id: b.id, value: { rect: rect(0.2) } }, w.store.project!.revision);
+    assert.deepEqual(w.session().targetStep(USER, "undo"), { label: "Patch" });
     // ⌘Z with an out-of-date screen: still undoes the user's newest (clip c), not Codex's.
     await w.session().undoChanges(undefined, "undo", USER);
     await codex.commit({ type: "rename", name: "Agent again" }, w.store.project!.revision);
@@ -235,6 +236,8 @@ test("the app's undo takes back the user's own newest change while an agent keep
     assert.deepEqual(p.clips.find((x) => x.id === a.id)!.rect, a.rect);
     assert.deepEqual(p.clips.find((x) => x.id === c.id)!.rect, c.rect);
     assert.deepEqual(p.clips.find((x) => x.id === b.id)!.rect, rect(0.2));
+    assert.deepEqual(w.session().targetStep(USER, "redo"), { label: "Patch" });
+    assert.equal(w.session().pastSteps.length, w.session().past.length);
     // Redo puts back the most recent undo first.
     await w.session().undoChanges(undefined, "redo", USER);
     p = w.store.project!;

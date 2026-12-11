@@ -223,7 +223,7 @@ type Box = { key: string; phase: Light["phase"]; color: string; left: number; to
  * after the clip's title when it fits there and the ruler isn't already showing the name; otherwise it shows
  * on hover of the pin, or while the agent's name on the ruler is hovered or focused.
  */
-type Cursor = { id: string; color: string; tag: string; client: string; x: number; y: number; phase: Light["phase"]; pulse: number; tag_: "inline" | "hover"; tx: number; ty: number; spot: boolean };
+type Cursor = { id: string; color: string; tag: string; client: string; x: number; y: number; phase: Light["phase"]; pulse: number; tagMode: "inline" | "hover"; tx: number; ty: number; spot: boolean };
 const esc = (s: string) => CSS.escape(s);
 function laneFor(view: HTMLElement, trackId?: string) {
   if (trackId === "captions") return view.querySelector<HTMLElement>(".track-captions");
@@ -322,14 +322,7 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
       const us = (x: number) => Math.max(0, Math.round(((x - 144) / zoom) * 1e6));
       lastRange.set(l.sessionId, { projectId: l.projectId, start: us(Math.min(...own.map((b) => b.x0!))), end: us(Math.max(...own.map((b) => b.x0! + b.width))) });
     }
-    // Names already readable on the ruler (whole and on screen): the pointer doesn't repeat them.
     const v = el.getBoundingClientRect(), strip = el.querySelector(".timeline-scroll")?.getBoundingClientRect();
-    const onRuler = new Set<string>();
-    if (strip)
-      for (const n of el.querySelectorAll<HTMLElement>(".ruler .al-ruler-label.al-full")) {
-        const r = n.getBoundingClientRect();
-        if (r.left >= strip.left + 144 - 1 && r.right <= strip.right + 1) for (const id of (n.dataset.ids || "").split(" ")) onRuler.add(id);
-      }
     const cursors: Cursor[] = [], taken: { x: number; y: number; w: number }[] = [], pins: { x: number; y: number }[] = [];
     // Stable order (agent id), so a busy agent never pushes another's name around.
     for (const { r, l } of [...cursorLights].sort((a, b) => (a.r.id < b.r.id ? -1 : 1))) {
@@ -344,19 +337,25 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
       pins.push({ x, y: b.top });
       const inlineX = x + 8, inlineY = b.top + b.height / 2 - 9;
       const fits = !b.range && b.height >= 18 && inlineX + w <= b.left + b.width - 10 && !taken.some((t) => Math.abs(t.y - inlineY) < 18 && inlineX < t.x + t.w && t.x < inlineX + w);
-      const inline = fits && !onRuler.has(r.id);
+      const inline = fits && !!strip && x >= strip.left - v.left + 144 && inlineX + w <= strip.right - v.left;
       if (inline) taken.push({ x: inlineX, y: inlineY, w });
       // Hover/focus tag: above the pin, or below it when the pin is at the top of the lanes.
-      const above = b.top - v.top - (strip ? strip.top - v.top : 0) > 54;
+      const above = b.top - (strip ? strip.top - v.top : 0) > 54;
       cursors.push({
         id: r.id, color: agentColor(r.color ?? l.color), tag, client: r.client, x, y: b.top, phase: l.phase, pulse: l.key,
-        tag_: inline ? "inline" : "hover", tx: inline ? 8 : -6, ty: inline ? b.height / 2 - 9 : above ? -24 : 8, spot: spot.has(r.id),
+        tagMode: inline ? "inline" : "hover", tx: inline ? 8 : -6, ty: inline ? b.height / 2 - 9 : above ? -24 : 8, spot: spot.has(r.id),
       });
     }
     if (grew) queueMicrotask(bump);
     setView((old) => (!boxes.length && !cursors.length && !old.boxes.length && !old.cursors.length ? old : { boxes, cursors }));
   };
   useLayoutEffect(() => paint.current(), [ver, mine, cursorLights, zoom, project?.revision, rows]);
+  useLayoutEffect(() => {
+    const inline = new Set(view.cursors.filter(c => c.tagMode === "inline").map(c => c.id));
+    const labels = root.current?.parentElement?.querySelectorAll<HTMLElement>(".al-ruler-label.al-full") ?? [];
+    for (const label of labels) label.classList.toggle("al-named-at-cursor", !!label.dataset.ids?.split(" ").every(id => inline.has(id)));
+    return () => { for (const label of labels) label.classList.remove("al-named-at-cursor"); };
+  }, [view, on]);
   // Follow scrolling and resizing, but only while something is lit.
   const active = mine.length > 0 || cursorLights.length > 0;
   useEffect(() => {
@@ -390,7 +389,7 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
           style={{ left: b.left, top: b.top, width: b.width, height: b.height, "--al": b.color } as React.CSSProperties} />
       ))}
       {view.cursors.map((c) => (
-        <span key={c.id} className={`al-cursor al-${c.phase} al-tag-${c.tag_}${c.spot ? " al-spot" : ""}`}
+        <span key={c.id} className={`al-cursor al-${c.phase} al-tag-${c.tagMode}${c.spot ? " al-spot" : ""}`}
           style={{ transform: `translate(${Math.round(c.x)}px, ${Math.round(c.y)}px)`, "--al": c.color, "--tx": `${Math.round(c.tx)}px`, "--ty": `${Math.round(c.ty)}px` } as React.CSSProperties}>
           <svg key={c.pulse} viewBox="0 0 10 8"><path d="M1 1h8L5 7Z" /></svg>
           <span className="al-tag"><AgentLogo name={c.client} />{c.tag}</span>
