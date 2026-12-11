@@ -30,7 +30,7 @@
   -webkit-app-region: no-drag;
 }
 #root .app .window-pill.full-screen { padding: 0 3px; }
-#root .app .window-lights { display: block; width: 75px; height: 100%; flex: none; }
+#root .app .window-lights { display: block; width: 80px; height: 100%; flex: none; }
 #root .app .window-pill-divider { width: 1px; height: 18px; margin-right: 3px; background: #ffffff1f; flex: none; }
 #root .app .window-pill .pill-button {
   display: inline-flex;

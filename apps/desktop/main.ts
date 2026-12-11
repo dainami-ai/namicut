@@ -3548,7 +3548,7 @@ app.whenReady().then(async () => {
     backgroundColor: "#202020",
     titleBarStyle: "hiddenInset",
     // Centred inside the top bar's window pill (renderer: .window-pill, 38 px tall, centred on 58 px).
-    trafficLightPosition: { x: 24, y: 22 },
+    trafficLightPosition: { x: 21, y: 22 },
     icon: path.join(app.getAppPath(), "build/icon.png"),
     webPreferences: {
       backgroundThrottling:false,
