@@ -68,7 +68,10 @@ import { motionCsp } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { captureImport } from "../../packages/project-core/capture-take";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
-import { registerLocation } from "../../packages/project-core/project-locations";
+import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
+import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, noteTrashed, trashableFolder } from "../../packages/project-core/project-trash";
+import { isExportTerminal } from "../../packages/export/types";
+import { archiveChanges, unarchiveChanges } from "../../packages/project-core/home-types";
 import {
   resolveOutput,
   outputName,
@@ -645,6 +648,8 @@ exportJobs.onChange = () => { updates.refresh(); previews.pause("export", export
 function state(s: ProjectStore = store) {
   // Opening, showing or importing can change the shown project's heavy videos; this check is cheap otherwise.
   syncPreviews();
+  const undoStep = s.session?.targetStep(USER, "undo") ?? null;
+  const redoStep = s.session?.targetStep(USER, "redo") ?? null;
   return {
     project: s.snapshot(),
     /** Scenes in video order with their active take and timeline span (spans are null when not on the timeline). */
@@ -652,10 +657,11 @@ function state(s: ProjectStore = store) {
     workspace: s.root,
     projectDirectory: s.directory,
     waitingPublishReview: [...reviews.values()].some(r => r.projectId === s.project?.id && r.requestedBy === "agent" && r.status === "waiting"),
-    // ⌘Z undoes your own newest change (agents keep writing around you); agents' changes are undone from the Agents tab.
-    canUndo: !!s.session?.defaultTarget(USER, "undo"),
-    canRedo: !!s.session?.defaultTarget(USER, "redo"),
+    canUndo: !!undoStep, canRedo: !!redoStep,
+    undoStep, redoStep,
     capturing,
+    /** macOS hides the window buttons in full screen; the top-bar pill then shows only its icon button. */
+    fullScreen: !!win && !win.isDestroyed() && win.isFullScreen(),
     busy: s.busy,
     exportStatus,
     exportJobs: exportJobs.list(store.root),
@@ -729,6 +735,38 @@ function windowHelperPath() {
     : path.join(app.getAppPath(), "native/window-macos/bin/nami-window");
 }
 /** Recording blocks the screen and its project; other projects stay available to agents. */
+/** Why a project cannot be moved to the Trash right now, or "" when it can. */
+function trashBlocked(projectId: string) {
+  if (capturing && captureProject === projectId) return "Stop the recording first";
+  if (exportJobs.list(store.root).some((j) => j.projectId === projectId && !isExportTerminal(j.stage)))
+    return "Wait for its export to finish";
+  if (agents.projectSessions(projectId).some((s) => s.state === "editing" || s.state === "checking"))
+    return "An agent is editing this project";
+  if (store.sessions.find((s) => s.id === projectId)?.busy) return "Wait for the current operation to finish";
+  return "";
+}
+/**
+ * The user left a project they started from Home without adding anything: move its folder to
+ * the Trash quietly. Only this one project is checked; agent-made projects are never marked.
+ */
+async function dropEmptyDraft(projectId: string) {
+  if (!projectId || trashBlocked(projectId)) return false;
+  const session = store.sessions.find((s) => s.id === projectId);
+  if (!session) return false;
+  try {
+    if (!(await isEmptyDraft(session.directory, session.project))) return false;
+    const folder = await trashableFolder(store.root, session.directory, projectId, await discoverLocations(store.root));
+    store.forget(projectId);
+    // Keep it out of the list (the registry still names it) unless the folder is put back.
+    await noteTrashed(store.root, projectId, path.relative(store.root, folder));
+    await shell.trashItem(folder);
+    store.onChange();
+    return true;
+  } catch (e) {
+    console.warn("Kept an empty draft:", e);
+    return false;
+  }
+}
 function ensureIdle(s: ProjectStore = store, agent = false) {
   if ((capturing && (!agent || s.project?.id === captureProject)) || s.busy)
     throw new Error("Finish the current recording or operation first");
@@ -1631,7 +1669,9 @@ async function dispatch(
       await store.exclusive(() =>
         registerLocation(store.root, p.id, dir, true),
       );
+      const left = store.displayedId;
       await store.open(p.id);
+      if (left !== p.id) await dropEmptyDraft(left);
       return state(store);
     }
     case "chooseProjectParent": {
@@ -2317,6 +2357,23 @@ async function dispatch(
         await shell.openPath(dir);
         return state(store);
       }
+      if (a.type === "archive" || a.type === "unarchive") {
+        const draft = await readDraft(dir);
+        await saveDraft(dir, a.type === "archive" ? archiveChanges(draft) : unarchiveChanges(draft), draft.version);
+        store.onChange();
+        return state(store);
+      }
+      if (a.type === "trash") {
+        const blocked = trashBlocked(a.id);
+        if (blocked) throw new Error(blocked);
+        const folder = await trashableFolder(store.root, dir, a.id, await discoverLocations(store.root));
+        // The open project closes first (the app shows Home), then its folder goes to the Trash.
+        store.forget(a.id);
+        await noteTrashed(store.root, a.id, path.relative(store.root, folder));
+        await shell.trashItem(folder);
+        store.onChange();
+        return state(store);
+      }
       if (a.type !== "rename") throw new Error("Unknown project action");
       const open = ui.sessions.find((s) => s.id === a.id);
       if (open)
@@ -2345,7 +2402,10 @@ async function dispatch(
       return state(store);
     }
     case "projects":
-      return store.list();
+      // Empty drafts stay out of every list until they hold something. `blocked` says why Trash is off.
+      return (await store.list())
+        .filter((row: any) => !row.draft)
+        .map((row) => ({ ...row, blocked: trashBlocked(row.id) || undefined }));
     case "workspace": {
       if (agent) throw new Error("Choose a workspace in the app");
       ensureIdle(store, agent);
@@ -2366,16 +2426,28 @@ async function dispatch(
       });
       return state(store);
     }
-    case "create":
+    case "create": {
       ensureIdle(store, agent);
+      const left = store.displayedId;
       await store.create(
-        String(a.name || "Untitled video"),
+        String(a.name || DEFAULT_PROJECT_NAME),
         agent ? undefined : a.parent,
       );
+      // Started from Home: a draft until the user adds something or renames it.
+      if (!agent) await markDraft(store.directory);
+      if (!agent) await dropEmptyDraft(left);
       return state(store);
-    case "open":
+    }
+    case "open": {
       ensureIdle(store, agent);
+      const left = store.displayedId;
       await store.open(a.id);
+      if (!agent && left !== a.id) await dropEmptyDraft(left);
+      return state(store);
+    }
+    case "leaveProject":
+      if (agent) throw new Error("Only the app leaves a project");
+      await dropEmptyDraft(String(a.id || ""));
       return state(store);
     case "edit": {
       ensureIdle(store, agent);
@@ -3685,7 +3757,8 @@ app.whenReady().then(async () => {
     title: "NamiCut",
     backgroundColor: "#202020",
     titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 18, y: 20 },
+    // Centred inside the top bar's window pill (renderer: .window-pill, 38 px tall, centred on 58 px).
+    trafficLightPosition: { x: 21, y: 22 },
     icon: path.join(app.getAppPath(), "build/icon.png"),
     webPreferences: {
       backgroundThrottling:false,
@@ -3703,6 +3776,8 @@ app.whenReady().then(async () => {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.on("enter-full-screen", () => store.onChange());
+  win.on("leave-full-screen", () => store.onChange());
   // Only full screen (Publish/Library/Page videos' ⤢ and the editor's full screen video); everything else stays denied.
   win.webContents.session.setPermissionRequestHandler((_w, permission, cb) =>
     cb(allowPagePermission(permission)),
@@ -3796,7 +3871,15 @@ app.whenReady().then(async () => {
 });
 app.on("window-all-closed", () => app.quit());
 let exportQuitApproved=false,exportQuitPrompt=false;
+let draftChecked = false;
 app.on("before-quit", (event) => {
+  // Quitting also leaves the open project: drop it if it is still an empty draft.
+  if (!draftChecked && store.displayedId && !capturing) {
+    event.preventDefault();
+    draftChecked = true;
+    void dropEmptyDraft(store.displayedId).finally(() => app.quit());
+    return;
+  }
   if(exportJobs.hasActive()&&!exportQuitApproved){event.preventDefault();if(exportQuitPrompt)return;exportQuitPrompt=true;void dialog.showMessageBox(win,{type:"question",message:"Exports are still running",detail:"Quitting stops local exports. You can retry interrupted jobs next time.",buttons:["Keep app open","Quit and stop exports"],defaultId:0,cancelId:0}).then(async answer=>{if(answer.response===1){await exportJobs.shutdown();exportQuitApproved=true;app.quit();}}).finally(()=>{exportQuitPrompt=false;});return;}
 
   if (!capturing) {

@@ -30,6 +30,8 @@ import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
+import { TrashDialog } from "./project-menu";
+import { Brand, PillIcon, TopbarName, WindowPill } from "./topbar";
 import { WorkspaceHome, type ProjectRow } from "./workspace-home";
 import "./delivery-home.css";
 import { ProjectOverview } from "./project-overview";
@@ -102,6 +104,7 @@ import "./review.css";
 import "./panel-controls.css";
 import "./editor-layout.css";
 import "./media-flow.css";
+import "./controls.css";
 import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, type RippleSpan } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
@@ -136,6 +139,9 @@ type State = {
   canUndo: boolean;
   canRedo: boolean;
   capturing: boolean;
+  fullScreen?: boolean;
+  undoStep?: { label: string; agent?: string } | null;
+  redoStep?: { label: string; agent?: string } | null;
   busy: string;
   mcpEnabled: boolean;
   mcpCommand: string;
@@ -373,6 +379,7 @@ function App() {
   const [redoTarget, setRedoTarget] = useState("");
   const [replaced, setReplaced] = useState(false);
   const starting = useRef(false);
+  const recordFromHome = useRef(false);
   const overview = projectTab !== "edit";
   function showTab(next: ProjectTab, id = stateRef.current.project?.id) {
     if (id) tabMemory.current.set(id, next);
@@ -506,6 +513,25 @@ function App() {
   // slot and the video shrinks; extra tools move into ⋯ menus. Text keeps its size.
   const narrow = windowWidth < 1100;
   const tight = windowWidth < 860;
+  // Home sidebar: hidden completely or shown (remembered). Below 860 px it opens over the content.
+  const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem("projectsCollapsed") === "true");
+  const [sidebarOverlay, setSidebarOverlay] = useState(false);
+  const sidebarOpen = tight ? sidebarOverlay : !sidebarHidden;
+  function toggleSidebar() {
+    if (tight) return setSidebarOverlay((v) => !v);
+    const next = !sidebarHidden;
+    setSidebarHidden(next);
+    localStorage.setItem("projectsCollapsed", String(next));
+  }
+  useEffect(() => { if (!tight) setSidebarOverlay(false); }, [tight]);
+  const [homeFolder, setHomeFolder] = useState<{ id: string; name: string; projectIds: string[] } | null>(null);
+  const [homeStage, setHomeStage] = useState("All stages");
+  const [newMenu, setNewMenu] = useState(false);
+  const [sidebarSearch, setSidebarSearch] = useState(false);
+  function showSidebar() {
+    if (tight) setSidebarOverlay(true);
+    else if (sidebarHidden) { setSidebarHidden(false); localStorage.setItem("projectsCollapsed", "false"); }
+  }
   const [drawer, setDrawer] = useState(false);
   const [narrowTranscript, setNarrowTranscript] = useState(false);
   // ⤢ on a box (video, side panel, transcript) makes it fill the editor; press again to restore.
@@ -729,7 +755,15 @@ function App() {
     : id === "layout" && !hasVisualClips ? "Needs a screen or camera clip on the timeline. Click to see how to add one."
     : id === "zoom" && !hasScreenClips ? "Needs a screen recording on the timeline. Click to see how to add one."
     : undefined;
-  const [railTip, setRailTip] = useState<{ x: number; y: number; bottom?: number; label: string; key: string; text: string } | null>(null);
+  const [railTip, setRailTip] = useState<{ x: number; y: number; bottom?: number; centre?: boolean; label: string; key: string; text: string } | null>(null);
+  const railTipRef = useRef<HTMLDivElement>(null);
+  // Above/below tips sit centred on their control; they shift only as far as needed to stay 8 px inside the window.
+  useLayoutEffect(() => {
+    const el = railTipRef.current;
+    if (!el || !railTip?.centre) return;
+    const w = el.offsetWidth;
+    el.style.left = `${Math.round(Math.max(8, Math.min(railTip.x - w / 2, innerWidth - w - 8)))}px`;
+  }, [railTip]);
   // One tooltip look for the rail and every [data-tip] control: name, key, one line.
   useEffect(() => {
     let shown: Element | null = null;
@@ -741,7 +775,7 @@ function App() {
       // Beside (rail), below (top of the window) or above by its bottom edge, so a 2-line tip never covers its own control.
       const r = el.getBoundingClientRect(), below = r.top < 120, side = el.dataset.tipSide === "right";
       setRailTip({
-        x: Math.round(side ? r.right + 8 : Math.min(r.left, innerWidth - 280)),
+        x: Math.round(side ? r.right + 8 : r.left + r.width / 2), centre: !side,
         y: Math.round(side ? r.top + r.height / 2 - 18 : below ? r.bottom + 6 : 0),
         bottom: side || below ? undefined : Math.round(innerHeight - r.top + 6),
         label: el.dataset.tip!, key: el.dataset.keys || "", text: el.dataset.more || "",
@@ -1567,6 +1601,38 @@ function App() {
     markRange?.start,
     markRange?.end,
   ]);
+  // Project actions (menus on cards, sidebar rows and the top-bar name) refresh the lists after.
+  const [trashing, setTrashing] = useState<{ id: string; name: string } | null>(null);
+  async function projectSend(method: string, args: any = {}) {
+    const value = await send(method, args);
+    if (method === "projectAction") setProjects((await send("projects")) || []);
+    return value;
+  }
+  async function trashProject(id: string) {
+    // The open project closes first: go Home, then its folder goes to the Trash.
+    if (stateRef.current.project?.id === id) {
+      setHome(true);
+      setPlaying(false);
+    }
+    await projectSend("projectAction", { type: "trash", id });
+  }
+  // Home shortcuts: ⌘N New video, ⌘K search projects, ⌘\ hide or show the sidebar.
+  useEffect(() => {
+    if (!home) return;
+    const key = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.altKey || e.ctrlKey || document.querySelector(".modal-backdrop")) return;
+      const k = e.key.toLowerCase();
+      if (k === "\\") { e.preventDefault(); toggleSidebar(); }
+      else if (k === "k") { e.preventDefault(); showSidebar(); setSidebarSearch(true); }
+      else if (k === "n" && !e.shiftKey && state.workspace) { e.preventDefault(); showSidebar(); setNewMenu(true); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  // Going Home leaves the open project; an empty draft started from Home is dropped then.
+  useEffect(() => {
+    if (home && p?.id) void send("leaveProject", { id: p.id });
+  }, [home]);
   useEffect(() => {
     if (state.workspace)
       void send("projects").then((v) => setProjects(v || []));
@@ -1587,8 +1653,14 @@ function App() {
       if (folderId) await send("organize", { type: "moveProject", id: v.project.id, parentId: folderId });
       showTab(kind === "page" ? "page" : "edit", v.project.id);
       setHome(false);
+      recordFromHome.current = kind === "record";
       if (kind === "record") openRecord();
-      if (kind === "import") await send("import", { revision: v.project.revision });
+      if (kind === "import") {
+        const after = await send("import", { revision: v.project.revision });
+        // Cancelled the file picker: nothing was made, so go back to Home (the draft is dropped).
+        if (!after?.project?.assets?.some((a: any) => !Object.values(after.project.canvas?.wallpaperSet?.assets ?? {}).includes(a.id)))
+          setHome(true);
+      }
       await send("projects");
     } finally { starting.current = false; }
   }
@@ -1597,7 +1669,7 @@ function App() {
   }, [record]);
   return (
     <div
-      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (narrow ? " narrow" : "") + (tight ? " tight" : "")}
+      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (home ? " home-frame" : "") + (home && sidebarOpen && !tight ? " sb-docked" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (narrow ? " narrow" : "") + (tight ? " tight" : "")}
       style={
         {
           "--left-width": leftWidth + "px",
@@ -1624,6 +1696,16 @@ function App() {
           openClip={openClipSection}
         />
       }</LiveTime>)}
+      {trashing && (
+        <TrashDialog
+          name={trashing.name}
+          onCancel={() => setTrashing(null)}
+          onConfirm={async () => {
+            await trashProject(trashing.id);
+            setTrashing(null);
+          }}
+        />
+      )}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
@@ -1695,29 +1777,40 @@ function App() {
           </section>
         </div>
       )}
-      <header className="topbar">
-        <div className="brand">
-          <img src="./brand-mark.svg" alt="" />
-          <span>
-            NamiCut
-          </span>
+      <header className={`topbar ${home ? "is-home" : "is-project"}`}>
+        <div className="tb-left">
+          {(!home || !sidebarOpen || tight) && (
+            <WindowPill fullScreen={!!state.fullScreen}>
+              {home ? (
+                <button className="pill-button" aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+                  data-tip={sidebarOpen ? "Hide sidebar" : "Show sidebar"} data-keys="⌘\\" onClick={toggleSidebar}>
+                  <PillIcon name="sidebar" />
+                </button>
+              ) : (
+                <button className="pill-button" aria-label="All projects" data-tip="All projects" disabled={busy}
+                  onClick={() => { setHome(true); setPlaying(false); }}>
+                  <PillIcon name="back" />
+                </button>
+              )}
+            </WindowPill>
+          )}
+          {!home && p && (
+            <TopbarName key={p.id} busy={busy} send={projectSend}
+              project={{ id: p.id, name: p.name, stage: projects.find((row) => row.id === p.id)?.stage, blocked: projects.find((row) => row.id === p.id)?.blocked }}
+              onRename={(name) => void projectSend("projectAction", { type: "rename", id: p.id, name })}
+              onTrash={() => setTrashing({ id: p.id, name: p.name })} />
+          )}
         </div>
-        {!home && <button
-          className="home-button"
-          disabled={busy}
-          onClick={() => {
-            setHome(true);
-            setPlaying(false);
-          }}
-        >
-          Projects
-        </button>}
-        {!home && p && <ProjectTitle key={p.id + projectTab} name={p.name} disabled={busy}
-          onSave={name => void send("projectAction", {type:"rename", id:p.id, name})} />}
-        <div
-          className="top-actions"
-          style={{ visibility: home ? "hidden" : undefined }}
-        >
+        <div className="tb-center">
+          {home ? <Brand /> : p && (
+            <div className="project-view-tabs">
+              {(["page", "edit", "publish"] as const).map(t => <button key={t} className={projectTab === t ? "active" : ""} aria-pressed={projectTab === t} onClick={() => showTab(t)}>
+                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}{t === "publish" && delivery.exports.length > 0 && <small>{delivery.exports.length}</small>}
+              </button>)}
+            </div>
+          )}
+        </div>
+        <div className="tb-right">
           {state.busy && (
             <span className="saved" role="status">{state.busy}</span>
           )}
@@ -1725,9 +1818,9 @@ function App() {
           {p && !home && !overview && !record && (
             <div className="view-more panels-menu">
               <button className="home-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={panelsMenu}
-                data-tip="Show or hide panels" data-more="Transcript, side panel and timeline"
+                data-tip={narrow ? "Panels" : "Show or hide panels"} data-more={narrow ? undefined : "Transcript, side panel and timeline"}
                 onClick={() => setPanelsMenu(!panelsMenu)}>
-                <Icon name="panels" size={14} /><span>Panels</span>
+                <Icon name="panels" size={14} /><span className="tb-label">Panels</span>
                 <svg className="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m3 4.5 3 3 3-3" /></svg>
               </button>
               {panelsMenu && (() => {
@@ -1753,75 +1846,59 @@ function App() {
               })()}
             </div>
           )}
-          {p && (
-            <div className="project-view-tabs">
-              {(["page", "edit", "publish"] as const).map(t => <button key={t} className={projectTab === t ? "active" : ""} aria-pressed={projectTab === t} onClick={() => showTab(t)}>
-                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}{t === "publish" && delivery.exports.length > 0 && <small> {delivery.exports.length}</small>}
-              </button>)}
-            </div>
+          {!home && p && (
+            <>
+              <button className="tb-icon" onClick={() => send("history", { direction: "undo", revision: p?.revision })}
+                disabled={!state.canUndo || busy} aria-label="Undo"
+                data-tip={state.canUndo && state.undoStep ? `Undo ${state.undoStep.label}` : state.canUndo ? "Undo" : "Nothing to undo"}
+                data-keys="⌘Z" data-more={state.canUndo && state.undoStep?.agent ? `by ${state.undoStep.agent}` : undefined}>
+                <Icon name="undo" />
+              </button>
+              <button className="tb-icon" onClick={() => send("history", { direction: "redo", revision: p?.revision })}
+                disabled={!state.canRedo || busy} aria-label="Redo"
+                data-tip={state.canRedo && state.redoStep ? `Redo ${state.redoStep.label}` : state.canRedo ? "Redo" : "Nothing to redo"}
+                data-keys="⇧⌘Z" data-more={state.canRedo && state.redoStep?.agent ? `by ${state.redoStep.agent}` : undefined}>
+                <span className="flip"><Icon name="undo" /></span>
+              </button>
+              <button className="topbar-record" disabled={busy} aria-label="Record" data-tip={tight ? "Record" : undefined}
+                title={tight ? undefined : "Record screen, camera, or both"} onClick={() => openRecord()}>
+                <i aria-hidden="true" /><span className="tb-label">Record</span>
+              </button>
+            </>
           )}
-          <button
-            onClick={() =>
-              send("history", { direction: "undo", revision: p?.revision })
-            }
-            disabled={!state.canUndo || busy}
-            aria-label="Undo" data-tip="Undo" data-keys="⌘Z" data-more={lastChange ? `“${lastChange.summary}” (${lastChange.author.kind === "agent" ? lastChange.author.client : "you"})` : undefined}
-          >
-            <Icon name="undo" />
-          </button>
-          <button
-            onClick={() =>
-              send("history", { direction: "redo", revision: p?.revision })
-            }
-            disabled={!state.canRedo || busy}
-            aria-label="Redo" data-tip="Redo" data-keys="⇧⌘Z"
-          >
-            <span className="flip">
-              <Icon name="undo" />
-            </span>
-          </button>
-          {tight && p && !home && (
-            <div className="view-more">
-              <button aria-label="More" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}>⋯</button>
-              {viewMenu && (
-                <div className="view-more-menu" role="menu" onMouseLeave={() => setViewMenu(false)}>
-                  {(["page", "edit", "publish"] as const).map(t => <button key={t} role="menuitemradio" aria-checked={projectTab === t} onClick={() => {showTab(t); setViewMenu(false);}}>{t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}</button>)}
-                  <hr />
-                  <button role="menuitem" disabled={!state.canRedo || busy} onClick={() => { setViewMenu(false); void send("history", { direction: "redo", revision: p?.revision }); }}>Redo</button>
-                </div>
-              )}
-            </div>
-          )}
+          <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
         </div>
-        {p && !home && (
-          <button className="topbar-record" disabled={busy} title="Record screen, camera, or both"
-            onClick={() => openRecord()}>
-            <i aria-hidden="true" />Record
-          </button>
-        )}
-        <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
       </header>
       <div className="workspace-shell">
         {(home || overview) && (
           <ProjectNavigation
             workspace={state.workspace}
-            projects={projects}
+            projects={projects.filter((row) => row.stage !== "Archived")}
             agents={state.agents || []}
             current={home ? undefined : p?.id}
             busy={busy}
-            send={send}
+            send={projectSend}
             onOpen={async (id) => {
               setPlaying(false);
               enterProject(await send("open", { id }));
             }}
-            onNew={(folderId) => beginNew("edit", folderId || null)}
-            onHome={() => {
-              setHome(true);
-              setPlaying(false);
-            }}
-            onWorkspace={chooseWorkspace}
+            onNew={(kind, folderId) => beginNew(kind, folderId || null)}
             onSettings={() => setShowSettings(true)}
-            narrow={narrow}
+            open={sidebarOpen && (home || !tight)}
+            overlay={tight}
+            onToggle={toggleSidebar}
+            withPill={home}
+            fullScreen={!!state.fullScreen}
+            folderId={homeFolder?.id ?? null}
+            onFolder={(folder) => { setHomeFolder(folder); if (folder && homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
+            archivedCount={projects.filter((row) => row.stage === "Archived").length}
+            archived={home && homeStage === "Archived"}
+            onArchived={() => { setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
+            onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
+            newMenu={newMenu}
+            setNewMenu={setNewMenu}
+            searching={sidebarSearch}
+            setSearching={setSidebarSearch}
           />
         )}
         <div className={"document-area" + (layout.timeline ? "" : " timeline-hidden")}>
@@ -1884,9 +1961,13 @@ function App() {
               open={async (id) => {
                 enterProject(await send("open", { id }));
               }}
-              rename={(id, name) =>
-                send("projectAction", { type: "rename", id, name })
-              }
+              rename={(id, name) => projectSend("projectAction", { type: "rename", id, name })}
+              send={projectSend}
+              onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
+              stage={homeStage}
+              setStage={setHomeStage}
+              folder={homeFolder}
+              clearFolder={() => setHomeFolder(null)}
             />
           )}
           {!home && overview && p && (
@@ -1958,7 +2039,7 @@ function App() {
               </button>
             </nav>
             {railTip && (
-              <div className="rail-tip" role="tooltip" style={railTip.bottom !== undefined ? { left: railTip.x, bottom: railTip.bottom } : { left: railTip.x, top: railTip.y }}>
+              <div ref={railTipRef} className="rail-tip" role="tooltip" style={railTip.bottom !== undefined ? { left: railTip.centre ? 0 : railTip.x, bottom: railTip.bottom } : { left: railTip.centre ? 0 : railTip.x, top: railTip.y }}>
                 <b>{railTip.label}</b>{railTip.key && railTip.key.split(" ").map((k) => <React.Fragment key={k}> <kbd>{k}</kbd></React.Fragment>)}
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
@@ -3225,7 +3306,12 @@ function App() {
           page={editorPage}
           review={reviewTake}
           replaced={replaced}
-          close={() => { setRecord(false); setReviewTake(""); }}
+          close={() => {
+            setRecord(false); setReviewTake("");
+            // Closed a recording started from Home before recording anything: back to Home.
+            if (recordFromHome.current && !p?.takes.length) setHome(true);
+            recordFromHome.current = false;
+          }}
           edit={edit}
           start={async (config) => {
             setCountdown(3);

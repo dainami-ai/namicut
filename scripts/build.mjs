@@ -72,6 +72,7 @@ await copyFile("scripts/transcribe.py", "dist/transcribe.py");
 
 await cp("assets/wallpapers", "dist/wallpapers", { recursive: true });
 await cp("assets/agents", "dist/agents", { recursive: true });
+await cp("assets/start", "dist/start", { recursive: true });
 await copyFile("node_modules/@hyperframes/core/dist/hyperframe.runtime.iife.js", "dist/hyperframes.runtime.js");
 await mkdir("dist/licenses", { recursive: true });
 await copyFile("node_modules/@hyperframes/player/LICENSE", "dist/licenses/hyperframes-player.txt");

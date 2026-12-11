@@ -3,6 +3,7 @@ import { STAGES } from "../../../packages/project-core/home-types";
 import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
 import "./publish-pack.css";
 import { AppIcon } from "./app-logos";
+import { ActionIcon, ProjectMenu, type MenuAnchor } from "./project-menu";
 export type ProjectRow = {
   id: string;
   name: string;
@@ -20,6 +21,8 @@ export type ProjectRow = {
   hasFinal?: boolean;
   /** Derived from post records: Scheduled beats Posted. The stage itself never changes. */
   publish?: { state: "Scheduled" | "Posted" | null; apps: { app: string; live: boolean }[] };
+  /** Why Move to Trash is off right now (recording, exporting or an agent editing). */
+  blocked?: string;
 };
 export function WorkspaceHome({
   agents = [],
@@ -31,6 +34,12 @@ export function WorkspaceHome({
   chooseWorkspace, location, chooseLocation, clearLocation,
   rename,
   openFolder,
+  send,
+  onTrash,
+  stage,
+  setStage,
+  folder,
+  clearFolder,
 }: {
   agents?: AgentRow[];
   workspace: string;
@@ -42,9 +51,16 @@ export function WorkspaceHome({
   location: string; chooseLocation: () => void; clearLocation: () => void;
   rename: (id: string, name: string) => Promise<any>;
   openFolder: (id?: string) => void;
+  send: (m: string, a?: any) => Promise<any>;
+  onTrash: (project: ProjectRow) => void;
+  stage: string;
+  setStage: (stage: string) => void;
+  /** The sidebar folder being shown, or null for every project. */
+  folder: { id: string; name: string; projectIds: string[] } | null;
+  clearFolder: () => void;
 }) {
+  const [menu, setMenu] = useState<{ project: ProjectRow; anchor: MenuAnchor } | null>(null);
   const [search, setSearch] = useState(""),
-    [stage, setStage] = useState("All stages"),
     [view, setView] = useState("grid"),
     [sort, setSort] = useState("recent"),
     [editing, setEditing] = useState(""),
@@ -53,7 +69,9 @@ export function WorkspaceHome({
     .filter(
       (p) =>
         p.name.toLowerCase().includes(search.toLowerCase()) &&
-        (stage === "All stages" || (stage === "Scheduled" || stage === "Posted" ? p.publish?.state === stage : p.stage === stage)),
+        (!folder || stage === "Archived" || folder.projectIds.includes(p.id)) &&
+        // Archived projects only show under the Archived filter.
+        (stage === "All stages" ? p.stage !== "Archived" : stage === "Scheduled" || stage === "Posted" ? p.publish?.state === stage && p.stage !== "Archived" : p.stage === stage),
     )
     .sort((a, b) =>
       sort === "name"
@@ -68,32 +86,42 @@ export function WorkspaceHome({
           <p className="file-path" title={workspace}>
             {workspace || "Choose where your projects live."}
           </p>
+          {location && (
+            <p className="file-path home-location" title={location}>
+              New projects go to {location} · <button onClick={clearLocation}>Use default</button>
+            </p>
+          )}
         </div>
-        <button disabled={busy} onClick={chooseWorkspace}>
-          {workspace ? "Change workspace" : "Choose workspace"}
-        </button>
+        <div className="workspace-home-actions">
+          <button disabled={busy || !workspace} onClick={chooseLocation}>Choose project location…</button>
+          <button disabled={busy} onClick={chooseWorkspace}>
+            {workspace ? "Change workspace" : "Choose workspace"}
+          </button>
+        </div>
       </div>
-      <div className="home-start-actions">
-        <button disabled={busy} onClick={() => create("record")}>
-          <span>◉</span>
-          <strong>New recording</strong>
-        </button>
-        <button disabled={busy} onClick={() => create("import")}>
-          <span>＋</span>
-          <strong>Import video</strong>
-        </button>
-        <button disabled={busy} onClick={() => create("page")}>
-          <span>▤</span>
-          <strong>Plan on Page</strong>
-        </button>
-      </div>
-      <div className="flow-location">
-        <button disabled={busy || !workspace} onClick={chooseLocation}>Choose project location…</button>
-        {location && <><span className="file-path">{location}</span><button onClick={clearLocation}>Use default</button></>}
+      <div className="home-start-actions start-cards">
+        {([
+          ["record", "rec", "New recording", "Screen, camera, or both"],
+          ["import", "imp", "Import video", "Bring in footage to edit"],
+          ["page", "page", "Plan on Page", "Script and notes for agents"],
+        ] as const).map(([intent, pic, title, hint]) => (
+          <button key={intent} className="start-card" disabled={busy || !workspace} onClick={() => create(intent)}>
+            <span className="start-card-pic"><img src={`./start/start-${pic}.webp`} alt="" draggable={false} /></span>
+            <strong>{title}</strong>
+            <small>{hint}</small>
+          </button>
+        ))}
       </div>
       <div className="home-library-toolbar">
         <h2>
-          Projects <span>{projects.length}</span>
+          {folder && stage !== "Archived" ? (
+            <span className="home-crumb">
+              <button onClick={clearFolder}>Projects</button>
+              <i aria-hidden="true">›</i>
+              <span className="home-crumb-folder" title={folder.name}>{folder.name}</span>
+            </span>
+          ) : stage === "Archived" ? "Archived" : "Projects"}
+          <span className="count-pill">{rows.length}</span>
         </h2>
         <button disabled={!workspace || busy} onClick={() => openFolder()}>
           Open folder…
@@ -130,19 +158,24 @@ export function WorkspaceHome({
           className={view === "grid" ? "active" : ""}
           onClick={() => setView("grid")}
         >
-          ▦
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" /></svg>
         </button>
         <button
           aria-label="List view"
           className={view === "list" ? "active" : ""}
           onClick={() => setView("list")}
         >
-          ☰
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>
         </button>
       </div>
       <div className={`home-projects ${view}`}>
         {rows.map((p) => (
-          <article className="home-project-card" key={p.id}>
+          <article className="home-project-card" key={p.id}
+            onContextMenu={(e) => {
+              if (busy || (e.target as HTMLElement).closest("input")) return;
+              e.preventDefault();
+              setMenu({ project: p, anchor: { x: e.clientX, y: e.clientY } });
+            }}>
             <button
               className="home-project-cover"
               disabled={busy || !!p.unavailable}
@@ -179,6 +212,8 @@ export function WorkspaceHome({
                   maxLength={120}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  onBlur={() => setEditing("")}
+                  onFocus={(e) => e.target.select()}
                   onKeyDown={async (e) => {
                     if (e.key === "Escape") setEditing("");
                     if (e.key === "Enter" && name.trim()) {
@@ -196,15 +231,18 @@ export function WorkspaceHome({
                     {p.name}
                   </button>
                   <button
-                    disabled={busy || !!p.unavailable}
-                    aria-label={`Rename ${p.name}`}
-                    title="Rename"
-                    onClick={() => {
-                      setName(p.name);
-                      setEditing(p.id);
+                    className={`home-project-more ${menu?.project.id === p.id ? "on" : ""}`}
+                    aria-label={`More actions for ${p.name}`}
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.project.id === p.id}
+                    title="More"
+                    disabled={busy}
+                    onClick={(e) => {
+                      if (menu?.project.id === p.id) return setMenu(null);
+                      setMenu({ project: p, anchor: { rect: e.currentTarget.getBoundingClientRect(), align: "right" } });
                     }}
                   >
-                    ✎
+                    <ActionIcon name="more" size={16} />
                   </button>
                 </div>
               )}
@@ -223,9 +261,6 @@ export function WorkspaceHome({
               {p.unavailable && (
                 <button onClick={() => openFolder(p.id)}>Locate folder…</button>
               )}
-              <span className="home-project-location" title={p.directory}>
-                {p.directory}
-              </span>
               {p.updatedAt && (
                 <small>
                   Edited{" "}
@@ -239,6 +274,20 @@ export function WorkspaceHome({
           </article>
         ))}
       </div>
+      {menu && (
+        <ProjectMenu
+          project={menu.project}
+          anchor={menu.anchor}
+          busy={busy}
+          send={send}
+          onClose={() => setMenu(null)}
+          onRename={() => {
+            setName(menu.project.name);
+            setEditing(menu.project.id);
+          }}
+          onTrash={() => onTrash(menu.project)}
+        />
+      )}
       {!rows.length && (
         <div className="home-empty-state">
           <span>▣</span>

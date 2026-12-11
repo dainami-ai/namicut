@@ -8,6 +8,8 @@ import { readMaterials } from "./materials";
 import { readDelivery } from "./delivery";
 import { discoverLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
+import { isEmptyDraft, readTrashed } from "./project-trash";
+import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
 import { publishState } from "./posts";
 import { markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
@@ -203,6 +205,9 @@ export class ProjectSession {
   takeovers: Takeover[] = [];
   /** Changes the plain history undid, newest last, so its redo marks the right one. */
   private redoTargets: string[] = [];
+  /** What each past/future entry undoes, kept beside it (the change log is never read for this). */
+  pastSteps: UndoStep[] = [];
+  futureSteps: UndoStep[] = [];
   busy = "";
   lastUsed = Date.now();
   private tail: Promise<unknown> = Promise.resolve();
@@ -250,9 +255,11 @@ export class ProjectSession {
       if (next === before) return this.snapshot();
       await this.persist(next);
       this.past.push(before);
-      if (this.past.length > 100) this.past.shift();
+      this.pastSteps.push(undoStep(command, before, next, meta));
+      if (this.past.length > 100) { this.past.shift(); this.pastSteps.shift(); }
       this.future = [];
       this.redoTargets = [];
+      this.futureSteps = [];
       this.project = next;
       this.workspace.changed(this, { kind: "commit", command: command.type, revision: next.revision, meta });
       return this.snapshot();
@@ -278,6 +285,9 @@ export class ProjectSession {
       if (direction === "undo" && target) this.redoTargets.push(target);
       from.pop();
       to.push(this.project);
+      const [stepsFrom, stepsTo] = direction === "undo" ? [this.pastSteps, this.futureSteps] : [this.futureSteps, this.pastSteps];
+      const step = stepsFrom.pop();
+      if (step) stepsTo.push(step);
       this.project = p;
       this.workspace.changed(this, { kind: direction, revision: p.revision, meta, ...(target ? { action: direction, targets: [target] } : {}) });
       return this.snapshot();
@@ -309,6 +319,13 @@ export class ProjectSession {
       if (r.action === "undo" && r.targets?.some((t) => this.undoneBy.get(t) === r.id)) return this.receipts.find((x) => x.id === r.targets!.find((t) => this.undoneBy.get(t) === r.id));
     }
     return undefined;
+  }
+  /** Label the same selective change that the user's Undo or Redo button will apply. */
+  targetStep(actor: UndoActor, action: "undo" | "redo"): UndoStep | null {
+    const target = this.defaultTarget(actor, action);
+    if (!target) return null;
+    const index = this.past.findIndex(p => p.revision + 1 === target.revision);
+    return this.pastSteps[index] ?? { label: shortStep(target.summary) };
   }
   /** Works out an undo/redo by receipt without writing: the new project, its targets and summary. Throws if refused. */
   async planUndo(ids: string[], action: "undo" | "redo", actor: UndoActor, isMe?: (o: ChangeOwner) => boolean) {
@@ -352,8 +369,10 @@ export class ProjectSession {
       const next = { ...plan.project, revision: before.revision + 1, updatedAt: new Date().toISOString() } as Project;
       await this.persist(next);
       this.past.push(before);
-      if (this.past.length > 100) this.past.shift();
+      this.pastSteps.push({ label: shortStep(plan.summary), ...(actor.kind === "agent" ? { agent: actor.label || "Agent" } : {}) });
+      if (this.past.length > 100) { this.past.shift(); this.pastSteps.shift(); }
       this.future = [];
+      this.futureSteps = [];
       this.redoTargets = [];
       this.project = next;
       this.workspace.changed(this, {
@@ -671,11 +690,23 @@ export class ProjectStore {
   get future() {
     return this.session?.future ?? [];
   }
+  /** The step Undo would take back and the one Redo would bring back. */
+  get nextUndo() {
+    return this.session?.pastSteps.at(-1) ?? null;
+  }
+  get nextRedo() {
+    return this.session?.futureSteps.at(-1) ?? null;
+  }
   get busy() {
     return this.session?.busy ?? "";
   }
   set busy(label: string) {
     if (this.session) this.session.busy = label;
+  }
+  /** Closes a project's session (after its folder went to the Trash). */
+  forget(projectId: string) {
+    this.ws.sessions.delete(projectId);
+    if (this.ws.displayedId === projectId) this.ws.displayedId = "";
   }
   /** A store bound to one open project, independent of what the screen shows. */
   view(projectId: string, meta: ChangeMeta | undefined = this.meta) {
@@ -725,9 +756,18 @@ export class ProjectStore {
     const root = this.ws.root;
     if (!root) return [];
     const rows = [];
+    const trashed = await readTrashed(root);
     for (const [id, relative] of Object.entries(
       await discoverLocations(root),
     )) {
+      // A project moved to the Trash stays hidden until its folder is put back.
+      if (trashed[id] !== undefined) {
+        try {
+          await fs.access(path.join(root, relative, "project.nami.json"));
+        } catch {
+          continue;
+        }
+      }
       try {
         const dir = await confined(root, path.join(root, relative));
         const p = JSON.parse(
@@ -765,7 +805,10 @@ export class ProjectStore {
           takes: p.takes.length,
           sources: p.assets.length,
           stage: draft.stage,
+          archivedFrom: draft.archivedFrom,
           publish,
+          // A user draft that is still empty: kept out of Home, the sidebar and search.
+          draft: await isEmptyDraft(dir, p),
         });
       } catch (e) {
         rows.push({

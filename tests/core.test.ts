@@ -1009,3 +1009,5 @@ import "./style-pack.test";
 import "./preview-copies.test";
 import "./updates.test";
 import "./agent-preview.test";
+import "./project-trash.test";
+import "./undo-steps.test";

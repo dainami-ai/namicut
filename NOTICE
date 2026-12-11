@@ -11,3 +11,6 @@ Third-party material in this repository keeps its own licence:
 - Wallpapers in assets/wallpapers: original generated images; references and their licences are
   listed in assets/wallpapers/PROVENANCE.json.
 - npm dependencies: each under its own licence (see package-lock.json and node_modules).
+
+Home start-card pictures (assets/start) combine free photos from Pexels (Pexels License, free to use,
+no attribution required) with NamiCut interface pieces.

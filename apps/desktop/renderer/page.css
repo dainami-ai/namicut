@@ -4,29 +4,90 @@
  * Each block type sets --g (the handles' top) to match its own padding and line height.
  */
 
-/* ---------- Overview → Page: the page on the left, the Details card on the right ---------- */
-.project-page-grid {
+/* ---------- Overview → Page: the page on the left, the Details card on the right (or slide-over drawer when narrow) ---------- */
+.project-page-grid,
+.flat-page .project-page-grid.is-docked {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 255px;
-  gap: 26px;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  gap: 24px;
   align-items: start;
+}
+.project-page-grid.is-single,
+.flat-page .project-page-grid.is-single,
+.app.narrow .project-page-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
 .project-page-doc {
   min-width: 0;
-  padding-left: 52px; /* room for the + and ⋮⋮ handles */
+  padding-left: 44px; /* room for the + and ⋮⋮ handles */
+  padding-bottom: 40px;
 }
-/* The page reads at 688 px (740 with the handles); a wide table takes the whole column up to the Details card. */
+.project-page-grid.is-single:not(:has(.page-block-wide)) .project-page-doc {
+  width: 100%;
+  max-width: 732px;
+  margin-inline: auto;
+}
+/* The page reads at 688 px; a wide table takes the whole column up to the Details card. */
 .project-page-doc > :not(.page-editor),
 .project-page-doc .page-editor > :not(.page-block-wide) {
   max-width: 688px;
 }
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+}
 .page-title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 20px;
   font-weight: 650;
   letter-spacing: -0.01em;
   line-height: 28px;
-  margin: 0 0 16px;
+  margin: 0;
   overflow-wrap: anywhere;
+}
+button.page-details-toggle {
+  flex: none;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 7px;
+  background: #292929;
+  border: 1px solid #ffffff16;
+  color: #e2e2e2;
+}
+button.page-details-toggle:hover:not(:disabled) {
+  background: #343434;
+  border-color: #ffffff26;
+  color: #fff;
+}
+button.page-details-toggle.is-open {
+  background: #332727;
+  border-color: #ef646170;
+  color: #fff;
+}
+.page-stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--coral);
+  flex: none;
+}
+.page-details-toggle-stage {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-details-toggle-sep {
+  color: #777;
 }
 .page-agent-hint {
   margin: 14px 0 0;
@@ -46,43 +107,95 @@
   padding: 20px 0;
 }
 
-/* ---------- Details card ---------- */
+/* ---------- Details card & right-side slide-over drawer ---------- */
 .page-details {
+  position: sticky;
+  top: 0;
   min-width: 0;
-  container-type: inline-size;
-  gap: 18px;
+  padding: 16px;
+  gap: 14px;
+}
+.page-details-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+button.page-details-hide {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 7px;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #9c9c9c;
+}
+button.page-details-hide:hover:not(:disabled) {
+  background: #ffffff10;
+  border-color: #ffffff14;
+  color: #ececec;
+}
+button.page-details-close {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #9c9c9c;
+  font-size: 16px;
+  line-height: 1;
+}
+button.page-details-close:hover:not(:disabled) {
+  background: #ffffff12;
+  color: #fff;
 }
 .page-details dl {
-  gap: 12px;
+  gap: 10px;
 }
 .page-details dl > div {
   align-items: center;
-  min-height: 20px;
+  min-height: 22px;
 }
 .page-details dd {
   text-align: right;
-}
-.page-details-stage select {
-  width: auto;
   min-width: 0;
-  max-width: 130px;
-  padding: 4px 26px 4px 9px;
+}
+.page-details-stage dd {
+  flex: none;
+}
+.page-details-stage select,
+.flat-page .page-details .page-details-stage select {
+  width: 124px;
+  min-width: 108px;
+  max-width: 132px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 26px 0 9px;
   font-size: 11px;
+  line-height: 24px;
   border-radius: 6px;
   background-color: #2e2e2e;
+  border: 1px solid #ffffff16;
   color: #e8e8e8;
 }
 .page-details-part {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 16px;
+  gap: 8px;
+  padding-top: 14px;
   border-top: 1px solid #ffffff10;
 }
 .page-details-part .home-eyebrow {
   font-size: 9px;
 }
 .page-apps {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -116,10 +229,11 @@
   color: #fff;
 }
 .page-app-add-wrap {
-  position: relative;
+  position: static;
 }
 button.page-app-add {
   height: 24px;
+  min-height: 24px;
   padding: 0 9px;
   font-size: 11px;
   border-radius: 6px;
@@ -131,10 +245,22 @@ button.page-app-add:hover:not(:disabled) {
   color: #fff;
   border-color: #ffffff40;
 }
-.page-app-menu {
-  top: calc(100% + 4px);
+.page-popup.page-app-menu {
+  top: calc(100% + 6px);
+  left: 0;
   right: 0;
-  width: 170px;
+  width: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 5px;
+  z-index: 40;
+}
+.page-popup.page-app-menu button {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11px;
+  gap: 6px;
 }
 .page-brief {
   display: flex;
@@ -165,17 +291,64 @@ button.page-app-add:hover:not(:disabled) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid #ffffff10;
 }
-.page-folder-actions button:last-child { grid-column: 1 / -1; }
-@container (min-width: 330px) {
-  .page-folder-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .page-folder-actions button:last-child { grid-column: auto; }
+.page-folder-actions button:last-child {
+  grid-column: 1 / -1;
 }
-.page-folder-actions button, .page-brief-actions button {
+.page-folder-actions button,
+.page-brief-actions button {
   min-width: 0;
   min-height: 28px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   font-size: 11px;
+  border-radius: 6px;
+}
+.page-drawer-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  overflow: hidden;
+}
+.page-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: #0000006b;
+  animation: page-drawer-fade 0.16s ease;
+}
+.page-drawer-sheet {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: min(292px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  animation: page-drawer-in 0.18s cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+.page-details.is-drawer-card {
+  position: static;
+  align-self: stretch;
+  width: 100%;
+  pointer-events: auto;
+  max-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: #242424;
+  border: 1px solid #ffffff1a;
+  border-radius: 11px;
+  box-shadow: -12px 0 36px #00000080;
+}
+@keyframes page-drawer-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes page-drawer-in {
+  from { transform: translateX(24px); opacity: 0.4; }
+  to { transform: translateX(0); opacity: 1; }
 }
 
 /* ---------- Blocks ---------- */
@@ -218,7 +391,7 @@ button.page-app-add:hover:not(:disabled) {
 /* The + and ⋮⋮ handles sit left of the text, on its first line. */
 .page-gutter {
   position: absolute;
-  left: -48px;
+  left: -42px;
   top: var(--g);
   display: flex;
   align-items: center;
@@ -233,8 +406,8 @@ button.page-app-add:hover:not(:disabled) {
   opacity: 1;
 }
 .page-gutter > button {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -1036,28 +1209,53 @@ button.page-app-add:hover:not(:disabled) {
   padding: 4px 0;
 }
 
-/* ---------- Narrow windows (beside a chat): one column, the card under the page ---------- */
-@media (max-width: 1200px) {
-  .project-page-grid {
-    gap: 18px;
-    grid-template-columns: minmax(0, 1fr) 225px;
-  }
+/* ---------- Narrow & compact Plan view: Details opens as a right slide-over drawer ---------- */
+.project-page-grid.is-narrow .project-page-doc,
+.app.narrow .project-page-grid.is-narrow .project-page-doc {
+  padding-left: 34px;
+  padding-right: 4px;
 }
-.app.narrow .project-page-grid {
+.project-page-grid.is-narrow .page-gutter {
+  left: -34px;
+  gap: 1px;
+}
+.project-page-grid.is-narrow .page-gutter > button {
+  width: 16px;
+  height: 20px;
+}
+.project-page-grid.is-narrow .page-gutter svg {
+  width: 13px;
+  height: 13px;
+}
+.project-page-grid.is-compact .page-film-poster {
+  width: 96px;
+  height: 54px;
+}
+.project-page-grid.is-compact .page-film .page-source-text {
+  flex-basis: 140px;
+}
+.project-page-grid.is-compact .page-film .page-source-actions {
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.project-page-grid.is-compact .page-materials-grid {
   grid-template-columns: minmax(0, 1fr);
 }
-.app.narrow .project-page-doc {
-  max-width: none;
-  padding-left: 48px;
+.page-source-actions button,
+button.page-materials-add {
+  min-height: 28px;
+  padding: 5px 10px;
+  font-size: 11px;
+  border-radius: 6px;
 }
-.app.narrow .page-details { max-width: none; }
 
 /* ---------- Filmed video card and Materials tray (top of the Page) ---------- */
 .page-sources {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin: 0 0 22px;
+  margin: 0 0 18px;
 }
 .page-source-card {
   background: #232323;

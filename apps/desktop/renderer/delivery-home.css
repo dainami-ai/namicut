@@ -147,6 +147,24 @@
 .workspace-home-heading p {
   margin: 0;
 }
+.workspace-home-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.workspace-home-heading .home-location {
+  margin-top: 4px;
+}
+.workspace-home-heading .home-location button {
+  border: 0;
+  background: none;
+  padding: 0;
+  height: auto;
+  font: inherit;
+  color: #bdbdbd;
+  text-decoration: underline;
+}
 .home-start-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -264,25 +282,28 @@
   display: block;
   flex: 1;
 }
-.home-project-name button:last-child {
-  color: #777;
-  font-size: 16px;
+/* The card's ⋯: opens the project menu, right-aligned under it. */
+.home-project-name .home-project-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  padding: 3px;
+  width: 26px;
+  height: 24px;
+  margin-left: -4px;
+  padding: 0;
+  border-radius: 5px;
+  color: #9b9b9b;
+}
+.home-project-name .home-project-more:hover:not(:disabled),
+.home-project-name .home-project-more.on {
+  background: #ffffff14;
+  color: #eee;
 }
 .home-project-detail p {
   font-size: 10px;
   color: #9b9b9b;
   margin: 8px 0;
-}
-.home-project-location {
-  font-family: ui-monospace, monospace;
-  font-size: 9px;
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #6d6d6d;
 }
 .home-project-detail > small {
   font-size: 10px;
@@ -922,26 +943,27 @@
 }
 /* ---------- Narrow windows (< 1100 px, e.g. beside a chat): pages reflow, nothing runs off ---------- */
 .app.narrow .workspace-home { padding: 24px 20px; }
-.app.narrow .workspace-home-heading { flex-wrap: wrap; gap: 12px; }
-.app.narrow .workspace-home-heading > div { min-width: 0; max-width: 100%; }
+/* Title and path shrink (path ends in "…"); the two buttons stay on the right, like the mockup. */
+.app.narrow .workspace-home-heading { gap: 12px; }
+.app.narrow .workspace-home-heading > div { flex: 1; min-width: 0; }
 .app.narrow .workspace-home-heading .file-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app.narrow .home-start-actions { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .app.narrow .home-start-actions > button { padding: 14px 12px; gap: 10px; }
 .app.narrow .home-start-actions :is(strong, small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.app.narrow .home-library-toolbar { flex-wrap: wrap; }
+/* One row down to the 720 px minimum: the search box gives up its width first. */
+.app.narrow .home-library-toolbar { flex-wrap: nowrap; }
 .app.narrow .home-library-toolbar input { flex: 1 1 140px; width: auto; min-width: 0; }
+.app.narrow .home-library-toolbar > :not(input) { flex: none; }
 .app.narrow .home-projects.grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .app.narrow .project-home { padding: 20px; }
 .app.narrow .project-home-heading { flex-wrap: wrap; }
 .app.narrow .project-location > .file-path { max-width: 100%; }
 .app.narrow .project-preview-frame:not(:has(video)) { aspect-ratio: auto; min-height: 220px; padding: 24px 16px; }
-.app.tight .home-library-toolbar h2 { flex-basis: 100%; }
 /* Export dialog: the footer with Start export stays visible when the dialog scrolls (short windows). */
 .delivery-dialog > .delivery-footer { position: sticky; bottom: 0; z-index: 2; }
 
 .flow-title { max-width: min(19vw,240px); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flow-location, .flow-empty, .flow-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.flow-location { margin: 10px 0; }
+.flow-empty, .flow-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .flow-empty { justify-content: center; }
 .flat-page { padding: 24px 28px 40px; container-type: inline-size; }
 .flat-page > * { max-width: 1160px; margin-inline: auto; }
@@ -974,6 +996,9 @@
   line-height: normal;
 }
 .workspace-home .home-library-toolbar button:is([aria-label="Grid view"], [aria-label="List view"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 34px;
   padding: 0;
 }
