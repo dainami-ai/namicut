@@ -996,6 +996,9 @@
   line-height: normal;
 }
 .workspace-home .home-library-toolbar button:is([aria-label="Grid view"], [aria-label="List view"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 34px;
   padding: 0;
 }

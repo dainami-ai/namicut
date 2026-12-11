@@ -68,7 +68,8 @@
 #root .app .sb-search button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #8a8a8a; }
 #root .app .sb-search button:hover { background: #ffffff14; color: #eee; }
 #root .app .sb-list { flex: 1; min-height: 0; overflow: auto; padding-top: 10px; }
-#root .app .sb-sec { display: flex; align-items: center; justify-content: space-between; height: 28px; padding: 0 2px 0 0; border-radius: 7px; }
+/* Right edge: ⌘N, ⌘K and every right-hand icon end on one line, 10 px inside the rows (ink measured). */
+#root .app .sb-sec { display: flex; align-items: center; justify-content: space-between; height: 28px; padding: 0 4px 0 0; border-radius: 7px; }
 #root .app .sb-sec.drop-target, #root .app .sb-row.drop-target { background: #ef64611f; box-shadow: inset 0 0 0 1px #ef646166; }
 #root .app .sb-sec-label { height: 28px; min-height: 0; margin: 0; padding: 0 10px; border: 0; background: transparent; color: #8a8a8a; font-size: 11px; line-height: 1; }
 #root .app .sb-sec-label:hover { color: #ddd; }
@@ -78,7 +79,7 @@
 #root .app .sb-row.on { background: #ffffff14; }
 #root .app .sb-row .sb-more {
   position: absolute;
-  right: 4px;
+  right: 3px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -98,10 +99,10 @@
 #root .app .sb-proj-icon { display: inline-flex; flex: none; width: 16px; height: 16px; color: #a8a8a8; position: relative; }
 #root .app .sb-proj-icon.agent::after { content: ""; position: absolute; right: -2px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: #5bd38a; }
 #root .app .sb-folder .count-pill { margin-left: 0; }
-#root .app .sb-row.nav-folder .sb-folder { padding-right: 34px; }
+#root .app .sb-row.nav-folder .sb-folder { padding-right: 19px; }
 #root .app .sb-chev {
   position: absolute;
-  right: 6px;
+  right: 1px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -127,6 +128,7 @@
 #root .app .sb .sb-archived:hover, #root .app .sb .sb-archived.on { color: #eee; }
 #root .app .sb-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex: none; padding-top: 8px; border-top: 1px solid #ffffff0d; }
 #root .app .sb .sb-prof { flex: 1; min-width: 0; width: auto; }
+#root .app .sb-foot > .sb-icon { margin-right: 5px; }
 #root .app .sb .sb-prof .nami-avatar-wrap { flex: none; display: inline-flex; }
 #root .app .sb .sb-prof .nami-avatar-wrap > :first-child { width: 24px; height: 24px; font-size: 11px; }
 
@@ -187,7 +189,9 @@
 #root .app.home-frame.sb-docked > :not(.topbar, .workspace-shell) { grid-column: 1 / -1; }
 
 /* Start cards on Home: three equal photo cards. Title 14 px semibold, subtitle 12 px muted. */
-#root .app .home-start-actions.start-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 28px 0 36px; }
+/* Home content column: capped and centred like Page and Publish, so cards, toolbar and grid stay together. */
+#root .app .workspace-home > * { box-sizing: border-box; max-width: 1200px; margin-inline: auto; }
+#root .app .home-start-actions.start-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 28px auto 36px; }
 #root .app .start-cards > .start-card {
   display: flex;
   flex-direction: column;
