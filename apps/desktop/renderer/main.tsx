@@ -519,6 +519,14 @@ function App() {
     localStorage.setItem("projectsCollapsed", String(next));
   }
   useEffect(() => { if (!tight) setSidebarOverlay(false); }, [tight]);
+  const [homeFolder, setHomeFolder] = useState<{ id: string; name: string; projectIds: string[] } | null>(null);
+  const [homeStage, setHomeStage] = useState("All stages");
+  const [newMenu, setNewMenu] = useState(false);
+  const [sidebarSearch, setSidebarSearch] = useState(false);
+  function showSidebar() {
+    if (tight) setSidebarOverlay(true);
+    else if (sidebarHidden) { setSidebarHidden(false); localStorage.setItem("projectsCollapsed", "false"); }
+  }
   const [drawer, setDrawer] = useState(false);
   const [narrowTranscript, setNarrowTranscript] = useState(false);
   // ⤢ on a box (video, side panel, transcript) makes it fill the editor; press again to restore.
@@ -1595,6 +1603,19 @@ function App() {
     }
     await projectSend("projectAction", { type: "trash", id });
   }
+  // Home shortcuts: ⌘N New video, ⌘K search projects, ⌘\ hide or show the sidebar.
+  useEffect(() => {
+    if (!home) return;
+    const key = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.altKey || e.ctrlKey || document.querySelector(".modal-backdrop")) return;
+      const k = e.key.toLowerCase();
+      if (k === "\\") { e.preventDefault(); toggleSidebar(); }
+      else if (k === "k") { e.preventDefault(); showSidebar(); setSidebarSearch(true); }
+      else if (k === "n" && !e.shiftKey && state.workspace) { e.preventDefault(); showSidebar(); setNewMenu(true); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
   // Going Home leaves the open project; an empty draft started from Home is dropped then.
   useEffect(() => {
     if (home && p?.id) void send("leaveProject", { id: p.id });
@@ -1635,7 +1656,7 @@ function App() {
   }, [record]);
   return (
     <div
-      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (narrow ? " narrow" : "") + (tight ? " tight" : "")}
+      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (home ? " home-frame" : "") + (home && sidebarOpen && !tight ? " sb-docked" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (narrow ? " narrow" : "") + (tight ? " tight" : "")}
       style={
         {
           "--left-width": leftWidth + "px",
@@ -1838,19 +1859,28 @@ function App() {
             agents={state.agents || []}
             current={home ? undefined : p?.id}
             busy={busy}
-            send={send}
+            send={projectSend}
             onOpen={async (id) => {
               setPlaying(false);
               enterProject(await send("open", { id }));
             }}
-            onNew={(folderId) => beginNew("edit", folderId || null)}
-            onHome={() => {
-              setHome(true);
-              setPlaying(false);
-            }}
-            onWorkspace={chooseWorkspace}
+            onNew={(kind, folderId) => beginNew(kind, folderId || null)}
             onSettings={() => setShowSettings(true)}
-            narrow={narrow}
+            open={sidebarOpen && (home || !tight)}
+            overlay={tight}
+            onToggle={toggleSidebar}
+            withPill={home}
+            fullScreen={!!state.fullScreen}
+            folderId={homeFolder?.id ?? null}
+            onFolder={(folder) => { setHomeFolder(folder); if (folder && homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
+            archivedCount={projects.filter((row) => row.stage === "Archived").length}
+            archived={home && homeStage === "Archived"}
+            onArchived={() => { setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
+            onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
+            newMenu={newMenu}
+            setNewMenu={setNewMenu}
+            searching={sidebarSearch}
+            setSearching={setSidebarSearch}
           />
         )}
         <div className={"document-area" + (layout.timeline ? "" : " timeline-hidden")}>
@@ -1916,6 +1946,10 @@ function App() {
               rename={(id, name) => projectSend("projectAction", { type: "rename", id, name })}
               send={projectSend}
               onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
+              stage={homeStage}
+              setStage={setHomeStage}
+              folder={homeFolder}
+              clearFolder={() => setHomeFolder(null)}
             />
           )}
           {!home && overview && p && (

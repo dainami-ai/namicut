@@ -36,6 +36,10 @@ export function WorkspaceHome({
   openFolder,
   send,
   onTrash,
+  stage,
+  setStage,
+  folder,
+  clearFolder,
 }: {
   agents?: AgentRow[];
   workspace: string;
@@ -49,10 +53,14 @@ export function WorkspaceHome({
   openFolder: (id?: string) => void;
   send: (m: string, a?: any) => Promise<any>;
   onTrash: (project: ProjectRow) => void;
+  stage: string;
+  setStage: (stage: string) => void;
+  /** The sidebar folder being shown, or null for every project. */
+  folder: { id: string; name: string; projectIds: string[] } | null;
+  clearFolder: () => void;
 }) {
   const [menu, setMenu] = useState<{ project: ProjectRow; anchor: MenuAnchor } | null>(null);
   const [search, setSearch] = useState(""),
-    [stage, setStage] = useState("All stages"),
     [view, setView] = useState("grid"),
     [sort, setSort] = useState("recent"),
     [editing, setEditing] = useState(""),
@@ -61,6 +69,7 @@ export function WorkspaceHome({
     .filter(
       (p) =>
         p.name.toLowerCase().includes(search.toLowerCase()) &&
+        (!folder || stage === "Archived" || folder.projectIds.includes(p.id)) &&
         // Archived projects only show under the Archived filter.
         (stage === "All stages" ? p.stage !== "Archived" : stage === "Scheduled" || stage === "Posted" ? p.publish?.state === stage && p.stage !== "Archived" : p.stage === stage),
     )
@@ -82,19 +91,18 @@ export function WorkspaceHome({
           {workspace ? "Change workspace" : "Choose workspace"}
         </button>
       </div>
-      <div className="home-start-actions">
-        <button disabled={busy} onClick={() => create("record")}>
-          <span>◉</span>
-          <strong>New recording</strong>
-        </button>
-        <button disabled={busy} onClick={() => create("import")}>
-          <span>＋</span>
-          <strong>Import video</strong>
-        </button>
-        <button disabled={busy} onClick={() => create("page")}>
-          <span>▤</span>
-          <strong>Plan on Page</strong>
-        </button>
+      <div className="home-start-actions start-cards">
+        {([
+          ["record", "rec", "New recording", "Screen, camera, or both"],
+          ["import", "imp", "Import video", "Bring in footage to edit"],
+          ["page", "page", "Plan on Page", "Script and notes for agents"],
+        ] as const).map(([intent, pic, title, hint]) => (
+          <button key={intent} className="start-card" disabled={busy || !workspace} onClick={() => create(intent)}>
+            <span className="start-card-pic"><img src={`./start/start-${pic}.webp`} alt="" draggable={false} /></span>
+            <strong>{title}</strong>
+            <small>{hint}</small>
+          </button>
+        ))}
       </div>
       <div className="flow-location">
         <button disabled={busy || !workspace} onClick={chooseLocation}>Choose project location…</button>
@@ -102,7 +110,14 @@ export function WorkspaceHome({
       </div>
       <div className="home-library-toolbar">
         <h2>
-          Projects <span>{projects.length}</span>
+          {folder && stage !== "Archived" ? (
+            <span className="home-crumb">
+              <button onClick={clearFolder}>Projects</button>
+              <i aria-hidden="true">›</i>
+              <span className="home-crumb-folder" title={folder.name}>{folder.name}</span>
+            </span>
+          ) : stage === "Archived" ? "Archived" : "Projects"}
+          <span className="count-pill">{rows.length}</span>
         </h2>
         <button disabled={!workspace || busy} onClick={() => openFolder()}>
           Open folder…
