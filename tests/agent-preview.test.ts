@@ -8,9 +8,11 @@ import { apply, createProject, duration } from "../packages/project-core/index";
 import { binary } from "../packages/project-core/store";
 import {
   planPreview, renderPreview, soundFacts, cutJumps, integratedLoudness, sheetLayout, drawSheet, timecode, PREVIEW_MAX_US,
-  previewOutput, withPreviewCopies,
+  choosePreviewMode, previewOutput, withPreviewCopies,
 } from "../packages/export/preview";
 import { listPreviews, prunePreviews, previewFolder, previewFile, readyCopies } from "../apps/desktop/preview-service";
+import { composeFrame } from "../packages/export/frame";
+import { frameTime } from "../packages/project-core/frames";
 import { resolveOutput } from "../packages/project-core/output";
 import { previewKey } from "../packages/project-core/preview-copies";
 
@@ -188,6 +190,14 @@ test("preview videos take cheap settings and ready preview copies; exports keep 
   const p = project(10);
   const fast = previewOutput(p);
   assert.equal(fast.height, 480);
+  assert.equal(fast.fps, p.canvas.fps);
+  assert.equal(previewOutput(p, "quick").fps, 15);
+  assert.equal(previewOutput({ ...p, canvas: { ...p.canvas, fps: 12 } }, "quick").fps, 12);
+  assert.equal(choosePreviewMode("auto", true), "quick");
+  assert.equal(choosePreviewMode("auto", false), "quality");
+  assert.equal(choosePreviewMode("quality", true), "quality");
+  assert.equal(choosePreviewMode("quick", false), "quick");
+  assert.throws(() => planPreview(p, { mode: "slow" }), /Preview mode/);
   assert.equal(fast.encoderPreset, "superfast");
   assert.equal(fast.hardwareDecode, true);
   const exported = resolveOutput(p, { kind: "video", preset: "fast" });
@@ -222,5 +232,56 @@ test("preview videos take cheap settings and ready preview copies; exports keep 
     assert.equal(withPreviewCopies(q, []), q);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("preview and still captions follow timeline samples at a nonzero, off-grid start", { timeout: 60_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "namicut-preview-captions-"));
+  try {
+    const p = project(15, "audio");
+    // A muted audio clip keeps the fixture's timeline without any external media.
+    p.clips[0].muted = true;
+    p.canvas = { ...p.canvas, width: 320, height: 180, background: "#000000" };
+    const range = { start: 2_013_001, end: 6_613_001 }, fps = 15;
+    const at = (index: number) => frameTime(range, fps, index);
+    p.captionsEnabled = true;
+    p.captions = [
+      { id: "earlier", text: "OUTSIDE RANGE", start: S / 2, duration: S / 2 },
+      { id: "initial", text: "ALREADY VISIBLE", start: 2 * S, duration: at(1) - 2 * S },
+      { id: "brief", text: "ONE FRAME", start: at(2), duration: at(3) - at(2) },
+      { id: "chunk", text: "CROSSES THE CHUNK", start: at(59), duration: at(62) - at(59) },
+      { id: "late", text: "LAST FRAME", start: at(68), duration: at(69) - at(68) },
+    ];
+    const options = { runtime: "", signal: new AbortController().signal };
+    const caches = { cacheRoot: path.join(root, "cache"), sourceCache: path.join(root, "source") };
+    const video = path.join(root, "preview.mp4");
+    const result = await renderPreview({
+      kind: "preview", project: p, files: [], root, ...caches, ...range,
+      mode: "quick", show: ["video"], times: [], work: path.join(root, "work"), video,
+      thumb: path.join(root, "thumb.jpg"),
+    }, options);
+    assert.equal(result.video?.mode, "quick");
+    assert.equal(result.video?.fps, fps);
+
+    const hasCaption = (bytes: Buffer) => bytes.some((value) => value > 120);
+    const readPixels = (input: string, frame?: Buffer) => {
+      const decoded = spawnSync(binary("ffmpeg"), ["-v", "error", "-i", input, "-f", "rawvideo", "-pix_fmt", "gray", "-"], {
+        input: frame, maxBuffer: 16 * 1024 ** 2,
+      });
+      assert.equal(decoded.status, 0, String(decoded.stderr));
+      return decoded.stdout;
+    };
+    const pixels = readPixels(video), stride = p.canvas.width * p.canvas.height;
+    assert.equal(pixels.length / stride, 69);
+    const visible = Array.from({ length: 69 }, (_, index) => index)
+      .filter((index) => hasCaption(pixels.subarray(index * stride, (index + 1) * stride)));
+    assert.deepEqual(visible, [0, 2, 59, 60, 61, 68]);
+
+    for (const [time, captionVisible] of [[range.start, true], [at(2) - 1, false], [at(2), true]] as const) {
+      const png = await composeFrame(p, root, time, { ...options, ...caches, temp: path.join(root, "still") });
+      assert.equal(hasCaption(readPixels("pipe:0", png)), captionVisible, `caption at ${time} µs`);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

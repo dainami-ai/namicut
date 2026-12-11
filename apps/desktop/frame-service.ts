@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { uid, type Project } from "../../packages/project-core/index";
 import type { SnapshotFile } from "../../packages/export/types";
-import type { PreviewRequest, PreviewResult } from "../../packages/export/preview";
+import { choosePreviewMode, type PreviewModeRequest, type PreviewRequest, type PreviewResult } from "../../packages/export/preview";
 
 export type FrameRequest = {
   project: Project;
@@ -44,15 +44,31 @@ export class FrameService {
   }
 
   /** A preview (frame sheet, sound facts, small video) waits in the preview line, never in front of single frames. */
-  preview(request: Omit<PreviewRequest, "kind" | "work">, owner = "", timeoutMs = 600_000): Promise<PreviewResult> {
+  preview(
+    request: Omit<PreviewRequest, "kind" | "work" | "mode">,
+    owner = "",
+    mode: PreviewModeRequest = "auto",
+    exportActive: () => boolean = () => false,
+    timeoutMs = 600_000,
+  ): Promise<PreviewResult> {
+    const queuedAt = Date.now();
+    const busy = () => this.lines.preview.free.length < 1 || this.lines.frame.free.length === 0 || exportActive();
+    const busyOnArrival = this.lines.preview.free.length < 2 || busy();
     return this.enqueue("preview", owner, async (slot) => {
+      const queue = Date.now() - queuedAt;
+      if (request.video && mode === "auto" && !busyOnArrival && !busy()) {
+        // Let requests dispatched together reserve their slots before the first worker commits to a frame rate.
+        await new Promise<void>((resolve) => setTimeout(resolve, 120));
+      }
+      if ((this.cancelled.get(owner) ?? -1) >= queuedAt) throw new Error("Frame cancelled");
+      const resolvedMode = choosePreviewMode(mode, busyOnArrival || busy());
       const dir = path.join(this.workRoot, "jobs", uid());
       // Each active preview needs its own snapshot, even when the requests span different revisions of one project.
       const root = request.root + ".preview-" + slot;
       try {
-        const out = await this.spawnWorker({ ...request, root, kind: "preview", work: path.join(dir, "work") }, dir, owner, timeoutMs, "The preview took too long. Try a shorter range, or ask for fewer of frames, sound and video.");
+        const out = await this.spawnWorker({ ...request, root, mode: resolvedMode, kind: "preview", work: path.join(dir, "work") }, dir, owner, timeoutMs, "The preview took too long. Try a shorter range, or ask for fewer of frames, sound and video.");
         const sheet = out.result?.sheet ? await fs.readFile(out.result.sheet.file) : undefined;
-        return { ...out.result, ...(sheet ? { sheet: { ...out.result.sheet, png: sheet } } : {}) } as PreviewResult;
+        return { ...out.result, timings: { ...out.result.timings, queue }, ...(sheet ? { sheet: { ...out.result.sheet, png: sheet } } : {}) } as PreviewResult;
       } finally {
         await fs.rm(dir, { recursive: true, force: true });
       }

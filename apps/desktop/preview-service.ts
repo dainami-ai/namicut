@@ -3,7 +3,7 @@ import path from "node:path";
 import { uid, type Project } from "../../packages/project-core/index";
 import type { AssetRoot } from "../../packages/project-core/asset-roots";
 import { planSnapshot } from "../../packages/export/snapshot";
-import { planPreview, timecode, type PreviewCopy, type PreviewResult } from "../../packages/export/preview";
+import { planPreview, timecode, type PreviewCopy, type PreviewResult, type PreviewMode } from "../../packages/export/preview";
 import { isHeavyVideo, previewExtension, previewKey, previewSize } from "../../packages/project-core/preview-copies";
 import type { SnapshotFile } from "../../packages/export/types";
 import type { FrameService } from "./frame-service";
@@ -25,6 +25,8 @@ export type PreviewRecord = {
   width: number;
   height: number;
   bytes: number;
+  fps?: number;
+  mode?: PreviewMode;
 };
 const ID = /^pv_[a-z0-9_]+$/;
 
@@ -103,8 +105,9 @@ export async function makePreview(options: {
   project: Project;
   directory: string;
   roots: AssetRoot[];
-  args: { start?: unknown; end?: unknown; show?: unknown; frames?: unknown; label?: unknown };
+  args: { start?: unknown; end?: unknown; show?: unknown; frames?: unknown; label?: unknown; mode?: unknown };
   frames: FrameService;
+  exportActive: () => boolean;
   frameRoot: string;
   cacheRoot: string;
   owner: string;
@@ -134,7 +137,7 @@ export async function makePreview(options: {
         ...(copies.length ? { copies } : {}),
         ...(wantsVideo ? { video: partial, thumb } : {}),
       },
-      options.owner,
+      options.owner, plan.mode, options.exportActive,
     );
   } catch (e) {
     await fs.rm(partial, { force: true });
@@ -148,7 +151,7 @@ export async function makePreview(options: {
     const label = typeof options.args.label === "string" ? options.args.label.trim().slice(0, 80) : "";
     record = {
       id, projectId: p.id, revision: p.revision, start: plan.start, end: plan.end, createdAt: new Date().toISOString(),
-      client: options.client, ...(label ? { label } : {}), video, thumb, width: result.video.width, height: result.video.height, bytes: result.video.bytes,
+      client: options.client, ...(label ? { label } : {}), video, thumb, width: result.video.width, height: result.video.height, bytes: result.video.bytes, fps: result.video.fps, mode: result.video.mode,
     };
     await fs.writeFile(path.join(folder, `${id}.json`), JSON.stringify(record, null, 2));
     await prunePreviews(options.directory);
@@ -163,8 +166,8 @@ export async function makePreview(options: {
       ...(plan.adjusted.length ? { adjusted: plan.adjusted } : {}),
       ...(result.sheet ? { frames: { times: plan.times, timecodes: plan.times.map(timecode), note: "One picture: frames left to right, top to bottom, each labelled with its timeline time." } } : {}),
       ...(result.sound ? { sound: result.sound } : {}),
-      ...(record ? { video: { previewId: record.id, file: record.video, seconds: (plan.end - plan.start) / 1e6, size: `${record.width}x${record.height}`, note: "Saved for the user in NamiCut > Agents > Previews (Play). Not an export." } } : {}),
-      seconds: { frames: seconds(result.timings.frames), sound: seconds(result.timings.sound), video: seconds(result.timings.video), total: seconds(Date.now() - t0) },
+      ...(record ? { video: { previewId: record.id, file: record.video, seconds: (plan.end - plan.start) / 1e6, size: `${record.width}x${record.height}`, fps: record.fps, mode: record.mode, note: "Saved for the user in NamiCut > Agents > Previews (Play). Not an export." } } : {}),
+      seconds: { queue: seconds(result.timings.queue), frames: seconds(result.timings.frames), sound: seconds(result.timings.sound), video: seconds(result.timings.video), total: seconds(Date.now() - t0) },
     },
     sheet: result.sheet?.png,
     record,

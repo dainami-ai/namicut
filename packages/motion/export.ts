@@ -214,7 +214,10 @@ export async function exportProject(
     videoFrames?: number;
     preparedMotion?: Record<string,string>;
     motionOffsets?: Record<string,number>;
-    preparedCaptions?: string;
+    /** null means the prepared range has no visible caption. */
+    preparedCaptions?: string | null;
+    /** Timeline microseconds corresponding to PTS 0 of the prepared captions. */
+    captionOrigin?: number;
     /** Frame times of source videos, shared by the blocks of one export. */
     sourceFrames?: SourceFrameIndex;
     width?: number;
@@ -600,9 +603,13 @@ export async function exportProject(
         audio.push(`[a${v}]`);
       }
     }
-    if (p.captionsEnabled !== false && p.captions?.length) {
+    if (options.preparedCaptions !== null && p.captionsEnabled !== false && p.captions?.length) {
       onProgress("Rendering captions…");
-      args.push(...(offset?["-ss",String(cachedFrameSeek(offset,fps))]:[]),"-i", options.preparedCaptions || await renderCaptions(p, cache, options.signal));
+      const seek = options.captionOrigin === undefined
+        ? cachedFrameSeek(offset, fps)
+        : Math.max(0, Math.round((rangeStart - options.captionOrigin) * fps / 1e6) / fps - 1e-6);
+      args.push(...(seek ? ["-ss", String(seek)] : []), "-i",
+        options.preparedCaptions ?? await renderCaptions(p, cache, options.signal));
       filters.push(
         `[${layer}][${input++}:v]overlay=eof_action=pass:repeatlast=0[captioned]`,
       );

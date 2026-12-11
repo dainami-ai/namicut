@@ -49,7 +49,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 
 ## 3. Look at the result
 - editor_frame returns a PNG of one composed frame, drawn in the background; it never moves the user's playhead. An out-of-date revision is fine: it draws the latest version and says which revision. editor_review_frame records a result for a review note.
-- editor_preview {start,end,show} checks up to 60 s at once: a frame grid with timecodes, sound facts (levels, silences, clipping, LUFS, jumps at cuts) and, when the user should watch it, a small video in Agents > Previews.
+- editor_preview {start,end,show,mode?} checks up to 60 s at once: a frame grid with timecodes, sound facts (levels, silences, clipping, LUFS, jumps at cuts) and, when the user should watch it, a small video in Agents > Previews. Video mode defaults to auto: quick (up to 15 fps) during concurrent rendering or export, project-rate quality otherwise. Request mode "quality" to inspect motion at project fps, or "quick" for faster video with the same audio speed. The result reports the chosen mode and fps.
 
 ## 4. Review notes
 - editor_review_packet and editor_review_image read what the user asked for, with pictures. Reading a packet shows its notes as Working in NamiCut.

@@ -674,19 +674,30 @@ export function BesideNotice({ notice, send, onClose }: { notice: BesideNoticeEv
 }
 
 /** A small preview an agent made with editor_preview (video), as listed by the app. */
-type PreviewRow = { id: string; start: number; end: number; createdAt: string; client: string; label?: string; url: string; thumb: string };
+type PreviewRow = { id: string; start: number; end: number; createdAt: string; client: string; label?: string; url: string; thumb: string; mode?: "quick" | "quality"; fps?: number };
 /** "0:06", or "0:06.5" between whole seconds. */
 function clock(us: number) {
   const tenths = Math.round(us / 100_000), s = Math.floor(tenths / 10), rest = tenths % 10;
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${rest ? "." + rest : ""}`;
 }
 const rangeText = (r: { start: number; end: number }) => `${clock(r.start)}–${clock(r.end)}`;
+const previewQuality = (row: PreviewRow) =>
+  row.mode && row.fps ? `${row.mode === "quick" ? "Quick" : "Project rate"} · ${row.fps} fps` : "";
 
 /** Agents tab: small videos agents made for you to watch (newest first), each with Play. */
 function PreviewsSection({ projectId, send }: { projectId: string; send: Send }) {
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [all, setAll] = useState(false);
   const [playing, setPlaying] = useState<PreviewRow | null>(null);
+  const [rendering, setRendering] = useState(false);
+  const renderAtProjectRate = async (row: PreviewRow) => {
+    setRendering(true);
+    try {
+      await send("agentPreview", { projectId, start: row.start, end: row.end, label: row.label, mode: "quality", show: ["video"] });
+    } finally {
+      setRendering(false);
+    }
+  };
   useEffect(() => {
     let live = true;
     const read = () => void send("agentPreviews", { projectId }).then((v) => live && setRows(Array.isArray(v) ? v : []));
@@ -711,19 +722,22 @@ function PreviewsSection({ projectId, send }: { projectId: string; send: Send })
             <img className="agent-preview-thumb" src={r.thumb} alt="" />
             <div className="agent-item-text">
               <strong title={r.label ? `${rangeText(r)} · ${r.label}` : rangeText(r)}>{rangeText(r)}{r.label ? ` · ${r.label}` : ""}</strong>
-              <small><span>{r.client} · {ago(r.createdAt)}</span></small>
+              <small><span>{[r.client, ago(r.createdAt), previewQuality(r)].filter(Boolean).join(" · ")}</span></small>
             </div>
             <button onClick={() => setPlaying(r)} title="Play this preview over the video">Play</button>
           </div>
         ))}
       </div>
-      {playing && <PreviewPlayer row={playing} onClose={() => setPlaying(null)} />}
+      {playing && <PreviewPlayer row={playing} onClose={() => setPlaying(null)}
+        renderAtProjectRate={playing.mode === "quick" ? () => void renderAtProjectRate(playing) : undefined} rendering={rendering} />}
     </>
   );
 }
 
 /** A small player over the video (Esc closes). Times are timeline times, like the editor's. */
-function PreviewPlayer({ row, onClose }: { row: PreviewRow; onClose: () => void }) {
+function PreviewPlayer({ row, onClose, renderAtProjectRate, rendering }: {
+  row: PreviewRow; onClose: () => void; renderAtProjectRate?: () => void; rendering: boolean;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const [box, setBox] = useState<{ left: number; top: number; width: number } | null>(null);
   const [t, setT] = useState(0);
@@ -770,6 +784,10 @@ function PreviewPlayer({ row, onClose }: { row: PreviewRow; onClose: () => void 
         <strong>Preview {rangeText(row)}</strong>
         <span>· {row.client}</span>
         <span className="agents-space" />
+        {renderAtProjectRate && <button disabled={rendering} onClick={renderAtProjectRate}
+          title="Render this range from the current edit at the project frame rate">
+          {rendering ? "Rendering…" : "Render at project rate"}
+        </button>}
         <button className="agent-preview-close" onClick={onClose} title="Close (Esc)" aria-label="Close preview">
           <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
@@ -796,7 +814,7 @@ function PreviewPlayer({ row, onClose }: { row: PreviewRow; onClose: () => void 
           aria-label="Position in preview"
         />
         <span className="agent-preview-time">{precise(length)}</span>
-        <span className="agent-preview-quality">480p</span>
+        <span className="agent-preview-quality">{previewQuality(row) || "480p"}</span>
       </div>
     </div>,
     document.body,

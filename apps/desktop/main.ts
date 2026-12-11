@@ -3134,10 +3134,10 @@ async function dispatch(
     case "agentPreview": {
       // editor_preview: drawn in the hidden worker from a frozen copy; the playhead never moves.
       const p = store.snapshot();
-      if (!p) throw new Error("Open a video first");
+      if (!p || (a.projectId && a.projectId !== p.id)) throw new Error("Open the requested video first");
       // Read-only: with several agents editing, always preview the newest video instead of refusing an old revision.
       const made = await makePreview({
-        project: p, directory: store.directory, roots: await assetRoots(store.root), args: a, frames,
+        project: p, directory: store.directory, roots: await assetRoots(store.root), args: a, frames, exportActive: () => exportJobs.hasActive(),
         frameRoot: path.join(app.getPath("userData"), "frames", "projects", p.id),
         cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
         owner: ctx.owner || "", client: ctx.client || (agent ? "Agent" : "You"),
@@ -3149,7 +3149,7 @@ async function dispatch(
       if (agent) throw new Error("Unknown editor operation");
       if (!a.projectId || a.projectId !== store.project?.id) return [];
       return (await listPreviews(store.directory)).map((r) => ({
-        id: r.id, start: r.start, end: r.end, createdAt: r.createdAt, client: r.client, label: r.label, revision: r.revision,
+        id: r.id, start: r.start, end: r.end, createdAt: r.createdAt, client: r.client, label: r.label, revision: r.revision, mode: r.mode, fps: r.fps,
         url: `nami-media://agent-preview/${r.projectId}/${r.id}.mp4`, thumb: `nami-media://agent-preview/${r.projectId}/${r.id}.jpg`,
       }));
     }

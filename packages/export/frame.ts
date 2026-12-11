@@ -8,7 +8,7 @@ import { rawFrameBytes } from "../project-core/frames";
 import { atomic, binary, run } from "../project-core/store";
 import { exportProject } from "../motion/export";
 import { renderHyperframesMotion } from "../motion/hyperframes-export";
-import { renderCaptions } from "../motion/caption-export";
+import { renderCaptionFrame } from "../motion/caption-export";
 import { planSnapshot } from "./snapshot";
 import type { SnapshotFile } from "./types";
 
@@ -105,8 +105,8 @@ export async function composeFrame(
     }
     const captions =
       p.captionsEnabled !== false && p.captions?.length
-        ? await renderCaptions(p, options.temp, options.signal)
-        : undefined;
+        ? await renderCaptionFrame(p, time, options.temp)
+        : null;
     const raw = path.join(options.temp, "frame.yuv");
     const stream = createWriteStream(raw);
     const flushed = finished(stream);
@@ -122,6 +122,7 @@ export async function composeFrame(
         preparedMotion: prepared,
         motionOffsets,
         preparedCaptions: captions,
+        captionOrigin: time,
         motionRuntime: options.runtime,
         signal: options.signal,
       });

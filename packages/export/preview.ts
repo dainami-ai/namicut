@@ -15,7 +15,14 @@ import type { ExportRequest, SnapshotFile } from "./types";
 export const PREVIEW_MAX_US = 60_000_000;
 export const PREVIEW_SHOWS = ["frames", "sound", "video"] as const;
 export type PreviewShow = (typeof PREVIEW_SHOWS)[number];
-export type PreviewPlan = { start: number; end: number; show: PreviewShow[]; frames: number; times: number[]; adjusted: string[] };
+export type PreviewMode = "quick" | "quality";
+export type PreviewModeRequest = PreviewMode | "auto";
+
+export function choosePreviewMode(mode: PreviewModeRequest, underLoad: boolean): PreviewMode {
+  return mode === "auto" ? (underLoad ? "quick" : "quality") : mode;
+}
+
+export type PreviewPlan = { start: number; end: number; show: PreviewShow[]; frames: number; times: number[]; adjusted: string[]; mode: PreviewModeRequest };
 
 /** "0:07.50": minutes, seconds and hundredths, as agents and the sheet labels show timeline time. */
 export function timecode(us: number) {
@@ -28,7 +35,10 @@ export function timecode(us: number) {
  * Checks a preview request against the timeline. Unclear-but-fixable values (an end past the timeline, a frame
  * count outside 4-25) are clamped and named in `adjusted`; a range over 60 s or outside the timeline is refused.
  */
-export function planPreview(p: Project, a: { start?: unknown; end?: unknown; show?: unknown; frames?: unknown }): PreviewPlan {
+export function planPreview(p: Project, a: { start?: unknown; end?: unknown; show?: unknown; frames?: unknown; mode?: unknown }): PreviewPlan {
+  const mode = a.mode === undefined ? "auto" : a.mode;
+  if (mode !== "auto" && mode !== "quick" && mode !== "quality")
+    throw new Error('Preview mode must be "auto", "quick" or "quality"');
   const total = duration(p), adjusted: string[] = [];
   if (total <= 0) throw new Error("This video is empty. Add media or a graphic before asking for a preview.");
   const start = Number(a.start ?? 0);
@@ -60,17 +70,18 @@ export function planPreview(p: Project, a: { start?: unknown; end?: unknown; sho
   // Evenly spread over the export frame grid, first and last frame included, never the same frame twice.
   const times = Array.from({ length: frames }, (_, i) =>
     frameTime(range, p.canvas.fps, frames === 1 ? 0 : Math.round((i * (available - 1)) / (frames - 1))));
-  return { start, end, show, frames, times, adjusted };
+  return { start, end, show, frames, times, adjusted, mode };
 }
 
 /**
- * Fast 480p (short edge) settings with the project's frame rate, like the export's fast preset, plus two shortcuts
+ * Fast 480p (short edge) settings, like the export's fast preset, plus two shortcuts
  * only previews take: a cheaper x264 preset (about a quarter less encoder work for a bigger file) and the Mac's
  * hardware video decoder for the sources. Exports never get these.
  */
-export function previewOutput(p: Project) {
+export function previewOutput(p: Project, mode: PreviewMode = "quality") {
   const short = Math.min(p.canvas.width, p.canvas.height), scale = Math.min(1, 480 / short);
-  const output = resolveOutput(p, { kind: "video", preset: "fast", size: "custom", width: Math.round(p.canvas.width * scale), fps: p.canvas.fps });
+  const fps = mode === "quick" ? Math.min(15, p.canvas.fps) : p.canvas.fps;
+  const output = resolveOutput(p, { kind: "video", preset: "fast", size: "custom", width: Math.round(p.canvas.width * scale), fps });
   return { ...output, encoderPreset: "superfast", hardwareDecode: true };
 }
 
@@ -279,6 +290,7 @@ export type PreviewRequest = {
   end: number;
   show: PreviewShow[];
   times: number[];
+  mode?: PreviewMode;
   /** Preview copies the small video reads instead of the originals (frames and sound always read originals). */
   copies?: PreviewCopy[];
   /** Folder for the sheet and temporary audio. */
@@ -296,8 +308,8 @@ export type SoundReport = {
 export type PreviewResult = {
   sheet?: { file: string; width: number; height: number; png?: Buffer };
   sound?: SoundReport;
-  video?: { file: string; thumb: string; width: number; height: number; bytes: number };
-  timings: Partial<Record<PreviewShow, number>>;
+  video?: { file: string; thumb: string; width: number; height: number; bytes: number; fps: number; mode: PreviewMode };
+  timings: Partial<Record<PreviewShow | "queue", number>>;
 };
 
 /** Frames composed at once for a sheet. */
@@ -361,13 +373,14 @@ export async function renderPreview(
     timings.sound = Date.now() - t0;
   }
   if (r.show.includes("video") && r.video && r.thumb) {
-    const t0 = Date.now(), settings = previewOutput(r.project), directory = path.join(r.work, "video");
+    const mode = r.mode ?? "quality";
+    const t0 = Date.now(), settings = previewOutput(r.project, mode), directory = path.join(r.work, "video");
     await fs.mkdir(directory, { recursive: true });
     const request = { job: { settings, range }, project: withPreviewCopies(r.project, r.copies), directory, cacheRoot: r.cacheRoot, sourceCache: r.sourceCache } as unknown as ExportRequest;
     if (options.chromePath) process.env.NAMI_EXPORT_CHROME = options.chromePath;
-    await renderVideo(request, r.root, r.video, options.runtime, options.signal, () => {});
+    await renderVideo(request, r.root, r.video, options.runtime, options.signal, () => {}, { preview: true });
     await run(binary("ffmpeg"), ["-v", "error", "-y", "-i", r.video, "-frames:v", "1", "-vf", "scale=-2:120", "-f", "image2", r.thumb], { signal: options.signal });
-    result.video = { file: r.video, thumb: r.thumb, width: settings.width, height: settings.height, bytes: (await fs.stat(r.video)).size };
+    result.video = { file: r.video, thumb: r.thumb, width: settings.width, height: settings.height, mode, fps: settings.fps, bytes: (await fs.stat(r.video)).size };
     timings.video = Date.now() - t0;
   }
   return result;

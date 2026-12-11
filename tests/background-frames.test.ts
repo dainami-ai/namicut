@@ -115,3 +115,29 @@ else{fs.writeFileSync(r.output,"png");console.log("NAMI_FRAME "+JSON.stringify({
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("auto preview mode switches for concurrent renders and active exports", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-preview-load-"));
+  try {
+    const worker = path.join(dir, "worker.cjs");
+    await writeFile(worker, `const req=JSON.parse(require("fs").readFileSync(process.argv[3],"utf8"));
+console.log("NAMI_FRAME "+JSON.stringify({type:"result",result:{video:{mode:req.mode},timings:{}}}));`);
+    const frames = new FrameService(process.execPath, worker, "", dir);
+    const request = {
+      project: project(), files: [], root: path.join(dir, "root"), cacheRoot: dir, sourceCache: dir,
+      start: 0, end: 1_000_000, show: ["video" as const], times: [], video: path.join(dir, "preview.mp4"),
+    };
+    let exporting = false;
+    const preview = (owner: string, mode: "auto" | "quality" = "auto") =>
+      frames.preview(request, owner, mode, () => exporting);
+    assert.equal((await preview("solo")).video?.mode, "quality");
+    const concurrent = await Promise.all(["one", "two", "three", "four"].map((owner) => preview(owner)));
+    assert.deepEqual(concurrent.map((result) => result.video?.mode), ["quick", "quick", "quick", "quick"]);
+    assert.ok(concurrent.every((result) => typeof result.timings.queue === "number"));
+    exporting = true;
+    assert.equal((await preview("with-export")).video?.mode, "quick");
+    assert.equal((await preview("explicit", "quality")).video?.mode, "quality");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
