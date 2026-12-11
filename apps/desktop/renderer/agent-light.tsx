@@ -121,29 +121,109 @@ export function AgentGroupBar({ rows, lastChange, onChanges, onStopAll }: { rows
   );
 }
 
-// ---- Ruler marks: one thin bar per agent under the ruler for its area while it works.
+// ---- Spotlight: agents whose ruler name is hovered or keyboard-focused. Their pointer on the clips shows its name.
+const spot = new Set<string>();
+function setSpot(ids: string[], on: boolean) {
+  for (const id of ids) if (on) spot.add(id); else spot.delete(id);
+  bump();
+}
+let textCtx: CanvasRenderingContext2D | null | undefined;
+const LABEL_FONT = "600 9.5px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+const TAG_FONT = "600 11px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+function textWidth(s: string, font: string) {
+  if (textCtx === undefined) textCtx = document.createElement("canvas").getContext("2d");
+  if (!textCtx) return s.length * 6.4;
+  textCtx.font = font;
+  return textCtx.measureText(s).width;
+}
+
+type Mark = { id: string; color: string; name: string; where?: string; start: number; end: number };
+type RulerLine = { key: string; left: number; width: number; lane: number; colors: string[] };
+type RulerLabel = { key: string; ids: string[]; left: number; width: number; text: string; full: string; colors: string[]; mode: "full" | "cut" | "dot" };
+const DOT = 9, GAP = 6, CUT_MIN = 56;
+/**
+ * Ruler layout, in ruler pixels. Agents with the same area share one line (striped in their colours) and one
+ * name ("Codex, Codex 2 · Demo"). Different areas that overlap stack their lines (3 px apart). Names go left to
+ * right in one row, each from its area's start: whole when it fits before the next name, shortened with an
+ * ellipsis when there is still room for a word, else a dot that shows the name on hover or keyboard focus.
+ * Order depends only on the areas and agent ids, so names never jump while agents work.
+ */
+export function rulerLayout(marks: Mark[], zoom: number) {
+  const groups = new Map<string, Mark[]>();
+  for (const m of [...marks].sort((a, b) => a.start - b.start || a.end - b.end || (a.id < b.id ? -1 : 1))) {
+    const k = `${m.start}:${m.end}`;
+    groups.set(k, [...(groups.get(k) || []), m]);
+  }
+  const list = [...groups.entries()].map(([key, ms]) => ({ key, ms, left: 144 + seconds(ms[0].start) * zoom, width: Math.max(4, seconds(ms[0].end - ms[0].start) * zoom) }));
+  const lanes: number[] = [], lines: RulerLine[] = [];
+  for (const g of list) {
+    let lane = lanes.findIndex((end) => end <= g.left + 0.5);
+    if (lane < 0) lane = lanes.length;
+    lanes[lane] = g.left + g.width;
+    lines.push({ key: g.key, left: g.left, width: g.width, lane: Math.min(lane, 2), colors: g.ms.map((m) => m.color) });
+  }
+  const labels: RulerLabel[] = [];
+  let edge = -Infinity;
+  list.forEach((g, i) => {
+    const names = g.ms.map((m) => m.name), wheres = [...new Set(g.ms.map((m) => m.where).filter(Boolean))];
+    const text = names.join(", ") + (wheres.length === 1 ? ` · ${wheres[0]}` : "");
+    const full = g.ms.map((m) => (m.where ? `${m.name} · ${m.where}` : m.name)).join(", ");
+    const left = Math.max(g.left + 2, edge + GAP);
+    const next = list.slice(i + 1).find((n) => n.left > left)?.left ?? Infinity;
+    const room = Math.min(g.left + g.width, next) - left - GAP;
+    const want = textWidth(text, LABEL_FONT) + 8 * g.ms.length + 4;
+    const mode = want <= room ? "full" : room >= CUT_MIN ? "cut" : "dot";
+    const width = mode === "full" ? want : mode === "cut" ? room : DOT * g.ms.length - 2 * (g.ms.length - 1);
+    labels.push({ key: g.key, ids: g.ms.map((m) => m.id), left, width, text, full, colors: g.ms.map((m) => m.color), mode });
+    edge = left + width;
+  });
+  return { lines, labels, lanes: Math.min(lanes.length, 3) };
+}
+
+// ---- Ruler: each agent's area as a thin line, its name on the line (or a dot when names are crowded).
 export function AgentLightRuler({ projectId, zoom, rows }: { projectId?: string; zoom: number; rows?: LightRow[] }) {
   useLights();
   const on = useAgentLightOn();
   if (!on || !projectId) return null;
-  const marks = (rows || []).filter((r) => r.projectId === projectId && shows(r)).flatMap((r) => {
+  const marks = (rows || []).filter((r) => r.projectId === projectId && shows(r)).flatMap((r): Mark[] => {
     const fallback = lastRange.get(r.id);
     const area = r.area ?? (fallback?.projectId === projectId ? fallback : undefined);
-    return area && area.end > area.start ? [{ r, area }] : [];
+    return area && area.end > area.start
+      ? [{ id: r.id, color: agentColor(r.color), name: nameOf(r), where: r.helperName || r.area?.name, start: area.start, end: area.end }]
+      : [];
   });
+  if (!marks.length) return null;
+  const { lines, labels, lanes } = rulerLayout(marks, zoom);
+  const stripes = (c: string[]) => (c.length === 1 ? c[0] : `repeating-linear-gradient(90deg, ${c.map((x, i) => `${x} ${i * 10}px ${(i + 1) * 10}px`).join(", ")})`);
   return (
     <>
-      {marks.map(({ r, area }, i) => (
-        <i key={r.id} className="al-ruler-mark" aria-hidden="true" title={`${nameOf(r)}${r.helperName || r.area?.name ? " · " + (r.helperName || r.area?.name) : ""}`}
-          style={{ left: 144 + seconds(area.start) * zoom, width: Math.max(4, seconds(area.end - area.start) * zoom), bottom: (i % 3) * 4, background: agentColor(r.color) }} />
+      {lines.map((l) => (
+        <i key={l.key} className="al-ruler-mark" aria-hidden="true" style={{ left: l.left, width: l.width, bottom: l.lane * 3, background: stripes(l.colors) }} />
+      ))}
+      {labels.map((l) => (
+        <span key={l.key} className={`al-ruler-label al-${l.mode}`} data-ids={l.ids.join(" ")} role="note" tabIndex={l.mode === "full" ? -1 : 0}
+          aria-label={`${l.full} ${l.ids.length > 1 ? "are" : "is"} working here`} title={l.mode === "full" ? undefined : l.full}
+          style={{ left: l.left, width: l.width, bottom: lanes * 3, "--al": l.colors[0] } as React.CSSProperties}
+          onMouseEnter={() => setSpot(l.ids, true)} onMouseLeave={() => setSpot(l.ids, false)}
+          onFocus={() => setSpot(l.ids, true)} onBlur={() => setSpot(l.ids, false)}>
+          {l.colors.map((c, i) => <i key={i} className="al-ruler-dot" style={{ background: c }} />)}
+          {l.mode !== "dot" && <span className="al-ruler-text">{l.text}</span>}
+          {l.mode !== "full" && <span className="al-ruler-pop">{l.full}</span>}
+        </span>
       ))}
     </>
   );
 }
 
 // ---- Timeline layer: outlines, glows, ghosts and cursors over every lane (main, layout and zoom strips).
-type Box = { key: string; phase: Light["phase"]; color: string; left: number; top: number; width: number; height: number; gone?: boolean; range?: boolean; x0?: number };
-type Cursor = { id: string; color: string; tag: string; client: string; x: number; y: number; phase: Light["phase"]; pulse: number; up: boolean; dy: number };
+/** textEnd: where the clip's own title ends (view px), so a name tag never covers it. */
+type Box = { key: string; phase: Light["phase"]; color: string; left: number; top: number; width: number; height: number; gone?: boolean; range?: boolean; x0?: number; textEnd?: number };
+/**
+ * A pointer pin on the top edge of the agent's last target (glides between targets). The name tag sits inline
+ * after the clip's title when it fits there and the ruler isn't already showing the name; otherwise it shows
+ * on hover of the pin, or while the agent's name on the ruler is hovered or focused.
+ */
+type Cursor = { id: string; color: string; tag: string; client: string; x: number; y: number; phase: Light["phase"]; pulse: number; tag_: "inline" | "hover"; tx: number; ty: number; spot: boolean };
 const esc = (s: string) => CSS.escape(s);
 function laneFor(view: HTMLElement, trackId?: string) {
   if (trackId === "captions") return view.querySelector<HTMLElement>(".track-captions");
@@ -161,6 +241,15 @@ function visible(view: HTMLElement, el: Element, r: DOMRect = el.getBoundingClie
   // Keep the true left/right when only the label column hides part (the box still reads as the clip).
   // x0: where it starts in the timeline's own coordinates (for its seconds).
   return { left: r.left - v.left, top: top - v.top, width: r.width, height: bottom - top, x0: r.left - s.left + (strip?.scrollLeft ?? 0) };
+}
+/** Right edge of the clip's own title text (view px), or undefined when it has none. */
+function textEnd(el: Element, v: DOMRect) {
+  const label = el.querySelector(".clip-text, .clip-namebar, .zoom-clip-label, .clip-label");
+  if (!label?.textContent?.trim()) return undefined;
+  const range = document.createRange();
+  range.selectNodeContents(label);
+  const r = range.getBoundingClientRect();
+  return r.width ? r.right - v.left : undefined;
 }
 function measure(view: HTMLElement, project: Project, zoom: number, list: Light[]) {
   const boxes: Box[] = [];
@@ -187,7 +276,7 @@ function measure(view: HTMLElement, project: Project, zoom: number, list: Light[
       for (const id of ids)
         view.querySelectorAll(`[${attr}="${esc(id)}"]`).forEach((el, i) => {
           const b = visible(view, el);
-          if (b) { boxes.push({ key: `${l.key}:${id}:${i}`, phase: l.phase, color, ...b }); found++; }
+          if (b) { boxes.push({ key: `${l.key}:${id}:${i}`, phase: l.phase, color, ...b, textEnd: textEnd(el, v) }); found++; }
         });
     }
     // Nothing on screen to mark (a setting, a cut, a frame being read): light the seconds instead.
@@ -233,23 +322,41 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
       const us = (x: number) => Math.max(0, Math.round(((x - 144) / zoom) * 1e6));
       lastRange.set(l.sessionId, { projectId: l.projectId, start: us(Math.min(...own.map((b) => b.x0!))), end: us(Math.max(...own.map((b) => b.x0! + b.width))) });
     }
-    const height = el.clientHeight, cursors: Cursor[] = [], tags: { x: number; y: number; w: number }[] = [];
-    for (const { r, l } of cursorLights) {
+    // Names already readable on the ruler (whole and on screen): the pointer doesn't repeat them.
+    const v = el.getBoundingClientRect(), strip = el.querySelector(".timeline-scroll")?.getBoundingClientRect();
+    const onRuler = new Set<string>();
+    if (strip)
+      for (const n of el.querySelectorAll<HTMLElement>(".ruler .al-ruler-label.al-full")) {
+        const r = n.getBoundingClientRect();
+        if (r.left >= strip.left + 144 - 1 && r.right <= strip.right + 1) for (const id of (n.dataset.ids || "").split(" ")) onRuler.add(id);
+      }
+    const cursors: Cursor[] = [], taken: { x: number; y: number; w: number }[] = [], pins: { x: number; y: number }[] = [];
+    // Stable order (agent id), so a busy agent never pushes another's name around.
+    for (const { r, l } of [...cursorLights].sort((a, b) => (a.r.id < b.r.id ? -1 : 1))) {
       const b = mine.includes(l) ? boxes.filter((x) => x.key.startsWith(l.key + ":")).at(-1) : measure(el, project, zoom, [l]).at(-1);
       if (!b) continue;
-      const tag = tagOf(r, l);
-      const x = b.left + Math.min(b.width - 6, Math.max(10, b.width * 0.62)), y = b.top + Math.min(b.height - 4, b.height * 0.62);
-      // Near the bottom the tag goes above the arrow; two tags never sit on each other.
-      const up = y + 40 > height, w = tag.length * 6.6 + 34;
-      let dy = 0;
-      while (tags.some((t) => Math.abs(t.y - (y + dy)) < 20 && x < t.x + t.w && t.x < x + w) && Math.abs(dy) < 100) dy += up ? -20 : 20;
-      tags.push({ x, y: y + dy, w });
-      cursors.push({ id: r.id, color: agentColor(r.color ?? l.color), tag, client: r.client, x, y, phase: l.phase, pulse: l.key, up, dy });
+      const tag = tagOf(r, l), w = textWidth(tag, TAG_FONT) + 32;
+      // Pin: after the title when there's room, never on the trim handles (7 px) at either end.
+      const lo = b.left + 14, hi = b.left + b.width - 14;
+      let x = hi <= lo ? b.left + b.width / 2 : Math.min(hi, Math.max(lo, b.textEnd !== undefined ? b.textEnd + 10 : b.left + b.width * 0.5));
+      // Two agents on one clip: side by side, not on top of each other.
+      while (pins.some((p) => Math.abs(p.x - x) < 12 && Math.abs(p.y - b.top) < 4) && x + 12 <= Math.max(hi, x)) x += 12;
+      pins.push({ x, y: b.top });
+      const inlineX = x + 8, inlineY = b.top + b.height / 2 - 9;
+      const fits = !b.range && b.height >= 18 && inlineX + w <= b.left + b.width - 10 && !taken.some((t) => Math.abs(t.y - inlineY) < 18 && inlineX < t.x + t.w && t.x < inlineX + w);
+      const inline = fits && !onRuler.has(r.id);
+      if (inline) taken.push({ x: inlineX, y: inlineY, w });
+      // Hover/focus tag: above the pin, or below it when the pin is at the top of the lanes.
+      const above = b.top - v.top - (strip ? strip.top - v.top : 0) > 54;
+      cursors.push({
+        id: r.id, color: agentColor(r.color ?? l.color), tag, client: r.client, x, y: b.top, phase: l.phase, pulse: l.key,
+        tag_: inline ? "inline" : "hover", tx: inline ? 8 : -6, ty: inline ? b.height / 2 - 9 : above ? -24 : 8, spot: spot.has(r.id),
+      });
     }
     if (grew) queueMicrotask(bump);
     setView((old) => (!boxes.length && !cursors.length && !old.boxes.length && !old.cursors.length ? old : { boxes, cursors }));
   };
-  useLayoutEffect(() => paint.current(), [mine, cursorLights, zoom, project?.revision]);
+  useLayoutEffect(() => paint.current(), [ver, mine, cursorLights, zoom, project?.revision, rows]);
   // Follow scrolling and resizing, but only while something is lit.
   const active = mine.length > 0 || cursorLights.length > 0;
   useEffect(() => {
@@ -283,8 +390,9 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
           style={{ left: b.left, top: b.top, width: b.width, height: b.height, "--al": b.color } as React.CSSProperties} />
       ))}
       {view.cursors.map((c) => (
-        <span key={c.id} className={`al-cursor al-${c.phase}${c.up ? " al-up" : ""}`} style={{ transform: `translate(${Math.round(c.x)}px, ${Math.round(c.y)}px)`, "--al": c.color, "--tag-dy": `${c.dy}px` } as React.CSSProperties}>
-          <svg key={c.pulse} viewBox="0 0 16 16"><path d="M2 1.5 13.5 8 8 9.2 5.4 14.2Z" /></svg>
+        <span key={c.id} className={`al-cursor al-${c.phase} al-tag-${c.tag_}${c.spot ? " al-spot" : ""}`}
+          style={{ transform: `translate(${Math.round(c.x)}px, ${Math.round(c.y)}px)`, "--al": c.color, "--tx": `${Math.round(c.tx)}px`, "--ty": `${Math.round(c.ty)}px` } as React.CSSProperties}>
+          <svg key={c.pulse} viewBox="0 0 10 8"><path d="M1 1h8L5 7Z" /></svg>
           <span className="al-tag"><AgentLogo name={c.client} />{c.tag}</span>
         </span>
       ))}
