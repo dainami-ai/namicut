@@ -104,6 +104,7 @@ import "./review.css";
 import "./panel-controls.css";
 import "./editor-layout.css";
 import "./media-flow.css";
+import "./controls.css";
 import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, type RippleSpan } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
