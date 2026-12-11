@@ -147,6 +147,24 @@
 .workspace-home-heading p {
   margin: 0;
 }
+.workspace-home-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.workspace-home-heading .home-location {
+  margin-top: 4px;
+}
+.workspace-home-heading .home-location button {
+  border: 0;
+  background: none;
+  padding: 0;
+  height: auto;
+  font: inherit;
+  color: #bdbdbd;
+  text-decoration: underline;
+}
 .home-start-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -264,12 +282,6 @@
   display: block;
   flex: 1;
 }
-.home-project-name button:nth-child(2) {
-  color: #777;
-  font-size: 16px;
-  flex: none;
-  padding: 3px;
-}
 /* The card's ⋯: opens the project menu, right-aligned under it. */
 .home-project-name .home-project-more {
   display: inline-flex;
@@ -292,15 +304,6 @@
   font-size: 10px;
   color: #9b9b9b;
   margin: 8px 0;
-}
-.home-project-location {
-  font-family: ui-monospace, monospace;
-  font-size: 9px;
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #6d6d6d;
 }
 .home-project-detail > small {
   font-size: 10px;
@@ -958,8 +961,7 @@
 .delivery-dialog > .delivery-footer { position: sticky; bottom: 0; z-index: 2; }
 
 .flow-title { max-width: min(19vw,240px); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flow-location, .flow-empty, .flow-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.flow-location { margin: 10px 0; }
+.flow-empty, .flow-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .flow-empty { justify-content: center; }
 .flat-page { padding: 24px 28px 40px; container-type: inline-size; }
 .flat-page > * { max-width: 1160px; margin-inline: auto; }

@@ -86,10 +86,18 @@ export function WorkspaceHome({
           <p className="file-path" title={workspace}>
             {workspace || "Choose where your projects live."}
           </p>
+          {location && (
+            <p className="file-path home-location" title={location}>
+              New projects go to {location} · <button onClick={clearLocation}>Use default</button>
+            </p>
+          )}
         </div>
-        <button disabled={busy} onClick={chooseWorkspace}>
-          {workspace ? "Change workspace" : "Choose workspace"}
-        </button>
+        <div className="workspace-home-actions">
+          <button disabled={busy || !workspace} onClick={chooseLocation}>Choose project location…</button>
+          <button disabled={busy} onClick={chooseWorkspace}>
+            {workspace ? "Change workspace" : "Choose workspace"}
+          </button>
+        </div>
       </div>
       <div className="home-start-actions start-cards">
         {([
@@ -103,10 +111,6 @@ export function WorkspaceHome({
             <small>{hint}</small>
           </button>
         ))}
-      </div>
-      <div className="flow-location">
-        <button disabled={busy || !workspace} onClick={chooseLocation}>Choose project location…</button>
-        {location && <><span className="file-path">{location}</span><button onClick={clearLocation}>Use default</button></>}
       </div>
       <div className="home-library-toolbar">
         <h2>
@@ -227,17 +231,6 @@ export function WorkspaceHome({
                     {p.name}
                   </button>
                   <button
-                    disabled={busy || !!p.unavailable}
-                    aria-label={`Rename ${p.name}`}
-                    title="Rename"
-                    onClick={() => {
-                      setName(p.name);
-                      setEditing(p.id);
-                    }}
-                  >
-                    ✎
-                  </button>
-                  <button
                     className={`home-project-more ${menu?.project.id === p.id ? "on" : ""}`}
                     aria-label={`More actions for ${p.name}`}
                     aria-haspopup="menu"
@@ -268,9 +261,6 @@ export function WorkspaceHome({
               {p.unavailable && (
                 <button onClick={() => openFolder(p.id)}>Locate folder…</button>
               )}
-              <span className="home-project-location" title={p.directory}>
-                {p.directory}
-              </span>
               {p.updatedAt && (
                 <small>
                   Edited{" "}
