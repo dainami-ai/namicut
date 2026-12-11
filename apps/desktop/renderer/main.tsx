@@ -308,7 +308,7 @@ function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onCho
       </div>
       {markers}
       {collapsed && <div className="group-overview" aria-label={`${name} clip positions`}>
-        {packTimelineRows(items).flatMap((row, i) => row.map(item => <button key={item.id} className={`group-mark mark-${item.kind}`}
+        {packTimelineRows(items).flatMap((row, i) => row.map(item => <button key={item.id} data-agent-item={item.id} className={`group-mark mark-${item.kind}`}
           style={{left: seconds(item.start) * zoom, width: Math.max(3, seconds(item.duration) * zoom), top: 5 + Math.min(i,3) * 7, height: 5}}
           title={`${item.name} · ${timecode(item.start)}`} aria-label={`Reveal ${item.name}`}
           onClick={() => onChoose(item.id)}/>))}
@@ -4312,6 +4312,7 @@ function TimelineClipBody({
         width: clipWidthPx,
       }}
       data-clip-id={clip.id}
+      data-agent-item={soundClip && soundClip.id !== clip.id ? soundClip.id : undefined}
       role="button"
       tabIndex={0}
       aria-label={name}

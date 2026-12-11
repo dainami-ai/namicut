@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { seconds, type Project } from "../../../packages/project-core/index";
 import { AgentLogo, isWorking, type AgentRow } from "./agents-ui";
 import "./agent-light.css";
@@ -217,30 +218,31 @@ export function AgentLightRuler({ projectId, zoom, rows }: { projectId?: string;
 
 // ---- Timeline layer: outlines, glows, ghosts and cursors over every lane (main, layout and zoom strips).
 /** textEnd: where the clip's own title ends (view px), so a name tag never covers it. */
-type Box = { key: string; phase: Light["phase"]; color: string; left: number; top: number; width: number; height: number; gone?: boolean; range?: boolean; x0?: number; textEnd?: number };
+// host is the clip itself, or the scrolling lane/content for a deletion or a time range.
+type Box = { host: HTMLElement; localLeft: number; localTop: number; inView: boolean; key: string; phase: Light["phase"]; color: string; left: number; top: number; width: number; height: number; gone?: boolean; range?: boolean; x0?: number; textEnd?: number };
 /**
  * A pointer pin on the top edge of the agent's last target (glides between targets). The name tag sits inline
- * after the clip's title when it fits there and the ruler isn't already showing the name; otherwise it shows
+ * after the clip's title when it fits there; otherwise it shows
  * on hover of the pin, or while the agent's name on the ruler is hovered or focused.
  */
-type Cursor = { id: string; color: string; tag: string; client: string; x: number; y: number; phase: Light["phase"]; pulse: number; tagMode: "inline" | "hover"; tx: number; ty: number; spot: boolean };
+type Cursor = { box: Box; id: string; color: string; tag: string; client: string; x: number; y: number; phase: Light["phase"]; pulse: number; tagMode: "inline" | "hover"; tx: number; ty: number; spot: boolean };
 const esc = (s: string) => CSS.escape(s);
 function laneFor(view: HTMLElement, trackId?: string) {
   if (trackId === "captions") return view.querySelector<HTMLElement>(".track-captions");
   if (trackId === "layouts") return view.querySelector<HTMLElement>(".track-layouts:not(.track-zooms)");
   return trackId ? view.querySelector<HTMLElement>(`.track[data-track-id="${esc(trackId)}"]`) : null;
 }
-/** Visible part of an element inside its scroll strip (never over the ruler or the track names). */
-function visible(view: HTMLElement, el: Element, r: DOMRect = el.getBoundingClientRect()) {
+/** Full item bounds for pin placement, plus visibility inside the scroll strip for choosing a name. */
+function bounds(view: HTMLElement, el: HTMLElement, r: DOMRect = el.getBoundingClientRect()) {
   const strip = el.closest(".timeline-scroll, .timeline-layout-scroll") as HTMLElement | null;
   const s = (strip ?? view).getBoundingClientRect(), v = view.getBoundingClientRect();
   const ruler = strip?.classList.contains("timeline-scroll") ? strip.querySelector<HTMLElement>(".ruler")?.offsetHeight ?? 30 : 0;
   const top = Math.max(r.top, s.top + ruler), bottom = Math.min(r.bottom, s.bottom);
   const left = Math.max(r.left, s.left + 144), right = Math.min(r.right, s.right);
-  if (bottom - top < 2 || right - left < 2) return null;
+  const inView = bottom - top >= 2 && right - left >= 2;
   // Keep the true left/right when only the label column hides part (the box still reads as the clip).
   // x0: where it starts in the timeline's own coordinates (for its seconds).
-  return { left: r.left - v.left, top: top - v.top, width: r.width, height: bottom - top, x0: r.left - s.left + (strip?.scrollLeft ?? 0) };
+  return { inView, left: r.left - v.left, top: r.top - v.top, width: r.width, height: r.height, x0: r.left - s.left + (strip?.scrollLeft ?? 0) };
 }
 /** Right edge of the clip's own title text (view px), or undefined when it has none. */
 function textEnd(el: Element, v: DOMRect) {
@@ -258,7 +260,8 @@ function measure(view: HTMLElement, project: Project, zoom: number, list: Light[
   const scrollLeft = scroll?.scrollLeft ?? 0;
   for (const l of list) {
     const color = agentColor(l.color);
-    let found = 0;
+    const marked = new Set<HTMLElement>();
+    const hasItem = l.targets.some(t => t.kind !== "range" && t.kind !== "word");
     for (const t of l.targets) {
       if (t.kind === "word" || t.kind === "range") continue;
       if (t.gone) {
@@ -267,26 +270,29 @@ function measure(view: HTMLElement, project: Project, zoom: number, list: Light[
         const lr = lane.getBoundingClientRect();
         const x = lr.left + 144 + seconds(t.start) * zoom;
         const r = new DOMRect(x, lr.top + 6, Math.max(8, seconds(t.end - t.start) * zoom), Math.max(10, lr.height - 12));
-        const b = visible(view, lane, r);
-        if (b) { boxes.push({ key: `${l.key}:${t.id}`, phase: l.phase, color, ...b, gone: true }); found++; }
+        boxes.push({ key: `${l.key}:${t.id}`, phase: l.phase, color, ...bounds(view, lane, r), host: lane, localLeft: x - lr.left, localTop: 6, gone: true });
         continue;
       }
       const ids = t.kind === "motion" ? project.clips.filter((c) => c.motionId === t.id).map((c) => c.id) : [t.id!];
       const attr = t.kind === "zoom" ? "data-zoom-id" : "data-clip-id";
       for (const id of ids)
-        view.querySelectorAll(`[${attr}="${esc(id)}"]`).forEach((el, i) => {
-          const b = visible(view, el);
-          if (b) { boxes.push({ key: `${l.key}:${id}:${i}`, phase: l.phase, color, ...b, textEnd: textEnd(el, v) }); found++; }
+        view.querySelectorAll<HTMLElement>(`[${attr}="${esc(id)}"], [data-agent-item="${esc(id)}"]`).forEach((el, i) => {
+          if (!el.offsetHeight || marked.has(el)) return;
+          marked.add(el);
+          boxes.push({ key: `${l.key}:${id}:${i}`, phase: l.phase, color, ...bounds(view, el), host: el, localLeft: 0, localTop: 0, textEnd: textEnd(el, v) });
         });
     }
-    // Nothing on screen to mark (a setting, a cut, a frame being read): light the seconds instead.
+    // Only range-only activity spans lanes. An offscreen or collapsed item stays in its own lane.
     const range = l.targets.find((t) => t.kind === "range");
-    if (!found && range?.start !== undefined && scroll) {
+    const content = scroll?.querySelector<HTMLElement>(".timeline-content");
+    if (!hasItem && range?.start !== undefined && scroll && content) {
       const s = scroll.getBoundingClientRect(), ruler = scroll.querySelector<HTMLElement>(".ruler")?.offsetHeight ?? 30;
       const left = s.left - v.left + 144 + seconds(range.start) * zoom - scrollLeft;
       const width = Math.max(3, seconds((range.end ?? range.start) - range.start) * zoom);
-      if (left + width > s.left - v.left + 144 && left < s.right - v.left)
-        boxes.push({ key: `${l.key}:range`, phase: l.phase, color, left, top: s.top - v.top + ruler, width, height: v.bottom - s.top - ruler, range: true });
+      const localLeft = 144 + seconds(range.start) * zoom;
+      boxes.push({ key: `${l.key}:range`, phase: l.phase, color, left, top: content.getBoundingClientRect().top - v.top + ruler,
+        width, height: content.offsetHeight - ruler, host: content, localLeft, localTop: ruler,
+        inView: left + width > s.left - v.left + 144 && left < s.right - v.left, range: true });
     }
   }
   return boxes;
@@ -326,7 +332,8 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
     const cursors: Cursor[] = [], taken: { x: number; y: number; w: number }[] = [], pins: { x: number; y: number }[] = [];
     // Stable order (agent id), so a busy agent never pushes another's name around.
     for (const { r, l } of [...cursorLights].sort((a, b) => (a.r.id < b.r.id ? -1 : 1))) {
-      const b = mine.includes(l) ? boxes.filter((x) => x.key.startsWith(l.key + ":")).at(-1) : measure(el, project, zoom, [l]).at(-1);
+      const targets = mine.includes(l) ? boxes.filter(x => x.key.startsWith(l.key + ":")) : measure(el, project, zoom, [l]);
+      const b = targets.findLast(x => x.inView) ?? targets.at(-1);
       if (!b) continue;
       const tag = tagOf(r, l), w = textWidth(tag, TAG_FONT) + 32;
       // Pin: after the title when there's room, never on the trim handles (7 px) at either end.
@@ -336,13 +343,13 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
       while (pins.some((p) => Math.abs(p.x - x) < 12 && Math.abs(p.y - b.top) < 4) && x + 12 <= Math.max(hi, x)) x += 12;
       pins.push({ x, y: b.top });
       const inlineX = x + 8, inlineY = b.top + b.height / 2 - 9;
-      const fits = !b.range && b.height >= 18 && inlineX + w <= b.left + b.width - 10 && !taken.some((t) => Math.abs(t.y - inlineY) < 18 && inlineX < t.x + t.w && t.x < inlineX + w);
-      const inline = fits && !!strip && x >= strip.left - v.left + 144 && inlineX + w <= strip.right - v.left;
+      const fits = !b.range && !b.gone && b.height >= 18 && inlineX + w <= b.left + b.width - 10 && !taken.some((t) => Math.abs(t.y - inlineY) < 18 && inlineX < t.x + t.w && t.x < inlineX + w);
+      const inline = fits && b.inView && !!strip && x >= strip.left - v.left + 144 && inlineX + w <= strip.right - v.left;
       if (inline) taken.push({ x: inlineX, y: inlineY, w });
       // Hover/focus tag: above the pin, or below it when the pin is at the top of the lanes.
       const above = b.top - (strip ? strip.top - v.top : 0) > 54;
       cursors.push({
-        id: r.id, color: agentColor(r.color ?? l.color), tag, client: r.client, x, y: b.top, phase: l.phase, pulse: l.key,
+        box: b, id: r.id, color: agentColor(r.color ?? l.color), tag, client: r.client, x, y: b.top, phase: l.phase, pulse: l.key,
         tagMode: inline ? "inline" : "hover", tx: inline ? 8 : -6, ty: inline ? b.height / 2 - 9 : above ? -24 : 8, spot: spot.has(r.id),
       });
     }
@@ -367,7 +374,13 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
     window.addEventListener("resize", again);
     const ro = new ResizeObserver(again);
     ro.observe(el);
-    return () => { el.removeEventListener("scroll", again, true); window.removeEventListener("resize", again); ro.disconnect(); cancelAnimationFrame(frame); };
+    const items = ".track, .timeline-clip, .group-mark";
+    const lanes = new MutationObserver(records => {
+      if (records.some(r => r.type === "attributes" || [...r.addedNodes, ...r.removedNodes]
+        .some(n => n instanceof Element && (n.matches(items) || n.querySelector(items))))) again();
+    });
+    lanes.observe(el, { childList: true, subtree: true, attributeFilter: ["hidden"] });
+    return () => { lanes.disconnect(); el.removeEventListener("scroll", again, true); window.removeEventListener("resize", again); ro.disconnect(); cancelAnimationFrame(frame); };
   }, [active]);
   // Transcript words: marked in place (the transcript scrolls on its own).
   useEffect(() => {
@@ -384,19 +397,46 @@ export function AgentLightTimeline({ project, zoom, rows }: { project?: Project 
   if (!on || !project) return null;
   return (
     <div className="al-layer" ref={root} aria-hidden="true">
-      {view.boxes.map((b) => (
-        <i key={b.key} className={`al-box al-${b.phase}${b.gone ? " al-gone" : ""}${b.range ? " al-range" : ""}`}
-          style={{ left: b.left, top: b.top, width: b.width, height: b.height, "--al": b.color } as React.CSSProperties} />
-      ))}
-      {view.cursors.map((c) => (
-        <span key={c.id} className={`al-cursor al-${c.phase} al-tag-${c.tagMode}${c.spot ? " al-spot" : ""}`}
-          style={{ transform: `translate(${Math.round(c.x)}px, ${Math.round(c.y)}px)`, "--al": c.color, "--tx": `${Math.round(c.tx)}px`, "--ty": `${Math.round(c.ty)}px` } as React.CSSProperties}>
-          <svg key={c.pulse} viewBox="0 0 10 8"><path d="M1 1h8L5 7Z" /></svg>
-          <span className="al-tag"><AgentLogo name={c.client} />{c.tag}</span>
-        </span>
-      ))}
+      {view.boxes.map(b => createPortal(
+        <i aria-hidden="true" className={`al-box al-${b.phase} ${b.gone ? "al-gone" : b.range ? "al-range" : "al-on-item"}`}
+          style={{ "--al": b.color, ...(b.gone || b.range ? { left: b.localLeft, top: b.localTop, width: b.width, height: b.height } : {}) } as React.CSSProperties} />,
+        b.host, b.key))}
+      {view.cursors.map(c => <TimelineCursor key={c.id} cursor={c} zoom={zoom} />)}
     </div>
   );
+}
+
+// Pin the cursor to a point inside its target. Its label lives in the lane so narrow clips
+// don't crop it. Chromium positions both in the same scroll frame, including during drags.
+function TimelineCursor({ cursor: c, zoom }: { cursor: Cursor; zoom: number }) {
+  const { host, localLeft, localTop } = c.box;
+  const lane = host.closest<HTMLElement>(".track, .group-overview") ?? host;
+  const anchor = `--agent-pin-${esc(c.id)}`;
+  const pin = useRef<HTMLSpanElement>(null);
+  const previous = useRef<{ host: HTMLElement; x: number; y: number } | null>(null);
+  const x = localLeft + c.x - c.box.left, y = localTop;
+  const left = c.box.range || c.box.gone ? x : `clamp(min(14px, 50%), ${x}px, max(50%, 100% - 14px))`;
+  useLayoutEffect(() => {
+    const old = previous.current;
+    previous.current = { host, x, y };
+    if (!old || old.host === host || !old.host.isConnected || !pin.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const from = old.host.getBoundingClientRect(), to = pin.current.getBoundingClientRect();
+    const slide = pin.current.animate([
+      { translate: `${from.left + old.x - to.left}px ${from.top + old.y - to.top}px` }, { translate: "0 0" },
+    ], { duration: 220, easing: "ease-out" });
+    const cancel = () => slide.cancel();
+    window.addEventListener("scroll", cancel, true);
+    return () => { window.removeEventListener("scroll", cancel, true); slide.cancel(); };
+  }, [host, x, y, zoom]);
+  return <>
+    {createPortal(<i aria-hidden="true" className="al-pin-anchor" style={{ anchorName: anchor, left, top: y }} />, host)}
+    {createPortal(<span ref={pin} aria-hidden="true"
+      className={`al-cursor al-${c.phase} al-tag-${c.tagMode}${c.spot ? " al-spot" : ""}`}
+      style={{ positionAnchor: anchor, "--al": c.color, "--tx": `${Math.round(c.tx)}px`, "--ty": `${Math.round(c.ty)}px` } as React.CSSProperties}>
+      <svg key={c.pulse} viewBox="0 0 10 8"><path d="M1 1h8L5 7Z" /></svg>
+      <span className="al-tag"><AgentLogo name={c.client} />{c.tag}</span>
+    </span>, lane)}
+  </>;
 }
 
 // ---- Video picture: the same light on graphics and overlays that are on screen now.
