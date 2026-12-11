@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apply, createProject, duration, ticks, upgradeProject, validate, type Asset, type Command, type Project } from "../packages/project-core/index";
-import { sceneSpan, sceneBoard, tableRowIds, scenesOverview } from "../packages/project-core/scenes";
+import { readingTranscript } from "../packages/project-core/speech";
+import { recordingAudio } from "../apps/desktop/renderer/timeline-view";
+import { audioRuns } from "../apps/desktop/renderer/playback-transport";
+import { timelineWords, apply, createProject, duration, ticks, upgradeProject, validate, type Asset, type Command, type Project } from "../packages/project-core/index";
+import { sceneSpan, sceneBoard, showTimelineSceneLabel, tableRowIds, scenesOverview } from "../packages/project-core/scenes";
 import { ProjectStore } from "../packages/project-core/store";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -283,4 +286,98 @@ test("agents' path: the store refuses stale revisions, undo of a swap or a move 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("sequential chunks append after imports and restore the middle take with its edits", () => {
+  let p = createProject("Sequential");
+  p = edit(p, {type:"import", assets:[{...media("intro",2)[0],takeId:undefined}]});
+  const append = (sceneId: string, takeId: string, seconds: number) => {
+    p = edit(p, {type:"import",chunkAction:"append",sceneId,takeId,assets:media(takeId, seconds)});
+  };
+  append("a","a1",3);
+  append("b","b1",6);
+  append("c","c1",4);
+  assert.equal(startOf(p,"a1-screen"), ticks(2));
+  assert.equal(startOf(p,"c1-screen"), ticks(11));
+  p = edit(p, {type:"cutRange",start:ticks(7),end:ticks(8),ripple:true});
+  const original = structuredClone(p.clips);
+  p = edit(p, {type:"import",chunkAction:"replace",sceneId:"b",takeId:"b2",assets:media("b2",8)});
+  assert.equal(startOf(p,"b2-screen"),ticks(5));
+  assert.equal(startOf(p,"c1-screen"),ticks(13));
+  assert.equal(p.takes.find(t=>t.id==="b1")?.archived,true);
+  assert.throws(()=>edit(p,{type:"import",chunkAction:"append",sceneId:"b",takeId:"b2",assets:media("b2",8)}));
+  p = edit(p, {type:"restoreChunkTake",takeId:"b1"});
+  const byId = (a: Project["clips"]) => [...a].sort((x,y)=>x.id.localeCompare(y.id));
+  assert.deepEqual(byId(p.clips),byId(original));
+  assert.equal(p.takes.find(t=>t.id==="b2")?.archived,true);
+  validate(p);
+});
+
+test("restoring an unarchived legacy spare swaps the active take", () => {
+  let p = createProject("Legacy takes");
+  const id = p.scenes![0].id;
+  p = record(record(p,id,"first",3),id,"spare",4);
+  p = edit(p,{type:"restoreChunkTake",takeId:"spare"});
+  assert.equal(p.scenes![0].selectedTakeId,"spare");
+  assert.equal(duration(p),ticks(4));
+  assert.equal(p.takes.find(t=>t.id==="first")?.archived,true);
+});
+
+test("separating one microphone leaves the remaining camera and screen linked", () => {
+  let p = createProject("Separate mic");
+  p = record(p, p.scenes![0].id, "take", 4);
+  const mic = p.clips.find(c=>c.assetId==="take-mic")!;
+  const camera = p.clips.find(c=>c.assetId==="take-camera")!;
+  p = edit(p,{type:"separateAudio",id:camera.id,sourceId:mic.id});
+  assert.equal(p.clips.find(c=>c.id===mic.id)?.linkId,null);
+  p = edit(p,{type:"split",id:camera.id,at:ticks(2)});
+  assert.equal(p.clips.filter(c=>c.assetId==="take-mic").length,1);
+  assert.equal(p.clips.filter(c=>c.assetId==="take-screen").length,2);
+});
+test("embedded audio separation keeps a single audible run and moves its words", () => {
+  let p=createProject("Embedded audio");
+  p=edit(p,{type:"import",assets:[{id:"av",kind:"video",hasAudio:true,name:"video.mp4",path:"media/video.mp4",duration:ticks(3)}]});
+  p=edit(p,{type:"transcript",assetId:"av",words:[{id:"hello",assetId:"av",text:"Hello",start:ticks(1),end:ticks(2)}]});
+  const video=p.clips[0];
+  p=edit(p,{type:"separateAudio",id:video.id,sourceId:video.id});
+  assert.equal(audioRuns(p).length,1);
+  const audio=p.clips.find(c=>c.sourceStream==="audio")!;
+  p=edit(p,{type:"patch",id:audio.id,value:{start:ticks(1)}});
+  assert.deepEqual(timelineWords(p,"av").map(w=>[w.clipId,w.start]),[[audio.id,ticks(2)]]);
+  assert.equal(p.clips.find(c=>c.id===video.id)?.start,0);
+  assert.deepEqual(audioRuns(p).map(r=>[r.id,r.start]),[[audio.id,1]]);
+});
+
+test("a split through speech keeps one readable word and both edit targets per placement", () => {
+  let p = createProject("Split a word");
+  p = edit(p, { type: "import", assets: [{id:"av", kind:"video", hasAudio:true, name:"speech.mp4", path:"media/speech.mp4", duration:ticks(3)}] });
+  p = edit(p, { type:"transcript", assetId:"av", words:[{id:"hello",assetId:"av",text:"Hello",start:ticks(1),end:ticks(2)}] });
+  p = edit(p, { type:"insert", assetId:"av", start:ticks(3) });
+  p = edit(p, { type:"split", id:p.clips[0].id, at:ticks(1.5) });
+  assert.deepEqual(readingTranscript(p).map(w=>[w.start,w.end,w.pieceKeys.length]), [[ticks(1),ticks(2),2],[ticks(4),ticks(5),1]]);
+});
+
+test("each capture picture controls its own sound, including both sounds on a single picture", () => {
+  const sources = [...media("dual", 3), { ...media("dual", 3)[2], id:"dual-system", name:"system-audio.m4a", path:"recordings/dual/system-audio.m4a" }];
+  const p = edit(createProject("Audio ownership"), {type:"import", takeId:"dual", assets:sources});
+  const id = (trackId:string) => p.clips.find(c=>c.trackId===trackId)!.id;
+  const linked = recordingAudio(p);
+  assert.equal(linked.owner.get(id("microphone")),id("camera"));
+  assert.equal(linked.owner.get(id("system-audio")),id("video"));
+  const screenOnly = recordingAudio({...p, clips:p.clips.filter(c=>c.trackId!=="camera")});
+  assert.equal(screenOnly.owner.get(id("microphone")),id("video"));
+  assert.equal(screenOnly.owner.get(id("system-audio")),id("video"));
+});
+
+test("legacy recording labels stay on clips while authored timeline sections remain available", () => {
+  const plan = threeScenes();
+  const p = record(plan, plan.scenes![0].id, "shot", 2);
+  const scene = p.scenes![0];
+  const take = p.takes[0];
+  take.capture = { clock: "host", sources: [{ assetId: take.assetIds[0], role: "screen", startOffset: 0 }] };
+  assert.equal(showTimelineSceneLabel(p, scene), true);
+  const legacy = { ...scene, name: "Clip 1" };
+  assert.equal(showTimelineSceneLabel(p, legacy), false);
+  assert.equal(showTimelineSceneLabel(p, { ...legacy, board: { blockId: "table", rowId: "intro" } }), true);
+  assert.equal(showTimelineSceneLabel(p, { ...scene, recordingChunk: true }), false);
 });

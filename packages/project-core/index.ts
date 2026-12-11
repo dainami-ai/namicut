@@ -7,7 +7,7 @@ import {
   clipQuiet,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
-import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
+import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, nextRecordingName, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
 import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
 import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
@@ -57,6 +57,8 @@ export type Motion = {
   duration: number;
 };
 export type Clip = {
+  /** One side of an explicitly separated embedded A/V stream. */
+  sourceStream?: "picture" | "audio";
   id: string;
   trackId: string;
   name: string;
@@ -140,6 +142,7 @@ export type Caption = {
   wordIds?: string[];
 };
 export type Scene = {
+  recordingChunk?: boolean;
   id: string;
   name: string;
   /** The take whose clips are on the timeline for this scene. */
@@ -223,8 +226,8 @@ export type Project = {
   assets: Asset[];
   takes: Take[];
   scenes?: Scene[];
-  /** Record window teleprompter. Absent = on when the scene has a Spoken line, 150 words a minute. */
-  teleprompter?: { on: boolean; wpm: number };
+  /** Optional recording prompt. A new project starts with the prompt off, at 150 WPM. */
+  teleprompter?: { on: boolean; wpm: number; text?: string; source?: string };
   captions?: Caption[];
   captionsEnabled?: boolean;
   layouts?: LayoutSegment[];
@@ -299,6 +302,7 @@ export type Command =
   | { type: "cursorStyle"; value: Partial<CursorStyle> | null }
   | { type: "scene"; id?: string; name: string }
   /** Without `start`: swap this take into its scene in place. With `start`: add a copy there (old behaviour). */
+  | { type: "restoreChunkTake"; takeId: string }
   | { type: "useTake"; takeId: string; start?: number }
   | { type: "takeRename"; id: string; name: string }
   | { type: "takeArchive"; id: string; archived: boolean }
@@ -306,8 +310,9 @@ export type Command =
   | { type: "moveScene"; id: string; index: number }
   | { type: "sceneRemove"; id: string }
   | { type: "scenesSync"; board: SceneBoard }
-  | { type: "teleprompter"; on?: boolean; wpm?: number }
+  | { type: "teleprompter"; on?: boolean; wpm?: number; text?: string; source?: string }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
+  | { type: "separateAudio"; id: string; sourceId: string }
   | { type: "link"; ids: string[]; linked: boolean }
   | {
       type: "track";
@@ -351,6 +356,7 @@ export type Command =
       takeId?: string;
       takeName?: string;
       sceneId?: string;
+      chunkAction?: "append" | "replace";
       insert?: boolean;
       /** Where to place the new clips (timeline microseconds); default is the end of the timeline. */
       start?: number;
@@ -364,7 +370,7 @@ export type Command =
   | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
   /** Point every clip of each old asset at a new file. Only assetId changes; words move ("carry") or are removed ("clear"). */
   | { type: "replaceMedia"; replacements:{ from:string; asset:Asset }[]; transcript:"carry"|"clear" }
-  | { type: "insert"; assetId: string; start?: number }
+  | { type: "insert"; assetId: string; start?: number; asOverlay?: boolean }
   | { type: "split"; id: string; at: number }
   | {
       type: "patch";
@@ -580,7 +586,7 @@ function audioTrack(p: Project, a: Asset) {
 }
 export function timelineWords(p: Project, assetId: string) {
   return p.clips
-    .filter((c) => c.assetId === assetId)
+    .filter((c) => c.assetId === assetId && c.sourceStream !== "picture")
     .flatMap((c) =>
       p.transcript
         .filter((w) => w.assetId === assetId)
@@ -723,6 +729,8 @@ export function validate(p: Project): void {
     assert(t.archived === undefined || typeof t.archived === "boolean", "Invalid take");
     assert(t.edit === undefined || (Array.isArray(t.edit.clips) && Array.isArray(t.edit.layouts) && Array.isArray(t.edit.captions) && time(t.edit.length)), "Invalid saved take edit");
   }
+  if (p.teleprompter?.text !== undefined) assert(typeof p.teleprompter.text === "string" && p.teleprompter.text.length <= 500000, "Prompt exceeds 500,000 characters");
+  if (p.teleprompter?.source !== undefined) assert(typeof p.teleprompter.source === "string" && p.teleprompter.source.length <= 512, "Invalid prompt source");
   if (p.teleprompter !== undefined)
     assert(typeof p.teleprompter.on === "boolean" && Number.isInteger(p.teleprompter.wpm) && p.teleprompter.wpm >= 80 && p.teleprompter.wpm <= 240, "Invalid teleprompter setting");
   for (const a of p.assets) {
@@ -783,6 +791,13 @@ export function validate(p: Project): void {
     );
   }
   for (const c of p.clips) {
+    if (c.sourceStream !== undefined) {
+      assert(["picture", "audio"].includes(c.sourceStream) &&
+        p.assets.some(a => a.id === c.assetId && a.kind === "video" && a.hasAudio),
+        "Separated streams require a video with embedded audio");
+      assert(p.tracks.some(t => t.id === c.trackId && (t.kind === "audio") === (c.sourceStream === "audio")),
+        "Place a separate audio stream on an audio track and its picture on a visual track");
+    }
     if(c.punch){const v=c.punch;assert(time(v.at)&&time(v.duration)&&v.duration>0&&v.scale>=1&&v.scale<=4&&v.originX>=0&&v.originX<=1&&v.originY>=0&&v.originY<=1&&[undefined,"linear","power3.out"].includes(v.easing)&&(v.returnAt===undefined || (time(v.returnAt)&&v.returnAt>=v.at+v.duration)),"Invalid punch-in");}
     if(c.bindings){
       assert(c.motionId && Array.isArray(c.bindings)&&c.bindings.length<=100,"Bindings require a motion clip");
@@ -1167,6 +1182,7 @@ export function wordRanges(
   const selected = new Set(ids),
     ranges: { start: number; end: number }[] = [];
   for (const c of p.clips) {
+    if (c.sourceStream === "picture") continue;
     let run: { start: number; end: number } | undefined;
     const words = p.transcript
       .filter((w) => w.assetId === c.assetId)
@@ -1435,7 +1451,20 @@ export function apply(
       const wpm = command.wpm ?? p.teleprompter?.wpm ?? 150;
       assert(Number.isInteger(wpm) && wpm >= 80 && wpm <= 240, "Teleprompter speed is 80 to 240 words a minute");
       assert(command.on === undefined || typeof command.on === "boolean", "Invalid teleprompter setting");
-      p.teleprompter = { on: command.on ?? p.teleprompter?.on ?? true, wpm };
+      p.teleprompter = { ...p.teleprompter, on: command.on ?? p.teleprompter?.on ?? false, wpm };
+      if (command.text !== undefined) p.teleprompter.text = command.text;
+      if (command.source !== undefined) p.teleprompter.source = command.source;
+      break;
+    }
+    case "restoreChunkTake": {
+      const take = p.takes.find(t => t.id === command.takeId);
+      assert(take, "Take not found");
+      const scene = p.scenes!.find(s => s.id === take.sceneId);
+      assert(scene, "Recording target unavailable");
+      const previous = p.takes.find(t => t.id === scene.selectedTakeId);
+      delete take.archived;
+      useTakeInPlace(p, take, (id, start) => assetClip(p, id, start), duration(p));
+      if (previous && previous !== take) previous.archived = true;
       break;
     }
     case "useTake": {
@@ -1496,6 +1525,31 @@ export function apply(
         if (c.instanceId === left.id) c.start += leftShift;
         else if (c.instanceId === right.id) c.start += rightShift;
       }
+      break;
+    }
+    case "separateAudio": {
+      const picture = p.clips.find(c => c.id === command.id);
+      const source = p.clips.find(c => c.id === command.sourceId);
+      assert(picture && source && p.tracks.some(t => t.id === picture.trackId && t.kind !== "audio"), "Choose a picture clip");
+      if (picture !== source) {
+        assert(source.linkId && source.linkId === picture.linkId && p.tracks.some(t => t.id === source.trackId && t.kind === "audio"), "Audio is not linked to this picture");
+        source.linkId = null;
+        break;
+      }
+      assert(!picture.sourceStream && p.assets.some(a => a.id === picture.assetId && a.kind === "video" && a.hasAudio), "This clip has no embedded audio to separate");
+      const track = p.tracks.find(t => t.id === "audio");
+      assert(track?.kind === "audio", "Audio track missing");
+      const audio: Clip = { ...copy(picture), id: uid(), trackId: track.id, sourceStream: "audio", linkId: null,
+        muted: picture.muted || !!p.tracks.find(t => t.id === picture.trackId)?.muted };
+      // Keep a detached source audible even when the generic audio lane is muted.
+      if (track.muted) {
+        let dest = p.tracks.find(t => t.kind === "audio" && t.id.startsWith("separated-") && !t.muted);
+        if (!dest) { dest = { id: "separated-" + uid(), name: "Separated audio", kind: "audio" }; p.tracks.push(dest); }
+        audio.trackId = dest.id;
+      }
+      picture.sourceStream = "picture";
+      p.clips.push(audio);
+      for (const cue of p.captions || []) if (cue.clipId === picture.id && cue.wordIds) cue.clipId = audio.id;
       break;
     }
     case "link": {
@@ -1872,6 +1926,14 @@ export function apply(
       if (command.start !== undefined) assert(Number.isSafeInteger(command.start) && command.start >= 0, "Import start must be timeline microseconds");
       const at = command.start ?? duration(p);
       p.assets.push(...command.assets);
+      if (command.chunkAction) {
+        assert(command.takeId && !p.takes.some(t => t.id === command.takeId), "Recording already saved");
+        assert(command.sceneId && command.insert !== false, "Recording target required");
+        if (command.chunkAction === "append") {
+          assert(!p.scenes!.some(s => s.id === command.sceneId), "Recording target already exists");
+          p.scenes!.push({ id: command.sceneId, name: nextRecordingName(p), recordingChunk: true });
+        } else assert(command.chunkAction === "replace", "Unknown recording action");
+      }
       const scene = command.sceneId
         ? p.scenes!.find((s) => s.id === command.sceneId)
         : p.scenes![0];
@@ -1889,7 +1951,13 @@ export function apply(
           assetIds: command.assets.map((a) => a.id),
           ...(command.capture ? { capture: command.capture } : {}),
         });
-      if (command.takeId && insertTake && scene && command.insert !== false) {
+      if (command.chunkAction === "replace" && scene) {
+        assert(sceneSpan(p, scene), "The recording to replace has moved off the timeline");
+        const previous = p.takes.find(t => t.id === scene.selectedTakeId);
+        const take = p.takes.at(-1)!;
+        useTakeInPlace(p, take, (id, start) => assetClip(p, id, start), at);
+        if (previous) previous.archived = true;
+      } else if (command.takeId && insertTake && scene && command.insert !== false) {
         const take = p.takes.find((t) => t.id === command.takeId)!;
         insertTakeAt(p, scene, take, command.assets.map((a) => assetClip(p, a.id, a.offset || 0)), at);
       } else if (command.takeId && insertTake && scene) scene.selectedTakeId = command.takeId;
@@ -1915,9 +1983,16 @@ export function apply(
       }
       break;
     }
-    case "insert":
-      p.clips.push(assetClip(p, command.assetId, command.start ?? duration(p)));
+    case "insert": {
+      const clip = assetClip(p, command.assetId, command.start ?? duration(p));
+      if (command.asOverlay) {
+        const overlay = p.tracks.find(t => t.kind === "motion");
+        assert(overlay && p.assets.find(a => a.id === command.assetId)?.kind !== "audio", "A visual overlay track is required");
+        clip.trackId = overlay.id;
+      }
+      p.clips.push(clip);
       break;
+    }
     case "split": {
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");

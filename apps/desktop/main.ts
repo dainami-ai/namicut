@@ -340,7 +340,9 @@ const materials = new MaterialsService({
     return r.canceled ? null : r.filePaths;
   },
   transcribe: transcribeAsset,
-  replace: async (view, oldAssetId, file) => {
+  replace: async (view, oldAssetId, file, pickedInApp) => {
+    if (pickedInApp && view.project!.assets.find((a) => a.id === oldAssetId)?.linked)
+      await grantAssetRoot(view.root, file, true);
     const before = new Set(view.project!.assets.map((a) => a.id));
     const r = await dispatch("replaceMedia", { revision: view.project!.revision, replacements: [{ assetId: oldAssetId, path: file }], transcript: "clear" }, false, { store: view });
     if (r?.needsChoice) throw new Error("The new video's speech differs; use Replace footage in the editor");
@@ -430,9 +432,7 @@ const ui = store;
 let win: BrowserWindow;
 let capture: ChildProcessWithoutNullStreams | null = null;
 let capturing = false,
-  captureDirectory = "",
-  captureProject = "",
-  captureRevision = 0;
+  captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 ? 2 : 1);
@@ -646,6 +646,7 @@ function state(s: ProjectStore = store) {
     scenes: s.project ? scenesOverview(s.project) : [],
     workspace: s.root,
     projectDirectory: s.directory,
+    waitingPublishReview: [...reviews.values()].some(r => r.projectId === s.project?.id && r.requestedBy === "agent" && r.status === "waiting"),
     canUndo: s.past.length > 0,
     canRedo: s.future.length > 0,
     capturing,
@@ -688,7 +689,7 @@ function state(s: ProjectStore = store) {
       transcription: "local word timestamps",
       transcriptEditing: "transcriptSpacing {key,whitespace} stores display-only spaces/newlines at word:instanceId:wordId anchors. cutWords/cutRange and clip removal retain removedMedia records. restoreMedia {id} restores a removed section without reverting unrelated edits, including graphics the cut moved or removed; nested sections restore outermost first. Graphics stay pinned to the words under their start and are never sliced by a cut. A ripple cut inside a graphic sets clip.needsSync [{at,duration,cutId}] (a tag on the timeline); when the user asks to fix the tagged graphics, re-time every clip with needsSync to its words. Re-syncing it (motionUpdate/motionSourceUpdate/timing patch) or patch {needsSync:null} clears it. Diverged join edges or filled gaps reject restoration without overwriting media.",
       scenes:
-        "Scenes come from the Page scene board (first table with a Spoken column); state.scenes lists them in video order with selectedTakeId, span {start,end}|null and takes {archived,active}. scene {name,id?} adds/renames (1-80 chars); useTake {takeId} swaps that take into its scene in place: the old take's cuts, layout sections and captions inside the scene are kept with the old take and come back when it is used again; everything after moves by the length difference (useTake {takeId,start} instead adds an independent copy at start). moveScene {id,index} reorders a scene and moves its whole span. takeArchive {id,archived} hides/restores a spare take (never the active one). takeRename {id,name}; takeEditReset {takeId} makes a spare take start uncut; sceneRemove {id} only for a scene with no takes; scenesSync {board:{blockId,rows:[{rowId,number,spoken,onScreen,name?}]}} forces a sync (NamiCut syncs when Record or Scenes opens); teleprompter {on?,wpm? 80-240}. Never delete takes. moveTake {takeId,direction} is kept for older callers.",
+        "Record next appends a distinct chunk. Page tables do not create scenes automatically. state.scenes lists them in video order with selectedTakeId, span {start,end}|null and takes {archived,active}. scene {name,id?} adds/renames (1-80 chars); useTake {takeId} swaps that take into its scene in place: the old take's cuts, layout sections and captions inside the scene are kept with the old take and come back when it is used again; everything after moves by the length difference (useTake {takeId,start} instead adds an independent copy at start). moveScene {id,index} reorders a scene and moves its whole span. takeArchive {id,archived} hides/restores a spare take (never the active one). takeRename {id,name}; takeEditReset {takeId} makes a spare take start uncut; sceneRemove {id} only for a scene with no takes; scenesSync {board:{blockId,rows:[{rowId,number,spoken,onScreen,name?}]}} forces a sync when explicitly requested; teleprompter {on?,wpm? 80-240}. restoreChunkTake {takeId} restores a spare in place and archives the displaced take. Never delete takes. moveTake {takeId,direction} is kept for older callers.",
       captions:
         "captions {assetId?,assetIds?,wordsPerCaption?,preserveManual?}; caption {id,value:{text?,start?,duration?}}; removeCaption {id}; captionsEnabled {enabled}. Caption times are timeline microseconds.",
       overlayTracks:
@@ -1102,11 +1103,26 @@ async function dispatch(
         dir = store.directory;
       const asset = p.assets.find((v) => v.id === a.id);
       if (!asset) throw new Error("Source not found");
-      if(asset.linked){
-        const picked=await dialog.showOpenDialog(win,{title:`Locate original ${asset.name}`,properties:["openFile"]});
-        if(picked.canceled)return null;
-        const link=await linkedReference(picked.filePaths[0],await assetRoots(store.root));
-        await store.commit({type:"assetRelink",id:asset.id,linked:link},p.revision,{projectId:p.id,directory:dir});
+      if (asset.linked) {
+        const workspace = store.root;
+        const picked = await dialog.showOpenDialog(win, {
+          title: `Locate original ${asset.name}`,
+          properties: ["openFile"],
+        });
+        if (picked.canceled) return null;
+        const file = await fs.realpath(picked.filePaths[0]);
+        const link = await linkedReference(file, [
+          { id: "selection", name: asset.name, path: file, kind: "file" },
+        ]);
+        if (link.hash !== asset.linked.hash)
+          throw new Error("Relink must preserve original media bytes");
+        if (workspace !== store.root || p.id !== store.project?.id)
+          throw new Error("Project changed. Reopen the source to relink it.");
+        const grant = await grantAssetRoot(workspace, file, true);
+        await store.commit(
+          { type: "assetRelink", id: asset.id, linked: { ...link, rootId: grant.id } },
+          p.revision, { projectId: p.id, directory: dir },
+        );
         return true;
       }
       const target = path.resolve(dir, asset.path);
@@ -1664,7 +1680,13 @@ async function dispatch(
     case "fileAction": {
       if (agent) throw new Error("Open files in the app");
       let file: string;
-      if (a.target === "workspace") file = store.root;
+      if (a.assetId) {
+        const asset = store.project?.assets.find(v => v.id === a.assetId);
+        if (!asset) throw new Error("Unknown media");
+        file = a.action === "copy"
+          ? asset.linked?.realPath || path.resolve(store.directory, asset.path)
+          : await store.assetPath(asset.id);
+      } else if (a.target === "workspace") file = store.root;
       else if (a.target === "project") file = store.directory;
       else if (a.target === "brief")
         file = await confined(
@@ -1968,7 +1990,7 @@ async function dispatch(
       ensureIdle(store, agent);
       previewRequest++;
       await stopPreview();
-      const sources = JSON.parse(await run(helper(), ["sources"]));
+      const sources = JSON.parse(await run(helper(), ["sources", "--request-screen"]));
       return pickDesktop(
         win,
         sources,
@@ -2680,11 +2702,15 @@ async function dispatch(
       const fps = captureFrameRate(a.fps);
       previewRequest++;
       await stopPreview();
-      captureDirectory = path.join(store.directory, "recordings", uid());
+      const captureDirectory = path.join(store.directory, "recordings", uid());
       await fs.mkdir(captureDirectory, { recursive: true });
       captureProject = store.project.id;
-      captureRevision = store.project.revision;
+      const captureRevision = store.project.revision;
+      const recordingProjectId = captureProject;
       const recording = ui.view(captureProject);
+      const takeId = uid();
+      const chunkAction = a.chunkAction as "append" | "replace" | undefined;
+      const sceneId = chunkAction === "append" ? uid() : a.sceneId;
       capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
       capturing = true; updates.refresh();
       store.onChange();
@@ -2700,20 +2726,27 @@ async function dispatch(
         const shown = (request.kind === "display" && displays.find((d) => d.id === Number(request.sourceId))) ||
           screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
         const wpm = Math.min(240, Math.max(80, Math.round(Number(teleprompter.wpm) || 150)));
-        showTeleprompter(shown.workArea, teleprompter.text.slice(0, 2000), wpm, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
+        showTeleprompter(shown.workArea, teleprompter.text, wpm, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
       }
       let errors = "";
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
       const lines = createInterface({ input: child.stdout });
       let stopped = false;
+      let recordingStarted = false;
+      let captureFailed = false;
       lines.on("line", (line) => {
         void (async () => {
           try {
             const e = JSON.parse(line);
             emit({ type: "capture", ...e });
             recorderEvent(e);
-            if (e.event === "recording") win.minimize();
+            if (e.event === "error") captureFailed = true;
+            if (e.event === "recording") {
+              recordingStarted = true;
+              win.minimize();
+            }
             if (e.event === "stopped") {
+              if (stopped) return;
               stopped = true;
               closeRecorderBar();
               win.restore();
@@ -2723,26 +2756,29 @@ async function dispatch(
               capture = null;
               const take = captureImport(Array.isArray(e.files) ? e.files : [], e.screenFPS);
               const files = take.names;
+              if (!files.length) {
+                store.onChange();
+                if (recordingStarted && !captureFailed) throw new Error("No recorded frames were saved");
+                return;
+              }
               const cursorFile = path.join(captureDirectory, "cursor.json");
               const cursorPath = path.relative(recording.directory, cursorFile);
               const cursor = e.cursor === "cursor.json" && !cursorPath.startsWith("..") &&
                 await fs.stat(cursorFile).then((s) => s.isFile(), () => false)
                 ? { path: cursorPath, version: 2 as const, baked: e.cursorBaked !== false, ...(e.cursorError ? { lost: true } : {}) } : undefined;
               // The cursor was left out of the video but its data could not be saved: say so.
-              if (e.cursorBaked === false && (!cursor || cursor.lost))
+              if (a.kind !== "camera" && e.cursorBaked === false && (!cursor || cursor.lost))
                 emit({ type: "error", message: "The cursor's movement could not be saved for this take, so it won't be drawn after the last saved point." });
-              if (recording.project?.id !== captureProject)
+              if (recording.project?.id !== recordingProjectId)
                 throw new Error(
                   "Recording saved, but project changed. Import it from the recordings folder.",
                 );
-              if (files.length)
-                await job(recording, "Saving take…", () =>
+              await job(recording, "Saving take…", () =>
                   recording.importFiles(
                     files.map((name) => path.join(captureDirectory, name)),
                     captureRevision,
                     {
-                      takeId: uid(),
-                      sceneId: a.sceneId,
+                      takeId, sceneId, chunkAction,
                       offsets: take.offsets,
                       durations: take.durations,
                       trusted: true,
@@ -2751,17 +2787,19 @@ async function dispatch(
                   ),
                 );
               store.onChange();
-              const saved = recording.project?.takes.at(-1);
+              const saved = recording.project?.takes.find(t => t.id === takeId);
               // A first recording becomes the Page's filmed video.
               await materials.filmFromTake(recording, saved?.id).catch(() => {});
               if (recording.project && saved) {
                 void maybeAutoTranscribe(recording.project.id, takeSpeechAssets(recording.project, saved));
               }
               const last = recording.project?.clips
-                .filter((c) => files.includes(c.name))
+                .filter((c) => c.assetId && saved?.assetIds.includes(c.assetId))
                 .at(-1);
               emit({
                 type: "takeReady",
+                replaced: chunkAction === "replace",
+                projectId: recordingProjectId,
                 takeId: saved?.id,
                 id: last?.id || "",
                 time: last?.start || 0,
@@ -2790,7 +2828,7 @@ async function dispatch(
           capturing = false; updates.refresh();
           capture = null;
           store.onChange();
-          if (!stopped)
+          if (!stopped && !captureFailed)
             emit({
               type: "error",
               message: `Recorder stopped (${code}). Files remain in the project's recordings folder. ${errors}`,

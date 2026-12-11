@@ -109,7 +109,7 @@ body.drag-row, body.drag-row * { cursor: row-resize !important; user-select: non
 .editor-theme .timeline-toolbar .tb-btn { height: 30px; min-height: 30px; min-width: 30px; padding: 0 8px; gap: 6px; border-radius: 7px; font-size: 11px; }
 .editor-theme .timeline-toolbar .tb-btn.tb-icon { width: 30px; padding: 0; }
 .editor-theme .timeline-toolbar :is(.tb-btn, .tool-pill) > svg { width: 16px; height: 16px; }
-.editor-theme .timeline-toolbar .tb-zoom input[type=range] { height: 30px; }
+.editor-theme .timeline-toolbar .tb-zoom input[type=range] { height: 30px; width: clamp(110px, 12vw, 170px); max-width: 100%; margin: 0; }
 .editor-theme .timeline-toolbar .tool-pill { height: 30px; min-height: 30px; font-size: 11px; }
 .editor-theme .timeline-toolbar .tool-pill .tool-pill-chev svg { width: 12px; height: 12px; }
 .editor-theme .tool-menu button { height: 32px; min-height: 32px; font-size: 12.5px; }

@@ -530,43 +530,6 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 /* ===== Timeline zoom (up to 1000 px/s) & smart background transcription =====
    Every toolbar control stays 28 px tall on one centre line; key boxes 20 px;
    transcript split action matches the 28 px, radius 6 grid of Check speech timing. */
-.editor-theme .timeline-toolbar .tb-btn.tb-fit {
-  height: 28px;
-  min-height: 28px;
-  padding: 0 6px 0 8px;
-  gap: 5px;
-  background: var(--editor-field, #333333);
-  border: 1px solid var(--editor-border, #414141);
-  color: var(--editor-text, #f4f4ef);
-  font-size: 12px;
-}
-.editor-theme .timeline-toolbar .tb-btn.tb-fit:hover:not(:disabled) {
-  background: #454545;
-  border-color: #555555;
-}
-.editor-theme .timeline-toolbar .tb-zoom-readout {
-  box-sizing: border-box;
-  height: 28px;
-  min-width: 66px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: 1px solid #383838;
-  background: #242424;
-  color: var(--editor-muted, #b6b6b1);
-  font: 11px/26px ui-monospace, "SF Mono", Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  white-space: nowrap;
-  flex: none;
-}
-.editor-theme .timeline-toolbar .tb-zoom-readout.high {
-  border-color: rgba(239, 100, 97, 0.45);
-  color: #ffb8b5;
-}
-@media (max-width: 1120px) {
-  .editor-theme .timeline-toolbar .tb-zoom-readout { display: none; }
-}
-
 /* Sub-second minor & frame ruler ticks */
 .editor-theme .ruler .tick-minor {
   position: absolute;
@@ -585,31 +548,35 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
   pointer-events: none;
 }
 
-/* Camera clip untranscribed / active strip inside the 24 px word zone */
+/* The transcription action belongs to its video or audio clip. */
+.editor-theme .timeline .source-clip {
+  --transcribe-fill: color-mix(in srgb, var(--timeline-video) 64%, white);
+  --transcribe-ink: #382c0b;
+}
+.editor-theme .timeline .source-clip.audio-clip {
+  --transcribe-fill: #acdbbc;
+  --transcribe-ink: #163e2b;
+}
 .editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip {
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 0 8px;
-  background: #2c2821;
-  border-bottom: 1px dashed #695738;
+  background: rgba(255,255,255,.05);
+  border-bottom: 1px dashed rgba(0,0,0,.22);
   box-sizing: border-box;
 }
 .editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip.working {
-  background: #1b3126;
-  border-bottom: 1px solid #2f6147;
+  border-bottom-style: solid;
 }
 .editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip .clip-untranscribed-text {
   font-size: 11px;
   line-height: 1;
-  color: #e6cfa8;
+  color: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-}
-.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip.working .clip-untranscribed-text {
-  color: #9ff5c4;
 }
 .editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip button.clip-transcribe-btn {
   position: static;
@@ -619,18 +586,17 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
   line-height: 16px;
   padding: 0 7px;
   margin: 0;
-  border: 1px solid #8a6f45;
+  border: 1px solid color-mix(in srgb, var(--transcribe-ink) 44%, transparent);
   border-radius: 4px;
-  background: #443723;
-  color: #ffe8c2;
+  background: var(--transcribe-fill);
+  color: var(--transcribe-ink);
   font-size: 10.5px;
   font-weight: 600;
   text-align: center;
 }
-.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip button.clip-transcribe-btn:hover {
-  background: #ef6461;
-  border-color: #ef6461;
-  color: #20100f;
+.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip button.clip-transcribe-btn:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--transcribe-fill) 70%, white);
+  border-color: var(--transcribe-ink);
 }
 
 /* Transcript sidebar: unified 2×2 action grid — all 4 controls share 28 px height, 10 px left text inset,

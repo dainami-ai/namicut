@@ -134,6 +134,17 @@ function place(p: Project, m: Moved, at: number) {
   if (m.removed.length) (p.removedMedia ||= []).push(...m.removed);
 }
 
+/** Early sequential recordings predate recordingChunk. Keep their default labels on the clips. */
+export function showTimelineSceneLabel(project: Project, scene: Scene) {
+  if (scene.recordingChunk !== undefined) return !scene.recordingChunk;
+  if (scene.board || scene.script || scene.onScreen || !/^Clip [1-9]\d*$/.test(scene.name)) return true;
+  return !activeTake(project, scene)?.capture;
+}
+
+export function nextRecordingName(p: Project) {
+  return `Clip ${new Set(p.takes.map(t => t.sceneId)).size + 1}`;
+}
+
 export function sceneSpans(p: Project) {
   return (p.scenes || []).flatMap((scene) => {
     const span = sceneSpan(p, scene);
@@ -208,6 +219,8 @@ export function useTakeInPlace(p: Project, take: Take, makeClip: (assetId: strin
   if (!scene) throw new Error("Scene not found");
   if (take.archived) throw new Error("Restore this take first");
   const span = sceneSpan(p, scene);
+  if (span && sceneSpans(p).some(other => other.scene.id !== scene.id && other.start < span.end && span.start < other.end))
+    throw new Error("This recording overlaps another chunk. Separate the chunks before replacing a take.");
   if (span && scene.selectedTakeId === take.id) throw new Error("This take is already in the video");
   let pattern: LayoutSegment[] = [], looks: Clip[] = [];
   let at: number, oldLength = 0;

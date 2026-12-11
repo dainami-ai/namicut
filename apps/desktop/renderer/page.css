@@ -25,12 +25,8 @@
   font-weight: 650;
   letter-spacing: -0.01em;
   line-height: 28px;
-  margin: 0 0 4px;
+  margin: 0 0 16px;
   overflow-wrap: anywhere;
-}
-.page-subtitle {
-  margin: 0 0 18px;
-  font-size: 11px;
 }
 .page-agent-hint {
   margin: 14px 0 0;
@@ -52,6 +48,8 @@
 
 /* ---------- Details card ---------- */
 .page-details {
+  min-width: 0;
+  container-type: inline-size;
   gap: 18px;
 }
 .page-details dl {
@@ -158,16 +156,24 @@ button.page-app-add:hover:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.page-brief-empty {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
-}
 .page-brief-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
-.page-brief-actions button {
+.page-folder-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.page-folder-actions button:last-child { grid-column: 1 / -1; }
+@container (min-width: 330px) {
+  .page-folder-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .page-folder-actions button:last-child { grid-column: auto; }
+}
+.page-folder-actions button, .page-brief-actions button {
+  min-width: 0;
+  min-height: 28px;
   padding: 6px 10px;
   font-size: 11px;
 }
@@ -1044,9 +1050,7 @@ button.page-app-add:hover:not(:disabled) {
   max-width: none;
   padding-left: 48px;
 }
-.app.narrow .page-details {
-  max-width: 520px;
-}
+.app.narrow .page-details { max-width: none; }
 
 /* ---------- Filmed video card and Materials tray (top of the Page) ---------- */
 .page-sources {

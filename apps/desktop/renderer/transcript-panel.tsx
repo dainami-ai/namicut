@@ -1,9 +1,9 @@
 import React, { useMemo, useEffect, useRef, useState } from "react";
 import { type Project, type Command, wordRanges, seconds } from "../../../packages/project-core/index";
-import { transcriptPlayback, transcriptGaps, type TranscriptGap } from "../../../packages/project-core/speech";
+import { readingTranscript, transcriptGaps, type TranscriptGap } from "../../../packages/project-core/speech";
 import type { TranscriptionQueueState } from "./transcription-ui";
 export type TranscriptRange={start:number;end:number};
-type PlaybackWord=ReturnType<typeof transcriptPlayback>[number];
+type PlaybackWord=ReturnType<typeof readingTranscript>[number];
 type UntranscribedClipItem={clipId:string;assetId:string;name:string;start:number;duration:number};
 type Entry={kind:"word";word:PlaybackWord;index:number;start:number;key:string}
   |{kind:"gap";gap:TranscriptGap;start:number;key:string}
@@ -33,7 +33,7 @@ function caret(el:HTMLElement,a:number,b=a){
 // Highlight changes only at word/gap boundaries; do not rebuild thousands of buttons at video frame rate.
 export function TranscriptWords(props:Parameters<typeof TranscriptWordsBody>[0]) {
   const latest=useRef(props);latest.current=props;
-  const list=useMemo(()=>transcriptPlayback(props.project,props.assetIds),[props.project,props.assetIds.join(",")]);
+  const list=useMemo(()=>readingTranscript(props.project,props.assetIds),[props.project,props.assetIds.join(",")]);
   const gaps=useMemo(()=>transcriptGaps(props.project,props.assetIds),[props.project,props.assetIds.join(",")]);
   const interval=list.findLast(w=>w.intervals.some(r=>props.time>=r.start&&props.time<r.end))?.intervals.find(r=>props.time>=r.start&&props.time<r.end);
   const gap=gaps.find(g=>props.time>=g.start&&props.time<g.end);
@@ -61,14 +61,14 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
   onRangeSelect:(r:TranscriptRange|null)=>void;timelineRange?:TranscriptRange|null;
   queue?:TranscriptionQueueState;onTranscribeAsset?:(assetId:string)=>unknown;onCancelAsset?:(assetId:string)=>unknown;
 }){
-  const list=useMemo(()=>transcriptPlayback(project,assetIds),[project,assetIds.join(",")]);
+  const list=useMemo(()=>readingTranscript(project,assetIds),[project,assetIds.join(",")]);
   const gaps=useMemo(()=>transcriptGaps(project,assetIds),[project,assetIds.join(",")]);
   const untranscribedClips=useMemo<UntranscribedClipItem[]>(()=>{
     const hasWords=new Set(project.transcript.map(w=>w.assetId));
     const seen=new Set<string>();
     const out:UntranscribedClipItem[]=[];
     const clips=[...project.clips]
-      .filter(c=>c.assetId&&assetIds.includes(c.assetId)&&!hasWords.has(c.assetId))
+      .filter(c=>c.sourceStream!=="picture"&&c.assetId&&assetIds.includes(c.assetId)&&!hasWords.has(c.assetId))
       .filter(c=>!c.muted&&c.volume!==0&&!project.tracks.find(t=>t.id===c.trackId)?.muted)
       .sort((a,b)=>a.start-b.start);
     for(const c of clips){
@@ -102,12 +102,12 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
   useEffect(()=>{drafts.current.clear();setEditing(null);setMenu(null);},[project.id]);
   useEffect(()=>{
     if(!timelineRange)return;
-    onSelect(list.filter(w=>w.start<timelineRange.end&&w.end>timelineRange.start).map(w=>w.key));setChosenGap(null);
+    onSelect(list.filter(w=>w.start<timelineRange.end&&w.end>timelineRange.start).flatMap(w=>w.pieceKeys));setChosenGap(null);
   },[timelineRange?.start,timelineRange?.end]);
   useEffect(()=>{
     if(!formatting){const el=document.activeElement as HTMLElement;if(el?.matches(".transcript-spacing"))el.blur();return;}
     if(document.activeElement?.matches(".transcript-spacing"))return;
-    const word=list.find(w=>selected.includes(w.key))||list.find(w=>w.key===active)||list[0];
+    const word=list.find(w=>w.pieceKeys.some(k=>selected.includes(k)))||list.find(w=>w.key===active)||list[0];
     const key=pendingFocus.current||(word&&anchor(word));pendingFocus.current=null;
     const node=[...(root.current?.querySelectorAll<HTMLElement>("[data-spacing]")||[])].find(el=>el.dataset.spacing===key);
     if(node){node.focus();caret(node,strip(node).length);}
@@ -147,11 +147,15 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
     window.addEventListener("mousedown",close);window.addEventListener("keydown",key);window.addEventListener("pointerup",up);
     return()=>{window.removeEventListener("mousedown",close);window.removeEventListener("keydown",key);window.removeEventListener("pointerup",up);};
   },[]);
-  function chooseWords(ids:string[]){
+  const piecesByKey = useMemo(() => new Map(list.flatMap(w => w.pieceKeys.map(k => [k, w.pieceKeys] as const))), [list]);
+  const allPieces = (ids: string[]) => [...new Set(ids.flatMap(id => piecesByKey.get(id) ?? [id]))];
+  function chooseWords(keys:string[]){
+    const ids = allPieces(keys);
     onSelect(ids);setChosenGap(null);const ranges=wordRanges(project,ids);
     onRangeSelect(ranges.length?{start:ranges[0].start,end:ranges.at(-1)!.end}:null);
   }
-  async function remove(gap=chosenGap,ids=selected){
+  async function remove(gap=chosenGap,keys=selected){
+    const ids = allPieces(keys);
     if(disabled||gap?.kind==="untranscribed")return;setMenu(null);const start=gap?.start??wordRanges(project,ids)[0]?.start;
     if(gap)await edit({type:"cutRange",start:gap.start,end:gap.end,ripple:true});
     else if(ids.length)await edit({type:"cutWords",ids});
@@ -217,7 +221,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         </span>;
       }
       const word=entry.kind==="word"?entry.word:null;
-      const chosen=word?selected.includes(word.key):entry.kind==="gap"?chosenGap===entry.gap:false;
+      const chosen=word?word.pieceKeys.some(k=>selected.includes(k)):entry.kind==="gap"?chosenGap===entry.gap:false;
       const current=word?active===word.key:entry.kind==="gap"?activeGap===entry.gap:false;
       const spacing=drafts.current.get(entry.key)??project.transcriptSpacing?.[entry.key]??" ";
       const paragraph=n>0&&word&&entries[n-1].kind==="word"
@@ -247,7 +251,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
             if(drag.current?.moved){drag.current=null;return;}
             const i=entry.index;
             if(e.shiftKey)chooseWords(list.slice(Math.min(i,anchorIndex.current),Math.max(i,anchorIndex.current)+1).map(w=>w.key));
-            else{anchorIndex.current=i;chooseWords(e.metaKey||e.ctrlKey?(selected.includes(entry.word.key)?selected.filter(id=>id!==entry.word.key):[...selected,entry.word.key]):[entry.word.key]);seek(entry.start);}
+            else{anchorIndex.current=i;chooseWords(e.metaKey||e.ctrlKey?(entry.word.pieceKeys.some(k=>selected.includes(k))?selected.filter(id=>!entry.word.pieceKeys.includes(id)):[...selected,entry.word.key]):[entry.word.key]);seek(entry.start);}
           }}>
           {word?word.text:entry.kind==="gap"&&entry.gap.kind==="untranscribed"?<span className="unknown-gap-line" aria-hidden="true"/>
             :<span className={entry.kind==="gap"?"pause-dots":"join-dots"} aria-hidden="true"><i/><i/><i/></span>}

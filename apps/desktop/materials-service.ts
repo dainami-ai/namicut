@@ -32,7 +32,7 @@ type Deps = {
   /** Transcribes one asset with the local model and commits the words (one undo step). */
   transcribe: (view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void) => Promise<void>;
   /** Swaps the media under the edit (Replace footage); returns the new asset id. */
-  replace: (view: ProjectStore, oldAssetId: string, file: string) => Promise<string>;
+  replace: (view: ProjectStore, oldAssetId: string, file: string, pickedInApp: boolean) => Promise<string>;
 };
 
 const fpsCache = new Map<string, number>();
@@ -186,7 +186,7 @@ export class MaterialsService {
     this.filmJobs.set(projectId, { state: "transcribing", message: "Replacing the filmed video…" });
     this.changed(projectId);
     try {
-      const next = await this.d.replace(view, old.id, chosen[0]);
+      const next = await this.d.replace(view, old.id, chosen[0], file === undefined);
       await updateMaterials(view.directory, [{ op: "film", assetId: next }]);
       this.filmJobs.delete(projectId);
       this.changed(projectId);

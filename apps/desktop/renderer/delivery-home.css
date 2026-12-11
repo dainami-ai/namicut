@@ -168,18 +168,9 @@
   font-size: 26px;
   color: #d67b76;
 }
-.home-start-actions > button > div {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 .home-start-actions strong {
   font-size: 13px;
   font-weight: 550;
-}
-.home-start-actions small {
-  font-size: 11px;
-  color: #8d8d8d;
 }
 .home-library-toolbar {
   display: flex;
@@ -322,12 +313,6 @@
 }
 .home-projects.list .home-project-detail {
   flex: 1;
-}
-.home-library-note {
-  color: #727272;
-  font-size: 10px;
-  margin: 26px 0;
-  line-height: 1.7;
 }
 .project-home {
   padding: 28px 32px;
@@ -942,7 +927,6 @@
 .app.narrow .workspace-home-heading .file-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app.narrow .home-start-actions { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .app.narrow .home-start-actions > button { padding: 14px 12px; gap: 10px; }
-.app.narrow .home-start-actions > button > div { min-width: 0; }
 .app.narrow .home-start-actions :is(strong, small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app.narrow .home-library-toolbar { flex-wrap: wrap; }
 .app.narrow .home-library-toolbar input { flex: 1 1 140px; width: auto; min-width: 0; }
@@ -954,3 +938,49 @@
 .app.tight .home-library-toolbar h2 { flex-basis: 100%; }
 /* Export dialog: the footer with Start export stays visible when the dialog scrolls (short windows). */
 .delivery-dialog > .delivery-footer { position: sticky; bottom: 0; z-index: 2; }
+
+.flow-title { max-width: min(19vw,240px); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-location, .flow-empty, .flow-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.flow-location { margin: 10px 0; }
+.flow-empty { justify-content: center; }
+.flat-page { padding: 24px 28px 40px; container-type: inline-size; }
+.flat-page > * { max-width: 1160px; margin-inline: auto; }
+.flat-page .page-details-stage select { width: 100%; }
+.flow-exports { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .85fr); gap: 24px; margin-bottom: 24px; }
+.flow-exports .project-exports-grid { display: block; }
+@container (max-width: 960px) {
+  .flat-page .project-page-grid, .flow-exports { grid-template-columns: minmax(0,1fr); }
+}
+.flow-media { display: flex; flex-direction: column; gap: 10px; }
+.flow-media h3, .flow-media p { margin: 0; }
+.flow-media details summary { cursor: pointer; }
+.flow-chunk { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; }
+.flow-seek { display: flex; min-width: 0; gap: 6px; align-items: center; }
+.flow-thumb { width: 38px; height: 25px; position: relative; overflow: hidden; flex: none; }
+.flow-thumb video { width: 100%; height: 100%; object-fit: cover; }
+.flow-thumb .c { position: absolute; width: 35%; height: 35%; right: 0; bottom: 0; }
+.flow-media .home-section-heading, .flow-media .home-actions { flex-wrap: wrap; }
+.flow-media .home-actions input, .flow-media .home-actions select { width: 100%; }
+.flow-media .project-file-row { flex-wrap: wrap; gap: 5px; }
+.flow-media .project-file-row > div { flex: 1 1 70%; }
+.flow-media .project-file-row > div button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.workspace-home .home-library-toolbar :is(button, input, select) {
+  box-sizing: border-box;
+  height: 34px;
+  min-height: 34px;
+  padding-block: 0;
+  font-size: 12px;
+  line-height: normal;
+}
+.workspace-home .home-library-toolbar button:is([aria-label="Grid view"], [aria-label="List view"]) {
+  width: 34px;
+  padding: 0;
+}
+.workspace-home .home-library-toolbar select, .flat-page .page-details-stage select {
+  appearance: none;
+  padding-inline: 10px 30px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23bbb' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}

@@ -1,3 +1,4 @@
+import { ClipFilmstrip } from "./clip-filmstrip";
 import {motionSourceKey} from "../../../packages/project-core/index";
 import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
 import { SceneLengthDialog } from "./scene-length-dialog";
@@ -14,8 +15,6 @@ import {
   PLAYHEAD_CLIP_LEFT,
   followPage,
   isManualScroll,
-  MIN_TIMELINE_ZOOM,
-  MAX_TIMELINE_ZOOM,
   ZOOM_SLIDER_STEPS,
   zoomToSlider,
   sliderToZoom,
@@ -23,10 +22,11 @@ import {
   visibleRulerTicks,
 } from "./timeline-viewport";
 import { backgroundAsset } from "../../../packages/project-core/backgrounds";
-import { packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
+import { recordingAudio, packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
 import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
+import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
@@ -52,9 +52,9 @@ const SEAM_HIT_PX = 8;
 /** The needs-sync badge hides on graphics too narrow to show it beside their name. */
 const SYNC_BADGE_MIN_PX = 64;
 import { ProjectNavigation } from "./project-navigation";
-import { ScenesPanel } from "./scenes-ui";
-import { useSceneBoard } from "./scene-board";
-import { sceneSpans, sceneBoard } from "../../../packages/project-core/scenes";
+import { MediaPanel } from "./media-panel";
+
+import { sceneSpans, showTimelineSceneLabel } from "../../../packages/project-core/scenes";
 import { TranscriptSidebar } from "./transcript-sidebar";
 import type { TranscriptRange } from "./transcript-panel";
 import {
@@ -101,6 +101,7 @@ import "./zoom.css";
 import "./review.css";
 import "./panel-controls.css";
 import "./editor-layout.css";
+import "./media-flow.css";
 import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, type RippleSpan } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
@@ -172,11 +173,6 @@ function canvasBackground(canvas: Project["canvas"]) {
   return backdropStyle(canvas);
 }
 const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
-/** A library wallpaper's image that no clip uses: it belongs to Canvas, not to the sources list. */
-function wallpaperOnly(p: Project, id: string) {
-  const sets = [p.canvas.wallpaperSet, ...(p.layouts || []).map((l) => l.wallpaperSet)];
-  return sets.some((w) => w && Object.values(w.assets).includes(id)) && !p.clips.some((c) => c.assetId === id);
-}
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
     refresh: <><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></>,
@@ -288,11 +284,11 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
 }
 type GroupItem = { id: string; name: string; start: number; duration: number; kind: string };
 type SceneLabel = { id: string; n: number; name: string; start: number; end: number; selected: boolean };
-function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onChoose, children, scenes, onScene, lit }: {
+function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onChoose, children, scenes, onScene, lit, markers }: {
   id: string; name: string; icon: string; items: GroupItem[]; collapsed: boolean; zoom: number;
   onToggle: () => void; onChoose: (id: string) => void; children: React.ReactNode;
   /** Scene names over each scene's span (read-only; a click selects the scene). */
-  scenes?: SceneLabel[]; onScene?: (id: string) => void; lit?: boolean;
+  markers?: React.ReactNode; scenes?: SceneLabel[]; onScene?: (id: string) => void; lit?: boolean;
 }) {
   return <div className={`timeline-group ${collapsed ? "is-collapsed" : ""} ${lit ? "scenes-lit" : ""}`} data-group-id={id}>
     <div className="timeline-group-header">
@@ -303,6 +299,7 @@ function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onCho
           <Icon name={icon} size={16}/><span className="group-name">{name}</span><span className="group-count">{items.length}</span>
         </button>
       </div>
+      {markers}
       {collapsed && <div className="group-overview" aria-label={`${name} clip positions`}>
         {packTimelineRows(items).flatMap((row, i) => row.map(item => <button key={item.id} className={`group-mark mark-${item.kind}`}
           style={{left: seconds(item.start) * zoom, width: Math.max(3, seconds(item.duration) * zoom), top: 5 + Math.min(i,3) * 7, height: 5}}
@@ -341,7 +338,6 @@ function App() {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [compactTimeline, setCompactTimeline] = useState(localStorage.getItem("compactTimeline") === "true");
   const [previewRate, setPreviewRate] = useState(1);
-  const [newFolder, setNewFolder] = useState<string | null>(null);
   const [multi, setMulti] = useState<string[]>([]);
   const [selectedGap, setSelectedGap] = useState<(TimelineGap & { trackId: string }) | null>(null);
   const [context, setContext] = useState<{
@@ -370,17 +366,37 @@ function App() {
   );
   const [layoutCursor, setLayoutCursor] = useState(0);
   const [home, setHome] = useState(true);
-  const [overview, setOverview] = useState(false);
+  type ProjectTab = "edit" | "page" | "publish";
+  const [projectTab, setProjectTab] = useState<ProjectTab>("edit");
+  const tabMemory = useRef(new Map<string, ProjectTab>());
+  const [redoTarget, setRedoTarget] = useState("");
+  const [replaced, setReplaced] = useState(false);
+  const starting = useRef(false);
+  const overview = projectTab !== "edit";
+  function showTab(next: ProjectTab, id = stateRef.current.project?.id) {
+    if (id) tabMemory.current.set(id, next);
+    setProjectTab(next);
+    setPlaying(false);
+  }
+  function enterProject(v: any) {
+    if (!v?.project) return;
+    const project = v.project;
+    showTab(v.waitingPublishReview ? "publish" : tabMemory.current.get(project.id) ?? (project.clips.length ? "edit" : "page"), project.id);
+    setHome(false);
+  }
+  function openRecord(target = "") {
+    setRedoTarget(target);
+    setReviewTake("");
+    setRecord(true);
+    setPlaying(false);
+  }
   const [delivery, setDelivery] = useState<DeliveryManifest>({
     schemaVersion: 1,
     exports: [],
     finalExportId: null,
   });
-  const [intent, setIntent] = useState("edit");
   const [showExport, setShowExport] = useState(false);
   const [exportQueueOpen, setExportQueueOpen] = useState(false);
-  const [exportRequest, setExportRequest] = useState("");
-  const [pageRequest, setPageRequest] = useState("");
   const [projectParent, setProjectParent] = useState("");
   const [leftWidth, setLeftWidth] = useState(
     Number(localStorage.getItem("leftWidth")) || 332,
@@ -429,15 +445,13 @@ function App() {
     [playing, setPlaying] = useState(false),
     [error, setError] = useState(""),
     [projects, setProjects] = useState<ProjectRow[]>([]),
-    [projectPicker, setProjectPicker] = useState(false),
     [record, setRecord] = useState(false),
     [reviewTake, setReviewTake] = useState(""),
     [captureStatus, setCaptureStatus] = useState(""),
     [countdown, setCountdown] = useState(0),
     [review, setReview] = useState(false),
     [words, setWords] = useState<string[]>([]),
-    [zoom, setZoom] = useState(55),
-    [newName, setNewName] = useState("Untitled video");
+    [zoom, setZoom] = useState(55);
   useEffect(() => {
     const element = well.current;
     if (!element || home || overview) return;
@@ -553,7 +567,9 @@ function App() {
     return () => clearTimeout(t);
   }, [p?.id, pointerClips.join(","), words.join(","), reviewNotes.join(","), state.mcpEnabled]);
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
-  const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id))]) ?? []), [p]);
+  const attachedAudio = useMemo(() => p ? recordingAudio(p) : { byPicture: new Map<string,Clip>(), folded: new Set<string>() }, [p]);
+  const takeNames = useMemo(() => new Map(p?.takes.map(t => [t.id,p.scenes?.find(s => s.id === t.sceneId)?.name]) ?? []), [p]);
+  const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id && !attachedAudio.folded.has(c.id)))]) ?? []), [p, attachedAudio]);
   // Ripple trim drag (main footage or its linked audio): later clips, graphics, captions and layouts slide live while the
   // edge moves; the edit itself runs once on release (one undo step).
   const [rippleDrag, setRippleDrag] = useState<{ ids: Set<string>; mode: string; span: RippleSpan } | null>(null);
@@ -703,7 +719,7 @@ function App() {
     ["zoom", "Zoom", "zoom", "⌘3", "Zoom blocks and the cursor"],
     ["properties", "Clip", "media", "⌘4", "Timing, speed, audio and transitions"],
     ["motion", "Graphics", "motion", "⌘5", "Titles, graphics and My Library"],
-    ["media", "Scenes", "folder", "⌘6", "Scenes, takes and script lines"],
+    ["media", "Media", "folder", "⌘6", "Recordings, imported clips and Materials"],
     ["page", "Page", "page", "⌘7", "Your script beside the video"],
     ["agent", "Agents", "agent", "⌘8", "Let AI agents edit"],
   ];
@@ -930,7 +946,7 @@ function App() {
   const motion = clip?.motionId
     ? p?.motions.find((m) => m.id === clip.motionId)
     : undefined;
-  const clipIsVisual = !!clip && (!!motion || p?.assets.find(a => a.id === clip.assetId)?.kind !== "audio");
+  const clipIsVisual = !!clip && clip.sourceStream !== "audio" && (!!motion || p?.assets.find(a => a.id === clip.assetId)?.kind !== "audio");
   const sourceClipCount = motion?.package ? p!.clips.filter(c =>
     motionSourceKey(p!.motions.find(m => m.id === c.motionId)?.package) === motionSourceKey(motion.package),
   ).length : 0;
@@ -941,8 +957,8 @@ function App() {
   useEffect(() => { setClipPane(motion ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
   // Right-click › Speed… / Transition…: Clip opens on Timing, scrolled so the section is fully in view (8 px under the
   // header), with a short soft highlight and the keyboard in the speed box / the In choice.
-  const [clipJump, setClipJump] = useState<{ id: string; section: "speed" | "transitions"; n: number; ready?: boolean } | null>(null);
-  const openClipSection = (id: string, section: "speed" | "transitions") => {
+  const [clipJump, setClipJump] = useState<{ id: string; section: "speed" | "transitions" | "audio"; n: number; ready?: boolean } | null>(null);
+  const openClipSection = (id: string, section: "speed" | "transitions" | "audio") => {
     setSelected(id); setRight("properties"); setClipJump({ id, section, n: Date.now() });
   };
   useEffect(() => {
@@ -952,14 +968,14 @@ function App() {
     const jump = clipJump; setClipJump(null);
     requestAnimationFrame(() => {
       const body = document.querySelector<HTMLElement>("aside.inspector .pc-body");
-      const sec = body?.querySelector<HTMLElement>(`.pc-sec[aria-label="${jump.section === "speed" ? "Speed" : "Transitions"}"]`);
+      const sec = body?.querySelector<HTMLElement>(`.pc-sec[aria-label="${jump.section === "speed" ? "Speed" : jump.section === "audio" ? "Audio" : "Transitions"}"]`);
       if (!body || !sec) return;
       body.scrollTop += sec.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
       sec.classList.remove("pc-flash"); void sec.offsetWidth; sec.classList.add("pc-flash");
       window.setTimeout(() => sec.classList.remove("pc-flash"), 1400);
       const target = jump.section === "speed"
         ? sec.querySelector<HTMLElement>('input.pc-box[aria-label="Speed value"]')
-        : sec.querySelector<HTMLElement>('[role="group"][aria-label="In"] button[aria-pressed="true"]');
+        : jump.section === "audio" ? sec.querySelector<HTMLElement>('input[aria-label="Volume value"]') : sec.querySelector<HTMLElement>('[role="group"][aria-label="In"] button[aria-pressed="true"]');
       target?.focus({ preventScroll: true });
       // The value is selected, so typing replaces it (the box's own select can lose to the click that opened it).
       if (target instanceof HTMLInputElement) window.setTimeout(() => { if (document.activeElement === target) target.select(); }, 60);
@@ -1102,10 +1118,8 @@ function App() {
       setTimelineHeight(DEFAULT_SIZES.timelineHeight); localStorage.setItem("timelineHeight", String(DEFAULT_SIZES.timelineHeight));
     }
   }
-  const scenesBoard = useSceneBoard(p ?? null, !!p && (record || right === "media"), edit);
   // Status bar path + Parts lane labels: read-only Page snapshot (never syncs scenes).
   const [editorPage, setEditorPage] = useState<Page | null>(null);
-  const hasScript = !!sceneBoard(editorPage);
   useEffect(() => {
     const id = p?.id; setEditorPage(null);
     if (!id) return;
@@ -1115,19 +1129,6 @@ function App() {
     window.addEventListener("focus", read);
     return () => { off(); window.removeEventListener("focus", read); };
   }, [p?.id]);
-  const renameScene = async (scene: NonNullable<Project["scenes"]>[number], name: string) => {
-    if (await edit({ type: "scene", id: scene.id, name })) await scenesBoard.renameRow(scene, name);
-  };
-  const moveScene = async (id: string, index: number) => {
-    const v = await edit({ type: "moveScene", id, index });
-    if (v?.project && !(await scenesBoard.reorderRows(v.project.scenes))) setError("Scene order changed; the Page kept its order.");
-  };
-  const openPage = () => {
-    setRecord(false);
-    setHome(false);
-    setOverview(false);
-    setRight("page");
-  };
   useEffect(() => {
     void send("state");
     return window.nami.subscribe((e) => {
@@ -1135,7 +1136,7 @@ function App() {
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
       if (e.type === "beside") {
         // "Show me in NamiCut" always lands in the editor on that video, even from the Projects page.
-        if (e.beside?.active && e.beside.sessionId && e.beside.sessionId !== stateRef.current.beside?.sessionId) { setHome(false); setOverview(false); }
+        if (e.beside?.active && e.beside.sessionId && e.beside.sessionId !== stateRef.current.beside?.sessionId) { setHome(false); showTab("edit"); }
         setState((old: any) => { const next = { ...old, beside: e.beside }; stateRef.current = next; return next; });
       }
       if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
@@ -1156,12 +1157,17 @@ function App() {
         setState(e.state);
         setPreviewRows(e.state.previews);
       }
-      if (e.type === "takeReady") {
+      if (e.type === "review" && e.projectId === stateRef.current.project?.id && e.review.requestedBy === "agent" && e.review.status === "waiting") {
+        setHome(false); showTab("publish");
+      }
+      if (e.type === "takeReady" && e.projectId === stateRef.current.project?.id) {
+        setReplaced(!!e.replaced);
+        setRedoTarget("");
         setHome(false);
-        setOverview(false);
+        showTab("edit");
         setSelected(e.id);
         setTime(e.time);
-        setRight("properties");
+        setRight("media");
         if (e.sceneId) setSceneId(e.sceneId);
         setReviewTake(e.takeId || "");
         setRecord(true);
@@ -1386,7 +1392,6 @@ function App() {
         home ||
         overview ||
         record ||
-        projectPicker ||
         sceneChoice ||
         replaceFor ||
         showSettings ||
@@ -1541,7 +1546,6 @@ function App() {
     home,
     overview,
     record,
-    projectPicker,
     sceneChoice,
     replaceFor,
     showSettings,
@@ -1565,46 +1569,26 @@ function App() {
     if (state.workspace)
       void send("projects").then((v) => setProjects(v || []));
   }, [home, state.workspace, p?.id, p?.name]);
-  async function beginNew(kind: string, folderId: string | null = null) {
-    setNewFolder(folderId);
-    setIntent(kind);
-    setNewName("Untitled video");
-    await openPicker();
-  }
   async function chooseWorkspace() {
-    const s = await send("workspace");
-    if (s?.workspace) {
-      setProjects((await send("projects")) || []);
-      setProjectPicker(true);
-    }
+    const v = await send("workspace");
+    if (v?.workspace !== state.workspace) setProjectParent("");
+    return v;
   }
-  async function openPicker() {
-    setProjects((await send("projects")) || []);
-    setProjectPicker(true);
-  }
-  async function create() {
-    const v = await send("create", {
-      name: newName,
-      parent: projectParent || undefined,
-    });
-    if (v) {
-      if (newFolder)
-        await send("organize", {
-          type: "moveProject",
-          id: v.project.id,
-          parentId: newFolder,
-        });
-      setProjects((await send("projects")) || []);
-      setProjectPicker(false);
+  async function beginNew(kind: string, folderId: string | null = null) {
+    if (starting.current) return;
+    starting.current = true;
+    try {
+      if (!state.workspace && !(await chooseWorkspace())?.workspace) return;
+      const v = await send("create", { parent: projectParent || undefined });
+      if (!v?.project) return;
+      setProjectParent("");
+      if (folderId) await send("organize", { type: "moveProject", id: v.project.id, parentId: folderId });
+      showTab(kind === "page" ? "page" : "edit", v.project.id);
       setHome(false);
-      setOverview(intent === "edit");
-      if (intent === "record") {
-        setRecord(true);
-      }
-      if (intent === "import")
-        await send("import", { revision: v.project.revision });
-      setIntent("edit");
-    }
+      if (kind === "record") openRecord();
+      if (kind === "import") await send("import", { revision: v.project.revision });
+      await send("projects");
+    } finally { starting.current = false; }
   }
   useEffect(() => {
     if (record) setPlaying(false);
@@ -1715,7 +1699,7 @@ function App() {
             NamiCut
           </span>
         </div>
-        <button
+        {!home && <button
           className="home-button"
           disabled={busy}
           onClick={() => {
@@ -1724,7 +1708,9 @@ function App() {
           }}
         >
           Projects
-        </button>
+        </button>}
+        {!home && p && <ProjectTitle key={p.id + projectTab} name={p.name} disabled={busy}
+          onSave={name => void send("projectAction", {type:"rename", id:p.id, name})} />}
         <div
           className="top-actions"
           style={{ visibility: home ? "hidden" : undefined }}
@@ -1766,21 +1752,9 @@ function App() {
           )}
           {p && (
             <div className="project-view-tabs">
-              <button
-                className={overview ? "active" : ""}
-                onClick={() => {
-                  setOverview(true);
-                  setPlaying(false);
-                }}
-              >
-                Overview
-              </button>
-              <button
-                className={!overview ? "active" : ""}
-                onClick={() => setOverview(false)}
-              >
-                Editor
-              </button>
+              {(["page", "edit", "publish"] as const).map(t => <button key={t} className={projectTab === t ? "active" : ""} aria-pressed={projectTab === t} onClick={() => showTab(t)}>
+                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}{t === "publish" && delivery.exports.length > 0 && <small> {delivery.exports.length}</small>}
+              </button>)}
             </div>
           )}
           <button
@@ -1808,8 +1782,7 @@ function App() {
               <button aria-label="More" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}>⋯</button>
               {viewMenu && (
                 <div className="view-more-menu" role="menu" onMouseLeave={() => setViewMenu(false)}>
-                  <button role="menuitemradio" aria-checked={overview} onClick={() => { setOverview(true); setPlaying(false); setViewMenu(false); }}>Overview{overview && <span>✓</span>}</button>
-                  <button role="menuitemradio" aria-checked={!overview} onClick={() => { setOverview(false); setViewMenu(false); }}>Editor{!overview && <span>✓</span>}</button>
+                  {(["page", "edit", "publish"] as const).map(t => <button key={t} role="menuitemradio" aria-checked={projectTab === t} onClick={() => {showTab(t); setViewMenu(false);}}>{t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}</button>)}
                   <hr />
                   <button role="menuitem" disabled={!state.canRedo || busy} onClick={() => { setViewMenu(false); void send("history", { direction: "redo", revision: p?.revision }); }}>Redo</button>
                 </div>
@@ -1817,9 +1790,9 @@ function App() {
             </div>
           )}
         </div>
-        {p && !home && !overview && (
-          <button className="topbar-record" disabled={busy} title="Record a take for the selected scene"
-            onClick={() => { setPlaying(false); setReviewTake(""); setRecord(true); }}>
+        {p && !home && (
+          <button className="topbar-record" disabled={busy} title="Record screen, camera, or both"
+            onClick={() => openRecord()}>
             <i aria-hidden="true" />Record
           </button>
         )}
@@ -1836,10 +1809,7 @@ function App() {
             send={send}
             onOpen={async (id) => {
               setPlaying(false);
-              if (await send("open", { id })) {
-                setHome(false);
-                setOverview(true);
-              }
+              enterProject(await send("open", { id }));
             }}
             onNew={(folderId) => beginNew("edit", folderId || null)}
             onHome={() => {
@@ -1894,22 +1864,22 @@ function App() {
             <WorkspaceHome
               agents={state.agents || []}
               openFolder={async (id) => {
-                if (await send("openProjectFolder", { id })) {
+                const v = await send("openProjectFolder", { id });
+                if (v) {
                   setProjects((await send("projects")) || []);
-                  setHome(false);
-                  setOverview(true);
+                  enterProject(v);
                 }
               }}
               workspace={state.workspace}
               projects={projects}
               busy={busy}
+              location={projectParent}
+              chooseLocation={async () => { const parent = await send("chooseProjectParent"); if (parent) setProjectParent(parent); }}
+              clearLocation={() => setProjectParent("")}
               chooseWorkspace={chooseWorkspace}
               create={beginNew}
               open={async (id) => {
-                if (await send("open", { id })) {
-                  setHome(false);
-                  setOverview(true);
-                }
+                enterProject(await send("open", { id }));
               }}
               rename={(id, name) =>
                 send("projectAction", { type: "rename", id, name })
@@ -1919,26 +1889,21 @@ function App() {
           {!home && overview && p && (
             <ProjectOverview
               project={p}
-              exportRequest={exportRequest}
-              pageRequest={pageRequest}
-              directory={state.projectDirectory}
+              tab={projectTab === "publish" ? "publish" : "page"}
               send={send}
-              onRecord={() => {
-                setPlaying(false);
-                setRecord(true);
-              }}
+              onRecord={() => openRecord()}
               delivery={delivery}
               busy={busy}
               previewURL={(r) => `nami-media://export/${r.id}`}
-              onEdit={() => setOverview(false)}
+              onEdit={() => showTab("edit")}
               onSeek={(t) => {
-                setOverview(false);
+                showTab("edit");
                 seek(t);
               }}
               onPlayAt={(t) => {
                 reviewPlaybackEnd.current = null;
                 seekGeneration.current++;
-                setOverview(false);
+                showTab("edit");
                 setTime(Math.max(0, Math.min(total, t)));
                 setPlaying(true);
               }}
@@ -2054,7 +2019,7 @@ function App() {
               </div>
               <div className={`preview-well ${review && right === "review" ? "review-open" : ""}`} ref={well}>
                 {p && !p.clips.length ? (
-                  <p className="empty-viewer">No media on the timeline</p>
+                  <div className="flow-empty"><button onClick={() => openRecord()}>◉ Record</button><button onClick={() => send("import", {revision:p.revision})}>＋ Import media</button><button onClick={() => showTab("page")}>Plan on Page</button></div>
                 ) : p ? (<LiveTime clock={clock}>{(time, playbackReady) =>
                   <div
                     className={`stage ${review ? "reviewing" : ""}`}
@@ -2105,7 +2070,7 @@ function App() {
                     <p>A home for your recordings, edits and motion.</p>
                     <button
                       className="primary"
-                      onClick={state.workspace ? openPicker : chooseWorkspace}
+                      onClick={state.workspace ? () => setHome(true) : chooseWorkspace}
                     >
                       <Icon name="folder" />
                       {state.workspace
@@ -2425,13 +2390,13 @@ function App() {
               {right === "zoom" && p && !hasScreenClips && (
                 <Panel title="Zoom" chip="No screen recording">
                   <div className="pc-empty">Zooms need a screen recording on the timeline. Record your screen, or import a screen recording.</div>
-                  <div className="pc-btns"><button onClick={() => setRecord(true)}><i className="pc-rec-dot" aria-hidden="true" />Record</button><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button></div>
+                  <div className="pc-btns"><button onClick={() => openRecord()}><i className="pc-rec-dot" aria-hidden="true" />Record</button><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button></div>
                 </Panel>
               )}
               {right === "layout" && p && !hasVisualClips && (
                 <Panel title="Layout" chip="No screen or camera">
                   <div className="pc-empty">Layout places the screen and camera. Add a screen or camera clip first.</div>
-                  <div className="pc-btns"><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button><button onClick={() => setRecord(true)}><i className="pc-rec-dot" aria-hidden="true" />Record</button></div>
+                  <div className="pc-btns"><button disabled={busy} onClick={() => send("import", { revision: p.revision })}>Import</button><button onClick={() => openRecord()}><i className="pc-rec-dot" aria-hidden="true" />Record</button></div>
                 </Panel>
               )}
               {right === "zoom" && p && hasScreenClips && (<LiveTime clock={clock}>{time =>
@@ -2479,81 +2444,8 @@ function App() {
                 />
               )}
               {right === "media" && p && (
-                <ScenesPanel
-                  project={p}
-                  board={scenesBoard.board}
-                  selected={activeScene}
-                  onSelect={setSceneId}
-                  onRecord={(id) => {
-                    if (id) setSceneId(id);
-                    setReviewTake("");
-                    setRecord(true);
-                  }}
-                  canRecord
-                  onRename={renameScene}
-                  onMove={moveScene}
-                  edit={edit}
-                  busy={busy}
-                  onOpenPage={openPage}
-                  onImport={() => send("import", { revision: p?.revision })}
-                  fileCount={p.assets.filter((a) => !wallpaperOnly(p, a.id)).length}
-                  files={
-                    <>
-                      <div className="sp-files-actions">
-                        <button disabled={busy} title="Keep a read-only link to the original media" onClick={() => send("import", { revision: p?.revision, mode: "linked" })}>Link media</button>
-                      </div>
-                  <div className="asset-list">
-                      {p?.assets.filter((a) => !wallpaperOnly(p, a.id)).map((a) => (
-                        <button
-                          className="asset-card"
-                          key={a.id}
-                          onClick={() => {
-                            const c = p.clips.find((c) => c.assetId === a.id);
-                            if (c) {
-                              setSelected(c.id);
-                              seek(c.start);
-                            }
-                          }}
-                          onDoubleClick={() =>
-                            edit({ type: "insert", assetId: a.id })
-                          }
-                        >
-                          <div className={`asset-thumb ${a.kind}`}>
-                            {a.kind === "video" ? (
-                              <video
-                                src={mediaURL(a.id)}
-                                preload="metadata"
-                                muted
-                              />
-                            ) : a.kind === "image" ? (
-                              <img src={mediaURL(a.id)} />
-                            ) : (
-                              <Icon name="audio" size={26} />
-                            )}
-                            <span className="asset-duration">
-                              {timecode(a.duration)}
-                            </span>
-                          </div>
-                          <strong title={a.name}>{a.name}</strong>
-                          <small title={(a.width ? `${a.width} × ${a.height}` : "Audio source") + (a.takeId ? " · Take" : "")}>
-                            {a.width
-                              ? `${a.width} × ${a.height}`
-                              : "Audio source"}
-                            {a.takeId ? <span className="asset-take"> · Take</span> : ""}
-                          </small>
-                          {a.kind === "video" && <PreviewCopyLine assetId={a.id} />}
-                        </button>
-                      ))}
-                      {!p?.assets.length && (
-                        <div className="empty-library">
-                          <Icon name="media" size={30} />
-                          <p>Your recordings and imports live here.</p>
-                        </div>
-                      )}
-                    </div>
-                      </>
-                  }
-                />
+                <MediaPanel now={now} key={p.id} project={p} busy={busy} send={send} edit={edit} onRecord={openRecord} onSeek={seek}
+                  onSelectClip={setSelected} previewStatus={id => <PreviewCopyLine assetId={id} />} />
               )}
               {right === "motion" && (
                 <Panel title="Graphics" className="graphics-panel">
@@ -2618,8 +2510,7 @@ function App() {
                   partsFile={partsFile}
                   time={time}
                   onOpenFull={() => {
-                    setPageRequest(`${p.id}:${Date.now()}`);
-                    setOverview(true);
+                    showTab("page");
                   }}
                 />
               }</LiveTime>)}
@@ -2737,19 +2628,6 @@ function App() {
               )}
               <div className={"timeline-toolbar-more" + (narrow ? " as-menu" : "") + (narrow && toolsMenu ? " open" : "")}>
                 <div className="tb-group tb-zoom">
-                  <button
-                    className="tb-btn tb-fit"
-                    aria-label="Fit timeline to view"
-                    data-tip="Fit timeline"
-                    data-keys="⇧Z"
-                    onClick={fitTimeline}
-                  >
-                    <span>Fit</span>
-                    <kbd className="keybox">⇧Z</kbd>
-                  </button>
-                  <button className="tb-btn tb-icon" aria-label="Zoom out" data-tip="Zoom out" data-keys="⌘-" onClick={() => zoomTimeline(Math.max(MIN_TIMELINE_ZOOM, zoom / 1.35))}>
-                    <Icon name="minus" size={14} />
-                  </button>
                   <input
                     type="range"
                     aria-label="Timeline zoom"
@@ -2759,16 +2637,6 @@ function App() {
                     value={zoomToSlider(zoom)}
                     onChange={(e) => zoomTimeline(sliderToZoom(Number(e.target.value)))}
                   />
-                  <button className="tb-btn tb-icon" aria-label="Zoom in" data-tip="Zoom in" data-keys="⌘+" onClick={() => zoomTimeline(Math.min(MAX_TIMELINE_ZOOM, zoom * 1.35))}>
-                    <Icon name="plus" size={14} />
-                  </button>
-                  <span
-                    className={"tb-zoom-readout" + (zoom > 150 ? " high" : "")}
-                    title={`${Math.round(zoom)} px/s · ${(zoom / (p?.canvas.fps || 30)).toFixed(1)} px per frame`}
-                    aria-live="off"
-                  >
-                    {Math.round(zoom)} px/s
-                  </span>
                 </div>
                 <i className="tb-sep" aria-hidden="true" />
                 <div className="tb-group">
@@ -2825,24 +2693,6 @@ function App() {
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
                 </div>
-                {p && partsFile.parts.length > 0 && (
-                  <PartsLane
-                    project={p}
-                    partsFile={partsFile}
-                    page={editorPage}
-                    zoom={zoom}
-                    clock={clock}
-                    selectedPartId={selectedPartId}
-                    lit={litParts}
-                    onSelectPiece={(piece) => {
-                      setSelectedPartId(piece.part.id);
-                      setRangeIn(piece.start);
-                      setRangeOut(piece.end);
-                      seek(piece.start);
-                    }}
-                    onSeek={seek}
-                  />
-                )}
                 {!!p?.captions?.length && (
                   <TimelineGroup id="captions" name="Captions" icon="text" zoom={zoom}
                     items={p.captions.map(c => ({...c, name:c.text, kind:"caption"}))}
@@ -2896,16 +2746,34 @@ function App() {
                 )}
                 {(["visual", "audio"] as const).map(group => {
                   const tracks = (p?.tracks ?? []).filter(track => (track.kind === "audio") === (group === "audio")
-                    && (track.id !== "audio" || p?.clips.some(c => c.trackId === "audio")));
+                    && (track.kind !== "audio" || p?.clips.some(c => c.trackId === track.id && !attachedAudio.folded.has(c.id))));
                   if (!tracks.length) return null;
-                  const items = (p?.clips ?? []).filter(c => tracks.some(t => t.id === c.trackId))
+                  const items = (p?.clips ?? []).filter(c => tracks.some(t => t.id === c.trackId) && !attachedAudio.folded.has(c.id))
                     .map(c => ({...c, kind: c.motionId ? "motion" : group === "audio" ? "audio" : "video"}));
                   return <TimelineGroup key={group} id={group} name={group === "visual" ? "Visuals" : "Audio"}
                     icon={group === "visual" ? "layers" : "audio"} items={items} zoom={zoom}
                     collapsed={!!collapsedGroups[group]} onToggle={() => toggleGroup(group)} onChoose={id => revealGroupedClip(id, group)}
-                    scenes={group === "visual" && p && (p.scenes?.length || 0) > 1 ? sceneSpans(p).map(sp => ({ id: sp.scene.id, n: p.scenes!.indexOf(sp.scene) + 1,
+                    markers={group === "visual" && p && partsFile.parts.length > 0 && (
+                  <PartsLane
+                    project={p}
+                    partsFile={partsFile}
+                    page={editorPage}
+                    zoom={zoom}
+                    clock={clock}
+                    selectedPartId={selectedPartId}
+                    lit={litParts}
+                    onSelectPiece={(piece) => {
+                      setSelectedPartId(piece.part.id);
+                      setRangeIn(piece.start);
+                      setRangeOut(piece.end);
+                      seek(piece.start);
+                    }}
+                    onSeek={seek}
+                  />
+                )}
+                    scenes={group === "visual" && p && (p.scenes?.length || 0) > 1 ? sceneSpans(p).filter(sp => showTimelineSceneLabel(p, sp.scene)).map(sp => ({ id: sp.scene.id, n: p.scenes!.indexOf(sp.scene) + 1,
                       name: sp.scene.name, start: sp.start, end: sp.end, selected: sp.scene.id === activeScene })) : undefined}
-                    lit={group === "visual" && litScenes}
+                    lit={group === "visual" && (litParts || litScenes)}
                     onScene={(id) => { setSceneId(id); const sp = p && sceneSpans(p).find(v => v.scene.id === id); if (sp) seek(sp.start); }}>
                 {(
                   tracks
@@ -2917,7 +2785,7 @@ function App() {
                   )
                   .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
                     <div
-                      className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => timelineWordsByClip.get(c.id)?.length || (c.trackId === "camera" && p?.assets.some(a => a.id === c.assetId && a.hasAudio))) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
+                      className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => attachedAudio.byPicture.has(c.id) || (c.sourceStream !== "picture" && p?.assets.some(a => a.id === c.assetId && a.hasAudio))) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
                       key={`${track.id}-${rowIndex}`}
                       data-track-id={track.id}
                       onContextMenu={(e) => {
@@ -3001,14 +2869,21 @@ function App() {
                           )}
                         </div>
                       </div>
-                      {row.map((c) => (
+                      {row.map((c) => {
+                        const asset = p?.assets.find(a => a.id === c.assetId);
+                        const soundClip = attachedAudio.byPicture.get(c.id) ?? (asset?.hasAudio && c.sourceStream !== "picture" ? c : undefined);
+                        const soundAsset = soundClip === c ? asset : p?.assets.find(a => a.id === soundClip?.assetId);
+                        return (
                           <TimelineClip
                             key={c.id}
                             clip={c}
-                            timelineWords={timelineWordsByClip.get(c.id)}
+                            timelineWords={soundClip && timelineWordsByClip.get(soundClip.id)}
+                            soundClip={soundClip}
+                            soundAsset={soundAsset}
+                            displayName={asset?.takeId ? takeNames.get(asset.takeId) : undefined}
                             selectedWords={words}
                             onWordsSelect={(chosen, extend) => {
-                              const lane = p!.clips.filter(x => x.trackId === c.trackId).flatMap(x => timelineWordsByClip.get(x.id) ?? []);
+                              const lane = p!.clips.filter(x => x.trackId === (soundClip ?? c).trackId).flatMap(x => timelineWordsByClip.get(x.id) ?? []);
                               const ids = extend ? extendWordSelection(lane, words, chosen) : chosen.map(w => w.key);
                               setWords(ids); setSelected(""); setMulti([]);
                               const ranges = wordRanges(p!, ids);
@@ -3031,12 +2906,10 @@ function App() {
                             scrollLeft={timelineScrollLeft}
                             viewportWidth={timelineViewportWidth}
                             transcribeState={
-                              c.trackId === "camera" && c.assetId && p?.assets.some((a) => a.id === c.assetId && a.hasAudio) && !p.transcript.some((w) => w.assetId === c.assetId)
-                                ? transcription.queue.active?.assetId === c.assetId
+                              soundAsset && !p?.transcript.some(w => w.assetId === soundAsset.id)
+                                ? transcription.queue.active?.assetId === soundAsset.id
                                   ? { kind: "active", message: transcription.queue.active.message, percent: transcription.queue.active.percent }
-                                  : transcription.queue.queued.some((q) => q.assetId === c.assetId)
-                                    ? { kind: "queued" }
-                                    : { kind: "missing" }
+                                  : transcription.queue.queued.some(q => q.assetId === soundAsset.id) ? { kind: "queued" } : { kind: "missing" }
                                 : undefined
                             }
                             onTranscribeAsset={transcribeSingleAsset}
@@ -3090,7 +2963,7 @@ function App() {
                               edit({ type: "patch", id: c.id, value })
                             }
                           />
-                        ))}
+                        ); })}
                       {p && rowIndex === 0 && trackGaps(p, track.id).map((gap) => {
                         const isGapSelected =
                           !!selectedGap &&
@@ -3295,20 +3168,11 @@ function App() {
                 </button>
               )}
             </span>
-            {p ? (
-              <nav className="status-path" aria-label="Script, record, edit">
-                <button title="Script — open the Page beside the video (⌘7)" onClick={() => railOpen("page")}>Script{hasScript ? " ✓" : ""}</button>
-                <em aria-hidden="true">›</em>
-                <button title="Record — open the Recording Studio" onClick={() => { setPlaying(false); setReviewTake(""); setRecord(true); }}>Record{p.takes.length ? " ✓" : ""}</button>
-                <em aria-hidden="true">›</em>
-                <b aria-current="step">Edit</b>
-              </nav>
-            ) : <span />}
             <span className="status-right">
             <PreviewCopyStatus />
             <button
               className={`agents-status ${state.mcpEnabled ? "on" : ""}`}
-              onClick={() => { setHome(false); setOverview(false); openPanel("agent"); }}
+              onClick={() => { setHome(false); showTab("edit"); openPanel("agent"); }}
             >
               {state.mcpEnabled
                 ? `● Agents on · ${(state.agents || []).filter(isWorking).length} working`
@@ -3334,98 +3198,27 @@ function App() {
           cancel={() => setSceneChoice(null)}
         />
       )}
-      {projectPicker && (
-        <div className="modal-backdrop">
-          <section className="modal projects-modal">
-            <div className="modal-heading">
-              <h2>Your projects</h2>
-              <button onClick={() => setProjectPicker(false)}>
-                <Icon name="close" />
-              </button>
-            </div>
-            {!state.workspace ? (
-              <button className="primary" onClick={chooseWorkspace}>
-                Choose workspace folder
-              </button>
-            ) : (
-              <>
-                <p className="panel-copy">{state.workspace}</p>
-                <div className="new-project">
-                  <input
-                    aria-label="Project name"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                  />
-                  <button className="primary" onClick={create}>
-                    <Icon name="plus" /> New project
-                  </button>
-                </div>
-                <div className="new-project-location">
-                  <span className="file-path">
-                    {projectParent
-                      ? `${projectParent}/NamiCut Project`
-                      : `${state.workspace}/NamiCut Projects/`}
-                  </span>
-                  <button
-                    onClick={async () => {
-                      const value = await send("chooseProjectParent");
-                      if (value) setProjectParent(value);
-                    }}
-                  >
-                    Choose project location…
-                  </button>
-                  {projectParent && (
-                    <button onClick={() => setProjectParent("")}>
-                      Use default
-                    </button>
-                  )}
-                </div>
-                <div className="project-list">
-                  {projects.map((p) => (
-                    <button
-                      key={p.id}
-                      onClick={async () => {
-                        if (await send("open", { id: p.id })) {
-                          setProjectPicker(false);
-                          setHome(false);
-                        }
-                      }}
-                    >
-                      <Icon name="media" />
-                      <span>{p.name}</span>
-                      <span>Open →</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </section>
-        </div>
-      )}
       {p && (
         <RecordingStudio
           key={p.id}
+          onRename={name => void send("projectAction", {type:"rename", id:p.id, name})}
           open={record}
           continueEditing={() => {
             setRecord(false);
             setHome(false);
-            setOverview(false);
+            showTab("edit");
           }}
           project={p}
           directory={state.projectDirectory}
           busy={!!state.busy}
           countdown={countdown}
           capturing={state.capturing}
-          sceneId={activeScene}
-          onScene={setSceneId}
-          board={scenesBoard.board}
+          redoTarget={redoTarget}
+          onRedoTarget={setRedoTarget}
+          page={editorPage}
           review={reviewTake}
-          onReviewDone={() => setReviewTake("")}
-          onRename={renameScene}
-          onMove={moveScene}
-          onOpenPage={openPage}
+          replaced={replaced}
           close={() => { setRecord(false); setReviewTake(""); }}
-          send={send}
           edit={edit}
           start={async (config) => {
             setCountdown(3);
@@ -3567,7 +3360,7 @@ function Preview({
   };
 
   const baseClips = previewClips(project, time, experimentalMotionPlayer).filter(
-    (c) => !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
+    (c) => c.sourceStream !== "audio" && !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
   );
   const warmVideos = upcomingVideoClips(project, time, runKeys);
 
@@ -4257,7 +4050,7 @@ function TimelineClipBody({
   clip,
   sourceDuration = Infinity,
   timelineWords = [], selectedWords = [], onWordsSelect,
-  asset,
+  asset, soundAsset, soundClip, displayName,
   zoom,
   scrollLeft,
   viewportWidth,
@@ -4296,6 +4089,9 @@ function TimelineClipBody({
   selectedWords?: string[];
   onWordsSelect?: (words: TimelineWord[], extend: boolean) => void;
   asset?: Project["assets"][number];
+  soundAsset?: Project["assets"][number];
+  soundClip?: Clip;
+  displayName?: string;
   zoom: number;
   scrollLeft?: number;
   viewportWidth?: number;
@@ -4409,10 +4205,15 @@ function TimelineClipBody({
   const wordShift = -(preview.in - clip.in) / (clip.speed ?? 1);
   const clipLeftPx = seconds(startTime) * zoom;
   const clipWidthPx = Math.max(8, seconds(len) * zoom);
+  const sound = soundClip && soundAsset;
+  const showFilm = asset && asset.kind !== "audio" && !sound && clip.sourceStream !== "audio";
+  const name = displayName || clip.name;
+  const audioStart = soundClip ? soundClip.in + Math.round((preview.start - soundClip.start) * (soundClip.speed ?? 1)) : 0;
+  const waveStart = soundClip?.id === clip.id ? preview.in : audioStart;
   const showWordZone = wordBlocks.length > 0 || !!transcribeState;
   return (
     <div
-      className={`timeline-clip ${showWordZone ? "has-word-strip" : ""} ${asset?.hasAudio ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : asset?.kind === "audio" ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
+      className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
       style={{
         left: 144 + clipLeftPx,
         width: clipWidthPx,
@@ -4420,8 +4221,8 @@ function TimelineClipBody({
       data-clip-id={clip.id}
       role="button"
       tabIndex={0}
-      aria-label={clip.name}
-      title={clip.name}
+      aria-label={name}
+      title={name}
       aria-pressed={selected}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
@@ -4453,18 +4254,19 @@ function TimelineClipBody({
         />
       )}
       <span className="trim left" onMouseDown={(e) => start(e, "left")} />
-      {asset?.hasAudio && (
+      {sound && soundClip && (
         <Waveform
-          assetId={asset.id}
-          sourceDuration={asset.duration}
-          start={preview.in}
-          duration={Math.round(len * (clip.speed ?? 1))}
+          assetId={sound.id}
+          sourceDuration={sound.duration}
+          start={waveStart}
+          duration={Math.round(len * (soundClip.speed ?? 1))}
           clipLeft={clipLeftPx}
           clipWidth={clipWidthPx}
           scrollLeft={scrollLeft}
           viewportWidth={viewportWidth}
         />
       )}
+      {showFilm && <ClipFilmstrip asset={asset} width={clipWidthPx} offset={(scrollLeft ?? 0) - clipLeftPx} viewport={viewportWidth ?? 1440} start={preview.in} zoom={zoom} rate={clip.speed ?? 1}/>}
       {!!wordBlocks.length && <div className="timeline-word-strip" aria-label="Timed transcript">
         {wordBlocks.map(block => <button key={block.words[0].key}
           className={block.words.some(w => selectedWords.includes(w.key)) ? "chosen" : ""}
@@ -4491,13 +4293,13 @@ function TimelineClipBody({
           ) : (
             <>
               {clipWidthPx >= 150 && <span className="clip-untranscribed-text">No transcript</span>}
-              {clipWidthPx >= 72 && clip.assetId && onTranscribeAsset && (
+              {clipWidthPx >= 72 && sound && onTranscribeAsset && (
                 <button
                   className="clip-transcribe-btn"
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    void onTranscribeAsset(clip.assetId!);
+                    void onTranscribeAsset(sound.id);
                   }}
                 >
                   Transcribe
@@ -4507,10 +4309,10 @@ function TimelineClipBody({
           )}
         </div>
       )}
-      {asset?.hasAudio ? (
+      {sound || showFilm ? (
         // The file name sits on its own strip above the waveform, never on it. Full name on hover.
         <div className="clip-namebar" aria-hidden="true">
-          {clip.name}
+          {name}
           {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
         </div>
       ) : (
