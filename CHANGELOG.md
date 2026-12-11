@@ -4,6 +4,19 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.5.0 — 2026-12-11 — Multi-agent editing
+
+1. Let several agents edit different parts of a video at once, with a clear explanation when two edits conflict.
+2. Follow each agent’s colored cursor and see the exact clip it changed, even as you scroll or zoom the timeline.
+3. Give teammates sections to work on, undo an individual agent change, or take over another agent’s edits with your approval.
+4. Review an agent’s frame sheet or video preview without moving your playhead, and render at the project frame rate when you need a closer look.
+5. Plan a video with an aligned Page layout and open its Details drawer on smaller windows.
+6. Mirror your camera in Record, close an unused recording without leaving an empty draft, and manage projects with Archive and Trash from Home.
+
+Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI.
+
+[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.5.0)
+
 ## 0.4.0 — 2026-12-11 — From recording to editing
 
 1. Start from Home with New recording, Import video, or Plan on Page, and rename your untitled video as soon as you start.
