@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { uid, type Project } from "../../packages/project-core/index";
 import type { SnapshotFile } from "../../packages/export/types";
+import type { PreviewRequest, PreviewResult } from "../../packages/export/preview";
 
 export type FrameRequest = {
   project: Project;
@@ -34,6 +35,24 @@ export class FrameService {
   ) {}
 
   render(request: Omit<FrameRequest, "output">, owner = ""): Promise<Buffer> {
+    return this.enqueue(owner, () => this.run(request, owner));
+  }
+
+  /** A preview (frame sheet, sound facts, small video) waits in the same line as frames. */
+  preview(request: Omit<PreviewRequest, "kind" | "work">, owner = "", timeoutMs = 600_000): Promise<PreviewResult> {
+    return this.enqueue(owner, async () => {
+      const dir = path.join(this.workRoot, "jobs", uid());
+      try {
+        const out = await this.spawnWorker({ ...request, kind: "preview", work: path.join(dir, "work") }, dir, owner, timeoutMs, "The preview took too long. Try a shorter range, or ask for fewer of frames, sound and video.");
+        const sheet = out.result?.sheet ? await fs.readFile(out.result.sheet.file) : undefined;
+        return { ...out.result, ...(sheet ? { sheet: { ...out.result.sheet, png: sheet } } : {}) } as PreviewResult;
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  private enqueue<T>(owner: string, job: () => Promise<T>): Promise<T> {
     const queuedAt = Date.now();
     let waiter!: { owner: string; reject: (e: Error) => void };
     // A cancelled frame stops waiting at once instead of holding its place in line.
@@ -44,7 +63,7 @@ export class FrameService {
     const work = this.tail.then(() => {
       this.waiting.delete(waiter);
       if ((this.cancelled.get(owner) ?? -1) >= queuedAt) throw new Error("Frame cancelled");
-      return this.run(request, owner);
+      return job();
     });
     this.tail = work.catch(() => {});
     void cancelled.catch(() => {});
@@ -63,20 +82,31 @@ export class FrameService {
   }
 
   private async run(request: Omit<FrameRequest, "output">, owner: string) {
+    const dir = path.join(this.workRoot, "jobs", uid());
+    const output = path.join(dir, "frame.png");
+    try {
+      await this.spawnWorker({ ...request, output }, dir, owner, this.timeoutMs, "Drawing the frame took too long. Try again, or try a shorter project.");
+      return await fs.readFile(output);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** Runs one worker request in `dir`; resolves with its result line. */
+  private async spawnWorker(request: object, dir: string, owner: string, timeoutMs: number, tooLong: string) {
     const id = `${owner}:${uid()}`;
     const controller = new AbortController();
     this.running.set(id, controller);
-    const dir = path.join(this.workRoot, "jobs", uid());
     await fs.mkdir(dir, { recursive: true });
-    const output = path.join(dir, "frame.png"), requestFile = path.join(dir, "request.json");
+    const requestFile = path.join(dir, "request.json");
     try {
-      await fs.writeFile(requestFile, JSON.stringify({ ...request, output }));
-      await new Promise<void>((resolve, reject) => {
+      await fs.writeFile(requestFile, JSON.stringify(request));
+      return await new Promise<{ type: string; error?: string; result?: any }>((resolve, reject) => {
         const child = spawn(this.executable, [this.workerPath, "--namicut-frame-worker", requestFile], {
           env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NAMI_EXPORT_RESOURCES: this.resources },
           stdio: ["ignore", "pipe", "pipe"],
         });
-        let result: { type: string; error?: string } | undefined, err = "", buffer = "";
+        let result: { type: string; error?: string; result?: any } | undefined, err = "", buffer = "";
         child.stdout.on("data", (d) => {
           buffer += String(d);
           const lines = buffer.split("\n");
@@ -90,21 +120,19 @@ export class FrameService {
         else controller.signal.addEventListener("abort", stop, { once: true });
         const timer = setTimeout(() => {
           stop();
-          reject(new Error("Drawing the frame took too long. Try again, or try a shorter project."));
-        }, this.timeoutMs);
+          reject(new Error(tooLong));
+        }, timeoutMs);
         child.on("error", (e) => { clearTimeout(timer); reject(e); });
         child.on("close", () => {
           clearTimeout(timer);
           controller.signal.removeEventListener("abort", stop);
           if (controller.signal.aborted) reject(new Error("Frame cancelled"));
-          else if (result?.type === "result") resolve();
+          else if (result?.type === "result") resolve(result);
           else reject(new Error(result?.error || err.trim() || "The frame could not be drawn"));
         });
       });
-      return await fs.readFile(output);
     } finally {
       this.running.delete(id);
-      await fs.rm(dir, { recursive: true, force: true });
     }
   }
 }

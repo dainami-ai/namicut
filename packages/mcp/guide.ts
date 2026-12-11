@@ -34,6 +34,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 
 ## 3. Look at the result
 - editor_frame returns a PNG of one composed frame. editor_review_frame records a result for a review note.
+- editor_preview {start,end,show} checks up to 60 s at once: a frame grid with timecodes, sound facts (levels, silences, clipping, LUFS, jumps at cuts) and, when the user should watch it, a small video in Agents > Previews.
 
 ## 4. Review notes
 - editor_review_packet and editor_review_image read what the user asked for, with pictures. Reading a packet shows its notes as Working in NamiCut.
