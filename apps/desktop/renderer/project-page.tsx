@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import { STAGES, type PublishDraft } from "../../../packages/project-core/home-types";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
@@ -7,6 +7,36 @@ import { PageEditor, PageNotices, usePopup, type PageDoc, type MenuItem, type Pa
 import type { Block } from "../../../packages/project-core/page";
 import { PageSources, useParts } from "./page-materials";
 import { buildPartOverlays, usePartsView } from "./page-parts";
+
+const DETAILS_HIDDEN_KEY = "nami-plan-details-hidden";
+const DRAWER_BREAKPOINT = 960;
+const COMPACT_DOC_BREAKPOINT = 540;
+
+type PaneRect = { top: number; left: number; width: number; height: number };
+
+function readHiddenPref(): boolean {
+  try {
+    return localStorage.getItem(DETAILS_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeHiddenPref(hidden: boolean) {
+  try {
+    if (hidden) localStorage.setItem(DETAILS_HIDDEN_KEY, "1");
+    else localStorage.removeItem(DETAILS_HIDDEN_KEY);
+  } catch {}
+}
+
+function PanelIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="2" />
+      <path d="M10 2.5v11" />
+    </svg>
+  );
+}
 
 function format(p: Project) {
   const { width: w, height: h } = p.canvas;
@@ -41,7 +71,7 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
   );
 }
 
-/** Overview → Page: the free-form page on the left, the Details card on the right. */
+/** Overview → Page: the free-form page on the left, the Details card on the right (or slide-over drawer when narrow). */
 export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt, onEdit }: {
   project: Project;
   doc: PageDoc;
@@ -63,9 +93,72 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   const [apps, setApps] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [scriptMode, setScriptMode] = useState<"draft" | "filmed">("draft");
+  const [drawerMode, setDrawerMode] = useState(false);
+  const [compactDoc, setCompactDoc] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [wideHidden, setWideHidden] = useState(readHiddenPref);
+  const [paneRect, setPaneRect] = useState<PaneRect | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const docRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const partsDoc = useParts(project.id, project.revision);
-  useEffect(() => { setScriptMode("draft"); }, [project.id]);
+  useEffect(() => { setScriptMode("draft"); setDrawerOpen(false); setApps(false); }, [project.id]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
+
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const host = (grid.closest(".project-home") as HTMLElement | null) ?? grid.parentElement ?? grid;
+    const measure = () => {
+      const rect = host.getBoundingClientRect();
+      const nextDrawer = rect.width < DRAWER_BREAKPOINT;
+      setDrawerMode(nextDrawer);
+      if (!nextDrawer) setDrawerOpen(false);
+      setPaneRect({
+        top: Math.round(rect.top),
+        left: Math.round(rect.left),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      });
+      const dw = docRef.current?.getBoundingClientRect().width ?? rect.width;
+      setCompactDoc(dw < COMPACT_DOC_BREAKPOINT);
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(host);
+    if (docRef.current) ro?.observe(docRef.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!drawerOpen || !drawerMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || apps) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDrawerOpen(false);
+      toggleRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen, drawerMode, apps]);
+
+  const setWideDetailsHidden = (next: boolean) => {
+    setWideHidden(next);
+    writeHiddenPref(next);
+    if (next) setApps(false);
+  };
+
+  const closeDrawer = () => {
+    setDrawerOpen(false);
+    setApps(false);
+    toggleRef.current?.focus();
+  };
+
   const mine = page?.blocks.filter((b) => b.by === "user").length ?? 0;
   const madeFor = page?.madeFor ?? [];
   const toggle = (a: PageApp) =>
@@ -94,11 +187,125 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
     await doc.flush?.();
     await partsDoc.match();
   };
+
+  const docked = !drawerMode && !wideHidden;
+  const showTrigger = drawerMode || wideHidden;
+
+  const detailsCard = (inDrawer: boolean) => (
+    <aside
+      className={`project-summary page-details${inDrawer ? " is-drawer-card" : ""}`}
+      aria-label="Details"
+    >
+      <div className="page-details-head">
+        <h2>Details</h2>
+        {inDrawer ? (
+          <button
+            type="button"
+            className="page-details-close"
+            aria-label="Close details"
+            title="Close details"
+            onClick={closeDrawer}
+          >
+            ×
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="page-details-hide"
+            aria-label="Hide details"
+            title="Hide details"
+            onClick={() => setWideDetailsHidden(true)}
+          >
+            <PanelIcon />
+            <span>Hide</span>
+          </button>
+        )}
+      </div>
+      <dl>
+        <div className="page-details-stage">
+          <dt>Stage</dt>
+          <dd>
+            <select aria-label="Stage" value={draft.stage} disabled={stageDisabled} onChange={(e) => onStage(e.target.value)}>
+              {STAGES.map((s) => <option key={s}>{s}</option>)}
+            </select>
+          </dd>
+        </div>
+        <div><dt>Format</dt><dd>{format(project)}</dd></div>
+        {hasMatch && <div><dt>Script</dt><dd>{scriptMode === "filmed" ? "As filmed" : "Draft"}</dd></div>}
+        <div><dt>Blocks</dt><dd>{page ? `${page.blocks.length}${mine && mine !== page.blocks.length ? ` · ${mine} by you` : ""}` : "…"}</dd></div>
+        <div><dt>Saved</dt><dd>{doc.status === "saving" ? "Saving…" : doc.status === "unsaved" ? "Unsaved" : ago(page?.updatedAt || "", now)}</dd></div>
+      </dl>
+      <section className="page-details-part">
+        <span className="home-eyebrow">MADE FOR</span>
+        <div className="page-apps">
+          {madeFor.map((a) => (
+            <span key={a} className="page-app">
+              {APP_NAMES[a]}
+              <button type="button" aria-label={`Remove ${APP_NAMES[a]}`} title={`Remove ${APP_NAMES[a]}`} disabled={!page} onClick={() => toggle(a)}>×</button>
+            </span>
+          ))}
+          <span className="page-app-add-wrap">
+            <button type="button" className="page-app-add" disabled={!page} aria-haspopup="menu" aria-expanded={apps} onClick={() => setApps(!apps)}>
+              {madeFor.length ? "+ Add" : "+ Add an app"}
+            </button>
+          </span>
+          {apps && <AppMenu madeFor={madeFor} onToggle={toggle} onClose={() => setApps(false)} />}
+        </div>
+      </section>
+      <section className="page-details-part">
+        <span className="home-eyebrow">OS BRIEF</span>
+        {brief && (
+          <div className="page-brief" title={brief}>
+            <strong>{briefName}</strong>
+            {briefFolder && <small>{briefFolder}</small>}
+          </div>
+        )}
+        <div className="page-brief-actions">
+          {brief && (
+            <button type="button" onClick={() => void act(() => window.nami.call("fileAction", { target: "brief", action: "open" }))}>Open ↗</button>
+          )}
+          <button type="button" disabled={busy || stageDisabled} onClick={() => void act(async () => { const v = await window.nami.call("chooseBrief"); if (v) setDraft(v); })}>
+            {brief ? "Change…" : "Link brief…"}
+          </button>
+        </div>
+      </section>
+      <div className="page-folder-actions">
+        <button type="button" onClick={() => void act(() => window.nami.call("fileAction", { target: "project" }))}>Show folder ↗</button>
+        <button type="button" onClick={() => void act(() => window.nami.call("fileAction", { target: "project", action: "copy" }))}>Copy path</button>
+        <button type="button" onClick={onEdit}>Open Edit →</button>
+      </div>
+    </aside>
+  );
+
   return (
-    <div className="project-page-grid">
-      <section className="project-page-doc" aria-label="Page">
+    <div
+      ref={gridRef}
+      className={`project-page-grid${docked ? " is-docked" : " is-single"}${drawerMode ? " is-narrow" : ""}${compactDoc ? " is-compact" : ""}`}
+    >
+      <section ref={docRef} className="project-page-doc" aria-label="Page">
         <PageNotices doc={doc} />
-        <h2 className="page-title">{project.name}</h2>
+        <header className="page-head">
+          <h2 className="page-title">{project.name}</h2>
+          {showTrigger && (
+            <button
+              ref={toggleRef}
+              type="button"
+              className={`page-details-toggle${drawerMode && drawerOpen ? " is-open" : ""}`}
+              aria-expanded={drawerMode ? drawerOpen : false}
+              aria-label={drawerMode ? (drawerOpen ? "Close details" : "Open details") : "Show details"}
+              onClick={() => {
+                if (drawerMode) setDrawerOpen((open) => !open);
+                else setWideDetailsHidden(false);
+              }}
+            >
+              <span className="page-stage-dot" aria-hidden="true" />
+              <span className="page-details-toggle-stage">{draft.stage}</span>
+              <span className="page-details-toggle-sep" aria-hidden="true">·</span>
+              <span>Details</span>
+              <PanelIcon />
+            </button>
+          )}
+        </header>
         <PageSources
           projectId={project.id}
           projectName={project.name}
@@ -122,62 +329,23 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           partForBlock={partForBlock}
         />
       </section>
-      <aside className="project-summary page-details">
-        <h2>Details</h2>
-        <dl>
-          <div className="page-details-stage">
-            <dt>Stage</dt>
-            <dd>
-              <select aria-label="Stage" value={draft.stage} disabled={stageDisabled} onChange={(e) => onStage(e.target.value)}>
-                {STAGES.map((s) => <option key={s}>{s}</option>)}
-              </select>
-            </dd>
+      {docked && detailsCard(false)}
+      {drawerMode && drawerOpen && (
+        <div
+          className="page-drawer-layer"
+          style={paneRect ? {
+            top: paneRect.top,
+            left: paneRect.left,
+            width: paneRect.width,
+            height: paneRect.height,
+          } : undefined}
+        >
+          <div className="page-drawer-backdrop" onMouseDown={closeDrawer} aria-hidden="true" />
+          <div className="page-drawer-sheet" role="dialog" aria-modal="false" aria-label="Details">
+            {detailsCard(true)}
           </div>
-          <div><dt>Format</dt><dd>{format(project)}</dd></div>
-          {hasMatch && <div><dt>Script</dt><dd>{scriptMode === "filmed" ? "As filmed" : "Draft"}</dd></div>}
-          <div><dt>Blocks</dt><dd>{page ? `${page.blocks.length}${mine && mine !== page.blocks.length ? ` · ${mine} by you` : ""}` : "…"}</dd></div>
-          <div><dt>Saved</dt><dd>{doc.status === "saving" ? "Saving…" : doc.status === "unsaved" ? "Unsaved" : ago(page?.updatedAt || "", now)}</dd></div>
-        </dl>
-        <section className="page-details-part">
-          <span className="home-eyebrow">MADE FOR</span>
-          <div className="page-apps">
-            {madeFor.map((a) => (
-              <span key={a} className="page-app">
-                {APP_NAMES[a]}
-                <button aria-label={`Remove ${APP_NAMES[a]}`} title={`Remove ${APP_NAMES[a]}`} disabled={!page} onClick={() => toggle(a)}>×</button>
-              </span>
-            ))}
-            <span className="page-app-add-wrap">
-              <button className="page-app-add" disabled={!page} aria-haspopup="menu" aria-expanded={apps} onClick={() => setApps(!apps)}>
-                {madeFor.length ? "+ Add" : "+ Add an app"}
-              </button>
-              {apps && <AppMenu madeFor={madeFor} onToggle={toggle} onClose={() => setApps(false)} />}
-            </span>
-          </div>
-        </section>
-        <section className="page-details-part">
-          <span className="home-eyebrow">OS BRIEF</span>
-          {brief && (
-            <div className="page-brief" title={brief}>
-              <strong>{briefName}</strong>
-              {briefFolder && <small>{briefFolder}</small>}
-            </div>
-          )}
-          <div className="page-brief-actions">
-            {brief && (
-              <button onClick={() => void act(() => window.nami.call("fileAction", { target: "brief", action: "open" }))}>Open ↗</button>
-            )}
-            <button disabled={busy || stageDisabled} onClick={() => void act(async () => { const v = await window.nami.call("chooseBrief"); if (v) setDraft(v); })}>
-              {brief ? "Change…" : "Link brief…"}
-            </button>
-          </div>
-        </section>
-        <div className="page-folder-actions">
-          <button onClick={() => void act(() => window.nami.call("fileAction", { target: "project" }))}>Show folder ↗</button>
-          <button onClick={() => void act(() => window.nami.call("fileAction", { target: "project", action: "copy" }))}>Copy path</button>
-          <button onClick={onEdit}>Open Edit →</button>
         </div>
-      </aside>
+      )}
     </div>
   );
 }
