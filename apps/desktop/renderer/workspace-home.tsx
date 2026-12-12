@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { STAGES } from "../../../packages/project-core/home-types";
 import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
 import "./publish-pack.css";
@@ -16,6 +16,8 @@ export type ProjectRow = {
   takes?: number;
   sources?: number;
   unavailable?: string;
+  relative?: string;
+  missingFolder?: boolean;
   hasPreview?: boolean;
   exportCount?: number;
   hasFinal?: boolean;
@@ -65,6 +67,24 @@ export function WorkspaceHome({
     [sort, setSort] = useState("recent"),
     [editing, setEditing] = useState(""),
     [name, setName] = useState("");
+  const [removed, setRemoved] = useState<ProjectRow[]>([]);
+  const lastRemoved = removed[removed.length - 1];
+  const pending = useRef(new Set<string>());
+  async function changeDismissal(project: ProjectRow, undo = false) {
+    if (pending.current.has(project.id)) return;
+    pending.current.add(project.id);
+    try {
+      const result = await send("projectAction", {
+        type: undo ? "undoDismissUnavailable" : "dismissUnavailable",
+        workspace, id: project.id, relative: project.relative,
+      });
+      if (!result) return;
+      if (undo) setRemoved((rows) => rows.filter((row) => row.id !== project.id));
+      else if (result.changed) setRemoved((rows) => [...rows, project]);
+    } finally {
+      pending.current.delete(project.id);
+    }
+  }
   const rows = projects
     .filter(
       (p) =>
@@ -168,11 +188,17 @@ export function WorkspaceHome({
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>
         </button>
       </div>
+      {lastRemoved && (
+        <div className="home-dismiss-notice" role="status">
+          <span>{lastRemoved.name} removed from list.</span>
+          <button disabled={busy} onClick={() => void changeDismissal(lastRemoved, true)}>Undo</button>
+        </div>
+      )}
       <div className={`home-projects ${view}`}>
         {rows.map((p) => (
           <article className="home-project-card" key={p.id}
             onContextMenu={(e) => {
-              if (busy || (e.target as HTMLElement).closest("input")) return;
+              if (busy || p.missingFolder || (e.target as HTMLElement).closest("input")) return;
               e.preventDefault();
               setMenu({ project: p, anchor: { x: e.clientX, y: e.clientY } });
             }}>
@@ -222,7 +248,7 @@ export function WorkspaceHome({
                   }}
                 />
               ) : (
-                <div className="home-project-name">
+                <div className={p.unavailable ? "home-project-name unavailable" : "home-project-name"}>
                   <button
                     disabled={busy || !!p.unavailable}
                     title={p.name}
@@ -230,7 +256,7 @@ export function WorkspaceHome({
                   >
                     {p.name}
                   </button>
-                  <button
+                  {!p.missingFolder && <button
                     className={`home-project-more ${menu?.project.id === p.id ? "on" : ""}`}
                     aria-label={`More actions for ${p.name}`}
                     aria-haspopup="menu"
@@ -243,12 +269,12 @@ export function WorkspaceHome({
                     }}
                   >
                     <ActionIcon name="more" size={16} />
-                  </button>
+                  </button>}
                 </div>
               )}
               <p>
                 {p.unavailable
-                  ? "Folder or project could not be read"
+                  ? (p.missingFolder ? "Folder missing from its saved location." : "NamiCut couldn’t read this project.")
                   : `${p.clips || 0} clips · ${p.materials || 0} materials · ${p.hasFinal ? "Final selected" : p.exportCount ? `${p.exportCount} exports` : "No export yet"}`}
               </p>
               {!!p.publish?.apps.length && (
@@ -259,7 +285,10 @@ export function WorkspaceHome({
                 </span>
               )}
               {p.unavailable && (
-                <button onClick={() => openFolder(p.id)}>Locate folder…</button>
+                <div className="home-unavailable-actions">
+                  <button disabled={busy} onClick={() => openFolder(p.id)}>Locate folder…</button>
+                  <button disabled={busy} onClick={() => void changeDismissal(p)}>Remove from list</button>
+                </div>
               )}
               {p.updatedAt && (
                 <small>

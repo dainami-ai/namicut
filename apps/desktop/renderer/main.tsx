@@ -1032,9 +1032,11 @@ function App() {
     const result = await send("motionRefresh", { id, revision: stateRef.current.project!.revision, length });
     setSceneChoice(result?.needsChoice ? { id, name, plan: result } : null);
   }
+  const projectListRequest = useRef(0);
   async function send(method: string, args: any = {}) {
     try {
       setError("");
+      const listRequest = method === "projects" ? ++projectListRequest.current : 0;
       const value = await window.nami.call(method, args);
       if (value?.state?.project !== undefined) {
         stateRef.current = value.state;
@@ -1044,9 +1046,9 @@ function App() {
         stateRef.current = value;
         setState(value);
       }
-      if (method === "projects") setProjects(value || []);
+      if (listRequest && listRequest === projectListRequest.current) setProjects(value || []);
       if (method === "projectAction")
-        setProjects((await window.nami.call("projects")) || []);
+        await send("projects");
       return value;
     } catch (e) {
       if (
@@ -1603,18 +1605,13 @@ function App() {
   ]);
   // Project actions (menus on cards, sidebar rows and the top-bar name) refresh the lists after.
   const [trashing, setTrashing] = useState<{ id: string; name: string } | null>(null);
-  async function projectSend(method: string, args: any = {}) {
-    const value = await send(method, args);
-    if (method === "projectAction") setProjects((await send("projects")) || []);
-    return value;
-  }
   async function trashProject(id: string) {
     // The open project closes first: go Home, then its folder goes to the Trash.
     if (stateRef.current.project?.id === id) {
       setHome(true);
       setPlaying(false);
     }
-    await projectSend("projectAction", { type: "trash", id });
+    await send("projectAction", { type: "trash", id });
   }
   // Home shortcuts: ⌘N New video, ⌘K search projects, ⌘\ hide or show the sidebar.
   useEffect(() => {
@@ -1634,8 +1631,13 @@ function App() {
     if (home && p?.id) void send("leaveProject", { id: p.id });
   }, [home]);
   useEffect(() => {
-    if (state.workspace)
-      void send("projects").then((v) => setProjects(v || []));
+    if (!state.workspace) return;
+    const refresh = () => { void send("projects"); };
+    refresh();
+    if (home) {
+      window.addEventListener("focus", refresh);
+      return () => window.removeEventListener("focus", refresh);
+    }
   }, [home, state.workspace, p?.id, p?.name]);
   async function chooseWorkspace() {
     const v = await send("workspace");
@@ -1795,9 +1797,9 @@ function App() {
             </WindowPill>
           )}
           {!home && p && (
-            <TopbarName key={p.id} busy={busy} send={projectSend}
+            <TopbarName key={p.id} busy={busy} send={send}
               project={{ id: p.id, name: p.name, stage: projects.find((row) => row.id === p.id)?.stage, blocked: projects.find((row) => row.id === p.id)?.blocked }}
-              onRename={(name) => void projectSend("projectAction", { type: "rename", id: p.id, name })}
+              onRename={(name) => void send("projectAction", { type: "rename", id: p.id, name })}
               onTrash={() => setTrashing({ id: p.id, name: p.name })} />
           )}
         </div>
@@ -1877,7 +1879,7 @@ function App() {
             agents={state.agents || []}
             current={home ? undefined : p?.id}
             busy={busy}
-            send={projectSend}
+            send={send}
             onOpen={async (id) => {
               setPlaying(false);
               enterProject(await send("open", { id }));
@@ -1942,11 +1944,12 @@ function App() {
           )}
           {home && (
             <WorkspaceHome
+              key={state.workspace}
               agents={state.agents || []}
               openFolder={async (id) => {
                 const v = await send("openProjectFolder", { id });
                 if (v) {
-                  setProjects((await send("projects")) || []);
+                  await send("projects");
                   enterProject(v);
                 }
               }}
@@ -1961,8 +1964,8 @@ function App() {
               open={async (id) => {
                 enterProject(await send("open", { id }));
               }}
-              rename={(id, name) => projectSend("projectAction", { type: "rename", id, name })}
-              send={projectSend}
+              rename={(id, name) => send("projectAction", { type: "rename", id, name })}
+              send={send}
               onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
               stage={homeStage}
               setStage={setHomeStage}

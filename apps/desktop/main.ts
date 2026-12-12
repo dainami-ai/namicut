@@ -2341,6 +2341,10 @@ async function dispatch(
       ensureIdle(store, agent);
       if (agent) throw new Error("Manage project files in the app");
       if (!store.root) throw new Error("Choose a workspace first");
+      if (a.type === "dismissUnavailable" || a.type === "undoDismissUnavailable") {
+        const changed = await store.setUnavailableDismissed(a.workspace, a.id, a.relative, a.type === "dismissUnavailable");
+        return { changed };
+      }
       if (a.folderId && a.type === "reveal") {
         await shell.openPath(
           await confined(

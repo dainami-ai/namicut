@@ -261,6 +261,7 @@
   min-width: 0;
 }
 .home-project-name {
+  min-height: 24px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -304,6 +305,33 @@
   font-size: 10px;
   color: #9b9b9b;
   margin: 8px 0;
+}
+.home-project-name.unavailable button:first-child:disabled {
+  opacity: 1;
+  color: #bbb;
+}
+.home-unavailable-actions, .home-dismiss-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.home-unavailable-actions button:last-child {
+  background: transparent;
+  border-color: transparent;
+}
+.home-unavailable-actions button:last-child:hover:not(:disabled) {
+  background: #ffffff12;
+}
+.home-dismiss-notice {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 5px 0;
+  background: #202020;
+  margin-bottom: 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .home-project-detail > small {
   font-size: 10px;
