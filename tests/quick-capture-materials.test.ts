@@ -172,7 +172,7 @@ test("editor_materials_add: approved files only, stale revisions refused, undo a
   assert.equal(view.items.length, 2);
 });
 
-test("a recorded Material (Record material) becomes one named Material with its linked set, placed where it was started, never Film", async (t) => {
+test("a recorded Material (Record material): screen + camera become two paired cards, placed where it was started, never Film", async (t) => {
   const { store, svc, ff } = await workspace(t);
   // Each capture gets its own recordings/<id>/ folder, like the app.
   let take = 0;
@@ -204,17 +204,22 @@ test("a recorded Material (Record material) becomes one named Material with its 
   assert.equal(line.name, "Proof · clip 1");
   const screenId = store.project!.assets.find((a) => a.id === line.assetId)!;
   assert.equal(screenId.name, "screen.mov", "the screen leads the set even when listed later");
-  assert.equal(line.with.length, 2);
+  assert.equal(line.with.length, 0, "the screen card has no system sound here; the mic goes with the camera");
+  const cameraOf = store.project!.assets.find((a) => a.id === (line as any).pair)!;
+  assert.equal(cameraOf.name, "camera.mov");
   let p = await readPage(store.directory);
   assert.ok(!p.blocks.some((b) => b.id === "e1"));
-  assert.equal(p.blocks.find((b) => b.path === `asset:${line.assetId}`)!.type, "video");
-  // A second clip from the same line (Record material keeps recording): it follows the first, still "Proof".
-  assert.deepEqual(line.next, { kind: "line", blockId: p.blocks.find((b) => b.path === `asset:${line.assetId}`)!.id });
+  // Both files on the Page where it was started: the screen, then its camera right after it.
+  const at = p.blocks.findIndex((b) => b.path === `asset:${line.assetId}`);
+  assert.equal(p.blocks[at].type, "video");
+  assert.deepEqual([p.blocks[at].name, p.blocks[at + 1].path, p.blocks[at + 1].name], ["Proof · clip 1 · Screen", `asset:${cameraOf.id}`, "Proof · clip 1 · Camera"]);
+  // A second clip from the same line (Record material keeps recording): it follows the camera, still "Proof".
+  assert.deepEqual(line.next, { kind: "line", blockId: p.blocks[at + 1].id });
   const again = await save(["screen.mov"], line.next);
   assert.equal(again.name, "Proof · clip 2");
   p = await readPage(store.directory);
   const vids = p.blocks.filter((b) => b.type === "video").map((b) => b.name);
-  assert.deepEqual(vids, ["Proof · clip 1", "Proof · clip 2"], "in order, under Proof");
+  assert.deepEqual(vids, ["Proof · clip 1 · Screen", "Proof · clip 1 · Camera", "Proof · clip 2"], "in order, under Proof");
   // From a cell: named after the row, a chip in that cell.
   const cell = await save(["screen.mov"], { kind: "cell", blockId: "t1", r: 2, c: 2 });
   assert.equal(cell.name, "Proof · clip 3");
@@ -225,23 +230,102 @@ test("a recorded Material (Record material) becomes one named Material with its 
   const panel = await save(["screen.mov"]);
   assert.equal(panel.name, "Screen recording 1");
   assert.equal((await readPage(store.directory)).blocks.length, p.blocks.length);
-  // One Material per recording, by "recorded", with the set and its clock; nothing on the timeline; no takes.
+  // Screen + camera: two cards side by side marked as a pair, each with its own files and the shared clock.
   const m = await readMaterials(store.directory);
-  const entry = m.materials.find((x) => x.assetId === line.assetId)!;
+  const entry = m.materials.find((x) => x.assetId === line.assetId)!, cam = m.materials.find((x) => x.assetId === cameraOf.id)!;
   assert.equal(entry.by, "recorded");
-  assert.deepEqual(entry.sources?.map((s) => [s.role, s.startOffset]).sort(), [["camera", 81_000], ["microphone", 30_000], ["screen", 30_000]]);
+  assert.equal(cam.by, "recorded");
+  assert.deepEqual([entry.pair, cam.pair], [cameraOf.id, line.assetId]);
+  assert.deepEqual(entry.sources?.map((s) => [s.role, s.startOffset]), [["screen", 30_000]]);
+  assert.deepEqual(cam.sources?.map((s) => [s.role, s.startOffset]).sort(), [["camera", 81_000], ["microphone", 30_000]]);
+  assert.equal(store.project!.assets.find((a) => a.id === cam.with![0])!.name, "microphone.m4a", "the mic sound goes with the camera card");
   const view = await svc.view(store.project!.id);
-  assert.deepEqual(view.items.map((i) => i.name), ["Proof · clip 1", "Proof · clip 2", "Proof · clip 3", "Screen recording 1"]);
-  const cameraAsset = store.project!.assets.find((a) => a.id === view.items[0].cameraId);
-  assert.equal(cameraAsset?.name, "camera.mov", "the card's face is the camera, not the first linked file (the mic)");
+  assert.deepEqual(view.items.map((i) => i.name), ["Proof · clip 1 · Screen", "Proof · clip 1 · Camera", "Proof · clip 2", "Proof · clip 3", "Screen recording 1"]);
+  assert.deepEqual([view.items[0].pair, view.items[1].pair], [cameraOf.id, line.assetId]);
+  assert.equal(view.items[0].cameraId, undefined, "no small face: the camera has its own card");
   assert.equal(store.project!.clips.length, 0);
   assert.equal(store.project!.takes.length, 0);
   assert.equal(m.film, null);
   const summary = await svc.summary(store);
   assert.equal(summary.film.length, 0);
-  // The microphone saved first: the face is still the camera.
+  // Agents see both cards and the pair.
+  assert.deepEqual(summary.materials.slice(0, 2).map((x: any) => x.pair), [cameraOf.id, line.assetId]);
+  // The microphone saved first: the screen still leads, the camera still gets the mic.
   const mixed = await save(["microphone.m4a", "camera.mov", "screen.mov"]);
-  const mixedItem = (await svc.view(store.project!.id)).items.find((i) => i.assetId === mixed.assetId)!;
-  assert.equal(store.project!.assets.find((a) => a.id === mixedItem.with![0])!.name, "microphone.m4a");
-  assert.equal(store.project!.assets.find((a) => a.id === mixedItem.cameraId)?.name, "camera.mov");
+  const items = (await svc.view(store.project!.id)).items, mixedItem = items.find((i) => i.assetId === mixed.assetId)!;
+  assert.equal(store.project!.assets.find((a) => a.id === mixedItem.assetId)!.name, "screen.mov");
+  const mixedCam = items.find((i) => i.assetId === mixedItem.pair)!;
+  assert.equal(store.project!.assets.find((a) => a.id === mixedCam.assetId)!.name, "camera.mov");
+  assert.equal(store.project!.assets.find((a) => a.id === mixedCam.with![0])!.name, "microphone.m4a");
+  assert.equal(items.indexOf(mixedCam), items.indexOf(mixedItem) + 1, "side by side");
+  // Removing one card of a pair keeps the other, on its own.
+  await svc.remove(store.project!.id, mixedCam.assetId);
+  const after = (await svc.view(store.project!.id)).items.find((i) => i.assetId === mixed.assetId)!;
+  assert.equal(after.pair, undefined);
+  // A camera-only recording is one card with its mic.
+  const solo = await save(["camera.mov", "microphone.m4a"]);
+  assert.equal(store.project!.assets.find((a) => a.id === solo.assetId)!.name, "camera.mov");
+  assert.equal(solo.with.length, 1);
+});
+
+test("an older recorded Material with the camera inside it shows as two paired cards, also on the Page; files stay put", async (t) => {
+  const { store, svc, ff } = await workspace(t);
+  const dir = path.join(store.directory, "recordings", "old");
+  await fs.mkdir(dir, { recursive: true });
+  ff("-f", "lavfi", "-i", "color=c=blue:s=320x200:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "screen.mov"));
+  ff("-f", "lavfi", "-i", "color=c=red:s=192x108:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "camera.mov"));
+  ff("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "1", "-c:a", "aac", path.join(dir, "microphone.m4a"));
+  await store.importFiles(["screen.mov", "camera.mov", "microphone.m4a"].map((f) => path.join(dir, f)), store.project!.revision, { insert: false, trusted: true });
+  const id = (n: string) => store.project!.assets.find((a) => a.name === n)!.id;
+  const [scr, cam, mic] = [id("screen.mov"), id("camera.mov"), id("microphone.m4a")];
+  const paths = store.project!.assets.map((a) => a.path);
+  // The shape round 1 saved (Calvin's "Intro · clip 1"): camera + mic inside the screen card's set.
+  const { atomic } = await import("../packages/project-core/store");
+  await atomic(path.join(store.directory, "materials.nami.json"), { schemaVersion: 1, version: 3, updatedAt: "", film: null, sorted: 1, materials: [
+    { assetId: scr, addedAt: "2026-12-12T17:41:00.263Z", by: "recorded", name: "Intro · clip 1", with: [cam, mic],
+      sources: [{ assetId: scr, role: "screen", startOffset: 15717 }, { assetId: cam, role: "camera", startOffset: 4756 }, { assetId: mic, role: "microphone", startOffset: 8991 }] },
+  ] });
+  const { editPage } = await import("../packages/project-core/project-home");
+  await editPage(store.directory, [
+    { op: "add", block: { id: "h", type: "heading", text: "Intro", level: 2 } },
+    { op: "add", block: { id: "v", type: "video", path: `asset:${scr}`, name: "Intro · clip 1", caption: "" } },
+    { op: "add", block: { id: "t", type: "table", header: true, rows: [["Part", "Materials"], ["Intro", ""]] } },
+    { op: "update", id: "t", patch: { files: [{ r: 1, c: 1, paths: [`asset:${scr}`] }] } as any },
+  ], 0, user);
+  const view = await svc.view(store.project!.id);
+  assert.deepEqual(view.items.map((i) => [i.assetId, i.name, i.pair, i.with ?? []]), [
+    [scr, "Intro · clip 1 · Screen", cam, []], [cam, "Intro · clip 1 · Camera", scr, [mic]],
+  ]);
+  const m = await readMaterials(store.directory);
+  assert.equal(m.version, 4, "saved once");
+  assert.deepEqual(m.materials[1].sources, [{ assetId: cam, role: "camera", startOffset: 4756 }, { assetId: mic, role: "microphone", startOffset: 8991 }]);
+  const p = await readPage(store.directory);
+  const v = p.blocks.findIndex((b) => b.id === "v");
+  assert.deepEqual([p.blocks[v + 1].type, p.blocks[v + 1].path], ["video", `asset:${cam}`], "the camera right after the screen");
+  assert.deepEqual(p.blocks.find((b) => b.id === "t")!.files, [{ r: 1, c: 1, paths: [`asset:${scr}`, `asset:${cam}`] }]);
+  assert.deepEqual(store.project!.assets.map((a) => a.path), paths, "no file moved or copied");
+  // Opening again changes nothing more.
+  await svc.view(store.project!.id);
+  assert.equal((await readMaterials(store.directory)).version, 4);
+  assert.equal((await readPage(store.directory)).blocks.filter((b) => b.path === `asset:${cam}`).length, 1);
+});
+
+test("a paired card adds alone with its own sound; both together keep the recorder's clock", () => {
+  const a = (id: string, kind: Asset["kind"], name: string, offset: number): Asset =>
+    ({ id, kind, name, path: `recordings/r/${name}`, duration: ticks(4), width: kind === "video" ? 1280 : undefined, height: kind === "video" ? 720 : undefined, hasAudio: kind === "audio", offset });
+  let p = createProject();
+  p = apply(p, { type: "import", insert: false, assets: [a("scr", "video", "screen.mov", 15717), a("cam", "video", "camera.mov", 4756), a("mic", "audio", "microphone.m4a", 8991)] }, p.revision);
+  // Camera card alone: the camera and its mic, linked, mic 4235 µs after the camera.
+  let q = apply(p, { type: "insert", assetId: "cam", start: ticks(2), free: true, with: ["mic"] }, p.revision);
+  assert.deepEqual(q.clips.map((c) => c.assetId).sort(), ["cam", "mic"]);
+  assert.equal(q.clips.find((c) => c.assetId === "mic")!.start - q.clips.find((c) => c.assetId === "cam")!.start, 8991 - 4756);
+  // Screen card alone: just the screen.
+  q = apply(p, { type: "insert", assetId: "scr", start: ticks(2), free: true }, p.revision);
+  assert.deepEqual(q.clips.map((c) => c.assetId), ["scr"]);
+  // Both (Add to timeline with its pair): screen leads, camera + mic on the same clock, one linked set.
+  q = apply(p, { type: "insert", assetId: "scr", start: ticks(2), trackId: "video", free: true, with: ["cam", "mic"] }, p.revision);
+  const s = (id: string) => q.clips.find((c) => c.assetId === id)!;
+  assert.equal(s("cam").trackId, "camera");
+  assert.equal(s("cam").in - s("scr").in, 15717 - 4756, "the camera starts earlier: its head is trimmed so both line up");
+  assert.equal(new Set(q.clips.map((c) => c.linkId)).size, 1);
 });

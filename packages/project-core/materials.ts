@@ -22,6 +22,9 @@ export type MaterialEntry = {
   with?: string[];
   /** Recorded in NamiCut: every file of the set with its role and start on the recorder's shared clock. */
   sources?: MaterialSource[];
+  /** The other card of a screen + camera recording (the screen's camera, the camera's screen). Shown side by side;
+   * each adds on its own with its sound, both together keep the recorder's clock. */
+  pair?: string;
 };
 export type MaterialSource = { assetId: string; role: CaptureRole; startOffset: number };
 export type Materials = {
@@ -35,7 +38,7 @@ export type Materials = {
 };
 export type MaterialsOp =
   | { op: "film"; assetId: string | null }
-  | { op: "add"; assetIds: string[]; by?: string; with?: Record<string, string[]>; name?: Record<string, string>; sources?: Record<string, MaterialSource[]> }
+  | { op: "add"; assetIds: string[]; by?: string; with?: Record<string, string[]>; name?: Record<string, string>; sources?: Record<string, MaterialSource[]>; pair?: Record<string, string> }
   | { op: "remove"; assetId: string }
   | { op: "rename"; assetId: string; name: string }
   /**
@@ -82,6 +85,7 @@ export function validateMaterials(v: any): Materials {
     if (with_) entry.with = with_;
     const sources = sourcesOf(m?.sources);
     if (sources) entry.sources = sources;
+    if (typeof m?.pair === "string" && ID.test(m.pair) && m.pair !== entry.assetId) entry.pair = m.pair;
     return entry;
   });
   if (new Set(materials.map((m) => m.assetId)).size !== materials.length) throw new Error("Invalid materials file");
@@ -104,12 +108,15 @@ export function applyMaterialsOps(m: Materials, ops: MaterialsOp[], now = new Da
         if (next.materials.length >= MATERIALS_LIMIT) throw new Error(`Materials hold up to ${MATERIALS_LIMIT} files`);
         const with_ = op.with?.[id]?.map(assetId);
         const name = String(op.name?.[id] ?? "").trim().slice(0, 200), sources = sourcesOf(op.sources?.[id]);
+        const pair = op.pair?.[id] !== undefined ? assetId(op.pair[id]) : undefined;
         next.materials.push({ assetId: id, addedAt: now, ...(op.by ? { by: op.by } : {}), ...(name ? { name } : {}),
-          ...(with_?.length ? { with: with_ } : {}), ...(sources ? { sources } : {}) });
+          ...(with_?.length ? { with: with_ } : {}), ...(sources ? { sources } : {}), ...(pair && pair !== id ? { pair } : {}) });
       }
     } else if (op?.op === "remove") {
       const id = assetId(op.assetId);
       next.materials = next.materials.filter((x) => x.assetId !== id);
+      // The other card of its pair stays, on its own.
+      for (const x of next.materials) if (x.pair === id) delete x.pair;
     } else if (op?.op === "rename") {
       const id = assetId(op.assetId), entry = next.materials.find((x) => x.assetId === id);
       if (!entry) throw new Error("That file isn't in Materials");
@@ -129,6 +136,7 @@ export function applyMaterialsOps(m: Materials, ops: MaterialsOp[], now = new Da
           x.assetId = to;
         }
         if (x.with?.includes(from)) x.with = x.with.map((w) => (w === from ? to : w));
+        if (x.pair === from) x.pair = to;
         if (x.sources?.some((s) => s.assetId === from)) x.sources = x.sources.map((s) => (s.assetId === from ? { ...s, assetId: to } : s));
       }
     } else if (op?.op === "sorted") {
@@ -171,6 +179,17 @@ export function editMaterials(dir: string, ops: MaterialsOp[], version: number):
     return next;
   });
 }
+/** Saves a whole new list made from version `version` (a one-time upgrade); null when someone saved in between. */
+export function replaceMaterials(dir: string, version: number, materials: Materials): Promise<Materials | null> {
+  return serial(dir, async () => {
+    const before = await readMaterials(dir);
+    if (before.version !== version) return null;
+    const now = new Date().toISOString();
+    const next = validateMaterials({ ...materials, version: version + 1, updatedAt: now });
+    await atomic(path.join(dir, FILE), next);
+    return next;
+  });
+}
 /**
  * Two asset records were merged into one (see dedupe-assets): every id in `map` becomes its kept id, and an
  * entry that now repeats another is dropped. Writes only when something changed.
@@ -185,7 +204,8 @@ export function repointMaterials(dir: string, map: Record<string, string>): Prom
       if (seen.has(id)) continue;
       seen.add(id);
       materials.push({ ...x, assetId: id, ...(x.was ? { was: ids(x.was) } : {}), ...(x.with ? { with: ids(x.with) } : {}),
-        ...(x.sources ? { sources: x.sources.map((s) => ({ ...s, assetId: to(s.assetId) })) } : {}) });
+        ...(x.sources ? { sources: x.sources.map((s) => ({ ...s, assetId: to(s.assetId) })) } : {}),
+        ...(x.pair ? { pair: to(x.pair) } : {}) });
     }
     const film = before.film && { assetId: to(before.film.assetId) };
     const next = { ...before, film, materials: materials.filter((x) => x.assetId !== film?.assetId) };
@@ -206,6 +226,47 @@ export async function updateMaterials(dir: string, ops: MaterialsOp[]): Promise<
       if (i >= 4 || !/Materials changed/.test(String(e))) throw e;
     }
   }
+}
+
+/** The name of each card of a screen + camera recording: "<recording> · Screen" / "<recording> · Camera". */
+export const pairName = (base: string, role: "screen" | "camera") => `${base} · ${role === "screen" ? "Screen" : "Camera"}`;
+type FileInfo = Pick<Project["assets"][number], "id" | "name" | "kind">;
+/**
+ * Older recorded Materials kept the camera inside the screen card's set (`with`), so the camera never showed. Each
+ * such card becomes two side by side: the screen (with any system sound) and, right after it, the camera (with the
+ * microphone), marked as a pair, each keeping its files' recorder clock. Files are not moved or copied.
+ * Returns the split pairs (none: `m` is returned unchanged).
+ */
+export function splitRecordedPairs(m: Materials, assets: FileInfo[]): { materials: Materials; pairs: { screen: string; camera: string }[] } {
+  const info = new Map(assets.map((a) => [a.id, a]));
+  const pairs: { screen: string; camera: string }[] = [];
+  const out: MaterialEntry[] = [];
+  const listed = new Set(m.materials.map((x) => x.assetId));
+  for (const x of m.materials) {
+    const own = info.get(x.assetId);
+    const role = (id: string) => x.sources?.find((s) => s.assetId === id)?.role;
+    const camera = own?.kind === "video" && !x.pair && (!x.sources || role(x.assetId) === "screen")
+      ? x.with?.find((id) => info.get(id)?.kind === "video" && !listed.has(id) && (x.sources ? role(id) === "camera" : /camera/i.test(info.get(id)!.name)))
+      : undefined;
+    if (!camera) { out.push(x); continue; }
+    // Microphone sound goes with the camera; system sound stays with the screen. Older sets without roles: all sound
+    // goes with the camera.
+    const toCamera = (id: string) => id === camera || (x.sources ? role(id) === "microphone" : info.get(id)?.kind === "audio");
+    const rest = (x.with ?? []).filter((id) => id !== camera);
+    const base = x.name || own!.name.replace(/\.[^.]+$/, "");
+    const screen: MaterialEntry = { ...x, name: pairName(base, "screen"), pair: camera };
+    const screenWith = rest.filter((id) => !toCamera(id)), cameraWith = rest.filter(toCamera);
+    if (screenWith.length) screen.with = screenWith; else delete screen.with;
+    if (x.sources) screen.sources = x.sources.filter((s) => !toCamera(s.assetId));
+    const cam: MaterialEntry = { assetId: camera, addedAt: x.addedAt, ...(x.by ? { by: x.by } : {}), name: pairName(base, "camera"),
+      ...(cameraWith.length ? { with: cameraWith } : {}), ...(x.sources ? { sources: x.sources.filter((s) => toCamera(s.assetId)) } : {}), pair: x.assetId };
+    out.push(screen, cam);
+    listed.add(camera);
+    pairs.push({ screen: x.assetId, camera });
+  }
+  if (!pairs.length) return { materials: m, pairs };
+  if (out.length > MATERIALS_LIMIT) return { materials: m, pairs: [] };
+  return { materials: validateMaterials({ ...m, materials: out }), pairs };
 }
 
 type Footage = Pick<Project, "assets" | "takes" | "clips">;

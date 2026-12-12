@@ -1,10 +1,10 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { uid, type Asset, type Project } from "../../packages/project-core/index";
-import { MATERIALS_LIMIT, readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials, type MaterialEntry, type MaterialSource } from "../../packages/project-core/materials";
-import { clipName, nextTarget, placeMaterialOps, type MaterialTarget } from "../../packages/project-core/material-place";
+import { MATERIALS_LIMIT, pairName, readMaterials, replaceMaterials, splitRecordedPairs, updateMaterials, suggestedFilm, takeFilm, type Materials, type MaterialEntry, type MaterialSource } from "../../packages/project-core/materials";
+import { clipName, nextTarget, placeMaterialsOps, type MaterialTarget, type PlacedMaterial } from "../../packages/project-core/material-place";
 import { addPageFile, editPage, pageAssetIds, readPage, repointPage } from "../../packages/project-core/project-home";
-import { applyPageOps, newId } from "../../packages/project-core/page";
+import { applyPageOps, attachToCell, newId } from "../../packages/project-core/page";
 import { approvedFile, assetRoots } from "../../packages/project-core/asset-roots";
 import type { CaptureRole } from "../../packages/project-core/capture-take";
 import { appKind, classifyMedia, filmIds, sortOlderMedia } from "../../packages/project-core/media-buckets";
@@ -27,6 +27,12 @@ export type MaterialView = {
   with?: string[];
   /** The camera video of its set (the card shows a small face): the one recorded as the camera. */
   cameraId?: string;
+  /** The other card of a screen + camera recording (shown side by side; "with its pair" adds both in sync). */
+  pair?: string;
+  /** Which card of the pair this is. */
+  role?: "screen" | "camera";
+  /** Sound recorded with it (the camera's microphone) and the picture's start, on the recorder's clock: the preview plays them together. */
+  sounds?: { assetId: string; offset: number }[]; offset?: number;
   /** Every file this card has used (its file and the ones it replaced): Page `asset:` refs to any of them show it. */
   ids?: string[];
 };
@@ -75,7 +81,7 @@ export class MaterialsService {
    * `fresh`: files being added right now; the sort leaves them to the caller (their name, who added them, their set).
    */
   private async listed(view: ProjectStore, fresh: string[] = []): Promise<Materials> {
-    const m = await readMaterials(view.directory);
+    const m = await this.paired(view, await readMaterials(view.directory));
     if (m.sorted) return m;
     const s = sortOlderMedia(view.project!, m);
     // Never past the Materials limit (room left for the files being added): the rest stay unlisted.
@@ -89,6 +95,56 @@ export class MaterialsService {
       // A sort that can't be saved is skipped for good, so Materials keep working.
       console.warn(`[materials] ${view.project!.id}: couldn't sort older files`, e);
       return updateMaterials(view.directory, [{ op: "sorted" }]);
+    }
+  }
+  /**
+   * Older screen + camera recordings become two cards (see splitRecordedPairs), saved once; the Page gets the camera
+   * right after each place that shows the screen. Never blocks Materials when it can't be saved.
+   */
+  private async paired(view: ProjectStore, m: Materials): Promise<Materials> {
+    const split = splitRecordedPairs(m, view.project!.assets);
+    if (!split.pairs.length) return m;
+    try {
+      const next = await replaceMaterials(view.directory, m.version, split.materials);
+      if (!next) return readMaterials(view.directory);
+      console.log(`[materials] ${view.project!.id}: showed the camera of ${split.pairs.length} recording(s) as its own card`);
+      await this.pairOnPage(view, split.pairs).catch((e) => console.warn(`[materials] ${view.project!.id}: couldn't add the camera to the Page`, e));
+      return next;
+    } catch (e) {
+      console.warn(`[materials] ${view.project!.id}: couldn't split recordings into screen and camera`, e);
+      return m;
+    }
+  }
+  /** Puts each pair's camera on the Page right after its screen (a block after the block, a chip after the chip). */
+  private async pairOnPage(view: ProjectStore, pairs: { screen: string; camera: string }[]) {
+    for (let i = 0; ; i++) {
+      const page = await readPage(view.directory);
+      const p = view.project!, m = await readMaterials(view.directory);
+      const name = (id: string) => m.materials.find((x) => x.assetId === id)?.name || "";
+      const ops: import("../../packages/project-core/page").PageOp[] = [];
+      for (const { screen, camera } of pairs) {
+        const ref = `asset:${screen}`, cam = `asset:${camera}`, kind = p.assets.find((a) => a.id === camera)?.kind;
+        if (kind !== "video") continue;
+        for (const b of page.blocks) {
+          if (b.path === ref && !page.blocks.some((x) => x.path === cam))
+            ops.push({ op: "add", after: b.id, block: { type: "video", path: cam, name: name(camera).slice(0, 500), caption: "", id: newId() } });
+          let table = b;
+          for (const f of b.files ?? [])
+            if (f.paths.includes(ref) && !f.paths.includes(cam)) {
+              const patch = attachToCell(table, f.r, f.c, cam);
+              table = { ...table, ...patch };
+              ops.push({ op: "update", id: b.id, patch });
+            }
+        }
+      }
+      if (!ops.length) return;
+      try {
+        const next = await editPage(view.directory, ops, page.version, { by: "user" });
+        this.d.emit({ type: "page", projectId: p.id, version: next.version });
+        return;
+      } catch (e) {
+        if (i >= 4 || !/changed/i.test(String(e))) throw e;
+      }
     }
   }
   /** The asset an entry shows: its file, or (after an undone swap) the newest earlier file still in the project. */
@@ -124,6 +180,12 @@ export class MaterialsService {
         index: null, ...meta, ...(stat ? { bytes: stat.size } : {}), ...(used.has(assetId) ? { used: true } : {}),
         ...(with_?.length ? { with: with_ } : {}),
         ...(cameraId ? { cameraId } : {}), ...(entry.was?.length ? { ids: [entry.assetId, ...entry.was] } : {}),
+        ...(with_?.some((id) => p.assets.find((a) => a.id === id)?.kind === "audio") ? {
+          offset: asset.offset ?? 0,
+          sounds: with_.flatMap((id) => { const a = p.assets.find((x) => x.id === id); return a?.kind === "audio" ? [{ assetId: id, offset: a.offset ?? 0 }] : []; }),
+        } : {}),
+        ...(entry.pair && p.assets.some((a) => a.id === entry.pair) && m.materials.some((x) => x.assetId === entry.pair)
+          ? { pair: entry.pair, role: (entry.sources?.find((x) => x.assetId === assetId)?.role ?? (/ · Camera$/.test(entry.name ?? "") ? "camera" : "screen")) === "camera" ? "camera" as const : "screen" as const } : {}),
       };
       if (!stat) { items.push({ ...base, missing: true }); continue; }
       // A missing or outdated index (for example after .cache was deleted) is rebuilt.
@@ -246,33 +308,45 @@ export class MaterialsService {
     const ids = assetIds.filter((id) => p.assets.some((a) => a.id === id));
     if (!ids.length) throw new Error("No recorded files were saved");
     const video = (role: CaptureRole) => ids.find((id) => roles[id] === role && p.assets.find((a) => a.id === id)?.kind === "video");
-    const main = video("screen") || video("camera") || ids[0];
-    const others = ids.filter((id) => id !== main);
-    const sources: MaterialSource[] = ids.flatMap((id) => (roles[id] ? [{ assetId: id, role: roles[id], startOffset: Math.max(0, Math.round(startOffsets[id] ?? 0)) }] : []));
+    const screen = video("screen"), camera = video("camera");
+    const source = (id: string): MaterialSource[] => (roles[id] ? [{ assetId: id, role: roles[id], startOffset: Math.max(0, Math.round(startOffsets[id] ?? 0)) }] : []);
     const m = await this.listed(view, ids);
     const page = await readPage(view.directory).catch(() => null);
     const names = m.materials.map((x) => x.name || displayName(p.assets.find((a) => a.id === x.assetId) ?? { name: "" }));
     const name = clipName(page, target, names);
+    // Screen + camera: two cards side by side, the camera with the microphone, the screen with any system sound.
+    // Otherwise one card (the screen, else the camera) holding the rest of its set.
+    const cards: { id: string; name: string; with: string[]; pair?: string }[] = screen && camera
+      ? [
+        { id: screen, name: pairName(name, "screen"), with: ids.filter((id) => id !== screen && id !== camera && roles[id] !== "microphone"), pair: camera },
+        { id: camera, name: pairName(name, "camera"), with: ids.filter((id) => roles[id] === "microphone"), pair: screen },
+      ]
+      : [{ id: screen || camera || ids[0], name, with: ids.filter((id) => id !== (screen || camera || ids[0])) }];
     await updateMaterials(view.directory, [{
-      op: "add", assetIds: [main], by: "recorded", name: { [main]: name },
-      ...(others.length ? { with: { [main]: others } } : {}), ...(sources.length ? { sources: { [main]: sources } } : {}),
+      op: "add", assetIds: cards.map((c) => c.id), by: "recorded",
+      name: Object.fromEntries(cards.map((c) => [c.id, c.name])),
+      with: Object.fromEntries(cards.filter((c) => c.with.length).map((c) => [c.id, c.with])),
+      sources: Object.fromEntries(cards.map((c) => [c.id, [c.id, ...c.with].flatMap(source)]).filter(([, v]) => (v as MaterialSource[]).length)),
+      pair: Object.fromEntries(cards.filter((c) => c.pair).map((c) => [c.id, c.pair!])),
     }]);
     this.changed(p.id);
-    const asset = p.assets.find((a) => a.id === main)!;
-    const next = target ? await this.place(view, target, { assetId: main, kind: asset.kind as "video" | "audio" | "image", name }) : undefined;
-    const file = await view.assetPath(main).catch(() => null);
-    if (file) void this.d.indexer.ensure(this.job(view, asset, file)).catch(() => {});
-    return { assetId: main, name, with: others, ...(next ? { next } : {}) };
+    const placed: PlacedMaterial[] = cards.map((c) => ({ assetId: c.id, kind: p.assets.find((a) => a.id === c.id)!.kind as "video" | "audio" | "image", name: c.name }));
+    const next = target ? await this.place(view, target, placed) : undefined;
+    for (const c of cards) {
+      const asset = p.assets.find((a) => a.id === c.id)!, file = await view.assetPath(c.id).catch(() => null);
+      if (file) void this.d.indexer.ensure(this.job(view, asset, file)).catch(() => {});
+    }
+    return { assetId: cards[0].id, name, with: cards[0].with, ...(cards[1] ? { pair: cards[1].id } : {}), ...(next ? { next } : {}) };
   }
   /**
    * Puts a Material on the Page at a line or cell (one Page edit, merged into an open Page like an agent's).
    * Returns where the next clip from that spot goes.
    */
-  async place(view: ProjectStore, target: MaterialTarget, m: { assetId: string; kind?: "video" | "audio" | "image"; name: string }) {
+  async place(view: ProjectStore, target: MaterialTarget, m: PlacedMaterial | PlacedMaterial[]) {
     for (let i = 0; ; i++) {
       const page = await readPage(view.directory);
       try {
-        const ops = placeMaterialOps(page, target, m, newId);
+        const ops = placeMaterialsOps(page, target, Array.isArray(m) ? m : [m], newId);
         const next = await editPage(view.directory, ops, page.version, { by: "user" });
         this.d.emit({ type: "page", projectId: view.project!.id, version: next.version });
         return nextTarget(target, ops);
@@ -382,7 +456,8 @@ export class MaterialsService {
     const film = p.assets.filter((a) => buckets.get(a.id)?.bucket === "film").map((a) => ({ assetId: a.id, name: a.name, kind: a.kind, used: used.has(a.id) }));
     const materials = m.materials.flatMap((entry) => {
       const a = MaterialsService.resolve(p, entry);
-      return a ? [{ assetId: a.id, name: entry.name || displayName(a), kind: a.kind, duration: a.duration, used: used.has(a.id), addedBy: entry.by ?? null, ...(entry.with?.length ? { with: entry.with } : {}) }] : [];
+      return a ? [{ assetId: a.id, name: entry.name || displayName(a), kind: a.kind, duration: a.duration, used: used.has(a.id), addedBy: entry.by ?? null,
+        ...(entry.with?.length ? { with: entry.with } : {}), ...(entry.pair ? { pair: entry.pair } : {}) }] : [];
     });
     return { film, materials, appFiles: p.assets.filter((a) => buckets.get(a.id)?.bucket === "app").length };
   }

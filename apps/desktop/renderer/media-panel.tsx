@@ -111,12 +111,20 @@ export function MediaPanel({
     ));
   }
 
-  // Materials onto the timeline: Add to timeline lands at the playhead, double-click after the last clip (as before).
+  // Materials onto the timeline at the playhead. `both`: a screen + camera card goes with its pair, the screen
+  // leading and the camera (with its mic) on the recorder's clock, as one linked set.
   const hasFootage = project.clips.some((c) => c.trackId === "video" || c.trackId === "camera");
-  const addAt = (item: MaterialView, start?: number) => {
+  const addAt = (item: MaterialView, start: number, both = false) => {
     if (item.missing || busy) return;
-    const overlay = start !== undefined && item.kind !== "audio" && hasFootage && !item.with?.length && project.tracks.some((t) => t.kind === "motion");
-    act(() => edit({ type: "insert", assetId: item.assetId, ...(start !== undefined ? { start, free: true } : {}), ...(overlay ? { asOverlay: true } : {}), ...(item.with?.length ? { with: item.with } : {}) }));
+    const other = both && item.pair ? view?.items.find((i) => i.assetId === item.pair && !i.missing) : undefined;
+    if (other) {
+      const [lead, cam] = item.role === "camera" ? [other, item] : [item, other];
+      const set = [cam.assetId, ...(cam.with ?? []), ...(lead.with ?? [])].filter((id, i, all) => id !== lead.assetId && all.indexOf(id) === i);
+      act(() => edit({ type: "insert", assetId: lead.assetId, start, free: true, trackId: "video", with: set }));
+      return;
+    }
+    const overlay = item.kind !== "audio" && hasFootage && !item.with?.length && project.tracks.some((t) => t.kind === "motion");
+    act(() => edit({ type: "insert", assetId: item.assetId, start, free: true, ...(overlay ? { asOverlay: true } : {}), ...(item.with?.length ? { with: item.with } : {}) }));
   };
 
   return (
@@ -136,8 +144,7 @@ export function MediaPanel({
             view={view}
             run={run}
             setError={materials.setError}
-            onAdd={(item) => addAt(item, now())}
-            onOpen={(item) => addAt(item)}
+            onAdd={(item, both) => addAt(item, now(), both)}
             onCapture={() => openRecordMaterial()}
             query={queries.Materials}
             setQuery={(v) => setQueries({ ...queries, Materials: v })}
