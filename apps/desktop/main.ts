@@ -2925,7 +2925,7 @@ async function dispatch(
                 const saved = await materials.recorded(recording, added.map((x) => x.id), roles, starts, place);
                 store.onChange();
                 const cameraId = added.find((x) => roles[x.id] === "camera" && x.kind === "video")?.id;
-                emit({ type: "materialRecorded", projectId: recordingProjectId, session: materialSession, assetId: saved.assetId, name: saved.name, with: saved.with, ...(cameraId ? { cameraId } : {}), ...(saved.next ? { place: saved.next } : {}) });
+                emit({ type: "materialRecorded", projectId: recordingProjectId, session: materialSession, assetId: saved.assetId, name: saved.name, with: saved.with, ...(saved.pair ? { pair: saved.pair } : {}), ...(cameraId ? { cameraId } : {}), ...(saved.next ? { place: saved.next } : {}) });
                 return;
               }
               const cursorFile = path.join(captureDirectory, "cursor.json");

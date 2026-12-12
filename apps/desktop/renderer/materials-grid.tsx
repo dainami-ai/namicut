@@ -166,7 +166,11 @@ function Card({ item, where, run, onAdd, onPreview, onDetails }: {
         setDragging(true);
       }}
       onDragEnd={() => { draggingMaterial = null; setDragging(false); }}
-      onClick={(e) => { if (!item.missing && !renaming && !(e.target as HTMLElement).closest(".mat-name button, .mat-name input")) onPreview(item); }}>
+      onClick={(e) => {
+        // Menu items render in a portal; React still bubbles their clicks here. Only clicks inside the card open the player.
+        if (!e.currentTarget.contains(e.target as Node)) return;
+        if (!item.missing && !renaming && !(e.target as HTMLElement).closest(".mat-name button, .mat-name input")) onPreview(item);
+      }}>
       <div className={"mat-thumb" + (skim !== null ? " is-skim" : "")} onMouseEnter={skimTo} onMouseMove={skimTo} onMouseLeave={unskim}>
         {item.missing ? <span className="mat-thumb-status">File missing</span>
           : item.kind === "image" ? <img src={media(item.assetId)} alt="" draggable={false} />

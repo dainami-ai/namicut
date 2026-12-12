@@ -101,9 +101,13 @@ export class MaterialsService {
    * Older screen + camera recordings become two cards (see splitRecordedPairs), saved once; the Page gets the camera
    * right after each place that shows the screen. Never blocks Materials when it can't be saved.
    */
+  private splitFailed = new Map<string, string>();
   private async paired(view: ProjectStore, m: Materials): Promise<Materials> {
     const split = splitRecordedPairs(m, view.project!.assets);
     if (!split.pairs.length) return m;
+    // A split that couldn't be saved is not retried (and not logged) on every refresh; a changed list tries again.
+    const key = `${m.version}:${JSON.stringify(split.pairs)}`;
+    if (this.splitFailed.get(view.project!.id) === key) return m;
     try {
       const next = await replaceMaterials(view.directory, m.version, split.materials);
       if (!next) return readMaterials(view.directory);
@@ -112,6 +116,7 @@ export class MaterialsService {
       return next;
     } catch (e) {
       console.warn(`[materials] ${view.project!.id}: couldn't split recordings into screen and camera`, e);
+      this.splitFailed.set(view.project!.id, key);
       return m;
     }
   }
@@ -122,11 +127,12 @@ export class MaterialsService {
       const p = view.project!, m = await readMaterials(view.directory);
       const name = (id: string) => m.materials.find((x) => x.assetId === id)?.name || "";
       const ops: import("../../packages/project-core/page").PageOp[] = [];
+      const added = new Set<string>();
       for (const { screen, camera } of pairs) {
         const ref = `asset:${screen}`, cam = `asset:${camera}`, kind = p.assets.find((a) => a.id === camera)?.kind;
         if (kind !== "video") continue;
         for (const b of page.blocks) {
-          if (b.path === ref && !page.blocks.some((x) => x.path === cam))
+          if (b.path === ref && !added.has(cam) && !page.blocks.some((x) => x.path === cam) && added.add(cam))
             ops.push({ op: "add", after: b.id, block: { type: "video", path: cam, name: name(camera).slice(0, 500), caption: "", id: newId() } });
           let table = b;
           for (const f of b.files ?? [])
@@ -185,7 +191,7 @@ export class MaterialsService {
           sounds: with_.flatMap((id) => { const a = p.assets.find((x) => x.id === id); return a?.kind === "audio" ? [{ assetId: id, offset: a.offset ?? 0 }] : []; }),
         } : {}),
         ...(entry.pair && p.assets.some((a) => a.id === entry.pair) && m.materials.some((x) => x.assetId === entry.pair)
-          ? { pair: entry.pair, role: (entry.sources?.find((x) => x.assetId === assetId)?.role ?? (/ · Camera$/.test(entry.name ?? "") ? "camera" : "screen")) === "camera" ? "camera" as const : "screen" as const } : {}),
+          ? { pair: entry.pair, role: (entry.role ?? entry.sources?.find((x) => x.assetId === assetId)?.role ?? (/ · Camera$/.test(entry.name ?? "") ? "camera" : "screen")) === "camera" ? "camera" as const : "screen" as const } : {}),
       };
       if (!stat) { items.push({ ...base, missing: true }); continue; }
       // A missing or outdated index (for example after .cache was deleted) is rebuilt.
@@ -316,10 +322,12 @@ export class MaterialsService {
     const name = clipName(page, target, names);
     // Screen + camera: two cards side by side, the camera with the microphone, the screen with any system sound.
     // Otherwise one card (the screen, else the camera) holding the rest of its set.
-    const cards: { id: string; name: string; with: string[]; pair?: string }[] = screen && camera
+    // Two cards need two free slots; with one left, the camera stays inside the screen's card as before.
+    const room = MATERIALS_LIMIT - m.materials.length;
+    const cards: { id: string; name: string; with: string[]; pair?: string; role?: "screen" | "camera" }[] = screen && camera && room >= 2
       ? [
-        { id: screen, name: pairName(name, "screen"), with: ids.filter((id) => id !== screen && id !== camera && roles[id] !== "microphone"), pair: camera },
-        { id: camera, name: pairName(name, "camera"), with: ids.filter((id) => roles[id] === "microphone"), pair: screen },
+        { id: screen, name: pairName(name, "screen"), with: ids.filter((id) => id !== screen && id !== camera && roles[id] !== "microphone"), pair: camera, role: "screen" },
+        { id: camera, name: pairName(name, "camera"), with: ids.filter((id) => roles[id] === "microphone"), pair: screen, role: "camera" },
       ]
       : [{ id: screen || camera || ids[0], name, with: ids.filter((id) => id !== (screen || camera || ids[0])) }];
     await updateMaterials(view.directory, [{
@@ -328,6 +336,7 @@ export class MaterialsService {
       with: Object.fromEntries(cards.filter((c) => c.with.length).map((c) => [c.id, c.with])),
       sources: Object.fromEntries(cards.map((c) => [c.id, [c.id, ...c.with].flatMap(source)]).filter(([, v]) => (v as MaterialSource[]).length)),
       pair: Object.fromEntries(cards.filter((c) => c.pair).map((c) => [c.id, c.pair!])),
+      role: Object.fromEntries(cards.filter((c) => c.role).map((c) => [c.id, c.role!])),
     }]);
     this.changed(p.id);
     const placed: PlacedMaterial[] = cards.map((c) => ({ assetId: c.id, kind: p.assets.find((a) => a.id === c.id)!.kind as "video" | "audio" | "image", name: c.name }));

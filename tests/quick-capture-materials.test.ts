@@ -7,7 +7,7 @@ import path from "node:path";
 import { apply, createProject, ticks, type Asset } from "../packages/project-core/index";
 import { applyPageOps, emptyPage, validatePage, type Page } from "../packages/project-core/page";
 import { clipName, placeMaterialOps, validTarget } from "../packages/project-core/material-place";
-import { applyMaterialsOps, emptyMaterials, readMaterials, validateMaterials } from "../packages/project-core/materials";
+import { applyMaterialsOps, emptyMaterials, readMaterials, splitRecordedPairs, validateMaterials } from "../packages/project-core/materials";
 import { readPage } from "../packages/project-core/project-home";
 import { ProjectStore, binary } from "../packages/project-core/store";
 import { grantAssetRoot } from "../packages/project-core/asset-roots";
@@ -289,6 +289,7 @@ test("an older recorded Material with the camera inside it shows as two paired c
   await editPage(store.directory, [
     { op: "add", block: { id: "h", type: "heading", text: "Intro", level: 2 } },
     { op: "add", block: { id: "v", type: "video", path: `asset:${scr}`, name: "Intro · clip 1", caption: "" } },
+    { op: "add", block: { id: "v2", type: "video", path: `asset:${scr}`, name: "Intro · clip 1", caption: "" } },
     { op: "add", block: { id: "t", type: "table", header: true, rows: [["Part", "Materials"], ["Intro", ""]] } },
     { op: "update", id: "t", patch: { files: [{ r: 1, c: 1, paths: [`asset:${scr}`] }] } as any },
   ], 0, user);
@@ -302,6 +303,7 @@ test("an older recorded Material with the camera inside it shows as two paired c
   const p = await readPage(store.directory);
   const v = p.blocks.findIndex((b) => b.id === "v");
   assert.deepEqual([p.blocks[v + 1].type, p.blocks[v + 1].path], ["video", `asset:${cam}`], "the camera right after the screen");
+  assert.equal(p.blocks.filter((b) => b.path === `asset:${cam}`).length, 1, "a screen shown twice gets one camera block");
   assert.deepEqual(p.blocks.find((b) => b.id === "t")!.files, [{ r: 1, c: 1, paths: [`asset:${scr}`, `asset:${cam}`] }]);
   assert.deepEqual(store.project!.assets.map((a) => a.path), paths, "no file moved or copied");
   // Clean up never offers any file of the pair (both cards, the mic with the camera).
@@ -315,6 +317,45 @@ test("an older recorded Material with the camera inside it shows as two paired c
   await svc.view(store.project!.id);
   assert.equal((await readMaterials(store.directory)).version, 4);
   assert.equal((await readPage(store.directory)).blocks.filter((b) => b.path === `asset:${cam}`).length, 1);
+});
+
+test("a pair's roles are saved: renaming a card never swaps screen and camera", () => {
+  const base = { schemaVersion: 1, version: 1, updatedAt: "", film: null, materials: [
+    { assetId: "s1", addedAt: "", by: "recorded", name: "Intro · clip 1", with: ["c1", "m1"] },
+  ] };
+  const split = splitRecordedPairs(validateMaterials(base), [
+    { id: "s1", name: "screen.mov", kind: "video" }, { id: "c1", name: "camera.mov", kind: "video" }, { id: "m1", name: "microphone.m4a", kind: "audio" },
+  ] as any);
+  assert.deepEqual(split.materials.materials.map((x) => [x.assetId, x.role]), [["s1", "screen"], ["c1", "camera"]]);
+  const renamed = validateMaterials(applyMaterialsOps(split.materials, [{ op: "rename", assetId: "c1", name: "Face" }]));
+  assert.equal(renamed.materials[1].role, "camera", "the role outlives the name");
+  // Removing one card drops the other's pair and role.
+  const alone = applyMaterialsOps(renamed, [{ op: "remove", assetId: "c1" }]);
+  assert.deepEqual([alone.materials[0].pair, alone.materials[0].role], [undefined, undefined]);
+  // A camera that is the filmed video is never split out as a card.
+  const film = splitRecordedPairs(validateMaterials({ ...base, film: { assetId: "c1" } }), [
+    { id: "s1", name: "screen.mov", kind: "video" }, { id: "c1", name: "camera.mov", kind: "video" },
+  ] as any);
+  assert.equal(film.pairs.length, 0);
+});
+
+test("a screen + camera recording with one free Materials slot stays one card instead of failing", async (t) => {
+  const { store, svc, ff } = await workspace(t);
+  const dir = path.join(store.directory, "recordings", "full");
+  await fs.mkdir(dir, { recursive: true });
+  ff("-f", "lavfi", "-i", "color=c=blue:s=320x200:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "screen.mov"));
+  ff("-f", "lavfi", "-i", "color=c=red:s=192x108:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "camera.mov"));
+  await store.importFiles(["screen.mov", "camera.mov"].map((f) => path.join(dir, f)), store.project!.revision, { insert: false, trusted: true });
+  const id = (n: string) => store.project!.assets.find((a) => a.name === n)!.id;
+  const { atomic } = await import("../packages/project-core/store");
+  const { MATERIALS_LIMIT } = await import("../packages/project-core/materials");
+  await atomic(path.join(store.directory, "materials.nami.json"), { schemaVersion: 1, version: 1, updatedAt: "", film: null, sorted: 1,
+    materials: Array.from({ length: MATERIALS_LIMIT - 1 }, (_, i) => ({ assetId: `gone${i}`, addedAt: "" })) });
+  const saved = await svc.recorded(store, [id("screen.mov"), id("camera.mov")], { [id("screen.mov")]: "screen", [id("camera.mov")]: "camera" }, {});
+  assert.equal(saved.assetId, id("screen.mov"));
+  assert.deepEqual(saved.with, [id("camera.mov")], "the camera stays inside the screen's card");
+  const m = await readMaterials(store.directory);
+  assert.equal(m.materials.length, MATERIALS_LIMIT);
 });
 
 test("a paired card adds alone with its own sound; both together keep the recorder's clock", () => {

@@ -25,6 +25,8 @@ export type MaterialEntry = {
   /** The other card of a screen + camera recording (the screen's camera, the camera's screen). Shown side by side;
    * each adds on its own with its sound, both together keep the recorder's clock. */
   pair?: string;
+  /** Which card of the pair this is. Saved so a rename never swaps them. */
+  role?: "screen" | "camera";
 };
 export type MaterialSource = { assetId: string; role: CaptureRole; startOffset: number };
 export type Materials = {
@@ -38,7 +40,7 @@ export type Materials = {
 };
 export type MaterialsOp =
   | { op: "film"; assetId: string | null }
-  | { op: "add"; assetIds: string[]; by?: string; with?: Record<string, string[]>; name?: Record<string, string>; sources?: Record<string, MaterialSource[]>; pair?: Record<string, string> }
+  | { op: "add"; assetIds: string[]; by?: string; with?: Record<string, string[]>; name?: Record<string, string>; sources?: Record<string, MaterialSource[]>; pair?: Record<string, string>; role?: Record<string, "screen" | "camera"> }
   | { op: "remove"; assetId: string }
   | { op: "rename"; assetId: string; name: string }
   /**
@@ -85,7 +87,10 @@ export function validateMaterials(v: any): Materials {
     if (with_) entry.with = with_;
     const sources = sourcesOf(m?.sources);
     if (sources) entry.sources = sources;
-    if (typeof m?.pair === "string" && ID.test(m.pair) && m.pair !== entry.assetId) entry.pair = m.pair;
+    if (typeof m?.pair === "string" && ID.test(m.pair) && m.pair !== entry.assetId) {
+      entry.pair = m.pair;
+      if (m.role === "screen" || m.role === "camera") entry.role = m.role;
+    }
     return entry;
   });
   if (new Set(materials.map((m) => m.assetId)).size !== materials.length) throw new Error("Invalid materials file");
@@ -109,14 +114,15 @@ export function applyMaterialsOps(m: Materials, ops: MaterialsOp[], now = new Da
         const with_ = op.with?.[id]?.map(assetId);
         const name = String(op.name?.[id] ?? "").trim().slice(0, 200), sources = sourcesOf(op.sources?.[id]);
         const pair = op.pair?.[id] !== undefined ? assetId(op.pair[id]) : undefined;
+        const role = op.role?.[id] === "screen" || op.role?.[id] === "camera" ? op.role[id] : undefined;
         next.materials.push({ assetId: id, addedAt: now, ...(op.by ? { by: op.by } : {}), ...(name ? { name } : {}),
-          ...(with_?.length ? { with: with_ } : {}), ...(sources ? { sources } : {}), ...(pair && pair !== id ? { pair } : {}) });
+          ...(with_?.length ? { with: with_ } : {}), ...(sources ? { sources } : {}), ...(pair && pair !== id ? { pair, ...(role ? { role } : {}) } : {}) });
       }
     } else if (op?.op === "remove") {
       const id = assetId(op.assetId);
       next.materials = next.materials.filter((x) => x.assetId !== id);
       // The other card of its pair stays, on its own.
-      for (const x of next.materials) if (x.pair === id) delete x.pair;
+      for (const x of next.materials) if (x.pair === id) { delete x.pair; delete x.role; }
     } else if (op?.op === "rename") {
       const id = assetId(op.assetId), entry = next.materials.find((x) => x.assetId === id);
       if (!entry) throw new Error("That file isn't in Materials");
@@ -246,7 +252,7 @@ export function splitRecordedPairs(m: Materials, assets: FileInfo[]): { material
     const own = info.get(x.assetId);
     const role = (id: string) => x.sources?.find((s) => s.assetId === id)?.role;
     const camera = own?.kind === "video" && !x.pair && (!x.sources || role(x.assetId) === "screen")
-      ? x.with?.find((id) => info.get(id)?.kind === "video" && !listed.has(id) && (x.sources ? role(id) === "camera" : /camera/i.test(info.get(id)!.name)))
+      ? x.with?.find((id) => info.get(id)?.kind === "video" && !listed.has(id) && m.film?.assetId !== id && (x.sources ? role(id) === "camera" : /camera/i.test(info.get(id)!.name)))
       : undefined;
     if (!camera) { out.push(x); continue; }
     // Microphone sound goes with the camera; system sound stays with the screen. Older sets without roles: all sound
@@ -254,12 +260,12 @@ export function splitRecordedPairs(m: Materials, assets: FileInfo[]): { material
     const toCamera = (id: string) => id === camera || (x.sources ? role(id) === "microphone" : info.get(id)?.kind === "audio");
     const rest = (x.with ?? []).filter((id) => id !== camera);
     const base = x.name || own!.name.replace(/\.[^.]+$/, "");
-    const screen: MaterialEntry = { ...x, name: pairName(base, "screen"), pair: camera };
+    const screen: MaterialEntry = { ...x, name: pairName(base, "screen"), pair: camera, role: "screen" };
     const screenWith = rest.filter((id) => !toCamera(id)), cameraWith = rest.filter(toCamera);
     if (screenWith.length) screen.with = screenWith; else delete screen.with;
     if (x.sources) screen.sources = x.sources.filter((s) => !toCamera(s.assetId));
     const cam: MaterialEntry = { assetId: camera, addedAt: x.addedAt, ...(x.by ? { by: x.by } : {}), name: pairName(base, "camera"),
-      ...(cameraWith.length ? { with: cameraWith } : {}), ...(x.sources ? { sources: x.sources.filter((s) => toCamera(s.assetId)) } : {}), pair: x.assetId };
+      ...(cameraWith.length ? { with: cameraWith } : {}), ...(x.sources ? { sources: x.sources.filter((s) => toCamera(s.assetId)) } : {}), pair: x.assetId, role: "camera" };
     out.push(screen, cam);
     listed.add(camera);
     pairs.push({ screen: x.assetId, camera });

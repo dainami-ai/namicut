@@ -69,7 +69,7 @@ export function MaterialPlayer({ items, index, setIndex, onClose, onAdd }: {
   const toggle = () => {
     const v = video.current;
     if (!v) return;
-    if (v.paused) { if (v.ended || v.currentTime >= total - 0.05) v.currentTime = 0; void v.play().then(() => setPlaying(true), () => setError("Could not play this file.")); }
+    if (v.paused) { if (v.ended || (total > 0 && v.currentTime >= total - 0.05)) v.currentTime = 0; void v.play().then(() => setPlaying(true), () => setError("Could not play this file.")); }
     else { v.pause(); setPlaying(false); }
   };
   const seekTo = (clientX: number) => {
