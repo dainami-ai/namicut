@@ -10,12 +10,12 @@ const clean = (e: unknown) => String(e).replace(/^Error: (Error invoking remote 
 type Kind = "all" | "video" | "image" | "audio";
 const KINDS: [Kind, string][] = [["all", "All"], ["video", "Video"], ["image", "Image"], ["audio", "Audio"]];
 
-/** What the full Page knows about Materials: the list (names and thumbnails of asset: chips) and quick capture. */
+/** What the full Page knows about Materials: the list (names and thumbnails of asset: chips) and Record material. */
 export type PageMaterials = {
   view: MaterialsView | null;
   /** The project's files, for `asset:` refs to a file that isn't a Material (a style sound, a take). */
   assets?: Pick<Asset, "id" | "name" | "kind">[];
-  /** Opens quick capture aimed at a line or cell; the clip lands there. */
+  /** Opens the Record window (Record material) aimed at a line or cell; the clip lands there. */
   record: (place: MaterialTarget) => void;
 };
 export const PageMaterialsContext = createContext<PageMaterials | null>(null);
@@ -65,7 +65,7 @@ export function MaterialPreview({ item, onClose }: { item: Pick<MaterialView, "a
 
 /**
  * Add material: search, type chips and a 4-column grid of the project's Materials.
- * Add (or double-click) places the pick; Upload… adds a file to Materials and places it; Record… opens quick capture.
+ * Add (or double-click) places the pick; Upload… adds a file to Materials and places it; Record… opens Record material.
  */
 export function MaterialPicker({ projectId, view, onPick, onRecord, onClose }: {
   projectId: string;

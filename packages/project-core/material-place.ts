@@ -69,3 +69,27 @@ export function placeMaterialOps(page: Pick<Page, "blocks">, target: MaterialTar
   if (b.type === "text" && !(b.text ?? "").replace(/^\/\S*$/, "").trim()) return [{ op: "add", after: b.id, block }, { op: "remove", id: b.id }];
   return [{ op: "add", after: b.id, block }];
 }
+
+/**
+ * Where the next clip from the same spot goes: after the block just placed for a line (the empty line it replaced is
+ * gone), the same cell for a cell.
+ */
+export function nextTarget(target: MaterialTarget, ops: PageOp[]): MaterialTarget {
+  const added = ops.find((o) => o.op === "add") as Extract<PageOp, { op: "add" }> | undefined;
+  return target.kind === "line" && added?.block.id ? { kind: "line", blockId: added.block.id } : target;
+}
+
+/**
+ * Where a recording goes: a take on the timeline (film), or one Material placed at a Page spot (none = Materials
+ * only). Anything but an explicit "materials" is film, so older callers keep recording takes.
+ */
+export function captureDestination(a: any): { materials: false; place?: undefined } | { materials: true; place?: MaterialTarget } {
+  if (a?.destination !== "materials") return { materials: false };
+  const place = validTarget(a.place);
+  return place ? { materials: true, place } : { materials: true };
+}
+
+/** The spot's name shown on the Record material window ("Proof", "Hook"), or "" (Materials only, or no name). */
+export function spotName(page: Pick<Page, "blocks"> | null, target: MaterialTarget | undefined): string {
+  return page && target ? partOf(page, target) : "";
+}

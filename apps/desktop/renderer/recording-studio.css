@@ -52,6 +52,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Record material: the Page spot the clip lands on ("Proof"). */
+.studio-title .st-spot {
+  height: 32px;
+  box-sizing: border-box;
+  line-height: 30px;
+  max-width: 280px;
+  border: 1px solid var(--line);
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--card);
+  color: #aaa;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .studio-header-actions {
   display: flex;
   align-items: center;
@@ -231,6 +247,9 @@
 .st-clips-tray p { grid-column: 1/-1; margin: 0; color: var(--muted); }
 .st-clips figure { min-width: 0; margin: 0; overflow: hidden; border-radius: 7px; border: 1px solid var(--line); }
 .st-clips figure:has([aria-pressed=true]) { border-color: var(--coral); }
+.st-mat-clips .st-clips-tray { grid-template-columns: repeat(auto-fill, minmax(166px, 1fr)); }
+.st-mat-clips .st-thumb { position: relative; overflow: hidden; background: #111; }
+.st-mat-clips figcaption { min-height: 36px; }
 .st-clips .st-thumb { display: block; width: 100%; height: auto; aspect-ratio: 16/9; padding: 0; border: 0; border-radius: 0; }
 .st-clips .st-thumb:focus-visible { outline-offset: -3px; }
 .st-clips figcaption { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; font-size: 12px; }

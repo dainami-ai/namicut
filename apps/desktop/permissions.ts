@@ -36,3 +36,8 @@ export function appMenuTemplate(name: string, fullScreenVideo: () => void, isMac
     { role: "windowMenu" },
   ];
 }
+
+/** The camera box (shown while recording) may open a camera, picture only: never the microphone or the screen. */
+export function allowCameraBoxPermission(permission: string, mediaTypes: readonly string[] | undefined) {
+  return permission === "media" && !!mediaTypes?.length && mediaTypes.every((t) => t === "video");
+}

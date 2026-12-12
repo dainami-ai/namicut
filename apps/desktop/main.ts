@@ -23,7 +23,7 @@ import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRo
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
-import { allowPagePermission, appMenuTemplate } from "./permissions";
+import { allowCameraBoxPermission, allowPagePermission, appMenuTemplate } from "./permissions";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
@@ -67,7 +67,7 @@ import { experimentalMotionPlayer } from "../../packages/motion/config";
 import { motionCsp } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
 import { captureImport, type CaptureRole } from "../../packages/project-core/capture-take";
-import { validTarget } from "../../packages/project-core/material-place";
+import { captureDestination } from "../../packages/project-core/material-place";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
 import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
 import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, noteTrashed, trashableFolder } from "../../packages/project-core/project-trash";
@@ -125,12 +125,14 @@ import { PartsService } from "./parts-service";
 import { PartsHelpersService } from "./parts-helpers-service";
 import {
   pickDesktop,
-  showStopPill,
   showRecorderBar,
+  showCameraBox,
+  isCameraBox,
   showTeleprompter,
   closeRecorderBar,
   recorderEvent,
 } from "./capture-windows";
+import { validCameraBox, type CameraBoxPrefs } from "../../packages/project-core/camera-box";
 import {
   app,
   BrowserWindow,
@@ -446,7 +448,7 @@ const ui = store;
 let win: BrowserWindow;
 let capture: ChildProcessWithoutNullStreams | null = null;
 let capturing = false,
-  /** The running capture is a quick capture (a Material), not a Record take. */
+  /** The running capture records a Material, not a take. */
   captureQuick = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
@@ -501,6 +503,15 @@ agents.onChange = () => emit({ type: "agents", rows: agentRows() });
 /** "Show me in NamiCut": NamiCut sits beside the window an agent's chat is in. */
 const NORMAL_MINIMUM = { w: 720, h: 600 };
 const besideFile = () => path.join(app.getPath("userData"), "beside.json");
+/** The camera box while recording: shown, size and spot, remembered for next time. */
+const cameraBoxFile = () => path.join(app.getPath("userData"), "camera-box.json");
+async function readCameraBox(): Promise<CameraBoxPrefs> {
+  try { return validCameraBox(JSON.parse(await fs.readFile(cameraBoxFile(), "utf8"))); } catch { return validCameraBox(null); }
+}
+let cameraBoxWrite = Promise.resolve();
+function saveCameraBox(prefs: CameraBoxPrefs) {
+  cameraBoxWrite = cameraBoxWrite.then(() => atomic(cameraBoxFile(), validCameraBox(prefs))).catch((e) => console.warn("[camera box] not saved", e));
+}
 const windowHelper = new WindowHelper(windowHelperPath());
 let beside: BesideController;
 async function loadBeside() {
@@ -2811,32 +2822,36 @@ async function dispatch(
       const captureRevision = store.project.revision;
       const recordingProjectId = captureProject;
       const recording = ui.view(captureProject);
-      // Quick capture: the files become one Material (placed where it was started on the Page), never a take.
-      const quick = a.destination === "materials";
-      const place = quick ? validTarget(a.place) : undefined;
+      // Record material: the files become one Material (placed where it was started on the Page), never a take.
+      const { materials: quick, place } = captureDestination(a);
       const takeId = uid();
+      // A material's bar shows the name it will get ("Proof · clip 2"); read before the recorder starts.
+      const materialLabel = quick ? await materials.nextName(recording, place).catch(() => "") : "";
+      const cameraBox = typeof a.cameraId === "string" && a.cameraId ? await readCameraBox() : null;
       const chunkAction = quick ? undefined : a.chunkAction as "append" | "replace" | undefined;
       const sceneId = quick ? undefined : chunkAction === "append" ? uid() : a.sceneId;
       capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
       capturing = true; captureQuick = quick; updates.refresh();
       store.onChange();
       const child = capture;
-      // NamiCut-only options: the scene name on the bar, the teleprompter and where a quick capture goes (never sent to the recorder).
-      const { teleprompter, sceneLabel, destination: _destination, place: _place, ...request } = a;
+      // NamiCut-only options: the scene name on the bar, the teleprompter, the camera's name and where a material goes (never sent to the recorder).
+      const { teleprompter, sceneLabel: askedLabel, destination: _destination, place: _place, cameraName, ...request } = a;
+      const sceneLabel = quick ? materialLabel : askedLabel;
+      const label = typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "";
       const control = (action: string) => {
         if (capture === child)
           child.stdin.write(JSON.stringify({ action }) + "\n");
       };
-      if (quick) {
-        const shown = request.kind === "display" ? screen.getAllDisplays().find((d) => d.id === Number(request.sourceId)) : undefined;
-        showStopPill(control, shown?.workArea);
-      } else showRecorderBar(control, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
-      if (!quick && teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
-        const displays = screen.getAllDisplays();
-        const shown = (request.kind === "display" && displays.find((d) => d.id === Number(request.sourceId))) ||
-          screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const displays = screen.getAllDisplays();
+      const shown = (request.kind === "display" && displays.find((d) => d.id === Number(request.sourceId))) ||
+        screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      showRecorderBar(control, label, !!cameraBox);
+      if (cameraBox)
+        showCameraBox({ cameraName: typeof cameraName === "string" ? cameraName.slice(0, 200) : "", mirrored: request.cameraMirrored === true,
+          area: shown.workArea, prefs: cameraBox, save: saveCameraBox });
+      if (teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
         const wpm = Math.min(240, Math.max(80, Math.round(Number(teleprompter.wpm) || 150)));
-        showTeleprompter(shown.workArea, teleprompter.text, wpm, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
+        showTeleprompter(shown.workArea, teleprompter.text, wpm, label);
       }
       let errors = "";
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
@@ -2886,7 +2901,8 @@ async function dispatch(
                 }
                 const saved = await materials.recorded(recording, added.map((x) => x.id), roles, starts, place);
                 store.onChange();
-                emit({ type: "quickCaptureReady", projectId: recordingProjectId, assetId: saved.assetId, name: saved.name });
+                const cameraId = added.find((x) => roles[x.id] === "camera" && x.kind === "video")?.id;
+                emit({ type: "materialRecorded", projectId: recordingProjectId, assetId: saved.assetId, name: saved.name, with: saved.with, ...(cameraId ? { cameraId } : {}), ...(saved.next ? { place: saved.next } : {}) });
                 return;
               }
               const cursorFile = path.join(captureDirectory, "cursor.json");
@@ -2972,7 +2988,7 @@ async function dispatch(
           fps,
           // NamiCut draws the cursor from its recorded movement, so it stays out of the video
           // (crisp when zoomed, restylable). The helper keeps it in when its recorder can't start.
-          // A quick capture is a plain Material with no cursor data: its cursor stays in the picture.
+          // A recorded Material has no cursor data: its cursor stays in the picture.
           excludeCursor: !quick && a.excludeCursor !== false,
         }) + "\n",
       );
@@ -3825,8 +3841,9 @@ app.whenReady().then(async () => {
   win.on("enter-full-screen", () => store.onChange());
   win.on("leave-full-screen", () => store.onChange());
   // Only full screen (Publish/Library/Page videos' ⤢ and the editor's full screen video); everything else stays denied.
-  win.webContents.session.setPermissionRequestHandler((_w, permission, cb) =>
-    cb(allowPagePermission(permission)),
+  // The camera box (while recording) is the one page that may open a camera.
+  win.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) =>
+    cb(allowPagePermission(permission) || (isCameraBox(wc) && allowCameraBoxPermission(permission, (details as any)?.mediaTypes))),
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.name, () => {
     // A real menu click counts as a user gesture, so the page may go full screen.

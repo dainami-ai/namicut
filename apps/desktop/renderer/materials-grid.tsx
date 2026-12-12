@@ -214,7 +214,7 @@ export function MaterialsGrid({ where, view, run, setError, usedIn, onAdd, onOpe
   usedIn?: (assetId: string) => string[];
   onAdd?: (item: MaterialView) => void;
   onOpen?: (item: MaterialView) => void;
-  /** ◉ quick capture into Materials (shown only when given). */
+  /** ◉ Record material into Materials (shown only when given). */
   onCapture?: () => void;
   query: string;
   setQuery: (q: string) => void;

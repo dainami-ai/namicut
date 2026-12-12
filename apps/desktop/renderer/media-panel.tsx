@@ -6,7 +6,7 @@ import { Panel } from "./panel-controls";
 import { FileActions, type PoolFile } from "./project-files";
 import { useMaterials } from "./page-materials";
 import { MaterialsGrid, Menu, length } from "./materials-grid";
-import { openQuickCapture } from "./quick-capture";
+import { openRecordMaterial } from "./record-material";
 import type { MaterialView } from "../materials-service";
 
 type Tab = "Film" | "Materials";
@@ -138,7 +138,7 @@ export function MediaPanel({
             setError={materials.setError}
             onAdd={(item) => addAt(item, now())}
             onOpen={(item) => addAt(item)}
-            onCapture={() => openQuickCapture()}
+            onCapture={() => openRecordMaterial()}
             query={queries.Materials}
             setQuery={(v) => setQueries({ ...queries, Materials: v })}
             notUsedChip

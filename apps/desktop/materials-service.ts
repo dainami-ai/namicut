@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { uid, type Asset, type Project } from "../../packages/project-core/index";
 import { MATERIALS_LIMIT, readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials, type MaterialEntry, type MaterialSource } from "../../packages/project-core/materials";
-import { clipName, placeMaterialOps, type MaterialTarget } from "../../packages/project-core/material-place";
+import { clipName, nextTarget, placeMaterialOps, type MaterialTarget } from "../../packages/project-core/material-place";
 import { addPageFile, editPage, pageAssetIds, readPage, repointPage } from "../../packages/project-core/project-home";
 import { applyPageOps, newId } from "../../packages/project-core/page";
 import { approvedFile, assetRoots } from "../../packages/project-core/asset-roots";
@@ -231,8 +231,14 @@ export class MaterialsService {
     this.changed(projectId);
     return out;
   }
+  /** The name the next recording at this spot will get ("Proof · clip 2"), shown on the recorder bar. */
+  async nextName(view: ProjectStore, target?: MaterialTarget) {
+    const p = view.project!, m = await readMaterials(view.directory);
+    const page = await readPage(view.directory).catch(() => null);
+    return clipName(page, target, m.materials.map((x) => x.name || displayName(p.assets.find((a) => a.id === x.assetId) ?? { name: "" })));
+  }
   /**
-   * A quick capture: its files become one Material (the screen, else the camera, with the rest kept as its linked
+   * A recorded Material (Record material): its files become one Material (the screen, else the camera, with the rest kept as its linked
    * set), named for where it was started and placed there on the Page. Never Film, never on the timeline.
    */
   async recorded(view: ProjectStore, assetIds: string[], roles: Record<string, CaptureRole>, startOffsets: Record<string, number>, target?: MaterialTarget) {
@@ -253,19 +259,23 @@ export class MaterialsService {
     }]);
     this.changed(p.id);
     const asset = p.assets.find((a) => a.id === main)!;
-    if (target) await this.place(view, target, { assetId: main, kind: asset.kind as "video" | "audio" | "image", name });
+    const next = target ? await this.place(view, target, { assetId: main, kind: asset.kind as "video" | "audio" | "image", name }) : undefined;
     const file = await view.assetPath(main).catch(() => null);
     if (file) void this.d.indexer.ensure(this.job(view, asset, file)).catch(() => {});
-    return { assetId: main, name, with: others };
+    return { assetId: main, name, with: others, ...(next ? { next } : {}) };
   }
-  /** Puts a Material on the Page at a line or cell (one Page edit, merged into an open Page like an agent's). */
+  /**
+   * Puts a Material on the Page at a line or cell (one Page edit, merged into an open Page like an agent's).
+   * Returns where the next clip from that spot goes.
+   */
   async place(view: ProjectStore, target: MaterialTarget, m: { assetId: string; kind?: "video" | "audio" | "image"; name: string }) {
     for (let i = 0; ; i++) {
       const page = await readPage(view.directory);
       try {
-        const next = await editPage(view.directory, placeMaterialOps(page, target, m, newId), page.version, { by: "user" });
+        const ops = placeMaterialOps(page, target, m, newId);
+        const next = await editPage(view.directory, ops, page.version, { by: "user" });
         this.d.emit({ type: "page", projectId: view.project!.id, version: next.version });
-        return;
+        return nextTarget(target, ops);
       } catch (e) {
         if (i >= 4 || !/changed/i.test(String(e))) throw e;
       }

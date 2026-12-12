@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- The camera box while recording. A file page (not data:) so it is a secure context and may open the camera. -->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src mediastream: blob:">
+<title>Camera</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:transparent}
+.box{position:absolute;inset:16px;border-radius:22px;overflow:hidden;background:#1b1b1b;border:2px solid #ffffff2e;box-shadow:0 8px 14px #0008,0 0 0 1px #0006;cursor:grab;user-select:none}
+.box.held{cursor:grabbing}
+video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.mirror video{transform:scaleX(-1)}
+</style>
+<div class="box" id="box"><video id="v" autoplay muted playsinline></video></div>
+<script>
+const q = new URLSearchParams(location.search), name = q.get("name") || "", v = document.getElementById("v"), b = document.getElementById("box");
+b.style.inset = (Number(q.get("pad")) || 16) + "px";
+b.style.borderRadius = (Number(q.get("radius")) || 22) + "px";
+b.classList.toggle("mirror", q.get("mirrored") === "1");
+// The recorder's camera, matched by name (Chromium may add a "(vid:pid)" suffix). Labels need one open first.
+async function open() {
+  const md = navigator.mediaDevices;
+  const video = (id) => ({ audio: false, video: { ...(id ? { deviceId: { exact: id } } : {}), width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+  const find = (ds) => {
+    const c = ds.filter((d) => d.kind === "videoinput" && d.label);
+    return c.find((d) => d.label === name) || c.find((d) => d.label.startsWith(name + " (")) || c.find((d) => name && d.label.includes(name)) || (c.length === 1 ? c[0] : null);
+  };
+  try {
+    let want = find(await md.enumerateDevices());
+    let s = await md.getUserMedia(video(want && want.deviceId));
+    if (!want) {
+      want = find(await md.enumerateDevices());
+      const now = s.getVideoTracks()[0]?.getSettings().deviceId;
+      if (want && want.deviceId !== now) { s.getTracks().forEach((t) => t.stop()); s = await md.getUserMedia(video(want.deviceId)); }
+    }
+    v.srcObject = s;
+  } catch (e) { console.warn("NAMI_CAMERA_BOX", String((e && e.message) || e)); }
+}
+open();
+// Drag anywhere: the window follows the pointer's screen movement.
+let last = null;
+b.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; b.setPointerCapture(e.pointerId); b.classList.add("held"); last = [e.screenX, e.screenY]; });
+b.addEventListener("pointermove", (e) => {
+  if (!last) return;
+  const dx = e.screenX - last[0], dy = e.screenY - last[1];
+  if (!dx && !dy) return;
+  last = [e.screenX, e.screenY];
+  window.captureUI.drag("move", dx, dy);
+});
+const end = () => { if (!last) return; last = null; b.classList.remove("held"); window.captureUI.drag("end", 0, 0); };
+b.addEventListener("pointerup", end); b.addEventListener("pointercancel", end);
+window.captureUI.status((e) => { if (e.event === "size") b.style.borderRadius = e.radius + "px"; });
+</script>

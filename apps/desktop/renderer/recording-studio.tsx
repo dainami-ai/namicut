@@ -13,8 +13,13 @@ import type { Page } from "../../../packages/project-core/page";
 import { promptSections } from "./prompt-sections";
 import "./recording-studio.css";
 import { ProjectTitle } from "./project-title";
+import type { MaterialTarget } from "../../../packages/project-core/material-place";
+import { MaterialClips, type MaterialClip } from "./material-clips";
+/** Record material: the clips go to Materials (placed at `place` on the Page), never on the timeline. */
+export type RecordMaterialMode = { place?: MaterialTarget; spot?: string; clips: MaterialClip[] };
 type Props = {
   open: boolean;
+  material?: RecordMaterialMode | null;
   continueEditing: () => void;
   onRename: (name: string) => void;
   project: Project;
@@ -32,7 +37,7 @@ type Props = {
   review: string;
 };
 export function RecordingStudio({
-  open,
+  open, material,
   continueEditing, onRename,
   project,
   directory,
@@ -257,7 +262,9 @@ export function RecordingStudio({
   const chunks = sceneSpans(project).sort((a,b) => a.start - b.start);
   const target = chunks.find(c => c.scene.id === redoTarget);
   const last = chunks.find(c => c.scene.selectedTakeId === review);
-  const setting = project.teleprompter;
+  const [materialPrompt, setMaterialPrompt] = useState(false);
+  useEffect(() => { if (open) setMaterialPrompt(false); }, [open, !!material]);
+  const setting = material ? { ...project.teleprompter, on: materialPrompt } : project.teleprompter;
   const wpm = setting?.wpm ?? 150;
   const [prompt, setPrompt] = useState(setting?.text ?? "");
   const [sourceKey, setSourceKey] = useState(setting?.source ?? "standalone");
@@ -271,11 +278,17 @@ export function RecordingStudio({
   const canRecord = ready && !locked && !picking && !!config && prompt.length <= 500000;
   async function recordChunk(id?: string) {
     if (!config || !canRecord || !await savingPrompt.current) return;
+    const cameraName = sources?.cameras?.find((s: any) => s.id === cameraId)?.name ?? "";
+    const teleprompter = setting?.on && prompt.trim() ? {text:prompt, wpm} : null;
+    if (material) {
+      start({ ...config, cameraName, destination: "materials", ...(material.place ? { place: material.place } : {}), countdownSeconds: 3, teleprompter });
+      return;
+    }
     const chunk = chunks.find(c => c.scene.id === id);
     if (id && !chunk) { setFailure("The recording to replace has moved off the timeline."); return; }
-    start({ ...config, chunkAction: id ? "replace" : "append", sceneId:id,
+    start({ cameraName, ...config, chunkAction: id ? "replace" : "append", sceneId:id,
       sceneLabel: chunk?.scene.name ?? nextRecordingName(project), countdownSeconds:3,
-      teleprompter: setting?.on && prompt.trim() ? {text:prompt, wpm} : null });
+      teleprompter });
   }
   const sourceList = [
     ...(sources?.displays || []).map((s: any) => ({ ...s, kind: "display" })),
@@ -291,7 +304,7 @@ export function RecordingStudio({
         ref={dialog}
         role="dialog"
         aria-modal="true"
-        aria-label="Record"
+        aria-label={material ? "Record material" : "Record"}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape" && !locked && !picking) close();
@@ -299,8 +312,13 @@ export function RecordingStudio({
       >
         <header className="studio-header">
           <div className="studio-title">
-            <h1>Record</h1>
-            <ProjectTitle name={project.name} disabled={locked || picking || busy} onSave={onRename} />
+            {material ? <>
+              <h1>Record material</h1>
+              {material.spot && <span className="st-spot" title={material.spot}>{material.spot}</span>}
+            </> : <>
+              <h1>Record</h1>
+              <ProjectTitle name={project.name} disabled={locked || picking || busy} onSave={onRename} />
+            </>}
           </div>
           <div className="studio-header-actions">
             <button className="studio-close" aria-label="Close Record" title="Close" disabled={locked || picking} onClick={close}>
@@ -424,13 +442,18 @@ export function RecordingStudio({
             </div>
           </div>
           <div className="st-col st-scenes" data-m="col-scenes">
-            <span className="st-announcement" role="status">{last && `${last.scene.name} ${replaced ? "replaced" : "added to timeline"}`}</span>
-            <RecordedClips key={review} project={project} scenes={chunks.map(c => c.scene)} target={redoTarget}
-              initialScene={target?.scene.id ?? last?.scene.id} locked={locked || picking} onRedo={onRedoTarget} />
+            {material ? <>
+              <span className="st-announcement" role="status">{material.clips.length ? `${material.clips.at(-1)!.name} saved` : ""}</span>
+              <MaterialClips project={project} clips={material.clips} />
+            </> : <>
+              <span className="st-announcement" role="status">{last && `${last.scene.name} ${replaced ? "replaced" : "added to timeline"}`}</span>
+              <RecordedClips key={review} project={project} scenes={chunks.map(c => c.scene)} target={redoTarget}
+                initialScene={target?.scene.id ?? last?.scene.id} locked={locked || picking} onRedo={onRedoTarget} />
+            </>}
             <div className={`st-tp ${setting?.on ? "" : "off"}`}>
               <div className="st-tp-head">
                 <button role="switch" aria-checked={!!setting?.on} aria-label="Teleprompter" className={`sw ${setting?.on ? "on" : ""}`}
-                  disabled={locked} onClick={() => edit({type:"teleprompter",on:!setting?.on})}/>
+                  disabled={locked} onClick={() => material ? setMaterialPrompt(!materialPrompt) : edit({type:"teleprompter",on:!setting?.on})}/>
                 <strong>Teleprompter</strong><span/>
                 {setting?.on && <><label htmlFor="prompt-speed">Speed</label><select id="prompt-speed" value={wpm} disabled={locked}
                   onChange={e => edit({type:"teleprompter",wpm:Number(e.target.value)})}>
@@ -450,17 +473,18 @@ export function RecordingStudio({
           </div>
         </div>
         <footer className="st-foot">
-          <div className="st-target" title={directory}><span>Timeline target</span>
+          {material ? <div className="st-target" /> : <div className="st-target" title={directory}><span>Timeline target</span>
             <strong>{target ? `Replaces ${target.scene.name}` : project.clips.length ? `Appends as ${nextRecordingName(project)}` : "Starts at 0:00"}</strong>
             {target && <button className="st-cancel-redo" disabled={locked} onClick={() => onRedoTarget("")}>Cancel redo</button>}
-          </div>
-          <button className="primary st-recbtn" disabled={!canRecord} onClick={() => recordChunk(redoTarget || undefined)}>
-            <span className="dot"/>{countdown ? `Starting in ${countdown}…` : capturing ? "Recording…" : target ? `Redo ${target.scene.name}` : "Start recording"}
+          </div>}
+          <button className="primary st-recbtn" disabled={!canRecord} onClick={() => recordChunk(material ? undefined : redoTarget || undefined)}>
+            <span className="dot"/>{countdown ? `Starting in ${countdown}…` : capturing ? "Recording…" : !material && target ? `Redo ${target.scene.name}` : "Start recording"}
           </button>
-          <button className="end" disabled={locked || picking} onClick={continueEditing}>
+          {material ? <button className="end st-done" disabled={locked || picking} onClick={close}>Done</button>
+            : <button className="end" disabled={locked || picking} onClick={continueEditing}>
             Continue to editing
             <svg className="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 6h8M7 3l3 3-3 3" /></svg>
-          </button>
+          </button>}
         </footer>
       </section>
     </div>

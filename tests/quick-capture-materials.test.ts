@@ -172,7 +172,7 @@ test("editor_materials_add: approved files only, stale revisions refused, undo a
   assert.equal(view.items.length, 2);
 });
 
-test("a quick capture becomes one named Material with its linked set, placed where it was started, never Film", async (t) => {
+test("a recorded Material (Record material) becomes one named Material with its linked set, placed where it was started, never Film", async (t) => {
   const { store, svc, ff } = await workspace(t);
   // Each capture gets its own recordings/<id>/ folder, like the app.
   let take = 0;
@@ -188,12 +188,16 @@ test("a quick capture becomes one named Material with its linked set, placed whe
   const { editPage } = await import("../packages/project-core/project-home");
   await editPage(store.directory, page().blocks.map((b) => ({ op: "add" as const, block: b })), 0, user);
   const save = async (files: string[], place?: any) => {
+    // The recorder bar shows the name the clip will get.
+    const label = await svc.nextName(store, place);
     const before = new Set(store.project!.assets.map((a) => a.id));
     await store.importFiles(await record(files), store.project!.revision, { insert: false, offsets: { "camera.mov": 51_000 }, trusted: true });
     const added = store.project!.assets.filter((a) => !before.has(a.id));
     const roles: any = {}, starts: any = {};
     for (const a of added) { roles[a.id] = a.name === "screen.mov" ? "screen" : a.name === "camera.mov" ? "camera" : "microphone"; starts[a.id] = a.name === "camera.mov" ? 81_000 : 30_000; }
-    return svc.recorded(store, added.map((a) => a.id), roles, starts, place);
+    const saved = await svc.recorded(store, added.map((a) => a.id), roles, starts, place);
+    assert.equal(saved.name, label, "the bar's label is the saved name");
+    return saved;
   };
   // From the line: "Proof · clip 1", replaces the empty line.
   const line = await save(["camera.mov", "screen.mov", "microphone.m4a"], { kind: "line", blockId: "e1" });
@@ -204,9 +208,17 @@ test("a quick capture becomes one named Material with its linked set, placed whe
   let p = await readPage(store.directory);
   assert.ok(!p.blocks.some((b) => b.id === "e1"));
   assert.equal(p.blocks.find((b) => b.path === `asset:${line.assetId}`)!.type, "video");
+  // A second clip from the same line (Record material keeps recording): it follows the first, still "Proof".
+  assert.deepEqual(line.next, { kind: "line", blockId: p.blocks.find((b) => b.path === `asset:${line.assetId}`)!.id });
+  const again = await save(["screen.mov"], line.next);
+  assert.equal(again.name, "Proof · clip 2");
+  p = await readPage(store.directory);
+  const vids = p.blocks.filter((b) => b.type === "video").map((b) => b.name);
+  assert.deepEqual(vids, ["Proof · clip 1", "Proof · clip 2"], "in order, under Proof");
   // From a cell: named after the row, a chip in that cell.
   const cell = await save(["screen.mov"], { kind: "cell", blockId: "t1", r: 2, c: 2 });
-  assert.equal(cell.name, "Proof · clip 2");
+  assert.equal(cell.name, "Proof · clip 3");
+  assert.deepEqual(cell.next, { kind: "cell", blockId: "t1", r: 2, c: 2 }, "a cell keeps its spot");
   p = await readPage(store.directory);
   assert.deepEqual(p.blocks.find((b) => b.id === "t1")!.files, [{ r: 2, c: 2, paths: [`asset:${cell.assetId}`] }]);
   // From the panel: Materials only.
@@ -219,7 +231,7 @@ test("a quick capture becomes one named Material with its linked set, placed whe
   assert.equal(entry.by, "recorded");
   assert.deepEqual(entry.sources?.map((s) => [s.role, s.startOffset]).sort(), [["camera", 81_000], ["microphone", 30_000], ["screen", 30_000]]);
   const view = await svc.view(store.project!.id);
-  assert.deepEqual(view.items.map((i) => i.name), ["Proof · clip 1", "Proof · clip 2", "Screen recording 1"]);
+  assert.deepEqual(view.items.map((i) => i.name), ["Proof · clip 1", "Proof · clip 2", "Proof · clip 3", "Screen recording 1"]);
   const cameraAsset = store.project!.assets.find((a) => a.id === view.items[0].cameraId);
   assert.equal(cameraAsset?.name, "camera.mov", "the card's face is the camera, not the first linked file (the mic)");
   assert.equal(store.project!.clips.length, 0);

@@ -220,7 +220,7 @@ export type BlocksDoc = {
 
 /* ---------- Small pieces ---------- */
 
-/** "material" (pick from Materials) and "record" (quick capture) are actions, only on the full Page. */
+/** "material" (pick from Materials) and "record" (Record material) are actions, only on the full Page. */
 type MenuType = BlockType | "material" | "record";
 const MENU: { group: string; type: MenuType; label: string; icon: string }[] = [
   { group: "Basic", type: "text", label: "Text", icon: "T" },
