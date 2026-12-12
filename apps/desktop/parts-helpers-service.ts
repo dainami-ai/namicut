@@ -423,9 +423,11 @@ export class PartsHelpersService {
           );
         }
         const fullPath = path.join(directory, match.path);
-        asset =
-          project.assets.find((a) => a.originalPath === fullPath) ||
-          newAssets.find((a) => a.originalPath === fullPath);
+        // Pinned sounds live inside the project, so their asset has a project-relative path and no originalPath.
+        // Match either, or every placement would add another asset for the same file.
+        const relative = path.relative(directory, fullPath);
+        const same = (a: Asset) => a.kind === "audio" && (a.path === relative || a.originalPath === fullPath);
+        asset = project.assets.find(same) || newAssets.find(same);
         if (!asset) {
           asset = await store.readMedia(fullPath, { trusted: true, mode: "copy" });
           newAssets.push(asset);

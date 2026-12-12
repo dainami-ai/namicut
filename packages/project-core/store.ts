@@ -936,6 +936,8 @@ export class ProjectStore {
         ),
       );
       const upgraded = upgradeProject(p);
+      if (upgraded.assets.length < p.assets.length)
+        console.log(`[open] ${id}: merged ${p.assets.length - upgraded.assets.length} duplicate asset entries`);
       validate(upgraded);
       if (upgraded.id !== id)
         throw new Error("Project identity differs from its registry");
