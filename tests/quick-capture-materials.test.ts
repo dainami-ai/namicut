@@ -304,6 +304,13 @@ test("an older recorded Material with the camera inside it shows as two paired c
   assert.deepEqual([p.blocks[v + 1].type, p.blocks[v + 1].path], ["video", `asset:${cam}`], "the camera right after the screen");
   assert.deepEqual(p.blocks.find((b) => b.id === "t")!.files, [{ r: 1, c: 1, paths: [`asset:${scr}`, `asset:${cam}`] }]);
   assert.deepEqual(store.project!.assets.map((a) => a.path), paths, "no file moved or copied");
+  // Clean up never offers any file of the pair (both cards, the mic with the camera).
+  const plan = await svc.cleanupPlan(store.project!.id);
+  const offered = JSON.stringify(plan);
+  for (const id of [scr, cam, mic]) assert.ok(!offered.includes(id), "Clean up leaves the recording alone");
+  // Agents see both cards, paired.
+  const summary = await svc.summary(store);
+  assert.deepEqual(summary.materials.map((x: any) => [x.assetId, x.pair]), [[scr, cam], [cam, scr]]);
   // Opening again changes nothing more.
   await svc.view(store.project!.id);
   assert.equal((await readMaterials(store.directory)).version, 4);
