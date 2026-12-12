@@ -3,8 +3,8 @@ import { validRegion } from "../../packages/project-core/capture-selection";
 import { BrowserWindow, ipcMain, screen } from "electron";
 import path from "node:path";
 import {
-  CAMERA_BOX_PAD, CAMERA_BOX_RADIUS, cameraBoxBounds, cameraBoxSpot, defaultCameraBox, resizeCameraBox,
-  type CameraBoxPrefs, type CameraBoxSize,
+  CAMERA_BOX_PAD, CAMERA_BOX_RADIUS, CameraBoxFeed, cameraBoxBounds, cameraBoxSpot, defaultCameraBox, resizeCameraBox,
+  type CameraBoxPrefs, type CameraBoxSize, type CameraFrame,
 } from "../../packages/project-core/camera-box";
 let hud: BrowserWindow | null = null;
 let prompter: BrowserWindow | null = null;
@@ -136,11 +136,17 @@ function layoutHud() {
 let box: BrowserWindow | null = null;
 let boxPrefs: CameraBoxPrefs = defaultCameraBox();
 let savePrefs: (p: CameraBoxPrefs) => void = () => {};
-/** The camera box's page asks for the camera; only it may (see the session's permission handler). */
-export const isCameraBox = (wc: Electron.WebContents) => !!box && !box.isDestroyed() && box.webContents === wc;
+let feed: CameraBoxFeed | null = null;
+let boxReady = false;
 export function closeCameraBox() {
   box?.destroy();
   box = null;
+  feed = null;
+  boxReady = false;
+}
+/** A camera frame from the recorder (its `box` channel) for the camera box. */
+export function cameraBoxFrame(f: CameraFrame) {
+  feed?.frame(f);
 }
 function boxDisplay() {
   return box && !box.isDestroyed() ? screen.getDisplayMatching(box.getBounds()).workArea : screen.getPrimaryDisplay().workArea;
@@ -159,6 +165,7 @@ function cameraAction(action: string) {
     if (box && !box.isDestroyed()) {
       if (boxPrefs.shown) box.showInactive();
       else box.hide();
+      feed?.setVisible(boxReady && boxPrefs.shown);
     }
     remember();
   } else if (/^camera[SML]$/.test(action)) {
@@ -178,37 +185,52 @@ function cameraAction(action: string) {
 /**
  * The live camera in a rounded square while recording: picture only, drag anywhere to move it. Frameless,
  * transparent, on top on every Space and content-protected, so screen recording leaves it out (as does
- * `excludePid`). It opens the camera itself (macOS lets the recorder and this window share it).
+ * `excludePid`). It never opens the camera: it shows small frames the recorder sends while recording (`ack` tells
+ * the recorder a frame was drawn), so the camera has one client and records at its full size.
  */
-export function showCameraBox(o: { cameraName: string; mirrored: boolean; area: Electron.Rectangle; prefs: CameraBoxPrefs; save: (p: CameraBoxPrefs) => void }) {
+export function showCameraBox(o: { area: Electron.Rectangle; prefs: CameraBoxPrefs; save: (p: CameraBoxPrefs) => void; ack: (sequence: number) => void }) {
   closeCameraBox();
   boxPrefs = o.prefs;
   savePrefs = o.save;
   const bounds = cameraBoxBounds(boxPrefs, o.area, screen.getAllDisplays().map((d) => d.workArea));
-  const w = new BrowserWindow({ ...options(), ...bounds, focusable: false, acceptFirstMouse: true, show: false, title: "Camera" });
+  const base = options();
+  const w = new BrowserWindow({
+    ...base, ...bounds, focusable: false, acceptFirstMouse: true, show: false, title: "Camera",
+    webPreferences: { ...base.webPreferences, backgroundThrottling: false },
+  });
   box = w;
+  const mine = new CameraBoxFeed((f) => { if (!w.isDestroyed()) w.webContents.send("capture:status", { event: "frame", sequence: f.sequence, image: f.image }); });
+  feed = mine;
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   w.setContentProtection(true);
+  const fromBox = (e: Electron.IpcMainEvent) => e.sender === w.webContents && e.senderFrame === w.webContents.mainFrame && !w.isDestroyed();
   const drag = (e: Electron.IpcMainEvent, phase: unknown, dx: unknown, dy: unknown) => {
-    if (e.sender !== w.webContents || e.senderFrame !== w.webContents.mainFrame || w.isDestroyed()) return;
+    if (!fromBox(e)) return;
     if (phase === "end") { remember(); return; }
     if (phase !== "move" || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
     const [x, y] = w.getPosition();
     w.setPosition(Math.round(x + (dx as number)), Math.round(y + (dy as number)));
   };
+  const drawn = (e: Electron.IpcMainEvent, sequence: unknown) => {
+    if (fromBox(e) && mine.ack(sequence)) o.ack(sequence as number);
+  };
   ipcMain.on("capture:drag", drag);
+  ipcMain.on("capture:frameAck", drawn);
   w.on("closed", () => {
     ipcMain.removeListener("capture:drag", drag);
-    if (box === w) box = null;
+    ipcMain.removeListener("capture:frameAck", drawn);
+    if (box === w) { box = null; feed = null; boxReady = false; }
   });
   w.webContents.once("did-finish-load", () => {
     if (w.isDestroyed()) return;
     w.webContents.send("capture:status", { event: "size", size: boxPrefs.size, radius: CAMERA_BOX_RADIUS[boxPrefs.size] });
+    boxReady = true;
     if (boxPrefs.shown) w.showInactive();
+    mine.setVisible(boxPrefs.shown);
   });
   void w.loadFile(path.join(__dirname, "camera-box.html"), {
-    query: { name: o.cameraName, mirrored: o.mirrored ? "1" : "0", pad: String(CAMERA_BOX_PAD), radius: String(CAMERA_BOX_RADIUS[boxPrefs.size]) },
+    query: { pad: String(CAMERA_BOX_PAD), radius: String(CAMERA_BOX_RADIUS[boxPrefs.size]) },
   });
 }
 
@@ -241,6 +263,9 @@ export function showRecorderBar(control: (action: string) => void, scene = "", c
   const handler = (e: Electron.IpcMainEvent, action: string) => {
     if (e.sender !== w.webContents || e.senderFrame !== w.webContents.mainFrame || typeof action !== "string") return;
     if (["pause", "resume", "stop"].includes(action)) control(action);
+    // The window's empty, transparent part (above the bar while the popover or warnings grow it) lets clicks through
+    // to the apps under it; the page says when the pointer is over the bar, popover or warning, or not.
+    else if (action === "pass" || action === "hit") w.setIgnoreMouseEvents(action === "pass", { forward: true });
     else if (camera) cameraAction(action);
   };
   ipcMain.on("capture:control", handler);
@@ -268,6 +293,7 @@ if(cam){document.getElementById('tog').onclick=()=>setShown(!shown);document.get
   addEventListener('mousedown',e=>{if(open&&!pop.contains(e.target)&&!document.getElementById('chev').contains(e.target))setOpen(false)},true);
   addEventListener('keydown',e=>{if(e.key==='Escape'&&open){e.preventDefault();setOpen(false)}});
   addEventListener('blur',()=>setOpen(false));draw()}
+let through=false;addEventListener('mousemove',e=>{const t=document.elementFromPoint(e.clientX,e.clientY),solid=!!t&&!!t.closest('.bar,.pop:not([hidden]),#warn:not([hidden])');if(solid===through){through=!solid;window.captureUI.control(through?'pass':'hit')}});
 window.captureUI.status(e=>{if(e.event==='camera'&&cam){shown=e.shown;size=e.size;open=e.open;draw()}if(e.event==='warnings'){const w=document.getElementById('warn');w.textContent=e.messages.length?'⚠ '+e.messages.join(' · '):'';w.title=w.textContent;w.hidden=!e.messages.length}if(e.event==='countdown')document.getElementById('time').textContent=e.remaining+'…';if(e.event==='recording'){started=true;paused=false}if(e.event==='paused')paused=true;if(e.event==='recording'||e.event==='paused'){document.getElementById('pause').disabled=false;document.getElementById('pause').textContent=paused?'Resume':'Pause'}});`,
     ),
   );

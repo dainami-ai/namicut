@@ -15,8 +15,14 @@ import "./recording-studio.css";
 import { ProjectTitle } from "./project-title";
 import type { MaterialTarget } from "../../../packages/project-core/material-place";
 import { MaterialClips, type MaterialClip } from "./material-clips";
+import {
+  changeMaterialPrompt, materialPromptSetting, readMaterialMic, writeMaterialMic,
+  type MaterialMic, type MaterialPrompt, type PromptSetting,
+} from "./record-material";
 /** Record material: the clips go to Materials (placed at `place` on the Page), never on the timeline. */
-export type RecordMaterialMode = { place?: MaterialTarget; spot?: string; clips: MaterialClip[] };
+export type RecordMaterialMode = { place?: MaterialTarget; spot?: string; session: string; clips: MaterialClip[] };
+const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const store = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* this session keeps it */ } };
 type Props = {
   open: boolean;
   material?: RecordMaterialMode | null;
@@ -64,10 +70,21 @@ export function RecordingStudio({
       }
     }),
     [fps, setFps] = useState(30),
-    [microphone, setMic] = useState(false),
-    [microphoneId, setMicId] = useState(""),
+    // The film Record starts with the mic off; Record material starts with it on (last device) and remembers it.
+    [filmMic, setFilmMic] = useState<MaterialMic>({ on: false, id: "" }),
+    [materialMic, setMaterialMic] = useState<MaterialMic>(() => readMaterialMic(stored)),
     [systemAudio, setSystem] = useState(false),
     [appPid, setAppPid] = useState("");
+  const mic = material ? materialMic : filmMic;
+  const microphone = mic.on;
+  // A remembered device that is gone falls back to the system default.
+  const microphoneId = mic.id && sources && !sources.microphones?.some((m: any) => m.id === mic.id) ? "" : mic.id;
+  const changeMic = (change: Partial<MaterialMic>) => {
+    if (!material) { setFilmMic((m) => ({ ...m, ...change })); return; }
+    const next = { ...materialMic, ...change };
+    setMaterialMic(next);
+    writeMaterialMic(store, next);
+  };
   const screenImage = useRef<HTMLImageElement>(null);
   const cameraImage = useRef<HTMLImageElement>(null);
   const [screen, setScreen] = useState(false),
@@ -262,9 +279,14 @@ export function RecordingStudio({
   const chunks = sceneSpans(project).sort((a,b) => a.start - b.start);
   const target = chunks.find(c => c.scene.id === redoTarget);
   const last = chunks.find(c => c.scene.selectedTakeId === review);
-  const [materialPrompt, setMaterialPrompt] = useState(false);
-  useEffect(() => { if (open) setMaterialPrompt(false); }, [open, !!material]);
-  const setting = material ? { ...project.teleprompter, on: materialPrompt } : project.teleprompter;
+  // Record material's teleprompter stays in this window (off for each new window); the film's is saved in the project.
+  const [materialPrompt, setMaterialPrompt] = useState<MaterialPrompt>({ on: false });
+  const setting: PromptSetting | undefined = material ? materialPromptSetting(materialPrompt, material.session, project.teleprompter) : project.teleprompter;
+  const promptEdit = (change: PromptSetting): Promise<any> => {
+    if (!material) return edit({ type: "teleprompter", ...change });
+    setMaterialPrompt((p) => changeMaterialPrompt(p, material.session, change));
+    return Promise.resolve(true);
+  };
   const wpm = setting?.wpm ?? 150;
   const [prompt, setPrompt] = useState(setting?.text ?? "");
   const [sourceKey, setSourceKey] = useState(setting?.source ?? "standalone");
@@ -273,20 +295,19 @@ export function RecordingStudio({
   const savingPrompt = useRef<Promise<any>>(Promise.resolve(true));
   function savePrompt() {
     if (prompt === (setting?.text ?? "") && sourceKey === (setting?.source ?? "standalone")) return;
-    savingPrompt.current = edit({type:"teleprompter", text:prompt, source:sourceKey});
+    savingPrompt.current = promptEdit({text:prompt, source:sourceKey});
   }
   const canRecord = ready && !locked && !picking && !!config && prompt.length <= 500000;
   async function recordChunk(id?: string) {
     if (!config || !canRecord || !await savingPrompt.current) return;
-    const cameraName = sources?.cameras?.find((s: any) => s.id === cameraId)?.name ?? "";
     const teleprompter = setting?.on && prompt.trim() ? {text:prompt, wpm} : null;
     if (material) {
-      start({ ...config, cameraName, destination: "materials", ...(material.place ? { place: material.place } : {}), countdownSeconds: 3, teleprompter });
+      start({ ...config, destination: "materials", materialSession: material.session, ...(material.place ? { place: material.place } : {}), countdownSeconds: 3, teleprompter });
       return;
     }
     const chunk = chunks.find(c => c.scene.id === id);
     if (id && !chunk) { setFailure("The recording to replace has moved off the timeline."); return; }
-    start({ cameraName, ...config, chunkAction: id ? "replace" : "append", sceneId:id,
+    start({ ...config, chunkAction: id ? "replace" : "append", sceneId:id,
       sceneLabel: chunk?.scene.name ?? nextRecordingName(project), countdownSeconds:3,
       teleprompter });
   }
@@ -417,9 +438,9 @@ export function RecordingStudio({
               </div>
               <div className="st-card">
                 <div className="st-src">
-                  <button role="switch" aria-checked={microphone} aria-label="Microphone" className={`sw ${microphone ? "on" : ""}`} disabled={locked} onClick={() => setMic(!microphone)} />
+                  <button role="switch" aria-checked={microphone} aria-label="Microphone" className={`sw ${microphone ? "on" : ""}`} disabled={locked} onClick={() => changeMic({ on: !microphone })} />
                   <strong>Microphone</strong>
-                  <select aria-label="Microphone device" title={sources?.microphones?.find((s: any) => s.id === microphoneId)?.name || "System default"} disabled={locked || !microphone} value={microphoneId} onChange={(e) => setMicId(e.target.value)}>
+                  <select aria-label="Microphone device" title={sources?.microphones?.find((s: any) => s.id === microphoneId)?.name || "System default"} disabled={locked || !microphone} value={microphoneId} onChange={(e) => changeMic({ id: e.target.value })}>
                     <option value="">System default</option>
                     {sources?.microphones?.map((s: any) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
@@ -453,16 +474,16 @@ export function RecordingStudio({
             <div className={`st-tp ${setting?.on ? "" : "off"}`}>
               <div className="st-tp-head">
                 <button role="switch" aria-checked={!!setting?.on} aria-label="Teleprompter" className={`sw ${setting?.on ? "on" : ""}`}
-                  disabled={locked} onClick={() => material ? setMaterialPrompt(!materialPrompt) : edit({type:"teleprompter",on:!setting?.on})}/>
+                  disabled={locked} onClick={() => void promptEdit({on:!setting?.on})}/>
                 <strong>Teleprompter</strong><span/>
                 {setting?.on && <><label htmlFor="prompt-speed">Speed</label><select id="prompt-speed" value={wpm} disabled={locked}
-                  onChange={e => edit({type:"teleprompter",wpm:Number(e.target.value)})}>
+                  onChange={e => void promptEdit({wpm:Number(e.target.value)})}>
                   {[...new Set([100,120,150,180,210,wpm])].sort((a,b)=>a-b).map(v => <option key={v} value={v}>{v} wpm</option>)}
                 </select></>}
               </div>
               {setting?.on && <><select aria-label="Teleprompter source" disabled={locked} value={sourceKey}
                 onChange={e => { const key=e.target.value; const text=sections.find(s=>s.id===key)?.text ?? prompt;
-                  setSourceKey(key); setPrompt(text); if(text.length <= 500000) savingPrompt.current=edit({type:"teleprompter",source:key,text}); }}>
+                  setSourceKey(key); setPrompt(text); if(text.length <= 500000) savingPrompt.current=promptEdit({source:key,text}); }}>
                 <option value="standalone">Standalone</option>
                 {sections.map(s=><option key={s.id} value={s.id}>Pull from Page — {s.label}</option>)}
                 {sourceKey !== "standalone" && !sections.some(s=>s.id===sourceKey) && <option value={sourceKey}>Saved Page excerpt</option>}

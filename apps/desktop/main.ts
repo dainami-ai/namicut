@@ -23,7 +23,8 @@ import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRo
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
-import { allowCameraBoxPermission, allowPagePermission, appMenuTemplate } from "./permissions";
+import { allowPagePermission, appMenuTemplate } from "./permissions";
+import { startExclusive } from "./capture-start";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
@@ -127,7 +128,7 @@ import {
   pickDesktop,
   showRecorderBar,
   showCameraBox,
-  isCameraBox,
+  cameraBoxFrame,
   showTeleprompter,
   closeRecorderBar,
   recorderEvent,
@@ -2811,31 +2812,43 @@ async function dispatch(
       return JSON.parse((await run(helper(), ["sources"])).trim());
     case "capture": {
       if (agent) throw new Error("Start recording in the app");
-      ensureIdle(store, agent);
       if (!store.project) throw new Error("Create a project first");
       const fps = captureFrameRate(a.fps);
-      previewRequest++;
-      await stopPreview();
-      const captureDirectory = path.join(store.directory, "recordings", uid());
-      await fs.mkdir(captureDirectory, { recursive: true });
-      captureProject = store.project.id;
-      const captureRevision = store.project.revision;
-      const recordingProjectId = captureProject;
-      const recording = ui.view(captureProject);
+      const project = store.project, directory = store.directory;
       // Record material: the files become one Material (placed where it was started on the Page), never a take.
       const { materials: quick, place } = captureDestination(a);
+      // A Record material window's clips carry its session id back (`materialRecorded`), so a later window ignores them.
+      const materialSession = quick && typeof a.materialSession === "string" ? a.materialSession.slice(0, 64) : "";
+      const { captureDirectory, materialLabel, cameraBox } = await startExclusive(
+        () => { ensureIdle(store, agent); capturing = true; captureProject = project.id; },
+        () => { capturing = false; store.onChange(); },
+        async () => {
+          previewRequest++;
+          await stopPreview();
+          const captureDirectory = path.join(directory, "recordings", uid());
+          await fs.mkdir(captureDirectory, { recursive: true });
+          return {
+            captureDirectory,
+            // A material's bar shows the name it will get ("Proof · clip 2"); read before the recorder starts.
+            materialLabel: quick ? await materials.nextName(ui.view(project.id), place).catch(() => "") : "",
+            cameraBox: typeof a.cameraId === "string" && a.cameraId ? await readCameraBox() : null,
+          };
+        },
+      );
+      const captureRevision = project.revision;
+      const recordingProjectId = project.id;
+      const recording = ui.view(recordingProjectId);
       const takeId = uid();
-      // A material's bar shows the name it will get ("Proof · clip 2"); read before the recorder starts.
-      const materialLabel = quick ? await materials.nextName(recording, place).catch(() => "") : "";
-      const cameraBox = typeof a.cameraId === "string" && a.cameraId ? await readCameraBox() : null;
       const chunkAction = quick ? undefined : a.chunkAction as "append" | "replace" | undefined;
       const sceneId = quick ? undefined : chunkAction === "append" ? uid() : a.sceneId;
       capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
       capturing = true; captureQuick = quick; updates.refresh();
       store.onChange();
       const child = capture;
-      // NamiCut-only options: the scene name on the bar, the teleprompter, the camera's name and where a material goes (never sent to the recorder).
-      const { teleprompter, sceneLabel: askedLabel, destination: _destination, place: _place, cameraName, ...request } = a;
+      // Camera box acknowledgements can race the recorder's exit; the exit handler reports that, not an EPIPE.
+      child.stdin.on("error", () => {});
+      // NamiCut-only options: the scene name on the bar, the teleprompter and where a material goes (never sent to the recorder).
+      const { teleprompter, sceneLabel: askedLabel, destination: _destination, place: _place, materialSession: _session, ...request } = a;
       const sceneLabel = quick ? materialLabel : askedLabel;
       const label = typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "";
       const control = (action: string) => {
@@ -2847,8 +2860,8 @@ async function dispatch(
         screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
       showRecorderBar(control, label, !!cameraBox);
       if (cameraBox)
-        showCameraBox({ cameraName: typeof cameraName === "string" ? cameraName.slice(0, 200) : "", mirrored: request.cameraMirrored === true,
-          area: shown.workArea, prefs: cameraBox, save: saveCameraBox });
+        showCameraBox({ area: shown.workArea, prefs: cameraBox, save: saveCameraBox,
+          ack: (sequence) => { if (capture === child && child.stdin.writable) child.stdin.write(JSON.stringify({ action: "previewAck", channel: "box", sequence }) + "\n"); } });
       if (teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
         const wpm = Math.min(240, Math.max(80, Math.round(Number(teleprompter.wpm) || 150)));
         showTeleprompter(shown.workArea, teleprompter.text, wpm, label);
@@ -2863,6 +2876,8 @@ async function dispatch(
         void (async () => {
           try {
             const e = JSON.parse(line);
+            // The camera box's frames go only to the box.
+            if (e.event === "frame") { if (e.channel === "box") cameraBoxFrame(e); return; }
             emit({ type: "capture", ...e });
             recorderEvent(e);
             if (e.event === "error") captureFailed = true;
@@ -2902,7 +2917,7 @@ async function dispatch(
                 const saved = await materials.recorded(recording, added.map((x) => x.id), roles, starts, place);
                 store.onChange();
                 const cameraId = added.find((x) => roles[x.id] === "camera" && x.kind === "video")?.id;
-                emit({ type: "materialRecorded", projectId: recordingProjectId, assetId: saved.assetId, name: saved.name, with: saved.with, ...(cameraId ? { cameraId } : {}), ...(saved.next ? { place: saved.next } : {}) });
+                emit({ type: "materialRecorded", projectId: recordingProjectId, session: materialSession, assetId: saved.assetId, name: saved.name, with: saved.with, ...(cameraId ? { cameraId } : {}), ...(saved.next ? { place: saved.next } : {}) });
                 return;
               }
               const cursorFile = path.join(captureDirectory, "cursor.json");
@@ -2990,6 +3005,8 @@ async function dispatch(
           // (crisp when zoomed, restylable). The helper keeps it in when its recorder can't start.
           // A recorded Material has no cursor data: its cursor stays in the picture.
           excludeCursor: !quick && a.excludeCursor !== false,
+          // Small camera frames for the camera box, from the recorder's own camera (no second camera client).
+          ...(cameraBox ? { cameraBox: true } : {}),
         }) + "\n",
       );
       return state(store);
@@ -3841,9 +3858,9 @@ app.whenReady().then(async () => {
   win.on("enter-full-screen", () => store.onChange());
   win.on("leave-full-screen", () => store.onChange());
   // Only full screen (Publish/Library/Page videos' ⤢ and the editor's full screen video); everything else stays denied.
-  // The camera box (while recording) is the one page that may open a camera.
-  win.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) =>
-    cb(allowPagePermission(permission) || (isCameraBox(wc) && allowCameraBoxPermission(permission, (details as any)?.mediaTypes))),
+  // No page opens a camera: the camera box shows the recorder's own frames.
+  win.webContents.session.setPermissionRequestHandler((_w, permission, cb) =>
+    cb(allowPagePermission(permission)),
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.name, () => {
     // A real menu click counts as a user gesture, so the page may go full screen.

@@ -65,3 +65,35 @@ export function resizeCameraBox(bounds: Rect, size: CameraBoxSize, display: Rect
 
 /** The square's top-left (what prefs remember) from the window bounds. */
 export const cameraBoxSpot = (bounds: Rect) => ({ x: bounds.x + CAMERA_BOX_PAD, y: bounds.y + CAMERA_BOX_PAD });
+
+export type CameraFrame = { sequence: number; image: string };
+/**
+ * The recorder's camera frames on their way to the box, one in flight: the recorder sends the next frame only after
+ * the last one is acknowledged. A frame that can't be shown (box loading or hidden) is held, not acknowledged, so
+ * nothing more is encoded until the box shows again; showing it sends the held frame and the flow restarts.
+ */
+export class CameraBoxFeed {
+  private held: CameraFrame | null = null;
+  private sent = 0;
+  private visible = false;
+  constructor(private send: (f: CameraFrame) => void) {}
+  frame(f: CameraFrame) {
+    if (!Number.isSafeInteger(f.sequence) || f.sequence < 1 || typeof f.image !== "string") return;
+    if (!this.visible) { this.held = f; return; }
+    this.sent = f.sequence;
+    this.send(f);
+  }
+  setVisible(v: boolean) {
+    this.visible = v;
+    if (!v || !this.held) return;
+    const f = this.held;
+    this.held = null;
+    this.frame(f);
+  }
+  /** The box drew (or failed to draw) a frame: true when the recorder should now be told, so it sends the next. */
+  ack(sequence: unknown): boolean {
+    if (!this.sent || sequence !== this.sent) return false;
+    this.sent = 0;
+    return true;
+  }
+}

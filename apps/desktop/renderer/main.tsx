@@ -28,7 +28,7 @@ import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
 import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
-import { onRecordMaterial, type RecordMaterial } from "./record-material";
+import { clipForWindow, onRecordMaterial, type RecordMaterialSession } from "./record-material";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
 import { TrashDialog } from "./project-menu";
@@ -406,6 +406,7 @@ function App() {
     setHome(false);
   }
   function openRecord(target = "") {
+    recordMaterialRef.current = null;
     setRecordMaterial(null);
     setRedoTarget(target);
     setReviewTake("");
@@ -413,11 +414,15 @@ function App() {
     setPlaying(false);
   }
   // Record material (Page / Materials entries): the same Record window, aimed at Materials and a Page spot.
-  const [recordMaterial, setRecordMaterial] = useState<RecordMaterial | null>(null);
+  const [recordMaterial, setRecordMaterial] = useState<RecordMaterialSession | null>(null);
+  const recordMaterialRef = useRef<RecordMaterialSession | null>(null);
+  recordMaterialRef.current = recordMaterial;
   const [materialClips, setMaterialClips] = useState<{ assetId: string; name: string; cameraId?: string }[]>([]);
   useEffect(() => onRecordMaterial((o) => {
     if (stateRef.current.capturing) return;
-    setRecordMaterial(o);
+    const opened = { ...o, session: uid() };
+    recordMaterialRef.current = opened;
+    setRecordMaterial(opened);
     setMaterialClips([]);
     setRedoTarget("");
     setReviewTake("");
@@ -1250,10 +1255,13 @@ function App() {
         setHome(false); showTab("publish");
       }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
-      if (e.type === "materialRecorded" && e.projectId === stateRef.current.project?.id) {
-        setMaterialClips((list) => [...list, { assetId: e.assetId, name: e.name, ...(e.cameraId ? { cameraId: e.cameraId } : {}) }]);
-        // The next clip goes after this one (its empty line was replaced by the clip).
-        if (e.place) setRecordMaterial((o) => (o?.place ? { ...o, place: e.place } : o));
+      // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
+      const mine = clipForWindow(recordMaterialRef.current, stateRef.current.project?.id, e);
+      if (mine) {
+        setMaterialClips((list) => [...list, mine.clip]);
+        const next = { ...recordMaterialRef.current!, place: mine.place };
+        recordMaterialRef.current = next;
+        setRecordMaterial(next);
         setRecord(true);
       }
       if (e.type === "takeReady" && e.projectId === stateRef.current.project?.id) {

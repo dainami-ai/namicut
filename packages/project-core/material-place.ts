@@ -71,12 +71,12 @@ export function placeMaterialOps(page: Pick<Page, "blocks">, target: MaterialTar
 }
 
 /**
- * Where the next clip from the same spot goes: after the block just placed for a line (the empty line it replaced is
- * gone), the same cell for a cell.
+ * Where the next clip from the same spot goes: after the block just placed (the empty line it replaced is gone, or a
+ * cell that was gone fell back to a block after its table), the same cell when it got a chip.
  */
 export function nextTarget(target: MaterialTarget, ops: PageOp[]): MaterialTarget {
   const added = ops.find((o) => o.op === "add") as Extract<PageOp, { op: "add" }> | undefined;
-  return target.kind === "line" && added?.block.id ? { kind: "line", blockId: added.block.id } : target;
+  return added?.block.id ? { kind: "line", blockId: added.block.id } : target;
 }
 
 /**
