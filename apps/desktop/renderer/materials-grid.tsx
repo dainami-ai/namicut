@@ -89,7 +89,7 @@ function Dialog({ title, onClose, children, actions }: { title: string; onClose:
 }
 
 function Details({ item, usedIn, onClose }: { item: MaterialView; usedIn: string[]; onClose: () => void }) {
-  const type = item.kind === "video" ? (item.camera ? "Video · screen + camera" : "Video") : item.kind === "image" ? "Image" : item.kind === "audio" ? "Audio" : "";
+  const type = item.kind === "video" ? (item.cameraId ? "Video · screen + camera" : "Video") : item.kind === "image" ? "Image" : item.kind === "audio" ? "Audio" : "";
   const rows: [string, string][] = [
     ["Type", type],
     ["Length", item.kind !== "image" && item.duration ? length(item.duration) : ""],
@@ -137,7 +137,7 @@ function Card({ item, where, run, onAdd, onOpen, onDetails }: {
 }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null), [renaming, setRenaming] = useState(false), [dragging, setDragging] = useState(false);
   const indexing = !item.missing && item.index && item.index.state !== "ready" && item.index.state !== "failed";
-  const camera = item.camera ? item.with?.find(Boolean) : undefined;
+  const camera = item.cameraId;
   return (
     <div className={"mat-card" + (dragging ? " is-dragging" : "") + (menu ? " is-menu" : "")} data-asset={item.assetId}
       draggable={!item.missing && !renaming}

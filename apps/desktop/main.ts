@@ -1387,36 +1387,7 @@ async function dispatch(
     case "pageWrite": {
       if (!agent) throw new Error("Save the page in the app");
       if (!store.project) throw new Error("Open a project first");
-      const projectId = store.project.id, directory = store.directory;
-      if (!Array.isArray(a.ops)) throw new Error("ops must be a list of page edits");
-      const roots = await assetRoots(store.root);
-      // Agents add pictures and files from approved folders. Pictures and videos become Materials (the block points
-      // at asset:<id>, one file in two places); other files are copied into page-files/.
-      // A stale version is refused before anything is copied.
-      if ((await readPage(directory)).version !== a.version) throw new Error("This page changed. Refresh before saving. Call editor_page_read for the current version.");
-      const ops = [];
-      const made: string[] = [];
-      for (const op of a.ops) {
-        if (op?.op === "add" && op.block?.source !== undefined) {
-          if (!["image", "video", "file"].includes(op.block.type)) throw new Error("source only works on image, video and file blocks");
-          const from = await approvedFile(roots, String(op.block.source));
-          const { source: _s, ...block } = op.block;
-          if (op.block.type === "image" || op.block.type === "video") {
-            const asset = await store.readMedia(from, { trusted: true });
-            if (asset.kind !== op.block.type) throw new Error(`${path.basename(from)} is not ${op.block.type === "image" ? "an image" : "a video"}`);
-            await store.commit({ type: "import", insert: false, assets: [asset] } as any, store.project!.revision, { projectId, directory });
-            made.push(asset.id);
-            ops.push({ ...op, block: { ...block, path: `asset:${asset.id}`, name: path.basename(from) } });
-            continue;
-          }
-          const copied = await addPageFile(directory, path.basename(from), { from });
-          ops.push({ ...op, block: { ...block, ...copied } });
-        } else ops.push(op);
-      }
-      if (made.length) await materials.addImported(store, made, ctx.client || "Agent");
-      const page = await editPage(directory, ops, a.version, { by: "agent", agent: ctx.client || "Agent" });
-      emit({ type: "page", projectId, version: page.version });
-      return { projectId, version: page.version, blocks: page.blocks.length };
+      return materials.pageWriteForAgent(store, a.ops, a.version, ctx.client || "Agent");
     }
     case "pageOpenLink": {
       if (agent) throw new Error("Open links in the app");
@@ -2858,7 +2829,7 @@ async function dispatch(
       };
       if (quick) {
         const shown = request.kind === "display" ? screen.getAllDisplays().find((d) => d.id === Number(request.sourceId)) : undefined;
-        showStopPill(control, shown?.bounds);
+        showStopPill(control, shown?.workArea);
       } else showRecorderBar(control, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
       if (!quick && teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
         const displays = screen.getAllDisplays();

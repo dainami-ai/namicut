@@ -220,10 +220,16 @@ test("a quick capture becomes one named Material with its linked set, placed whe
   assert.deepEqual(entry.sources?.map((s) => [s.role, s.startOffset]).sort(), [["camera", 81_000], ["microphone", 30_000], ["screen", 30_000]]);
   const view = await svc.view(store.project!.id);
   assert.deepEqual(view.items.map((i) => i.name), ["Proof · clip 1", "Proof · clip 2", "Screen recording 1"]);
-  assert.equal(view.items[0].camera, true, "the card shows the face mark");
+  const cameraAsset = store.project!.assets.find((a) => a.id === view.items[0].cameraId);
+  assert.equal(cameraAsset?.name, "camera.mov", "the card's face is the camera, not the first linked file (the mic)");
   assert.equal(store.project!.clips.length, 0);
   assert.equal(store.project!.takes.length, 0);
   assert.equal(m.film, null);
   const summary = await svc.summary(store);
   assert.equal(summary.film.length, 0);
+  // The microphone saved first: the face is still the camera.
+  const mixed = await save(["microphone.m4a", "camera.mov", "screen.mov"]);
+  const mixedItem = (await svc.view(store.project!.id)).items.find((i) => i.assetId === mixed.assetId)!;
+  assert.equal(store.project!.assets.find((a) => a.id === mixedItem.with![0])!.name, "microphone.m4a");
+  assert.equal(store.project!.assets.find((a) => a.id === mixedItem.cameraId)?.name, "camera.mov");
 });

@@ -48,6 +48,7 @@ import "./materials.test";
 import "./dedupe-assets.test";
 import "./media-buckets.test";
 import "./quick-capture-materials.test";
+import "./materials-review-fixes.test";
 import "./parts.test";
 import "./parts-timeline.test";
 import "./parts-helpers.test";
