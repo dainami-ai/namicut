@@ -389,7 +389,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           edit={parts}
           onOpenEditor={onEdit}
         />
-        <PageMaterialsContext.Provider value={{ view: materials.view, record: (place) => openQuickCapture({ place }) }}>
+        <PageMaterialsContext.Provider value={{ view: materials.view, assets: project.assets, record: (place) => openQuickCapture({ place }) }}>
           <PageEditor
             doc={doc}
             extraMenu={extraMenu}

@@ -2875,13 +2875,13 @@ function App() {
                 )}
                 {(["visual", "audio"] as const).map(group => {
                   const tracks = (p?.tracks ?? []).filter(track => (track.kind === "audio") === (group === "audio")
-                    && (track.kind !== "audio" || p?.clips.some(c => c.trackId === track.id && !attachedAudio.folded.has(c.id))));
+                    && (track.kind !== "audio" || dropGhost?.shownOn === track.id || p?.clips.some(c => c.trackId === track.id && !attachedAudio.folded.has(c.id))));
                   if (!tracks.length) return null;
                   const items = (p?.clips ?? []).filter(c => tracks.some(t => t.id === c.trackId) && !attachedAudio.folded.has(c.id))
                     .map(c => ({...c, kind: c.motionId ? "motion" : group === "audio" ? "audio" : "video"}));
                   return <TimelineGroup key={group} id={group} name={group === "visual" ? "Visuals" : "Audio"}
                     icon={group === "visual" ? "layers" : "audio"} items={items} zoom={zoom}
-                    collapsed={!!collapsedGroups[group]} onToggle={() => toggleGroup(group)} onChoose={id => revealGroupedClip(id, group)}
+                    collapsed={!!collapsedGroups[group] && !tracks.some(t => t.id === dropGhost?.shownOn)} onToggle={() => toggleGroup(group)} onChoose={id => revealGroupedClip(id, group)}
                     markers={group === "visual" && p && partsFile.parts.length > 0 && (
                   <PartsLane
                     project={p}
@@ -2910,7 +2910,9 @@ function App() {
                   .filter(
                     (track) =>
                       track.id !== "audio" ||
-                      p?.clips.some((c) => c.trackId === "audio"),
+                      p?.clips.some((c) => c.trackId === "audio") ||
+                      // A sound being dragged in shows its ghost on the Audio lane, even before it has clips.
+                      dropGhost?.shownOn === track.id,
                   )
                   .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
                     <div

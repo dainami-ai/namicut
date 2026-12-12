@@ -13,7 +13,7 @@ import type { Project } from "../../../packages/project-core/index";
 import type { PartsFile } from "../../../packages/project-core/parts";
 import { PagePartsView } from "./parts-panel";
 import { placeMaterialOps, materialBlock as materialBlockOf, type MaterialTarget, type PlacedMaterial } from "../../../packages/project-core/material-place";
-import { PageMaterialsContext, MaterialPicker, MaterialThumb, MaterialPreview, placed } from "./material-picker";
+import { PageMaterialsContext, MaterialPicker, MaterialThumb, MaterialPreview, pageItem, placed } from "./material-picker";
 import { MATERIAL_DRAG, type MaterialDrag } from "./materials-grid";
 
 /** Media files dropped from Finder on the full Page become Materials (pictures, video, sound). */
@@ -623,7 +623,7 @@ function CellFiles({ paths, onRemove }: { paths: string[]; onRemove?: (path: str
       {paths.map((p) => {
         // asset:<id> is a Material: its name and a small thumbnail; it opens a preview. Others open the file.
         const id = p.startsWith("asset:") ? p.slice(6) : "";
-        const item = id ? mats?.view?.items.find((i) => i.assetId === id) : undefined;
+        const item = id ? pageItem(mats, id) : undefined;
         const name = id ? item?.name ?? (mats?.view ? "File missing" : "…") : fileName(p);
         return (
           <span className={"page-chip page-cell-chip" + (id ? " is-material" : "")} key={p} title={name}>
@@ -1132,10 +1132,11 @@ function Toggle(props: BlockProps) {
 
 function Media({ block, projectId, edit, compact }: BlockProps) {
   const [big, setBig] = useState(false);
-  const src = mediaURL(projectId, block.path!);
   const mats = React.useContext(PageMaterialsContext);
   const assetId = block.path!.startsWith("asset:") ? block.path!.slice(6) : "";
-  const item = assetId ? mats?.view?.items.find((i) => i.assetId === assetId) : undefined;
+  const item = assetId ? pageItem(mats, assetId) : undefined;
+  // A Material shows the file its card uses now (after a swap or its undo).
+  const src = mediaURL(projectId, item && !item.missing ? `asset:${item.assetId}` : block.path!);
   const name = block.name || item?.name || block.path!.split("/").at(-1)!.replace(/^(asset|export):/, "");
   const [failed, setFailed] = useState(false);
   const [preview, setPreview] = useState(false);

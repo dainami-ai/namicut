@@ -1,6 +1,7 @@
 import React, { createContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MaterialsView, MaterialView } from "../materials-service";
+import type { Asset } from "../../../packages/project-core/index";
 import type { MaterialTarget, PlacedMaterial } from "../../../packages/project-core/material-place";
 import { length } from "./materials-grid";
 
@@ -12,11 +13,24 @@ const KINDS: [Kind, string][] = [["all", "All"], ["video", "Video"], ["image", "
 /** What the full Page knows about Materials: the list (names and thumbnails of asset: chips) and quick capture. */
 export type PageMaterials = {
   view: MaterialsView | null;
+  /** The project's files, for `asset:` refs to a file that isn't a Material (a style sound, a take). */
+  assets?: Pick<Asset, "id" | "name" | "kind">[];
   /** Opens quick capture aimed at a line or cell; the clip lands there. */
   record: (place: MaterialTarget) => void;
 };
 export const PageMaterialsContext = createContext<PageMaterials | null>(null);
 
+/**
+ * What a Page `asset:<id>` shows: its Material (also when the card has since swapped to a newer file, or back to an
+ * older one after an undo), else the project file by its own name and kind, else nothing (the file is gone).
+ */
+export function pageItem(mats: PageMaterials | null, id: string): MaterialView | undefined {
+  const items = mats?.view?.items ?? [];
+  const item = items.find((i) => i.assetId === id) ?? items.find((i) => i.ids?.includes(id));
+  if (item) return item;
+  const a = mats?.assets?.find((x) => x.id === id);
+  return a ? { assetId: a.id, name: a.name, kind: a.kind, index: null } : undefined;
+}
 export const placed = (m: Pick<MaterialView, "assetId" | "name" | "kind">): PlacedMaterial =>
   ({ assetId: m.assetId, name: m.name, kind: m.kind === "video" || m.kind === "image" || m.kind === "audio" ? m.kind : undefined });
 

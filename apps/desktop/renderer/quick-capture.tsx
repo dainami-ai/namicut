@@ -150,29 +150,32 @@ export function QuickCapture({ capturing, onError }: { capturing: boolean; onErr
         <span className="qc-sep" />
         {modeButton("display", "Display")}{modeButton("window", "Window")}{modeButton("area", "Area")}
         <span className="qc-sep" />
-        <button className={"qc-tog" + (mic ? " on" : "")} aria-pressed={mic} aria-haspopup={mic ? "menu" : undefined}
-          onClick={(e) => (mic ? setMenu({ which: "mic", anchor: e.currentTarget }) : setMicOn(true))}><Icon name="mic" />Mic</button>
+        <button className={"qc-tog" + (mic ? " on" : "")} aria-pressed={mic} aria-haspopup="menu"
+          onClick={(e) => setMenu({ which: "mic", anchor: e.currentTarget })}><Icon name="mic" />Mic</button>
         <button className={"qc-tog" + (sound ? " on" : "")} aria-pressed={sound} onClick={() => setSound(!sound)}><Icon name="sound" />Sound</button>
-        <button className={"qc-tog" + (cameraId ? " on" : "")} aria-pressed={!!cameraId} aria-haspopup={cameraId ? "menu" : undefined} disabled={!sources?.cameras?.length}
-          onClick={(e) => (cameraId ? setMenu({ which: "camera", anchor: e.currentTarget }) : setCameraId(sources.cameras[0].id))}><Icon name="camera" />Camera</button>
+        <button className={"qc-tog" + (cameraId ? " on" : "")} aria-pressed={!!cameraId} aria-haspopup="menu" disabled={!sources?.cameras?.length}
+          onClick={(e) => setMenu({ which: "camera", anchor: e.currentTarget })}><Icon name="camera" />Camera</button>
         <span className="qc-sep" />
         <button className="qc-go" disabled={!selection || picking} onClick={() => void record()}><i aria-hidden />Record</button>
       </div>
       {cameraId && <img className="qc-cam" ref={bubble} alt="" aria-hidden />}
       {menu && (
         <Menu anchor={menu.anchor} onClose={() => setMenu(null)}>
-          {menu.which === "mic" && <button role="menuitemradio" aria-checked={!micId} onClick={() => { setMicId(""); write(MIC_KEY + "Id", ""); }}><span>System default</span>{!micId && <span className="page-menu-key">✓</span>}</button>}
+          {/* Choosing a device turns the toggle on; Turn off shows only while it is on. */}
+          {menu.which === "mic" && <button role="menuitemradio" aria-checked={mic && !micId} onClick={() => { setMicId(""); write(MIC_KEY + "Id", ""); setMicOn(true); setMenu(null); }}><span>System default</span>{mic && !micId && <span className="page-menu-key">✓</span>}</button>}
           {devices.map((d: any) => {
-            const on = menu.which === "mic" ? micId === d.id : cameraId === d.id;
+            const on = menu.which === "mic" ? mic && micId === d.id : cameraId === d.id;
             return (
               <button key={d.id} role="menuitemradio" aria-checked={on}
-                onClick={() => (menu.which === "mic" ? (setMicId(d.id), write(MIC_KEY + "Id", d.id)) : setCameraId(d.id))}>
+                onClick={() => { if (menu.which === "mic") { setMicId(d.id); write(MIC_KEY + "Id", d.id); setMicOn(true); } else setCameraId(d.id); setMenu(null); }}>
                 <span>{d.name}</span>{on && <span className="page-menu-key">✓</span>}
               </button>
             );
           })}
-          <hr />
-          <button role="menuitem" onClick={() => (menu.which === "mic" ? setMicOn(false) : setCameraId(""))}>Turn off</button>
+          {(menu.which === "mic" ? mic : !!cameraId) && <>
+            <hr />
+            <button role="menuitem" onClick={() => { if (menu.which === "mic") setMicOn(false); else setCameraId(""); setMenu(null); }}>Turn off</button>
+          </>}
         </Menu>
       )}
     </>,
