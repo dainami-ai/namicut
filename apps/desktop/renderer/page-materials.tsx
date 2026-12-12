@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { firstCutInstruction } from "../../../packages/project-core/first-cut";
-import { usePopup } from "./page-blocks";
 import { PartProgressSection, type PartsController } from "./page-parts";
-import type { MaterialsView, MaterialView, Copy, FilmView } from "../materials-service";
+import type { MaterialsView, Copy } from "../materials-service";
 import type { PartsView } from "../parts-service";
 import type { IndexStatus } from "../source-indexer";
 
@@ -15,10 +14,6 @@ export function length(us = 0) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
 }
 const gb = (b = 0) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
-function total(us: number) {
-  const m = Math.round(us / 6e7);
-  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.max(1, m)} min`;
-}
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** One project's film and materials, kept current from the app's events (no file watching). */
@@ -109,7 +104,7 @@ export function useParts(projectId: string, revision: number) {
   return { view, matching, error, setError, match, refresh };
 }
 
-/** Top of the Page: Filmed video card, match summary (when matched), then the Materials tray. */
+/** Top of the Page: Filmed video card and match summary (when matched). Materials live in the right column. */
 export function PageSources({ projectId, projectName, revision, busy, onRecord, parts, matching, matchError, onMatch, onPlaySource, edit, onOpenEditor }: {
   projectId: string;
   projectName: string;
@@ -134,7 +129,6 @@ export function PageSources({ projectId, projectName, revision, busy, onRecord, 
     <div className="page-sources">
       <FilmCard projectId={projectId} projectName={projectName} view={view} busy={busy} onRecord={onRecord} run={run} matched={matched} matching={!!matching} onMatch={onMatch} edit={edit} onOpenEditor={onOpenEditor} />
       {matched && parts && <MatchSummary parts={parts} onPlaySource={onPlaySource} />}
-      <MaterialsTray view={view} run={run} setError={setError} picksCount={edit?.view?.progress.picksCount ?? 0} />
       {shownError && <p className="page-source-error" role="alert">{shownError}</p>}
     </div>
   );
@@ -316,109 +310,6 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
           {matching ? "Matching…" : matched ? "Match again" : "Match page to video"}
         </button>
       </div>
-    </section>
-  );
-}
-
-function indexLine(s: IndexStatus | null, missing?: boolean) {
-  if (missing) return { text: "File missing", bad: true };
-  if (!s || s.state === "queued") return { text: "Waiting to index" };
-  if (s.state === "failed") return { text: "Couldn't index: " + (s.error || "unknown error"), bad: true };
-  if (s.state === "ready") return { text: `Searchable · ${(s.frames ?? 0).toLocaleString("en-US")} frames` };
-  const what = s.stage === "speech" ? "transcribing speech" : s.stage === "text" ? "reading text" : "reading frames";
-  return { text: `Indexing · ${what}${s.percent !== undefined ? ` ${s.percent} %` : ""}`, busy: true };
-}
-
-function RowMenu({ onRemove, onRetry, onClose }: { onRemove: () => void; onRetry?: () => void; onClose: () => void }) {
-  const ref = usePopup(true, onClose);
-  return (
-    <div className="page-popup page-material-menu" ref={ref} role="menu">
-      {onRetry && <button role="menuitem" onClick={() => { onClose(); onRetry(); }}><span>Index again</span></button>}
-      <button role="menuitem" onClick={() => { onClose(); onRemove(); }}><span>Remove from Materials</span></button>
-    </div>
-  );
-}
-function MaterialRow({ item, run }: { item: MaterialView; run: (m: string, a?: any) => Promise<any> }) {
-  const [menu, setMenu] = useState(false);
-  const line = indexLine(item.index, item.missing);
-  return (
-    <li className="page-material">
-      {item.missing ? <span className="page-material-thumb" /> : <Poster id={item.assetId} kind={item.kind} className="page-material-thumb" />}
-      <div className="page-material-text">
-        <span className="page-material-name" title={item.name}>{item.name}</span>
-        <small className={line.bad ? "page-source-bad" : undefined}>{line.text}</small>
-        {line.busy && <Bar value={item.index?.percent} />}
-      </div>
-      {item.kind !== "image" && item.duration ? <span className="page-material-length">{length(item.duration)}</span> : null}
-      <span className="page-material-more-wrap">
-        <button className="page-material-more" aria-label={`More for ${item.name}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
-        {menu && (
-          <RowMenu
-            onClose={() => setMenu(false)}
-            onRemove={() => void run("materialsRemove", { assetId: item.assetId })}
-            onRetry={item.index?.state === "failed" || item.index?.state === "ready" ? () => void run("materialsRetry", { assetId: item.assetId }) : undefined}
-          />
-        )}
-      </span>
-    </li>
-  );
-}
-export function CopyRow({ copy, run }: { copy: Copy; run: (m: string, a?: any) => Promise<any> }) {
-  return (
-    <li className="page-material">
-      <span className="page-material-thumb" />
-      <div className="page-material-text">
-        <span className="page-material-name" title={copy.name}>{copy.name}</span>
-        <small className={copy.error ? "page-source-bad" : undefined}>{copy.error ? `Couldn't copy it: ${copy.error}` : `Copying · ${gb(copy.bytes)} of ${gb(copy.total)}`}</small>
-        {!copy.error && <Bar value={copy.total ? (copy.bytes / copy.total) * 100 : undefined} />}
-      </div>
-      {copy.error && <button className="page-material-dismiss" onClick={() => void run("materialsDismiss", { copyId: copy.id })}>Dismiss</button>}
-    </li>
-  );
-}
-
-function MaterialsTray({ view, run, setError, picksCount = 0 }: { view: MaterialsView | null; run: (m: string, a?: any) => Promise<any>; setError: (s: string) => void; picksCount?: number }) {
-  const [over, setOver] = useState(false);
-  const items = view?.items ?? [], copies = view?.copying.filter((c) => c.kind === "material") ?? [];
-  const videos = items.filter((i) => !i.missing && i.kind !== "image"), images = items.filter((i) => i.kind === "image");
-  const summary = [
-    videos.length ? plural(videos.length, "recording", "recordings") : "",
-    images.length ? plural(images.length, "image", "images") : "",
-    videos.length ? total(videos.reduce((s, i) => s + (i.duration ?? 0), 0)) : "",
-  ].filter(Boolean).join(" · ");
-  const files = (e: React.DragEvent) => [...e.dataTransfer.types].includes("Files");
-  return (
-    <section
-      className={"page-source-card page-materials" + (over ? " page-materials-over" : "")}
-      aria-label="Materials"
-      onDragOver={(e) => { if (!files(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; setOver(true); }}
-      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }}
-      onDrop={(e) => {
-        if (!files(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setOver(false);
-        const paths = [...e.dataTransfer.files].map((f) => window.nami.pathFor?.(f) || "").filter(Boolean);
-        if (!paths.length) { setError("Drop files from Finder, or use Add files."); return; }
-        void run("materialsAdd", { files: paths });
-      }}
-    >
-      <header className="page-materials-head">
-        <h3>Materials</h3>
-        {summary && <span className="page-materials-summary">{summary}</span>}
-        <button className="page-materials-add" disabled={!view} onClick={() => void run("materialsAdd")}>+ Add files</button>
-      </header>
-      {items.length || copies.length ? (
-        <>
-          <ul className="page-materials-grid">
-            {items.map((it) => <MaterialRow key={it.assetId} item={it} run={run} />)}
-            {copies.map((c) => <CopyRow key={c.id} copy={c} run={run} />)}
-          </ul>
-          {picksCount > 0 && <p className="page-materials-foot">{plural(picksCount, "moment", "moments")} picked</p>}
-        </>
-      ) : (
-        <p className="page-materials-empty">Drop files here.</p>
-      )}
     </section>
   );
 }

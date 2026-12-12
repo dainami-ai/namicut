@@ -1,0 +1,585 @@
+/*
+ * The Materials list (Page right column and Edit → Media → Materials).
+ * Same sizes in both places: 28 px tools, 24 px chips and card buttons, two columns of 16:9 cards.
+ */
+.mat-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+.mat-panel.is-over {
+  outline: 2px dashed #ef646199;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.mat-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.mat-panel.mat-panel .mat-tools input,
+.media-pool.media-pool .film-tools input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 28px;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: 7px;
+}
+.mat-panel.mat-panel button.mat-tool,
+.media-pool .film-tools button.mat-tool {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 0;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1;
+}
+.mat-panel.mat-panel button.mat-rec span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--coral, #ef6461);
+}
+.mat-chips {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.mat-panel.mat-panel .mat-chips button {
+  height: 24px;
+  min-height: 24px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  background: #2b2b2b;
+  border: 1px solid #ffffff12;
+  color: #cfcfcf;
+}
+.mat-panel.mat-panel .mat-chips button:hover:not(:disabled) {
+  background: #363636;
+  color: #fff;
+}
+.mat-panel.mat-panel .mat-chips button[aria-pressed="true"] {
+  background: #f0f0f0;
+  border-color: #f0f0f0;
+  color: #1b1b1b;
+}
+.mat-panel.mat-panel .mat-chips button.mat-chip-end {
+  margin-left: auto;
+}
+.mat-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+  scrollbar-width: thin;
+}
+.mat-card {
+  position: relative;
+  min-width: 0;
+  cursor: grab;
+}
+.mat-card.is-dragging {
+  opacity: 0.4;
+}
+.mat-card.is-copy {
+  cursor: default;
+}
+.mat-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #1a1a1a;
+  border: 1px solid #ffffff10;
+  display: grid;
+  place-items: center;
+}
+.mat-thumb :is(img, video):not(.mat-face) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.mat-thumb-audio {
+  color: #9a9a9a;
+  font-size: 18px;
+}
+.mat-thumb-status {
+  font-size: 10px;
+  color: #b9b9b9;
+  padding: 0 6px;
+  text-align: center;
+}
+.mat-dot {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7fd27f;
+  box-shadow: 0 0 0 2px #0007;
+}
+.mat-face {
+  position: absolute;
+  left: 4px;
+  bottom: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid #fff8;
+  pointer-events: none;
+}
+.mat-len {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #000b;
+  color: #fff;
+  font-size: 9.5px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.mat-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #0008;
+}
+.mat-bar span {
+  display: block;
+  height: 100%;
+  background: #ceb968;
+}
+.mat-name {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  margin-top: 2px;
+  min-width: 0;
+}
+.mat-name > span {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: #eee;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mat-panel.mat-panel .mat-name input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  min-height: 22px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  font-size: 11px;
+  border-radius: 5px;
+}
+.mat-panel.mat-panel button.mat-more,
+.film-row.film-row button.mat-more {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #aaa;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0;
+}
+.mat-card:hover .mat-more,
+.mat-card.is-menu .mat-more,
+.mat-panel.mat-panel button.mat-more:focus-visible {
+  opacity: 1;
+}
+.mat-empty {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: #8a8a8a;
+}
+/* Menus hug their content; drawn on top of everything next to their button. */
+.page-popup.mat-menu {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  min-width: 0;
+}
+.page-popup.mat-menu button {
+  justify-content: flex-start;
+  padding-right: 14px;
+}
+.page-popup.mat-menu button.mat-danger {
+  color: #ff8a80;
+}
+/* Details and Clean up */
+.modal.mat-dialog {
+  width: min(420px, calc(100vw - 40px));
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: #262626;
+  font-size: 13px;
+  color: #ddd;
+}
+.mat-dialog h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.mat-kv {
+  display: grid;
+  grid-template-columns: 106px minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  line-height: 1.5;
+}
+.mat-kv dt {
+  color: #a8a8a8;
+}
+.mat-kv dd {
+  margin: 0;
+  color: #eee;
+  overflow-wrap: anywhere;
+}
+.mat-clean-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  border-bottom: 1px solid #ffffff10;
+}
+.mat-clean-row small {
+  color: #cfcfcf;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.mat-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.mat-dialog-actions button {
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 12.5px;
+}
+.mat-error {
+  color: #ff8a80;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+.mat-dialog-actions button.primary {
+  background: #ef6461;
+  border-color: #ef6461;
+  color: #20100f;
+  font-weight: 600;
+}
+.mat-dialog-actions button.primary:hover:not(:disabled) {
+  background: #ff8580;
+  color: #20100f;
+}
+
+/* ---------- Page right column: one card, two tabs (Materials | Details) ---------- */
+.page-details.page-side.is-materials {
+  gap: 10px;
+  overflow: hidden;
+}
+.page-side.is-materials > .mat-panel {
+  flex: 1 1 auto;
+}
+.page-details.is-drawer-card.is-materials {
+  height: 100%;
+}
+.page-details-head.page-side-head {
+  align-items: center;
+  min-height: 30px;
+  margin-top: -4px;
+  border-bottom: 1px solid #ffffff10;
+}
+.page-side-tabs {
+  display: flex;
+  align-self: stretch;
+  gap: 2px;
+  min-width: 0;
+}
+.page-side-tabs button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: #a9a9a9;
+  font-size: 12px;
+  font-weight: 550;
+}
+.page-side-tabs button:first-child {
+  padding-left: 2px;
+}
+.page-side-tabs button:hover:not(:disabled) {
+  background: transparent;
+  color: #e6e6e6;
+}
+.page-side-tabs button[aria-selected="true"] {
+  color: #f2f2f2;
+  border-bottom-color: #ceb968;
+}
+.page-side-tabs small {
+  margin-left: 5px;
+  color: #8a8a8a;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* ---------- Edit → Media: Film | Materials ---------- */
+.pc-panel.media-panel > .pc-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 12px;
+}
+.pc-panel.media-panel .pc-fields {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.editor-theme .media-panel .media-pool {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.media-pool > .mat-panel {
+  flex: 1 1 auto;
+}
+.media-tabs {
+  display: flex;
+  flex: none;
+  border-bottom: 1px solid #ffffff10;
+}
+.editor-theme .pc-fields .media-tabs button {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #bdbdbd;
+  font-size: 12px;
+}
+.editor-theme .pc-fields .media-tabs button:hover:not(:disabled) {
+  background: transparent;
+  color: #fff;
+}
+.editor-theme .pc-fields .media-tabs button[aria-selected="true"] {
+  color: #f2f2f2;
+  border-bottom-color: #ceb968;
+}
+.media-tabs small {
+  margin-left: 5px;
+  color: #8a8a8a;
+  font-size: 10.5px;
+}
+.media-pool .film-tools {
+  position: relative;
+}
+.film-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.film-group {
+  margin: 10px 0 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #8a8a8a;
+}
+.film-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+  border-radius: 7px;
+  background: #2a2a2a;
+  border: 1px solid #ffffff0f;
+}
+.film-row.is-selected {
+  border-color: #ddbd7180;
+}
+.editor-theme .pc-fields .film-row button.film-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  height: auto;
+  min-height: 52px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.film-row-thumb {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 40px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #1a1a1a;
+  display: grid;
+  place-items: center;
+}
+.film-row-thumb :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.film-row-thumb .c {
+  inset: auto 5% 7% auto;
+  width: 28%;
+  height: 38%;
+  border-radius: 3px;
+}
+.film-row-missing {
+  font-size: 9.5px;
+  color: #b9b9b9;
+}
+.film-row-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.film-row-text b {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #eee;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.film-row-text small {
+  font-size: 10.5px;
+  color: #9a9a9a;
+}
+.editor-theme .pc-fields .film-row button.film-row-more {
+  margin-right: 4px;
+}
+.film-row:hover .film-row-more {
+  opacity: 1;
+}
+.editor-theme .media-panel .pool-details {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.mat-panel.mat-panel button.mat-more:hover:not(:disabled),
+.film-row.film-row button.mat-more:hover:not(:disabled) {
+  background: #ffffff14;
+  color: #fff;
+}
+
+/* Drag to timeline: where the card will land. */
+.timeline-drop-ghost {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  z-index: 3;
+  border-radius: 5px;
+  background: #ef646155;
+  border: 1px solid #ef6461;
+  pointer-events: none;
+}
+
+/* The editor's panel rules size every button (30 px, 6/9 px padding) and input (32 px); Media keeps the shared sizes. */
+.editor-theme .inspector .media-pool :is(.mat-tools, .film-tools) input {
+  min-height: 0 !important;
+  height: 28px;
+  padding: 0 9px !important;
+  font-size: 11.5px !important;
+}
+.editor-theme .inspector .media-pool :is(.mat-tools, .film-tools) button.mat-tool {
+  min-height: 0 !important;
+  padding: 0 !important;
+  font-size: 13px !important;
+}
+.editor-theme .inspector .media-pool .mat-chips button {
+  min-height: 0 !important;
+  padding: 0 6px !important;
+  font-size: 10px !important;
+}
+.editor-theme .inspector .media-pool button.mat-more {
+  min-height: 0 !important;
+  padding: 0 !important;
+  font-size: 13px !important;
+}
+.editor-theme .inspector .media-pool .mat-name input {
+  min-height: 0 !important;
+  padding: 0 5px !important;
+  font-size: 11px !important;
+}
+.editor-theme .inspector .media-pool .media-tabs button {
+  min-height: 0 !important;
+  padding: 0 !important;
+  font-size: 12px !important;
+}
+.editor-theme .inspector .media-pool .film-row button.film-row-main {
+  min-height: 52px !important;
+  padding: 6px !important;
+}
+/* The Materials card ends 20 px above the bottom; match the page padding so a short Page gets no scrollbar (no 6 px jump between tabs). */
+.project-home:has(.page-side.is-materials:not(.is-drawer-card)) {
+  padding-bottom: 20px;
+}
