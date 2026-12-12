@@ -351,6 +351,7 @@ const materials = new MaterialsService({
     return r.canceled ? null : r.filePaths;
   },
   transcribe: transcribeAsset,
+  trash: (file) => shell.trashItem(file),
   replace: async (view, oldAssetId, file, pickedInApp) => {
     if (pickedInApp && view.project!.assets.find((a) => a.id === oldAssetId)?.linked)
       await grantAssetRoot(view.root, file, true);
@@ -1270,6 +1271,15 @@ async function dispatch(
     case "materialsRemove":
       if (agent) throw new Error("Not available to agents");
       return materials.remove(String(a.projectId || ""), String(a.assetId || ""));
+    case "materialsRename":
+      if (agent) throw new Error("Not available to agents");
+      return materials.rename(String(a.projectId || ""), String(a.assetId || ""), String(a.name ?? ""));
+    case "cleanupPlan":
+      if (agent) throw new Error("Not available to agents");
+      return materials.cleanupPlan(String(a.projectId || ""));
+    case "cleanup":
+      if (agent) throw new Error("Not available to agents");
+      return materials.cleanup(String(a.projectId || ""));
     case "materialsRetry":
       if (agent) throw new Error("Not available to agents");
       return materials.retry(String(a.projectId || ""), String(a.assetId || ""));
@@ -2219,7 +2229,9 @@ async function dispatch(
       return value;
     }
     case "state":
-      return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : []};
+      return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : [],
+        // Agents see the same buckets as Media: Film, Materials (used or not, who added them), app files unlisted.
+        ...(agent && store.project ? { media: await materials.summary(store).catch(() => undefined) } : {})};
     case "cursorTracks": {
       // Cursor data per screen recording, cleaned once per file version, for the editor to draw.
       const p = store.project;
@@ -2309,6 +2321,8 @@ async function dispatch(
       const replacements=[];
       for (const c of checks) replacements.push({from:c.assetId,asset:await store.readMedia(c.path,{trusted:!agent,mode:p.assets.find(v=>v.id===c.assetId)!.linked?"linked":"copy"})});
       await store.commit({type:"replaceMedia",replacements,transcript:a.transcript ?? "carry"},a.revision,{projectId:p.id,directory});
+      // Same Materials card, same cuts: the entry now uses the new file; the old one is left for Clean up.
+      await materials.swapped(store,replacements.map(r=>({from:r.from,to:r.asset.id}))).catch(e=>console.warn("[materials] swap",e));
       return state(store);
     }
     case "inspectFrame": {
@@ -2536,10 +2550,11 @@ async function dispatch(
       await job(store, "Importing media…", () =>
         store.importFiles(files, a.revision, { trusted: !agent, mode:a.mode, ...placement }),
       );
-      if (!agent && store.project) {
+      if (store.project) {
         const addedIds = store.project.assets.map((x) => x.id).filter((id) => !beforeIds.has(id));
-        const autoIds = cameraImportSpeechAssets(store.project, addedIds);
-        void maybeAutoTranscribe(store.project.id, autoIds);
+        // Imported media is a Material (agents' files too, with their name in Details).
+        await materials.addImported(store, addedIds, agent ? ctx.client || "Agent" : "user").catch((e) => console.warn("[materials] import", e));
+        if (!agent) void maybeAutoTranscribe(store.project.id, cameraImportSpeechAssets(store.project, addedIds));
       }
       return state(store);
     }
@@ -2623,7 +2638,7 @@ async function dispatch(
     case "projectContext": {
       const project=store.project;
       if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
-      return readProjectContext(project,store.directory);
+      return {...await readProjectContext(project,store.directory),media:await materials.summary(store).catch(()=>undefined)};
     }
     case "selectGuidance": {
       ensureIdle(store,agent);

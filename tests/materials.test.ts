@@ -42,8 +42,8 @@ test("materials: film, add and remove round-trip through disk; duplicates are ig
 test("materials: limits and bad input are refused with a plain reason", () => {
   const many = Array.from({ length: MATERIALS_LIMIT }, (_, i) => "m" + i);
   const full = applyMaterialsOps(emptyMaterials(), [{ op: "add", assetIds: many }]);
-  assert.equal(full.materials.length, 200);
-  assert.throws(() => applyMaterialsOps(full, [{ op: "add", assetIds: ["one-more"] }]), /200/);
+  assert.equal(full.materials.length, 1000);
+  assert.throws(() => applyMaterialsOps(full, [{ op: "add", assetIds: ["one-more"] }]), /1000/);
   assert.throws(() => applyMaterialsOps(emptyMaterials(), [{ op: "add", assetIds: ["../x"] }]), /asset id/i);
   assert.throws(() => applyMaterialsOps(emptyMaterials(), [{ op: "nope" } as any]), /Unknown/);
   const withFilm = applyMaterialsOps(emptyMaterials(), [{ op: "film", assetId: "f" }]);

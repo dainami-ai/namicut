@@ -8,19 +8,38 @@ import type { Project, Take } from "./index";
  * Kept in `materials.nami.json` beside the Page, so adding them never changes the Page file.
  * Items are asset ids of the project; the files themselves are ordinary imported assets.
  */
+export type MaterialEntry = {
+  assetId: string;
+  addedAt: string;
+  /** Who added it: "user", "recorded" (recorded in NamiCut) or the agent's name. Absent on older entries. */
+  by?: string;
+  /** The user's name for it (Rename). The file and the asset keep theirs. */
+  name?: string;
+  /** Files this entry used before a swap (oldest first). Shown again if the swap is undone. */
+  was?: string[];
+  /** Files recorded with it (camera, microphone) that go on the timeline with it as one linked set. */
+  with?: string[];
+};
 export type Materials = {
   schemaVersion: 1;
   version: number;
   updatedAt: string;
   film: { assetId: string } | null;
-  materials: { assetId: string; addedAt: string }[];
+  materials: MaterialEntry[];
+  /** Set once older imported files have been sorted into Materials (see media-buckets). */
+  sorted?: 1;
 };
 export type MaterialsOp =
   | { op: "film"; assetId: string | null }
-  | { op: "add"; assetIds: string[] }
-  | { op: "remove"; assetId: string };
+  | { op: "add"; assetIds: string[]; by?: string; with?: Record<string, string[]> }
+  | { op: "remove"; assetId: string }
+  | { op: "rename"; assetId: string; name: string }
+  /** A file was swapped under the edit (replaceMedia): the same entry now uses `to`. */
+  | { op: "swap"; from: string; to: string }
+  /** The one-time sort of older imported files is done; `was` lists the files each kept entry replaced. */
+  | { op: "sorted"; was?: Record<string, string[]> };
 
-export const MATERIALS_LIMIT = 200;
+export const MATERIALS_LIMIT = 1000;
 const FILE = "materials.nami.json";
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -38,13 +57,22 @@ export function validateMaterials(v: any): Materials {
   if (!Number.isSafeInteger(v.version) || v.version < 0) throw new Error("Invalid materials file");
   if (!Array.isArray(v.materials) || v.materials.length > MATERIALS_LIMIT) throw new Error("Invalid materials file");
   const film = v.film == null ? null : { assetId: assetId(v.film.assetId) };
-  const materials = v.materials.map((m: any) => ({ assetId: assetId(m?.assetId), addedAt: typeof m?.addedAt === "string" ? m.addedAt : "" }));
-  if (new Set(materials.map((m: { assetId: string }) => m.assetId)).size !== materials.length) throw new Error("Invalid materials file");
-  return { schemaVersion: 1, version: v.version, updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : "", film, materials };
+  const ids = (x: unknown) => (Array.isArray(x) && x.length ? x.slice(-100).map(assetId) : undefined);
+  const materials: MaterialEntry[] = v.materials.map((m: any) => {
+    const entry: MaterialEntry = { assetId: assetId(m?.assetId), addedAt: typeof m?.addedAt === "string" ? m.addedAt : "" };
+    if (typeof m?.by === "string" && m.by.trim()) entry.by = m.by.trim().slice(0, 80);
+    if (typeof m?.name === "string" && m.name.trim()) entry.name = m.name.trim().slice(0, 200);
+    const was = ids(m?.was), with_ = ids(m?.with);
+    if (was) entry.was = was;
+    if (with_) entry.with = with_;
+    return entry;
+  });
+  if (new Set(materials.map((m) => m.assetId)).size !== materials.length) throw new Error("Invalid materials file");
+  return { schemaVersion: 1, version: v.version, updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : "", film, materials, ...(v.sorted === 1 ? { sorted: 1 as const } : {}) };
 }
 /** Applies edits in order. Adding something already listed does nothing; the film is never also a material. */
 export function applyMaterialsOps(m: Materials, ops: MaterialsOp[], now = new Date().toISOString()): Materials {
-  let next: Materials = { ...m, film: m.film && { ...m.film }, materials: [...m.materials] };
+  let next: Materials = { ...m, film: m.film && { ...m.film }, materials: m.materials.map((x) => ({ ...x })) };
   for (const op of ops) {
     if (op?.op === "film") {
       const id = op.assetId === null ? null : assetId(op.assetId);
@@ -57,11 +85,34 @@ export function applyMaterialsOps(m: Materials, ops: MaterialsOp[], now = new Da
         if (next.film?.assetId === id) throw new Error("That file is the filmed video. Replace the filmed video instead.");
         if (next.materials.some((x) => x.assetId === id)) continue;
         if (next.materials.length >= MATERIALS_LIMIT) throw new Error(`Materials hold up to ${MATERIALS_LIMIT} files`);
-        next.materials.push({ assetId: id, addedAt: now });
+        const with_ = op.with?.[id]?.map(assetId);
+        next.materials.push({ assetId: id, addedAt: now, ...(op.by ? { by: op.by } : {}), ...(with_?.length ? { with: with_ } : {}) });
       }
     } else if (op?.op === "remove") {
       const id = assetId(op.assetId);
       next.materials = next.materials.filter((x) => x.assetId !== id);
+    } else if (op?.op === "rename") {
+      const id = assetId(op.assetId), entry = next.materials.find((x) => x.assetId === id);
+      if (!entry) throw new Error("That file isn't in Materials");
+      const name = String(op.name ?? "").trim();
+      if (name) entry.name = name.slice(0, 200);
+      else delete entry.name;
+    } else if (op?.op === "swap") {
+      const from = assetId(op.from), to = assetId(op.to);
+      if (next.film?.assetId === from) next.film = { assetId: to };
+      for (const x of next.materials) {
+        if (x.assetId === from) {
+          x.was = [...(x.was ?? []).filter((w) => w !== to), from].slice(-100);
+          x.assetId = to;
+        }
+        if (x.with?.includes(from)) x.with = x.with.map((w) => (w === from ? to : w));
+      }
+    } else if (op?.op === "sorted") {
+      next.sorted = 1;
+      for (const [id, ids] of Object.entries(op.was ?? {})) {
+        const entry = next.materials.find((x) => x.assetId === id);
+        if (entry) entry.was = [...new Set([...(entry.was ?? []), ...ids.map(assetId)])].slice(-100);
+      }
     } else throw new Error(`Unknown materials edit: ${String((op as any)?.op)}`);
   }
   return validateMaterials(next);

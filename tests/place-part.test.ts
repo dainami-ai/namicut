@@ -220,6 +220,7 @@ test("film camera role: import with trackId camera, useSuggested, and filmToCame
     pick: async () => null,
     transcribe: async () => {},
     replace: async () => "",
+    trash: async () => {},
   });
 
   // useSuggested ("Use the recording on the timeline") moves it to Camera in 1 undoable step.

@@ -1,6 +1,8 @@
 import { promises as fs } from "node:fs";
-import { uid, type Asset } from "../../packages/project-core/index";
-import { readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials } from "../../packages/project-core/materials";
+import path from "node:path";
+import { uid, type Asset, type Project } from "../../packages/project-core/index";
+import { readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials, type MaterialEntry } from "../../packages/project-core/materials";
+import { appKind, classifyMedia, filmIds, sortOlderMedia } from "../../packages/project-core/media-buckets";
 import { searchIndexes, normalize, type SourceIndex } from "../../packages/project-core/source-index";
 import { binary, run, type ProjectStore } from "../../packages/project-core/store";
 import { checkFramesArgs, sourceFrames } from "./source-frames";
@@ -12,6 +14,14 @@ export type FilmJob = { state: "transcribing" | "failed"; message: string; perce
 export type MaterialView = {
   assetId: string; name: string; kind?: Asset["kind"]; duration?: number; width?: number; height?: number;
   missing?: boolean; index: IndexStatus | null;
+  /** On the timeline. */
+  used?: boolean;
+  /** "user", "recorded" or an agent's name (Details → Added by). */
+  by?: string; addedAt?: string; bytes?: number;
+  /** Files recorded with it (camera, microphone) that drop with it as one linked set. */
+  with?: string[];
+  /** One of `with` is a camera video: the card shows a small face. */
+  camera?: boolean;
 };
 export type FilmView = {
   assetId: string; name: string; duration: number; width?: number; height?: number; fps?: number; bytes?: number;
@@ -33,6 +43,8 @@ type Deps = {
   transcribe: (view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void) => Promise<void>;
   /** Swaps the media under the edit (Replace footage); returns the new asset id. */
   replace: (view: ProjectStore, oldAssetId: string, file: string, pickedInApp: boolean) => Promise<string>;
+  /** Moves a file or folder to the Trash. */
+  trash: (file: string) => Promise<void>;
 };
 
 const fpsCache = new Map<string, number>();
@@ -51,18 +63,45 @@ export class MaterialsService {
     return { projectId: view.project!.id, directory: view.directory, file, asset: { id: asset.id, name: asset.name, kind: asset.kind as "video" | "audio" | "image", duration: asset.duration, hasAudio: asset.hasAudio } };
   }
 
+  /** Materials as stored, after the one-time sort of an older project's imported files. */
+  private async listed(view: ProjectStore): Promise<Materials> {
+    const m = await readMaterials(view.directory);
+    if (m.sorted) return m;
+    const s = sortOlderMedia(view.project!, m);
+    const next = await updateMaterials(view.directory, [{ op: "add", assetIds: s.add }, { op: "sorted", was: s.was }]);
+    if (s.add.length) console.log(`[materials] ${view.project!.id}: sorted ${s.add.length} imported files into Materials`);
+    return next;
+  }
+  /** The asset an entry shows: its file, or (after an undone swap) the newest earlier file still in the project. */
+  private static resolve(p: Pick<Project, "assets">, entry: MaterialEntry) {
+    for (const id of [entry.assetId, ...[...(entry.was ?? [])].reverse()]) {
+      const asset = p.assets.find((a) => a.id === id);
+      if (asset) return asset;
+    }
+    return undefined;
+  }
+
   async view(projectId: string): Promise<MaterialsView> {
     const view = await this.d.viewFor(projectId);
-    const p = view.project!, m = await readMaterials(view.directory);
+    const p = view.project!, m = await this.listed(view);
+    const used = new Set(p.clips.map((c) => c.assetId));
     const items: MaterialView[] = [];
-    for (const { assetId } of m.materials) {
-      const asset = p.assets.find((a) => a.id === assetId);
-      if (!asset) { items.push({ assetId, name: "Missing file", missing: true, index: null }); continue; }
+    for (const entry of m.materials) {
+      const asset = MaterialsService.resolve(p, entry);
+      const meta = { addedAt: entry.addedAt, ...(entry.by ? { by: entry.by } : {}) };
+      if (!asset) { items.push({ assetId: entry.assetId, name: entry.name || "Missing file", missing: true, index: null, ...meta }); continue; }
+      const assetId = asset.id;
       const file = await view.assetPath(assetId).catch(() => null);
-      const base = { assetId, name: asset.name, kind: asset.kind, duration: asset.duration, width: asset.width, height: asset.height };
-      if (!file || !(await fs.stat(file).then(() => true, () => false))) { items.push({ ...base, missing: true, index: null }); continue; }
+      const stat = file ? await fs.stat(file).catch(() => null) : null;
+      const with_ = entry.with?.filter((id) => p.assets.some((a) => a.id === id));
+      const base: MaterialView = {
+        assetId, name: entry.name || displayName(asset), kind: asset.kind, duration: asset.duration, width: asset.width, height: asset.height,
+        index: null, ...meta, ...(stat ? { bytes: stat.size } : {}), ...(used.has(assetId) ? { used: true } : {}),
+        ...(with_?.length ? { with: with_, camera: with_.some((id) => { const a = p.assets.find((x) => x.id === id); return a?.kind === "video" && /camera/i.test(a.name); }) } : {}),
+      };
+      if (!stat) { items.push({ ...base, missing: true }); continue; }
       // A missing or outdated index (for example after .cache was deleted) is rebuilt.
-      items.push({ ...base, index: await this.d.indexer.ensure(this.job(view, asset, file)) });
+      items.push({ ...base, index: await this.d.indexer.ensure(this.job(view, asset, file!)) });
     }
     const suggestion = suggestedFilm(view.project!, m);
     return {
@@ -127,7 +166,7 @@ export class MaterialsService {
   }
 
   /** Adds materials (picker when no files). Copies run in the background; the tray follows events. */
-  async add(projectId: string, files?: string[]) {
+  async add(projectId: string, files?: string[], by = "user") {
     const view = await this.d.viewFor(projectId);
     const chosen = files?.length ? files : await this.d.pick("Add materials (NamiCut keeps a copy)", true, "material");
     if (!chosen?.length) return { started: 0 };
@@ -136,7 +175,7 @@ export class MaterialsService {
       for (const file of chosen) {
         try {
           const asset = await this.importOne(view, file, "material", false);
-          await updateMaterials(view.directory, [{ op: "add", assetIds: [asset.id] }]);
+          await updateMaterials(view.directory, [{ op: "add", assetIds: [asset.id], by }]);
           this.changed(projectId);
           const path = await view.assetPath(asset.id);
           await this.d.indexer.ensure(this.job(view, asset, path));
@@ -145,6 +184,93 @@ export class MaterialsService {
     })();
     return { started: chosen.length };
   }
+  /** Files the editor or an agent imported: they are Materials too (takes and app files are not). */
+  async addImported(view: ProjectStore, assetIds: string[], by: string) {
+    const p = view.project!;
+    const m = await this.listed(view);
+    const film = filmIds(p, m, false), listed = new Set(m.materials.map((x) => x.assetId));
+    const ids = assetIds.filter((id) => { const a = p.assets.find((x) => x.id === id); return a && !appKind(p, a) && !film.has(id) && !listed.has(id); });
+    if (!ids.length) return;
+    await updateMaterials(view.directory, [{ op: "add", assetIds: ids, by }]);
+    this.changed(p.id);
+    for (const id of ids) {
+      const asset = p.assets.find((a) => a.id === id);
+      const file = asset && (await view.assetPath(id).catch(() => null));
+      if (asset && file) void this.d.indexer.ensure(this.job(view, asset, file)).catch(() => {});
+    }
+  }
+  /** After Replace footage: the same Materials card (and the filmed video) now uses the new file. */
+  async swapped(view: ProjectStore, pairs: { from: string; to: string }[]) {
+    if (!pairs.length) return;
+    await updateMaterials(view.directory, pairs.map((x) => ({ op: "swap" as const, ...x })));
+    this.changed(view.project!.id);
+  }
+  async rename(projectId: string, assetId: string, name: string) {
+    const view = await this.d.viewFor(projectId);
+    await updateMaterials(view.directory, [{ op: "rename", assetId, name }]);
+    this.changed(projectId);
+    return true;
+  }
+  /** Film, Materials (used or not, who added them) and how many app files are left unlisted: what agents see. */
+  async summary(view: ProjectStore) {
+    const p = view.project!, m = await this.listed(view);
+    const buckets = classifyMedia(p, m), used = new Set(p.clips.map((c) => c.assetId));
+    const film = p.assets.filter((a) => buckets.get(a.id)?.bucket === "film").map((a) => ({ assetId: a.id, name: a.name, kind: a.kind, used: used.has(a.id) }));
+    const materials = m.materials.flatMap((entry) => {
+      const a = MaterialsService.resolve(p, entry);
+      return a ? [{ assetId: a.id, name: entry.name || displayName(a), kind: a.kind, duration: a.duration, used: used.has(a.id), addedBy: entry.by ?? null, ...(entry.with?.length ? { with: entry.with } : {}) }] : [];
+    });
+    return { film, materials, appFiles: p.assets.filter((a) => buckets.get(a.id)?.bucket === "app").length };
+  }
+
+  /* ---------- Clean up ---------- */
+
+  /** Replaced files nobody uses, and graphic renders no graphic needs. Never Film, Materials or anything on the timeline. */
+  async cleanupPlan(projectId: string) {
+    const view = await this.d.viewFor(projectId);
+    const p = view.project!, m = await this.listed(view);
+    const buckets = classifyMedia(p, m);
+    const referenced = referencedAssets(p);
+    const replaced: { assetId: string; file: string; bytes: number }[] = [];
+    for (const a of p.assets) {
+      if (buckets.get(a.id)?.app !== "replaced" || referenced.has(a.id) || a.linked) continue;
+      const file = path.join(view.directory, a.path);
+      if (!file.startsWith(view.directory + path.sep)) continue;
+      const stat = await fs.stat(file).catch(() => null);
+      // A file another asset still points at stays.
+      if (p.assets.some((b) => b.id !== a.id && b.path === a.path && !(buckets.get(b.id)?.app === "replaced" && !referenced.has(b.id)))) continue;
+      replaced.push({ assetId: a.id, file, bytes: stat?.size ?? 0 });
+    }
+    const renders = await unusedRenders(view.directory, p);
+    const sum = (xs: { bytes: number }[]) => xs.reduce((n, x) => n + x.bytes, 0);
+    return {
+      replaced: { count: replaced.length, bytes: sum(replaced), assetIds: replaced.map((x) => x.assetId), files: [...new Set(replaced.map((x) => x.file))] },
+      renders: { count: renders.length, bytes: sum(renders), folders: renders.map((x) => x.folder) },
+    };
+  }
+
+  /** Moves the planned files to the Trash. The file records go in one undo step first; nothing else changes. */
+  async cleanup(projectId: string) {
+    const view = await this.d.viewFor(projectId);
+    const plan = await this.cleanupPlan(projectId);
+    if (plan.replaced.assetIds.length) {
+      for (let i = 0; ; i++) {
+        try {
+          await view.commit({ type: "forgetAssets", assetIds: plan.replaced.assetIds }, view.project!.revision, { projectId, directory: view.directory });
+          break;
+        } catch (e) {
+          if (i >= 4 || !/Project changed/.test(String(e))) throw e;
+        }
+      }
+    }
+    let moved = 0;
+    for (const target of [...plan.replaced.files, ...plan.renders.folders]) {
+      try { await this.d.trash(target); moved++; } catch (e) { console.warn("[cleanup] couldn't move to Trash", target, e); }
+    }
+    this.changed(projectId);
+    return { moved, files: plan.replaced.count + plan.renders.count, bytes: plan.replaced.bytes + plan.renders.bytes };
+  }
+
   async remove(projectId: string, assetId: string) {
     const view = await this.d.viewFor(projectId);
     await updateMaterials(view.directory, [{ op: "remove", assetId }]);
@@ -319,6 +445,53 @@ export class MaterialsService {
     }
     return { query, results, searched: indexes.map((x) => ({ assetId: x.assetId, name: x.name })), waiting, images };
   }
+}
+
+/** Agents render many files called render.mp4 into their own folders: the folder says which one it is. */
+export function displayName(a: Pick<Asset, "name" | "originalPath">) {
+  if (/^(render|output|out|final|video|index)\.[a-z0-9]+$/i.test(a.name) && a.originalPath) {
+    const folder = path.basename(path.dirname(a.originalPath));
+    if (folder && folder !== "." && folder !== "/") return folder;
+  }
+  return a.name;
+}
+/** Every asset id the project still points at anywhere (clips, takes, captions, words, layouts, removed pieces). */
+export function referencedAssets(p: Project) {
+  const ids = new Set(p.assets.map((a) => a.id)), hit = new Set<string>();
+  const walk = (v: unknown) => {
+    if (typeof v === "string") { if (ids.has(v)) hit.add(v); return; }
+    if (Array.isArray(v)) { for (const x of v) walk(x); return; }
+    if (v && typeof v === "object") for (const x of Object.values(v)) walk(x);
+  };
+  for (const [k, v] of Object.entries(p)) if (k !== "assets") walk(v);
+  return hit;
+}
+async function folderSize(dir: string): Promise<number> {
+  let n = 0;
+  for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const f = path.join(dir, e.name);
+    if (e.isSymbolicLink()) continue;
+    n += e.isDirectory() ? await folderSize(f) : (await fs.stat(f).catch(() => null))?.size ?? 0;
+  }
+  return n;
+}
+/**
+ * motion/<graphic>/r<revision>-<hash>/ folders the project no longer needs: graphics that were deleted, and older
+ * revisions of the ones still there. Saving writes the current revision's folder again, so nothing live is lost.
+ */
+export async function unusedRenders(directory: string, p: Project) {
+  const root = path.join(directory, "motion"), out: { folder: string; bytes: number }[] = [];
+  const live = new Map(p.motions.map((m) => [m.id, m.revision]));
+  for (const e of await fs.readdir(root, { withFileTypes: true }).catch(() => [])) {
+    if (!e.isDirectory()) continue;
+    const dir = path.join(root, e.name);
+    if (!live.has(e.name)) { out.push({ folder: dir, bytes: await folderSize(dir) }); continue; }
+    for (const r of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const rev = /^r(\d+)-/.exec(r.name);
+      if (r.isDirectory() && rev && Number(rev[1]) !== live.get(e.name)) out.push({ folder: path.join(dir, r.name), bytes: await folderSize(path.join(dir, r.name)) });
+    }
+  }
+  return out;
 }
 
 export function clock(us: number) {
