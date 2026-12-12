@@ -147,6 +147,38 @@ export function showRecorderBar(control: (action: string) => void, scene = "") {
     ),
   );
 }
+/**
+ * Quick capture's stop pill: `● 0:12 · ❚❚ · ■ Stop` at the top centre of the screen being recorded.
+ * Content-protected like the recorder bar, so the recording leaves it out.
+ */
+export function showStopPill(control: (action: string) => void, area?: Electron.Rectangle) {
+  closeRecorderBar();
+  const width = 196, height = 44;
+  const b = area ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  hudBase = { width, height, x: Math.round(b.x + (b.width - width) / 2), y: b.y + 12 };
+  const w = new BrowserWindow({ ...options(), ...hudBase });
+  hud = w;
+  w.setAlwaysOnTop(true, "screen-saver");
+  w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  w.setContentProtection(true);
+  const handler = (e: Electron.IpcMainEvent, action: string) => {
+    if (e.sender !== w.webContents || e.senderFrame !== w.webContents.mainFrame || !["pause", "resume", "stop"].includes(action)) return;
+    control(action);
+  };
+  ipcMain.on("capture:control", handler);
+  w.on("closed", () => ipcMain.removeListener("capture:control", handler));
+  void w.loadURL(
+    page(
+      `<style>body{height:100vh;display:flex;align-items:center;justify-content:center;font:13px -apple-system,sans-serif}.pill{-webkit-app-region:drag;height:${height}px;width:${width}px;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-radius:999px;background:#2a2a2af0;border:1px solid #ffffff22;color:#fff}.dot{width:8px;height:8px;border-radius:50%;background:#ef6461;flex:none}.paused .dot{background:#9a9a9a}#time{flex:1;font-variant-numeric:tabular-nums;font-weight:600}button{-webkit-app-region:no-drag;height:30px;min-width:30px;padding:0 10px;border-radius:999px;border:0;background:#ffffff14;color:#eee;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:6px}button:hover{background:#ffffff24}button:disabled{opacity:.5}#stop{background:#ef6461;color:#21191b;font-weight:650}#stop:hover{background:#f27a77}#stop i{width:9px;height:9px;border-radius:2px;background:#21191b}#pause{padding:0;width:30px;justify-content:center}#pause i{display:block;width:9px;height:10px;border-left:3px solid #eee;border-right:3px solid #eee;box-sizing:border-box}.paused #pause i{width:0;height:0;border-left:9px solid #eee;border-right:0;border-top:6px solid transparent;border-bottom:6px solid transparent}</style><div class="pill" id="pill"><span class="dot"></span><span id="time">3</span><button id="pause" aria-label="Pause" title="Pause" disabled><i></i></button><button id="stop" aria-label="Stop"><i></i>Stop</button></div>`,
+      `let paused=false,started=false,elapsed=0,last=Date.now();const t=document.getElementById('time'),p=document.getElementById('pause'),s=document.getElementById('stop'),pill=document.getElementById('pill');
+setInterval(()=>{const now=Date.now();if(started&&!paused)elapsed+=now-last;last=now;const n=Math.floor(elapsed/1000);if(started)t.textContent=Math.floor(n/60)+':'+String(n%60).padStart(2,'0')},200);
+p.onclick=()=>{p.disabled=true;window.captureUI.control(paused?'resume':'pause')};
+s.onclick=()=>{p.disabled=true;s.disabled=true;window.captureUI.control('stop')};
+addEventListener('keydown',e=>{if(e.key==='Escape')s.click()});
+window.captureUI.status(e=>{if(e.event==='countdown')t.textContent=String(e.remaining);if(e.event==='recording'){started=true;paused=false}if(e.event==='paused')paused=true;if(e.event==='recording'||e.event==='paused'){p.disabled=false;p.setAttribute('aria-label',paused?'Resume':'Pause');p.title=paused?'Resume':'Pause';pill.classList.toggle('paused',paused)}});`,
+    ),
+  );
+}
 export async function pickDesktop(
   main: BrowserWindow,
   sources: any,

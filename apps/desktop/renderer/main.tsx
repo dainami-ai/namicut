@@ -28,6 +28,7 @@ import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
 import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
+import { QuickCapture } from "./quick-capture";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
 import { TrashDialog } from "./project-menu";
@@ -94,7 +95,9 @@ import {
   uid,
   fullRect,
   LayoutSegment,
+  freeSpot,
 } from "../../../packages/project-core/index";
+import { MATERIAL_DRAG, draggingMaterial } from "./materials-grid";
 import "./style.css";
 import "./layout-panel.css";
 import "./transcript.css";
@@ -139,6 +142,8 @@ type State = {
   canUndo: boolean;
   canRedo: boolean;
   capturing: boolean;
+  /** The running capture is a quick capture (a Material). */
+  captureQuick?: boolean;
   fullScreen?: boolean;
   undoStep?: { label: string; agent?: string } | null;
   redoStep?: { label: string; agent?: string } | null;
@@ -347,6 +352,14 @@ function App() {
   const [previewRate, setPreviewRate] = useState(1);
   const [multi, setMulti] = useState<string[]>([]);
   const [selectedGap, setSelectedGap] = useState<(TimelineGap & { trackId: string }) | null>(null);
+  /** A Materials card dragged over a lane: where it would land (the ghost) and on which lane. */
+  const [dropGhost, setDropGhost] = useState<{ shownOn: string; row: number; trackId: string | null; start: number; duration: number } | null>(null);
+  useEffect(() => {
+    const clear = () => setDropGhost(null);
+    document.addEventListener("dragend", clear);
+    document.addEventListener("drop", clear);
+    return () => { document.removeEventListener("dragend", clear); document.removeEventListener("drop", clear); };
+  }, []);
   const [context, setContext] = useState<{
     x: number;
     y: number;
@@ -509,6 +522,9 @@ function App() {
     return () => window.removeEventListener("resize", resize);
   }, []);
   const beside = state.beside;
+  // While NamiCut sits beside a chat, its menu lives in the first row under the top bar (next to Review in Edit,
+  // the page head on Page, the top of Publish), never in the top bar, so it can't cover Page / Edit / Publish.
+  const besideBox = beside?.active && beside.hostVisible ? <BesideMenu beside={beside} send={send} /> : null;
   // Narrow windows (beside a chat, or resized by hand): side panels open one at a time in their own
   // slot and the video shrinks; extra tools move into ⋯ menus. Text keeps its size.
   const narrow = windowWidth < 1100;
@@ -747,7 +763,7 @@ function App() {
     ["zoom", "Zoom", "zoom", "⌘3", "Zoom blocks and the cursor"],
     ["properties", "Clip", "media", "⌘4", "Timing, speed, audio and transitions"],
     ["motion", "Graphics", "motion", "⌘5", "Titles, graphics and My Library"],
-    ["media", "Media", "folder", "⌘6", "Recordings, imported clips and Materials"],
+    ["media", "Media", "folder", "⌘6", "Film and Materials"],
     ["page", "Page", "page", "⌘7", "Your script beside the video"],
     ["agent", "Agents", "agent", "⌘8", "Let AI agents edit"],
   ];
@@ -1069,6 +1085,28 @@ function App() {
   }
   const edit = (command: Command) =>
     send("edit", { command, revision: stateRef.current.project?.revision });
+  /** The lane and time a dragged Materials card lands on: the lane under the pointer when the file fits it,
+   * at the pointer's time, moved to the first free spot so it never covers a clip. */
+  const materialLanding = (e: React.DragEvent<HTMLElement>, track: Project["tracks"][number], row: number) => {
+    const d = draggingMaterial, project = stateRef.current.project;
+    const asset = d && project?.assets.find((a) => a.id === d.assetId);
+    if (!d || !project || !asset) return null;
+    const audio = asset.kind === "audio", fits = audio ? track.kind === "audio" : track.kind !== "audio";
+    const trackId = fits ? track.id : audio ? project.tracks.find((t) => t.kind === "audio")?.id ?? null : "video";
+    const length = asset.kind === "image" ? ticks(5) : asset.duration;
+    const companions = (d.with ?? []).map((id) => project.assets.find((a) => a.id === id)).filter(Boolean) as Project["assets"];
+    const lanes = [trackId, ...companions.map((a) => (a.kind === "audio" ? project.tracks.find((t) => t.kind === "audio")?.id ?? null : trackId === "camera" ? "video" : "camera"))]
+      .filter((id): id is string => !!id);
+    let at = Math.max(0, ticks((e.clientX - e.currentTarget.getBoundingClientRect().left - 144) / zoom));
+    for (let moved = true, guard = 0; moved && guard < 100; guard++) {
+      moved = false;
+      for (const lane of new Set(lanes)) {
+        const next = freeSpot(project.clips.filter((c) => c.trackId === lane), at, length);
+        if (next !== at) { at = next; moved = true; }
+      }
+    }
+    return { shownOn: fits ? track.id : trackId ?? track.id, row: fits ? row : 0, trackId, start: at, duration: length };
+  };
   // The open panel tints the lane(s) it edits (Canvas and Agents edit none).
   const litTracks = new Set<string>(
     right === "properties" ? (clip ? [clip.trackId] : selectedCaption ? ["captions"] : [])
@@ -1816,7 +1854,6 @@ function App() {
           {state.busy && (
             <span className="saved" role="status">{state.busy}</span>
           )}
-          {beside?.active && beside.hostVisible && <BesideMenu beside={beside} send={send} />}
           {p && !home && !overview && !record && (
             <div className="view-more panels-menu">
               <button className="home-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={panelsMenu}
@@ -1938,7 +1975,7 @@ function App() {
                 className="primary"
                 onClick={() => send("captureControl", { action: "stop" })}
               >
-                Stop & save take
+                {state.captureQuick ? "Stop" : "Stop & save take"}
               </button>
             </div>
           )}
@@ -1977,6 +2014,7 @@ function App() {
             <ProjectOverview
               project={p}
               tab={projectTab === "publish" ? "publish" : "page"}
+              beside={besideBox}
               send={send}
               onRecord={() => openRecord()}
               delivery={delivery}
@@ -2086,6 +2124,7 @@ function App() {
               )}
               <div className="viewer-toolbar">
                 <div>
+                  {besideBox}
                   <button
                     className={review ? "selected-tool" : ""}
                     onClick={() => {
@@ -2836,13 +2875,13 @@ function App() {
                 )}
                 {(["visual", "audio"] as const).map(group => {
                   const tracks = (p?.tracks ?? []).filter(track => (track.kind === "audio") === (group === "audio")
-                    && (track.kind !== "audio" || p?.clips.some(c => c.trackId === track.id && !attachedAudio.folded.has(c.id))));
+                    && (track.kind !== "audio" || dropGhost?.shownOn === track.id || p?.clips.some(c => c.trackId === track.id && !attachedAudio.folded.has(c.id))));
                   if (!tracks.length) return null;
                   const items = (p?.clips ?? []).filter(c => tracks.some(t => t.id === c.trackId) && !attachedAudio.folded.has(c.id))
                     .map(c => ({...c, kind: c.motionId ? "motion" : group === "audio" ? "audio" : "video"}));
                   return <TimelineGroup key={group} id={group} name={group === "visual" ? "Visuals" : "Audio"}
                     icon={group === "visual" ? "layers" : "audio"} items={items} zoom={zoom}
-                    collapsed={!!collapsedGroups[group]} onToggle={() => toggleGroup(group)} onChoose={id => revealGroupedClip(id, group)}
+                    collapsed={!!collapsedGroups[group] && !tracks.some(t => t.id === dropGhost?.shownOn)} onToggle={() => toggleGroup(group)} onChoose={id => revealGroupedClip(id, group)}
                     markers={group === "visual" && p && partsFile.parts.length > 0 && (
                   <PartsLane
                     project={p}
@@ -2871,13 +2910,36 @@ function App() {
                   .filter(
                     (track) =>
                       track.id !== "audio" ||
-                      p?.clips.some((c) => c.trackId === "audio"),
+                      p?.clips.some((c) => c.trackId === "audio") ||
+                      // A sound being dragged in shows its ghost on the Audio lane, even before it has clips.
+                      dropGhost?.shownOn === track.id,
                   )
                   .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
                     <div
                       className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => attachedAudio.byPicture.has(c.id) || (c.sourceStream !== "picture" && p?.assets.some(a => a.id === c.assetId && a.hasAudio))) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
                       key={`${track.id}-${rowIndex}`}
                       data-track-id={track.id}
+                      onDragOver={(e) => {
+                        if (![...e.dataTransfer.types].includes(MATERIAL_DRAG) || busy) return;
+                        const landing = materialLanding(e, track, rowIndex);
+                        if (!landing) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "copy";
+                        setDropGhost((g) => g && g.shownOn === landing.shownOn && g.row === landing.row && g.start === landing.start ? g : landing);
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropGhost(null);
+                      }}
+                      onDrop={(e) => {
+                        if (![...e.dataTransfer.types].includes(MATERIAL_DRAG)) return;
+                        e.preventDefault();
+                        const landing = materialLanding(e, track, rowIndex), d = draggingMaterial;
+                        setDropGhost(null);
+                        if (!landing || !d || busy) return;
+                        void edit({ type: "insert", assetId: d.assetId, start: landing.start, free: true,
+                          ...(landing.trackId ? { trackId: landing.trackId } : {}), ...(d.with?.length ? { with: d.with } : {}) })
+                          .catch((err) => setError(String(err)));
+                      }}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         const clickTime = ticks(
@@ -3054,6 +3116,10 @@ function App() {
                             }
                           />
                         ); })}
+                      {dropGhost && dropGhost.shownOn === track.id && dropGhost.row === rowIndex && (
+                        <div className="timeline-drop-ghost" aria-hidden="true"
+                          style={{ left: 144 + seconds(dropGhost.start) * zoom, width: Math.max(6, seconds(dropGhost.duration) * zoom) }} />
+                      )}
                       {p && rowIndex === 0 && trackGaps(p, track.id).map((gap) => {
                         const isGapSelected =
                           !!selectedGap &&
@@ -3324,6 +3390,7 @@ function App() {
           }}
         />
       )}
+      <QuickCapture capturing={!!state.capturing} onError={setError} />
       {showExport && p && (
         <ExportDialog
           project={p}

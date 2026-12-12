@@ -5,6 +5,7 @@ import { linkedReference, resolveAssetFile } from "./linked-media";
 import { compositionAudio } from "./composition-media";
 import { approvedFile, assetRoots } from "./asset-roots";
 import { readMaterials } from "./materials";
+import { dedupeAssets, repointAssets } from "./dedupe-assets";
 import { readDelivery } from "./delivery";
 import { discoverLocations, readLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
@@ -262,6 +263,8 @@ export class ProjectSession {
       this.futureSteps = [];
       this.project = next;
       this.workspace.changed(this, { kind: "commit", command: command.type, revision: next.revision, meta });
+      // Clean up moved files to the Trash: the plain history can't step back past it either (after its receipt).
+      if (command.type === FINAL_COMMAND) { this.past = []; this.pastSteps = []; }
       return this.snapshot();
     });
   }
@@ -306,14 +309,20 @@ export class ProjectSession {
    * The change `actor` would undo (or redo) with no ids: its own newest change that is not undone (plain edits
    * only, so repeated undo walks back), or for redo the newest undo it made since its last plain edit.
    */
+  /** The newest Clean up's revision: changes at or before it can't be undone or redone (0 when none). */
+  get wall() {
+    return this.receipts.findLast((r) => r.final)?.revision ?? 0;
+  }
   defaultTarget(actor: UndoActor, action: "undo" | "redo"): Receipt | undefined {
+    const wall = this.wall;
     const mine = (r: Receipt) => {
       const o = this.ownerOf(r);
       return actor.kind === "user" ? o.kind === "user" : o.kind === "agent" && o.sessionId === actor.sessionId;
     };
-    if (action === "undo") return this.receipts.findLast((r) => !r.action && r.kind === "commit" && mine(r) && !this.undoneBy.has(r.id));
+    if (action === "undo") return this.receipts.findLast((r) => r.revision > wall && !r.action && r.kind === "commit" && mine(r) && !this.undoneBy.has(r.id));
     for (let i = this.receipts.length - 1; i >= 0; i--) {
       const r = this.receipts[i];
+      if (r.revision <= wall) return undefined;
       if (!mine(r)) continue;
       if (!r.action) return undefined;
       if (r.action === "undo" && r.targets?.some((t) => this.undoneBy.get(t) === r.id)) return this.receipts.find((x) => x.id === r.targets!.find((t) => this.undoneBy.get(t) === r.id));
@@ -336,6 +345,7 @@ export class ProjectSession {
       const r = byId.get(id);
       if (!r) throw new Error(`Unknown change ${id} on this video (or older than the last ${RECEIPT_LIMIT} changes).`);
       if (r.action) throw new Error(`${id} is itself an ${r.action}. Undo or redo the original change instead.`);
+      if (r.revision <= this.wall) throw new Error(`"${r.summary}" came before Clean up, which moved files to the Trash, so it can't be ${action === "undo" ? "undone" : "redone"}.`);
       const denied = undoRight(actor, this.ownerOf(r));
       if (denied) throw new UndoRefused(denied);
       if (action === "undo" && this.undoneBy.has(id)) throw new Error(`"${r.summary}" is already undone. Use redo to put it back.`);
@@ -579,6 +589,8 @@ export class ProjectSession {
   }
 }
 
+/** Clean up: files go to the Trash, so undo never steps back past it. */
+const FINAL_COMMAND = "forgetAssets";
 /** Records what a change touched, in memory at once (the stale-edit check needs it before the next write). */
 function receipt(session: ProjectSession, change: SessionChange) {
   const after = session.project;
@@ -600,6 +612,7 @@ function receipt(session: ProjectSession, change: SessionChange) {
     touches: t,
     ...(change.meta?.callId ? { callId: change.meta.callId } : {}),
     ...(change.action && change.targets?.length ? { action: change.action, targets: change.targets } : {}),
+    ...(change.command === FINAL_COMMAND ? { final: true as const } : {}),
   };
   change.values = { before: touchedValues(before, t), after: touchedValues(after, t) };
   session.values.set(change.receipt.id, change.values);
@@ -936,6 +949,12 @@ export class ProjectStore {
         ),
       );
       const upgraded = upgradeProject(p);
+      // Once per open: style sounds older builds added again on every placement become one file record.
+      const merged = dedupeAssets(upgraded);
+      if (merged.size) {
+        console.log(`[open] ${id}: merged ${merged.size} duplicate style sound entries`);
+        await repointAssets(d, merged).catch((e) => console.warn("[open] couldn't repoint Materials and the Page", e));
+      }
       validate(upgraded);
       if (upgraded.id !== id)
         throw new Error("Project identity differs from its registry");

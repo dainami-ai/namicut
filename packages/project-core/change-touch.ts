@@ -192,6 +192,8 @@ export type Receipt = {
   /** Set on an undo or redo of earlier changes (by receipt or the plain history): which changes it took back or put back. */
   action?: "undo" | "redo";
   targets?: string[];
+  /** Clean up: its files went to the Trash, so neither it nor any change before it can be undone or redone. */
+  final?: true;
 };
 
 /** Receipts kept in memory and in the change list. */
@@ -223,6 +225,7 @@ const USER_SUMMARIES: Record<string, string> = {
   reviewSave: "Saved a review note",
   reviewStatus: "Updated a review note",
   placePart: "Placed a part",
+  forgetAssets: "Cleaned up unused files",
 };
 
 /** The sentence shown for a change: the agent's own summary, else a plain default. */

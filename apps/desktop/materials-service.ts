@@ -1,6 +1,13 @@
 import { promises as fs } from "node:fs";
-import { uid, type Asset } from "../../packages/project-core/index";
-import { readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials } from "../../packages/project-core/materials";
+import path from "node:path";
+import { uid, type Asset, type Project } from "../../packages/project-core/index";
+import { MATERIALS_LIMIT, readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials, type MaterialEntry, type MaterialSource } from "../../packages/project-core/materials";
+import { clipName, placeMaterialOps, type MaterialTarget } from "../../packages/project-core/material-place";
+import { addPageFile, editPage, pageAssetIds, readPage, repointPage } from "../../packages/project-core/project-home";
+import { applyPageOps, newId } from "../../packages/project-core/page";
+import { approvedFile, assetRoots } from "../../packages/project-core/asset-roots";
+import type { CaptureRole } from "../../packages/project-core/capture-take";
+import { appKind, classifyMedia, filmIds, sortOlderMedia } from "../../packages/project-core/media-buckets";
 import { searchIndexes, normalize, type SourceIndex } from "../../packages/project-core/source-index";
 import { binary, run, type ProjectStore } from "../../packages/project-core/store";
 import { checkFramesArgs, sourceFrames } from "./source-frames";
@@ -12,6 +19,16 @@ export type FilmJob = { state: "transcribing" | "failed"; message: string; perce
 export type MaterialView = {
   assetId: string; name: string; kind?: Asset["kind"]; duration?: number; width?: number; height?: number;
   missing?: boolean; index: IndexStatus | null;
+  /** On the timeline. */
+  used?: boolean;
+  /** "user", "recorded" or an agent's name (Details → Added by). */
+  by?: string; addedAt?: string; bytes?: number;
+  /** Files recorded with it (camera, microphone) that drop with it as one linked set. */
+  with?: string[];
+  /** The camera video of its set (the card shows a small face): the one recorded as the camera. */
+  cameraId?: string;
+  /** Every file this card has used (its file and the ones it replaced): Page `asset:` refs to any of them show it. */
+  ids?: string[];
 };
 export type FilmView = {
   assetId: string; name: string; duration: number; width?: number; height?: number; fps?: number; bytes?: number;
@@ -33,6 +50,8 @@ type Deps = {
   transcribe: (view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void) => Promise<void>;
   /** Swaps the media under the edit (Replace footage); returns the new asset id. */
   replace: (view: ProjectStore, oldAssetId: string, file: string, pickedInApp: boolean) => Promise<string>;
+  /** Moves a file or folder to the Trash. */
+  trash: (file: string) => Promise<void>;
 };
 
 const fpsCache = new Map<string, number>();
@@ -51,18 +70,64 @@ export class MaterialsService {
     return { projectId: view.project!.id, directory: view.directory, file, asset: { id: asset.id, name: asset.name, kind: asset.kind as "video" | "audio" | "image", duration: asset.duration, hasAudio: asset.hasAudio } };
   }
 
+  /**
+   * Materials as stored, after the one-time sort of an older project's imported files.
+   * `fresh`: files being added right now; the sort leaves them to the caller (their name, who added them, their set).
+   */
+  private async listed(view: ProjectStore, fresh: string[] = []): Promise<Materials> {
+    const m = await readMaterials(view.directory);
+    if (m.sorted) return m;
+    const s = sortOlderMedia(view.project!, m);
+    // Never past the Materials limit (room left for the files being added): the rest stay unlisted.
+    const room = Math.max(0, MATERIALS_LIMIT - m.materials.length - fresh.length);
+    const add = s.add.filter((id) => !fresh.includes(id)).slice(0, room);
+    try {
+      const next = await updateMaterials(view.directory, [{ op: "add", assetIds: add }, { op: "sorted", was: s.was }]);
+      if (add.length) console.log(`[materials] ${view.project!.id}: sorted ${add.length} imported files into Materials`);
+      return next;
+    } catch (e) {
+      // A sort that can't be saved is skipped for good, so Materials keep working.
+      console.warn(`[materials] ${view.project!.id}: couldn't sort older files`, e);
+      return updateMaterials(view.directory, [{ op: "sorted" }]);
+    }
+  }
+  /** The asset an entry shows: its file, or (after an undone swap) the newest earlier file still in the project. */
+  private static resolve(p: Pick<Project, "assets">, entry: MaterialEntry) {
+    for (const id of [entry.assetId, ...[...(entry.was ?? [])].reverse()]) {
+      const asset = p.assets.find((a) => a.id === id);
+      if (asset) return asset;
+    }
+    return undefined;
+  }
+
   async view(projectId: string): Promise<MaterialsView> {
     const view = await this.d.viewFor(projectId);
-    const p = view.project!, m = await readMaterials(view.directory);
+    const p = view.project!, m = await this.listed(view);
+    const used = new Set(p.clips.map((c) => c.assetId));
     const items: MaterialView[] = [];
-    for (const { assetId } of m.materials) {
-      const asset = p.assets.find((a) => a.id === assetId);
-      if (!asset) { items.push({ assetId, name: "Missing file", missing: true, index: null }); continue; }
+    for (const entry of m.materials) {
+      const asset = MaterialsService.resolve(p, entry);
+      const meta = { addedAt: entry.addedAt, ...(entry.by ? { by: entry.by } : {}) };
+      // An undone import took the file record away: the card goes too (redo brings it back).
+      if (!asset && !(entry.was?.length)) continue;
+      if (!asset) { items.push({ assetId: entry.assetId, name: entry.name || "Missing file", missing: true, index: null, ...meta, ...(entry.was?.length ? { ids: [entry.assetId, ...entry.was] } : {}) }); continue; }
+      const assetId = asset.id;
       const file = await view.assetPath(assetId).catch(() => null);
-      const base = { assetId, name: asset.name, kind: asset.kind, duration: asset.duration, width: asset.width, height: asset.height };
-      if (!file || !(await fs.stat(file).then(() => true, () => false))) { items.push({ ...base, missing: true, index: null }); continue; }
+      const stat = file ? await fs.stat(file).catch(() => null) : null;
+      const with_ = entry.with?.filter((id) => p.assets.some((a) => a.id === id));
+      const isVideo = (id: string) => p.assets.find((a) => a.id === id)?.kind === "video";
+      // The file recorded as the camera; older sets without roles fall back to a video named like one.
+      const cameraId = entry.sources?.find((x) => x.role === "camera" && with_?.includes(x.assetId) && isVideo(x.assetId))?.assetId
+        ?? with_?.find((id) => isVideo(id) && /camera/i.test(p.assets.find((a) => a.id === id)!.name));
+      const base: MaterialView = {
+        assetId, name: entry.name || displayName(asset), kind: asset.kind, duration: asset.duration, width: asset.width, height: asset.height,
+        index: null, ...meta, ...(stat ? { bytes: stat.size } : {}), ...(used.has(assetId) ? { used: true } : {}),
+        ...(with_?.length ? { with: with_ } : {}),
+        ...(cameraId ? { cameraId } : {}), ...(entry.was?.length ? { ids: [entry.assetId, ...entry.was] } : {}),
+      };
+      if (!stat) { items.push({ ...base, missing: true }); continue; }
       // A missing or outdated index (for example after .cache was deleted) is rebuilt.
-      items.push({ ...base, index: await this.d.indexer.ensure(this.job(view, asset, file)) });
+      items.push({ ...base, index: await this.d.indexer.ensure(this.job(view, asset, file!)) });
     }
     const suggestion = suggestedFilm(view.project!, m);
     return {
@@ -127,7 +192,7 @@ export class MaterialsService {
   }
 
   /** Adds materials (picker when no files). Copies run in the background; the tray follows events. */
-  async add(projectId: string, files?: string[]) {
+  async add(projectId: string, files?: string[], by = "user") {
     const view = await this.d.viewFor(projectId);
     const chosen = files?.length ? files : await this.d.pick("Add materials (NamiCut keeps a copy)", true, "material");
     if (!chosen?.length) return { started: 0 };
@@ -136,7 +201,7 @@ export class MaterialsService {
       for (const file of chosen) {
         try {
           const asset = await this.importOne(view, file, "material", false);
-          await updateMaterials(view.directory, [{ op: "add", assetIds: [asset.id] }]);
+          await updateMaterials(view.directory, [{ op: "add", assetIds: [asset.id], by }]);
           this.changed(projectId);
           const path = await view.assetPath(asset.id);
           await this.d.indexer.ensure(this.job(view, asset, path));
@@ -145,6 +210,223 @@ export class MaterialsService {
     })();
     return { started: chosen.length };
   }
+  /**
+   * Adds files and waits until they are Materials (Upload… in the picker, Finder drops on the Page).
+   * Returns each new Material so the caller can place it. No files opens the picker (one file).
+   */
+  async addNow(projectId: string, files?: string[], by = "user"): Promise<{ assetId: string; name: string; kind: Asset["kind"] }[]> {
+    const view = await this.d.viewFor(projectId);
+    const chosen = files?.length ? files : await this.d.pick("Add material (NamiCut keeps a copy)", false, "material");
+    if (!chosen?.length) return [];
+    if (chosen.length > 50) throw new Error("Add up to 50 files at a time");
+    await this.listed(view);
+    const out: { assetId: string; name: string; kind: Asset["kind"] }[] = [];
+    for (const file of chosen) {
+      const asset = await this.importOne(view, file, "material", false);
+      await updateMaterials(view.directory, [{ op: "add", assetIds: [asset.id], by }]);
+      out.push({ assetId: asset.id, name: displayName(asset), kind: asset.kind });
+      const where = await view.assetPath(asset.id).catch(() => null);
+      if (where) void this.d.indexer.ensure(this.job(view, asset, where)).catch(() => {});
+    }
+    this.changed(projectId);
+    return out;
+  }
+  /**
+   * A quick capture: its files become one Material (the screen, else the camera, with the rest kept as its linked
+   * set), named for where it was started and placed there on the Page. Never Film, never on the timeline.
+   */
+  async recorded(view: ProjectStore, assetIds: string[], roles: Record<string, CaptureRole>, startOffsets: Record<string, number>, target?: MaterialTarget) {
+    const p = view.project!;
+    const ids = assetIds.filter((id) => p.assets.some((a) => a.id === id));
+    if (!ids.length) throw new Error("No recorded files were saved");
+    const video = (role: CaptureRole) => ids.find((id) => roles[id] === role && p.assets.find((a) => a.id === id)?.kind === "video");
+    const main = video("screen") || video("camera") || ids[0];
+    const others = ids.filter((id) => id !== main);
+    const sources: MaterialSource[] = ids.flatMap((id) => (roles[id] ? [{ assetId: id, role: roles[id], startOffset: Math.max(0, Math.round(startOffsets[id] ?? 0)) }] : []));
+    const m = await this.listed(view, ids);
+    const page = await readPage(view.directory).catch(() => null);
+    const names = m.materials.map((x) => x.name || displayName(p.assets.find((a) => a.id === x.assetId) ?? { name: "" }));
+    const name = clipName(page, target, names);
+    await updateMaterials(view.directory, [{
+      op: "add", assetIds: [main], by: "recorded", name: { [main]: name },
+      ...(others.length ? { with: { [main]: others } } : {}), ...(sources.length ? { sources: { [main]: sources } } : {}),
+    }]);
+    this.changed(p.id);
+    const asset = p.assets.find((a) => a.id === main)!;
+    if (target) await this.place(view, target, { assetId: main, kind: asset.kind as "video" | "audio" | "image", name });
+    const file = await view.assetPath(main).catch(() => null);
+    if (file) void this.d.indexer.ensure(this.job(view, asset, file)).catch(() => {});
+    return { assetId: main, name, with: others };
+  }
+  /** Puts a Material on the Page at a line or cell (one Page edit, merged into an open Page like an agent's). */
+  async place(view: ProjectStore, target: MaterialTarget, m: { assetId: string; kind?: "video" | "audio" | "image"; name: string }) {
+    for (let i = 0; ; i++) {
+      const page = await readPage(view.directory);
+      try {
+        const next = await editPage(view.directory, placeMaterialOps(page, target, m, newId), page.version, { by: "user" });
+        this.d.emit({ type: "page", projectId: view.project!.id, version: next.version });
+        return;
+      } catch (e) {
+        if (i >= 4 || !/changed/i.test(String(e))) throw e;
+      }
+    }
+  }
+  /**
+   * editor_materials_add: copies an agent's files into the project as Materials (revision-checked, one undo step).
+   * Untrusted: each path must be in the workspace or an approved asset folder. Nothing goes on the timeline.
+   */
+  async importForAgent(view: ProjectStore, files: string[], revision: number, by: string) {
+    if (!Array.isArray(files) || !files.length || files.length > 50 || files.some((f) => typeof f !== "string" || !path.isAbsolute(f)))
+      throw new Error("files is a list of 1 to 50 absolute paths");
+    if (!Number.isSafeInteger(revision)) throw new Error("Read the current revision before adding materials");
+    const before = new Set(view.project!.assets.map((x) => x.id));
+    await view.importFiles(files, revision, { trusted: false, insert: false });
+    const added = view.project!.assets.filter((x) => !before.has(x.id));
+    await this.addImported(view, added.map((x) => x.id), by);
+    return {
+      projectId: view.project!.id, revision: view.project!.revision,
+      materials: added.map((x) => ({ assetId: x.id, path: `asset:${x.id}`, name: x.name, kind: x.kind, duration: x.duration })),
+    };
+  }
+  /**
+   * editor_page_write: agents' page edits. A `source` image or video becomes a Material (the block points at
+   * asset:<id>); a file NamiCut can't read as that kind (GIF, SVG, HEIC …) and any other file is copied into
+   * page-files/ as before. Everything is checked against the Page first; the files are imported in one undo step
+   * (the agent's), and they become Materials only once the Page is saved.
+   */
+  async pageWriteForAgent(view: ProjectStore, ops: unknown, version: number, agent: string) {
+    const projectId = view.project!.id, directory = view.directory;
+    if (!Array.isArray(ops)) throw new Error("ops must be a list of page edits");
+    const page = await readPage(directory);
+    if (page.version !== version) throw new Error("This page changed. Refresh before saving. Call editor_page_read for the current version.");
+    const roots = await assetRoots(view.root);
+    type Plan = { op: any; from: string; block: any; media?: Asset };
+    const plans: (Plan | { op: any })[] = [];
+    for (const op of ops) {
+      if (!(op?.op === "add" && op.block?.source !== undefined)) { plans.push({ op }); continue; }
+      if (!["image", "video", "file"].includes(op.block.type)) throw new Error("source only works on image, video and file blocks");
+      const from = await approvedFile(roots, String(op.block.source));
+      const { source: _s, ...block } = op.block;
+      // Probe only (no copy yet): a kind that doesn't match goes to page-files/ like before.
+      const media = op.block.type === "file" ? undefined
+        : await view.readMedia(from, { trusted: true }, false).then((a) => (a.kind === op.block.type ? a : undefined), () => undefined);
+      plans.push({ op, from, block, media });
+    }
+    const author = { by: "agent" as const, agent };
+    const withPath = (p: Plan | { op: any }, path_: (x: Plan) => Record<string, string>) =>
+      "from" in p ? { ...p.op, block: { ...p.block, ...path_(p) } } : p.op;
+    // Dry run with stand-in paths: a bad edit is refused before anything is copied or imported.
+    applyPageOps(page, plans.map((p) => withPath(p, (x) => (x.media ? { path: `asset:${x.media.id}`, name: path.basename(x.from) } : { path: "page-files/check", name: path.basename(x.from) }))), author);
+    const media = plans.filter((p): p is Plan & { media: Asset } => "from" in p && !!p.media);
+    const assets = new Map<Plan, Asset>();
+    for (const p of media) assets.set(p, await view.readMedia(p.from, { trusted: true }));
+    if (assets.size)
+      await view.commit({ type: "import", insert: false, assets: [...assets.values()] } as any, view.project!.revision, { projectId, directory });
+    const final = [];
+    for (const p of plans) {
+      if (!("from" in p)) { final.push(p.op); continue; }
+      const a = assets.get(p);
+      final.push(a ? { ...p.op, block: { ...p.block, path: `asset:${a.id}`, name: path.basename(p.from) } }
+        : { ...p.op, block: { ...p.block, ...(await addPageFile(directory, path.basename(p.from), { from: p.from })) } });
+    }
+    const saved = await editPage(directory, final, version, author);
+    this.d.emit({ type: "page", projectId, version: saved.version });
+    if (assets.size) await this.addImported(view, [...assets.values()].map((a) => a.id), agent).catch((e) => console.warn("[materials] page files", e));
+    return { projectId, version: saved.version, blocks: saved.blocks.length };
+  }
+  /** Files the editor or an agent imported: they are Materials too (takes and app files are not). */
+  async addImported(view: ProjectStore, assetIds: string[], by: string) {
+    const p = view.project!;
+    const m = await this.listed(view, assetIds);
+    const film = filmIds(p, m, false), listed = new Set(m.materials.map((x) => x.assetId));
+    const ids = assetIds.filter((id) => { const a = p.assets.find((x) => x.id === id); return a && !appKind(p, a) && !film.has(id) && !listed.has(id); });
+    if (!ids.length) return;
+    await updateMaterials(view.directory, [{ op: "add", assetIds: ids, by }]);
+    this.changed(p.id);
+    for (const id of ids) {
+      const asset = p.assets.find((a) => a.id === id);
+      const file = asset && (await view.assetPath(id).catch(() => null));
+      if (asset && file) void this.d.indexer.ensure(this.job(view, asset, file)).catch(() => {});
+    }
+  }
+  /** After Replace footage: the same Materials card (and the filmed video) now uses the new file. */
+  async swapped(view: ProjectStore, pairs: { from: string; to: string }[]) {
+    if (!pairs.length) return;
+    const live = view.project!.assets.map((a) => a.id);
+    await updateMaterials(view.directory, pairs.map((x) => ({ op: "swap" as const, ...x, live })));
+    // Page blocks and cell chips that showed the old file show the new one.
+    const page = await repointPage(view.directory, Object.fromEntries(pairs.map((x) => [x.from, x.to])));
+    if (page) this.d.emit({ type: "page", projectId: view.project!.id, version: page.version });
+    this.changed(view.project!.id);
+  }
+  async rename(projectId: string, assetId: string, name: string) {
+    const view = await this.d.viewFor(projectId);
+    await updateMaterials(view.directory, [{ op: "rename", assetId, name }]);
+    this.changed(projectId);
+    return true;
+  }
+  /** Film, Materials (used or not, who added them) and how many app files are left unlisted: what agents see. */
+  async summary(view: ProjectStore) {
+    const p = view.project!, m = await this.listed(view);
+    const buckets = classifyMedia(p, m), used = new Set(p.clips.map((c) => c.assetId));
+    const film = p.assets.filter((a) => buckets.get(a.id)?.bucket === "film").map((a) => ({ assetId: a.id, name: a.name, kind: a.kind, used: used.has(a.id) }));
+    const materials = m.materials.flatMap((entry) => {
+      const a = MaterialsService.resolve(p, entry);
+      return a ? [{ assetId: a.id, name: entry.name || displayName(a), kind: a.kind, duration: a.duration, used: used.has(a.id), addedBy: entry.by ?? null, ...(entry.with?.length ? { with: entry.with } : {}) }] : [];
+    });
+    return { film, materials, appFiles: p.assets.filter((a) => buckets.get(a.id)?.bucket === "app").length };
+  }
+
+  /* ---------- Clean up ---------- */
+
+  /** Replaced files nobody uses, and graphic renders no graphic needs. Never Film, Materials or anything on the timeline. */
+  async cleanupPlan(projectId: string) {
+    const view = await this.d.viewFor(projectId);
+    const p = view.project!, m = await this.listed(view);
+    const buckets = classifyMedia(p, m);
+    const referenced = referencedAssets(p);
+    // A file the Page shows (a block or a cell chip) is used too.
+    for (const id of pageAssetIds(await readPage(view.directory))) referenced.add(id);
+    const replaced: { assetId: string; file: string; bytes: number }[] = [];
+    for (const a of p.assets) {
+      if (buckets.get(a.id)?.app !== "replaced" || referenced.has(a.id) || a.linked) continue;
+      const file = path.join(view.directory, a.path);
+      if (!file.startsWith(view.directory + path.sep)) continue;
+      const stat = await fs.stat(file).catch(() => null);
+      // A file another asset still points at stays.
+      if (p.assets.some((b) => b.id !== a.id && b.path === a.path && !(buckets.get(b.id)?.app === "replaced" && !referenced.has(b.id)))) continue;
+      replaced.push({ assetId: a.id, file, bytes: stat?.size ?? 0 });
+    }
+    const renders = await unusedRenders(view.directory, p);
+    const sum = (xs: { bytes: number }[]) => xs.reduce((n, x) => n + x.bytes, 0);
+    return {
+      replaced: { count: replaced.length, bytes: sum(replaced), assetIds: replaced.map((x) => x.assetId), files: [...new Set(replaced.map((x) => x.file))] },
+      renders: { count: renders.length, bytes: sum(renders), folders: renders.map((x) => x.folder) },
+    };
+  }
+
+  /** Moves the planned files to the Trash. The file records go in one undo step first; nothing else changes. */
+  async cleanup(projectId: string) {
+    const view = await this.d.viewFor(projectId);
+    const plan = await this.cleanupPlan(projectId);
+    if (plan.replaced.assetIds.length) {
+      for (let i = 0; ; i++) {
+        try {
+          await view.commit({ type: "forgetAssets", assetIds: plan.replaced.assetIds }, view.project!.revision, { projectId, directory: view.directory });
+          break;
+        } catch (e) {
+          if (i >= 4 || !/Project changed/.test(String(e))) throw e;
+        }
+      }
+    }
+    let moved = 0;
+    for (const target of [...plan.replaced.files, ...plan.renders.folders]) {
+      try { await this.d.trash(target); moved++; } catch (e) { console.warn("[cleanup] couldn't move to Trash", target, e); }
+    }
+    this.changed(projectId);
+    return { moved, files: plan.replaced.count + plan.renders.count, bytes: plan.replaced.bytes + plan.renders.bytes };
+  }
+
   async remove(projectId: string, assetId: string) {
     const view = await this.d.viewFor(projectId);
     await updateMaterials(view.directory, [{ op: "remove", assetId }]);
@@ -319,6 +601,53 @@ export class MaterialsService {
     }
     return { query, results, searched: indexes.map((x) => ({ assetId: x.assetId, name: x.name })), waiting, images };
   }
+}
+
+/** Agents render many files called render.mp4 into their own folders: the folder says which one it is. */
+export function displayName(a: Pick<Asset, "name" | "originalPath">) {
+  if (/^(render|output|out|final|video|index)\.[a-z0-9]+$/i.test(a.name) && a.originalPath) {
+    const folder = path.basename(path.dirname(a.originalPath));
+    if (folder && folder !== "." && folder !== "/") return folder;
+  }
+  return a.name;
+}
+/** Every asset id the project still points at anywhere (clips, takes, captions, words, layouts, removed pieces). */
+export function referencedAssets(p: Project) {
+  const ids = new Set(p.assets.map((a) => a.id)), hit = new Set<string>();
+  const walk = (v: unknown) => {
+    if (typeof v === "string") { if (ids.has(v)) hit.add(v); return; }
+    if (Array.isArray(v)) { for (const x of v) walk(x); return; }
+    if (v && typeof v === "object") for (const x of Object.values(v)) walk(x);
+  };
+  for (const [k, v] of Object.entries(p)) if (k !== "assets") walk(v);
+  return hit;
+}
+async function folderSize(dir: string): Promise<number> {
+  let n = 0;
+  for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const f = path.join(dir, e.name);
+    if (e.isSymbolicLink()) continue;
+    n += e.isDirectory() ? await folderSize(f) : (await fs.stat(f).catch(() => null))?.size ?? 0;
+  }
+  return n;
+}
+/**
+ * motion/<graphic>/r<revision>-<hash>/ folders the project no longer needs: graphics that were deleted, and older
+ * revisions of the ones still there. Saving writes the current revision's folder again, so nothing live is lost.
+ */
+export async function unusedRenders(directory: string, p: Project) {
+  const root = path.join(directory, "motion"), out: { folder: string; bytes: number }[] = [];
+  const live = new Map(p.motions.map((m) => [m.id, m.revision]));
+  for (const e of await fs.readdir(root, { withFileTypes: true }).catch(() => [])) {
+    if (!e.isDirectory()) continue;
+    const dir = path.join(root, e.name);
+    if (!live.has(e.name)) { out.push({ folder: dir, bytes: await folderSize(dir) }); continue; }
+    for (const r of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const rev = /^r(\d+)-/.exec(r.name);
+      if (r.isDirectory() && rev && Number(rev[1]) !== live.get(e.name)) out.push({ folder: path.join(dir, r.name), bytes: await folderSize(path.join(dir, r.name)) });
+    }
+  }
+  return out;
 }
 
 export function clock(us: number) {

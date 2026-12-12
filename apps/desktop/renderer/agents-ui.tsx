@@ -597,7 +597,7 @@ export function BesideMenu({ beside, send }: { beside: BesideState; send: Send }
     <div className="beside-menu">
       <button className="beside-button" aria-expanded={open} onClick={toggle} title={`NamiCut is beside ${beside.host}`}>
         <span className="beside-dot" />
-        <span>{beside.host}</span>
+        <span className="beside-host">{beside.host}</span>
         <span className="beside-caret">▾</span>
       </button>
       {open && (

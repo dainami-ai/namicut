@@ -25,6 +25,8 @@ export type ChangeEntry = {
   /** The change that took this one back; Redo undoes that change. */
   undoneBy?: string;
   takeover?: Takeover;
+  /** Clean up (see Receipt.final): nothing before it can be undone. */
+  final?: true;
 };
 
 const LIMIT = RECEIPT_LIMIT;
@@ -61,6 +63,7 @@ export function savedReceipts(entries: ChangeEntry[], revision: number): Receipt
       id: e.id!, revision: e.revision, kind: "commit" as const, at: e.at, summary: e.summary, touches: e.touches!,
       owner: e.owner ?? (e.author.kind === "agent" ? { kind: "agent" as const, client: e.author.client || "Agent" } : { kind: "user" as const }),
       ...(e.kind === "undo" || e.kind === "redo" ? { action: e.kind, targets: e.targets ?? [] } : {}),
+      ...(e.final ? { final: true as const } : {}),
     }))
     .slice(-LIMIT);
 }
@@ -130,7 +133,7 @@ export async function recordChange(directory: string, change: SessionChange, at 
         ? { kind: "agent", client: change.meta.author.client || "Agent" }
         : { kind: "user" },
       summary: r?.summary ?? describe(change),
-      ...(r ? { id: r.id, owner: r.owner, touches: r.touches } : {}),
+      ...(r ? { id: r.id, owner: r.owner, touches: r.touches, ...(r.final ? { final: true as const } : {}) } : {}),
       ...(action ? { kind: action, targets: targets ?? [] } : {}),
     });
   dropped.push(...kept.slice(0, Math.max(0, kept.length - LIMIT)));

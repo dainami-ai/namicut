@@ -5,8 +5,23 @@ import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-co
 import { mapSourceRangeToTimeline } from "../../../packages/project-core/parts-timeline";
 import { PageEditor, PageNotices, usePopup, type PageDoc, type MenuItem, type PageMatchView } from "./page-blocks";
 import type { Block } from "../../../packages/project-core/page";
-import { PageSources, useParts } from "./page-materials";
+import { PageSources, useParts, useMaterials } from "./page-materials";
 import { buildPartOverlays, usePartsView } from "./page-parts";
+import { MaterialsGrid } from "./materials-grid";
+import { PageMaterialsContext } from "./material-picker";
+import { openQuickCapture } from "./quick-capture";
+
+/** Where the Page uses a file: media blocks ("Page") and table cells ("Scene board · row 3", named by the heading above). */
+function pageUses(blocks: Block[] | undefined, assetId: string) {
+  const ref = `asset:${assetId}`, out: string[] = [];
+  let heading = "";
+  for (const b of blocks ?? []) {
+    if (b.type === "heading") heading = (b.text || "").trim();
+    if (b.path === ref && !out.includes("Page")) out.push("Page");
+    for (const f of b.files ?? []) if (f.paths.includes(ref)) out.push(`${heading || "Table"} · row ${b.header ? f.r : f.r + 1}`);
+  }
+  return out;
+}
 
 const DETAILS_HIDDEN_KEY = "nami-plan-details-hidden";
 const DRAWER_BREAKPOINT = 960;
@@ -72,7 +87,7 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
 }
 
 /** Overview → Page: the free-form page on the left, the Details card on the right (or slide-over drawer when narrow). */
-export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt, onEdit }: {
+export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt, onEdit, beside }: {
   project: Project;
   doc: PageDoc;
   draft: PublishDraft;
@@ -86,6 +101,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   onSeek?: (timeUs: number) => void;
   onPlayAt?: (timelineUs: number) => void;
   onEdit?: () => void;
+  beside?: React.ReactNode;
 }) {
   const page = doc.page;
   const parts = usePartsView(project.id, project.revision);
@@ -98,11 +114,18 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [wideHidden, setWideHidden] = useState(readHiddenPref);
   const [paneRect, setPaneRect] = useState<PaneRect | null>(null);
+  const [side, setSide] = useState<"materials" | "details">("materials");
+  const [materialQuery, setMaterialQuery] = useState("");
+  const materials = useMaterials(project.id, project.revision);
+  const runMaterials = (method: string, args: any = {}) =>
+    window.nami.call(method, { projectId: project.id, ...args }).then((v: any) => { materials.refresh(); return v; },
+      (e: unknown) => materials.setError(String(e).replace(/^Error: (Error invoking remote method 'nami:call': )?(Error: )?/, "")));
+  const sideRef = useRef<HTMLElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const docRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const partsDoc = useParts(project.id, project.revision);
-  useEffect(() => { setScriptMode("draft"); setDrawerOpen(false); setApps(false); }, [project.id]);
+  useEffect(() => { setScriptMode("draft"); setDrawerOpen(false); setApps(false); setMaterialQuery(""); }, [project.id]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
 
   useLayoutEffect(() => {
@@ -146,6 +169,28 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen, drawerMode, apps]);
+
+  // The Materials tab fills the column to 20 px above the bottom and stays put while the Page scrolls,
+  // so a card can be dragged onto any line of a long Page.
+  useLayoutEffect(() => {
+    const card = sideRef.current;
+    if (!card || side !== "materials" || card.classList.contains("is-drawer-card")) return;
+    let box: HTMLElement | null = card.parentElement;
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    const scroller = box ?? document.documentElement;
+    let frame = 0;
+    const fit = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const bottom = scroller === document.documentElement ? window.innerHeight : scroller.getBoundingClientRect().bottom;
+        card.style.height = `${Math.max(240, Math.round(bottom - card.getBoundingClientRect().top - 20))}px`;
+      });
+    };
+    fit();
+    scroller.addEventListener("scroll", fit, { passive: true });
+    window.addEventListener("resize", fit);
+    return () => { cancelAnimationFrame(frame); scroller.removeEventListener("scroll", fit); window.removeEventListener("resize", fit); card.style.height = ""; };
+  });
 
   const setWideDetailsHidden = (next: boolean) => {
     setWideHidden(next);
@@ -191,19 +236,26 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   const docked = !drawerMode && !wideHidden;
   const showTrigger = drawerMode || wideHidden;
 
+  const count = materials.view?.items.length ?? 0;
   const detailsCard = (inDrawer: boolean) => (
     <aside
-      className={`project-summary page-details${inDrawer ? " is-drawer-card" : ""}`}
-      aria-label="Details"
+      ref={inDrawer ? undefined : sideRef}
+      className={`project-summary page-details page-side${side === "materials" ? " is-materials" : ""}${inDrawer ? " is-drawer-card" : ""}`}
+      aria-label={side === "materials" ? "Materials" : "Details"}
     >
-      <div className="page-details-head">
-        <h2>Details</h2>
+      <div className="page-details-head page-side-head">
+        <div className="page-side-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={side === "materials"} onClick={() => setSide("materials")}>
+            Materials{materials.view && <small>{count}</small>}
+          </button>
+          <button type="button" role="tab" aria-selected={side === "details"} onClick={() => setSide("details")}>Details</button>
+        </div>
         {inDrawer ? (
           <button
             type="button"
             className="page-details-close"
-            aria-label="Close details"
-            title="Close details"
+            aria-label="Close"
+            title="Close"
             onClick={closeDrawer}
           >
             ×
@@ -212,8 +264,8 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           <button
             type="button"
             className="page-details-hide"
-            aria-label="Hide details"
-            title="Hide details"
+            aria-label="Hide"
+            title="Hide"
             onClick={() => setWideDetailsHidden(true)}
           >
             <PanelIcon />
@@ -221,6 +273,21 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           </button>
         )}
       </div>
+      {side === "materials" ? (
+        <>
+          <MaterialsGrid
+            where="page"
+            view={materials.view}
+            run={runMaterials}
+            setError={materials.setError}
+            usedIn={(id) => pageUses(page?.blocks, id)}
+            onCapture={() => openQuickCapture()}
+            query={materialQuery}
+            setQuery={setMaterialQuery}
+          />
+          {materials.error && <p className="page-source-error" role="alert">{materials.error}</p>}
+        </>
+      ) : (<>
       <dl>
         <div className="page-details-stage">
           <dt>Stage</dt>
@@ -274,6 +341,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
         <button type="button" onClick={() => void act(() => window.nami.call("fileAction", { target: "project", action: "copy" }))}>Copy path</button>
         <button type="button" onClick={onEdit}>Open Edit →</button>
       </div>
+      </>)}
     </aside>
   );
 
@@ -286,13 +354,14 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
         <PageNotices doc={doc} />
         <header className="page-head">
           <h2 className="page-title">{project.name}</h2>
+          {beside}
           {showTrigger && (
             <button
               ref={toggleRef}
               type="button"
               className={`page-details-toggle${drawerMode && drawerOpen ? " is-open" : ""}`}
               aria-expanded={drawerMode ? drawerOpen : false}
-              aria-label={drawerMode ? (drawerOpen ? "Close details" : "Open details") : "Show details"}
+              aria-label={drawerMode ? (drawerOpen ? "Close Materials" : "Open Materials") : "Show Materials"}
               onClick={() => {
                 if (drawerMode) setDrawerOpen((open) => !open);
                 else setWideDetailsHidden(false);
@@ -301,7 +370,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
               <span className="page-stage-dot" aria-hidden="true" />
               <span className="page-details-toggle-stage">{draft.stage}</span>
               <span className="page-details-toggle-sep" aria-hidden="true">·</span>
-              <span>Details</span>
+              <span>Materials</span>
               <PanelIcon />
             </button>
           )}
@@ -320,14 +389,16 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           edit={parts}
           onOpenEditor={onEdit}
         />
-        <PageEditor
-          doc={doc}
-          extraMenu={extraMenu}
-          onSeek={onSeek}
-          matchView={matchView}
-          partForCell={partForCell}
-          partForBlock={partForBlock}
-        />
+        <PageMaterialsContext.Provider value={{ view: materials.view, assets: project.assets, record: (place) => openQuickCapture({ place }) }}>
+          <PageEditor
+            doc={doc}
+            extraMenu={extraMenu}
+            onSeek={onSeek}
+            matchView={matchView}
+            partForCell={partForCell}
+            partForBlock={partForBlock}
+          />
+        </PageMaterialsContext.Provider>
       </section>
       {docked && detailsCard(false)}
       {drawerMode && drawerOpen && (
@@ -341,7 +412,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           } : undefined}
         >
           <div className="page-drawer-backdrop" onMouseDown={closeDrawer} aria-hidden="true" />
-          <div className="page-drawer-sheet" role="dialog" aria-modal="false" aria-label="Details">
+          <div className="page-drawer-sheet" role="dialog" aria-modal="false" aria-label="Materials and details">
             {detailsCard(true)}
           </div>
         </div>

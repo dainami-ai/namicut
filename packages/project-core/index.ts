@@ -370,7 +370,17 @@ export type Command =
   | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
   /** Point every clip of each old asset at a new file. Only assetId changes; words move ("carry") or are removed ("clear"). */
   | { type: "replaceMedia"; replacements:{ from:string; asset:Asset }[]; transcript:"carry"|"clear" }
-  | { type: "insert"; assetId: string; start?: number; asOverlay?: boolean }
+  | {
+      type: "insert"; assetId: string; start?: number; asOverlay?: boolean;
+      /** Lane to land on (drag to timeline). Must fit the file: audio on an audio lane, pictures on a video or overlay lane. */
+      trackId?: string;
+      /** Never cover a clip: a taken spot moves to the first free spot after it on every lane the set uses. */
+      free?: boolean;
+      /** Files recorded with it (camera, microphone): they land with it as one linked set. */
+      with?: string[];
+    }
+  /** Clean up: forgets file records nothing uses (their files go to the Trash outside the project). */
+  | { type: "forgetAssets"; assetIds: string[] }
   | { type: "split"; id: string; at: number }
   | {
       type: "patch";
@@ -934,6 +944,16 @@ export function validate(p: Project): void {
 }
 export function linkedClips(p: Project, c: Clip): Clip[] {
   return c.linkId ? p.clips.filter((v) => v.linkId === c.linkId) : [c];
+}
+/** The first start at or after `at` where `length` fits between the given clips. */
+export function freeSpot(clips: Pick<Clip, "start" | "duration">[], at: number, length: number) {
+  let t = at;
+  for (const c of [...clips].sort((a, b) => a.start - b.start)) {
+    if (c.start + c.duration <= t) continue;
+    if (c.start >= t + length) break;
+    t = c.start + c.duration;
+  }
+  return t;
 }
 function assetClip(p: Project, assetId: string, start: number, roleTrack?: "video" | "camera"): Clip {
   const a = p.assets.find((x) => x.id === assetId);
@@ -1990,7 +2010,54 @@ export function apply(
         assert(overlay && p.assets.find(a => a.id === command.assetId)?.kind !== "audio", "A visual overlay track is required");
         clip.trackId = overlay.id;
       }
-      p.clips.push(clip);
+      if (command.trackId !== undefined) {
+        const lane = p.tracks.find(t => t.id === command.trackId), kind = p.assets.find(a => a.id === command.assetId)!.kind;
+        assert(lane, "Lane not found");
+        assert(kind === "audio" ? lane.kind === "audio" : lane.kind !== "audio", kind === "audio" ? "Sound goes on an audio lane" : "Pictures go on a video or overlay lane");
+        clip.trackId = lane.id;
+        clip.rect = fullRect();
+        clip.fit = lane.id === "camera" ? "cover" : "contain";
+      }
+      const set = [clip];
+      const lead = p.assets.find(a => a.id === command.assetId)!.offset || 0;
+      for (const id of command.with ?? []) {
+        assert(id !== command.assetId && p.assets.some(a => a.id === id), "A file of the set is missing");
+        const a = p.assets.find(x => x.id === id)!;
+        // Recorded sets keep each file's start on the shared clock (asset offsets), like a Record take.
+        const member = assetClip(p, id, clip.start, a.kind === "video" && clip.trackId !== "camera" ? "camera" : undefined);
+        const shift = (a.offset || 0) - lead;
+        if (shift >= 0) member.start += shift;
+        else { member.in = Math.min(-shift, Math.max(0, member.duration - 1)); member.duration -= member.in; }
+        set.push(member);
+      }
+      if (set.length > 1) {
+        const group = uid();
+        for (const c of set) { c.linkId = group; c.instanceId = group; }
+      }
+      if (command.free) {
+        const length = Math.max(...set.map(c => c.start + c.duration)) - clip.start;
+        let at = clip.start;
+        for (let moved = true, guard = 0; moved && guard < 1000; guard++) {
+          moved = false;
+          for (const lane of new Set(set.map(c => c.trackId))) {
+            const next = freeSpot(p.clips.filter(c => c.trackId === lane), at, length);
+            if (next !== at) { at = next; moved = true; }
+          }
+        }
+        const move = at - clip.start;
+        for (const c of set) c.start += move;
+      }
+      p.clips.push(...set);
+      break;
+    }
+    case "forgetAssets": {
+      assert(Array.isArray(command.assetIds) && command.assetIds.length > 0 && command.assetIds.length <= 2000, "Choose files to forget");
+      const gone = new Set(command.assetIds);
+      for (const id of gone) assert(p.assets.some(a => a.id === id), "File not found");
+      const used = JSON.stringify({ ...p, assets: [], transcript: [] });
+      for (const id of gone) assert(!used.includes(`"${id}"`), "That file is still used");
+      p.assets = p.assets.filter(a => !gone.has(a.id));
+      p.transcript = p.transcript.filter(w => !gone.has(w.assetId));
       break;
     }
     case "split": {

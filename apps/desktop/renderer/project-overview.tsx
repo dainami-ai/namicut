@@ -2,7 +2,7 @@ import { ProjectPublish, usePack } from "./project-publish";
 import { ProjectPage } from "./project-page";
 import { usePage } from "./page-blocks";
 import type { Block } from "../../../packages/project-core/page";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, type ReactNode } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { emptyDraft, type PublishDraft } from "../../../packages/project-core/home-types";
@@ -25,6 +25,7 @@ export function ProjectOverview({
   onRecord,
   onSeek,
   send,
+  beside,
 }: {
   project: Project;
   tab: "page" | "publish";
@@ -39,6 +40,8 @@ export function ProjectOverview({
   onRecord: () => void;
   onSeek?: (timeUs: number) => void;
   send: (m: string, a?: any) => Promise<any>;
+  /** The beside-a-chat menu; shown in the page head (Page) or the top row (Publish). */
+  beside?: ReactNode;
 }) {
   const [selected, setSelected] = useState(""),
     [error, setError] = useState(""),
@@ -181,8 +184,10 @@ export function ProjectOverview({
           onSeek={onSeek}
           onPlayAt={onPlayAt}
           onEdit={onEdit}
+          beside={beside}
         />
       )}
+      {tab === "publish" && beside && <div className="publish-beside">{beside}</div>}
       {tab === "publish" && !!delivery.exports.length && (
         <div className="flow-exports">
           <section className="project-final">

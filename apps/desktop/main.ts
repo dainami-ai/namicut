@@ -66,7 +66,8 @@ import {
 import { experimentalMotionPlayer } from "../../packages/motion/config";
 import { motionCsp } from "../../packages/motion/index";
 import { captureFrameRate } from "../../packages/project-core/capture-selection";
-import { captureImport } from "../../packages/project-core/capture-take";
+import { captureImport, type CaptureRole } from "../../packages/project-core/capture-take";
+import { validTarget } from "../../packages/project-core/material-place";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
 import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
 import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, noteTrashed, trashableFolder } from "../../packages/project-core/project-trash";
@@ -124,6 +125,7 @@ import { PartsService } from "./parts-service";
 import { PartsHelpersService } from "./parts-helpers-service";
 import {
   pickDesktop,
+  showStopPill,
   showRecorderBar,
   showTeleprompter,
   closeRecorderBar,
@@ -351,6 +353,7 @@ const materials = new MaterialsService({
     return r.canceled ? null : r.filePaths;
   },
   transcribe: transcribeAsset,
+  trash: (file) => shell.trashItem(file),
   replace: async (view, oldAssetId, file, pickedInApp) => {
     if (pickedInApp && view.project!.assets.find((a) => a.id === oldAssetId)?.linked)
       await grantAssetRoot(view.root, file, true);
@@ -443,6 +446,8 @@ const ui = store;
 let win: BrowserWindow;
 let capture: ChildProcessWithoutNullStreams | null = null;
 let capturing = false,
+  /** The running capture is a quick capture (a Material), not a Record take. */
+  captureQuick = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
@@ -660,6 +665,7 @@ function state(s: ProjectStore = store) {
     canUndo: !!undoStep, canRedo: !!redoStep,
     undoStep, redoStep,
     capturing,
+    captureQuick: capturing && captureQuick,
     /** macOS hides the window buttons in full screen; the top-bar pill then shows only its icon button. */
     fullScreen: !!win && !win.isDestroyed() && win.isFullScreen(),
     busy: s.busy,
@@ -1267,9 +1273,30 @@ async function dispatch(
       if (a.files !== undefined && (!Array.isArray(a.files) || a.files.some((f: unknown) => typeof f !== "string" || !path.isAbsolute(f as string))))
         throw new Error("files is a list of absolute paths");
       return materials.add(String(a.projectId || ""), a.files);
+    case "materialsAddNow": {
+      if (agent) throw new Error("Agents add materials with editor_materials_add");
+      if (a.files !== undefined && (!Array.isArray(a.files) || a.files.some((f: unknown) => typeof f !== "string" || !path.isAbsolute(f as string))))
+        throw new Error("files is a list of absolute paths");
+      return materials.addNow(String(a.projectId || ""), a.files);
+    }
+    case "materialsImport": {
+      if (!agent) throw new Error("Add materials in the app");
+      if (!store.project) throw new Error("Open a project first");
+      ensureIdle(store, agent);
+      return job(store, "Adding materials…", () => materials.importForAgent(store, a.files, a.revision, ctx.client || "Agent"));
+    }
     case "materialsRemove":
       if (agent) throw new Error("Not available to agents");
       return materials.remove(String(a.projectId || ""), String(a.assetId || ""));
+    case "materialsRename":
+      if (agent) throw new Error("Not available to agents");
+      return materials.rename(String(a.projectId || ""), String(a.assetId || ""), String(a.name ?? ""));
+    case "cleanupPlan":
+      if (agent) throw new Error("Not available to agents");
+      return materials.cleanupPlan(String(a.projectId || ""));
+    case "cleanup":
+      if (agent) throw new Error("Not available to agents");
+      return materials.cleanup(String(a.projectId || ""));
     case "materialsRetry":
       if (agent) throw new Error("Not available to agents");
       return materials.retry(String(a.projectId || ""), String(a.assetId || ""));
@@ -1360,23 +1387,7 @@ async function dispatch(
     case "pageWrite": {
       if (!agent) throw new Error("Save the page in the app");
       if (!store.project) throw new Error("Open a project first");
-      const projectId = store.project.id, directory = store.directory;
-      if (!Array.isArray(a.ops)) throw new Error("ops must be a list of page edits");
-      const roots = await assetRoots(store.root);
-      // Agents add pictures and files from approved folders; NamiCut copies them into page-files/.
-      const ops = [];
-      for (const op of a.ops) {
-        if (op?.op === "add" && op.block?.source !== undefined) {
-          if (!["image", "video", "file"].includes(op.block.type)) throw new Error("source only works on image, video and file blocks");
-          const from = await approvedFile(roots, String(op.block.source));
-          const { source: _s, ...block } = op.block;
-          const copied = await addPageFile(directory, path.basename(from), { from });
-          ops.push({ ...op, block: { ...block, ...copied } });
-        } else ops.push(op);
-      }
-      const page = await editPage(directory, ops, a.version, { by: "agent", agent: ctx.client || "Agent" });
-      emit({ type: "page", projectId, version: page.version });
-      return { projectId, version: page.version, blocks: page.blocks.length };
+      return materials.pageWriteForAgent(store, a.ops, a.version, ctx.client || "Agent");
     }
     case "pageOpenLink": {
       if (agent) throw new Error("Open links in the app");
@@ -2219,7 +2230,9 @@ async function dispatch(
       return value;
     }
     case "state":
-      return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : []};
+      return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : [],
+        // Agents see the same buckets as Media: Film, Materials (used or not, who added them), app files unlisted.
+        ...(agent && store.project ? { media: await materials.summary(store).catch(() => undefined) } : {})};
     case "cursorTracks": {
       // Cursor data per screen recording, cleaned once per file version, for the editor to draw.
       const p = store.project;
@@ -2309,6 +2322,8 @@ async function dispatch(
       const replacements=[];
       for (const c of checks) replacements.push({from:c.assetId,asset:await store.readMedia(c.path,{trusted:!agent,mode:p.assets.find(v=>v.id===c.assetId)!.linked?"linked":"copy"})});
       await store.commit({type:"replaceMedia",replacements,transcript:a.transcript ?? "carry"},a.revision,{projectId:p.id,directory});
+      // Same Materials card, same cuts: the entry now uses the new file; the old one is left for Clean up.
+      await materials.swapped(store,replacements.map(r=>({from:r.from,to:r.asset.id}))).catch(e=>console.warn("[materials] swap",e));
       return state(store);
     }
     case "inspectFrame": {
@@ -2536,10 +2551,11 @@ async function dispatch(
       await job(store, "Importing media…", () =>
         store.importFiles(files, a.revision, { trusted: !agent, mode:a.mode, ...placement }),
       );
-      if (!agent && store.project) {
+      if (store.project) {
         const addedIds = store.project.assets.map((x) => x.id).filter((id) => !beforeIds.has(id));
-        const autoIds = cameraImportSpeechAssets(store.project, addedIds);
-        void maybeAutoTranscribe(store.project.id, autoIds);
+        // Imported media is a Material (agents' files too, with their name in Details).
+        await materials.addImported(store, addedIds, agent ? ctx.client || "Agent" : "user").catch((e) => console.warn("[materials] import", e));
+        if (!agent) void maybeAutoTranscribe(store.project.id, cameraImportSpeechAssets(store.project, addedIds));
       }
       return state(store);
     }
@@ -2623,7 +2639,7 @@ async function dispatch(
     case "projectContext": {
       const project=store.project;
       if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
-      return readProjectContext(project,store.directory);
+      return {...await readProjectContext(project,store.directory),media:await materials.summary(store).catch(()=>undefined)};
     }
     case "selectGuidance": {
       ensureIdle(store,agent);
@@ -2795,20 +2811,27 @@ async function dispatch(
       const captureRevision = store.project.revision;
       const recordingProjectId = captureProject;
       const recording = ui.view(captureProject);
+      // Quick capture: the files become one Material (placed where it was started on the Page), never a take.
+      const quick = a.destination === "materials";
+      const place = quick ? validTarget(a.place) : undefined;
       const takeId = uid();
-      const chunkAction = a.chunkAction as "append" | "replace" | undefined;
-      const sceneId = chunkAction === "append" ? uid() : a.sceneId;
+      const chunkAction = quick ? undefined : a.chunkAction as "append" | "replace" | undefined;
+      const sceneId = quick ? undefined : chunkAction === "append" ? uid() : a.sceneId;
       capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
-      capturing = true; updates.refresh();
+      capturing = true; captureQuick = quick; updates.refresh();
       store.onChange();
       const child = capture;
-      // NamiCut-only options: the scene name on the bar and the teleprompter (never sent to the recorder).
-      const { teleprompter, sceneLabel, ...request } = a;
-      showRecorderBar((action) => {
+      // NamiCut-only options: the scene name on the bar, the teleprompter and where a quick capture goes (never sent to the recorder).
+      const { teleprompter, sceneLabel, destination: _destination, place: _place, ...request } = a;
+      const control = (action: string) => {
         if (capture === child)
           child.stdin.write(JSON.stringify({ action }) + "\n");
-      }, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
-      if (teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
+      };
+      if (quick) {
+        const shown = request.kind === "display" ? screen.getAllDisplays().find((d) => d.id === Number(request.sourceId)) : undefined;
+        showStopPill(control, shown?.workArea);
+      } else showRecorderBar(control, typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "");
+      if (!quick && teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
         const displays = screen.getAllDisplays();
         const shown = (request.kind === "display" && displays.find((d) => d.id === Number(request.sourceId))) ||
           screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -2846,6 +2869,24 @@ async function dispatch(
               if (!files.length) {
                 store.onChange();
                 if (recordingStarted && !captureFailed) throw new Error("No recorded frames were saved");
+                return;
+              }
+              if (quick) {
+                if (recording.project?.id !== recordingProjectId)
+                  throw new Error("Recording saved, but project changed. Add it from the recordings folder.");
+                const before = new Set(recording.project!.assets.map((x) => x.id));
+                await job(recording, "Saving recording…", () =>
+                  recording.importFiles(files.map((name) => path.join(captureDirectory, name)), captureRevision,
+                    { insert: false, offsets: take.offsets, durations: take.durations, trusted: true }));
+                const added = recording.project!.assets.filter((x) => !before.has(x.id));
+                const roles: Record<string, CaptureRole> = {}, starts: Record<string, number> = {};
+                for (const x of added) {
+                  if (take.roles[x.name]) roles[x.id] = take.roles[x.name];
+                  starts[x.id] = take.startOffsets[x.name] ?? 0;
+                }
+                const saved = await materials.recorded(recording, added.map((x) => x.id), roles, starts, place);
+                store.onChange();
+                emit({ type: "quickCaptureReady", projectId: recordingProjectId, assetId: saved.assetId, name: saved.name });
                 return;
               }
               const cursorFile = path.join(captureDirectory, "cursor.json");
@@ -2931,7 +2972,8 @@ async function dispatch(
           fps,
           // NamiCut draws the cursor from its recorded movement, so it stays out of the video
           // (crisp when zoomed, restylable). The helper keeps it in when its recorder can't start.
-          excludeCursor: a.excludeCursor !== false,
+          // A quick capture is a plain Material with no cursor data: its cursor stays in the picture.
+          excludeCursor: !quick && a.excludeCursor !== false,
         }) + "\n",
       );
       return state(store);

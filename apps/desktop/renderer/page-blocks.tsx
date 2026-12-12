@@ -12,6 +12,34 @@ import { Panel } from "./panel-controls";
 import type { Project } from "../../../packages/project-core/index";
 import type { PartsFile } from "../../../packages/project-core/parts";
 import { PagePartsView } from "./parts-panel";
+import { placeMaterialOps, materialBlock as materialBlockOf, type MaterialTarget, type PlacedMaterial } from "../../../packages/project-core/material-place";
+import { PageMaterialsContext, MaterialPicker, MaterialThumb, MaterialPreview, pageItem, placed } from "./material-picker";
+import { MATERIAL_DRAG, type MaterialDrag } from "./materials-grid";
+
+/** Media files dropped from Finder on the full Page become Materials (pictures, video, sound). */
+const MEDIA_FILE = /\.(mov|mp4|m4v|webm|mkv|png|jpe?g|webp|gif|mp3|wav|m4a|aac)$/i;
+const materialDrop = (e: React.DragEvent) => e.dataTransfer.types.includes(MATERIAL_DRAG);
+function readDrop(e: React.DragEvent): PlacedMaterial | null {
+  try {
+    const d = JSON.parse(e.dataTransfer.getData(MATERIAL_DRAG)) as MaterialDrag;
+    return typeof d?.assetId === "string" ? placed({ assetId: d.assetId, name: String(d.name || ""), kind: d.kind }) : null;
+  } catch {
+    return null;
+  }
+}
+/** Adds Finder media files to Materials and returns them (null when the file has no path or isn't media). */
+async function asMaterials(projectId: string, files: File[]): Promise<(PlacedMaterial | null)[]> {
+  const out: (PlacedMaterial | null)[] = [];
+  for (const f of files) {
+    const path = MEDIA_FILE.test(f.name) ? window.nami.pathFor?.(f) || "" : "";
+    if (!path) { out.push(null); continue; }
+    const [m] = await window.nami.call("materialsAddNow", { projectId, files: [path] });
+    out.push(m ? placed(m) : null);
+  }
+  return out;
+}
+/** Opens the Add material picker aimed at a line or a cell (given by the full Page editor). */
+const PickContext = React.createContext<((t: MaterialTarget) => void) | null>(null);
 
 /* ---------- Saved documents (the Page, the Publishing pack): load, autosave, merge ---------- */
 
@@ -192,19 +220,23 @@ export type BlocksDoc = {
 
 /* ---------- Small pieces ---------- */
 
-const MENU: { group: string; type: BlockType; label: string; hint: string; icon: string; extra?: Partial<Block> }[] = [
-  { group: "Basic", type: "text", label: "Text", hint: "Plain writing", icon: "T" },
-  { group: "Basic", type: "heading", label: "Heading", hint: "Section title", icon: "H" },
-  { group: "Basic", type: "list", label: "List", hint: "Bullets or numbers", icon: "≡" },
-  { group: "Basic", type: "checklist", label: "Checklist", hint: "Things to do", icon: "☑" },
-  { group: "Basic", type: "toggle", label: "Toggle", hint: "Hide details inside", icon: "›" },
-  { group: "Basic", type: "callout", label: "Callout", hint: "Make it stand out", icon: "!" },
-  { group: "Structure", type: "table", label: "Table", hint: "Rows and columns", icon: "▦" },
-  { group: "Structure", type: "divider", label: "Divider", hint: "A line between parts", icon: "—" },
-  { group: "Media", type: "image", label: "Image", hint: "NamiCut keeps a copy", icon: "▣" },
-  { group: "Media", type: "video", label: "Video or clip", hint: "A file, kept in the project", icon: "▶" },
-  { group: "Media", type: "file", label: "File", hint: "PDF, audio, anything", icon: "⎙" },
-  { group: "Media", type: "link", label: "Link", hint: "A web address", icon: "↗" },
+/** "material" (pick from Materials) and "record" (quick capture) are actions, only on the full Page. */
+type MenuType = BlockType | "material" | "record";
+const MENU: { group: string; type: MenuType; label: string; icon: string }[] = [
+  { group: "Basic", type: "text", label: "Text", icon: "T" },
+  { group: "Basic", type: "heading", label: "Heading", icon: "H" },
+  { group: "Basic", type: "list", label: "List", icon: "≡" },
+  { group: "Basic", type: "checklist", label: "Checklist", icon: "☑" },
+  { group: "Basic", type: "toggle", label: "Toggle", icon: "›" },
+  { group: "Basic", type: "callout", label: "Callout", icon: "!" },
+  { group: "Structure", type: "table", label: "Table", icon: "▦" },
+  { group: "Structure", type: "divider", label: "Divider", icon: "—" },
+  { group: "Media", type: "material", label: "Material", icon: "◫" },
+  { group: "Media", type: "record", label: "Record", icon: "◉" },
+  { group: "Media", type: "image", label: "Image", icon: "▣" },
+  { group: "Media", type: "video", label: "Video or clip", icon: "▶" },
+  { group: "Media", type: "file", label: "File", icon: "⎙" },
+  { group: "Media", type: "link", label: "Link", icon: "↗" },
 ];
 const TURN_INTO: BlockType[] = ["text", "heading", "list", "checklist", "toggle", "callout"];
 const label = (t: BlockType) => MENU.find((m) => m.type === t)!.label;
@@ -294,8 +326,9 @@ export function usePopup(open: boolean, close: () => void) {
 
 /* ---------- The / menu ---------- */
 
-function SlashMenu({ query, onPick, onClose }: { query: string; onPick: (t: BlockType) => void; onClose: () => void }) {
-  const items = MENU.filter((m) => !query || m.label.toLowerCase().includes(query.toLowerCase()) || m.type.startsWith(query.toLowerCase()));
+function SlashMenu({ query, onPick, onClose, materials }: { query: string; onPick: (t: MenuType) => void; onClose: () => void; materials: boolean }) {
+  const items = MENU.filter((m) => (materials || (m.type !== "material" && m.type !== "record")) &&
+    (!query || m.label.toLowerCase().includes(query.toLowerCase()) || m.type.startsWith(query.toLowerCase())));
   const [i, setI] = useState(0);
   const [place, setPlace] = useState<{ up: boolean; max?: number }>({ up: false });
   const ref = usePopup(true, onClose);
@@ -334,7 +367,7 @@ function SlashMenu({ query, onPick, onClose }: { query: string; onPick: (t: Bloc
           <button role="option" aria-selected={n === i} className={n === i ? "active" : ""} onMouseEnter={() => setI(n)}
             onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(m.type)}>
             <span className="page-popup-icon">{m.icon}</span>
-            <span><strong>{m.label}</strong><small>{m.hint}</small></span>
+            <span><strong>{m.label}</strong></span>
           </button>
         </React.Fragment>
       ))}
@@ -583,20 +616,30 @@ function tableLayout(b: Block) {
 }
 
 function CellFiles({ paths, onRemove }: { paths: string[]; onRemove?: (path: string) => void }) {
+  const mats = React.useContext(PageMaterialsContext);
+  const [preview, setPreview] = useState<{ assetId: string; kind?: "video" | "audio" | "image"; name: string } | null>(null);
   return (
     <div className="page-cell-files">
-      {paths.map((p) => (
-        <span className="page-chip page-cell-chip" key={p} title={fileName(p)}>
-          <button className="page-cell-chip-open" onMouseDown={(e) => e.stopPropagation()}
-            onClick={() => p.startsWith("page-files/") && void window.nami.call("fileAction", { path: p }).catch(() => {})}>
-            <span aria-hidden="true">{fileIcon(p)}</span><span className="page-cell-chip-name">{fileName(p)}</span>
-          </button>
-          {onRemove && (
-            <button className="page-cell-chip-x" aria-label={`Remove ${fileName(p)} from this cell`} title="Remove from this cell"
-              onMouseDown={(e) => e.stopPropagation()} onClick={() => onRemove(p)}>×</button>
-          )}
-        </span>
-      ))}
+      {paths.map((p) => {
+        // asset:<id> is a Material: its name and a small thumbnail; it opens a preview. Others open the file.
+        const id = p.startsWith("asset:") ? p.slice(6) : "";
+        const item = id ? pageItem(mats, id) : undefined;
+        const name = id ? item?.name ?? (mats?.view ? "File missing" : "…") : fileName(p);
+        return (
+          <span className={"page-chip page-cell-chip" + (id ? " is-material" : "")} key={p} title={name}>
+            <button className="page-cell-chip-open" onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => item && !item.missing ? setPreview(placed(item)) : p.startsWith("page-files/") && void window.nami.call("fileAction", { path: p }).catch(() => {})}>
+              {id ? <MaterialThumb item={item ?? { assetId: id, missing: true }} className="page-cell-thumb" /> : <span aria-hidden="true">{fileIcon(p)}</span>}
+              <span className="page-cell-chip-name">{name}</span>
+            </button>
+            {onRemove && (
+              <button className="page-cell-chip-x" aria-label={`Remove ${name} from this cell`} title="Remove from this cell"
+                onMouseDown={(e) => e.stopPropagation()} onClick={() => onRemove(p)}>×</button>
+            )}
+          </span>
+        );
+      })}
+      {preview && <MaterialPreview item={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }
@@ -606,9 +649,10 @@ type CellMenuAt = { x: number; y: number; r: number; c: number; ask?: { what: "r
 /** Right-click on a cell: rows, columns, merge, files. Uses the same popup look as the block menu. */
 function CellMenu({ at, block, area, onClose, run }: {
   at: CellMenuAt; block: Block; area: Merge; onClose: () => void;
-  run: (a: "rowAbove" | "rowBelow" | "-row" | "colLeft" | "colRight" | "-col" | "merge" | "unmerge" | "attach" | "confirm") => void;
+  run: (a: "rowAbove" | "rowBelow" | "-row" | "colLeft" | "colRight" | "-col" | "merge" | "unmerge" | "attach" | "material" | "record" | "confirm") => void;
 }) {
   const ref = usePopup(true, onClose);
+  const materials = !!React.useContext(PickContext);
   const R = block.rows!.length, C = block.rows![0].length;
   const merged = (block.merges ?? []).some((m) => inArea(m, at.r, at.c));
   const many = area.rows * area.cols > 1 && !(block.merges ?? []).some((m) => m.r === area.r && m.c === area.c && m.rows === area.rows && m.cols === area.cols);
@@ -642,6 +686,8 @@ function CellMenu({ at, block, area, onClose, run }: {
           <hr />
           {many && item("merge", "Merge cells")}
           {merged && !many && item("unmerge", "Unmerge cells")}
+          {materials && item("material", "Add material…")}
+          {materials && item("record", "Record…")}
           {item("attach", "Attach file…")}
         </>
       )}
@@ -763,6 +809,7 @@ function Table({ block, edit, change, focus, compact, projectId, onError, matchV
   const [sel, setSel] = useState<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
   const [menu, setMenu] = useState<CellMenuAt | null>(null);
   const [drop, setDrop] = useState<string | null>(null);
+  const pick = React.useContext(PickContext), mats = React.useContext(PageMaterialsContext);
   const [live, setLive] = useState<{ w?: number[]; h?: (number | null)[] } | null>(null);
   const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   useEffect(() => { if (focus) wrap.current?.querySelector("textarea")?.focus(); }, [focus]);
@@ -876,6 +923,9 @@ function Table({ block, edit, change, focus, compact, projectId, onError, matchV
     const paths: string[] = [];
     for (const file of list.slice(0, 20)) {
       try {
+        // On the full Page, media becomes a Material and the cell links it.
+        const [m] = pick ? await asMaterials(projectId, [file]) : [null];
+        if (m) { paths.push(`asset:${m.assetId}`); continue; }
         if (file.size > 200 * 1024 * 1024) throw new Error(`${file.name} is over 200 MB. Use Attach file… (right-click the cell) to add it.`);
         const got = await window.nami.call("pageAttach", { projectId, name: file.name, data: new Uint8Array(await file.arrayBuffer()) });
         paths.push(got.path);
@@ -924,6 +974,8 @@ function Table({ block, edit, change, focus, compact, projectId, onError, matchV
         if (f) run((b) => attachToCell(b, target.r, target.c, f.path));
       }).catch(fail);
     }
+    else if (a === "material") pick?.({ kind: "cell", blockId: block.id, r: target.r, c: target.c });
+    else if (a === "record") mats?.record({ kind: "cell", blockId: block.id, r: target.r, c: target.c });
   }
   const visible = rows.flatMap((row, r) => row.map((_, c) => [r, c] as const)).filter(([r, c]) => !hidden.has(`${r},${c}`));
   const scriptCol = block.header ? rows[0].findIndex((h) => SCRIPT_COL_RE.test(h.trim())) : -1;
@@ -977,9 +1029,20 @@ function Table({ block, edit, change, focus, compact, projectId, onError, matchV
                           const w = wrap.current!.getBoundingClientRect();
                           setMenu({ x: Math.max(0, Math.min(e.clientX - w.left, w.width - 214)), y: e.clientY - w.top + 2, r, c });
                         }}
-                        onDragOver={(e) => { if (!e.dataTransfer.types.includes("Files")) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (drop !== key) setDrop(key); }}
+                        onDragOver={(e) => {
+                          const card = materialDrop(e) && !!pick && !(r === 0 && block.header);
+                          if (!card && !e.dataTransfer.types.includes("Files")) return;
+                          e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (drop !== key) setDrop(key);
+                        }}
                         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop((d) => (d === key ? null : d)); }}
                         onDrop={(e) => {
+                          // A Materials card: the cell links it (a chip). Finder files: attached (media becomes a Material).
+                          const card = materialDrop(e) && pick && !(r === 0 && block.header) ? readDrop(e) : null;
+                          if (card) {
+                            e.preventDefault(); e.stopPropagation(); setDrop(null);
+                            run((b) => attachToCell(b, r, c, `asset:${card.assetId}`));
+                            return;
+                          }
                           if (!e.dataTransfer.files.length) return;
                           e.preventDefault();
                           setDrop(null);
@@ -1069,9 +1132,14 @@ function Toggle(props: BlockProps) {
 
 function Media({ block, projectId, edit, compact }: BlockProps) {
   const [big, setBig] = useState(false);
-  const src = mediaURL(projectId, block.path!);
-  const name = block.name || block.path!.split("/").at(-1)!.replace(/^(asset|export):/, "");
+  const mats = React.useContext(PageMaterialsContext);
+  const assetId = block.path!.startsWith("asset:") ? block.path!.slice(6) : "";
+  const item = assetId ? pageItem(mats, assetId) : undefined;
+  // A Material shows the file its card uses now (after a swap or its undo).
+  const src = mediaURL(projectId, item && !item.missing ? `asset:${item.assetId}` : block.path!);
+  const name = block.name || item?.name || block.path!.split("/").at(-1)!.replace(/^(asset|export):/, "");
   const [failed, setFailed] = useState(false);
+  const [preview, setPreview] = useState(false);
   return (
     <figure className={`page-media page-${block.type}`}>
       {block.type === "image" && !failed && (
@@ -1079,10 +1147,11 @@ function Media({ block, projectId, edit, compact }: BlockProps) {
       )}
       {block.type === "video" && !failed && <video src={src} controls preload="metadata" onError={() => setFailed(true)} />}
       {(block.type === "file" || failed) && (
-        <button className="page-chip" title={block.path} onClick={() => block.path!.startsWith("page-files/") && void window.nami.call("fileAction", { path: block.path }).catch(() => {})}>
-          <span>{block.type === "video" ? "▶" : block.type === "image" ? "▣" : "⎙"}</span>{name}{failed && " (missing)"}
+        <button className="page-chip" title={name} onClick={() => item && !failed ? setPreview(true) : block.path!.startsWith("page-files/") && void window.nami.call("fileAction", { path: block.path }).catch(() => {})}>
+          <span>{block.type === "video" ? "▶" : block.type === "image" ? "▣" : item?.kind === "audio" ? "♪" : "⎙"}</span>{name}{failed && " (missing)"}
         </button>
       )}
+      {preview && item && <MaterialPreview item={placed(item)} onClose={() => setPreview(false)} />}
       <input className="page-caption" value={block.caption} maxLength={500} placeholder="Add a caption" aria-label="Caption" onChange={(e) => edit({ caption: e.target.value })} />
       {big && (
         <div className="page-lightbox" onClick={() => setBig(false)} role="dialog" aria-label={name}>
@@ -1171,6 +1240,10 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
   const [menu, setMenu] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null);
   const [dropping, setDropping] = useState(false);
+  // Materials (full Page only): the Add material picker, and a Materials card dragged over a line.
+  const mats = React.useContext(PageMaterialsContext);
+  const [picker, setPicker] = useState<MaterialTarget | null>(null);
+  const [cardOver, setCardOver] = useState<{ id: string; after: boolean } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   // ⌘Z / ⇧⌘Z on the full Page undo and redo your page edits (typing in a cell included).
   useEffect(() => {
@@ -1209,8 +1282,19 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
     const f = await window.nami.call("pageChooseFile", { projectId, kind }).catch((e: unknown) => { setError(String(e)); return null; });
     return f as { path: string; name: string } | null;
   }
-  async function choose(b: Block, type: BlockType) {
+  /** Puts a Material at a line or cell: one undoable Page edit. */
+  function placeAt(target: MaterialTarget, m: PlacedMaterial) {
+    edit((p) => placeMaterialOps(p, target, m, id));
+  }
+  async function choose(b: Block, type: MenuType) {
     setSlash(null);
+    if (type === "material" || type === "record") {
+      // The empty line stays as the spot; the pick (or the recording) takes its place.
+      if (b.text) edit([{ op: "update", id: b.id, patch: { text: "" } }]);
+      if (type === "material") setPicker({ kind: "line", blockId: b.id });
+      else mats?.record({ kind: "line", blockId: b.id });
+      return;
+    }
     if (type === "image" || type === "video" || type === "file") {
       const f = await pickMedia(type);
       if (!f) return;
@@ -1254,6 +1338,9 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
   async function dropFiles(files: FileList, after: string | null | undefined) {
     for (const file of Array.from(files).slice(0, 20)) {
       try {
+        // On the full Page, media becomes a Material and the block points at it.
+        const [m] = mats ? await asMaterials(projectId, [file]) : [null];
+        if (m) { after = add(after, { ...materialBlockOf(m) }); continue; }
         if (file.size > 200 * 1024 * 1024) throw new Error(`${file.name} is over 200 MB. Use / → File to add it.`);
         const r = await window.nami.call("pageAttach", { projectId, name: file.name, data: new Uint8Array(await file.arrayBuffer()) });
         const type: BlockType = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : "file";
@@ -1278,13 +1365,25 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
   const cls = (b: Block) =>
     `page-block page-block-${b.type}${b.type === "heading" ? ` page-block-h${b.level}` : ""}${b.type === "table" && b.width === "wide" && !compact ? " page-block-wide" : ""}${b.type === "table" && matchedTableIds.has(b.id) ? " has-match" : ""}`;
   return (
+    <PickContext.Provider value={mats && !compact ? setPicker : null}>
     <div
       ref={root}
       className={`page-editor ${compact ? "page-compact" : ""} ${dropping ? "dropping" : ""}`}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDropping(true); } }}
-      onDragLeave={(e) => { if (e.currentTarget === e.target) setDropping(false); }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDropping(true); }
+        else if (mats && materialDrop(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }
+      }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) { setDropping(false); setCardOver(null); } }}
       onDrop={(e) => {
         setDropping(false);
+        // A Materials card dropped below the last line: a block at the end.
+        if (mats && materialDrop(e) && !e.defaultPrevented) {
+          e.preventDefault();
+          setCardOver(null);
+          const m = readDrop(e);
+          if (m) add(blocks.at(-1)?.id, materialBlockOf(m));
+          return;
+        }
         // A drop on a table cell was taken by the cell.
         if (!e.dataTransfer.files.length || e.defaultPrevented) return;
         e.preventDefault();
@@ -1294,15 +1393,36 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
       {blocks.map((b, i) => (
         <div
           key={b.id}
-          className={`${cls(b)} ${drag?.over === b.id ? (drag.after ? "drop-after" : "drop-before") : ""} ${menu === b.id ? "menu-open" : ""}`}
+          className={`${cls(b)} ${drag?.over === b.id ? (drag.after ? "drop-after" : "drop-before") : cardOver?.id === b.id ? (cardOver.after ? "drop-after" : "drop-before") : ""} ${menu === b.id ? "menu-open" : ""}`}
           data-block-id={b.id}
           onDragOver={(e) => {
+            if (!drag && mats && materialDrop(e) && (e.target as HTMLElement).closest("td[data-cell]")) { if (cardOver) setCardOver(null); return; }
+            if (!drag && mats && materialDrop(e) && !e.defaultPrevented) {
+              // A Materials card over a line: it lands before or after it (a table cell takes it first).
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              const r = e.currentTarget.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+              if (cardOver?.id !== b.id || cardOver.after !== after) setCardOver({ id: b.id, after });
+              return;
+            }
             if (!drag) return;
             e.preventDefault();
             const r = e.currentTarget.getBoundingClientRect();
             setDrag({ ...drag, over: b.id, after: e.clientY > r.top + r.height / 2 });
           }}
           onDrop={(e) => {
+            if (!drag && mats && materialDrop(e)) {
+              if (e.defaultPrevented) { setCardOver(null); return; }
+              e.preventDefault();
+              e.stopPropagation();
+              const m = readDrop(e), after = cardOver?.id === b.id ? cardOver.after : true;
+              setCardOver(null);
+              if (!m) return;
+              // An empty line takes the Material's place; otherwise it goes before or after the line.
+              if (b.type === "text" && !b.text) placeAt({ kind: "line", blockId: b.id }, m);
+              else add(after ? b.id : i > 0 ? blocks[i - 1].id : null, materialBlockOf(m));
+              return;
+            }
             if (!drag || e.dataTransfer.files.length) return;
             e.preventDefault();
             e.stopPropagation();
@@ -1386,6 +1506,7 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
             {!compact && partForBlock?.(b)}
             {slash?.id === b.id && (
               <SlashMenu
+                materials={!!mats && !compact}
                 query={slash.query}
                 onPick={(t) => void choose(b, t)}
                 onClose={() => {
@@ -1412,7 +1533,12 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
         </div>
       )}
       {empty && emptyHint}
+      {picker && mats && (
+        <MaterialPicker projectId={projectId} view={mats.view} onClose={() => setPicker(null)}
+          onPick={(m) => placeAt(picker, m)} onRecord={() => mats.record(picker)} />
+      )}
     </div>
+    </PickContext.Provider>
   );
 }
 
