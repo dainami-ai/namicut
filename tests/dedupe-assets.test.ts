@@ -9,6 +9,8 @@ import { saveParts } from "../packages/project-core/parts";
 import { ProjectStore, binary } from "../packages/project-core/store";
 import { createProject, ticks, upgradeProject, type Asset, type Project } from "../packages/project-core/index";
 import { dedupeAssets } from "../packages/project-core/dedupe-assets";
+import { readMaterials, updateMaterials } from "../packages/project-core/materials";
+import { editPage, readPage } from "../packages/project-core/project-home";
 
 const S = 1_000_000;
 
@@ -59,14 +61,25 @@ function withDuplicates(): Project {
 
 test("style sounds: opening a project with duplicate entries merges them and every clip keeps its file", () => {
   const before = withDuplicates();
-  const after = upgradeProject(before);
+  // Commands never merge anything (upgradeProject runs on every command).
+  assert.equal(upgradeProject(before).assets.length, 4);
+  const after = structuredClone(before);
+  dedupeAssets(after);
   assert.deepEqual(after.assets.map((a) => a.id), ["s1", "v1"]);
   assert.deepEqual(after.clips.map((c) => c.assetId), ["s1", "s1", "s1", "v1"]);
   const file = (p: Project, assetId?: string) => p.assets.find((a) => a.id === assetId)?.path;
   for (const c of before.clips) assert.equal(file(after, after.clips.find((x) => x.id === c.id)!.assetId), file(before, c.assetId));
-  // The caller's object is left alone, and running it again changes nothing.
-  assert.equal(before.assets.length, 4);
+  // Running it again changes nothing.
   assert.equal(dedupeAssets(after).size, 0);
+});
+
+test("dedupe: two imports of the same ordinary file stay two files; only pinned style sounds merge", () => {
+  const p = createProject("Two imports");
+  const v = (id: string): Asset => ({ id, name: "clip.mp4", path: "media/clip.mp4", kind: "video", duration: ticks(10), width: 1920, height: 1080, hasAudio: true, offset: 0 });
+  const a = (id: string): Asset => ({ id, name: "bgm.wav", path: "media/bgm.wav", kind: "audio", duration: ticks(3), hasAudio: true, offset: 0 });
+  p.assets.push(v("v1"), v("v2"), a("a1"), a("a2"));
+  assert.equal(dedupeAssets(p).size, 0);
+  assert.deepEqual(p.assets.map((x) => x.id), ["v1", "v2", "a1", "a2"]);
 });
 
 test("style sounds: a project with duplicates reopens merged from disk", async (t) => {
@@ -84,4 +97,29 @@ test("style sounds: a project with duplicates reopens merged from disk", async (
   const p = await fresh.open(proj.id);
   assert.equal(p.assets.filter((a) => a.kind === "audio").length, 1);
   assert.equal(p.clips.filter((c) => c.assetId === "s1").length, 3);
+});
+
+test("dedupe on open repoints Materials and Page asset: refs to the kept file", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "nami-sound-refs-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new ProjectStore();
+  await store.setWorkspace(root);
+  const proj = (await store.create("Refs"))!;
+  const dir = store.directory, file = path.join(dir, "project.nami.json");
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  const dup = withDuplicates();
+  await writeFile(file, JSON.stringify({ ...saved, assets: dup.assets, clips: dup.clips }));
+  await updateMaterials(dir, [{ op: "add", assetIds: ["s2", "s3"], by: "user" }, { op: "sorted" }]);
+  await editPage(dir, [
+    { op: "add", block: { id: "f1", type: "file", path: "asset:s2", name: "pop.wav", caption: "" } },
+    { op: "add", block: { id: "t1", type: "table", rows: [["a", "b"]], files: [{ r: 0, c: 1, paths: ["asset:s3", "asset:s1"] }] } },
+  ], 0, { by: "user" });
+  const fresh = new ProjectStore();
+  await fresh.setWorkspace(root);
+  await fresh.open(proj.id);
+  const m = await readMaterials(dir);
+  assert.deepEqual(m.materials.map((x) => x.assetId), ["s1"], "both entries point at the kept file, listed once");
+  const page = await readPage(dir);
+  assert.equal(page.blocks.find((b) => b.id === "f1")!.path, "asset:s1");
+  assert.deepEqual(page.blocks.find((b) => b.id === "t1")!.files, [{ r: 0, c: 1, paths: ["asset:s1"] }]);
 });

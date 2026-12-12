@@ -19,7 +19,6 @@ export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
 import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
-import { dedupeAssets } from "./dedupe-assets";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
@@ -495,7 +494,6 @@ export function createProject(name = "Untitled video"): Project {
 }
 export function upgradeProject(project: Project): Project {
   const p = copy(project);
-  dedupeAssets(p);
   p.scenes ??= [{ id: "scene-1", name: "Scene 1" }];
   p.captions ??= [];
   p.captionsEnabled ??= true;

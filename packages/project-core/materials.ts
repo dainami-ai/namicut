@@ -38,8 +38,11 @@ export type MaterialsOp =
   | { op: "add"; assetIds: string[]; by?: string; with?: Record<string, string[]>; name?: Record<string, string>; sources?: Record<string, MaterialSource[]> }
   | { op: "remove"; assetId: string }
   | { op: "rename"; assetId: string; name: string }
-  /** A file was swapped under the edit (replaceMedia): the same entry now uses `to`. */
-  | { op: "swap"; from: string; to: string }
+  /**
+   * A file was swapped under the edit (replaceMedia): the same entry now uses `to`. An entry follows when it uses
+   * `from`, or shows `from` again because its newer file is gone (an undone swap). `live`: the project's asset ids.
+   */
+  | { op: "swap"; from: string; to: string; live?: string[] }
   /** The one-time sort of older imported files is done; `was` lists the files each kept entry replaced. */
   | { op: "sorted"; was?: Record<string, string[]> };
 
@@ -114,11 +117,15 @@ export function applyMaterialsOps(m: Materials, ops: MaterialsOp[], now = new Da
       if (name) entry.name = name.slice(0, 200);
       else delete entry.name;
     } else if (op?.op === "swap") {
-      const from = assetId(op.from), to = assetId(op.to);
+      const from = assetId(op.from), to = assetId(op.to), live = Array.isArray(op.live) ? new Set(op.live) : null;
       if (next.film?.assetId === from) next.film = { assetId: to };
       for (const x of next.materials) {
-        if (x.assetId === from) {
-          x.was = [...(x.was ?? []).filter((w) => w !== to), from].slice(-100);
+        // Shown as `from`: its own file, or an earlier one after its newer file left the project.
+        const shows = x.assetId === from || (!!live && !live.has(x.assetId) && x.was?.includes(from)
+          && [...x.was].reverse().find((w) => live.has(w)) === from);
+        if (shows) {
+          const gone = x.assetId === from ? [] : [x.assetId];
+          x.was = [...(x.was ?? []).filter((w) => w !== to && w !== from && !gone.includes(w)), ...gone, from].slice(-100);
           x.assetId = to;
         }
         if (x.with?.includes(from)) x.with = x.with.map((w) => (w === from ? to : w));
@@ -162,6 +169,31 @@ export function editMaterials(dir: string, ops: MaterialsOp[], version: number):
     const next = { ...applyMaterialsOps(before, ops, now), version: before.version + 1, updatedAt: now };
     await atomic(path.join(dir, FILE), next);
     return next;
+  });
+}
+/**
+ * Two asset records were merged into one (see dedupe-assets): every id in `map` becomes its kept id, and an
+ * entry that now repeats another is dropped. Writes only when something changed.
+ */
+export function repointMaterials(dir: string, map: Record<string, string>): Promise<Materials | null> {
+  return serial(dir, async () => {
+    const before = await readMaterials(dir);
+    const to = (id: string) => map[id] ?? id, ids = (xs?: string[]) => xs && [...new Set(xs.map(to))];
+    const seen = new Set<string>(), materials: MaterialEntry[] = [];
+    for (const x of before.materials) {
+      const id = to(x.assetId);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      materials.push({ ...x, assetId: id, ...(x.was ? { was: ids(x.was) } : {}), ...(x.with ? { with: ids(x.with) } : {}),
+        ...(x.sources ? { sources: x.sources.map((s) => ({ ...s, assetId: to(s.assetId) })) } : {}) });
+    }
+    const film = before.film && { assetId: to(before.film.assetId) };
+    const next = { ...before, film, materials: materials.filter((x) => x.assetId !== film?.assetId) };
+    if (JSON.stringify(next) === JSON.stringify(before)) return null;
+    const now = new Date().toISOString();
+    const saved = validateMaterials({ ...next, version: before.version + 1, updatedAt: now });
+    await atomic(path.join(dir, FILE), saved);
+    return saved;
   });
 }
 /** Edits against whatever is current (for the app's own steps, e.g. after a copy finishes). */

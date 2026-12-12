@@ -209,6 +209,34 @@ export function editPage(dir: string, ops: PageOp[], version: number, author: Au
     return page;
   });
 }
+/**
+ * The app swapped or merged files under the Page: every `asset:<from>` block and cell chip names `asset:<to>`.
+ * Not anyone's edit (no author stamp). Writes only when something changed; returns the new page or null.
+ */
+export function repointPage(dir: string, map: Record<string, string>): Promise<Page | null> {
+  return serial(dir, async () => {
+    const before = await readPage(dir);
+    const to = (p: string) => (p.startsWith("asset:") && map[p.slice(6)] ? `asset:${map[p.slice(6)]}` : p);
+    let changed = false;
+    const blocks = before.blocks.map((b) => {
+      const path_ = b.path && to(b.path);
+      const files = b.files?.map((f) => ({ ...f, paths: [...new Set(f.paths.map(to))] }));
+      if (path_ === b.path && JSON.stringify(files) === JSON.stringify(b.files)) return b;
+      changed = true;
+      return { ...b, ...(b.path ? { path: path_ } : {}), ...(files ? { files } : {}) };
+    });
+    if (!changed) return null;
+    const page = validatePage({ ...before, blocks, version: before.version + 1, updatedAt: new Date().toISOString() });
+    await atomic(path.join(dir, "page.nami.json"), page);
+    return page;
+  });
+}
+/** Asset ids the Page points at (`asset:<id>` blocks and cell chips). */
+export function pageAssetIds(page: Pick<Page, "blocks">): Set<string> {
+  const ids = new Set<string>();
+  for (const b of page.blocks) for (const p of [b.path ?? "", ...(b.files ?? []).flatMap((f) => f.paths)]) if (p.startsWith("asset:")) ids.add(p.slice(6));
+  return ids;
+}
 /** Copies a file into page-files/ under a fresh name. The original is never moved or changed. */
 export function addPageFile(dir: string, name: string, data: Uint8Array | { from: string }) {
   return addFile(dir, "page-files", name, data);
