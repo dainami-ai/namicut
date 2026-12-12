@@ -93,18 +93,23 @@ export function shiftFrom(p: Project, t: number, delta: number) {
   for (const l of p.layouts || []) if (l.start >= t) l.start += delta;
   for (const c of p.captions || []) if (c.start >= t) c.start += delta;
   for (const c of p.comments) if (c.time >= t) c.time += delta;
-  for (const r of p.removedMedia || []) if (r.at >= t) shiftRemoved(r, delta);
+  shiftRemoved(removedFrom(p, (r) => r.at >= t), delta);
 }
-function shiftRemoved(r: NonNullable<Project["removedMedia"]>[number], delta: number) {
-  r.at += delta;
-  for (const c of r.clips) c.start += delta;
-  for (const c of r.captions) c.start += delta;
-  for (const l of r.layouts) l.start += delta;
-  for (const c of r.comments) c.time += delta;
+type Removed = NonNullable<Project["removedMedia"]>;
+/** Outer deleted sections picked by their place, with the sections nested inside them (which follow their parent). */
+function removedFrom(p: Project, pick: (r: Removed[number]) => boolean): Removed {
+  const records = p.removedMedia || [], out = records.filter((r) => !r.parentId && pick(r));
+  for (let i = 0; i < out.length; i++) for (const r of records) if (r.parentId === out[i].id) out.push(r);
+  return out;
+}
+/** A deleted section's fragments, pinned items and comments are relative to its `at`: moving it moves only `at`. */
+function shiftRemoved(records: Removed, delta: number) {
+  for (const r of records) r.at += delta;
 }
 
-type Moved = { clips: Clip[]; layouts: LayoutSegment[]; captions: Caption[]; comments: Comment[]; removed: NonNullable<Project["removedMedia"]> };
-/** Takes out everything wholly inside [s, e) (layouts must be split at both edges first). Times become relative to s. */
+type Moved = { clips: Clip[]; layouts: LayoutSegment[]; captions: Caption[]; comments: Comment[]; removed: Removed };
+/** Takes out everything wholly inside [s, e) (layouts must be split at both edges first). Times become relative to s
+ * (a deleted section's own contents stay relative to its `at`). */
 function extract(p: Project, s: number, e: number): Moved {
   const inside = (a: number, b: number) => a >= s && b <= e;
   const clips = p.clips.filter((c) => inside(c.start, end(c)));
@@ -112,7 +117,7 @@ function extract(p: Project, s: number, e: number): Moved {
   const layouts = (p.layouts || []).filter((l) => inside(l.start, end(l)));
   const captions = (p.captions || []).filter((c) => (c.clipId && ids.has(c.clipId)) || (!c.clipId && inside(c.start, end(c))));
   const comments = p.comments.filter((c) => c.time >= s && c.time < e);
-  const removed = (p.removedMedia || []).filter((r) => r.at >= s && r.at < e);
+  const removed = removedFrom(p, (r) => r.at >= s && r.at < e);
   p.clips = p.clips.filter((c) => !clips.includes(c));
   if (p.layouts) p.layouts = p.layouts.filter((l) => !layouts.includes(l));
   if (p.captions) p.captions = p.captions.filter((c) => !captions.includes(c));
@@ -122,7 +127,7 @@ function extract(p: Project, s: number, e: number): Moved {
   for (const l of layouts) l.start -= s;
   for (const c of captions) c.start -= s;
   for (const c of comments) c.time -= s;
-  for (const r of removed) shiftRemoved(r, -s);
+  shiftRemoved(removed, -s);
   return { clips, layouts, captions, comments, removed };
 }
 function place(p: Project, m: Moved, at: number) {
@@ -130,7 +135,7 @@ function place(p: Project, m: Moved, at: number) {
   if (m.layouts.length) (p.layouts ||= []).push(...m.layouts.map((l) => ({ ...l, start: l.start + at })));
   if (m.captions.length) (p.captions ||= []).push(...m.captions.map((c) => ({ ...c, start: c.start + at })));
   p.comments.push(...m.comments.map((c) => ({ ...c, time: c.time + at })));
-  for (const r of m.removed) shiftRemoved(r, at);
+  shiftRemoved(m.removed, at);
   if (m.removed.length) (p.removedMedia ||= []).push(...m.removed);
 }
 
@@ -262,7 +267,7 @@ export function useTakeInPlace(p: Project, take: Take, makeClip: (assetId: strin
     for (const l of p.layouts || []) if (l.start >= after) l.start += delta;
     for (const c of p.captions || []) if (c.start >= after) c.start += delta;
     for (const c of p.comments) if (c.time >= after) c.time += delta;
-    for (const r of p.removedMedia || []) if (r.at >= after) shiftRemoved(r, delta);
+    shiftRemoved(removedFrom(p, (r) => r.at >= after), delta);
   } else shiftFrom(p, at, newLength);
   const taken = new Set([...p.clips.map((c) => c.id), ...(p.layouts || []).map((l) => l.id), ...(p.captions || []).map((c) => c.id)]);
   const fresh = (id: string) => (taken.has(id) ? uid() : id);
