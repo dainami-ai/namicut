@@ -2,8 +2,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { atomic, confined } from "./store";
 export type Locations = Record<string, string>;
-export async function readLocations(root: string): Promise<Locations> {
-  const file = path.join(root, ".nami-editor", "projects.json");
+export async function readLocations(root: string, registry: "projects.json" | "dismissed.json" = "projects.json"): Promise<Locations> {
+  const file = path.join(root, ".nami-editor", registry);
   try {
     const value = JSON.parse(
       await fs.readFile(await confined(root, file), "utf8"),

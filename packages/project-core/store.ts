@@ -6,7 +6,7 @@ import { compositionAudio } from "./composition-media";
 import { approvedFile, assetRoots } from "./asset-roots";
 import { readMaterials } from "./materials";
 import { readDelivery } from "./delivery";
-import { discoverLocations, registerLocation } from "./project-locations";
+import { discoverLocations, readLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
 import { isEmptyDraft, readTrashed } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
@@ -756,7 +756,7 @@ export class ProjectStore {
     const root = this.ws.root;
     if (!root) return [];
     const rows = [];
-    const trashed = await readTrashed(root);
+    const [trashed, dismissed] = await Promise.all([readTrashed(root), readLocations(root, "dismissed.json")]);
     for (const [id, relative] of Object.entries(
       await discoverLocations(root),
     )) {
@@ -768,8 +768,10 @@ export class ProjectStore {
           continue;
         }
       }
+      let directoryFound = false;
       try {
         const dir = await confined(root, path.join(root, relative));
+        directoryFound = true;
         const p = JSON.parse(
           await fs.readFile(
             await confined(dir, path.join(dir, "project.nami.json")),
@@ -811,6 +813,8 @@ export class ProjectStore {
           draft: await isEmptyDraft(dir, p),
         });
       } catch (e) {
+        if (dismissed[id] === relative) continue;
+        const missingFolder = !directoryFound && (e as NodeJS.ErrnoException).code === "ENOENT";
         rows.push({
           id,
           name: path.basename(relative),
@@ -818,11 +822,31 @@ export class ProjectStore {
           directory: path.join(root, relative),
           relative,
           unavailable: String(e),
+          missingFolder,
           stage: "Planning",
         });
       }
     }
     return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+  /** Only the list preference changes. Reading a healthy project always takes precedence. */
+  async setUnavailableDismissed(root: string, id: string, relative: string, dismiss: boolean) {
+    return this.ws.exclusive(async () => {
+      if (!root || root !== this.root) throw new Error("The workspace has changed");
+      const dismissed = await readLocations(root, "dismissed.json");
+      if (dismiss) {
+        if (dismissed[id] === relative) return false;
+        const row = (await this.list()).find((p) => p.id === id);
+        if (!row?.unavailable || row.relative !== relative) return false;
+        dismissed[id] = row.relative;
+      } else {
+        if (!Object.hasOwn(dismissed, id) || dismissed[id] !== relative) return false;
+        delete dismissed[id];
+      }
+      const parent = await confined(root, path.join(root, ".nami-editor"));
+      await atomic(path.join(parent, "dismissed.json"), { schemaVersion: 1, projects: dismissed });
+      return true;
+    });
   }
   async directoryFor(id: string) {
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");

@@ -113,3 +113,46 @@ test("archive keeps the stage and unarchive puts it back", async () => {
   // Archived before this change (no saved stage): back to Planning.
   assert.equal(unarchiveChanges({ ...emptyDraft(), stage: "Archived" }).stage, "Planning");
 });
+
+test("dismissal only hides unavailable entries at their saved locations and Undo restores each one", async (t) => {
+  const { root, store } = await workspace();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const first = (await store.create("Offline project"))!;
+  const dir = store.directory;
+  const relative = path.relative(root, dir);
+  const missing = path.join(root, "unplugged");
+  const second = (await store.create("Unreadable project"))!;
+  const other = path.relative(root, store.directory);
+  const manifest = path.join(store.directory, "project.nami.json");
+  const original = await fs.readFile(manifest);
+  assert.equal(await store.setUnavailableDismissed(root, first.id, relative, true), false);
+  await fs.rename(dir, missing);
+  await fs.writeFile(manifest, JSON.stringify({ id: second.id }));
+  const rows = await store.list();
+  assert.equal(rows.find(p => p.id === first.id)?.missingFolder, true);
+  assert.equal(rows.find(p => p.id === second.id)?.missingFolder, false);
+  assert.equal(await store.setUnavailableDismissed(root, first.id, other, true), false);
+  await assert.rejects(store.setUnavailableDismissed(missing, first.id, relative, true), /workspace has changed/);
+  assert.deepEqual(await Promise.all([
+    store.setUnavailableDismissed(root, first.id, relative, true),
+    store.setUnavailableDismissed(root, second.id, other, true),
+  ]), [true, true]);
+  const reopened = new ProjectStore();
+  assert.deepEqual(await reopened.setWorkspace(root), []);
+  assert.equal(await fs.readFile(manifest, "utf8"), JSON.stringify({ id: second.id }));
+  assert.equal(await reopened.setUnavailableDismissed(root, first.id, relative, false), true);
+  assert.deepEqual((await reopened.list()).map(p => p.id), [first.id]);
+  await fs.rename(missing, dir);
+  await fs.writeFile(manifest, original);
+  assert.deepEqual((await reopened.list()).map(p => p.name).sort(), ["Offline project", "Unreadable project"]);
+});
+
+test("a missing project manifest in an existing folder is reported as unreadable", async (t) => {
+  const { root, store } = await workspace();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await store.create("Incomplete project");
+  await fs.unlink(path.join(store.directory, "project.nami.json"));
+  const [row] = await store.list();
+  assert.ok(row.unavailable);
+  assert.equal(row.missingFolder, false);
+});
