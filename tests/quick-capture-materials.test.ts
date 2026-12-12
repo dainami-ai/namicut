@@ -1,0 +1,229 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import { execFileSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { apply, createProject, ticks, type Asset } from "../packages/project-core/index";
+import { applyPageOps, emptyPage, validatePage, type Page } from "../packages/project-core/page";
+import { clipName, placeMaterialOps, validTarget } from "../packages/project-core/material-place";
+import { applyMaterialsOps, emptyMaterials, readMaterials, validateMaterials } from "../packages/project-core/materials";
+import { readPage } from "../packages/project-core/project-home";
+import { ProjectStore, binary } from "../packages/project-core/store";
+import { grantAssetRoot } from "../packages/project-core/asset-roots";
+import { TOOLS, TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
+import { MaterialsService } from "../apps/desktop/materials-service";
+
+let n = 0;
+const id = () => `b${++n}`;
+const user = { by: "user" as const };
+function page(): Page {
+  return applyPageOps(emptyPage(), [
+    { op: "add", block: { id: "h1", type: "heading", text: "Proof", level: 2 } },
+    { op: "add", block: { id: "p1", type: "text", text: "It's 3× faster than cutting by hand." } },
+    { op: "add", block: { id: "e1", type: "text", text: "" } },
+    { op: "add", block: { id: "t1", type: "table", header: true, rows: [["Part", "Spoken", "Materials"], ["1 Hook", "Stop spending…", ""], ["4 Proof", "Same video.", ""]] } },
+  ], user);
+}
+
+test("clip names: heading above a line, the row's first cell, or Screen recording N from the panel", () => {
+  const p = page();
+  assert.equal(clipName(p, { kind: "line", blockId: "e1" }, []), "Proof · clip 1");
+  assert.equal(clipName(p, { kind: "line", blockId: "e1" }, ["Proof · clip 1", "Proof · clip 3", "Hook · clip 9"]), "Proof · clip 4");
+  assert.equal(clipName(p, { kind: "cell", blockId: "t1", r: 1, c: 2 }, []), "Hook · clip 1");
+  assert.equal(clipName(p, { kind: "cell", blockId: "t1", r: 2, c: 2 }, ["Proof · clip 1"]), "Proof · clip 2");
+  assert.equal(clipName(p, undefined, []), "Screen recording 1");
+  assert.equal(clipName(null, undefined, ["Screen recording 2", "Screen recording x"]), "Screen recording 3");
+  // A line with no heading above it, or a gone block, falls back to the panel name.
+  const bare = applyPageOps(emptyPage(), [{ op: "add", block: { id: "x", type: "text", text: "" } }], user);
+  assert.equal(clipName(bare, { kind: "line", blockId: "x" }, []), "Screen recording 1");
+  assert.equal(clipName(p, { kind: "line", blockId: "gone" }, []), "Screen recording 1");
+  // Names with regex characters still count up.
+  const odd = applyPageOps(emptyPage(), [{ op: "add", block: { id: "h", type: "heading", text: "Demo (v2) + more", level: 2 } }], user);
+  assert.equal(clipName(odd, { kind: "line", blockId: "h" }, ["Demo (v2) + more · clip 1"]), "Demo (v2) + more · clip 2");
+});
+
+test("placing a Material: an empty line becomes the block, other lines get it after, a cell gets a chip", () => {
+  const p = page();
+  const video = { assetId: "a1", kind: "video" as const, name: "Proof · clip 1" };
+  // Empty line (where /material or /record was typed): replaced.
+  let next = applyPageOps(p, placeMaterialOps(p, { kind: "line", blockId: "e1" }, video, id), user);
+  assert.ok(!next.blocks.some((b) => b.id === "e1"));
+  const at = next.blocks.findIndex((b) => b.path === "asset:a1");
+  assert.equal(next.blocks[at].type, "video");
+  assert.equal(next.blocks[at - 1].id, "p1");
+  assert.equal(next.blocks[at].name, "Proof · clip 1");
+  assert.equal(next.blocks[at].caption, "");
+  // Text line: the block goes right after it.
+  next = applyPageOps(p, placeMaterialOps(p, { kind: "line", blockId: "p1" }, { assetId: "i1", kind: "image", name: "Stat" }, id), user);
+  assert.equal(next.blocks[next.blocks.findIndex((b) => b.id === "p1") + 1].type, "image");
+  // Sound is a file chip.
+  next = applyPageOps(p, placeMaterialOps(p, { kind: "line", blockId: "p1" }, { assetId: "s1", kind: "audio", name: "Lo-fi" }, id), user);
+  assert.equal(next.blocks.find((b) => b.path === "asset:s1")!.type, "file");
+  // Cell: a chip, nothing else changes; twice is still one chip.
+  next = applyPageOps(p, placeMaterialOps(p, { kind: "cell", blockId: "t1", r: 1, c: 2 }, video, id), user);
+  next = applyPageOps(next, placeMaterialOps(next, { kind: "cell", blockId: "t1", r: 1, c: 2 }, video, id), user);
+  const table = next.blocks.find((b) => b.id === "t1")!;
+  assert.deepEqual(table.files, [{ r: 1, c: 2, paths: ["asset:a1"] }]);
+  assert.equal(next.blocks.length, p.blocks.length);
+  assert.deepEqual(table.rows, p.blocks.find((b) => b.id === "t1")!.rows);
+  // A spot that is gone still lands on the Page (at the end), never lost.
+  next = applyPageOps(p, placeMaterialOps(p, { kind: "line", blockId: "gone" }, video, id), user);
+  assert.equal(next.blocks.at(-1)!.path, "asset:a1");
+  validatePage(next);
+  // Targets from the renderer are checked.
+  assert.equal(validTarget({ kind: "cell", blockId: "t1", r: -1, c: 0 }), undefined);
+  assert.equal(validTarget({ kind: "line", blockId: "../x" }), undefined);
+  assert.deepEqual(validTarget({ kind: "line", blockId: "e1", extra: 1 }), { kind: "line", blockId: "e1" });
+});
+
+test("materials: a recorded set keeps its sources; older files without them still open; swaps repoint them", () => {
+  const sources = [{ assetId: "scr", role: "screen" as const, startOffset: 30_000 }, { assetId: "cam", role: "camera" as const, startOffset: 81_000 }];
+  let m = applyMaterialsOps(emptyMaterials(), [{ op: "add", assetIds: ["scr"], by: "recorded", name: { scr: "Proof · clip 1" }, with: { scr: ["cam", "mic"] }, sources: { scr: sources } }]);
+  assert.deepEqual(m.materials[0], { assetId: "scr", addedAt: m.materials[0].addedAt, by: "recorded", name: "Proof · clip 1", with: ["cam", "mic"], sources });
+  // Bad source rows are dropped, not fatal.
+  const v = validateMaterials({ ...m, materials: [{ ...m.materials[0], sources: [...sources, { assetId: "x", role: "keyboard", startOffset: 0 }, { assetId: "y", role: "screen", startOffset: -1 }] }] });
+  assert.deepEqual(v.materials[0].sources, sources);
+  // A file written before these fields existed.
+  const old = validateMaterials({ schemaVersion: 1, version: 3, updatedAt: "", film: null, materials: [{ assetId: "a", addedAt: "" }] });
+  assert.equal(old.materials[0].sources, undefined);
+  m = applyMaterialsOps(m, [{ op: "swap", from: "cam", to: "cam2" }]);
+  assert.deepEqual(m.materials[0].with, ["cam2", "mic"]);
+  assert.equal(m.materials[0].sources!.find((s) => s.role === "camera")!.assetId, "cam2");
+});
+
+test("dropping a recorded set on the timeline keeps each file's sync offset, also when the spot is taken", () => {
+  const a = (id: string, kind: Asset["kind"], name: string, offset: number): Asset =>
+    ({ id, kind, name, path: `recordings/r/${name}`, duration: ticks(4), width: kind === "video" ? 1280 : undefined, height: kind === "video" ? 720 : undefined, hasAudio: false, offset });
+  let p = createProject();
+  p = apply(p, { type: "import", insert: false, assets: [a("scr", "video", "screen.mov", 0), a("cam", "video", "camera.mov", 51_000), a("mic", "audio", "microphone.m4a", 12_000)] }, p.revision);
+  p = apply(p, { type: "insert", assetId: "scr", start: ticks(1), trackId: "video", free: true, with: ["cam", "mic"] }, p.revision);
+  const start = (id: string) => p.clips.find((c) => c.assetId === id)!.start;
+  assert.equal(start("scr"), ticks(1));
+  assert.equal(start("cam") - start("scr"), 51_000);
+  assert.equal(start("mic") - start("scr"), 12_000);
+  assert.equal(p.clips.find((c) => c.assetId === "cam")!.trackId, "camera");
+  assert.equal(new Set(p.clips.map((c) => c.linkId)).size, 1, "one linked set");
+  // Dropped again on the same spot: the whole set moves after the first one, offsets kept.
+  p = apply(p, { type: "insert", assetId: "scr", start: ticks(1), trackId: "video", free: true, with: ["cam", "mic"] }, p.revision);
+  const second = p.clips.filter((c) => c.assetId === "scr")[1], cam2 = p.clips.filter((c) => c.assetId === "cam")[1];
+  assert.ok(second.start >= ticks(1) + ticks(4));
+  assert.equal(cam2.start - second.start, 51_000);
+});
+
+test("editor_materials_add is a revision-checked, undoable project write", () => {
+  const tool = TOOLS.find((t) => t.name === "editor_materials_add")!;
+  assert.ok(tool, "the tool is listed");
+  assert.equal(TOOL_METHODS.editor_materials_add, "materialsImport");
+  assert.ok(PROJECT_METHODS.has("materialsImport") && WRITE_METHODS.has("materialsImport"));
+  assert.deepEqual((tool.inputSchema as any).required, ["files", "revision"]);
+  assert.ok((tool.inputSchema.properties as any).projectId, "projectId targets a project");
+  assert.match(tool.description, /asset:<id>/);
+});
+
+async function workspace(t: any) {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-quick-capture-")));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const store = new ProjectStore();
+  await store.setWorkspace(root);
+  await store.create("Quick capture");
+  const svc = new MaterialsService({
+    viewFor: async () => store, emit: () => {},
+    indexer: { ensure: async () => ({ assetId: "", state: "ready" }), read: async () => null, cancel: () => {}, retry: () => {}, thumb: () => "" } as any,
+    pick: async () => null, transcribe: async () => {}, replace: async () => "", trash: async () => {},
+  });
+  const ff = (...args: string[]) => execFileSync(binary("ffmpeg"), ["-v", "error", "-y", ...args]);
+  return { root, store, svc, ff };
+}
+
+test("editor_materials_add: approved files only, stale revisions refused, undo and redo take the card out and back", async (t) => {
+  const { root, store, svc, ff } = await workspace(t);
+  const approved = path.join(root, "renders");
+  const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-outside-")));
+  t.after(() => fs.rm(outside, { recursive: true, force: true }));
+  await fs.mkdir(approved, { recursive: true });
+  const card = path.join(approved, "stat-card.png"), secret = path.join(outside, "private.png");
+  ff("-f", "lavfi", "-i", "color=c=orange:s=320x180", "-frames:v", "1", card);
+  ff("-f", "lavfi", "-i", "color=c=gray:s=64x64", "-frames:v", "1", secret);
+  // Outside the workspace and approved folders: refused, nothing changes.
+  const rev = store.project!.revision;
+  await assert.rejects(svc.importForAgent(store, [secret], rev, "Claude"), /approved|outside|folder|allowed/i);
+  assert.equal(store.project!.revision, rev);
+  // Stale revision: refused.
+  await assert.rejects(svc.importForAgent(store, [card], rev - 1, "Claude"), /changed|revision/i);
+  // Inside the workspace: one Material, by the agent, not on the timeline.
+  const r = await svc.importForAgent(store, [card], rev, "Claude");
+  assert.equal(r.materials.length, 1);
+  assert.equal(r.materials[0].path, `asset:${r.materials[0].assetId}`);
+  assert.equal(r.revision, rev + 1);
+  assert.equal(store.project!.clips.length, 0);
+  let view = await svc.view(store.project!.id);
+  assert.deepEqual(view.items.map((i) => [i.assetId, i.by, i.kind]), [[r.materials[0].assetId, "Claude", "image"]]);
+  // A file in an approved asset folder outside the workspace works once granted.
+  await grantAssetRoot(root, outside);
+  const r2 = await svc.importForAgent(store, [secret], store.project!.revision, "Claude");
+  assert.equal(r2.materials.length, 1);
+  // Undo the second add: its card goes; redo brings it back.
+  await store.history("undo", store.project!.revision);
+  view = await svc.view(store.project!.id);
+  assert.deepEqual(view.items.map((i) => i.assetId), [r.materials[0].assetId]);
+  await store.history("redo", store.project!.revision);
+  view = await svc.view(store.project!.id);
+  assert.equal(view.items.length, 2);
+});
+
+test("a quick capture becomes one named Material with its linked set, placed where it was started, never Film", async (t) => {
+  const { store, svc, ff } = await workspace(t);
+  // Each capture gets its own recordings/<id>/ folder, like the app.
+  let take = 0;
+  const record = async (files: string[]) => {
+    const dir = path.join(store.directory, "recordings", `q${++take}`);
+    await fs.mkdir(dir, { recursive: true });
+    if (files.includes("screen.mov")) ff("-f", "lavfi", "-i", "color=c=blue:s=320x200:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "screen.mov"));
+    if (files.includes("camera.mov")) ff("-f", "lavfi", "-i", "color=c=red:s=192x108:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(dir, "camera.mov"));
+    if (files.includes("microphone.m4a")) ff("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "1", "-c:a", "aac", path.join(dir, "microphone.m4a"));
+    return files.map((f) => path.join(dir, f));
+  };
+  // The Page has a Proof heading and an empty line under it (where /record was typed), and a scene board.
+  const { editPage } = await import("../packages/project-core/project-home");
+  await editPage(store.directory, page().blocks.map((b) => ({ op: "add" as const, block: b })), 0, user);
+  const save = async (files: string[], place?: any) => {
+    const before = new Set(store.project!.assets.map((a) => a.id));
+    await store.importFiles(await record(files), store.project!.revision, { insert: false, offsets: { "camera.mov": 51_000 }, trusted: true });
+    const added = store.project!.assets.filter((a) => !before.has(a.id));
+    const roles: any = {}, starts: any = {};
+    for (const a of added) { roles[a.id] = a.name === "screen.mov" ? "screen" : a.name === "camera.mov" ? "camera" : "microphone"; starts[a.id] = a.name === "camera.mov" ? 81_000 : 30_000; }
+    return svc.recorded(store, added.map((a) => a.id), roles, starts, place);
+  };
+  // From the line: "Proof · clip 1", replaces the empty line.
+  const line = await save(["camera.mov", "screen.mov", "microphone.m4a"], { kind: "line", blockId: "e1" });
+  assert.equal(line.name, "Proof · clip 1");
+  const screenId = store.project!.assets.find((a) => a.id === line.assetId)!;
+  assert.equal(screenId.name, "screen.mov", "the screen leads the set even when listed later");
+  assert.equal(line.with.length, 2);
+  let p = await readPage(store.directory);
+  assert.ok(!p.blocks.some((b) => b.id === "e1"));
+  assert.equal(p.blocks.find((b) => b.path === `asset:${line.assetId}`)!.type, "video");
+  // From a cell: named after the row, a chip in that cell.
+  const cell = await save(["screen.mov"], { kind: "cell", blockId: "t1", r: 2, c: 2 });
+  assert.equal(cell.name, "Proof · clip 2");
+  p = await readPage(store.directory);
+  assert.deepEqual(p.blocks.find((b) => b.id === "t1")!.files, [{ r: 2, c: 2, paths: [`asset:${cell.assetId}`] }]);
+  // From the panel: Materials only.
+  const panel = await save(["screen.mov"]);
+  assert.equal(panel.name, "Screen recording 1");
+  assert.equal((await readPage(store.directory)).blocks.length, p.blocks.length);
+  // One Material per recording, by "recorded", with the set and its clock; nothing on the timeline; no takes.
+  const m = await readMaterials(store.directory);
+  const entry = m.materials.find((x) => x.assetId === line.assetId)!;
+  assert.equal(entry.by, "recorded");
+  assert.deepEqual(entry.sources?.map((s) => [s.role, s.startOffset]).sort(), [["camera", 81_000], ["microphone", 30_000], ["screen", 30_000]]);
+  const view = await svc.view(store.project!.id);
+  assert.deepEqual(view.items.map((i) => i.name), ["Proof · clip 1", "Proof · clip 2", "Screen recording 1"]);
+  assert.equal(view.items[0].camera, true, "the card shows the face mark");
+  assert.equal(store.project!.clips.length, 0);
+  assert.equal(store.project!.takes.length, 0);
+  assert.equal(m.film, null);
+  const summary = await svc.summary(store);
+  assert.equal(summary.film.length, 0);
+});

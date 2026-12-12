@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { atomic, confined } from "./store";
 import type { Project, Take } from "./index";
+import type { CaptureRole } from "./capture-take";
 
 /**
  * A project's filmed video and its Materials (long recordings, clips, images agents search).
@@ -19,7 +20,10 @@ export type MaterialEntry = {
   was?: string[];
   /** Files recorded with it (camera, microphone) that go on the timeline with it as one linked set. */
   with?: string[];
+  /** Recorded in NamiCut: every file of the set with its role and start on the recorder's shared clock. */
+  sources?: MaterialSource[];
 };
+export type MaterialSource = { assetId: string; role: CaptureRole; startOffset: number };
 export type Materials = {
   schemaVersion: 1;
   version: number;
@@ -31,7 +35,7 @@ export type Materials = {
 };
 export type MaterialsOp =
   | { op: "film"; assetId: string | null }
-  | { op: "add"; assetIds: string[]; by?: string; with?: Record<string, string[]> }
+  | { op: "add"; assetIds: string[]; by?: string; with?: Record<string, string[]>; name?: Record<string, string>; sources?: Record<string, MaterialSource[]> }
   | { op: "remove"; assetId: string }
   | { op: "rename"; assetId: string; name: string }
   /** A file was swapped under the edit (replaceMedia): the same entry now uses `to`. */
@@ -42,6 +46,14 @@ export type MaterialsOp =
 export const MATERIALS_LIMIT = 1000;
 const FILE = "materials.nami.json";
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const ROLES: CaptureRole[] = ["screen", "camera", "microphone", "systemAudio"];
+function sourcesOf(v: unknown): MaterialSource[] | undefined {
+  if (!Array.isArray(v) || !v.length) return undefined;
+  const out = v.slice(0, 8).flatMap((s: any) =>
+    s && ID.test(String(s.assetId)) && ROLES.includes(s.role) && Number.isSafeInteger(s.startOffset) && s.startOffset >= 0
+      ? [{ assetId: String(s.assetId), role: s.role as CaptureRole, startOffset: s.startOffset as number }] : []);
+  return out.length ? out : undefined;
+}
 
 export function emptyMaterials(): Materials {
   return { schemaVersion: 1, version: 0, updatedAt: "", film: null, materials: [] };
@@ -65,6 +77,8 @@ export function validateMaterials(v: any): Materials {
     const was = ids(m?.was), with_ = ids(m?.with);
     if (was) entry.was = was;
     if (with_) entry.with = with_;
+    const sources = sourcesOf(m?.sources);
+    if (sources) entry.sources = sources;
     return entry;
   });
   if (new Set(materials.map((m) => m.assetId)).size !== materials.length) throw new Error("Invalid materials file");
@@ -86,7 +100,9 @@ export function applyMaterialsOps(m: Materials, ops: MaterialsOp[], now = new Da
         if (next.materials.some((x) => x.assetId === id)) continue;
         if (next.materials.length >= MATERIALS_LIMIT) throw new Error(`Materials hold up to ${MATERIALS_LIMIT} files`);
         const with_ = op.with?.[id]?.map(assetId);
-        next.materials.push({ assetId: id, addedAt: now, ...(op.by ? { by: op.by } : {}), ...(with_?.length ? { with: with_ } : {}) });
+        const name = String(op.name?.[id] ?? "").trim().slice(0, 200), sources = sourcesOf(op.sources?.[id]);
+        next.materials.push({ assetId: id, addedAt: now, ...(op.by ? { by: op.by } : {}), ...(name ? { name } : {}),
+          ...(with_?.length ? { with: with_ } : {}), ...(sources ? { sources } : {}) });
       }
     } else if (op?.op === "remove") {
       const id = assetId(op.assetId);
@@ -106,6 +122,7 @@ export function applyMaterialsOps(m: Materials, ops: MaterialsOp[], now = new Da
           x.assetId = to;
         }
         if (x.with?.includes(from)) x.with = x.with.map((w) => (w === from ? to : w));
+        if (x.sources?.some((s) => s.assetId === from)) x.sources = x.sources.map((s) => (s.assetId === from ? { ...s, assetId: to } : s));
       }
     } else if (op?.op === "sorted") {
       next.sorted = 1;

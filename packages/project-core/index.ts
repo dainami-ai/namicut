@@ -2021,17 +2021,23 @@ export function apply(
         clip.fit = lane.id === "camera" ? "cover" : "contain";
       }
       const set = [clip];
+      const lead = p.assets.find(a => a.id === command.assetId)!.offset || 0;
       for (const id of command.with ?? []) {
         assert(id !== command.assetId && p.assets.some(a => a.id === id), "A file of the set is missing");
         const a = p.assets.find(x => x.id === id)!;
-        set.push(assetClip(p, id, clip.start, a.kind === "video" && clip.trackId !== "camera" ? "camera" : undefined));
+        // Recorded sets keep each file's start on the shared clock (asset offsets), like a Record take.
+        const member = assetClip(p, id, clip.start, a.kind === "video" && clip.trackId !== "camera" ? "camera" : undefined);
+        const shift = (a.offset || 0) - lead;
+        if (shift >= 0) member.start += shift;
+        else { member.in = Math.min(-shift, Math.max(0, member.duration - 1)); member.duration -= member.in; }
+        set.push(member);
       }
       if (set.length > 1) {
         const group = uid();
         for (const c of set) { c.linkId = group; c.instanceId = group; }
       }
       if (command.free) {
-        const length = Math.max(...set.map(c => c.duration));
+        const length = Math.max(...set.map(c => c.start + c.duration)) - clip.start;
         let at = clip.start;
         for (let moved = true, guard = 0; moved && guard < 1000; guard++) {
           moved = false;
@@ -2040,7 +2046,8 @@ export function apply(
             if (next !== at) { at = next; moved = true; }
           }
         }
-        for (const c of set) c.start = at;
+        const move = at - clip.start;
+        for (const c of set) c.start += move;
       }
       p.clips.push(...set);
       break;

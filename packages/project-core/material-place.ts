@@ -1,0 +1,71 @@
+import { attachToCell, type Block, type Page, type PageOp } from "./page";
+
+/**
+ * Where a Material goes on the Page: a line (the block it was started from) or one table cell.
+ * Nothing (Materials only) when started from the Materials panel.
+ */
+export type MaterialTarget =
+  | { kind: "line"; blockId: string }
+  | { kind: "cell"; blockId: string; r: number; c: number };
+
+const SCREEN = "Screen recording";
+
+export function validTarget(v: any): MaterialTarget | undefined {
+  if (!v || typeof v !== "object" || typeof v.blockId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(v.blockId)) return undefined;
+  if (v.kind === "line") return { kind: "line", blockId: v.blockId };
+  if (v.kind === "cell" && Number.isSafeInteger(v.r) && Number.isSafeInteger(v.c) && v.r >= 0 && v.c >= 0)
+    return { kind: "cell", blockId: v.blockId, r: v.r, c: v.c };
+  return undefined;
+}
+
+/** The part a target belongs to: the nearest heading above a line, or the row's first cell ("1 Hook" → "Hook"). */
+function partOf(page: Pick<Page, "blocks">, target: MaterialTarget): string {
+  const i = page.blocks.findIndex((b) => b.id === target.blockId);
+  if (i < 0) return "";
+  if (target.kind === "cell") {
+    const first = page.blocks[i].rows?.[target.r]?.[0] ?? "";
+    return first.replace(/\s+/g, " ").trim().replace(/^\d+[.)]?\s+/, "").slice(0, 80);
+  }
+  for (let j = i; j >= 0; j--) {
+    const b = page.blocks[j];
+    if (b.type === "heading" && b.text?.trim()) return b.text.replace(/\s+/g, " ").trim().slice(0, 80);
+  }
+  return "";
+}
+
+/**
+ * A new recording's name: "<part> · clip N" from a line or cell, "Screen recording N" from the panel
+ * (or when the spot has no part name). N follows the highest number already used.
+ */
+export function clipName(page: Pick<Page, "blocks"> | null, target: MaterialTarget | undefined, names: string[]): string {
+  const part = page && target ? partOf(page, target) : "";
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = part ? new RegExp(`^${escape(part)} · clip (\\d+)$`) : new RegExp(`^${SCREEN} (\\d+)$`);
+  const n = Math.max(0, ...names.map((x) => Number(re.exec(x)?.[1] ?? 0))) + 1;
+  return part ? `${part} · clip ${n}` : `${SCREEN} ${n}`;
+}
+
+export type PlacedMaterial = { assetId: string; kind?: "video" | "audio" | "image"; name: string };
+
+/** The block a Material becomes on a line: video and image show it; anything else is a file chip. */
+export function materialBlock(m: PlacedMaterial): Partial<Block> & { type: "video" | "image" | "file" } {
+  return { type: m.kind === "video" ? "video" : m.kind === "image" ? "image" : "file", path: `asset:${m.assetId}`, name: m.name.slice(0, 500), caption: "" };
+}
+
+/**
+ * Page edits that put a Material at a target. A line that is still empty text is replaced by the block; any other
+ * line gets the block right after it. A cell gets a chip (`asset:<id>` in its files). A target that is gone puts
+ * the block at the end, so a recording is never lost from the Page.
+ */
+export function placeMaterialOps(page: Pick<Page, "blocks">, target: MaterialTarget, m: PlacedMaterial, newId: () => string): PageOp[] {
+  const b = page.blocks.find((x) => x.id === target.blockId);
+  const block = { ...materialBlock(m), id: newId() };
+  if (!b) return [{ op: "add", after: page.blocks.at(-1)?.id ?? null, block }];
+  if (target.kind === "cell") {
+    if (b.type !== "table" || !b.rows?.[target.r] || target.c >= b.rows[target.r].length)
+      return [{ op: "add", after: b.id, block }];
+    return [{ op: "update", id: b.id, patch: attachToCell(b as Block, target.r, target.c, `asset:${m.assetId}`) }];
+  }
+  if (b.type === "text" && !(b.text ?? "").replace(/^\/\S*$/, "").trim()) return [{ op: "add", after: b.id, block }, { op: "remove", id: b.id }];
+  return [{ op: "add", after: b.id, block }];
+}

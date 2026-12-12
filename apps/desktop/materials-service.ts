@@ -1,7 +1,11 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { uid, type Asset, type Project } from "../../packages/project-core/index";
-import { readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials, type MaterialEntry } from "../../packages/project-core/materials";
+import { readMaterials, updateMaterials, suggestedFilm, takeFilm, type Materials, type MaterialEntry, type MaterialSource } from "../../packages/project-core/materials";
+import { clipName, placeMaterialOps, type MaterialTarget } from "../../packages/project-core/material-place";
+import { editPage, readPage } from "../../packages/project-core/project-home";
+import { newId } from "../../packages/project-core/page";
+import type { CaptureRole } from "../../packages/project-core/capture-take";
 import { appKind, classifyMedia, filmIds, sortOlderMedia } from "../../packages/project-core/media-buckets";
 import { searchIndexes, normalize, type SourceIndex } from "../../packages/project-core/source-index";
 import { binary, run, type ProjectStore } from "../../packages/project-core/store";
@@ -63,11 +67,15 @@ export class MaterialsService {
     return { projectId: view.project!.id, directory: view.directory, file, asset: { id: asset.id, name: asset.name, kind: asset.kind as "video" | "audio" | "image", duration: asset.duration, hasAudio: asset.hasAudio } };
   }
 
-  /** Materials as stored, after the one-time sort of an older project's imported files. */
-  private async listed(view: ProjectStore): Promise<Materials> {
+  /**
+   * Materials as stored, after the one-time sort of an older project's imported files.
+   * `fresh`: files being added right now; the sort leaves them to the caller (their name, who added them, their set).
+   */
+  private async listed(view: ProjectStore, fresh: string[] = []): Promise<Materials> {
     const m = await readMaterials(view.directory);
     if (m.sorted) return m;
     const s = sortOlderMedia(view.project!, m);
+    s.add = s.add.filter((id) => !fresh.includes(id));
     const next = await updateMaterials(view.directory, [{ op: "add", assetIds: s.add }, { op: "sorted", was: s.was }]);
     if (s.add.length) console.log(`[materials] ${view.project!.id}: sorted ${s.add.length} imported files into Materials`);
     return next;
@@ -89,6 +97,8 @@ export class MaterialsService {
     for (const entry of m.materials) {
       const asset = MaterialsService.resolve(p, entry);
       const meta = { addedAt: entry.addedAt, ...(entry.by ? { by: entry.by } : {}) };
+      // An undone import took the file record away: the card goes too (redo brings it back).
+      if (!asset && !(entry.was?.length)) continue;
       if (!asset) { items.push({ assetId: entry.assetId, name: entry.name || "Missing file", missing: true, index: null, ...meta }); continue; }
       const assetId = asset.id;
       const file = await view.assetPath(assetId).catch(() => null);
@@ -184,10 +194,88 @@ export class MaterialsService {
     })();
     return { started: chosen.length };
   }
+  /**
+   * Adds files and waits until they are Materials (Upload… in the picker, Finder drops on the Page).
+   * Returns each new Material so the caller can place it. No files opens the picker (one file).
+   */
+  async addNow(projectId: string, files?: string[], by = "user"): Promise<{ assetId: string; name: string; kind: Asset["kind"] }[]> {
+    const view = await this.d.viewFor(projectId);
+    const chosen = files?.length ? files : await this.d.pick("Add material (NamiCut keeps a copy)", false, "material");
+    if (!chosen?.length) return [];
+    if (chosen.length > 50) throw new Error("Add up to 50 files at a time");
+    await this.listed(view);
+    const out: { assetId: string; name: string; kind: Asset["kind"] }[] = [];
+    for (const file of chosen) {
+      const asset = await this.importOne(view, file, "material", false);
+      await updateMaterials(view.directory, [{ op: "add", assetIds: [asset.id], by }]);
+      out.push({ assetId: asset.id, name: displayName(asset), kind: asset.kind });
+      const where = await view.assetPath(asset.id).catch(() => null);
+      if (where) void this.d.indexer.ensure(this.job(view, asset, where)).catch(() => {});
+    }
+    this.changed(projectId);
+    return out;
+  }
+  /**
+   * A quick capture: its files become one Material (the screen, else the camera, with the rest kept as its linked
+   * set), named for where it was started and placed there on the Page. Never Film, never on the timeline.
+   */
+  async recorded(view: ProjectStore, assetIds: string[], roles: Record<string, CaptureRole>, startOffsets: Record<string, number>, target?: MaterialTarget) {
+    const p = view.project!;
+    const ids = assetIds.filter((id) => p.assets.some((a) => a.id === id));
+    if (!ids.length) throw new Error("No recorded files were saved");
+    const video = (role: CaptureRole) => ids.find((id) => roles[id] === role && p.assets.find((a) => a.id === id)?.kind === "video");
+    const main = video("screen") || video("camera") || ids[0];
+    const others = ids.filter((id) => id !== main);
+    const sources: MaterialSource[] = ids.flatMap((id) => (roles[id] ? [{ assetId: id, role: roles[id], startOffset: Math.max(0, Math.round(startOffsets[id] ?? 0)) }] : []));
+    const m = await this.listed(view, ids);
+    const page = await readPage(view.directory).catch(() => null);
+    const names = m.materials.map((x) => x.name || displayName(p.assets.find((a) => a.id === x.assetId) ?? { name: "" }));
+    const name = clipName(page, target, names);
+    await updateMaterials(view.directory, [{
+      op: "add", assetIds: [main], by: "recorded", name: { [main]: name },
+      ...(others.length ? { with: { [main]: others } } : {}), ...(sources.length ? { sources: { [main]: sources } } : {}),
+    }]);
+    this.changed(p.id);
+    const asset = p.assets.find((a) => a.id === main)!;
+    if (target) await this.place(view, target, { assetId: main, kind: asset.kind as "video" | "audio" | "image", name });
+    const file = await view.assetPath(main).catch(() => null);
+    if (file) void this.d.indexer.ensure(this.job(view, asset, file)).catch(() => {});
+    return { assetId: main, name, with: others };
+  }
+  /** Puts a Material on the Page at a line or cell (one Page edit, merged into an open Page like an agent's). */
+  async place(view: ProjectStore, target: MaterialTarget, m: { assetId: string; kind?: "video" | "audio" | "image"; name: string }) {
+    for (let i = 0; ; i++) {
+      const page = await readPage(view.directory);
+      try {
+        const next = await editPage(view.directory, placeMaterialOps(page, target, m, newId), page.version, { by: "user" });
+        this.d.emit({ type: "page", projectId: view.project!.id, version: next.version });
+        return;
+      } catch (e) {
+        if (i >= 4 || !/changed/i.test(String(e))) throw e;
+      }
+    }
+  }
+  /**
+   * editor_materials_add: copies an agent's files into the project as Materials (revision-checked, one undo step).
+   * Untrusted: each path must be in the workspace or an approved asset folder. Nothing goes on the timeline.
+   */
+  async importForAgent(view: ProjectStore, files: string[], revision: number, by: string) {
+    if (!Array.isArray(files) || !files.length || files.length > 50 || files.some((f) => typeof f !== "string" || !path.isAbsolute(f)))
+      throw new Error("files is a list of 1 to 50 absolute paths");
+    if (!Number.isSafeInteger(revision)) throw new Error("Read the current revision before adding materials");
+    const before = new Set(view.project!.assets.map((x) => x.id));
+    await view.importFiles(files, revision, { trusted: false, insert: false });
+    const added = view.project!.assets.filter((x) => !before.has(x.id));
+    await this.addImported(view, added.map((x) => x.id), by);
+    return {
+      projectId: view.project!.id, revision: view.project!.revision,
+      materials: added.map((x) => ({ assetId: x.id, path: `asset:${x.id}`, name: x.name, kind: x.kind, duration: x.duration })),
+    };
+  }
   /** Files the editor or an agent imported: they are Materials too (takes and app files are not). */
   async addImported(view: ProjectStore, assetIds: string[], by: string) {
     const p = view.project!;
-    const m = await this.listed(view);
+    const m = await this.listed(view, assetIds);
     const film = filmIds(p, m, false), listed = new Set(m.materials.map((x) => x.assetId));
     const ids = assetIds.filter((id) => { const a = p.assets.find((x) => x.id === id); return a && !appKind(p, a) && !film.has(id) && !listed.has(id); });
     if (!ids.length) return;
