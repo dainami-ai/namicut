@@ -28,6 +28,7 @@ import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
 import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
+import { QuickCapture } from "./quick-capture";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
 import { TrashDialog } from "./project-menu";
@@ -141,6 +142,8 @@ type State = {
   canUndo: boolean;
   canRedo: boolean;
   capturing: boolean;
+  /** The running capture is a quick capture (a Material). */
+  captureQuick?: boolean;
   fullScreen?: boolean;
   undoStep?: { label: string; agent?: string } | null;
   redoStep?: { label: string; agent?: string } | null;
@@ -1972,7 +1975,7 @@ function App() {
                 className="primary"
                 onClick={() => send("captureControl", { action: "stop" })}
               >
-                Stop & save take
+                {state.captureQuick ? "Stop" : "Stop & save take"}
               </button>
             </div>
           )}
@@ -3385,6 +3388,7 @@ function App() {
           }}
         />
       )}
+      <QuickCapture capturing={!!state.capturing} onError={setError} />
       {showExport && p && (
         <ExportDialog
           project={p}

@@ -717,7 +717,7 @@ button.page-app-add:hover:not(:disabled) {
 }
 .page-cell-chip-x {
   flex: none;
-  width: 20px;
+  width: 24px;
   color: #8a8a8a !important;
   font-size: 13px !important;
 }

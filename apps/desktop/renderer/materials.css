@@ -583,3 +583,286 @@
 .project-home:has(.page-side.is-materials:not(.is-drawer-card)) {
   padding-bottom: 20px;
 }
+
+/* ---------- Add material picker (Page line, table cell) ---------- */
+.modal.mat-dialog.mat-picker {
+  width: min(620px, calc(100vw - 40px));
+  padding: 16px 18px;
+}
+.mat-picker-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.mat-picker-head h3 {
+  flex: 1;
+  margin: 0;
+}
+.mat-dialog button.mat-picker-x {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #aaa;
+  font-size: 14px;
+}
+.mat-dialog button.mat-picker-x:hover {
+  background: #ffffff10;
+  color: #fff;
+}
+.mat-panel.mat-picker-tools {
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.mat-picker-tools .mat-tools {
+  flex: 1;
+}
+.mat-panel.mat-panel.mat-picker-tools .mat-tools input {
+  height: 30px;
+  min-height: 30px;
+  font-size: 12.5px;
+  padding: 0 10px;
+}
+.mat-panel.mat-panel.mat-picker-tools .mat-chips {
+  gap: 4px;
+}
+.mat-panel.mat-panel.mat-picker-tools .mat-chips button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+.mat-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  /* Thumbnails line up with the search box and buttons; the card padding is the selection ring. */
+  margin: 0 -7px;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  padding: 2px;
+  align-content: start;
+  scrollbar-width: thin;
+}
+.mat-dialog button.mat-picker-card {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.mat-dialog button.mat-picker-card:hover {
+  background: #ffffff08;
+}
+.mat-dialog button.mat-picker-card[aria-selected="true"] {
+  border-color: #ef6461;
+  background: #ef646112;
+}
+.mat-picker-card .mat-thumb {
+  display: grid;
+}
+.mat-picker-media,
+.page-cell-thumb {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #9a9a9a;
+}
+.mat-picker-media :is(img, video),
+.page-cell-thumb :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+.mat-picker-media i {
+  font-style: normal;
+  font-size: 20px;
+}
+.mat-picker-name {
+  display: block;
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: #eee;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mat-picker .mat-empty {
+  margin: 8px 2px;
+}
+.mat-dialog-actions.mat-picker-foot {
+  justify-content: flex-start;
+  margin-top: 14px;
+}
+.mat-picker-gap {
+  flex: 1;
+}
+.mat-dialog-actions button.mat-picker-rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.mat-picker-rec span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ef6461;
+}
+/* Preview of a Material (cell chip, sound block) */
+.page-lightbox.mat-preview {
+  z-index: 70;
+  cursor: default;
+}
+.page-lightbox.mat-preview :is(img, video) {
+  max-width: 90vw;
+  max-height: 86vh;
+  border-radius: 8px;
+}
+.page-lightbox.mat-preview img {
+  cursor: zoom-out;
+}
+.page-lightbox.mat-preview audio {
+  width: min(420px, 80vw);
+}
+/* A Material in a cell: small thumbnail, name, × */
+.page-cell-chip.is-material .page-cell-chip-open > .page-cell-thumb:first-child {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: 22px;
+  height: 14px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #333;
+  font-size: 9px;
+}
+.page-cell-chip.is-material .page-cell-thumb i {
+  font-style: normal;
+}
+
+/* ---------- Quick capture bar (bottom centre, over everything) ---------- */
+.qc-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 14px;
+  background: #2a2a2aee;
+  backdrop-filter: blur(18px);
+  border: 1px solid #ffffff1f;
+  box-shadow: 0 14px 40px #000b;
+  color: #eee;
+  font-size: 12px;
+  -webkit-app-region: no-drag;
+}
+.qc-sep {
+  flex: none;
+  width: 1px;
+  height: 30px;
+  margin: 0 4px;
+  background: #ffffff1c;
+}
+.qc-bar button {
+  height: 44px;
+  min-height: 44px;
+  min-width: 60px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: #ddd;
+  font-size: 11px;
+  line-height: 1.1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.qc-bar button:hover:not(:disabled) {
+  background: #ffffff10;
+}
+.qc-bar button.on {
+  background: #ffffff1c;
+  color: #fff;
+}
+.qc-bar button.qc-tog {
+  color: #8c8c8c;
+}
+.qc-bar button.qc-tog.on {
+  background: #ef646126;
+  color: #ffd0cc;
+}
+.qc-bar button.qc-x {
+  min-width: 30px;
+  width: 30px;
+  font-size: 14px;
+  color: #aaa;
+}
+.qc-bar button.qc-go {
+  flex-direction: row;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 16px;
+  background: #ef6461;
+  color: #21191b;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.qc-bar button.qc-go:hover:not(:disabled) {
+  background: #f27a77;
+}
+.qc-bar button.qc-go i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #21191b;
+}
+.qc-bar button:disabled {
+  opacity: 0.5;
+}
+.qc-cam {
+  position: fixed;
+  right: 34px;
+  bottom: 110px;
+  z-index: 80;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid #ffffff40;
+  box-shadow: 0 10px 30px #000a;
+  background: #111;
+  transform: scaleX(-1);
+}
+.qc-count {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background: #0006;
+  color: #fff;
+  font-size: 120px;
+  font-weight: 700;
+  pointer-events: none;
+}
