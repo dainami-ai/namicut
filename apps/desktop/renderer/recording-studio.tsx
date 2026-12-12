@@ -54,7 +54,7 @@ export function RecordingStudio({
   close, edit, start, review,
 }: Props) {
   const dialog = useRef<HTMLElement>(null);
-  useDialogFocus(dialog, open);
+  useDialogFocus(dialog, open, true);
   const [sources, setSources] = useState<any>(null),
     [failure, setFailure] = useState(""),
     [selection, setSelection] = useState<CaptureSelection | null>(null),
@@ -323,6 +323,7 @@ export function RecordingStudio({
       <section
         className="recording-studio st"
         ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={material ? "Record material" : "Record"}
