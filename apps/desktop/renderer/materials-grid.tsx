@@ -167,7 +167,7 @@ function Card({ item, where, run, onAdd, onPreview, onDetails }: {
       }}
       onDragEnd={() => { draggingMaterial = null; setDragging(false); }}
       onClick={(e) => { if (!item.missing && !renaming && !(e.target as HTMLElement).closest(".mat-name button, .mat-name input")) onPreview(item); }}>
-      <div className={"mat-thumb" + (skim !== null ? " is-skim" : "")} onMouseMove={skimTo} onMouseLeave={unskim}>
+      <div className={"mat-thumb" + (skim !== null ? " is-skim" : "")} onMouseEnter={skimTo} onMouseMove={skimTo} onMouseLeave={unskim}>
         {item.missing ? <span className="mat-thumb-status">File missing</span>
           : item.kind === "image" ? <img src={media(item.assetId)} alt="" draggable={false} />
           : item.kind === "audio" ? <span className="mat-thumb-audio" aria-hidden>♪</span>
