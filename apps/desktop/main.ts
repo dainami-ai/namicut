@@ -127,6 +127,7 @@ import { PartsHelpersService } from "./parts-helpers-service";
 import {
   pickDesktop,
   showRecorderBar,
+  showCountdown,
   showCameraBox,
   cameraBoxFrame,
   showTeleprompter,
@@ -2812,6 +2813,7 @@ async function dispatch(
       return JSON.parse((await run(helper(), ["sources"])).trim());
     case "capture": {
       if (agent) throw new Error("Start recording in the app");
+      const startedAt = Date.now();
       if (!store.project) throw new Error("Create a project first");
       const fps = captureFrameRate(a.fps);
       const project = store.project, directory = store.directory;
@@ -2858,7 +2860,12 @@ async function dispatch(
       const displays = screen.getAllDisplays();
       const shown = (request.kind === "display" && displays.find((d) => d.id === Number(request.sourceId))) ||
         screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      // Start: the window goes at once (no minimize animation, no frozen previews), a big 3 · 2 · 1 shows on the
+      // recorded display with the camera box already live, then the recording runs. The window returns on stop/error.
+      const countdown = Math.min(10, Math.max(0, Number(request.countdownSeconds) || 0));
+      win.hide();
       showRecorderBar(control, label, !!cameraBox);
+      if (countdown) showCountdown(shown.bounds, countdown, (at) => console.log(`[capture] 3-2-1 shown ${at - startedAt} ms after Start`));
       if (cameraBox)
         showCameraBox({ area: shown.workArea, prefs: cameraBox, save: saveCameraBox,
           ack: (sequence) => { if (capture === child && child.stdin.writable) child.stdin.write(JSON.stringify({ action: "previewAck", channel: "box", sequence }) + "\n"); } });
@@ -2880,11 +2887,12 @@ async function dispatch(
             if (e.event === "frame") { if (e.channel === "box") cameraBoxFrame(e); return; }
             emit({ type: "capture", ...e });
             recorderEvent(e);
-            if (e.event === "error") captureFailed = true;
-            if (e.event === "recording") {
-              recordingStarted = true;
-              win.minimize();
+            if (e.event === "error") {
+              captureFailed = true;
+              // An error before recording starts brings the window back (the recorder may keep running to report it).
+              if (!recordingStarted && !win.isVisible()) { win.show(); win.focus(); }
             }
+            if (e.event === "recording") recordingStarted = true;
             if (e.event === "stopped") {
               if (stopped) return;
               stopped = true;

@@ -41,6 +41,7 @@ function options() {
   };
 }
 export function closeRecorderBar() {
+  closeCountdown();
   hud?.destroy();
   hud = null;
   popoverOpen = false;
@@ -106,6 +107,43 @@ window.captureUI.status(e=>{if(e.event==='prompt'){
     ),
   );
 }
+/* ---------- 3 · 2 · 1 ---------- */
+let counter: BrowserWindow | null = null;
+let counterShownAt = 0;
+export function closeCountdown() {
+  counter?.destroy();
+  counter = null;
+}
+/**
+ * A big 3 · 2 · 1 in the middle of the display being recorded, from the moment Start is pressed until the recording
+ * runs. Floating, click-through and content-protected (and a NamiCut window, which the recorder leaves out).
+ * `onShown` gets the time it became visible.
+ */
+export function showCountdown(display: Electron.Rectangle, seconds: number, onShown?: (at: number) => void) {
+  closeCountdown();
+  const size = 360; // room for the circle's shadow, so it never ends in a hard edge
+  const w = new BrowserWindow({
+    ...options(), width: size, height: size, x: Math.round(display.x + (display.width - size) / 2),
+    y: Math.round(display.y + (display.height - size) / 2), focusable: false, show: false, title: "Countdown",
+  });
+  counter = w;
+  w.setIgnoreMouseEvents(true);
+  w.setAlwaysOnTop(true, "screen-saver");
+  w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  w.setContentProtection(true);
+  w.on("closed", () => { if (counter === w) counter = null; });
+  w.webContents.once("did-finish-load", () => {
+    if (w.isDestroyed()) return;
+    w.showInactive();
+    counterShownAt = Date.now();
+    onShown?.(counterShownAt);
+  });
+  void w.loadURL(page(
+    `<title>Countdown</title><style>body{height:100vh;display:grid;place-items:center;overflow:hidden;pointer-events:none}.c{width:220px;height:220px;border-radius:50%;background:#141414d9;border:1px solid #ffffff24;box-shadow:0 12px 40px #0008;display:grid;place-items:center}#n{font:600 120px/1 -apple-system,sans-serif;color:#fff;font-variant-numeric:tabular-nums;animation:pop .32s ease-out}@keyframes pop{from{transform:scale(.72);opacity:.2}to{transform:scale(1);opacity:1}}</style><div class="c"><span id="n">${Math.max(1, Math.round(seconds))}</span></div>`,
+    `window.captureUI.status(e=>{if(e.event==='countdown'&&e.remaining>0){const n=document.getElementById('n');if(n.textContent!==String(e.remaining)){const m=n.cloneNode();m.textContent=e.remaining;n.replaceWith(m)}}});`,
+  ));
+}
+
 /** Live capture warnings (screen frozen, mic silent, camera busy) grow the bar upwards. */
 export function recorderEvent(e: any) {
   if (e.event === "recording") promptRunning = true;
@@ -119,6 +157,8 @@ export function recorderEvent(e: any) {
   }
   hud?.webContents.send("capture:status", e);
   prompter?.webContents.send("capture:status", e);
+  if (e?.event === "countdown") counter?.webContents.send("capture:status", e);
+  if (e?.event === "recording" || e?.event === "stopped" || e?.event === "error") closeCountdown();
 }
 /** The bar window: its base spot, grown upwards for warnings and for the camera popover (so it stays clickable). */
 const POPOVER_HEIGHT = 120;
