@@ -509,6 +509,9 @@ function App() {
     return () => window.removeEventListener("resize", resize);
   }, []);
   const beside = state.beside;
+  // While NamiCut sits beside a chat, its menu lives in the first row under the top bar (next to Review in Edit,
+  // the page head on Page, the top of Publish), never in the top bar, so it can't cover Page / Edit / Publish.
+  const besideBox = beside?.active && beside.hostVisible ? <BesideMenu beside={beside} send={send} /> : null;
   // Narrow windows (beside a chat, or resized by hand): side panels open one at a time in their own
   // slot and the video shrinks; extra tools move into ⋯ menus. Text keeps its size.
   const narrow = windowWidth < 1100;
@@ -1816,7 +1819,6 @@ function App() {
           {state.busy && (
             <span className="saved" role="status">{state.busy}</span>
           )}
-          {beside?.active && beside.hostVisible && <BesideMenu beside={beside} send={send} />}
           {p && !home && !overview && !record && (
             <div className="view-more panels-menu">
               <button className="home-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={panelsMenu}
@@ -1977,6 +1979,7 @@ function App() {
             <ProjectOverview
               project={p}
               tab={projectTab === "publish" ? "publish" : "page"}
+              beside={besideBox}
               send={send}
               onRecord={() => openRecord()}
               delivery={delivery}
@@ -2086,6 +2089,7 @@ function App() {
               )}
               <div className="viewer-toolbar">
                 <div>
+                  {besideBox}
                   <button
                     className={review ? "selected-tool" : ""}
                     onClick={() => {

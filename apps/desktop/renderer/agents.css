@@ -276,3 +276,19 @@
 .takeover-notice > span { flex: 1; min-width: 0; line-height: 1.4; }
 .takeover-notice > button { flex: none; padding: 5px 11px; font-size: 12px; }
 .agent-item.agent-change.takeover .agent-item-text strong { white-space: normal; line-height: 1.35; }
+/* Beside a chat: the agent box sits in the first row under the top bar (left of Review in Edit, the page head on Page,
+   the top of Publish). It copies the box beside it: Review's height in Edit, the Details toggle's on Page/Publish. */
+.viewer-toolbar .beside-button, .page-head .beside-button, .publish-beside .beside-button {
+  box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; min-height: 0; margin: 0;
+  border-radius: 7px; line-height: 1; white-space: nowrap; color: #e2e2e2;
+}
+.editor-theme .viewer-toolbar .beside-button { height: 32px; padding: 0 10px; font-size: 10px; background: transparent; border: 1px solid #ffffff1a; }
+.editor-theme .viewer-toolbar .beside-button:hover, .editor-theme .viewer-toolbar .beside-button[aria-expanded="true"] { border-color: #ffffff40; color: #fff; }
+.page-head .beside-button, .publish-beside .beside-button { height: 28px; padding: 0 10px; font-size: 11px; font-weight: 500; background: #292929; border: 1px solid #ffffff16; }
+.page-head .beside-button:hover, .publish-beside .beside-button:hover { background: #343434; border-color: #ffffff26; color: #fff; }
+.page-head .beside-menu { flex: none; }
+.publish-beside { display: flex; justify-content: flex-end; margin: 0 0 14px; }
+.beside-button .beside-host { overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
+@container viewer (max-width: 420px) {
+  .viewer-toolbar .beside-host { display: none; }
+}

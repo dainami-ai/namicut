@@ -1,8 +1,9 @@
 /* Top bar: window pill + name on the left, Home brand or Page | Edit | Publish centred, actions right.
-   One centre line (29 px) for all three groups; the middle stays centred and the name shrinks first. */
+   One centre line (29 px) for all three groups; the middle stays centred and the name shrinks first. The right group
+   never shrinks below its buttons, so in a narrow window the tabs slide left instead of the buttons covering them. */
 #root .app .topbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: 12px;
   height: 58px;
