@@ -4,6 +4,22 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.6.0 — 2026-12-13 — Film and Materials
+
+1. Find every file in a project sorted into Film and Materials, and free up space with Clean up for replaced files and old graphic renders.
+2. Add Materials to the Page with /material and /record, a table cell's menu, or drag and drop, and drag any Material onto a timeline lane.
+3. Record a Material in the same Record window you use for filming; screen and camera are saved as two paired cards with their sound, placed where you started.
+4. Skim any Materials card by moving the mouse across it, and click it to play it with sound in a preview player, with Add to timeline in Edit.
+5. See your face in a movable camera box while you record, and hide it or change its size from the recorder bar.
+6. Start recording smoothly: the window hides at once and a big 3·2·1 counts down on the screen you are recording.
+7. Fix film recordings that failed with "Invalid removed media fragments" and added nothing to the timeline.
+8. Keep the Record window clear of the window buttons on small screens, and keep the beside-a-chat menu next to Review so it never covers Page, Edit and Publish.
+9. Stop adding a new sound file each time a style sound is placed, and dismiss unavailable projects on Home with undo.
+
+Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI. With two displays, the recorder bar and the camera box can start on different screens.
+
+[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.6.0)
+
 ## 0.5.0 — 2026-12-11 — Multi-agent editing
 
 1. Let several agents edit different parts of a video at once, with a clear explanation when two edits conflict.
