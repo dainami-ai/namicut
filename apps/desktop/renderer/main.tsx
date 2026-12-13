@@ -28,7 +28,7 @@ import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
 import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
-import { QuickCapture } from "./quick-capture";
+import { clipForWindow, onRecordMaterial, type RecordMaterialSession } from "./record-material";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
 import { TrashDialog } from "./project-menu";
@@ -142,7 +142,7 @@ type State = {
   canUndo: boolean;
   canRedo: boolean;
   capturing: boolean;
-  /** The running capture is a quick capture (a Material). */
+  /** The running capture records a Material (Record material). */
   captureQuick?: boolean;
   fullScreen?: boolean;
   undoStep?: { label: string; agent?: string } | null;
@@ -406,11 +406,29 @@ function App() {
     setHome(false);
   }
   function openRecord(target = "") {
+    recordMaterialRef.current = null;
+    setRecordMaterial(null);
     setRedoTarget(target);
     setReviewTake("");
     setRecord(true);
     setPlaying(false);
   }
+  // Record material (Page / Materials entries): the same Record window, aimed at Materials and a Page spot.
+  const [recordMaterial, setRecordMaterial] = useState<RecordMaterialSession | null>(null);
+  const recordMaterialRef = useRef<RecordMaterialSession | null>(null);
+  recordMaterialRef.current = recordMaterial;
+  const [materialClips, setMaterialClips] = useState<{ assetId: string; name: string; cameraId?: string }[]>([]);
+  useEffect(() => onRecordMaterial((o) => {
+    if (stateRef.current.capturing) return;
+    const opened = { ...o, session: uid() };
+    recordMaterialRef.current = opened;
+    setRecordMaterial(opened);
+    setMaterialClips([]);
+    setRedoTarget("");
+    setReviewTake("");
+    setRecord(true);
+    setPlaying(false);
+  }), []);
   const [delivery, setDelivery] = useState<DeliveryManifest>({
     schemaVersion: 1,
     exports: [],
@@ -1235,6 +1253,16 @@ function App() {
       }
       if (e.type === "review" && e.projectId === stateRef.current.project?.id && e.review.requestedBy === "agent" && e.review.status === "waiting") {
         setHome(false); showTab("publish");
+      }
+      // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
+      // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
+      const mine = clipForWindow(recordMaterialRef.current, stateRef.current.project?.id, e);
+      if (mine) {
+        setMaterialClips((list) => [...list, mine.clip]);
+        const next = { ...recordMaterialRef.current!, place: mine.place };
+        recordMaterialRef.current = next;
+        setRecordMaterial(next);
+        setRecord(true);
       }
       if (e.type === "takeReady" && e.projectId === stateRef.current.project?.id) {
         setReplaced(!!e.replaced);
@@ -3360,6 +3388,7 @@ function App() {
           key={p.id}
           onRename={name => void send("projectAction", {type:"rename", id:p.id, name})}
           open={record}
+          material={recordMaterial ? { ...recordMaterial, clips: materialClips } : null}
           continueEditing={() => {
             setRecord(false);
             setHome(false);
@@ -3390,7 +3419,6 @@ function App() {
           }}
         />
       )}
-      <QuickCapture capturing={!!state.capturing} onError={setError} />
       {showExport && p && (
         <ExportDialog
           project={p}

@@ -9,7 +9,8 @@ import { PageSources, useParts, useMaterials } from "./page-materials";
 import { buildPartOverlays, usePartsView } from "./page-parts";
 import { MaterialsGrid } from "./materials-grid";
 import { PageMaterialsContext } from "./material-picker";
-import { openQuickCapture } from "./quick-capture";
+import { openRecordMaterial } from "./record-material";
+import { spotName } from "../../../packages/project-core/material-place";
 
 /** Where the Page uses a file: media blocks ("Page") and table cells ("Scene board · row 3", named by the heading above). */
 function pageUses(blocks: Block[] | undefined, assetId: string) {
@@ -281,7 +282,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
             run={runMaterials}
             setError={materials.setError}
             usedIn={(id) => pageUses(page?.blocks, id)}
-            onCapture={() => openQuickCapture()}
+            onCapture={() => openRecordMaterial()}
             query={materialQuery}
             setQuery={setMaterialQuery}
           />
@@ -389,7 +390,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           edit={parts}
           onOpenEditor={onEdit}
         />
-        <PageMaterialsContext.Provider value={{ view: materials.view, assets: project.assets, record: (place) => openQuickCapture({ place }) }}>
+        <PageMaterialsContext.Provider value={{ view: materials.view, assets: project.assets, record: (place) => { void doc.flush?.(); openRecordMaterial({ place, spot: spotName(page, place) }); } }}>
           <PageEditor
             doc={doc}
             extraMenu={extraMenu}

@@ -370,7 +370,7 @@ final class CursorRecorder: @unchecked Sendable {
 }
 
 @available(macOS 15.0, *)
-final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
+final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "ai.nami.editor.capture", qos: .userInteractive)
     let previewQueue = DispatchQueue(label: "ai.nami.editor.preview", qos: .userInitiated)
     // Bound the entire native -> IPC -> decode path, independently per source.
@@ -385,9 +385,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         if previewPending[channel] == sequence { previewPending.removeValue(forKey: channel) }
     }
     var previewing = false
+    /// While recording, small camera frames also go to NamiCut's camera box, so the camera has one client: this helper.
+    var cameraBox = false
     let imageContext = CIContext()
     var lastPreview: [String: Double] = [:]
-    func previewFrame(_ buffer: CMSampleBuffer, channel: String) {
+    func previewFrame(_ buffer: CMSampleBuffer, channel: String, maxSide: Double = 1440, quality: Double = 0.82) {
         let time = now()
         // Tolerance avoids halving 29.97fps cameras at a strict 1/30 threshold.
         guard time - (lastPreview[channel] ?? 0) >= 0.9 / 30,
@@ -404,11 +406,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         previewQueue.async { [self] in
             autoreleasepool {
                 let image = CIImage(cvPixelBuffer: pixel)
-                let scale = min(1.0, 1440.0 / max(image.extent.width, image.extent.height))
+                let scale = min(1.0, maxSide / max(image.extent.width, image.extent.height))
                 let sized = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
                 guard let jpeg = imageContext.jpegRepresentation(of: sized,
                     colorSpace: CGColorSpaceCreateDeviceRGB(),
-                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.82]) else {
+                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]) else {
                     acknowledgePreview(channel: channel, sequence: sequence)
                     return
                 }
@@ -525,6 +527,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         guard let out = c["directory"] as? String else { throw CaptureError(message: "Missing capture directory") }
         startupHost = now(); stage("Opening selected source")
         previewing = c["preview"] as? Bool ?? false
+        cameraBox = !previewing && (c["cameraBox"] as? Bool ?? false)
         if let requested = c["fps"] {
             guard let rate = requested as? NSNumber, CFGetTypeID(rate) != CFBooleanGetTypeID(),
                   [24.0, 30.0, 60.0].contains(rate.doubleValue) else {
@@ -734,6 +737,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         if previewing { previewFrame(sample, channel:"camera"); return }
         if armed { lastSeen["camera"] = now() }
         append(sample, name: "camera.mov")
+        // From the countdown on, 360 px on the short side (the box shows a square crop); one frame in flight, so a
+        // slow or hidden box never holds the recorder back.
+        if cameraBox { previewFrame(sample, channel: "box", maxSide: 640, quality: 0.72) }
     }
     func captureOutput(_ output: AVCaptureOutput, didDrop buffer: CMSampleBuffer, from connection: AVCaptureConnection) { sinks["camera.mov"]?.dropped += 1 }
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -912,15 +918,28 @@ func readTextLines() {
         return
     }
     let recorder = Recorder()
-    while let line = readLine() {
+    // Frame acknowledgements are read on their own thread, so preview frames keep flowing while `start` waits
+    // (the 3-2-1); every other command runs here in order.
+    let commands = AsyncStream<String> { continuation in
+        Thread {
+            while let line = readLine() {
+                if let data = line.data(using: .utf8), let c = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   c["action"] as? String == "previewAck" {
+                    if let channel = c["channel"] as? String, let sequence = c["sequence"] as? Int {
+                        recorder.acknowledgePreview(channel: channel, sequence: sequence)
+                    }
+                    continue
+                }
+                continuation.yield(line)
+            }
+            continuation.finish()
+        }.start()
+    }
+    for await line in commands {
         do {
             guard let data = line.data(using: .utf8), let c = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             switch c["action"] as? String {
             case "start": try await recorder.start(c)
-            case "previewAck":
-                if let channel = c["channel"] as? String, let sequence = c["sequence"] as? Int {
-                    recorder.acknowledgePreview(channel: channel, sequence: sequence)
-                }
             case "pause": recorder.pause()
             case "resume": recorder.resume()
             case "stop": try await recorder.stop(); return

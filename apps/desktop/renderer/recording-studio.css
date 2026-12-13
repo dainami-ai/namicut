@@ -1,6 +1,6 @@
 .recording-studio {
-  width: min(1140px, calc(100vw - 40px));
-  height: min(820px, calc(100vh - 48px));
+  width: min(1140px, 100%);
+  height: min(820px, 100%);
   display: flex;
   flex-direction: column;
   background: #232323;
@@ -33,6 +33,7 @@
   min-width: 0;
 }
 .studio-title h1 {
+  flex: none;
   margin: 0;
   font-size: 18px;
   font-weight: 600;
@@ -40,8 +41,27 @@
   white-space: nowrap;
 }
 .studio-title .flow-title {
+  flex: 0 1 auto;
+  min-width: 48px;
+  max-width: 420px;
   height: 32px;
   box-sizing: border-box;
+  border: 1px solid var(--line);
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--card);
+  color: #aaa;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Record material: the Page spot the clip lands on ("Proof"). */
+.studio-title .st-spot {
+  height: 32px;
+  box-sizing: border-box;
+  line-height: 30px;
+  max-width: 280px;
   border: 1px solid var(--line);
   padding: 0 10px;
   border-radius: 6px;
@@ -76,9 +96,13 @@
   position: absolute;
   inset: -4px;
 }
+/* The sheet always sits below the macOS traffic lights (they end ~36 px down): 44 px top inset at every size. */
 .studio-backdrop {
   z-index: 220;
+  box-sizing: border-box;
+  padding: 44px 20px 16px;
 }
+.recording-studio:focus { outline: none; }
 /* Record window. Spacing 4/8/12/16. Radii: cards 12; controls and tiles 7; thumbnails 6.
    One control height per row: 32 (the main Record button 44). */
 .st {
@@ -210,7 +234,6 @@
 .st-act { display: grid; grid-template-columns: repeat(3, 136px) minmax(0, 1fr); gap: 8px; align-items: center; flex: none; }
 .st-act .muted { text-align: right; overflow: hidden; text-overflow: ellipsis; }
 @media (max-height: 780px) {
-  .recording-studio { height: calc(100vh - 28px); }
   .studio-header { padding-block: 12px; }
 }
 @media (max-width: 1150px) {
@@ -231,6 +254,9 @@
 .st-clips-tray p { grid-column: 1/-1; margin: 0; color: var(--muted); }
 .st-clips figure { min-width: 0; margin: 0; overflow: hidden; border-radius: 7px; border: 1px solid var(--line); }
 .st-clips figure:has([aria-pressed=true]) { border-color: var(--coral); }
+.st-mat-clips .st-clips-tray { grid-template-columns: repeat(auto-fill, minmax(166px, 1fr)); }
+.st-mat-clips .st-thumb { position: relative; overflow: hidden; background: #111; }
+.st-mat-clips figcaption { min-height: 36px; }
 .st-clips .st-thumb { display: block; width: 100%; height: auto; aspect-ratio: 16/9; padding: 0; border: 0; border-radius: 0; }
 .st-clips .st-thumb:focus-visible { outline-offset: -3px; }
 .st-clips figcaption { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; font-size: 12px; }

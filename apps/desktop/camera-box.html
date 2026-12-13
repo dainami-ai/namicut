@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- The camera box while recording. It never opens the camera: it draws small frames the recorder sends. -->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Camera</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:transparent}
+.box{position:absolute;inset:16px;border-radius:22px;overflow:hidden;background:#1b1b1b;border:2px solid #ffffff2e;box-shadow:0 8px 14px #0008,0 0 0 1px #0006;cursor:grab;user-select:none}
+.box.held{cursor:grabbing}
+img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;-webkit-user-drag:none}
+img:not([src]){visibility:hidden}
+</style>
+<div class="box" id="box"><img id="v" alt=""></div>
+<script>
+const q = new URLSearchParams(location.search), v = document.getElementById("v"), b = document.getElementById("box");
+b.style.inset = (Number(q.get("pad")) || 16) + "px";
+b.style.borderRadius = (Number(q.get("radius")) || 22) + "px";
+// The recorder's frames are already mirrored like the recording. Each drawn frame is acknowledged, then the next comes.
+let drawing = 0;
+const done = () => { const s = drawing; drawing = 0; if (s) window.captureUI.frameAck(s); };
+v.onload = done; v.onerror = done;
+// Drag anywhere: the window follows the pointer's screen movement.
+let last = null;
+b.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; b.setPointerCapture(e.pointerId); b.classList.add("held"); last = [e.screenX, e.screenY]; });
+b.addEventListener("pointermove", (e) => {
+  if (!last) return;
+  const dx = e.screenX - last[0], dy = e.screenY - last[1];
+  if (!dx && !dy) return;
+  last = [e.screenX, e.screenY];
+  window.captureUI.drag("move", dx, dy);
+});
+const end = () => { if (!last) return; last = null; b.classList.remove("held"); window.captureUI.drag("end", 0, 0); };
+b.addEventListener("pointerup", end); b.addEventListener("pointercancel", end);
+window.captureUI.status((e) => {
+  if (e.event === "size") b.style.borderRadius = e.radius + "px";
+  if (e.event !== "frame") return;
+  if (typeof e.image === "string" && e.image.startsWith("data:image/jpeg;base64,")) { drawing = e.sequence; v.src = e.image; }
+  else window.captureUI.frameAck(e.sequence);
+});
+</script>

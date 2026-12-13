@@ -175,11 +175,11 @@ export function restoreMedia(p: Project, cutId: string) {
     if (o.in !== undefined) (item as Clip).in = o.in;
   }
   p.clips.push(...r.clips.map(c => ({ ...clone(c), start: at + c.start })));
-  p.captions!.push(...r.captions.map(c => ({
+  (p.captions ||= []).push(...r.captions.map(c => ({
     ...clone(c), start: at + c.start,
     text: c.wordIds ? c.wordIds.map(w => p.transcript.find(t => t.id === w)?.text || "").join(" ").trim() || c.text : c.text,
   })));
-  p.layouts!.push(...r.layouts.map(l => ({ ...clone(l), start: at + l.start })));
+  (p.layouts ||= []).push(...r.layouts.map(l => ({ ...clone(l), start: at + l.start })));
   for (const original of r.comments) {
     const comment = p.comments.find(c => c.id === original.id);
     if (comment && comment.time === at + (r.ripple ? length : 0)) comment.time = at + original.time;

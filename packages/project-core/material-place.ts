@@ -40,7 +40,9 @@ function partOf(page: Pick<Page, "blocks">, target: MaterialTarget): string {
 export function clipName(page: Pick<Page, "blocks"> | null, target: MaterialTarget | undefined, names: string[]): string {
   const part = page && target ? partOf(page, target) : "";
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = part ? new RegExp(`^${escape(part)} · clip (\\d+)$`) : new RegExp(`^${SCREEN} (\\d+)$`);
+  // A screen + camera recording names its two cards "<name> · Screen" and "<name> · Camera".
+  const tail = "(?: · (?:Screen|Camera))?$";
+  const re = part ? new RegExp(`^${escape(part)} · clip (\\d+)${tail}`) : new RegExp(`^${SCREEN} (\\d+)${tail}`);
   const n = Math.max(0, ...names.map((x) => Number(re.exec(x)?.[1] ?? 0))) + 1;
   return part ? `${part} · clip ${n}` : `${SCREEN} ${n}`;
 }
@@ -68,4 +70,59 @@ export function placeMaterialOps(page: Pick<Page, "blocks">, target: MaterialTar
   }
   if (b.type === "text" && !(b.text ?? "").replace(/^\/\S*$/, "").trim()) return [{ op: "add", after: b.id, block }, { op: "remove", id: b.id }];
   return [{ op: "add", after: b.id, block }];
+}
+
+/**
+ * Page edits that put several Materials at one target in order (a screen + camera recording: the screen, then its
+ * camera right after it, or both chips in the cell). One Page edit.
+ */
+export function placeMaterialsOps(page: Pick<Page, "blocks">, target: MaterialTarget, ms: PlacedMaterial[], newId: () => string): PageOp[] {
+  const first = placeMaterialOps(page, target, ms[0], newId);
+  if (ms.length < 2) return first;
+  let blocks = page.blocks.map((b) => ({ ...b }));
+  const ops = [...first];
+  let at = target;
+  for (let i = 1; i < ms.length; i++) {
+    const prev = i === 1 ? first : ops.slice(-1);
+    // The block just added (a line) gets the next one after it; a cell gets the next chip in the same cell.
+    const added = prev.find((o) => o.op === "add") as Extract<PageOp, { op: "add" }> | undefined;
+    if (added) {
+      const block = { ...materialBlock(ms[i]), id: newId() };
+      ops.push({ op: "add", after: added.block.id!, block });
+      continue;
+    }
+    // Cell: attach the next file to the cell as it is after the previous chip.
+    const upd = prev.find((o) => o.op === "update") as Extract<PageOp, { op: "update" }> | undefined;
+    if (upd && at.kind === "cell") {
+      blocks = blocks.map((b) => (b.id === upd.id ? { ...b, ...(upd.patch as object) } : b));
+      const b = blocks.find((x) => x.id === at.blockId)!;
+      const patch = attachToCell(b as Block, at.r, at.c, `asset:${ms[i].assetId}`);
+      ops.push({ op: "update", id: b.id, patch });
+    }
+  }
+  return ops;
+}
+
+/**
+ * Where the next clip from the same spot goes: after the block just placed (the empty line it replaced is gone, or a
+ * cell that was gone fell back to a block after its table), the same cell when it got a chip.
+ */
+export function nextTarget(target: MaterialTarget, ops: PageOp[]): MaterialTarget {
+  const added = ops.filter((o) => o.op === "add").at(-1) as Extract<PageOp, { op: "add" }> | undefined;
+  return added?.block.id ? { kind: "line", blockId: added.block.id } : target;
+}
+
+/**
+ * Where a recording goes: a take on the timeline (film), or one Material placed at a Page spot (none = Materials
+ * only). Anything but an explicit "materials" is film, so older callers keep recording takes.
+ */
+export function captureDestination(a: any): { materials: false; place?: undefined } | { materials: true; place?: MaterialTarget } {
+  if (a?.destination !== "materials") return { materials: false };
+  const place = validTarget(a.place);
+  return place ? { materials: true, place } : { materials: true };
+}
+
+/** The spot's name shown on the Record material window ("Proof", "Hook"), or "" (Materials only, or no name). */
+export function spotName(page: Pick<Page, "blocks"> | null, target: MaterialTarget | undefined): string {
+  return page && target ? partOf(page, target) : "";
 }

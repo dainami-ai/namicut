@@ -288,6 +288,54 @@ test("agents' path: the store refuses stale revisions, undo of a swap or a move 
   }
 });
 
+test("a take appended before a deleted section moves only the section's place, and it restores there", () => {
+  // Real failing shape: a removed (non-ripple) clip past the end of the video, fragment 0..its length.
+  let p = createProject("Deleted after the end");
+  const at = 609315135, length = 21833333;
+  p = edit(p, { type: "import", assets: [{ id: "main", name: "main.mov", path: "media/main.mov", kind: "video", duration: at, width: 1920, height: 1080, hasAudio: true }] });
+  p = edit(p, { type: "import", assets: [{ id: "late", name: "late.mov", path: "media/late.mov", kind: "video", duration: length, width: 1920, height: 1080, hasAudio: true }] });
+  const late = p.clips.find((c) => c.assetId === "late")!;
+  assert.equal(late.start, at);
+  p = edit(p, { type: "remove", id: late.id });
+  const cut = p.removedMedia!.find((r) => r.clips.some((c) => c.assetId === "late"))!;
+  assert.deepEqual([cut.at, cut.duration, cut.ripple, cut.clips[0].start, cut.clips[0].duration], [at, length, false, 0, length]);
+  p = edit(p, { type: "import", chunkAction: "append", sceneId: "take-scene", takeId: "t1", assets: media("t1", 3.6) });
+  const take = ticks(3.6);
+  assert.equal(startOf(p, "t1-screen"), at);
+  const moved = p.removedMedia!.find((r) => r.id === cut.id)!;
+  assert.deepEqual([moved.at, moved.clips[0].start, moved.clips[0].duration], [at + take, 0, length]);
+  validate(p);
+  // Bring the deleted clip back: it lands right after the take, where its gap moved to.
+  p = edit(p, { type: "restoreMedia", id: cut.id });
+  assert.equal(p.clips.find((c) => c.assetId === "late")!.start, at + take);
+  assert.equal(p.clips.find((c) => c.assetId === "late")!.duration, length);
+  validate(p);
+});
+
+test("moving a scene carries its deleted sections (and the ones nested in them) without changing their fragments", () => {
+  let p = threeScenes();
+  const [s1, s2, s3] = ids(p);
+  p = record(p, s1, "a", 5);
+  p = record(p, s2, "b", 10);
+  p = record(p, s3, "c", 6);
+  p = edit(p, { type: "cutRange", start: ticks(8), end: ticks(9), ripple: true });
+  p = edit(p, { type: "cutRange", start: ticks(7), end: ticks(9), ripple: true });
+  const outer = p.removedMedia!.find((r) => !r.parentId)!, inner = p.removedMedia!.find((r) => r.parentId)!;
+  assert.equal(inner.parentId, outer.id);
+  const fragments = (id: string) => p.removedMedia!.find((r) => r.id === id)!.clips.map((c) => [c.start, c.duration, c.in]);
+  const before = [fragments(outer.id), fragments(inner.id)];
+  p = edit(p, { type: "moveScene", id: s2, index: 2 });
+  validate(p);
+  const scene = span(p, 2)!;
+  assert.equal(p.removedMedia!.find((r) => r.id === outer.id)!.at, scene.start + ticks(2));
+  assert.deepEqual([fragments(outer.id), fragments(inner.id)], before);
+  p = edit(p, { type: "restoreMedia", id: outer.id });
+  p = edit(p, { type: "restoreMedia", id: inner.id });
+  assert.deepEqual(span(p, 2), { start: ticks(11), end: ticks(21) });
+  assert.equal(p.removedMedia!.length, 0);
+  validate(p);
+});
+
 test("sequential chunks append after imports and restore the middle take with its edits", () => {
   let p = createProject("Sequential");
   p = edit(p, {type:"import", assets:[{...media("intro",2)[0],takeId:undefined}]});

@@ -4,6 +4,8 @@ import { useEffect, type RefObject } from "react";
 export function useDialogFocus(
   root: RefObject<HTMLElement | null>,
   enabled: boolean,
+  /** Focus the dialog itself on open instead of its first control (no ring on a field the user didn't pick). */
+  focusDialog = false,
 ) {
   useEffect(() => {
     const dialog = root.current;
@@ -15,7 +17,8 @@ export function useDialogFocus(
           'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"]',
         ),
       ).filter((e) => e.getClientRects().length > 0);
-    targets()[0]?.focus();
+    if (focusDialog) dialog.focus();
+    else targets()[0]?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || (e.target instanceof Element && e.target.closest("dialog:modal") !== dialog.closest("dialog:modal"))) return;
       const items = targets();

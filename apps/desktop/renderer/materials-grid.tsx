@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MaterialsView, MaterialView, Copy } from "../materials-service";
+import { MaterialPlayer } from "./material-player";
 import "./materials.css";
 
 /** Drag payload type for a Materials card (the timeline and the Page read it). */
@@ -89,7 +90,7 @@ function Dialog({ title, onClose, children, actions }: { title: string; onClose:
 }
 
 function Details({ item, usedIn, onClose }: { item: MaterialView; usedIn: string[]; onClose: () => void }) {
-  const type = item.kind === "video" ? (item.cameraId ? "Video · screen + camera" : "Video") : item.kind === "image" ? "Image" : item.kind === "audio" ? "Audio" : "";
+  const type = item.kind === "video" ? (item.cameraId ? "Video · screen + camera" : item.role === "camera" ? "Video · camera" : item.role === "screen" ? "Video · screen" : "Video") : item.kind === "image" ? "Image" : item.kind === "audio" ? "Audio" : "";
   const rows: [string, string][] = [
     ["Type", type],
     ["Length", item.kind !== "image" && item.duration ? length(item.duration) : ""],
@@ -130,14 +131,30 @@ function CleanUp({ run, onClose }: { run: (m: string, a?: any) => Promise<any>; 
   );
 }
 
-function Card({ item, where, run, onAdd, onOpen, onDetails }: {
+function Card({ item, where, run, onAdd, onPreview, onDetails }: {
   item: MaterialView; where: "page" | "edit";
   run: (m: string, a?: any) => Promise<any>;
-  onAdd?: (item: MaterialView) => void; onOpen?: (item: MaterialView) => void; onDetails: (item: MaterialView) => void;
+  onAdd?: (item: MaterialView, both?: boolean) => void; onPreview: (item: MaterialView) => void; onDetails: (item: MaterialView) => void;
 }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null), [renaming, setRenaming] = useState(false), [dragging, setDragging] = useState(false);
+  // Hover-skim: the picture follows the pointer across the card (no sound); null when the pointer is away.
+  const [skim, setSkim] = useState<number | null>(null);
+  const thumbVideo = useRef<HTMLVideoElement>(null);
   const indexing = !item.missing && item.index && item.index.state !== "ready" && item.index.state !== "failed";
   const camera = item.cameraId;
+  const skimmable = item.kind === "video" && !item.missing && !!item.duration;
+  const skimTo = (e: React.MouseEvent<HTMLElement>) => {
+    if (!skimmable || dragging) return;
+    const r = e.currentTarget.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    setSkim(f);
+    const v = thumbVideo.current;
+    if (v && Number.isFinite(v.duration)) { const t = f * v.duration; if (!v.seeking || Math.abs(v.currentTime - t) > 0.5) v.currentTime = t; }
+  };
+  const unskim = () => {
+    setSkim(null);
+    const v = thumbVideo.current;
+    if (v && Number.isFinite(v.duration)) v.currentTime = Math.min(0.5, v.duration);
+  };
   return (
     <div className={"mat-card" + (dragging ? " is-dragging" : "") + (menu ? " is-menu" : "")} data-asset={item.assetId}
       draggable={!item.missing && !renaming}
@@ -149,15 +166,20 @@ function Card({ item, where, run, onAdd, onOpen, onDetails }: {
         setDragging(true);
       }}
       onDragEnd={() => { draggingMaterial = null; setDragging(false); }}
-      onDoubleClick={() => !item.missing && onOpen?.(item)}>
-      <div className="mat-thumb">
+      onClick={(e) => {
+        // Menu items render in a portal; React still bubbles their clicks here. Only clicks inside the card open the player.
+        if (!e.currentTarget.contains(e.target as Node)) return;
+        if (!item.missing && !renaming && !(e.target as HTMLElement).closest(".mat-name button, .mat-name input")) onPreview(item);
+      }}>
+      <div className={"mat-thumb" + (skim !== null ? " is-skim" : "")} onMouseEnter={skimTo} onMouseMove={skimTo} onMouseLeave={unskim}>
         {item.missing ? <span className="mat-thumb-status">File missing</span>
           : item.kind === "image" ? <img src={media(item.assetId)} alt="" draggable={false} />
           : item.kind === "audio" ? <span className="mat-thumb-audio" aria-hidden>♪</span>
-          : <video src={media(item.assetId) + "#t=0.5"} muted preload="metadata" playsInline aria-hidden />}
+          : <video ref={thumbVideo} src={media(item.assetId) + "#t=0.5"} muted preload="metadata" playsInline aria-hidden />}
+        {skim !== null && <span className="mat-skim" style={{ left: `${skim * 100}%` }} aria-hidden />}
         {item.used && <span className="mat-dot" aria-label="On the timeline" />}
         {camera && <video className="mat-face" src={media(camera) + "#t=0.5"} muted preload="metadata" playsInline aria-hidden />}
-        {item.kind !== "image" && !!item.duration && !item.missing && <span className="mat-len">{length(item.duration)}</span>}
+        {item.kind !== "image" && !!item.duration && !item.missing && <span className="mat-len">{length(skim !== null ? skim * item.duration : item.duration)}</span>}
         {indexing && <span className="mat-bar" role="progressbar" aria-label={`Indexing ${item.index?.percent ?? 0} %`} aria-valuenow={item.index?.percent}><span style={{ width: `${Math.max(3, item.index?.percent ?? 3)}%` }} /></span>}
       </div>
       <div className="mat-name">
@@ -165,13 +187,19 @@ function Card({ item, where, run, onAdd, onOpen, onDetails }: {
           <input autoFocus defaultValue={item.name} aria-label="Name"
             onBlur={(e) => { setRenaming(false); if (e.currentTarget.value.trim() !== item.name) void run("materialsRename", { assetId: item.assetId, name: e.currentTarget.value }); }}
             onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = item.name; e.currentTarget.blur(); } }} />
-        ) : <span title={item.name}>{item.name}</span>}
+        ) : (() => {
+          // A pair's cards keep their end ("· Screen" / "· Camera") visible; the shared name shortens first.
+          const tail = item.pair ? / · (Screen|Camera)$/.exec(item.name) : null;
+          return tail ? <span title={item.name} className="mat-name-split"><span>{item.name.slice(0, tail.index)}</span><span>{tail[0]}</span></span>
+            : <span title={item.name}>{item.name}</span>;
+        })()}
         <button className="mat-more" aria-label={`More for ${item.name}`} aria-haspopup="menu" aria-expanded={!!menu}
           onClick={(e) => setMenu(menu ? null : e.currentTarget)}>⋯</button>
       </div>
       {menu && (
         <Menu anchor={menu} onClose={() => setMenu(null)}>
           {where === "edit" && onAdd && <button role="menuitem" disabled={item.missing} onClick={() => onAdd(item)}>Add to timeline</button>}
+          {where === "edit" && onAdd && item.pair && <button role="menuitem" disabled={item.missing} onClick={() => onAdd(item, true)}>Add screen and camera</button>}
           <button role="menuitem" onClick={() => setRenaming(true)}>Rename</button>
           <hr />
           <button role="menuitem" disabled={item.missing} onClick={() => void run("fileAction", { assetId: item.assetId })}>Show in Finder</button>
@@ -204,7 +232,7 @@ function CopyCard({ copy, run }: { copy: Copy; run: (m: string, a?: any) => Prom
  * The one Materials list, in the Page's right column and in Edit → Media → Materials.
  * Search, type chips, cards you can drag, a ⋯ menu per card, Details and Clean up.
  */
-export function MaterialsGrid({ where, view, run, setError, usedIn, onAdd, onOpen, onCapture, query, setQuery, notUsedChip }: {
+export function MaterialsGrid({ where, view, run, setError, usedIn, onAdd, onCapture, query, setQuery, notUsedChip }: {
   where: "page" | "edit";
   view: MaterialsView | null;
   /** Calls an app method for this project (projectId is added by the caller). */
@@ -212,9 +240,9 @@ export function MaterialsGrid({ where, view, run, setError, usedIn, onAdd, onOpe
   setError: (s: string) => void;
   /** Where the Page uses a file ("Page", "Scene board · row 3"); the timeline is added from the item. */
   usedIn?: (assetId: string) => string[];
-  onAdd?: (item: MaterialView) => void;
-  onOpen?: (item: MaterialView) => void;
-  /** ◉ quick capture into Materials (shown only when given). */
+  /** Edit: adds a card at the playhead; `both` adds it with its pair (screen + camera in sync). */
+  onAdd?: (item: MaterialView, both?: boolean) => void;
+  /** ◉ Record material into Materials (shown only when given). */
   onCapture?: () => void;
   query: string;
   setQuery: (q: string) => void;
@@ -222,12 +250,27 @@ export function MaterialsGrid({ where, view, run, setError, usedIn, onAdd, onOpe
 }) {
   const [kind, setKind] = useState<Kind>("all"), [notUsed, setNotUsed] = useState(false);
   const [more, setMore] = useState<HTMLElement | null>(null), [cleaning, setCleaning] = useState(false), [details, setDetails] = useState<MaterialView | null>(null);
-  const [over, setOver] = useState(false);
+  const [over, setOver] = useState(false), [preview, setPreview] = useState<string | null>(null);
   const items = view?.items ?? [], copies = view?.copying.filter((c) => c.kind === "material") ?? [];
   const q = query.trim().toLowerCase();
   const shown = items.filter((i) => (kind === "all" || i.kind === kind) && (!notUsed || !i.used) && (!q || i.name.toLowerCase().includes(q)));
   const files = (e: React.DragEvent) => [...e.dataTransfer.types].includes("Files");
   const used = (item: MaterialView) => [...(usedIn?.(item.assetId) ?? []), ...(item.used ? ["Timeline"] : [])];
+  // A screen + camera recording shows as one row of two cards (screen first) when both are shown.
+  const byId = new Map(shown.map((i) => [i.assetId, i]));
+  const units: (MaterialView | [MaterialView, MaterialView])[] = [];
+  const placed = new Set<string>();
+  for (const item of shown) {
+    if (placed.has(item.assetId)) continue;
+    const other = item.pair ? byId.get(item.pair) : undefined;
+    placed.add(item.assetId);
+    if (other && !placed.has(other.assetId)) { placed.add(other.assetId); units.push(item.role === "camera" ? [other, item] : [item, other]); }
+    else units.push(item);
+  }
+  // The player steps through the cards in the order they are shown.
+  const playable = units.flat().filter((i) => !i.missing);
+  const previewIndex = preview ? playable.findIndex((i) => i.assetId === preview) : -1;
+  const card = (item: MaterialView) => <Card key={item.assetId} item={item} where={where} run={run} onAdd={onAdd} onPreview={(i) => setPreview(i.assetId)} onDetails={setDetails} />;
   return (
     <div className={"mat-panel" + (over ? " is-over" : "")}
       onDragOver={(e) => { if (!files(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; setOver(true); }}
@@ -257,11 +300,15 @@ export function MaterialsGrid({ where, view, run, setError, usedIn, onAdd, onOpe
         {notUsedChip && <button className="mat-chip-end" aria-pressed={notUsed} onClick={() => setNotUsed(!notUsed)}>Not used</button>}
       </div>
       <div className="mat-grid">
-        {shown.map((item) => <Card key={item.assetId} item={item} where={where} run={run} onAdd={onAdd} onOpen={onOpen} onDetails={setDetails} />)}
+        {units.map((u) => Array.isArray(u)
+          ? <div key={u[0].assetId} className="mat-pair" role="group" aria-label={`${u[0].name} and ${u[1].name}`}>{card(u[0])}{card(u[1])}</div>
+          : card(u))}
         {copies.map((c) => <CopyCard key={c.id} copy={c} run={run} />)}
         {!shown.length && !copies.length && !!items.length && <p className="mat-empty">No matches.</p>}
       </div>
       {details && <Details item={details} usedIn={used(details)} onClose={() => setDetails(null)} />}
+      {previewIndex >= 0 && <MaterialPlayer items={playable} index={previewIndex} setIndex={(i) => setPreview(playable[i].assetId)}
+        onClose={() => setPreview(null)} onAdd={where === "edit" && onAdd ? (i) => onAdd(i, true) : undefined} />}
       {cleaning && <CleanUp run={run} onClose={() => { setCleaning(false); setError(""); }} />}
     </div>
   );
