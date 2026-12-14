@@ -33,6 +33,7 @@ type Lane = {
   tags: Map<number, Plan[][]>;
   fedAt: Map<number, number>;
   running: boolean;
+  flushing: boolean;
   wake?: () => void;
 };
 
@@ -55,7 +56,7 @@ export class VideoSourceReader {
   readonly ready: Promise<void>;
   private frames: Held[] = [];
   private plan: Plan[] = [];
-  private lanes: Lane[] = [0, 1].map((index) => ({ index, tags: new Map(), fedAt: new Map(), running: false }));
+  private lanes: Lane[] = [0, 1].map((index) => ({ index, tags: new Map(), fedAt: new Map(), running: false, flushing: false }));
   private assigning?: Promise<void>;
   private disposed = false;
   private epoch = 0;
@@ -66,6 +67,11 @@ export class VideoSourceReader {
   unsupported = false;
   width = 0;
   height = 0;
+  /** NAL length size of AVC/HEVC packets (0: other codecs, nothing is skipped). */
+  private nalSize = 0;
+  private hevc = false;
+  /** Frames skipped before in-points because nothing refers to them (QA). */
+  skipped = 0;
   /** Decoders opened so far (QA). */
   decoders = 0;
   constructor(readonly id: string, readonly url: string, private onFrame: () => void) {
@@ -87,6 +93,30 @@ export class VideoSourceReader {
     this.video = video;
     this.keys = new EncodedPacketSink(video);
     this.config = config;
+    const d = config.description;
+    const box = !d ? undefined : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d);
+    if (box && /^avc[13]/.test(config.codec) && box.length > 4) this.nalSize = (box[4] & 3) + 1;
+    else if (box && /^(hvc1|hev1)/.test(config.codec) && box.length > 21) { this.nalSize = (box[21] & 3) + 1; this.hevc = true; }
+  }
+  /** A frame no other frame refers to (H.264 nal_ref_idc 0; HEVC sub-layer non-reference): safe to skip. */
+  private disposable(data: Uint8Array) {
+    const size = this.nalSize;
+    if (!size) return false;
+    let at = 0, slices = 0;
+    while (at + size < data.length) {
+      let len = 0;
+      for (let i = 0; i < size; i++) len = len * 256 + data[at + i];
+      const h = data[at + size];
+      if (this.hevc) {
+        const type = (h >> 1) & 63;
+        if (type < 32) { if (type > 14 || type % 2 === 1) return false; slices++; }
+      } else {
+        const type = h & 31;
+        if (type === 1 || type === 5) { if ((h >> 5) & 3) return false; slices++; }
+      }
+      at += size + len;
+    }
+    return slices > 0;
   }
   private makeDecoder(lane: Lane) {
     lane.sink ??= new EncodedPacketSink(this.video!);
@@ -141,7 +171,8 @@ export class VideoSourceReader {
     const list = this.frames.filter((h) => h.runId === runId);
     const i = pickFrame(list, t);
     const seg = this.plan.find((p) => p.runId === runId);
-    const done = !!seg?.fed && (seg.lane === undefined || !this.lanes[seg.lane].cursor);
+    // A keyframe-only segment (dragging) is never "done": its frame is right only if it covers `t` itself.
+    const done = !!seg?.fed && !seg.keyOnly && (seg.lane === undefined || !this.lanes[seg.lane].cursor);
     const held = i >= 0 ? list[i] : undefined;
     // Right for sure when a later frame is decoded, the run is fully decoded, or `t` is still inside its duration.
     const fresh = !!held && (i < list.length - 1 || done || (!!held.frame.duration && held.timestamp + held.frame.duration > t + PICK_SLACK));
@@ -263,9 +294,20 @@ export class VideoSourceReader {
           lane.cursor = undefined;
           if (!next) {
             // Nothing else to decode for now: let the last frames out of the decoder.
+            lane.flushing = true;
             await dec.flush().catch(() => {});
+            lane.flushing = false;
             if (epoch === this.epoch) this.flushLeads(lane.index);
           }
+          continue;
+        }
+        // Before the in-point, a frame nothing refers to is never shown: skip it (seeks into long-GOP files).
+        // Not the last frame before the in-point: that one shows there when no frame sits exactly on it.
+        if (!seg.keyOnly && cursor.count > 0 && (packet.timestamp + packet.duration) * 1e6 < seg.from - PICK_SLACK && this.disposable(packet.data)) {
+          this.skipped++;
+          const next = await lane.sink!.getNextPacket(packet);
+          if (epoch !== this.epoch || lane.cursor !== cursor) continue;
+          cursor.packet = next;
           continue;
         }
         const chunk = packet.toEncodedVideoChunk();
@@ -340,6 +382,8 @@ export class VideoSourceReader {
     this.frames.splice(i, 0, h);
   }
   get heldCount() { return this.frames.length; }
+  /** Still decoding something it was asked for. */
+  get busy() { return this.plan.some((p) => !p.fed) || this.lanes.some((l) => !!l.cursor || l.flushing); }
   dispose() {
     this.disposed = true;
     this.epoch++;
