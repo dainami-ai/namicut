@@ -1,4 +1,5 @@
 import "./community.test";
+import "./export-frame-line.test";
 import "./library-items.test";
 import "./library-catalogue.test";
 import "./portable-graphic.test";

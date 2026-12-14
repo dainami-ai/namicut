@@ -35,7 +35,7 @@ import {createHash} from "node:crypto";
 import { Project, Clip, duration, seconds, uid } from "../project-core/index";
 import { binary, confined, confinedMedia, run } from "../project-core/store";
 import { frameDocument } from "./index";
-import { exportFrameCount, frameTime } from "../project-core/frames";
+import { exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../project-core/frames";
 // A clip shows, at every moment, the newest source frame that has already started: the frame
 // the preview's <video> shows at the same source time. FFmpeg's seek instead starts at the first
 // frame at or after the seek point, so read the real frame times and start on the showing frame.
@@ -91,12 +91,12 @@ async function exactSeek(file: string, time: number, signal?: AbortSignal) {
   const at = Math.floor((origin + Math.round(time * 1e6)) / tick) * tick - origin;
   return Math.max(0, at) / 1e6;
 }
-/** Start time (s) of the source frame showing at `time`, tolerating microsecond rounding. */
+/** Start time (s) of the source frame showing at `time`: the preview's rule, slack included (SOURCE_FRAME_SLACK). */
 function showingFrame(starts: number[], time: number) {
   let lo = 0, hi = starts.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (starts[mid] <= time + 1e-6) lo = mid + 1;
+    if (starts[mid] <= time + SOURCE_FRAME_SLACK / 1e6) lo = mid + 1;
     else hi = mid;
   }
   return lo ? starts[lo - 1] : undefined;
@@ -459,8 +459,9 @@ export async function exportProject(
             videoRead = sourceAt(span.end) - seek + 0.001;
             videoTiming = (start, end) => {
               const at = sourceAt(start), shown = showingFrame(starts, at) ?? at;
-              // Keep frames from the one showing at the piece start; place each at its exact time.
-              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek})/${speed})/TB'`;
+              // Keep frames from the one showing at the piece start; place each where the preview first shows it,
+              // SOURCE_FRAME_SLACK before its exact time (a cut a hair before a frame line still shows that frame).
+              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek + SOURCE_FRAME_SLACK / 1e6})/${speed})/TB'`;
             };
           }
           const alpha = asset!.kind === "video" ? await alphaInputOptions(file) : [];

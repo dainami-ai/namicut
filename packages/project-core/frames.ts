@@ -50,3 +50,8 @@ export function viewerTime(total: number, fps: number, time: number): number {
   const range = { start: 0, end: total };
   return frameTime(range, fps, exportFrameCount(range, fps) - 1);
 }
+
+/** Source µs a frame may start after the asked source time and still count as the frame showing there. Cut times are
+ * whole microseconds, so a cut on a 30 fps frame line sits up to 0.5 µs before it; preview and export both use this
+ * slack, so they pick the same source frame. */
+export const SOURCE_FRAME_SLACK = 500;

@@ -1,7 +1,8 @@
 import type { VideoRun } from "./contract";
+import { SOURCE_FRAME_SLACK } from "../../../../packages/project-core/frames";
 
 /** Source µs a frame may sit after the asked time and still count as "at" it (rounding of µs timestamps). */
-export const PICK_SLACK = 500;
+export const PICK_SLACK = SOURCE_FRAME_SLACK;
 
 /**
  * Index of the frame to show for source time `t`: the last frame whose timestamp is ≤ t (variable frame rate
