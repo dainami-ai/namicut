@@ -467,6 +467,15 @@ from `file://`, which cannot be cross-origin isolated; `nami-media` responses al
 Limits now (Step 1): every video lane is drawn full frame (no layout, crop, shape or transitions yet), images stay in
 the DOM, and graphics sit above all media lanes. Speed ≠ 1 (in the worker, per run) and preview rates (in the worklet,
 on the mix) keep pitch with `WsolaStretcher`; `resample.ts` only converts sample rates.
-4K long-GOP originals in Full quality can hold the previous frame for up to ~0.2 s at a jump cut inside one file;
-Fast (preview copies) does not. Files WebCodecs cannot decode (ProRes, DNxHD…) get a preview copy whatever their
-size, but only while Fast is on.
+Each file has at most two decoders: the playing one, and a next-cut one that seeks to the next run's in-point ahead
+of time when the playing decoder can't just decode on to it (a backward jump, or forward past a keyframe or more than
+0.3 s); at the cut it becomes the playing one. The next-cut decoder keeps 3 frames. Before an in-point, frames no other
+frame refers to (H.264 `nal_ref_idc` 0, HEVC non-reference) are not decoded. Files WebCodecs cannot decode (ProRes,
+DNxHD…, or any file the engine's `isConfigSupported` refuses, reported back with `previewRequire`) get a preview copy
+first, also in Full, also while playing, and play from it; until it is ready the status bar shows the copy progress.
+
+Paused: only the runs at the playhead are decoded. On a preview copy, the exact frame is then decoded from the original
+(`stillUrl`) and replaces the copy's frame. Seeks closer than 80 ms apart are a scrub: the nearest decoded frame (or the
+keyframe, one request at a time) shows at once; 120 ms after the last move the exact frame is decoded.
+Measured (hidden Electron, `_local/native-player/gate1-4k/`): paused exact frame ~20–30 ms on a 1080p copy,
+~180 ms median / ~290 ms worst on a 4K60 original with 2 s keyframes; the sharp 4K still ~0.2 s after the copy frame.
