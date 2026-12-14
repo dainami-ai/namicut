@@ -241,6 +241,16 @@ test("all frame geometries retain positive source area and original SVG chrome",
   }
 });
 
+test("top corners only: the export's shadow shape keeps the bottom corners square", () => {
+  const c = { ...project().clips[0], appearance: { shape: "rounded" as const, cornerRadius: 0.1, corners: "top" as const, shadow: 0.6 } };
+  const { margin: m } = frameGeometry(c, 400, 240);
+  const svg = frameSVG(c, 400, 240);
+  // The shadow, its outside mask and the clip all use one path: square bottom corners at (m, m+h) and (m+w, m+h).
+  const path = svg.match(/<path d="([^"]+)"/)?.[1] ?? "";
+  assert.match(path, new RegExp(`V ${m + 240} H ${m} V`));
+  assert.equal((svg.match(/<path d=/g) || []).length, 3);
+});
+
 test("background reset removes overrides atomically and follows later canvas edits", () => {
   let p = add(project());
   assert(hasBackgroundOverride(p.layouts![0]));

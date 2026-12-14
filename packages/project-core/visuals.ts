@@ -141,9 +141,11 @@ export const ELEVATION_SHADOWS = [
 /** The picture's outline inside its chrome image (margin included), as SVG markup. */
 export function frameShape(clip: Clip, w: number, h: number): string {
   const { margin: m, radius: r } = frameGeometry(clip, w, h);
-  return clip.appearance?.shape === "circle"
-    ? `<circle cx="${m + w / 2}" cy="${m + h / 2}" r="${Math.min(w, h) / 2}"/>`
-    : `<rect x="${m}" y="${m}" width="${w}" height="${h}" rx="${r}"/>`;
+  if (clip.appearance?.shape === "circle") return `<circle cx="${m + w / 2}" cy="${m + h / 2}" r="${Math.min(w, h) / 2}"/>`;
+  // Top corners only: the bottom stays square, so the shadow (and its mask) does not cut into the picture there.
+  if (clip.appearance?.corners === "top" && r > 0)
+    return `<path d="M ${m + r} ${m} H ${m + w - r} A ${r} ${r} 0 0 1 ${m + w} ${m + r} V ${m + h} H ${m} V ${m + r} A ${r} ${r} 0 0 1 ${m + r} ${m} Z"/>`;
+  return `<rect x="${m}" y="${m}" width="${w}" height="${h}" rx="${r}"/>`;
 }
 /** Chrome around a picture: shadow, bezel, device details, stroke. `elevationShadow: false` leaves
  * out the elevation shadow so the export can blur it faster itself. */
