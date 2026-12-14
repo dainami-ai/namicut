@@ -1,11 +1,10 @@
 import type { TimeStretcher } from "./contract";
 
 /**
- * Placeholder TimeStretcher: plain linear resampling, so the pitch moves with the rate. It keeps time exact
- * (output length = input / rate) and is click-free across rate changes. Swap for the pitch-kept one
- * (codex/player-stretch) through `createStretcher` below.
+ * Sample-rate conversion (e.g. a 44.1 kHz file into a 48 kHz mix): plain linear resampling. `setRate(in / out)`.
+ * Not for speed: clip speed and preview rates keep pitch with WsolaStretcher (time-stretch.ts).
  */
-export class ResampleStretcher implements TimeStretcher {
+export class LinearResampler implements TimeStretcher {
   private rate = 1;
   /** Buffered input per channel. */
   private buf: Float32Array[];
@@ -49,9 +48,4 @@ export class ResampleStretcher implements TimeStretcher {
     }
     return i;
   }
-}
-
-/** The one place the stretcher is chosen. */
-export function createStretcher(channels: number, sampleRate: number): TimeStretcher {
-  return new ResampleStretcher(channels, sampleRate);
 }

@@ -1,7 +1,8 @@
 import { ALL_FORMATS, AudioSampleSink, Input, UrlSource, type AudioSample } from "mediabunny";
 import type { AudioRunModel, TimeStretcher } from "./contract";
 import { RING, toSample, type AudioRings } from "./audio-ring";
-import { ResampleStretcher, createStretcher } from "./resample-stretcher";
+import { LinearResampler } from "./resample";
+import { WsolaStretcher } from "./time-stretch";
 
 /** One readable sound file (demuxer + sink), shared by its runs. */
 class AudioFile {
@@ -155,12 +156,13 @@ export class AudioFeeder {
       if (drop > 0) planes = planes.map((p) => p.subarray(drop));
     }
     if (sample.sampleRate !== this.rate) {
-      f.rateFix ??= new ResampleStretcher(2, sample.sampleRate);
+      f.rateFix ??= new LinearResampler(2, sample.sampleRate);
       f.rateFix.setRate(sample.sampleRate / this.rate);
       planes = this.through(f.rateFix, planes, (planes[0].length * this.rate) / sample.sampleRate);
     }
     if (f.run.speed !== 1) {
-      f.stretch ??= createStretcher(2, this.rate);
+      // Pitch kept. Decoding runs on past the out-point, so the stretcher's tail comes out before `end`.
+      f.stretch ??= new WsolaStretcher(2, this.rate);
       f.stretch.setRate(f.run.speed);
       planes = this.through(f.stretch, planes, planes[0].length / f.run.speed);
     }

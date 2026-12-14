@@ -27,6 +27,8 @@ export class EnginePlayer {
   private anchor = { time: 0, at: 0, raw: NaN };
   probeRows: ProbeRow[] = [];
   beeps: { contextTime: number; timeline: number; wall: number }[] = [];
+  /** QA: measured beep pitch (Hz) at the output. */
+  pitches: number[] = [];
   onPresented?: (time: number) => void;
   constructor(base = "./") {
     this.worker = new Worker(`${base}engine-worker.js`);
@@ -39,6 +41,7 @@ export class EnginePlayer {
       this.node.connect(this.ctx.destination);
       this.node.port.onmessage = (e) => {
         if (e.data?.type === "beep") this.beeps.push({ ...e.data, wall: this.contextToWall(e.data.contextTime) });
+        else if (e.data?.type === "pitch") this.pitches.push(e.data.hz);
       };
       this.mixer({ type: "init", rings, clock: this.clockBuffer });
       if (this.model) this.sendRuns(this.model);
@@ -133,6 +136,7 @@ export class EnginePlayer {
   probe(on: boolean) {
     this.probeRows = [];
     this.beeps = [];
+    this.pitches = [];
     this.send({ type: "probe", on });
     this.mixer({ type: "probe", on });
   }

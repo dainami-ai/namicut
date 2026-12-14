@@ -464,7 +464,8 @@ the samples played are the clock. The app enables `SharedArrayBuffer` with a Chr
 from `file://`, which cannot be cross-origin isolated; `nami-media` responses also carry CORP for a later move.
 
 Limits now (Step 1): every video lane is drawn full frame (no layout, crop, shape or transitions yet), images stay in
-the DOM, graphics sit above all media lanes, and speed ≠ 1 / 1.5× sound uses a placeholder resampler (pitch moves).
+the DOM, and graphics sit above all media lanes. Speed ≠ 1 (in the worker, per run) and preview rates (in the worklet,
+on the mix) keep pitch with `WsolaStretcher`; `resample.ts` only converts sample rates.
 4K long-GOP originals in Full quality can hold the previous frame for up to ~0.2 s at a jump cut inside one file;
 Fast (preview copies) does not. Files WebCodecs cannot decode (ProRes, DNxHD…) get a preview copy whatever their
 size, but only while Fast is on.

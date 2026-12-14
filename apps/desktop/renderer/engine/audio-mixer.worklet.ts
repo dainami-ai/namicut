@@ -1,8 +1,7 @@
 /// <reference lib="webworker" />
 import { CLOCK } from "./contract";
 import { RING, mixGain, toMicros, toSample, type AudioRings, type MixRun, type MixerCommand } from "./audio-ring";
-import { createStretcher } from "./resample-stretcher";
-import type { TimeStretcher } from "./contract";
+import { WsolaStretcher } from "./time-stretch";
 
 declare const sampleRate: number;
 declare const currentTime: number;
@@ -10,6 +9,8 @@ declare function registerProcessor(name: string, ctor: unknown): void;
 declare class AudioWorkletProcessor { readonly port: MessagePort; }
 
 const QUANTUM = 128;
+/** Source frames kept in the stretcher at rates ≠ 1 (WsolaStretcher needs ~1500 to never return short). */
+const AHEAD = 1536;
 
 /**
  * The mixer and the clock. Sums the sound runs the worker decoded into the rings, with the same gain math as
@@ -27,7 +28,7 @@ class Mixer extends AudioWorkletProcessor {
   /** Timeline sample of the next sample to mix. */
   private pos = 0;
   private rate = 1;
-  private stretcher?: TimeStretcher;
+  private stretcher?: WsolaStretcher;
   private mixL = new Float32Array(QUANTUM);
   private mixR = new Float32Array(QUANTUM);
   private probe = false;
@@ -42,7 +43,7 @@ class Mixer extends AudioWorkletProcessor {
       this.meta = new Int32Array(m.rings.meta);
       this.data = m.rings.data.map((d) => new Float32Array(d));
       this.clock = new Float64Array(m.clock);
-      this.stretcher = createStretcher(2, sampleRate);
+      this.stretcher = new WsolaStretcher(2, sampleRate);
     } else if (m.type === "runs") {
       this.key = m.key;
       this.runs = m.runs;
@@ -62,6 +63,7 @@ class Mixer extends AudioWorkletProcessor {
   private writeClock(state: number) {
     const c = this.clock;
     if (!c) return;
+    // At rates ≠ 1 this jitters by up to a hop (~10 ms); the readers (worker, EnginePlayer) smooth it.
     const buffered = this.stretcher && this.rate !== 1 ? this.stretcher.latencyFrames : 0;
     // The sample heard now was rendered `latency` seconds ago: that many output seconds of timeline back.
     const render = toMicros(this.pos - buffered, sampleRate);
@@ -118,12 +120,13 @@ class Mixer extends AudioWorkletProcessor {
       oL.set(this.mixL); oR.set(this.mixR);
       this.pos += QUANTUM;
     } else {
-      // Preview rate: mix timeline samples, stretch them to output time.
+      // Preview rate: mix timeline samples, stretch them to output time with pitch kept. The mix is one continuous
+      // stream (cuts are already in it), so the stretcher never needs a flush; keep ~1500 source frames ahead.
       const st = this.stretcher!;
       let guard = 0;
-      while (st.latencyFrames < QUANTUM * this.rate + 2 && guard++ < 8) {
-        if (!this.mix(QUANTUM)) return this.underrun();
-        st.push([this.mixL.slice(), this.mixR.slice()]);
+      while ((st.inputNeeded(QUANTUM) > 0 || st.latencyFrames < AHEAD) && guard++ < 32) {
+        if (!this.mix(QUANTUM)) { if (st.inputNeeded(QUANTUM) > 0) return this.underrun(); break; }
+        st.push([this.mixL, this.mixR]);
         this.pos += QUANTUM;
       }
       st.pull([oL, oR]);
@@ -142,9 +145,17 @@ class Mixer extends AudioWorkletProcessor {
   private detectBeep(o: Float32Array) {
     let peak = 0, at = -1;
     for (let i = 0; i < o.length; i++) { const v = Math.abs(o[i]); if (v > peak) peak = v; if (at < 0 && v > 0.35) at = i; }
-    if (!this.loud && at >= 0) this.port.postMessage({ type: "beep", contextTime: currentTime + at / sampleRate, timeline: toMicros(this.pos - QUANTUM + at, sampleRate) });
+    if (!this.loud && at >= 0) {
+      this.port.postMessage({ type: "beep", contextTime: currentTime + at / sampleRate, timeline: toMicros(this.pos - QUANTUM + at, sampleRate) });
+      this.pitch = { quanta: 0, crossings: 0, last: 0 };
+    } else if (this.pitch && this.pitch.quanta < 4) {
+      // The beep's pitch at the speakers: 1000 Hz when pitch is kept, 1000 × rate when it is not.
+      for (let i = 0; i < o.length; i++) { const v = o[i]; if ((v >= 0) !== (this.pitch.last >= 0)) this.pitch.crossings++; this.pitch.last = v; }
+      if (++this.pitch.quanta === 4) this.port.postMessage({ type: "pitch", hz: (this.pitch.crossings / 2) / ((4 * QUANTUM) / sampleRate) });
+    }
     this.loud = peak > 0.25;
   }
+  private pitch?: { quanta: number; crossings: number; last: number };
 }
 
 registerProcessor("nami-mixer", Mixer);

@@ -4,7 +4,7 @@ import { createProject, fullRect, ticks, uid, type Clip, type Project } from "..
 import { playbackModel, playbackAudioRuns, playbackBands } from "../packages/project-core/playback-model";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
 import { pickFrame, lookahead, frameCap } from "../apps/desktop/renderer/engine/scheduler";
-import { ResampleStretcher } from "../apps/desktop/renderer/engine/resample-stretcher";
+import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
 import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
 
 const clip = (v: Partial<Clip> & Pick<Clip, "assetId" | "start" | "in" | "duration">): Clip => ({
@@ -87,8 +87,8 @@ test("look-ahead crosses cuts: the clip after the next cut is in the plan, per s
   assert.ok(frameCap(3840, 2160) < frameCap(1920, 1080));
 });
 
-test("placeholder stretcher keeps time: output ≈ input / rate, no gap across pushes", () => {
-  const st = new ResampleStretcher(2, 48000);
+test("sample-rate converter keeps time: output ≈ input / ratio, no gap across pushes", () => {
+  const st = new LinearResampler(2, 48000);
   st.setRate(1.5);
   let out = 0;
   const buf = [new Float32Array(128), new Float32Array(128)];
