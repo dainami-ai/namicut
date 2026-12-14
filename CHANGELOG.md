@@ -4,6 +4,21 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.7.0 — 2026-12-14 — Smooth preview player
+
+1. Play your edit smoothly in the preview: a new player draws every frame on time, so cuts, crops, zooms and layout moves look like the export.
+2. Land every cut on the exact first frame of the next clip, with no freeze or black flash, in 1080p, 4K, ProRes and screen recordings.
+3. Hear sound in step with the picture, with no gaps or clicks at cuts, and keep voices at their normal pitch at 1.5×.
+4. Jump to the exact frame right away when you click the timeline while paused, and keep the picture on screen while you edit.
+5. Pinch the preview to zoom in and out, scroll to move around, and drag the dark area or hold Space and drag to move the picture; Fit brings it back.
+6. Fix exports that showed the frame before at some cuts, and shapes with only their top corners rounded that got a shadow over their bottom corners.
+7. Fix agent frame captures and review notes that could show a frame or two away from the playhead.
+8. See why in the preview if the new player can't start, and switch back with View → Use old player for this release.
+
+Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI. At 1.5× a few frames can still be skipped on a 60 Hz display.
+
+[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.7.0)
+
 ## 0.6.0 — 2026-12-13 — Film and Materials
 
 1. Find every file in a project sorted into Film and Materials, and free up space with Clean up for replaced files and old graphic renders.
