@@ -455,10 +455,13 @@ Not done: delta/background installs, Windows/Intel, a public feed. Apps older th
 - The main window allows only the `fullscreen` page permission (`permissions.ts`); this also fixes the Publish/Exports, Library and Page video ⤢ buttons. View → "Full screen video" (⌃⌘F) replaces Electron's Toggle Full Screen; the green window button still does window full screen.
 - Not verified: entering video full screen while the window is already in macOS full screen (Electron should return to window full screen on exit).
 
-## New preview player (dev setting, off by default)
+## Preview player
 
-`localStorage.newPlayer = "true"` (or `__namiNewPlayer(true)` in the editor's DevTools) swaps the preview's media
-tags for one engine: `apps/desktop/renderer/engine/`. A worker demuxes with mediabunny over `nami-media://` and
+The preview plays through one engine: `apps/desktop/renderer/engine/`. View → "Use old player" (a tick next to the
+developer tools, kept for one release; the page keeps it in `localStorage.oldPlayer`) goes back to the media-tag
+player. If the engine can't run (no SharedArrayBuffer, WebCodecs, AudioWorklet or OffscreenCanvas, no WebGL2, the
+worker fails, or the GPU context is lost and not back within 3 s), the preview says "Player could not start: <reason>"
+and does not play; a context that comes back rebuilds the compositor on the same canvas. A worker demuxes with mediabunny over `nami-media://` and
 decodes with one hardware `VideoDecoder` per file, decoding ahead across cuts; it draws on a WebGL2 canvas under the
 graphics. Sound is decoded into SharedArrayBuffer rings and mixed in an AudioWorklet with the export gain math;
 the samples played are the clock. The app enables `SharedArrayBuffer` with a Chromium switch because the editor loads

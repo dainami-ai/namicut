@@ -345,8 +345,14 @@ function present(now: number) {
   if (probe && probeRows.length && now - lastProbeSend > 500) { post({ type: "probe", rows: probeRows }); probeRows = []; lastProbeSend = now; }
 }
 
+/** The last draw error posted: the loop runs every display frame, so the same error is sent once. */
+let loopError = "";
 function loop(now: number) {
-  try { present(now); } catch (e) { post({ type: "error", message: String((e as Error)?.message || e) }); }
+  try { present(now); loopError = ""; } catch (e) {
+    const message = String((e as Error)?.message || e);
+    if (message !== loopError) post({ type: "error", message });
+    loopError = message;
+  }
   requestAnimationFrame(loop);
 }
 
@@ -372,13 +378,34 @@ async function prepare(time: number, r: number) {
   post({ type: "prepared", time, key: model?.key ?? 0 });
 }
 
-function attach(band: number, canvas: OffscreenCanvas) {
-  const c = new Compositor(canvas);
+/** GPU context lost: wait this long for Chromium to give it back before saying the player stopped. */
+const RESTORE_WAIT = 3000;
+function attach(band: number, canvas: OffscreenCanvas, watch = true) {
+  let c: Compositor;
+  try { c = new Compositor(canvas); } catch (e) {
+    compositors[band] = null;
+    return void post({ type: "error", message: String((e as Error)?.message || e), fatal: true });
+  }
   if (model) c.project = { width: model.width, height: model.height };
   if (size.width) c.resize(size.width, size.height);
   compositors[band] = c;
   lastDrawn = [];
   dirty = true;
+  if (!watch) return;
+  // A lost context comes back on its own most of the time (GPU reset, driver update); then the compositor is
+  // rebuilt on the same canvas. Not back in time: the preview shows why instead of a black picture.
+  let lost: ReturnType<typeof setTimeout> | undefined;
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    compositors[band] = null;
+    clearTimeout(lost);
+    lost = setTimeout(() => post({ type: "error", message: "the graphics card stopped drawing (GPU context lost)", fatal: true }), RESTORE_WAIT);
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    clearTimeout(lost);
+    attach(band, canvas, false);
+    post({ type: "restored" });
+  });
 }
 
 self.onmessage = (e: MessageEvent<EngineCommand>) => {

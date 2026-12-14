@@ -148,9 +148,14 @@ export type EngineEvent =
    */
   | { type: "presented"; time: number; key: number; playing: boolean; kind?: "exact" | "scrub" | "still"; n?: number }
   | { type: "stats"; stats: EngineStats }
-  /** `unsupported`: the decoder can't play this source; the editor switches it to its preview copy. */
-  | { type: "error"; message: string; sourceId?: string; unsupported?: boolean }
-  | { type: "probe"; rows: ProbeRow[] };
+  /**
+   * `unsupported`: the decoder can't play this source; the editor switches it to its preview copy.
+   * `fatal`: the player can't draw at all (no WebGL2, GPU context lost and not restored); the preview says so.
+   */
+  | { type: "error"; message: string; sourceId?: string; unsupported?: boolean; fatal?: boolean }
+  | { type: "probe"; rows: ProbeRow[] }
+  /** The GPU context came back after a loss: the player draws again. */
+  | { type: "restored" };
 
 export type EngineStats = {
   presented: number;

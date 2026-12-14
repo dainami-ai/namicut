@@ -3883,7 +3883,16 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.name, () => {
     // A real menu click counts as a user gesture, so the page may go full screen.
     if (win && !win.isDestroyed()) void win.webContents.executeJavaScript('window.dispatchEvent(new Event("namicut:fullscreen-video"))', true);
+  }, process.platform === "darwin", (on) => {
+    if (win && !win.isDestroyed()) void win.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent("namicut:old-player", { detail: ${on} }))`);
   }) as Electron.MenuItemConstructorOptions[]));
+  // The page keeps the "Use old player" choice; the menu tick follows it after each load.
+  win.webContents.on("did-finish-load", () => {
+    void win.webContents.executeJavaScript('localStorage.getItem("oldPlayer") === "true"').then((on) => {
+      const item = Menu.getApplicationMenu()?.getMenuItemById("old-player");
+      if (item) item.checked = !!on;
+    }).catch(() => {});
+  });
   ipcMain.handle("nami:call", (event, method, args) => {
     if (
       event.sender !== win.webContents ||

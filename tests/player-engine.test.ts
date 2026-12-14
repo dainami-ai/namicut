@@ -148,3 +148,21 @@ test("slowed clip covering the next one: the next run starts where it shows, dec
   const plan = lookahead(m.videoRuns, ticks(1.5), 1_000_000).get("talk")!;
   assert.deepEqual(plan.map((s) => [s.at, s.from]), [[ticks(1.5), ticks(10.75)], [ticks(2), ticks(31)]]);
 });
+
+test("the new player is the default; it says why it can't start instead of drawing black", async () => {
+  const { engineUnsupported, newPlayerEnabled } = await import("../apps/desktop/renderer/engine/engine-player");
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+  try {
+    assert.equal(newPlayerEnabled(), true);
+    store.set("oldPlayer", "true");
+    assert.equal(newPlayerEnabled(), false);
+    store.set("oldPlayer", "false");
+    assert.equal(newPlayerEnabled(), true);
+  } finally { delete (globalThis as any).localStorage; }
+  const f = function () {};
+  const all = { SharedArrayBuffer: f, VideoDecoder: f, AudioDecoder: f, AudioWorkletNode: f, OffscreenCanvas: f };
+  assert.equal(engineUnsupported(all), "");
+  assert.equal(engineUnsupported({ ...all, VideoDecoder: undefined }), "WebCodecs is not available");
+  assert.equal(engineUnsupported({ ...all, SharedArrayBuffer: undefined }), "SharedArrayBuffer is not available");
+});

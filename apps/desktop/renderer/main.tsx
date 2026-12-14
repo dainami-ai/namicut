@@ -68,7 +68,7 @@ import {
 import { TranscriptionTools, useTranscriptionState } from "./transcription-ui";
 import { CanvasLayer, type LayerFrame } from "./canvas-tools";
 import { EngineCanvas } from "./engine/engine-canvas";
-import { EnginePlayer, newPlayerEnabled } from "./engine/engine-player";
+import { EnginePlayer, engineUnsupported, newPlayerEnabled } from "./engine/engine-player";
 import { playbackBands, playbackModel } from "../../../packages/project-core/playback-model";
 import { cursorTrack } from "../../../packages/project-core/zooms";
 import { previewURL, stillURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
@@ -1335,11 +1335,27 @@ function App() {
   useEffect(()=>()=>audioPool.dispose(),[audioPool]);
   const transport=useMemo(()=>new PlaybackTransport(playbackRuns,assetId=>audioPool.create(previewURL(assetId)),media=>audioPool.release(media)),[audioPlanKey]);
   useEffect(() => () => transport.dispose(), [transport]);
-  // The new player (dev setting, off by default): one engine for picture and sound instead of the media tags.
+  // The player: one engine for picture and sound. View → "Use old player" (one release) goes back to the media tags.
   const [newPlayer, setNewPlayer] = useState(newPlayerEnabled);
-  useEffect(() => { (window as any).__namiNewPlayer = (on: boolean) => { localStorage.setItem("newPlayer", String(on)); setNewPlayer(newPlayerEnabled()); return newPlayerEnabled(); }; }, []);
-  const engine = useMemo(() => (newPlayer ? new EnginePlayer() : null), [newPlayer]);
   useEffect(() => {
+    const use = (e: Event) => {
+      const old = !!(e as CustomEvent<boolean>).detail;
+      localStorage.setItem("oldPlayer", String(old));
+      setNewPlayer(newPlayerEnabled());
+    };
+    window.addEventListener("namicut:old-player", use);
+    return () => window.removeEventListener("namicut:old-player", use);
+  }, []);
+  const { engine, unsupported } = useMemo(() => {
+    const why = newPlayer ? engineUnsupported() : "";
+    if (!newPlayer || why) return { engine: null, unsupported: why };
+    try { return { engine: new EnginePlayer(), unsupported: "" }; } catch (e) { return { engine: null, unsupported: String((e as Error)?.message || e) }; }
+  }, [newPlayer]);
+  const [engineError, setEngineError] = useState("");
+  const playerError = unsupported ? `Player could not start: ${unsupported}` : engineError;
+  useEffect(() => {
+    setEngineError(engine?.startError ?? "");
+    if (engine) engine.onStartError = (message) => { setEngineError(message); if (message) setPlaying(false); };
     (window as any).__namiEngine = engine;
     // A video the decoder can't play (ProRes…) plays from its preview copy, made first, in Full too.
     if (engine) engine.onUnsupported = (assetId) => void window.nami.call("previewRequire", { assetId }).catch(() => {});
@@ -1366,9 +1382,9 @@ function App() {
     return () => { delete (window as any).__namiPreviewOriginals; };
   }, []);
   useEffect(() => {
-    if (!playing || home || overview) {
+    if (!playing || home || overview || playerError) {
       player.pause(); setPlaybackReady(false); clock.sync(null);
-      if (home || overview) setPlaying(false);
+      if (home || overview || playerError) setPlaying(false);
       return;
     }
     player.start(seconds(now()), previewRate, performance.now());
@@ -1409,7 +1425,7 @@ function App() {
     }
     frame = requestAnimationFrame(step);
     return () => { cancelAnimationFrame(frame); player.pause(); clock.sync(null); clock.paint(null); };
-  }, [playing, total, previewRate, player, home, overview]);
+  }, [playing, total, previewRate, player, home, overview, playerError]);
   function scrollTimeline(left: number) {
     const el = horizontalScroll.current;
     const value = Math.max(0, Math.min(left, el ? el.scrollWidth - el.clientWidth : left));
@@ -2279,6 +2295,7 @@ function App() {
                   </div>
                 )}
                 {viewerZoom.pill}
+                {p && p.clips.length > 0 && playerError && <div className="player-error" role="alert">{playerError}</div>}
                 {fullScreen && p && (
                   <FullscreenControls host={well.current} clock={clock} total={total} playing={playing} rate={previewRate} timecode={timecode}
                     onPlay={() => { if (now() >= total) setTime(0); setPlaying((v) => !v); }}

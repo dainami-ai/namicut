@@ -457,6 +457,11 @@ button.export:hover:not(:disabled) {
   overflow: hidden;
   background: radial-gradient(ellipse at center, #202020 0, #141414 75%);
 }
+/* The new player can't run: said in place of the picture, never a silent black stage. */
+.player-error {
+  position: absolute; inset: 0; z-index: 110; display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: #141414; color: #e6e6e6; font-size: 13px; text-align: center; user-select: text;
+}
 .stage {
   position: relative;
   width: 100%;

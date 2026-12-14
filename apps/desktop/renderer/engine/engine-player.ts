@@ -11,7 +11,11 @@ import { LayerTableBuilder } from "./layer-table";
  */
 export class EnginePlayer {
   state: PlaybackState = "paused";
+  /** A playback error: stops playing and shows as the editor's error. */
   error = "";
+  /** Set when the player can't run at all; the preview shows "Player could not start: <reason>". "" = fine. */
+  startError = "";
+  onStartError?: (message: string) => void;
   private worker: Worker;
   private ctx: AudioContext;
   private node?: AudioWorkletNode;
@@ -43,7 +47,7 @@ export class EnginePlayer {
   constructor(base = "./") {
     this.worker = new Worker(`${base}engine-worker.js`);
     this.worker.onmessage = (e: MessageEvent<EngineEvent>) => this.event(e.data);
-    this.worker.onerror = (e) => { this.error = `Player could not start: ${e.message}`; };
+    this.worker.onerror = (e) => { e.preventDefault(); this.fail(e.message || "the player worker stopped"); };
     this.ctx = new AudioContext({ latencyHint: "interactive" });
     const rings = createRings(this.ctx.sampleRate);
     this.nodeReady = this.ctx.audioWorklet.addModule(`${base}audio-mixer.js`).then(() => {
@@ -55,9 +59,15 @@ export class EnginePlayer {
       };
       this.mixer({ type: "init", rings, clock: this.clockBuffer });
       if (this.model) this.sendRuns(this.model);
-    }).catch((e) => { this.error = `Player could not start sound: ${e?.message || e}`; });
+    }).catch((e) => this.fail(`sound: ${e?.message || e}`));
     this.send({ type: "init", canvases: [], clock: this.clockBuffer, audio: rings });
     void this.ctx.suspend();
+  }
+  private fail(reason: string) {
+    const message = `Player could not start: ${reason}`;
+    if (this.startError === message) return;
+    this.startError = this.error = message;
+    this.onStartError?.(message);
   }
   private send(m: EngineCommand, transfer: Transferable[] = []) { this.worker.postMessage(m, transfer); }
   private mixer(m: MixerCommand) { this.node?.port.postMessage(m); }
@@ -65,10 +75,16 @@ export class EnginePlayer {
     if (e.type === "stats") { this.latest = e.stats; for (const w of this.statsWaiters.splice(0)) w(e.stats); }
     else if (e.type === "error") {
       console.warn("NAMI_ENGINE", e.message, e.sourceId ?? "");
-      if (!e.sourceId) this.error = e.message;
+      if (e.fatal) this.fail(e.message);
+      else if (!e.sourceId) this.error = e.message;
       else if (e.unsupported) this.onUnsupported?.(this.model?.sources.find((s) => s.id === e.sourceId)?.assetId ?? e.sourceId);
     }
     else if (e.type === "probe") this.probeRows.push(...e.rows);
+    else if (e.type === "restored") {
+      if (!this.startError) return;
+      this.startError = this.error = "";
+      this.onStartError?.("");
+    }
     else if (e.type === "presented") {
       if (!e.playing && e.kind) {
         const now = performance.now();
@@ -204,7 +220,19 @@ export class EnginePlayer {
   }
 }
 
-/** The dev setting "new player" (off by default). */
+/**
+ * The new player is the default. View → "Use old player" (kept for one release) turns it off; the page keeps the
+ * choice in localStorage `oldPlayer`.
+ */
 export const newPlayerEnabled = () => {
-  try { return localStorage.getItem("newPlayer") === "true" && typeof SharedArrayBuffer === "function"; } catch { return false; }
+  try { return localStorage.getItem("oldPlayer") !== "true"; } catch { return true; }
 };
+
+/** Why the new player can't run in this window ("" = it can): the preview shows it instead of a black picture. */
+export function engineUnsupported(g: Record<string, unknown> = globalThis as unknown as Record<string, unknown>) {
+  if (typeof g.SharedArrayBuffer !== "function") return "SharedArrayBuffer is not available";
+  if (typeof g.VideoDecoder !== "function" || typeof g.AudioDecoder !== "function") return "WebCodecs is not available";
+  if (typeof g.AudioWorkletNode !== "function") return "AudioWorklet is not available";
+  if (typeof g.OffscreenCanvas !== "function") return "OffscreenCanvas is not available";
+  return "";
+}
