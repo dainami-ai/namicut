@@ -1,6 +1,7 @@
 import { duration, type Clip, type Project } from "../../../../packages/project-core/index";
 import { evaluatedClip } from "../../../../packages/project-core/layouts";
 import { frameIndexAt } from "../../../../packages/project-core/frames";
+import { laneSegments } from "../../../../packages/project-core/playback-model";
 import { layerFrame, type LayerGeometry } from "../layer-paint";
 import { LAYER, LAYER_CHUNK_FRAMES as CHUNK_FRAMES, type LayerChunk } from "./contract";
 
@@ -33,12 +34,13 @@ export function writeRecord(out: Float32Array, o: number, key: number, g: LayerG
 export function tablePlan(project: Project, lanes: string[]) {
   const hidden = new Set(project.tracks.filter((t) => t.hidden).map((t) => t.id));
   const order = new Map(project.clips.map((c, i) => [c.id, i]));
+  // Per lane, which clip shows when: where clips overlap, the one export draws on top (`laneSegments`).
   const byLane = lanes.map((id) =>
-    hidden.has(id) ? [] : project.clips.filter((c) => c.trackId === id && canvasClip(project, c)).sort((a, b) => a.start - b.start),
+    hidden.has(id) ? [] : laneSegments(project.clips.filter((c) => c.trackId === id && canvasClip(project, c)), (c) => order.get(c.id) ?? 0),
   );
   const images: string[] = [];
   const imageIndex = new Map<string, number>();
-  for (const list of byLane) for (const c of list) {
+  for (const list of byLane) for (const { clip: c } of list) {
     const a = project.assets.find((x) => x.id === c.assetId);
     if (a?.kind === "image" && !imageIndex.has(a.id)) { imageIndex.set(a.id, images.length + 1); images.push(a.id); }
   }
@@ -55,10 +57,11 @@ export function buildChunk(project: Project, lanes: string[], plan: ReturnType<t
     for (let l = 0; l < L; l++) {
       const list = plan.byLane[l];
       let k = cursor[l];
-      while (k < list.length && list[k].start + list[k].duration <= t) k++;
+      while (k < list.length && list[k].end <= t) k++;
       cursor[l] = k;
-      const clip = list[k];
-      if (!clip || t < clip.start) continue;
+      const seg = list[k];
+      if (!seg || t < seg.start) continue;
+      const clip = seg.clip;
       const c = evaluatedClip(project, clip, t);
       const asset = c.assetId ? plan.assets.get(c.assetId) : undefined;
       const g = layerFrame({ clip: c, time: t, hidden: c.layoutVisible === false, warm: false }, asset, project.canvas);

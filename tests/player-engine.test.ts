@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createProject, fullRect, ticks, uid, type Clip, type Project } from "../packages/project-core/index";
-import { playbackModel, playbackAudioRuns, playbackBands } from "../packages/project-core/playback-model";
+import { playbackModel, playbackAudioRuns, playbackBands, laneSegments } from "../packages/project-core/playback-model";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
 import { pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX } from "../apps/desktop/renderer/engine/scheduler";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
@@ -133,20 +133,33 @@ test("next-cut decoder: short forward jumps run on, backward or past a keyframe 
   assert.equal(canRunOn(prev, { from: 5_000_000 + RUN_ON_MAX + 1 }, 4_000_000), false);
 });
 
-test("slowed clip covering the next one: the next run starts where it shows, decoded from that frame", () => {
-  // A 0.5× clip is twice as long and (speed does not ripple) covers the start of the next clip on its lane. The
-  // earlier clip shows there (layer table, runAt), so the hidden part must not be decoded or held: the next run
-  // starts when the slow clip ends, at the source frame it shows then.
+test("overlapping clips on a lane: the later clip shows, as in export; hidden parts are not decoded", () => {
+  // A 0.5× clip is twice as long and (speed does not ripple) runs into the next clip on its lane. Export overlays
+  // clips in project order, so the next clip is on top from its start; the slow clip is cut there and comes back
+  // after a fully covered short clip only where nothing later covers it.
   const p = project();
   p.clips = [
-    clip({ assetId: "talk", start: 0, in: ticks(10), duration: ticks(2), speed: 0.5 }), // shows 0–2 s
-    clip({ assetId: "talk", start: ticks(1), in: ticks(30), duration: ticks(2) }), // 1–3 s, hidden until 2 s
-    clip({ assetId: "talk", start: ticks(1.5), in: ticks(40), duration: ticks(0.25) }), // fully covered
+    clip({ assetId: "talk", start: 0, in: ticks(10), duration: ticks(2), speed: 0.5 }), // 0–2 s, covered from 1 s
+    clip({ assetId: "talk", start: ticks(1), in: ticks(30), duration: ticks(2) }), // 1–3 s, on top
+    clip({ assetId: "talk", start: ticks(1.5), in: ticks(40), duration: ticks(0.25) }), // on top of both, 1.5–1.75 s
   ];
   const m = playbackModel(p, url);
-  assert.deepEqual(m.videoRuns.map((r) => [r.start, r.end, r.in, r.speed]), [[0, ticks(2), ticks(10), 0.5], [ticks(2), ticks(3), ticks(31), 1]]);
-  const plan = lookahead(m.videoRuns, ticks(1.5), 1_000_000).get("talk")!;
-  assert.deepEqual(plan.map((s) => [s.at, s.from]), [[ticks(1.5), ticks(10.75)], [ticks(2), ticks(31)]]);
+  assert.deepEqual(m.videoRuns.map((r) => [r.start, r.end, r.in, r.speed]), [
+    [0, ticks(1), ticks(10), 0.5], [ticks(1), ticks(1.5), ticks(30), 1], [ticks(1.5), ticks(1.75), ticks(40), 1], [ticks(1.75), ticks(3), ticks(30.75), 1],
+  ]);
+  const plan = lookahead(m.videoRuns, ticks(0.5), 1_000_000).get("talk")!;
+  assert.equal(plan[0].from, ticks(10.25));
+  // Project order, not start order, decides: listed the other way round, the slow clip is on top of both others.
+  p.clips.reverse();
+  const back = playbackModel(p, url);
+  assert.deepEqual(back.videoRuns.map((r) => [r.start, r.end, r.in]), [[0, ticks(2), ticks(10)], [ticks(2), ticks(3), ticks(31)]]);
+});
+
+test("laneSegments: one clip per moment, the last in project order on top", () => {
+  const a = { id: "a", start: 0, duration: 10 }, b = { id: "b", start: 2, duration: 3 }, c = { id: "c", start: 12, duration: 1 };
+  const order = (x: { id: string }) => ["a", "b", "c"].indexOf(x.id);
+  assert.deepEqual(laneSegments([c, a, b], order).map((s) => [s.clip.id, s.start, s.end]), [["a", 0, 2], ["b", 2, 5], ["a", 5, 10], ["c", 12, 13]]);
+  assert.deepEqual(laneSegments([a, b], (x) => (x.id === "a" ? 1 : 0)).map((s) => [s.clip.id, s.start, s.end]), [["a", 0, 10]]);
 });
 
 test("the new player is the default; it says why it can't start instead of drawing black", async () => {

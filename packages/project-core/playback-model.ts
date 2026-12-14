@@ -29,21 +29,16 @@ export function playbackModel(project: Project, sourceUrl: SourceUrl): PlaybackM
   const videoRuns: VideoRun[] = [];
   for (const track of project.tracks) {
     if (hidden.has(track.id)) continue;
+    const order = new Map(project.clips.map((c, i) => [c.id, i]));
     const clips = project.clips
-      .filter((c) => c.trackId === track.id && c.assetId && videoAssets.has(c.assetId) && c.sourceStream !== "audio")
-      .sort((a, b) => a.start - b.start);
+      .filter((c) => c.trackId === track.id && c.assetId && videoAssets.has(c.assetId) && c.sourceStream !== "audio");
     let last: VideoRun | undefined;
-    // Clips on one lane can overlap (a speed change does not ripple): the earlier one shows, as in the layer table
-    // and `runAt`. A covered part is cut off its run, so it is never decoded or held for nothing, and the run starts
-    // at the frame it shows when it appears.
-    let covered = -Infinity;
-    for (const original of clips) {
-      const end = original.start + original.duration;
-      if (end <= covered) continue;
-      const cut = Math.max(0, covered - original.start);
-      const c = cut ? { ...original, start: covered, duration: end - covered, in: original.in + Math.round(cut * (original.speed ?? 1)) } : original;
-      covered = Math.max(covered, end);
-      const speed = c.speed ?? 1;
+    // Clips on one lane can overlap (a speed change does not ripple): the one export draws on top shows (see
+    // `laneSegments`). A hidden part is cut off its run, so it is never decoded or held for nothing, and the run
+    // starts at the frame it shows when it appears.
+    for (const seg of laneSegments(clips, (c) => order.get(c.id) ?? 0)) {
+      const original = seg.clip, speed = original.speed ?? 1;
+      const c = { ...original, start: seg.start, duration: seg.end - seg.start, in: original.in + Math.round((seg.start - original.start) * speed) };
       // Same rule as visualRunKeys: a split of one file that carries on where the last one stopped is one run.
       const continues = !!last && last.sourceId === c.assetId && last.speed === speed && last.end === c.start &&
         Math.abs(last.in + Math.round((last.end - last.start) * speed) - c.in) <= 1;
@@ -116,6 +111,31 @@ export function playbackBands(project: Project): string[][] {
   }
   if (!bands.at(-1)!.length && bands.length > 1) bands.pop();
   return bands;
+}
+
+/**
+ * Which clip shows when on one lane, as export draws it: clips are overlaid in project order, so where clips
+ * overlap (a slowed clip runs into the next one) the one later in the project's clip list is on top. Returns
+ * non-overlapping pieces in time order; a clip that comes back after a covering clip ends gets a second piece.
+ * Export also shows the lower clip around a top one that doesn't fill the picture; the player shows the top one only.
+ */
+export function laneSegments<C extends { start: number; duration: number }>(clips: C[], order: (c: C) => number) {
+  const times = [...new Set(clips.flatMap((c) => [c.start, c.start + c.duration]))].sort((a, b) => a - b);
+  const byStart = [...clips].sort((a, b) => a.start - b.start);
+  const out: { clip: C; start: number; end: number }[] = [];
+  let active: C[] = [], next = 0;
+  for (let i = 0; i + 1 < times.length; i++) {
+    const from = times[i], to = times[i + 1];
+    active = active.filter((c) => c.start + c.duration > from);
+    while (next < byStart.length && byStart[next].start <= from) { if (byStart[next].start + byStart[next].duration > from) active.push(byStart[next]); next++; }
+    let top: C | undefined;
+    for (const c of active) if (!top || order(c) > order(top)) top = c;
+    if (!top) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.clip === top && prev.end === from) prev.end = to;
+    else out.push({ clip: top, start: from, end: to });
+  }
+  return out;
 }
 
 /** The run showing on `laneId` at timeline `time`, and the source time it shows. */

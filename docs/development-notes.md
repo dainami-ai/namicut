@@ -484,9 +484,11 @@ Parity (Gate 2, copy of a real screen + camera project, 20 times): new player vs
 after a 3 px blur (layout, not scaler noise); the outliers are a wipe whose progress differs between both previews
 and export, and one screen frame export takes from a different source time.
 
-Clips on one lane may overlap (a speed change does not move later clips): the earlier clip shows, in the layer
-table and in the runs, and a covered part is cut off its run, so the covered clip is decoded from the frame it shows
-when it appears (before: decoded from its start and held, up to 24 frames late after a 0.5× clip).
+Clips on one lane may overlap (a speed change does not move later clips). Export overlays clips in project order,
+so the clip later in the project's list is on top; the player follows the same rule (`laneSegments` in
+`playback-model.ts`, used by the layer table and the runs). A hidden part is cut off its run, so a clip is decoded
+from the frame it shows when it appears (before: decoded from its start and held, up to 24 frames late after a 0.5×
+clip). Unlike export, the player shows only the top clip, also where it doesn't fill the picture.
 While playing, the timeline playhead moves by `transform` and the timecode is fixed character boxes whose digits are
 0–9 strips moved by `transform` (`ClockDigits`): no layout per tick (30.7 → 0.8 layouts a second).
 
