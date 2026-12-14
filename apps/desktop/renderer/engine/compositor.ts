@@ -48,20 +48,21 @@ float shadowX(float x, float y, float s, float corner, vec2 half_) {
   vec2 integral = 0.5 + 0.5 * erf2((x + vec2(-curved, curved)) * (sqrt(0.5) / s));
   return integral.y - integral.x;
 }
-float boxShadow(vec2 lower, vec2 upper, vec2 point, float s, float corner) {
+// topOnly: only the top corners are round (rows below the centre use square corners).
+float boxShadow(vec2 lower, vec2 upper, vec2 point, float s, float corner, bool topOnly) {
   vec2 center = (lower + upper) * 0.5, half_ = (upper - lower) * 0.5;
   point -= center;
   float low = point.y - half_.y, high = point.y + half_.y;
   float start = clamp(-3.0 * s, low, high), end = clamp(3.0 * s, low, high);
   float step = (end - start) / 4.0, y = start + step * 0.5, value = 0.0;
-  for (int i = 0; i < 4; i++) { value += shadowX(point.x, point.y - y, s, corner, half_) * gaussian(y, s) * step; y += step; }
+  for (int i = 0; i < 4; i++) { float row = point.y - y; value += shadowX(point.x, row, s, topOnly && row > 0.0 ? 0.0 : corner, half_) * gaussian(y, s) * step; y += step; }
   return value;
 }
 float shapeShadow(vec2 p, float dy, float s) {
   vec2 c = box.xy + box.zw * 0.5, h = box.zw * 0.5;
   float corner = min(shape.x, min(h.x, h.y));
   if (shape.z > 0.5) { float r = min(h.x, h.y); h = vec2(r); corner = r; }
-  return boxShadow(c - h + vec2(0.0, dy), c + h + vec2(0.0, dy), p, max(s, 0.3), corner);
+  return boxShadow(c - h + vec2(0.0, dy), c + h + vec2(0.0, dy), p, max(s, 0.3), corner, shape.z < 0.5 && shape.y > 0.5);
 }
 
 void main() {
