@@ -15,6 +15,8 @@ export class Compositor {
   private textures: WebGLTexture[] = [];
   /** Which frame each texture holds, to skip re-uploads. */
   private uploaded: (VideoFrame | null)[] = [];
+  /** Picture size held by each texture, so a layer can be drawn again from it ("hold"). */
+  private sizes: { w: number; h: number }[] = [];
   constructor(readonly canvas: OffscreenCanvas) {
     const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, desynchronized: false, preserveDrawingBuffer: false });
     if (!gl) throw new Error("WebGL2 is not available");
@@ -61,22 +63,23 @@ export class Compositor {
     }
     return this.textures[i];
   }
-  /** Draws the layers (bottom first). A null layer is skipped. */
-  draw(layers: (VideoFrame | null)[]) {
+  /** Draws the layers (bottom first). null skips a layer; "hold" draws what that layer showed last. */
+  draw(layers: (VideoFrame | null | "hold")[]) {
     const gl = this.gl, W = this.canvas.width, H = this.canvas.height;
     gl.viewport(0, 0, W, H);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     layers.forEach((frame, i) => {
-      if (!frame) return;
+      if (!frame || (frame === "hold" && !this.sizes[i])) return;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture(i));
-      if (this.uploaded[i] !== frame) {
+      if (frame !== "hold" && this.uploaded[i] !== frame) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
         this.uploaded[i] = frame;
+        this.sizes[i] = { w: frame.displayWidth, h: frame.displayHeight };
       }
       // Contain: the whole picture, centred, aspect kept.
-      const fw = frame.displayWidth, fh = frame.displayHeight;
+      const fw = this.sizes[i].w, fh = this.sizes[i].h;
       const s = Math.min(W / fw, H / fh), w = (fw * s) / W, h = (fh * s) / H;
       gl.uniform4f(this.box, (1 - w) / 2, (1 - h) / 2, w, h);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -90,10 +93,11 @@ export class Compositor {
    * QA probe: the test clip draws its frame number as 16 black/white blocks across the top-left half of the
    * picture (one block = 1/32 of the width). Reads them back from what was just drawn. -1 if no picture.
    */
-  readFrameNumber(frame: VideoFrame | null) {
-    if (!frame) return { n: -1, flash: false };
+  readFrameNumber(layer: number) {
+    const size = this.sizes[layer];
+    if (!size) return { n: -1, flash: false };
     const gl = this.gl, W = this.canvas.width, H = this.canvas.height;
-    const fw = frame.displayWidth, fh = frame.displayHeight;
+    const fw = size.w, fh = size.h;
     const s = Math.min(W / fw, H / fh), x0 = (W - fw * s) / 2, y0 = (H - fh * s) / 2;
     const block = (fw / 32) * s;
     const y = Math.round(y0 + block / 2);

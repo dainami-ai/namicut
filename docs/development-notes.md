@@ -453,3 +453,18 @@ Not done: delta/background installs, Windows/Intel, a public feed. Apps older th
 - Full screen video puts the preview box (`.preview-well`) itself full screen, so the same stage and paint loop draw it. Its time and scrub bar are written on the clock's paint, not rendered by React. Nothing on the picture is clickable in full screen.
 - The main window allows only the `fullscreen` page permission (`permissions.ts`); this also fixes the Publish/Exports, Library and Page video ⤢ buttons. View → "Full screen video" (⌃⌘F) replaces Electron's Toggle Full Screen; the green window button still does window full screen.
 - Not verified: entering video full screen while the window is already in macOS full screen (Electron should return to window full screen on exit).
+
+## New preview player (dev setting, off by default)
+
+`localStorage.newPlayer = "true"` (or `__namiNewPlayer(true)` in the editor's DevTools) swaps the preview's media
+tags for one engine: `apps/desktop/renderer/engine/`. A worker demuxes with mediabunny over `nami-media://` and
+decodes with one hardware `VideoDecoder` per file, decoding ahead across cuts; it draws on a WebGL2 canvas under the
+graphics. Sound is decoded into SharedArrayBuffer rings and mixed in an AudioWorklet with the export gain math;
+the samples played are the clock. The app enables `SharedArrayBuffer` with a Chromium switch because the editor loads
+from `file://`, which cannot be cross-origin isolated; `nami-media` responses also carry CORP for a later move.
+
+Limits now (Step 1): every video lane is drawn full frame (no layout, crop, shape or transitions yet), images stay in
+the DOM, graphics sit above all media lanes, and speed ≠ 1 / 1.5× sound uses a placeholder resampler (pitch moves).
+4K long-GOP originals in Full quality can hold the previous frame for up to ~0.2 s at a jump cut inside one file;
+Fast (preview copies) does not. Files WebCodecs cannot decode (ProRes, DNxHD…) get a preview copy whatever their
+size, but only while Fast is on.

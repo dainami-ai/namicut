@@ -35,7 +35,7 @@ let targetSince = 0;
 let seekId = 0;
 let landed = -1;
 let lastPlan = 0;
-let lastDrawn: (VideoFrame | null)[] = [];
+let lastDrawn: (VideoFrame | null | "hold")[] = [];
 let size = { width: 0, height: 0 };
 let probe = false;
 let probeRows: ProbeRow[] = [];
@@ -113,7 +113,8 @@ function present(now: number) {
   if (playing && now - lastPlan > 100) replan(time, false);
   if (playing || preparing) feeder?.service(clock ? clock[CLOCK.position] || time : time);
   const layers = layersAt(time);
-  const frames = layers.map((l) => l.frame);
+  // Never blank: a layer whose next frame is not decoded yet keeps its last picture (a short hold, counted as dropped).
+  const frames: (VideoFrame | null | "hold")[] = layers.map((l, i) => l.frame ?? (l.wanted && lastDrawn[i] ? "hold" : null));
   const changed = frames.some((f, i) => f !== lastDrawn[i]) || frames.length !== lastDrawn.length;
   const complete = layers.every((l) => !l.wanted || (l.frame && (l.fresh || playing)));
   if (changed && (playing || complete || now - targetSince > COMPLETE_WAIT)) {
@@ -121,8 +122,8 @@ function present(now: number) {
     lastDrawn = frames;
     if (playing) {
       s.presented++;
-      if (layers.some((l) => l.wanted && l.frame && !l.fresh)) s.dropped++;
-      if (layers.some((l) => l.wanted && !l.frame)) s.blank++;
+      if (layers.some((l) => l.wanted && ((l.frame && !l.fresh) || (!l.frame && frames.includes("hold"))))) s.dropped++;
+      if (layers.some((l, i) => l.wanted && !l.frame && frames[i] !== "hold")) s.blank++;
       const bottom = layers.find((l) => l.frame && l.run);
       if (bottom?.frame && bottom.run) {
         const shownAt = bottom.run.start + (bottom.frame.timestamp - bottom.run.in) / bottom.run.speed;
@@ -130,7 +131,8 @@ function present(now: number) {
         s.avOffsetMs = avSum / s.presented;
       }
       if (probe) {
-        const r = compositor.readFrameNumber(bottom?.frame ?? null);
+        const lane = frames.findIndex((f) => f);
+        const r = lane >= 0 ? compositor.readFrameNumber(lane) : { n: -1, flash: false };
         probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing });
       }
     } else if (landed !== seekId && complete) {
