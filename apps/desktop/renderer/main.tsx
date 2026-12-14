@@ -121,6 +121,7 @@ import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { COMPACT_TIMELINE, DEFAULT_SIZES, SIDE_MIN, TRANSCRIPT_MIN, dragTimeline, dragWidth, loadLayout, openSide, railClick, resetPanels, saveLayout, toggleBig, type PanelLayout, type Panels } from "./editor-layout";
 import { FullscreenControls, fullScreenIcon } from "./fullscreen-view";
+import { useViewerZoom } from "./viewer-zoom";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
@@ -511,6 +512,9 @@ function App() {
     return () => observer.disconnect();
   }, [home, overview]);
   const p = state.project;
+  // Pinch zoom in the preview: view only, off in full screen.
+  const viewerZoom = useViewerZoom({ well, view: wellSize, canvas: p?.canvas, projectId: p?.id,
+    enabled: !!p?.clips.length && !home && !overview && !record && !fullScreen });
   const previewProject = useMemo(() => p && paddingDraft !== null ? { ...p, layoutStyle: { ...p.layoutStyle, padding: paddingDraft } } : p, [p, paddingDraft]);
   const [changes, setChanges] = useState<ChangeEntry[]>([]);
   const projectIdRef = useRef<string | undefined>(undefined);
@@ -2250,6 +2254,7 @@ function App() {
                     <small>Your files stay in a folder you choose.</small>
                   </div>
                 )}
+                {viewerZoom.pill}
                 {fullScreen && p && (
                   <FullscreenControls host={well.current} clock={clock} total={total} playing={playing} rate={previewRate} timecode={timecode}
                     onPlay={() => { if (now() >= total) setTime(0); setPlaying((v) => !v); }}
