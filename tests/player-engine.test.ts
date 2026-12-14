@@ -217,3 +217,21 @@ test("the new player is the default; it says why it can't start instead of drawi
   assert.equal(engineUnsupported({ ...all, VideoDecoder: undefined }), "WebCodecs is not available");
   assert.equal(engineUnsupported({ ...all, SharedArrayBuffer: undefined }), "SharedArrayBuffer is not available");
 });
+
+test("sound: chunks decoded before a clip's in-point are cut until the in-point, so the sound is not late", async () => {
+  const { AudioFeeder } = await import("../apps/desktop/renderer/engine/audio-feeder");
+  const { createRings } = await import("../apps/desktop/renderer/engine/audio-ring");
+  const rate = 48000, rings = createRings(rate), feeder = new AudioFeeder(rings);
+  // Source chunks of 1024 samples whose value is the source sample index; decoding starts 50 ms before the in-point.
+  const chunk = (first: number) => ({
+    numberOfChannels: 1, numberOfFrames: 1024, sampleRate: rate, timestamp: first / rate,
+    copyTo: (p: Float32Array) => { for (let i = 0; i < p.length; i++) p[i] = first + i; },
+  });
+  const inPoint = 100_000, write = 5000;
+  const f: any = { run: { speed: 1 }, index: 0, slot: 0, write, end: write + 10_000, busy: false, done: false, skip: inPoint / rate };
+  for (let first = inPoint - 2400 - 37; first < inPoint + 2048; first += 1024) (feeder as any).push(f, chunk(first));
+  const data = new Float32Array(rings.data[0]);
+  // The first sample written at the run's start is the in-point's sample, and the stream carries on from it.
+  assert.equal(data[write * 2], inPoint);
+  assert.equal(data[(write + 1500) * 2], inPoint + 1500);
+});

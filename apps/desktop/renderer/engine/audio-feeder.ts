@@ -148,11 +148,13 @@ export class AudioFeeder {
       planes.push(p);
     }
     if (planes.length === 1) planes.push(planes[0]);
-    // Cut what comes before the in-point (seconds in f.skip, then 0).
+    // Cut what comes before the in-point (seconds in f.skip, then 0). Decoding starts 50 ms early, so whole chunks
+    // can lie before it: keep cutting until the chunk holding the in-point (stopping after the first chunk wrote the
+    // 30–50 ms before the in-point too, and every clip's sound came that late).
     if (f.skip > 0) {
       const drop = Math.round((f.skip - sample.timestamp) * sample.sampleRate);
-      f.skip = 0;
       if (drop >= n) return;
+      f.skip = 0;
       if (drop > 0) planes = planes.map((p) => p.subarray(drop));
     }
     if (sample.sampleRate !== this.rate) {
