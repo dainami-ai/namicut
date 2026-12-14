@@ -96,7 +96,8 @@ export type EngineEvent =
   /** Sent on every presented frame while playing, and once after each seek lands. */
   | { type: "presented"; time: number; key: number; playing: boolean }
   | { type: "stats"; stats: EngineStats }
-  | { type: "error"; message: string; sourceId?: string }
+  /** `unsupported`: the decoder can't play this source; the editor switches it to its preview copy. */
+  | { type: "error"; message: string; sourceId?: string; unsupported?: boolean }
   | { type: "probe"; rows: ProbeRow[] };
 
 export type EngineStats = {

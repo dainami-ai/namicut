@@ -30,6 +30,8 @@ export class EnginePlayer {
   /** QA: measured beep pitch (Hz) at the output. */
   pitches: number[] = [];
   onPresented?: (time: number) => void;
+  /** A source the decoder can't play (ProRes…): the editor makes and plays its preview copy instead. */
+  onUnsupported?: (assetId: string) => void;
   constructor(base = "./") {
     this.worker = new Worker(`${base}engine-worker.js`);
     this.worker.onmessage = (e: MessageEvent<EngineEvent>) => this.event(e.data);
@@ -53,7 +55,11 @@ export class EnginePlayer {
   private mixer(m: MixerCommand) { this.node?.port.postMessage(m); }
   private event(e: EngineEvent) {
     if (e.type === "stats") { this.latest = e.stats; for (const w of this.statsWaiters.splice(0)) w(e.stats); }
-    else if (e.type === "error") { console.warn("NAMI_ENGINE", e.message, e.sourceId ?? ""); if (!e.sourceId) this.error = e.message; }
+    else if (e.type === "error") {
+      console.warn("NAMI_ENGINE", e.message, e.sourceId ?? "");
+      if (!e.sourceId) this.error = e.message;
+      else if (e.unsupported) this.onUnsupported?.(this.model?.sources.find((s) => s.id === e.sourceId)?.assetId ?? e.sourceId);
+    }
     else if (e.type === "probe") this.probeRows.push(...e.rows);
     else if (e.type === "presented") this.onPresented?.(e.time);
   }

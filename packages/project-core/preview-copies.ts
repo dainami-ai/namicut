@@ -19,6 +19,7 @@ export const PREVIEW_BOX = { width: 1920, height: 1080 };
 export const PREVIEW_KEYFRAME_SECONDS = 0.5;
 
 export type PreviewState = "waiting" | "making" | "ready" | "failed";
+/** `required`: the decoder can't play the original, so preview always plays this copy (Full too). */
 export type PreviewStatus = { state: PreviewState; progress: number; error?: string };
 
 export const isHeavyVideo = (a: Pick<Asset, "kind" | "width" | "height">) =>
@@ -155,8 +156,10 @@ export class PreviewCopies {
   private paused = new Set<string>();
   private keys = new Map<string, string>();
   private running = false;
-  /** Off until the editor says Fast is on; Full cancels all copy work. */
+  /** Off until the editor says Fast is on; Full cancels all copy work except copies preview can't play without. */
   private enabled = false;
+  /** Videos the editor's decoder said it can't play (on top of the codecs known as unplayable). */
+  required = new Set<string>();
   /** Copy jobs started since launch (for tests and agents). */
   jobsStarted = 0;
   /** Video codec per asset id, probed once in the background (decides copies for unplayable codecs). */
@@ -168,10 +171,9 @@ export class PreviewCopies {
 
   /** Call on every project change. Cheap unless the project or its heavy videos changed. */
   sync(project: Project | null | undefined, directory: string, resolve: (assetId: string) => Promise<string>) {
-    if (!this.enabled) return;
     this.last = { project, directory, resolve };
     this.probe(project, resolve);
-    const heavy = project ? heavyAssets(project, this.codecs) : [];
+    const heavy = this.wanted(project);
     const signature = `${directory}\n${heavy.map(a => `${a.id}:${a.path}:${a.linked?.hash || ""}`).join("\n")}`;
     if (signature === this.signature) return;
     if (directory !== this.directory) {
@@ -184,12 +186,33 @@ export class PreviewCopies {
     const ids = new Set(heavy.map(a => a.id));
     for (const id of [...this.status.keys()]) if (!ids.has(id)) { this.status.delete(id); this.ready.delete(id); }
     if (this.current && !ids.has(this.current.assetId)) this.stopCurrent();
-    this.queue = heavy.filter(a => this.status.get(a.id)?.state !== "ready" && this.current?.assetId !== a.id).map(a => ({ asset: a, resolve: () => resolve(a.id) }));
+    // A copy preview can't play without goes first and stops a lower one (that one waits its turn again).
+    const first = heavy.find(a => this.mustCopy(a.id) && this.status.get(a.id)?.state !== "ready");
+    if (first && this.current && !this.current.stopped && this.current.assetId !== first.id && !this.mustCopy(this.current.assetId)) this.stopCurrent();
+    this.queue = heavy.filter(a => this.status.get(a.id)?.state !== "ready" && (this.current?.assetId !== a.id || this.current.stopped)).map(a => ({ asset: a, resolve: () => resolve(a.id) }));
     for (const q of this.queue) if (!this.status.has(q.asset.id) || this.status.get(q.asset.id)!.state === "failed") this.status.set(q.asset.id, { state: "waiting", progress: 0 });
     this.changed();
     void this.pump();
   }
 
+  /** Copies to make now: in Fast every heavy or unplayable video; in Full only those preview can't play without. */
+  wanted(project: Project | null | undefined) {
+    const all = project ? heavyAssets(project, this.codecs, this.required) : [];
+    const list = this.enabled ? all : all.filter(a => this.mustCopy(a.id));
+    return [...list.filter(a => this.mustCopy(a.id)), ...list.filter(a => !this.mustCopy(a.id))];
+  }
+  /** The original can't be played by the preview's decoder. */
+  mustCopy(assetId: string) {
+    const codec = this.codecs.get(assetId);
+    return this.required.has(assetId) || (!!codec && !PLAYABLE_CODECS.has(codec));
+  }
+  /** The editor's decoder can't play this video: make its copy first, in Full too. */
+  require(assetId: string) {
+    if (this.required.has(assetId)) return;
+    this.required.add(assetId);
+    this.signature = "";
+    if (this.last) this.sync(this.last.project, this.last.directory, this.last.resolve);
+  }
   /** Learns the codec of each placed video once; a newly found unplayable one starts its copy. */
   private probe(project: Project | null | undefined, resolve: (assetId: string) => Promise<string>) {
     for (const a of project?.assets ?? []) {
@@ -211,8 +234,9 @@ export class PreviewCopies {
     this.enabled = on;
     this.signature = "";
     if (!on) {
-      this.stop();
-      for (const [id, s] of this.status) if (s.state !== "ready") this.status.set(id, { state: "waiting", progress: 0 });
+      this.queue = [];
+      if (this.current && !this.mustCopy(this.current.assetId)) this.stopCurrent();
+      for (const [id, s] of this.status) if (s.state !== "ready" && !(this.mustCopy(id) && this.current?.assetId === id)) this.status.set(id, { state: "waiting", progress: 0 });
     }
     this.changed();
   }
@@ -225,12 +249,16 @@ export class PreviewCopies {
   }
   /** Stops work while something heavier runs (an export, playback). Reasons stack. */
   pause(reason: string, on: boolean) {
-    const before = this.paused.size > 0;
+    const id = this.current?.assetId;
+    const before = this.pausedFor(id);
     on ? this.paused.add(reason) : this.paused.delete(reason);
-    const now = this.paused.size > 0;
-    if (before === now) return;
-    try { this.current?.job.child?.kill(now ? "SIGSTOP" : "SIGCONT"); } catch {}
+    const now = this.pausedFor(id);
+    if (before !== now) try { this.current?.job.child?.kill(now ? "SIGSTOP" : "SIGCONT"); } catch {}
     if (!now) void this.pump();
+  }
+  /** Playback does not hold a copy the preview can't play without (it has nothing else to show). */
+  private pausedFor(assetId: string | undefined) {
+    return [...this.paused].some(r => r !== "playing" || !assetId || !this.mustCopy(assetId));
   }
   get isPaused() {
     return this.paused.size > 0;
@@ -270,7 +298,7 @@ export class PreviewCopies {
     if (this.running) return;
     this.running = true;
     try {
-      while (!this.isPaused && this.queue.length) {
+      while (this.queue.length && !this.pausedFor(this.queue[0].asset.id)) {
         const { asset, resolve } = this.queue.shift()!;
         const directory = this.directory;
         await this.make(asset, resolve, directory).catch(() => {});
@@ -310,7 +338,7 @@ export class PreviewCopies {
       const current = (this.current = { assetId: asset.id, job, stopped: false });
       // The encoder starts its process a moment later; a pause asked for meanwhile still applies.
       let seen: ChildProcess | undefined;
-      const watch = setInterval(() => { if (job.child && job.child !== seen) { seen = job.child; if (this.isPaused) try { seen.kill("SIGSTOP"); } catch {} } }, 100);
+      const watch = setInterval(() => { if (job.child && job.child !== seen) { seen = job.child; if (this.pausedFor(asset.id)) try { seen.kill("SIGSTOP"); } catch {} } }, 100);
       try {
         await job.done;
       } catch (e) {
@@ -332,10 +360,10 @@ export class PreviewCopies {
 }
 
 /** Heavy videos used on the timeline, in the order they first play. Library files not placed get no copy. */
-export function heavyAssets(project: Project, codecs?: Map<string, string>): Asset[] {
+export function heavyAssets(project: Project, codecs?: Map<string, string>, required?: Set<string>): Asset[] {
   const first = new Map<string, number>();
   for (const c of project.clips) if (c.assetId) first.set(c.assetId, Math.min(first.get(c.assetId) ?? Infinity, c.start));
-  return project.assets.filter(a => needsPreviewCopy(a, codecs?.get(a.id)) && first.has(a.id)).sort((a, b) => first.get(a.id)! - first.get(b.id)!);
+  return project.assets.filter(a => (needsPreviewCopy(a, codecs?.get(a.id)) || (a.kind === "video" && !!required?.has(a.id))) && first.has(a.id)).sort((a, b) => first.get(a.id)! - first.get(b.id)!);
 }
 
 async function exists(file: string) {

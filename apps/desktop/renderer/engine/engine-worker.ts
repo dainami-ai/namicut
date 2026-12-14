@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { CLOCK, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
 import { Compositor } from "./compositor";
-import { frameCount, VideoSourceReader } from "./source-pool";
+import { frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
 import { lookahead, runSourceTime, type Segment } from "./scheduler";
 import { AudioFeeder } from "./audio-feeder";
 
@@ -66,13 +66,13 @@ function setModel(next: PlaybackModel) {
   const ids = new Set(next.videoRuns.map((r) => r.sourceId));
   for (const [id, r] of readers) {
     const src = next.sources.find((x) => x.id === id);
-    if (!ids.has(id) || !src || src.url !== r.url) { r.dispose(); readers.delete(id); }
+    if (!ids.has(id) || !src || src.url !== r.url) { r.dispose(); readers.delete(id); errors.delete(id); }
   }
   for (const id of ids) if (!readers.has(id)) {
     const src = next.sources.find((x) => x.id === id);
     if (!src) continue;
     const r = new VideoSourceReader(id, src.url, () => {});
-    r.ready.catch((e) => { if (!errors.has(id)) { errors.add(id); post({ type: "error", message: String(e?.message || e), sourceId: id }); } });
+    r.ready.catch((e) => { if (!errors.has(id)) { errors.add(id); post({ type: "error", message: String(e?.message || e), sourceId: id, unsupported: e instanceof UnsupportedSource }); } });
     readers.set(id, r);
   }
   const order = next.bands.flat();

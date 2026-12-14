@@ -492,9 +492,9 @@ const previews = new PreviewCopies();
 function previewRows(s: ProjectStore = store) {
   if (!s.project) return [];
   const same = s.directory === store.directory;
-  return heavyAssets(s.project, previews.codecs).map((a) => {
+  return previews.wanted(s.project).map((a) => {
     const row = (same && previews.status.get(a.id)) || { state: "waiting", progress: 0 };
-    return { assetId: a.id, ...row, progress: Math.round(row.progress * 100) / 100 };
+    return { assetId: a.id, ...row, progress: Math.round(row.progress * 100) / 100, ...(previews.mustCopy(a.id) ? { required: true } : {}) };
   });
 }
 let previewEmit: ReturnType<typeof setTimeout> | undefined;
@@ -2097,6 +2097,12 @@ async function dispatch(
     case "updateAuto":
       if (agent) throw new Error("Change update settings in Settings");
       return updates.setAuto(a.auto !== false);
+    case "previewRequire":
+      // The new player's decoder can't play this video: make its copy first, whatever the quality setting.
+      if (agent) throw new Error("Preview is controlled in the app");
+      previews.require(String(a.assetId));
+      syncPreviews();
+      return true;
     case "previewCopies":
       return { bytes: await previews.bytes(), previews: previewRows(), paused: previews.isPaused, jobsStarted: previews.jobsStarted };
     case "previewCopiesClear":
