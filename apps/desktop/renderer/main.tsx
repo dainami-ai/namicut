@@ -2250,6 +2250,7 @@ function App() {
                     {engine && <EngineCanvas engine={engine} canvas={p.canvas} />}
                     <Preview
                       engine={engine}
+                      stopped={!!playerError}
                       clock={clock}
                       cursorVersion={cursorVersion}
                       suspended={home || overview}
@@ -3546,6 +3547,7 @@ function Field({
 }
 function Preview({
   engine = null,
+  stopped = false,
   clock,
   cursorVersion,
   suspended,
@@ -3561,6 +3563,8 @@ function Preview({
 }: {
   /** The new player draws the videos and images on its canvases: no media tags here. */
   engine?: EnginePlayer | null;
+  /** "Player could not start" shows: no media tags either (the old player's videos would load under the line). */
+  stopped?: boolean;
   clock: PlaybackClock;
   cursorVersion: number;
   suspended: boolean;
@@ -3616,7 +3620,7 @@ function Preview({
   const baseClips = previewClips(project, time, experimentalMotionPlayer).filter(
     (c) => c.sourceStream !== "audio" && !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
   );
-  const warmVideos = engine ? [] : upcomingVideoClips(project, time, runKeys);
+  const warmVideos = engine || stopped ? [] : upcomingVideoClips(project, time, runKeys);
 
   // During playback, if an incoming video clip at a real cut is not decoded yet, keep the outgoing
   // clip visible on its last frame until the incoming decoder has a frame ready at the right time.
@@ -3800,10 +3804,10 @@ function Preview({
                 time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
               />
             ) : a?.kind === "image" ? (
-              engineDraws ? null : <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
+              engineDraws || stopped ? null : <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
             ) : a ? (
               <>
-                {!engine && <Media
+                {!engine && !stopped && <Media
                   assetId={a.id}
                   time={mediaTime}
                   // Keep a layout-hidden active source advancing silently; paused
