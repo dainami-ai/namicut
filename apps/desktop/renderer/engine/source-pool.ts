@@ -5,6 +5,8 @@ export type Held = { frame: VideoFrame; timestamp: number; runId: string };
 
 /** Packets fed past a segment's end, so B-frames shown just before the end still come out (source µs). */
 const FEED_PAST = 200_000;
+/** Kept frames the playing decoder may have inside it on top of its queue (keeps the hardware pipeline busy). */
+const IN_FLIGHT = 4;
 
 /** Decoded-frame counters shared by all sources (stats). */
 export const frameCount = { held: 0, max: 0, decodeMs: 0, decodeMax: 0, decoded: 0 };
@@ -240,9 +242,13 @@ export class VideoSourceReader {
           lane.cursor = { seg, packet: key, count: 0 };
         }
         const mine = this.laneFrames(lane.index), laneCap = this.laneCap(lane.index);
-        // The next-cut decoder also counts frames still inside it (those at or after an in-point): it keeps few.
-        const coming = laneCap < this.cap ? this.coming(lane) : 0;
-        if (mine + coming >= laneCap || mine + dec.decodeQueueSize >= this.cap) { await this.idle(lane); continue; }
+        // The next-cut decoder keeps few frames. Once its first one is out it also counts frames still inside it;
+        // before that it feeds on, as a decoder may hold frames back until it gets more input (B-frame reorder).
+        const spare = laneCap < this.cap;
+        const coming = !spare || mine > 0 ? this.coming(lane) : 0;
+        // The playing decoder may run IN_FLIGHT frames past its queue, so it never waits on its own pipeline.
+        const room = spare ? 2 * laneCap : laneCap + IN_FLIGHT;
+        if (mine >= laneCap || mine + coming >= room || mine + dec.decodeQueueSize >= this.cap) { await this.idle(lane); continue; }
         const cursor = lane.cursor;
         const { seg, packet } = cursor;
         if (!packet || packet.timestamp * 1e6 >= seg.to + FEED_PAST || (seg.keyOnly && cursor.count > 0)) {
