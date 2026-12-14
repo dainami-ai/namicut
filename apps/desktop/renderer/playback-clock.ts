@@ -27,28 +27,11 @@ export class LiveValue<T> {
  * on every write. Parts that show the time subscribe here instead, so only they update.
  */
 export class PlaybackClock extends LiveValue<number> {
-  /**
-   * True while the sound is really running. It lives beside the time so the picture gets both in one update:
-   * a time tick that arrives before "hold for this cut" starts the next video early and leaves it ahead of the sound.
-   */
+  /** True while the sound is really running. It lives beside the time so the picture gets both in one update. */
   readonly ready = new LiveValue(false);
-  private fine: { time: number; at: number; rate: number } | null = null;
   constructor() {
     super(0);
   }
-  /**
-   * Playback reports the exact position on every animation frame; the stored time is painted only 30 times a
-   * second. `at` is `performance.now()`, `rate` is timeline µs per millisecond (0 while the sound is starting).
-   * Pass null when playback stops.
-   */
-  sync = (fine: { time: number; at: number; rate: number } | null) => {
-    this.fine = fine;
-  };
-  /** The position at `now`, carried forward from the last report. Not playing: the painted time. */
-  at = (now: number) => {
-    const fine = this.fine;
-    return fine ? fine.time + Math.max(0, Math.min(50, now - fine.at)) * fine.rate : this.get();
-  };
   private painters = new Set<(time: number) => void>();
   private live: number | null = null;
   /**
@@ -98,6 +81,25 @@ export function writeStyle(el: HTMLElement | null, style: Record<string, string>
     last.set(key, value);
     (el.style as unknown as Record<string, string>)[key] = value;
   }
+}
+
+/** Every time (µs) where a clip starts or ends, in order: the moments the picture may have to switch. */
+export function cutTimes(project: { clips: readonly { start: number; duration: number }[] }): number[] {
+  const times = new Set<number>();
+  for (const c of project.clips) { times.add(c.start); times.add(c.start + c.duration); }
+  return [...times].sort((a, b) => a - b);
+}
+
+/**
+ * The cut to paint now, or null. `shown` is the time last painted, `next` the position now, `guard` how far the
+ * position moves before the next animation frame. A cut that falls inside that step is painted now: one screen
+ * frame early at most, never one or two video frames late.
+ */
+export function cutAhead(cuts: readonly number[], shown: number, next: number, guard: number): number | null {
+  let lo = 0, hi = cuts.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (cuts[mid] <= shown) lo = mid + 1; else hi = mid; }
+  const cut = cuts[lo];
+  return cut !== undefined && cut <= next + guard ? cut : null;
 }
 
 /** A sound step longer than this is a jump (a seek or a stall), not Chromium's normal update step. */

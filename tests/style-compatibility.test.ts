@@ -9,7 +9,7 @@ import { alphaDecoder } from "../packages/motion/alpha-input";
 import { apply, createProject, ticks } from "../packages/project-core/index";
 import { template, frameDocument } from "../packages/motion/index";
 import { audioClipFilter } from "../packages/motion/audio-mix";
-import { audioRuns } from "../apps/desktop/renderer/playback-transport";
+import { playbackAudioRuns as audioRuns } from "../packages/project-core/playback-model";
 import { envelopeGain, resolvedGain } from "../packages/project-core/audio-envelope";
 import { linkedReference, resolveAssetFile, snapshotLinkedAssets } from "../packages/project-core/linked-media";
 import { resolveMotion } from "../packages/project-core/motion-bindings";

@@ -130,7 +130,7 @@ export function coversPicture(project: Project, clip: Clip, from: number, to: nu
 }
 
 /**
- * Sound runs in integer µs: the same choice and merging as the old player's `audioRuns` (playback-transport.ts).
+ * Sound runs in integer µs: adjacent edits with the same source mapping merge into one run (one decoder).
  * `fadeIn`, `fadeOut` and `gainEnvelopes` stay in output seconds, as audio-envelope.ts resolves them.
  */
 export function playbackAudioRuns(project: Project): AudioRunModel[] {

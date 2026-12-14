@@ -13,7 +13,7 @@ paths, keys, customer or test project names, and no internal file or function na
 5. Pinch the preview to zoom in and out, scroll to move around, and drag the dark area or hold Space and drag to move the picture; Fit brings it back.
 6. Fix exports that showed the frame before at some cuts, and shapes with only their top corners rounded that got a shadow over their bottom corners.
 7. Fix agent frame captures and review notes that could show a frame or two away from the playhead.
-8. See why in the preview if the new player can't start, and switch back with View → Use old player for this release.
+8. See why in the preview if the player can't start.
 
 Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI. At 1.5× a few frames can still be skipped on a 60 Hz display.
 
