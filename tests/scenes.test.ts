@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readingTranscript } from "../packages/project-core/speech";
 import { recordingAudio } from "../apps/desktop/renderer/timeline-view";
-import { audioRuns } from "../apps/desktop/renderer/playback-transport";
+import { playbackAudioRuns as audioRuns } from "../packages/project-core/playback-model";
 import { timelineWords, apply, createProject, duration, ticks, upgradeProject, validate, type Asset, type Command, type Project } from "../packages/project-core/index";
 import { sceneSpan, sceneBoard, showTimelineSceneLabel, tableRowIds, scenesOverview } from "../packages/project-core/scenes";
 import { ProjectStore } from "../packages/project-core/store";
@@ -393,7 +393,7 @@ test("embedded audio separation keeps a single audible run and moves its words",
   p=edit(p,{type:"patch",id:audio.id,value:{start:ticks(1)}});
   assert.deepEqual(timelineWords(p,"av").map(w=>[w.clipId,w.start]),[[audio.id,ticks(2)]]);
   assert.equal(p.clips.find(c=>c.id===video.id)?.start,0);
-  assert.deepEqual(audioRuns(p).map(r=>[r.id,r.start]),[[audio.id,1]]);
+  assert.deepEqual(audioRuns(p).map(r=>[r.id,r.start]),[[audio.id,ticks(1)]]);
 });
 
 test("a split through speech keeps one readable word and both edit targets per placement", () => {

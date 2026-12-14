@@ -1,23 +1,10 @@
-import { withCompositionAudio } from "../../../packages/project-core/composition-media";
-import { fadeDurations, envelopeGain, resolvedGain, type GainEnvelope, type ResolvedAudioClip } from "../../../packages/project-core/audio-envelope";
-import { seconds, type Project } from "../../../packages/project-core/index";
+import { envelopeGain, resolvedGain, type GainEnvelope } from "../../../packages/project-core/audio-envelope";
 
+/**
+ * Plays a few media elements in step, sound leading: the Record window's clip preview (screen, camera, mic).
+ * The timeline preview uses the engine (engine/engine-player.ts).
+ */
 export type AudioRun = { id: string; assetId: string; trackId: string; start: number; end: number; source: number; speed: number; volume: number; fadeIn?:number; fadeOut?:number; gainEnvelopes?:GainEnvelope[] };
-/** Adjacent edits with identical source mapping can share one decoder, without changing the project. */
-export function audioRuns(project: Project): AudioRun[] {
-  project=withCompositionAudio(project);
-  const runs: AudioRun[] = [];
-  for (const clip of [...project.clips].sort((a, b) => a.start - b.start)) {
-    const asset = project.assets.find(a => a.id === clip.assetId);
-    if (clip.sourceStream === "picture" || !asset?.hasAudio || clip.muted || clip.volume <= 0 || project.tracks.find(t => t.id === clip.trackId)?.muted) continue;
-    const next: AudioRun = { id: clip.id, assetId: asset.id, trackId: clip.trackId, start: seconds(clip.start), end: seconds(clip.start + clip.duration), source: seconds(clip.in), speed: clip.speed ?? 1, volume: clip.volume, ...(clip.fadeIn || clip.fadeOut ? fadeDurations(clip) : {}), ...((clip as ResolvedAudioClip).gainEnvelopes ? {gainEnvelopes:(clip as ResolvedAudioClip).gainEnvelopes} : {}) };
-    const previous = runs.findLast(r => r.trackId === next.trackId && r.assetId === next.assetId);
-    if (previous && !previous.gainEnvelopes && !next.gainEnvelopes && !previous.fadeIn && !previous.fadeOut && !next.fadeIn && !next.fadeOut && Math.abs(previous.end - next.start) < 0.000002 && previous.speed === next.speed && previous.volume === next.volume &&
-        Math.abs(previous.source + (previous.end - previous.start) * previous.speed - next.source) < 0.000002) previous.end = next.end;
-    else runs.push(next);
-  }
-  return runs;
-}
 
 export interface AudioMedia {
   currentTime: number; playbackRate: number; volume: number;

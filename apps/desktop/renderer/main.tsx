@@ -2,13 +2,10 @@ import { ClipFilmstrip } from "./clip-filmstrip";
 import {motionSourceKey} from "../../../packages/project-core/index";
 import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
 import { SceneLengthDialog } from "./scene-length-dialog";
-import {PreviewAudioPool} from "./preview-audio";
 import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
-import { audioRuns, PlaybackTransport, rollNudge } from "./playback-transport";
-import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, ClockDigits } from "./playback-clock";
-import { cutTimes, cutAhead, preroll, runEnds, lastFrameBeforeOut, switchLead } from "./cut-sync";
+import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, ClockDigits, cutTimes, cutAhead } from "./playback-clock";
 import {
   anchoredZoom,
   playheadOffscreen,
@@ -68,10 +65,10 @@ import {
 import { TranscriptionTools, useTranscriptionState } from "./transcription-ui";
 import { CanvasLayer, type LayerFrame } from "./canvas-tools";
 import { EngineCanvas } from "./engine/engine-canvas";
-import { EnginePlayer, engineUnsupported, newPlayerEnabled } from "./engine/engine-player";
+import { EnginePlayer, engineUnsupported } from "./engine/engine-player";
 import { playbackBands, playbackModel } from "../../../packages/project-core/playback-model";
 import { cursorTrack } from "../../../packages/project-core/zooms";
-import { previewURL, stillURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
+import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
@@ -82,7 +79,7 @@ import {
   bladeTime,
   timelineToolShortcut,
 } from "../../../packages/project-core/layout-presets";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Project,
@@ -115,7 +112,7 @@ import "./controls.css";
 import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, type RippleSpan } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
-import { visualRunKeys, upcomingVideoClips } from "../../../packages/project-core/visual-runs";
+import { visualRunKeys } from "../../../packages/project-core/visual-runs";
 import { deleteClipCommand, trackGaps, findTrackGapAt, type TimelineGap } from "../../../packages/project-core/timeline-gaps";
 import { replaceTargets } from "../../../packages/project-core/replace-media";
 import { ReplaceSourceDialog } from "./replace-source-dialog";
@@ -1325,32 +1322,15 @@ function App() {
     setSceneId("");
     setOverlayTrack("motion");
   }, [p?.id]);
-  const playbackRuns = useMemo(() => p ? audioRuns(p) : [], [p]);
-  // Canvas, transcript and motion-source edits must not restart an unchanged sound mix.
   const cuts = useRef<number[]>([]);
   cuts.current = useMemo(() => (p ? cutTimes(p) : []), [p]);
   const previewVersion = usePreviewVersion();
-  const audioPlanKey = useMemo(() => JSON.stringify([p?.id, state.projectDirectory, playbackRuns, previewVersion]), [p?.id, state.projectDirectory, playbackRuns, previewVersion]);
-  const audioPool=useMemo(()=>new PreviewAudioPool(),[]);
-  useEffect(()=>()=>audioPool.dispose(),[audioPool]);
-  const transport=useMemo(()=>new PlaybackTransport(playbackRuns,assetId=>audioPool.create(previewURL(assetId)),media=>audioPool.release(media)),[audioPlanKey]);
-  useEffect(() => () => transport.dispose(), [transport]);
-  // The player: one engine for picture and sound. View → "Use old player" (one release) goes back to the media tags.
-  const [newPlayer, setNewPlayer] = useState(newPlayerEnabled);
-  useEffect(() => {
-    const use = (e: Event) => {
-      const old = !!(e as CustomEvent<boolean>).detail;
-      localStorage.setItem("oldPlayer", String(old));
-      setNewPlayer(newPlayerEnabled());
-    };
-    window.addEventListener("namicut:old-player", use);
-    return () => window.removeEventListener("namicut:old-player", use);
-  }, []);
+  // The player: one engine for picture and sound. If it can't run, the preview says why instead.
   const { engine, unsupported } = useMemo(() => {
-    const why = newPlayer ? engineUnsupported() : "";
-    if (!newPlayer || why) return { engine: null, unsupported: why };
+    const why = engineUnsupported();
+    if (why) return { engine: null, unsupported: why };
     try { return { engine: new EnginePlayer(), unsupported: "" }; } catch (e) { return { engine: null, unsupported: String((e as Error)?.message || e) }; }
-  }, [newPlayer]);
+  }, []);
   const [engineError, setEngineError] = useState("");
   const playerError = unsupported ? `Player could not start: ${unsupported}` : engineError;
   useEffect(() => {
@@ -1368,7 +1348,6 @@ function App() {
   }, [engine, previewProject, previewVersion]);
   useEffect(() => { if (engine && !playing) engine.seek(now()); }, [engine, playing, p?.revision, previewVersion]);
   useClockEffect(clock, (t) => { if (engine && !playingRef.current) engine.seek(t); });
-  const player = engine ?? transport;
   // Copies switch in only while paused; copy-making waits while the preview plays.
   const previewRunning = playing && !home && !overview;
   useEffect(() => {
@@ -1382,11 +1361,12 @@ function App() {
     return () => { delete (window as any).__namiPreviewOriginals; };
   }, []);
   useEffect(() => {
-    if (!playing || home || overview || playerError) {
-      player.pause(); setPlaybackReady(false); clock.sync(null);
-      if (home || overview || playerError) setPlaying(false);
+    if (!engine || !playing || home || overview || playerError) {
+      engine?.pause(); setPlaybackReady(false);
+      if (!engine || home || overview || playerError) setPlaying(false);
       return;
     }
+    const player = engine;
     player.start(seconds(now()), previewRate, performance.now());
     const generation=seekGeneration.current;
     let frame = 0, nextPaint = performance.now(), shown = now(), lastStep = performance.now();
@@ -1398,8 +1378,6 @@ function App() {
       const running = player.state === "playing";
       // The sound's position moves in uneven steps; the picture runs on evenly between them.
       const next = smooth.at(sound, now, running ? previewRate * 1000 : 0);
-      // Videos steer to this, not to the painted time: that one is up to a frame and a half old.
-      clock.sync({ time: next, at: now, rate: running ? previewRate * 1000 : 0 });
       setPlaybackReady(running);
       if (player.error) { setError(player.error); setPlaying(false); return; }
       // Stop the picture in the same update as the last time, not one render later.
@@ -1424,8 +1402,8 @@ function App() {
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); player.pause(); clock.sync(null); clock.paint(null); };
-  }, [playing, total, previewRate, player, home, overview, playerError]);
+    return () => { cancelAnimationFrame(frame); player.pause(); clock.paint(null); };
+  }, [playing, total, previewRate, engine, home, overview, playerError]);
   function scrollTimeline(left: number) {
     const el = horizontalScroll.current;
     const value = Math.max(0, Math.min(left, el ? el.scrollWidth - el.clientWidth : left));
@@ -2250,7 +2228,6 @@ function App() {
                     {engine && <EngineCanvas engine={engine} canvas={p.canvas} />}
                     <Preview
                       engine={engine}
-                      stopped={!!playerError}
                       clock={clock}
                       cursorVersion={cursorVersion}
                       suspended={home || overview}
@@ -3547,7 +3524,6 @@ function Field({
 }
 function Preview({
   engine = null,
-  stopped = false,
   clock,
   cursorVersion,
   suspended,
@@ -3561,10 +3537,8 @@ function Preview({
   disabled,
   patch,
 }: {
-  /** The new player draws the videos and images on its canvases: no media tags here. */
+  /** The player draws the videos and images on its canvases. Null: it could not start (the preview says why). */
   engine?: EnginePlayer | null;
-  /** "Player could not start" shows: no media tags either (the old player's videos would load under the line). */
-  stopped?: boolean;
   clock: PlaybackClock;
   cursorVersion: number;
   suspended: boolean;
@@ -3580,31 +3554,9 @@ function Preview({
 }) {
   const segments = useMemo(() => captionSegments(project), [project]);
   const runKeys = useMemo(() => visualRunKeys(project), [project]);
-  const runOut = useMemo(() => runEnds(project, runKeys), [project, runKeys]);
   // At the end of the timeline, draw the last exported frame rather than an empty canvas.
   const total = duration(project);
   const time = viewerTime(total, project.canvas.fps, playhead);
-  const readyRuns = useRef(new Set<string>());
-  const [, bumpReady] = useState(0);
-  const lastVideoByTrack = useRef(new Map<string, { clip: Clip; runKey: string; time: number }>());
-  const heldByTrack = useRef(
-    new Map<string, { clip: Clip; runKey: string; holdTime: number; incomingKey: string; startedAt: number }>(),
-  );
-  useEffect(() => {
-    readyRuns.current.clear();
-    lastVideoByTrack.current.clear();
-    heldByTrack.current.clear();
-  }, [project.id]);
-  const onMediaReady = useCallback((key: string, ready: boolean) => {
-    const had = readyRuns.current.has(key);
-    if (ready === had) return;
-    if (ready) {
-      readyRuns.current.add(key);
-      bumpReady((n) => n + 1);
-    } else {
-      readyRuns.current.delete(key);
-    }
-  }, []);
 
   const keys = new Set<string>();
   const resolvedMotions=useMemo(()=>new Map(project.clips.filter(c=>c.motionId).map(c=>[c.id,resolveMotion(project,c)])),[project]);
@@ -3620,165 +3572,60 @@ function Preview({
   const baseClips = previewClips(project, time, experimentalMotionPlayer).filter(
     (c) => c.sourceStream !== "audio" && !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
   );
-  const warmVideos = engine || stopped ? [] : upcomingVideoClips(project, time, runKeys);
-
-  // During playback, if an incoming video clip at a real cut is not decoded yet, keep the outgoing
-  // clip visible on its last frame until the incoming decoder has a frame ready at the right time.
-  const activeVideoByTrack = new Map<string, { clip: Clip; runKey: string }>();
-  for (const original of baseClips) {
-    const active = time >= original.start && time < original.start + original.duration;
-    if (!active) continue;
-    const track = project.tracks.find((t) => t.id === original.trackId);
-    const asset = project.assets.find((a) => a.id === original.assetId);
-    // A graphic (default player) holds the outgoing graphic on its lane the same way, until its first frame is drawn.
-    if (track?.hidden || (asset?.kind !== "video" && !(original.motionId && experimentalMotionPlayer))) continue;
-    activeVideoByTrack.set(original.trackId, {
-      clip: original,
-      runKey: runKeys.get(original.id) ?? original.id,
-    });
-  }
-  if (!transportPlaying || engine) {
-    heldByTrack.current.clear();
-  } else {
-    const now = performance.now();
-    for (const [trackId, held] of heldByTrack.current) {
-      const cur = activeVideoByTrack.get(trackId);
-      if (
-        !cur ||
-        readyRuns.current.has(cur.runKey) ||
-        cur.runKey === held.runKey ||
-        now - held.startedAt > (held.clip.motionId ? 1200 : 2000)
-      ) {
-        heldByTrack.current.delete(trackId);
-      } else if (held.incomingKey !== cur.runKey) {
-        held.incomingKey = cur.runKey;
-      }
-    }
-    for (const [trackId, cur] of activeVideoByTrack) {
-      if (!readyRuns.current.has(cur.runKey) && !heldByTrack.current.has(trackId)) {
-        const prev = lastVideoByTrack.current.get(trackId);
-        if (prev && prev.runKey !== cur.runKey && readyRuns.current.has(prev.runKey)) {
-          heldByTrack.current.set(trackId, {
-            clip: prev.clip,
-            runKey: prev.runKey,
-            holdTime: prev.time,
-            incomingKey: cur.runKey,
-            startedAt: now,
-          });
-        }
-      }
-    }
-  }
-  for (const trackId of [...lastVideoByTrack.current.keys()]) {
-    if (!activeVideoByTrack.has(trackId)) lastVideoByTrack.current.delete(trackId);
-  }
-  for (const [trackId, cur] of activeVideoByTrack) {
-    if (readyRuns.current.has(cur.runKey)) {
-      lastVideoByTrack.current.set(trackId, { clip: cur.clip, runKey: cur.runKey, time });
-    }
-  }
-
-  type RenderEntry =
-    | { role: "held"; clip: Clip; runKey: string; holdTime: number }
-    | { role: "base"; clip: Clip; runKey: string }
-    | { role: "upcoming"; clip: Clip; runKey: string };
-  const entries: RenderEntry[] = [];
-  const usedRunKeys = new Set<string>();
-  for (const held of heldByTrack.current.values()) {
-    entries.push({ role: "held", clip: held.clip, runKey: held.runKey, holdTime: held.holdTime });
-    usedRunKeys.add(held.runKey);
-  }
-  for (const original of baseClips) {
-    const rk = runKeys.get(original.id) ?? original.id;
-    if (usedRunKeys.has(rk)) continue; // an outgoing graphic that is being held
-    entries.push({ role: "base", clip: original, runKey: rk });
-    usedRunKeys.add(rk);
-  }
-  for (const upcoming of warmVideos) {
-    const rk = runKeys.get(upcoming.id) ?? upcoming.id;
-    if (usedRunKeys.has(rk)) continue;
-    entries.push({ role: "upcoming", clip: upcoming, runKey: rk });
-    usedRunKeys.add(rk);
-  }
   const trackOrder = new Map(project.tracks.map((t, i) => [t.id, i]));
   const clipOrder = new Map(project.clips.map((c, i) => [c.id, i]));
-  // New player: media lanes above a graphics lane are drawn on a canvas of their own, above that lane.
+  const entries = baseClips.map((clip) => ({ clip, runKey: runKeys.get(clip.id) ?? clip.id }));
+  // Media lanes above a graphics lane are drawn on a canvas of their own, above that lane.
   const bands = useMemo(() => (engine ? playbackBands(project) : []), [engine, project]);
-  const roleOrder = { held: 0, base: 1, upcoming: 2 } as const;
-  // Lane, then the clip's place in the project: a graphic keeps its place when it turns held, because moving
-  // its frame in the page would reload it.
+  // Lane, then the clip's place in the project.
   entries.sort(
     (a, b) =>
       (trackOrder.get(a.clip.trackId) ?? 0) - (trackOrder.get(b.clip.trackId) ?? 0) ||
-      (clipOrder.get(a.clip.id) ?? 0) - (clipOrder.get(b.clip.id) ?? 0) ||
-      roleOrder[a.role] - roleOrder[b.role],
+      (clipOrder.get(a.clip.id) ?? 0) - (clipOrder.get(b.clip.id) ?? 0),
   );
 
   const layers = entries.map((entry) => {
         const original = entry.clip;
-        const evalTime = entry.role === "held" ? entry.holdTime : entry.role === "upcoming" ? original.start : time;
-        const active = entry.role === "base" && time >= original.start && time < original.start + original.duration;
-        const c = evaluatedClip(project, original, evalTime);
+        const active = time >= original.start && time < original.start + original.duration;
+        const c = evaluatedClip(project, original, time);
         const track = project.tracks.find((t) => t.id === c.trackId);
         const a = project.assets.find((a) => a.id === c.assetId),
           m = resolvedMotions.get(c.id)?.motion;
-        const held = heldByTrack.current.get(c.trackId);
-        const waitingForHold = entry.role === "base" && !!held && held.incomingKey === entry.runKey;
-        const visible =
-          entry.role === "held"
-            ? !track?.hidden && c.layoutVisible !== false
-            : entry.role === "upcoming"
-              ? false
-              : active && !track?.hidden && c.layoutVisible !== false && !waitingForHold;
+        const visible = active && !track?.hidden && c.layoutVisible !== false;
         // A graphic about to enter (or just after a seek, the next one) warms up: drawn faintly and run once hidden.
-        const warmup = !!m && experimentalMotionPlayer && entry.role === "base" && original.start > time && original.start - time <= MOTION_WARMUP_US;
-        const warmLayer =
-          entry.role === "upcoming" ||
-          waitingForHold ||
-          (experimentalMotionPlayer && !!m && !active && entry.role !== "held")
-            ? (warmup ? "paint" as const : true)
-            : false;
+        const warmup = !!m && experimentalMotionPlayer && original.start > time && original.start - time <= MOTION_WARMUP_US;
+        const warmLayer = experimentalMotionPlayer && !!m && !active ? (warmup ? "paint" as const : true) : false;
         const key = layerKey(entry.runKey, c.id, keys);
         // The same choices at any playhead time, for the paint loop: it shows and hides layers, and moves zoom,
         // punch and transitions, on every screen frame between renders.
         const at = (playhead: number): LayerFrame => {
-          if (entry.role === "held") return { clip: c, time: evalTime, hidden: !visible, warm: warmLayer };
           const now = viewerTime(total, project.canvas.fps, playhead);
           const on = now >= original.start && now < original.start + original.duration;
-          const t = on || entry.role === "base" ? now : original.start;
-          const clip = t === evalTime ? c : evaluatedClip(project, original, t);
-          const shows = on && !track?.hidden && clip.layoutVisible !== false && !waitingForHold;
-          const warm = (entry.role === "upcoming" && !on) || waitingForHold || (experimentalMotionPlayer && !!m && !on)
-            ? (experimentalMotionPlayer && !!m && entry.role === "base" && original.start > now && original.start - now <= MOTION_WARMUP_US ? "paint" as const : true)
+          const clip = now === time ? c : evaluatedClip(project, original, now);
+          const shows = on && !track?.hidden && clip.layoutVisible !== false;
+          const warm = experimentalMotionPlayer && !!m && !on
+            ? (original.start > now && original.start - now <= MOTION_WARMUP_US ? "paint" as const : true)
             : false;
-          return { clip, time: t, hidden: !shows, warm };
+          return { clip, time: now, hidden: !shows, warm };
         };
-        // The new player draws videos and images itself; the layer here keeps the handles and the cursor.
+        // The player draws videos and images itself; the layer here keeps the handles and the cursor.
         const engineDraws = !!engine && !m && (a?.kind === "video" || a?.kind === "image");
         // The page still moves the cursor and device-frame chrome on this layer while playing.
         const overlay = engineDraws && ((c.trackId === "video" && a?.kind === "video" && !!cursorTrack(a.id)) ||
           (c.appearance?.shape !== "circle" && !!c.appearance?.frame && c.appearance.frame !== "none") || !!c.appearance?.padding);
-        // An upcoming clip runs hidden through the last moments before its cut, so the cut is only a switch.
-        const roll = entry.role === "upcoming" ? preroll(original, time, previewRate, transportPlaying) : null;
-        const mediaTime = roll
-          ? seconds(roll.time)
-          : seconds((evalTime - c.start) * (c.speed ?? 1) + c.in);
-        const mediaPlaying = roll
-          ? roll.rolling && playing
-          : entry.role === "base" && playing && active && !track?.hidden;
         return (
           <CanvasLayer
             key={key}
             clip={c}
             clock={clock}
             at={at}
-            time={evalTime}
+            time={time}
             hidden={!visible}
             warm={warmLayer}
             asset={a}
             canvas={project.canvas}
-            selected={active && !waitingForHold && selected === c.id}
-            disabled={disabled || !active || waitingForHold}
+            selected={active && selected === c.id}
+            disabled={disabled || !active}
             select={() => select(c.id)}
             patch={(v) => patch(c.id, v)}
             layoutControlled={!!layoutState && (c.trackId === "video" || c.trackId === "camera")}
@@ -3791,39 +3638,19 @@ function Preview({
                 clipId={c.id}
                 suspended={suspended}
                 motion={m}
-                time={motionPreviewTime(c, waitingForHold ? c.start : evalTime)}
+                time={motionPreviewTime(c, time)}
                 clock={clock}
                 timeAt={(playhead) => motionPreviewTime(c, viewerTime(total, project.canvas.fps, playhead))}
-                playing={playing && visible && entry.role === "base"}
+                playing={playing && visible}
                 rate={(c.speed ?? 1) * previewRate}
                 warmup={warmup}
-                onStatus={(status) => onMediaReady(entry.runKey, status.kind === "ready")}
               /> : <MotionFrame
                 clipId={c.id}
                 motion={m}
                 time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
               />
-            ) : a?.kind === "image" ? (
-              engineDraws || stopped ? null : <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
-            ) : a ? (
-              <>
-                {!engine && !stopped && <Media
-                  assetId={a.id}
-                  time={mediaTime}
-                  // Keep a layout-hidden active source advancing silently; paused
-                  // frame-by-frame seeks otherwise thrash long-GOP video decoders.
-                  playing={mediaPlaying}
-                  transportPlaying={entry.role === "base" && transportPlaying}
-                  standby={entry.role === "upcoming"}
-                  clock={clock}
-                  place={original}
-                  out={original.in + Math.round(((runOut.get(entry.runKey) ?? original.start + original.duration) - original.start) * (original.speed ?? 1))}
-                  onReady={(ready) => onMediaReady(entry.runKey, ready)}
-                  clip={{ ...c, muted: true }}
-                  previewRate={previewRate}
-                />}
-                {active && !waitingForHold && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} clock={clock} timeAt={(playhead) => viewerTime(total, project.canvas.fps, playhead)} />}
-              </>
+            ) : a?.kind === "video" && active && c.trackId === "video" && cursorVersion >= 0 ? (
+              <CursorOverlay project={project} clip={original} time={time} clock={clock} timeAt={(playhead) => viewerTime(total, project.canvas.fps, playhead)} />
             ) : null}
           </CanvasLayer>
         );
@@ -3872,7 +3699,7 @@ function stageKey(project: Project, playhead: number) {
   return `${key}|${caption ? caption.start + caption.text : ""}|${layout ? layout.kind + layout.gliding : ""}|${evaluateLayout(project, playhead)?.id ?? ""}`;
 }
 /**
- * Renders the stage. Paused (and with the old player): on every time change. New player playing: only when
+ * Renders the stage. Paused: on every time change. Playing: only when
  * `stageKey` changes; the engine draws the picture and painters on the clock move the overlays in between.
  */
 function StageTime({ clock, project, live, children }: { clock: PlaybackClock; project: Project; live: boolean; children: (time: number, ready: boolean) => React.ReactNode }) {
@@ -3899,325 +3726,6 @@ function PreviewCopyStatus() {
   const s = usePreviewSummary();
   if (!s.making) return null;
   return <span className="status-preview-copies" title="Light copies for smooth preview. Export always uses the originals.">{s.paused ? "Preview copies paused" : `Making preview copies ${Math.min(s.index, s.total)} of ${s.total}`}</span>;
-}
-function Media({
-  previewRate,
-  assetId,
-  time,
-  playing,
-  transportPlaying = playing,
-  standby = false,
-  onReady,
-  clip,
-  clock,
-  place,
-  out,
-}: {
-  previewRate: number;
-  assetId: string;
-  time: number;
-  playing: boolean;
-  transportPlaying?: boolean;
-  standby?: boolean;
-  /** With `place` (the clip on the timeline), a playing video steers itself to the playback clock. */
-  clock?: PlaybackClock;
-  place?: { start: number; in: number; speed?: number };
-  /** Source time (µs) where this video's run ends: it stops on its last frame before that. */
-  out?: number;
-  onReady?: (ready: boolean) => void;
-  clip: Clip;
-}) {
-  const ref = useRef<HTMLVideoElement | null>(null);
-  const wanted = usePreviewSource(assetId);
-  // Swapping a <video>'s file empties it until the new file's first frame. So before the swap, the frame on
-  // screen is copied to a canvas over the video, and the canvas goes away once the new file shows the same time.
-  const [src, setSrc] = useState(wanted);
-  const cover = useRef<HTMLCanvasElement | null>(null);
-  const [covering, setCovering] = useState(false);
-  useLayoutEffect(() => {
-    if (wanted === src) return;
-    const v = ref.current, c = cover.current;
-    if (v && c && v.readyState >= 2 && v.videoWidth) {
-      const scale = Math.min(1, 1920 / v.videoWidth);
-      c.width = Math.round(v.videoWidth * scale);
-      c.height = Math.round(v.videoHeight * scale);
-      try { c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height); setCovering(true); } catch {}
-    }
-    setSrc(wanted);
-  }, [wanted, src]);
-  const uncover = (v: HTMLVideoElement) => {
-    if (!covering || v.readyState < 2 || v.seeking || Math.abs(v.currentTime - target.current.time) > 0.05) return;
-    const done = () => setCovering(false);
-    v.requestVideoFrameCallback ? v.requestVideoFrameCallback(done) : done();
-  };
-  useEffect(() => {
-    if (!covering) return;
-    const timer = setTimeout(() => setCovering(false), 3000); // a file that never shows a frame
-    return () => clearTimeout(timer);
-  }, [covering]);
-  // Sharp when paused (see preview-source): the original on top, shown once it is on the exact paused frame.
-  const stillSrc = usePreviewStill(assetId);
-  const still = useRef<HTMLVideoElement | null>(null);
-  const [stillAt, setStillAt] = useState<number | null>(null);
-  const stillWant = useRef(NaN), stillBusy = useRef(false);
-  const paused = !(playing || transportPlaying);
-  const stillOn = !!stillSrc && !standby;
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
-  const seekStill = (v: HTMLVideoElement, t: number) => {
-    stillWant.current = t;
-    stillBusy.current = true;
-    setStillAt(null);
-    v.currentTime = t + 1.5e-6;
-  };
-  const stillSeeked = (v: HTMLVideoElement) => {
-    const t = stillWant.current;
-    let settled = false;
-    const done = () => {
-      if (settled) return;
-      settled = true;
-      stillBusy.current = false;
-      const want = target.current.time;
-      if (!pausedRef.current) return;
-      if (t === want) setStillAt(t);
-      else if (Number.isFinite(want)) seekStill(v, want);
-    };
-    v.requestVideoFrameCallback?.(done);
-    setTimeout(done, 250);
-  };
-  useEffect(() => {
-    const v = still.current;
-    if (!v || !stillOn) return;
-    if (!v.paused) v.pause();
-    if (!paused || v.readyState < 1 || stillBusy.current || !Number.isFinite(time)) return;
-    if (stillWant.current !== time || stillAt === null) seekStill(v, time);
-  }, [time, paused, stillOn, stillSrc]);
-  const lastCorrection = useRef(0);
-  // `requested` is the last source time asked of the <video>. A seek is `busy` until its frame is on screen:
-  // seeking again before that can leave an older frame showing while currentTime reads the new time.
-  const target = useRef({ time, playing, standby }),
-    requested = useRef(NaN),
-    busy = useRef(0),
-    seeks = useRef(0),
-    frameReady = useRef(false),
-    onReadyRef = useRef(onReady),
-    atOut = useRef(false),
-    // Source seconds per video frame, measured from the frames it presents (0 until known).
-    frameStep = useRef(0);
-  target.current = { time, playing, standby };
-  onReadyRef.current = onReady;
-  useEffect(() => () => {
-    if (frameReady.current) {
-      frameReady.current = false;
-      onReadyRef.current?.(false);
-    }
-  }, []);
-  const markReady = (v: HTMLVideoElement) => {
-    if (frameReady.current) return;
-    const wanted = target.current.time;
-    if (
-      v.readyState >= 2 &&
-      v.videoWidth > 0 &&
-      !v.seeking &&
-      Number.isFinite(wanted) &&
-      Math.abs(v.currentTime - wanted) < 0.5
-    ) {
-      frameReady.current = true;
-      onReadyRef.current?.(true);
-    }
-  };
-  // Like export, a frame that starts within 1 µs after `time` is showing. Chromium cuts seek times down to whole
-  // microseconds and rounds frame times, so a seek to a frame's exact start could show the frame before it.
-  const seekTo = (v: HTMLVideoElement, s: number) => {
-    if (v.readyState < 1) return;
-    const id = (busy.current = ++seeks.current);
-    requested.current = s;
-    v.currentTime = s + 1.5e-6;
-    lastCorrection.current = performance.now();
-    setTimeout(() => {
-      if (busy.current === id) {
-        busy.current = 0;
-        settle(v);
-        markReady(v);
-      }
-    }, 1000); // a seek that never ends
-  };
-  // Then catch up if the playhead moved while this seek ran (fast arrow presses).
-  const settle = (v: HTMLVideoElement) => {
-    const { time, playing } = target.current;
-    if (!playing && !busy.current && Number.isFinite(time) && requested.current !== time) seekTo(v, time);
-  };
-  const seeked = (v: HTMLVideoElement) => {
-    const id = seeks.current,
-      done = () => {
-        if (busy.current === id) {
-          busy.current = 0;
-          lastCorrection.current = performance.now();
-          settle(v);
-          markReady(v);
-        }
-      };
-    v.requestVideoFrameCallback?.(done);
-    setTimeout(done, target.current.standby ? 100 : 250); // in case no new frame is drawn
-  };
-  useEffect(() => {
-    const v = ref.current;
-    if (!v) return;
-    v.muted = clip.muted;
-    // The preview video is always silent (sound comes from the transport). With pitch-keeping on, every change
-    // away from normal speed stalls the element about 27 ms, which made the steering below chase its own tail.
-    if (v.preservesPitch) v.preservesPitch = false;
-    // While it plays, the steering loop below owns its speed and place.
-    const steered = playing && !v.paused && !!clock && !!place;
-    if (!steered && v.playbackRate !== (clip.speed ?? 1) * previewRate) v.playbackRate = (clip.speed ?? 1) * previewRate;
-    v.volume = Math.min(1, clip.volume);
-    if (
-      v.readyState >= 1 &&
-      Number.isFinite(time) &&
-      // If paused and we already landed on this exact requested time, do not re-seek
-      // (Chromium rounds v.currentTime to frame/timescale boundaries, which can exceed 0.5 ms).
-      !(v.paused && Math.abs(requested.current - time) < 1e-6) &&
-      // Paused, any difference can be another frame (one frame at 60 fps is under 17 ms).
-      // During playback (including brief preparing frames at cuts), give hardware 4K60 decoders room without seek-thrashing.
-      !steered &&
-      Math.abs(v.currentTime - time) > (playing || transportPlaying ? 0.08 : 0.0005) &&
-      (!(playing || transportPlaying) || performance.now() - lastCorrection.current > 500)
-    )
-      if (!busy.current) {
-        seekTo(v, time);
-      }
-    if (playing && v.paused && !atOut.current) void v.play().catch(() => {});
-    else if (!playing && !v.paused) v.pause();
-    markReady(v);
-  }, [time, playing, transportPlaying, standby, clip.muted, clip.volume, clip.speed, previewRate]);
-  // Stop on the last frame before the out-point. Left running, the video shows one or two frames of the removed
-  // range before the editor hides it.
-  useEffect(() => {
-    const v = ref.current;
-    if (!playing || out === undefined || !v?.requestVideoFrameCallback) return;
-    const end = seconds(out);
-    let handle = 0, last = NaN, frame = 0, timer = 0;
-    const stop = () => {
-      window.clearTimeout(timer);
-      if (v.paused) return;
-      atOut.current = true;
-      v.pause();
-    };
-    const seen = (_now: number, meta: VideoFrameCallbackMetadata) => {
-      const step = meta.mediaTime - last;
-      if (step > 0.002 && step < 0.2) frameStep.current = frame = frame ? Math.min(frame, step) : step;
-      last = meta.mediaTime;
-      if (frame && !v.paused && lastFrameBeforeOut(meta.mediaTime, frame, end)) return stop();
-      // A paused video keeps showing the last frame it handed to the screen, and it hands a frame over up to one
-      // screen frame before that frame's time. So the pause has to land after the last frame was handed over and
-      // before the next one is: between the last frame's time and one screen frame before the out-point (23 ms
-      // at 1×, 15 ms at 1.5×, 7 ms at 2× for 25 fps; measured). This callback usually comes in time at 1×. At
-      // 1.5× and 2× it came late now and then and one removed frame showed, so each frame also sets a timer to
-      // the middle of that window.
-      if (frame) {
-        const rate = v.playbackRate, aim = end - frame + Math.max(0, frame - rate / 60) / 2;
-        const left = (aim - v.currentTime) / rate;
-        window.clearTimeout(timer);
-        if (left < 0.25) timer = window.setTimeout(stop, Math.max(0, left * 1000));
-      }
-      handle = v.requestVideoFrameCallback(seen);
-    };
-    handle = v.requestVideoFrameCallback(seen);
-    return () => {
-      v.cancelVideoFrameCallback(handle);
-      window.clearTimeout(timer);
-      atOut.current = false;
-    };
-  }, [playing, out]);
-  // A playing video follows the playback clock by small speed changes (at most 10 %), not by jumps.
-  // Hidden, rolling in before its cut, it is steered finely, so it is on its first frame at the switch; nobody
-  // sees its frames then. Shown, it is left alone while it is within 80 ms (as before, when it ran free and was
-  // jumped back past 80 ms; at 1.5× that jump came about twice a second) and then eased back to 8 ms. Not finer:
-  // one speed change can cost a shown 4K60 video up to 8 frames in the next 3 s, and in one run of three a 1080p
-  // video went on dropping a frame every quarter second for many seconds after one (measured).
-  useEffect(() => {
-    if (!playing || !clock || !place) return;
-    const speed = place.speed ?? 1, base = speed * previewRate;
-    let frame = 0, lastFrame = 0, screen = 1 / 60, drift = 0, correcting = false;
-    const steer = (stamp: number) => {
-      frame = requestAnimationFrame(steer);
-      // Seconds per screen frame: the shortest time between two animation frames.
-      if (lastFrame && stamp - lastFrame > 3) screen = Math.min(screen, (stamp - lastFrame) / 1000);
-      lastFrame = stamp;
-      // Not the frame's own timestamp: that is earlier than the clock's last report made in this same frame.
-      const now = performance.now();
-      const v = ref.current;
-      if (!v || v.paused || v.seeking || busy.current || v.readyState < 2) return;
-      const target = seconds((clock.at(now) - place.start) * speed + place.in) + (standby ? switchLead(frameStep.current || 1 / 30, screen, base) : 0);
-      const error = v.currentTime - target;
-      if (Math.abs(error) > 0.25) {
-        drift = 0;
-        if (now - lastCorrection.current > 500) seekTo(v, target);
-        return;
-      }
-      let rate = base;
-      if (standby) rate = base * rollNudge(error);
-      else {
-        drift += (error - drift) * 0.2; // one reading is 2–5 ms off either way
-        correcting = Math.abs(drift) > (correcting ? 0.008 : 0.08);
-        // One steady 5 % step until it is back, so the speed changes twice and not on every frame.
-        if (correcting) rate = base * (drift > 0 ? 0.95 : 1.05);
-      }
-      if (Math.abs(v.playbackRate - rate) > 0.004) v.playbackRate = rate;
-    };
-    frame = requestAnimationFrame(steer);
-    return () => {
-      cancelAnimationFrame(frame);
-      if (ref.current && ref.current.playbackRate !== base) ref.current.playbackRate = base;
-    };
-  }, [playing, standby, clock, place?.start, place?.in, place?.speed, previewRate]);
-  return (
-    <>
-    <video
-      ref={ref}
-      data-review-time={time}
-      src={src}
-      muted
-      style={{ objectFit: clip.fit }}
-      onLoadedMetadata={(e) => {
-        const v = e.currentTarget;
-        v.playbackRate = (clip.speed ?? 1) * previewRate;
-        const wanted = target.current.time;
-        if (Number.isFinite(wanted) && Math.abs(v.currentTime - wanted) > 0.0005) seekTo(v, wanted);
-        else markReady(v);
-        if (target.current.playing && v.paused) void v.play().catch(() => {});
-      }}
-      onLoadedData={(e) => { markReady(e.currentTarget); uncover(e.currentTarget); }}
-      onCanPlay={(e) => { markReady(e.currentTarget); uncover(e.currentTarget); }}
-      onSeeked={(e) => { seeked(e.currentTarget); uncover(e.currentTarget); }}
-      onError={(e) =>
-        console.error(
-          "NAMI_MEDIA_ERROR",
-          assetId,
-          e.currentTarget.error?.code,
-          e.currentTarget.error?.message,
-        )
-      }
-      playsInline
-      preload="auto"
-    />
-    <canvas ref={cover} className="preview-swap-cover" aria-hidden="true" style={{ display: covering ? "block" : "none", objectFit: clip.fit }} />
-    {stillOn && (
-      <video
-        ref={still}
-        className="preview-still"
-        src={stillSrc}
-        muted
-        playsInline
-        preload="auto"
-        data-review-time={time}
-        style={{ objectFit: clip.fit, visibility: showStill({ paused, stillAt, time }) ? "visible" : "hidden" }}
-        onLoadedMetadata={(e) => { if (pausedRef.current && Number.isFinite(target.current.time)) seekStill(e.currentTarget, target.current.time); }}
-        onSeeked={(e) => stillSeeked(e.currentTarget)}
-      />
-    )}
-    </>
-  );
 }
 function MotionFrame({ motion, time, clipId }: { motion: Motion; time: number; clipId?:string }) {
   const ref = useRef<HTMLIFrameElement>(null);

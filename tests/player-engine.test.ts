@@ -200,17 +200,8 @@ test("overlapping clips on one lane: the player shows the lower clip around a sm
   assert.ok(playbackModel(p, url).videoRuns.some((r) => r.laneId === "video~1"));
 });
 
-test("the new player is the default; it says why it can't start instead of drawing black", async () => {
-  const { engineUnsupported, newPlayerEnabled } = await import("../apps/desktop/renderer/engine/engine-player");
-  const store = new Map<string, string>();
-  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
-  try {
-    assert.equal(newPlayerEnabled(), true);
-    store.set("oldPlayer", "true");
-    assert.equal(newPlayerEnabled(), false);
-    store.set("oldPlayer", "false");
-    assert.equal(newPlayerEnabled(), true);
-  } finally { delete (globalThis as any).localStorage; }
+test("the player says why it can't start instead of drawing black", async () => {
+  const { engineUnsupported } = await import("../apps/desktop/renderer/engine/engine-player");
   const f = function () {};
   const all = { SharedArrayBuffer: f, VideoDecoder: f, AudioDecoder: f, AudioWorkletNode: f, OffscreenCanvas: f };
   assert.equal(engineUnsupported(all), "");

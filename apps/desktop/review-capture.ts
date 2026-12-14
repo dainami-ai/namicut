@@ -28,13 +28,8 @@ async function prepareFrame(projectId: string, revision: number, time: number, w
   check();
   const visible = (e: Element) => !e.closest('[aria-hidden="true"]');
   // Notes show the originals, not the light preview copies: switch the paused picture to them first.
-  if ((window as any).__namiPreviewOriginals?.(true)) {
-    const until = performance.now() + 3000;
-    while (([...stage!.querySelectorAll<HTMLVideoElement>("video")].some((v) => v.src.includes("//preview/")) ||
-      [...stage!.querySelectorAll<HTMLElement>(".preview-swap-cover")].some((c) => c.style.display !== "none")) && performance.now() < until)
-      await new Promise((r) => setTimeout(r, 25));
-  }
-  // The new player draws on a canvas: wait until it shows this exact frame (from the originals) instead of video tags.
+  (window as any).__namiPreviewOriginals?.(true);
+  // The player draws on a canvas: wait until it shows this exact frame (from the originals).
   const engine = (window as any).__namiEngine;
   if (engine?.whenShown) {
     // The switch to the originals reaches the player as a new model (copies it can't decode stay copies).
@@ -48,38 +43,14 @@ async function prepareFrame(projectId: string, revision: number, time: number, w
   const start = performance.now();
   while (true) {
     check();
-    const videos = [
-      ...stage!.querySelectorAll<HTMLVideoElement>("video"),
-    ].filter(visible);
     const motions = [
       ...stage!.querySelectorAll<HTMLElement>(".motion-player"),
     ].filter(visible);
-    for (const v of videos) {
-      const expected = Number(v.dataset.reviewTime);
-      if (
-        !v.seeking &&
-        v.readyState >= 1 &&
-        Math.abs(v.currentTime - expected) > 0.001
-      )
-        v.currentTime = expected;
-    }
-    if (
-      motions.some((m) => m.dataset.state === "error") ||
-      videos.some((v) => v.error)
-    )
+    if (motions.some((m) => m.dataset.state === "error"))
       throw new Error(
         "A visible source could not load. Fix it before capturing feedback.",
       );
-    if (
-      videos.every(
-        (v) =>
-          v.readyState >= 2 &&
-          !v.seeking &&
-          Math.abs(v.currentTime - Number(v.dataset.reviewTime)) < 0.002,
-      ) &&
-      motions.every((m) => m.dataset.state === "ready")
-    )
-      break;
+    if (motions.every((m) => m.dataset.state === "ready")) break;
     if (performance.now() - start > 15000)
       throw new Error(
         "Frame is still loading. Your draft is safe; retry when it is ready.",

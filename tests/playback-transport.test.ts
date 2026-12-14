@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { audioRuns, PlaybackTransport, PREROLL, ROLL_STALL, rollNudge, type AudioMedia, type AudioRun } from "../apps/desktop/renderer/playback-transport";
+import { PlaybackTransport, PREROLL, ROLL_STALL, rollNudge, type AudioMedia, type AudioRun } from "../apps/desktop/renderer/playback-transport";
+import { playbackAudioRuns as audioRuns } from "../packages/project-core/playback-model";
 import { anchoredZoom, followPage, isManualScroll, playheadOffscreen } from "../apps/desktop/renderer/timeline-viewport";
 import { createProject, fullRect, ticks } from "../packages/project-core/index";
 class FakeAudio implements AudioMedia {
@@ -22,7 +23,7 @@ test("adjacent source splits share playback without merging real edits or changi
   p.assets=[{id:"voice",name:"voice.wav",path:"voice.wav",kind:"audio",duration:ticks(20),hasAudio:true}];
   p.clips=[0,1,2].map(i=>({id:String(i),trackId:"audio",assetId:"voice",name:"voice",start:ticks(i),in:ticks(i*2),duration:ticks(1),speed:2,volume:1,muted:false,rect:fullRect(),fit:"contain"}));
   const original=structuredClone(p);
-  assert.deepEqual(audioRuns(p),[run({id:"0",end:3,speed:2})]);assert.deepEqual(p,original);
+  assert.deepEqual(audioRuns(p),[{id:"0",sourceId:"voice",laneId:"audio",start:0,end:ticks(3),in:0,speed:2,volume:1}]);assert.deepEqual(p,original);
   p.clips[1].in=ticks(7);assert.equal(audioRuns(p).length,3);
   p.clips=structuredClone(original.clips);p.clips[1].volume=.5;assert.equal(audioRuns(p).length,3);
   p.clips[1].muted=true;assert.equal(audioRuns(p).length,2);

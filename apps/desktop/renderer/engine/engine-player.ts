@@ -1,13 +1,14 @@
 import { CLOCK, heardTime, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow } from "./contract";
 import { createRings, toSample, type MixRun, type MixerCommand } from "./audio-ring";
-import type { PlaybackState } from "../playback-transport";
 import type { Project } from "../../../../packages/project-core/index";
 import { LayerTableBuilder } from "./layer-table";
 
+export type PlaybackState = "paused" | "preparing" | "playing" | "seeking" | "error";
+
 /**
- * The editor's handle on the new player (main thread). Same surface as the old PlaybackTransport — start, tick,
- * pause, state, error — so the play loop in main.tsx keeps its shape. Picture and sound run elsewhere: frames in the
- * engine worker, sound in the audio worklet; this only orchestrates prepare → start and reads the clock.
+ * The editor's handle on the player (main thread): start, tick, pause, state, error for the play loop in main.tsx.
+ * Picture and sound run elsewhere: frames in the engine worker, sound in the audio worklet; this only orchestrates
+ * prepare → start and reads the clock.
  */
 export class EnginePlayer {
   state: PlaybackState = "paused";
@@ -205,7 +206,7 @@ export class EnginePlayer {
   private shownId = 0;
   /**
    * Paused: resolves true once the exact frame of every layer at `time` (µs) is on the canvas with the model sent
-   * last (a review capture waits for it, as it waits for video tags in the old player); false after `ms`.
+   * last (a review capture waits for it); false after `ms`.
    */
   whenShown(time: number, ms = 5000): Promise<boolean> {
     const id = ++this.shownId;
@@ -241,14 +242,6 @@ export class EnginePlayer {
     void this.ctx.close();
   }
 }
-
-/**
- * The new player is the default. View → "Use old player" (kept for one release) turns it off; the page keeps the
- * choice in localStorage `oldPlayer`.
- */
-export const newPlayerEnabled = () => {
-  try { return localStorage.getItem("oldPlayer") !== "true"; } catch { return true; }
-};
 
 /** Why the new player can't run in this window ("" = it can): the preview shows it instead of a black picture. */
 export function engineUnsupported(g: Record<string, unknown> = globalThis as unknown as Record<string, unknown>) {

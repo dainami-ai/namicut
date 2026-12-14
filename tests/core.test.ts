@@ -10,7 +10,6 @@ import "./playback-transport.test";
 import "./playback-clock.test";
 import "./editor-layout.test";
 import "./paint-loop.test";
-import "./cut-sync.test";
 import "./timeline-view.test";
 import "./motion-capture-audio.test";
 import "./motion-bridge.test";

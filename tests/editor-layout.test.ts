@@ -108,21 +108,15 @@ test("View menu: Full screen video replaces Toggle Full Screen on the same keys"
   assert.ok(!flat.includes("togglefullscreen") && !flat.includes("toggleFullScreen"));
   const item = view.submenu!.find((m) => m.label === "Full screen video")!;
   assert.equal(item.accelerator, "Cmd+Ctrl+F");
-  item.click!({});
+  item.click!();
   assert.equal(opened, 1);
 });
 
-test("View menu: Use old player is a tick next to the developer tools that tells the page", () => {
-  const sent: boolean[] = [];
-  const view = appMenuTemplate("NamiCut", () => {}, true, (on) => sent.push(on)).find((m) => m.label === "View")!;
+test("View menu has no old-player switch: the new player is the only one", () => {
+  const view = appMenuTemplate("NamiCut", () => {}, true).find((m) => m.label === "View")!;
+  assert.ok(!JSON.stringify(view).toLowerCase().includes("old player"));
   const at = view.submenu!.findIndex((m) => m.role === "toggleDevTools");
-  const item = view.submenu![at + 1];
-  assert.equal(item.label, "Use old player");
-  assert.equal(item.type, "checkbox");
-  assert.equal(item.checked, false);
-  item.click!({ checked: true });
-  item.click!({ checked: false });
-  assert.deepEqual(sent, [true, false]);
+  assert.equal(view.submenu![at + 1].type, "separator");
 });
 
 test("the Playback speed menu is a fixed width that fits its widest label", () => {

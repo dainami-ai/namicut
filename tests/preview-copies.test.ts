@@ -191,11 +191,6 @@ test("Fast plays the copy and shows the sharp original when paused; Full plays o
   s.setPreviewRows([{ assetId: "cam", state: "ready", progress: 1 }]);
   assert.equal(s.previewURL("cam"), "nami-media://preview/cam", "plays the light copy");
   assert.equal(s.stillURL("cam"), "nami-media://asset/cam", "the original waits on top for pauses");
-  // The original shows only while paused and only once it is on the exact frame; otherwise the copy shows.
-  assert.equal(s.showStill({ paused: true, stillAt: 387, time: 387 }), true);
-  assert.equal(s.showStill({ paused: true, stillAt: null, time: 387 }), false, "still seeking: the copy shows");
-  assert.equal(s.showStill({ paused: true, stillAt: 386.983333, time: 387 }), false, "an old frame never shows");
-  assert.equal(s.showStill({ paused: false, stillAt: 387, time: 387 }), false, "playing: the copy shows at once");
   // A copy that becomes ready mid-play waits for the pause.
   s.setPreviewPlaying(true);
   s.setPreviewRows([{ assetId: "cam", state: "ready", progress: 1 }, { assetId: "scr", state: "ready", progress: 1 }]);
