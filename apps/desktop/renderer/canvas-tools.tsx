@@ -133,7 +133,7 @@ export function CanvasLayer({
   usePainter(clock, (playhead) => {
     if (engine?.frozen) return;
     const frame = at ? at(playhead) : { clip, time, hidden: !!hidden, warm };
-    const look = paintLayer(frame, asset, canvas, draft, cropping);
+    const look = paintLayer(frame, asset, canvas, draft, cropping, !!engine);
     writeStyle(ref.current, look.outer, outer.current);
     const ariaHidden = frame.hidden ? "true" : null;
     if (ref.current && ref.current.ariaHidden !== ariaHidden) ref.current.ariaHidden = ariaHidden;

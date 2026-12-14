@@ -100,7 +100,7 @@ const pct = (value: number) => value * 100 + "%";
 /**
  * The time-dependent styles of a layer, as page style values ("" = none): the page adapter of layerFrame().
  */
-export function paintLayer(frame: LayerFrame, asset: Project["assets"][number] | undefined, canvas: Project["canvas"], draft: Rect | null, cropping: boolean) {
+export function paintLayer(frame: LayerFrame, asset: Project["assets"][number] | undefined, canvas: Project["canvas"], draft: Rect | null, cropping: boolean, imageByTransform = false) {
   const { clip, hidden, warm } = frame;
   const g = layerFrame(frame, asset, canvas, draft, cropping);
   const { rect, crop, aw, ah, rw, rh, geometry, scale } = g.base;
@@ -123,15 +123,32 @@ export function paintLayer(frame: LayerFrame, asset: Project["assets"][number] |
     },
     frame: { clipPath: shape.clipPath ?? "", borderRadius: shape.borderRadius ?? "" },
     content: { left: pct(geometry.content.x / rw), top: pct(geometry.content.y / rh), width: pct(cw / rw), height: pct(ch / rh) },
-    image: {
+    image: imageByTransform ? imageTransform(clip.fit, aw, ah, cw, ch, crop, scale) : {
       width: pct((aw * scale) / cw),
       height: pct((ah * scale) / ch),
       left: pct(((cw - aw * crop.width * scale) / 2 - aw * crop.x * scale) / cw),
       top: pct(((ch - ah * crop.height * scale) / 2 - ah * crop.y * scale) / ch),
+      transform: "",
     },
     punch: {
       transform: `scale(${g.punch.scale})`,
       transformOrigin: `${g.punch.originX * 100}% ${g.punch.originY * 100}%`,
     },
+  };
+}
+
+/**
+ * The fitted picture's box as a fixed box (the whole uncropped picture fitted in the content) moved by a transform.
+ * A zoom (a crop that changes every frame) then changes only the transform: no layout, no repaint of what is inside.
+ */
+function imageTransform(fit: Clip["fit"], aw: number, ah: number, cw: number, ch: number, crop: Rect, scale: number) {
+  const base = (fit === "cover" ? Math.max : Math.min)(cw / aw, ch / ah);
+  const bw = (aw * base) / cw, bh = (ah * base) / ch, bl = (1 - bw) / 2, bt = (1 - bh) / 2;
+  const left = ((cw - aw * crop.width * scale) / 2 - aw * crop.x * scale) / cw,
+    top = ((ch - ah * crop.height * scale) / 2 - ah * crop.y * scale) / ch;
+  return {
+    width: pct(bw), height: pct(bh), left: pct(bl), top: pct(bt),
+    transform: `translate(${((left - bl) / bw) * 100}%, ${((top - bt) / bh) * 100}%) scale(${scale / base})`,
+    transformOrigin: "0 0",
   };
 }
