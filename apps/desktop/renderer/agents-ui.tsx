@@ -770,10 +770,13 @@ function PreviewPlayer({ row, onClose, renderAtProjectRate, rendering }: {
     const place = () => {
       const r = target ? unzoomedBox(target) : undefined;
       if (!r) return setBox({ left: window.innerWidth / 2 - 280, top: 80, width: 560 });
-      // 16:9 picture plus its 40 px title row and 44 px controls (and borders), kept inside the video area.
-      const chrome = 86, width = Math.max(300, Math.min(720, r.width - 32, ((r.height - 16 - chrome) * 16) / 9));
+      // 16:9 picture plus its 40 px title row and 44 px controls (and borders), kept inside the video area and
+      // above the zoom pill's place at the bottom of the preview (12 px from the bottom, 26 px tall, 12 px gap).
+      const well = target?.closest(".preview-well")?.getBoundingClientRect();
+      const room = Math.min(r.top + r.height, well ? well.bottom - 50 : Infinity) - r.top;
+      const chrome = 86, width = Math.max(300, Math.min(720, r.width - 32, ((room - 16 - chrome) * 16) / 9));
       const height = (width * 9) / 16 + chrome;
-      setBox({ left: r.left + (r.width - width) / 2, top: Math.max(8, r.top + (r.height - height) / 2), width });
+      setBox({ left: r.left + (r.width - width) / 2, top: Math.max(8, r.top + (room - height) / 2), width });
     };
     place();
     const ro = new ResizeObserver(place);
