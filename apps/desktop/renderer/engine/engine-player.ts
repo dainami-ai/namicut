@@ -1,4 +1,4 @@
-import { CLOCK, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow } from "./contract";
+import { CLOCK, heardTime, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow } from "./contract";
 import { createRings, toSample, type MixRun, type MixerCommand } from "./audio-ring";
 import type { PlaybackState } from "../playback-transport";
 import type { Project } from "../../../../packages/project-core/index";
@@ -167,6 +167,7 @@ export class EnginePlayer {
     void Promise.all([prepared, this.nodeReady, this.ctx.resume()]).then(() => {
       if (id !== this.startId) return;
       this.clock[CLOCK.latency] = (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0);
+      this.clock[CLOCK.outWall] = 0;
       this.mixer({ type: "start", time, rate });
       this.send({ type: "play" });
       this.state = "playing";
@@ -176,7 +177,13 @@ export class EnginePlayer {
   tick(now: number) {
     if (this.state !== "playing") return this.pausedAt / 1e6;
     this.clock[CLOCK.latency] = (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0);
-    const raw = this.clock[CLOCK.position], perMs = this.clock[CLOCK.rate] / 1000;
+    // Which context time the device plays when (the worker reads it from the clock to place the picture).
+    const ts = this.ctx.getOutputTimestamp?.();
+    if (ts?.contextTime && ts.performanceTime) {
+      this.clock[CLOCK.outContext] = ts.contextTime;
+      this.clock[CLOCK.outWall] = performance.timeOrigin + ts.performanceTime;
+    }
+    const raw = heardTime(this.clock, performance.timeOrigin + now), perMs = this.clock[CLOCK.rate] / 1000;
     if (!perMs) return raw / 1e6;
     const estimate = this.anchor.time + (now - this.anchor.at) * perMs;
     if (raw !== this.anchor.raw) {

@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { CLOCK, LAYER, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
+import { CLOCK, LAYER, heardTime, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
 import { Compositor, type DrawLayer } from "./compositor";
 import { LayerStore } from "./layer-store";
 import { frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
@@ -84,7 +84,7 @@ let avSum = 0;
 const smooth = { anchor: 0, at: 0, raw: NaN, generation: -1 };
 function clockTime(now: number) {
   if (!clock) return target;
-  const raw = clock[CLOCK.position], perSecond = clock[CLOCK.rate];
+  const raw = heardTime(clock, performance.timeOrigin + now), perSecond = clock[CLOCK.rate];
   if (clock[CLOCK.state] !== 2 || !perSecond) { smooth.raw = NaN; return raw; }
   const estimate = smooth.anchor + ((now - smooth.at) * perSecond) / 1000;
   if (raw !== smooth.raw) {

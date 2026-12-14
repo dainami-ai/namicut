@@ -139,7 +139,7 @@ export type AudioRingBuffers = { meta: SharedArrayBuffer; data: SharedArrayBuffe
 
 /** QA probe row: one presented frame. `wall` = epoch ms the frame is meant to be on screen. */
 export type ProbeRow = { t: number; n: number; flash: boolean; wall: number; playing: boolean;
-  /** ms from the display frame's start to the end of this draw (probe only). */ late?: number };
+  /** ms from the display frame's start to the end of this draw (probe only). */ late?: number};
 
 /** Engine worker → editor. */
 export type EngineEvent =
@@ -207,8 +207,27 @@ export const CLOCK = {
   underruns: 6,
   /** Timeline µs per output second (the preview rate) while running. */
   previewRate: 7,
-  SLOTS: 8,
+  /** Audio context time (s) at which `render` is output: the end of the block the worklet just wrote. */
+  renderContext: 8,
+  /** The output timestamp (main thread, AudioContext.getOutputTimestamp): context time `outContext` (s) is heard at
+   * `outWall` (epoch ms). 0 = not known yet. */
+  outContext: 9,
+  outWall: 10,
+  SLOTS: 11,
 } as const;
+
+/**
+ * Timeline µs being heard at `wall` (epoch ms). The block the worklet wrote last is placed on the audio clock by its
+ * context time, and the output timestamp says which context time the device plays when: the delay the browser reports
+ * for this device, on any system. The worklet renders in bursts ahead of real time, so the time it writes a block is no
+ * clock (it put the picture a few ms ahead of the sound). Falls back to `position` (render minus output latency).
+ */
+export function heardTime(c: Float64Array, wall: number) {
+  const outWall = c[CLOCK.outWall], renderContext = c[CLOCK.renderContext];
+  if (c[CLOCK.state] !== 2 || !outWall || !renderContext) return c[CLOCK.position];
+  const heard = c[CLOCK.outContext] + (wall - outWall) / 1000;
+  return Math.max(0, c[CLOCK.render] + (heard - renderContext) * (c[CLOCK.previewRate] || 1) * 1e6);
+}
 
 /**
  * Pitch-kept time stretch for speed ≠ 1 and preview rates (1.25×, 1.5×, 2×). Runs inside the audio worklet.

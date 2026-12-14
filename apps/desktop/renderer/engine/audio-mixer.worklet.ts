@@ -68,6 +68,8 @@ class Mixer extends AudioWorkletProcessor {
     // The sample heard now was rendered `latency` seconds ago: that many output seconds of timeline back.
     const render = toMicros(this.pos - buffered, sampleRate);
     c[CLOCK.render] = render;
+    // `render` is output when this block ends (process() has written it; currentTime is its start).
+    c[CLOCK.renderContext] = currentTime + QUANTUM / sampleRate;
     c[CLOCK.position] = Math.max(0, render - Math.round(this.latency() * this.rate * 1e6));
     c[CLOCK.rate] = state === 2 ? this.rate * 1e6 : 0;
     c[CLOCK.previewRate] = this.rate;
