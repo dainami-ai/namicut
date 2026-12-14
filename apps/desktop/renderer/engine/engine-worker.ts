@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
-import { CLOCK, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
-import { Compositor } from "./compositor";
+import { CLOCK, LAYER, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
+import { Compositor, type DrawLayer } from "./compositor";
+import { LayerStore } from "./layer-store";
 import { frameCount, VideoSourceReader } from "./source-pool";
 import { lookahead, runSourceTime, type Segment } from "./scheduler";
 import { AudioFeeder } from "./audio-feeder";
@@ -20,7 +21,15 @@ const PRESENT_LEAD = 16_000;
 const COMPLETE_WAIT = 400;
 
 let model: PlaybackModel | null = null;
-let compositor: Compositor | null = null;
+/** One compositor per band canvas (bottom = 0). */
+const compositors: (Compositor | null)[] = [];
+const table = new LayerStore();
+/** Paused drags/crops: lane id → record drawn instead of the table's. */
+const overrides = new Map<string, Float32Array>();
+/** Images by URL: decoded once, kept while the table uses them. */
+const images = new Map<string, ImageBitmap | "loading" | "failed">();
+/** Something besides the frames changed (table, size, override): draw again. */
+let dirty = false;
 let clock: Float64Array | null = null;
 let feeder: AudioFeeder | null = null;
 const readers = new Map<string, VideoSourceReader>();
@@ -35,7 +44,9 @@ let targetSince = 0;
 let seekId = 0;
 let landed = -1;
 let lastPlan = 0;
-let lastDrawn: (VideoFrame | null | "hold")[] = [];
+let lastDrawn: (VideoFrame | ImageBitmap | null | "hold")[] = [];
+let records = new Float32Array(0);
+let lastRecords = new Float32Array(0);
 let size = { width: 0, height: 0 };
 let probe = false;
 let probeRows: ProbeRow[] = [];
@@ -107,19 +118,86 @@ function layersAt(time: number) {
   return out;
 }
 
+/** Full frame, contain: a lane whose table part has not arrived yet and that showed nothing before. */
+function fallbackRecord(out: Float32Array, o: number, w = 0, h = 0) {
+  const W = model?.width || 1920, H = model?.height || 1080;
+  const s = w && h ? Math.min(W / w, H / h) : 1, iw = w ? w * s : W, ih = h ? h * s : H;
+  out.fill(0, o, o + LAYER.STRIDE);
+  out[o + LAYER.key] = 1;
+  out[o + LAYER.opacity] = 1;
+  out.set([0, 0, W, H], o + LAYER.box);
+  out.set([0, 0, W, H], o + LAYER.content);
+  out.set([(W - iw) / 2, (H - ih) / 2, iw, ih], o + LAYER.image);
+  out.set([-1e7, -1e7, 1e7, 1e7], o + LAYER.clip);
+}
+
+function image(url: string): ImageBitmap | null {
+  const got = images.get(url);
+  if (got === undefined) {
+    images.set(url, "loading");
+    fetch(url).then((r) => r.blob()).then((b) => createImageBitmap(b, { premultiplyAlpha: "premultiply" }))
+      .then((bmp) => { images.set(url, bmp); dirty = true; })
+      .catch(() => images.set(url, "failed"));
+    return null;
+  }
+  return typeof got === "object" ? got : null;
+}
+
+/** Where each lane's picture goes at `time`, into `records`. */
+function sampleLayers(time: number, layers: ReturnType<typeof layersAt>) {
+  const S = LAYER.STRIDE;
+  if (records.length !== lanes.length * S) records = new Float32Array(lanes.length * S);
+  lanes.forEach((lane, i) => {
+    const o = i * S, override = !playing ? overrides.get(lane.id) : undefined;
+    if (override) {
+      // Where it is dragged to; which clip and picture stay the table's.
+      const known = table.sample(lane.id, time, records, o) && records[o + LAYER.key];
+      const key = known ? records[o + LAYER.key] : 1, picture = known ? records[o + LAYER.picture] : 0;
+      records.set(override, o);
+      records[o + LAYER.key] = key;
+      records[o + LAYER.picture] = picture;
+    } else if (!table.sample(lane.id, time, records, o)) {
+      if (lastRecords.length === records.length && lastRecords[o + LAYER.key]) records.set(lastRecords.subarray(o, o + S), o);
+      else {
+        const src = layers[i].run && model?.sources.find((x) => x.id === layers[i].run!.sourceId);
+        fallbackRecord(records, o, src?.width, src?.height);
+      }
+    }
+  });
+}
+
+function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
+  if (!model) return;
+  let i = 0;
+  model.bands.forEach((band, b) => {
+    const c = compositors[b];
+    const layers: DrawLayer[] = band.map(() => ({ record: records, offset: (i++) * LAYER.STRIDE, picture: frames[i - 1] }));
+    c?.draw(layers);
+  });
+}
+
 function present(now: number) {
-  if (!model || !compositor) return;
+  if (!model || !compositors[0]) return;
   const time = Math.max(0, Math.min(model.duration - 1, playing ? clockTime(now) + PRESENT_LEAD * rate : target));
   if (playing && now - lastPlan > 100) replan(time, false);
   if (playing || preparing) feeder?.service(clock ? clock[CLOCK.position] || time : time);
   const layers = layersAt(time);
+  sampleLayers(time, layers);
   // Never blank: a layer whose next frame is not decoded yet keeps its last picture (a short hold, counted as dropped).
-  const frames: (VideoFrame | null | "hold")[] = layers.map((l, i) => l.frame ?? (l.wanted && lastDrawn[i] ? "hold" : null));
-  const changed = frames.some((f, i) => f !== lastDrawn[i]) || frames.length !== lastDrawn.length;
+  const frames: (VideoFrame | ImageBitmap | null | "hold")[] = layers.map((l, i) => {
+    const pic = records[i * LAYER.STRIDE + LAYER.picture];
+    if (pic) { const url = table.images[pic - 1]; return url ? image(url) : null; }
+    return l.frame ?? (l.wanted && lastDrawn[i] ? "hold" : null);
+  });
+  const moved = records.length !== lastRecords.length || records.some((v, k) => v !== lastRecords[k]);
+  const changed = dirty || moved || frames.some((f, i) => f !== lastDrawn[i]) || frames.length !== lastDrawn.length;
   const complete = layers.every((l) => !l.wanted || (l.frame && (l.fresh || playing)));
   if (changed && (playing || complete || now - targetSince > COMPLETE_WAIT)) {
-    compositor.draw(frames);
+    draw(frames);
+    dirty = false;
     lastDrawn = frames;
+    if (lastRecords.length !== records.length) lastRecords = new Float32Array(records.length);
+    lastRecords.set(records);
     if (playing) {
       s.presented++;
       if (layers.some((l) => l.wanted && ((l.frame && !l.fresh) || (!l.frame && frames.includes("hold"))))) s.dropped++;
@@ -132,7 +210,7 @@ function present(now: number) {
       }
       if (probe) {
         const lane = frames.findIndex((f) => f);
-        const r = lane >= 0 ? compositor.readFrameNumber(lane) : { n: -1, flash: false };
+        const r = lane >= 0 && lane < (model.bands[0]?.length ?? 0) ? compositors[0]!.readFrameNumber(lane) : { n: -1, flash: false };
         probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing });
       }
     } else if (landed !== seekId && complete) {
@@ -176,12 +254,13 @@ async function prepare(time: number, r: number) {
   post({ type: "prepared", time, key: model?.key ?? 0 });
 }
 
-function attach(canvases: OffscreenCanvas[]) {
-  const c = canvases[0];
-  if (!c) return;
-  compositor = new Compositor(c);
-  if (size.width) compositor.resize(size.width, size.height);
+function attach(band: number, canvas: OffscreenCanvas) {
+  const c = new Compositor(canvas);
+  if (model) c.project = { width: model.width, height: model.height };
+  if (size.width) c.resize(size.width, size.height);
+  compositors[band] = c;
   lastDrawn = [];
+  dirty = true;
 }
 
 self.onmessage = (e: MessageEvent<EngineCommand>) => {
@@ -190,15 +269,31 @@ self.onmessage = (e: MessageEvent<EngineCommand>) => {
     case "init":
       clock = new Float64Array(m.clock);
       feeder = new AudioFeeder(m.audio);
-      attach(m.canvases);
+      m.canvases.forEach((c, b) => attach(b, c));
       requestAnimationFrame(loop);
       break;
-    case "canvas": attach(m.canvases); break;
-    case "model": setModel(m.model); break;
+    case "canvas": attach(m.band, m.canvas); break;
+    case "model":
+      setModel(m.model);
+      for (const c of compositors) if (c) c.project = { width: m.model.width, height: m.model.height };
+      dirty = true;
+      break;
+    case "layers": {
+      const was = table.gen, fresh = table.add(m.chunk);
+      // Drop images the table no longer uses.
+      if (table.gen !== was) for (const [url, bmp] of images) if (!table.images.includes(url)) { if (typeof bmp === "object") bmp.close(); images.delete(url); }
+      if (fresh && !playing && table.covers(target)) dirty = true;
+      break;
+    }
+    case "override":
+      if (m.record) overrides.set(m.laneId, m.record); else overrides.delete(m.laneId);
+      dirty = true;
+      break;
     case "size":
       size = { width: m.width, height: m.height };
-      compositor?.resize(m.width, m.height);
+      for (const c of compositors) c?.resize(m.width, m.height);
       lastDrawn = [];
+      dirty = true;
       break;
     case "prepare": void prepare(m.time, m.rate); break;
     case "play": playing = true; smooth.raw = NaN; smooth.anchor = target; smooth.at = performance.now(); break;

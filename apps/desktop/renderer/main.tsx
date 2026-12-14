@@ -69,7 +69,8 @@ import { TranscriptionTools, useTranscriptionState } from "./transcription-ui";
 import { CanvasLayer, type LayerFrame } from "./canvas-tools";
 import { EngineCanvas } from "./engine/engine-canvas";
 import { EnginePlayer, newPlayerEnabled } from "./engine/engine-player";
-import { playbackModel } from "../../../packages/project-core/playback-model";
+import { playbackBands, playbackModel } from "../../../packages/project-core/playback-model";
+import { cursorTrack } from "../../../packages/project-core/zooms";
 import { previewURL, stillURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
@@ -1327,7 +1328,11 @@ function App() {
   useEffect(() => { (window as any).__namiNewPlayer = (on: boolean) => { localStorage.setItem("newPlayer", String(on)); setNewPlayer(newPlayerEnabled()); return newPlayerEnabled(); }; }, []);
   const engine = useMemo(() => (newPlayer ? new EnginePlayer() : null), [newPlayer]);
   useEffect(() => { (window as any).__namiEngine = engine; return () => engine?.dispose(); }, [engine]);
-  useEffect(() => { if (engine && p) engine.setModel(playbackModel(p, (id) => ({ url: previewURL(id), stillUrl: stillURL(id) }))); }, [engine, p, previewVersion]);
+  useEffect(() => {
+    if (!engine || !previewProject) return;
+    engine.setModel(playbackModel(previewProject, (id) => ({ url: previewURL(id), stillUrl: stillURL(id) })));
+    engine.setLayers(previewProject, now(), mediaURL);
+  }, [engine, previewProject, previewVersion]);
   useEffect(() => { if (engine && !playing) engine.seek(now()); }, [engine, playing, p?.revision, previewVersion]);
   useClockEffect(clock, (t) => { if (engine && !playingRef.current) engine.seek(t); });
   const player = engine ?? transport;
@@ -1486,6 +1491,8 @@ function App() {
   }
   const seekRef = useRef(seek);
   seekRef.current = seek;
+  // QA: move the playhead from DevTools (µs), like a click on the timeline.
+  useEffect(() => { (window as any).__namiSeek = (t: number) => { seekRef.current(t); return true; }; return () => { delete (window as any).__namiSeek; }; }, []);
   const frameSteps = useMemo(() => new FrameSteps((flush) => requestAnimationFrame(flush), (t) => seekRef.current(t)), []);
   useClockEffect(clock, t => frameSteps.sync(t));
   useEffect(() => {
@@ -2207,9 +2214,9 @@ function App() {
                       background: `${canvasBackground(evaluatedCanvas(p, time))} center / cover no-repeat`,
                     }}
                   >
-                    {engine && <EngineCanvas engine={engine} />}
+                    {engine && <EngineCanvas engine={engine} canvas={p.canvas} />}
                     <Preview
-                      engine={!!engine}
+                      engine={engine}
                       clock={clock}
                       cursorVersion={cursorVersion}
                       suspended={home || overview}
@@ -3504,7 +3511,7 @@ function Field({
   );
 }
 function Preview({
-  engine = false,
+  engine = null,
   clock,
   cursorVersion,
   suspended,
@@ -3518,8 +3525,8 @@ function Preview({
   disabled,
   patch,
 }: {
-  /** The new player draws the videos on its canvas: no media tags here. */
-  engine?: boolean;
+  /** The new player draws the videos and images on its canvases: no media tags here. */
+  engine?: EnginePlayer | null;
   clock: PlaybackClock;
   cursorVersion: number;
   suspended: boolean;
@@ -3657,6 +3664,8 @@ function Preview({
   }
   const trackOrder = new Map(project.tracks.map((t, i) => [t.id, i]));
   const clipOrder = new Map(project.clips.map((c, i) => [c.id, i]));
+  // New player: media lanes above a graphics lane are drawn on a canvas of their own, above that lane.
+  const bands = useMemo(() => (engine ? playbackBands(project) : []), [engine, project]);
   const roleOrder = { held: 0, base: 1, upcoming: 2 } as const;
   // Lane, then the clip's place in the project: a graphic keeps its place when it turns held, because moving
   // its frame in the page would reload it.
@@ -3667,9 +3676,7 @@ function Preview({
       roleOrder[a.role] - roleOrder[b.role],
   );
 
-  return (
-    <>
-      {entries.map((entry) => {
+  const layers = entries.map((entry) => {
         const original = entry.clip;
         const evalTime = entry.role === "held" ? entry.holdTime : entry.role === "upcoming" ? original.start : time;
         const active = entry.role === "base" && time >= original.start && time < original.start + original.duration;
@@ -3708,6 +3715,11 @@ function Preview({
             : false;
           return { clip, time: t, hidden: !shows, warm };
         };
+        // The new player draws videos and images itself; the layer here keeps the handles and the cursor.
+        const engineDraws = !!engine && !m && (a?.kind === "video" || a?.kind === "image");
+        // The page still moves the cursor and device-frame chrome on this layer while playing.
+        const overlay = engineDraws && ((c.trackId === "video" && a?.kind === "video" && !!cursorTrack(a.id)) ||
+          (c.appearance?.shape !== "circle" && !!c.appearance?.frame && c.appearance.frame !== "none") || !!c.appearance?.padding);
         // An upcoming clip runs hidden through the last moments before its cut, so the cut is only a switch.
         const roll = entry.role === "upcoming" ? preroll(original, time, previewRate, transportPlaying) : null;
         const mediaTime = roll
@@ -3732,6 +3744,7 @@ function Preview({
             select={() => select(c.id)}
             patch={(v) => patch(c.id, v)}
             layoutControlled={!!layoutState && (c.trackId === "video" || c.trackId === "camera")}
+            engine={engineDraws ? { frozen: transportPlaying && !overlay, override: (record) => engine!.override(c.trackId, record) } : undefined}
             snaps={layoutState?.kind === "bubble" && !layoutState.gliding && c.trackId === "camera" ? bubbleSnaps(c.rect) : undefined}
           >
             {m ? (
@@ -3753,7 +3766,7 @@ function Preview({
                 time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
               />
             ) : a?.kind === "image" ? (
-              <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
+              engineDraws ? null : <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
             ) : a ? (
               <>
                 {!engine && <Media
@@ -3776,7 +3789,17 @@ function Preview({
             ) : null}
           </CanvasLayer>
         );
-      })}
+      });
+  // Each band's canvas goes before the first layer of its lowest lane (after the graphics below it).
+  for (let b = bands.length - 1; b >= 1; b--) {
+    const from = trackOrder.get(bands[b][0]) ?? 0;
+    let at = entries.findIndex((e) => (trackOrder.get(e.clip.trackId) ?? 0) >= from);
+    if (at < 0) at = layers.length;
+    layers.splice(at, 0, <EngineCanvas key={`engine-band-${b}`} engine={engine!} band={b} canvas={project.canvas} />);
+  }
+  return (
+    <>
+      {layers}
       {caption && (
         <div
           className="caption-preview"

@@ -91,18 +91,19 @@ export function playbackAudioRuns(project: Project): AudioRunModel[] {
 }
 
 /**
- * Media lanes grouped bottom to top so graphics keep their place: a lane with graphics between two media lanes
- * starts a new band (a canvas of its own above that graphics lane). Usually one band.
+ * Lanes the compositor draws (videos and images), grouped bottom to top so HTML graphics keep their place: a lane
+ * with graphics below a media lane starts a new band (a canvas of its own above that graphics lane). Usually one band.
  */
 export function playbackBands(project: Project): string[][] {
   const kinds = new Map(project.assets.map((a) => [a.id, a.kind]));
   const bands: string[][] = [[]];
   for (const track of project.tracks) {
+    if (track.hidden) continue;
     const clips = project.clips.filter((c: Clip) => c.trackId === track.id);
-    const media = clips.some((c) => c.assetId && kinds.get(c.assetId) === "video");
-    const graphics = clips.some((c) => c.motionId || (c.assetId && kinds.get(c.assetId) === "image"));
+    const media = clips.some((c) => !c.motionId && c.assetId && c.sourceStream !== "audio" && (kinds.get(c.assetId) === "video" || kinds.get(c.assetId) === "image"));
+    const graphics = clips.some((c) => c.motionId);
     if (media) bands.at(-1)!.push(track.id);
-    else if (graphics && bands.at(-1)!.length) bands.push([]);
+    if (graphics && bands.at(-1)!.length) bands.push([]);
   }
   if (!bands.at(-1)!.length && bands.length > 1) bands.pop();
   return bands;

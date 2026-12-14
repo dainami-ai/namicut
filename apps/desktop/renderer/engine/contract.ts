@@ -69,9 +69,13 @@ export type PlaybackModel = {
 /** Editor → engine worker. */
 export type EngineCommand =
   | { type: "init"; canvases: OffscreenCanvas[]; clock: SharedArrayBuffer; audio: AudioRingBuffers }
-  /** A new stage canvas (the old one was unmounted). */
-  | { type: "canvas"; canvases: OffscreenCanvas[] }
+  /** A new canvas for band `band` (bottom = 0); the old one was unmounted. */
+  | { type: "canvas"; band: number; canvas: OffscreenCanvas }
   | { type: "model"; model: PlaybackModel }
+  /** Part of the layer table (where each lane's picture sits, frame by frame). Replaces older parts it covers. */
+  | { type: "layers"; chunk: LayerChunk }
+  /** Paused only: draw this lane with `record` (a layer being dragged or cropped) instead of the table; null ends it. */
+  | { type: "override"; laneId: string; record: Float32Array | null }
   | { type: "size"; width: number; height: number }
   /** Prepare to play from `time`: fill queues, then reply `prepared`. */
   | { type: "prepare"; time: number; rate: number }
@@ -83,6 +87,50 @@ export type EngineCommand =
   /** QA: read the test clip's frame number back from every presented frame. */
   | { type: "probe"; on: boolean }
   | { type: "dispose" };
+
+/**
+ * The layer table: for every timeline frame (project fps) and every canvas lane, one record of LAYER.STRIDE floats,
+ * in canvas pixels. Built on the main thread with the same functions as the page preview and export
+ * (evaluatedClip, layerFrame) and sent in parts of `count` frames, transferred.
+ */
+export type LayerChunk = {
+  /** Bumps on every rebuild (edit). */
+  gen: number;
+  fps: number;
+  /** First timeline frame in `data`, and how many. */
+  first: number;
+  count: number;
+  /** Lane ids in record order. */
+  lanes: string[];
+  data: Float32Array;
+  /** Image files (record field `picture` − 1 indexes this). */
+  images: string[];
+};
+
+/** Frames per part of the layer table: small enough that building one part never holds the editor up. */
+export const LAYER_CHUNK_FRAMES = 60;
+
+/** Fields of one layer record. Boxes are x, y, width, height in canvas pixels; `clip` is x0, y0, x1, y1. */
+export const LAYER = {
+  /** Clip number + 1 (0 = nothing on this lane at this frame). Frames with the same key can be blended. */
+  key: 0,
+  opacity: 1,
+  box: 2,
+  content: 6,
+  image: 10,
+  clip: 14,
+  radius: 18,
+  topCorners: 19,
+  circle: 20,
+  elevation: 21,
+  shadow: 22,
+  margin: 23,
+  /** 1 = the page draws device chrome (bezel, bar, shadow) above this picture. */
+  chrome: 24,
+  /** 0 = the lane's video frame; n = image `images[n - 1]`. */
+  picture: 25,
+  STRIDE: 26,
+} as const;
 
 /** Sound rings shared by the worker (writes) and the worklet (reads); see engine/audio-ring.ts. */
 export type AudioRingBuffers = { meta: SharedArrayBuffer; data: SharedArrayBuffer[]; sampleRate: number; capacity: number };

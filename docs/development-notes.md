@@ -464,8 +464,24 @@ graphics. Sound is decoded into SharedArrayBuffer rings and mixed in an AudioWor
 the samples played are the clock. The app enables `SharedArrayBuffer` with a Chromium switch because the editor loads
 from `file://`, which cannot be cross-origin isolated; `nami-media` responses also carry CORP for a later move.
 
-Limits now (Step 1): every video lane is drawn full frame (no layout, crop, shape or transitions yet), images stay in
-the DOM, and graphics sit above all media lanes. Speed ≠ 1 (in the worker, per run) and preview rates (in the worklet,
+Picture (Step 2): the worker's WebGL2 compositor draws every video and image lane where export puts it. The main
+thread builds a layer table (`engine/layer-table.ts`): one Float32 record per timeline frame and lane — box, content,
+fitted+cropped picture with the punch folded in, wipe, opacity, corner radius / top corners / circle, layout shadow,
+stroke — from the same `evaluatedClip` and `layerFrame()` (`layer-paint.ts`, which `paintLayer`'s page styles now
+use too). It is built 60 frames at a time (≤ 6 ms each), the part under the playhead first, and transferred; the
+worker blends geometry between two frames of one clip, so 30 fps glides move at the display's rate and frame times
+are exact. Edits that change only layers (crop, zoom, layout, punch) send only a new table: decoders keep running.
+The shader masks round corners, circles and wipes by signed distance and draws the layout's two-layer soft shadow
+(erf box blur) and 14 % stroke. Device frames (window, browser, phones, MacBook) and padding keep the page's SVG
+chrome over the picture. Media lanes above a graphics lane go to a second canvas placed above that lane's graphics.
+Canvases are CSS size × devicePixelRatio × viewer zoom (`data-viewer-scale`), capped at the project size × dpr.
+The DOM layers stay for handles and hit-testing; while playing they are not touched unless they carry the cursor
+overlay or device chrome. Drags and crops are drawn by the engine from a one-off record while paused.
+Parity (Gate 2, copy of a real screen + camera project, 20 times): new player vs export 26.2 dB (old player 24.0 dB), 33.4 dB
+after a 3 px blur (layout, not scaler noise); the outliers are a wipe whose progress differs between both previews
+and export, and one screen frame export takes from a different source time.
+
+Speed ≠ 1 (in the worker, per run) and preview rates (in the worklet,
 on the mix) keep pitch with `WsolaStretcher`; `resample.ts` only converts sample rates.
 4K long-GOP originals in Full quality can hold the previous frame for up to ~0.2 s at a jump cut inside one file;
 Fast (preview copies) does not. Files WebCodecs cannot decode (ProRes, DNxHD…) get a preview copy whatever their

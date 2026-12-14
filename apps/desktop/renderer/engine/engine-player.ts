@@ -1,6 +1,8 @@
 import { CLOCK, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow } from "./contract";
 import { createRings, toSample, type MixRun, type MixerCommand } from "./audio-ring";
 import type { PlaybackState } from "../playback-transport";
+import type { Project } from "../../../../packages/project-core/index";
+import { LayerTableBuilder } from "./layer-table";
 
 /**
  * The editor's handle on the new player (main thread). Same surface as the old PlaybackTransport — start, tick,
@@ -17,7 +19,10 @@ export class EnginePlayer {
   private clockBuffer = new SharedArrayBuffer(CLOCK.SLOTS * 8);
   private clock = new Float64Array(this.clockBuffer);
   private model?: PlaybackModel;
-  private canvas?: HTMLCanvasElement;
+  private canvases: (HTMLCanvasElement | undefined)[] = [];
+  /** What the decoders depend on (sources, runs, bands) for the model sent last: layer-only edits keep them. */
+  private signature = "";
+  private table = new LayerTableBuilder((chunk) => this.send({ type: "layers", chunk }, [chunk.data.buffer]));
   private startId = 0;
   private latest?: EngineStats;
   private statsWaiters: ((s: EngineStats) => void)[] = [];
@@ -57,20 +62,35 @@ export class EnginePlayer {
     else if (e.type === "probe") this.probeRows.push(...e.rows);
     else if (e.type === "presented") this.onPresented?.(e.time);
   }
-  /** The stage canvas. A canvas can be handed over only once; a new element gets a new transfer. */
-  attach(canvas: HTMLCanvasElement) {
-    if (this.canvas === canvas) return;
-    this.canvas = canvas;
+  /** A band's canvas (0 = under everything). A canvas can be handed over only once; a new element gets a new transfer. */
+  attach(canvas: HTMLCanvasElement, band = 0) {
+    if (this.canvases[band] === canvas) return;
+    this.canvases[band] = canvas;
     const off = canvas.transferControlToOffscreen();
-    this.send({ type: "canvas", canvases: [off] }, [off]);
+    this.send({ type: "canvas", band, canvas: off }, [off]);
   }
   setSize(width: number, height: number) {
     this.send({ type: "size", width: Math.max(2, Math.round(width)), height: Math.max(2, Math.round(height)) });
   }
+  /** A new model. Sent on only when sources, runs or bands changed, so a crop, zoom or layout edit keeps the decoders. */
   setModel(model: PlaybackModel) {
+    const { key: _k, revision: _r, ...rest } = model;
+    const signature = JSON.stringify(rest);
+    if (signature === this.signature) return false;
+    this.signature = signature;
     this.model = model;
     this.send({ type: "model", model });
     this.sendRuns(model);
+    return true;
+  }
+  /** Rebuilds the layer table for `project` (where every picture goes), the part at `playhead` first. */
+  setLayers(project: Project, playhead: number, imageUrl: (assetId: string) => string) {
+    if (!this.model) return;
+    this.table.build(project, this.model.bands.flat(), playhead, imageUrl);
+  }
+  /** Paused: draw lane `laneId` with this record (a layer being dragged or cropped); null goes back to the table. */
+  override(laneId: string, record: Float32Array | null) {
+    this.send({ type: "override", laneId, record });
   }
   private sendRuns(model: PlaybackModel) {
     const sr = this.ctx.sampleRate;
@@ -150,6 +170,7 @@ export class EnginePlayer {
   get lastStats() { return this.latest; }
   dispose() {
     this.startId++;
+    this.table.dispose();
     this.send({ type: "dispose" });
     this.worker.terminate();
     void this.ctx.close();
