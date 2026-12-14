@@ -317,7 +317,7 @@ function present(now: number) {
       if (probe) {
         const lane = frames.findIndex((f) => f);
         const r = lane >= 0 && lane < (model.bands[0]?.length ?? 0) ? compositors[0]!.readFrameNumber(lane) : { n: -1, flash: false };
-        probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing });
+        probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing, late: performance.now() - now });
       }
     } else {
       const read = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))) : undefined, n = read?.n;
@@ -330,6 +330,10 @@ function present(now: number) {
     }
   } else if (playing) {
     s.repeated++;
+    // Hand the screen a frame on every refresh while playing, even an unchanged one (redrawn from the textures, no
+    // upload). A canvas that skips a refresh drops out of Chromium's frame timing: its next frame lands a refresh late
+    // and the one after replaces it before it is shown (1.5×: 1 frame in 8 never reached the screen).
+    if (lastDrawn.length) draw(lastDrawn.map((f) => (f ? "hold" : null)));
   }
   // Paused: the exact frame of every layer is on the stage (just drawn, or already there after a drag).
   if (!playing && !preparing && !scrubbing && landed !== seekId && complete && frames.every((f, i) => f === lastDrawn[i])) {

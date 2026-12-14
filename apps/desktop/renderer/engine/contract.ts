@@ -138,7 +138,8 @@ export const LAYER = {
 export type AudioRingBuffers = { meta: SharedArrayBuffer; data: SharedArrayBuffer[]; sampleRate: number; capacity: number };
 
 /** QA probe row: one presented frame. `wall` = epoch ms the frame is meant to be on screen. */
-export type ProbeRow = { t: number; n: number; flash: boolean; wall: number; playing: boolean };
+export type ProbeRow = { t: number; n: number; flash: boolean; wall: number; playing: boolean;
+  /** ms from the display frame's start to the end of this draw (probe only). */ late?: number };
 
 /** Engine worker → editor. */
 export type EngineEvent =
