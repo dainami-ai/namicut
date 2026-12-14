@@ -1327,7 +1327,12 @@ function App() {
   const [newPlayer, setNewPlayer] = useState(newPlayerEnabled);
   useEffect(() => { (window as any).__namiNewPlayer = (on: boolean) => { localStorage.setItem("newPlayer", String(on)); setNewPlayer(newPlayerEnabled()); return newPlayerEnabled(); }; }, []);
   const engine = useMemo(() => (newPlayer ? new EnginePlayer() : null), [newPlayer]);
-  useEffect(() => { (window as any).__namiEngine = engine; return () => engine?.dispose(); }, [engine]);
+  useEffect(() => {
+    (window as any).__namiEngine = engine;
+    // A video the decoder can't play (ProRes…) plays from its preview copy, made first, in Full too.
+    if (engine) engine.onUnsupported = (assetId) => void window.nami.call("previewRequire", { assetId }).catch(() => {});
+    return () => engine?.dispose();
+  }, [engine]);
   useEffect(() => {
     if (!engine || !previewProject) return;
     engine.setModel(playbackModel(previewProject, (id) => ({ url: previewURL(id), stillUrl: stillURL(id) })));

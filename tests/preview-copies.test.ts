@@ -225,3 +225,38 @@ test("stopping a hardware copy does not start a software copy in its place", asy
   const left = spawnSync("pgrep", ["-f", output]).stdout.toString().trim();
   assert.equal(left, "", "no encoder left running");
 });
+
+test("Full still makes copies preview can't play without (ProRes, or the decoder said no), first, even while playing", async () => {
+  const { dir, p, files } = fixture();
+  let project: Project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
+  project = apply(project, { type: "insert", assetId: "render", start: ticks(20) }, project.revision);
+  const { jobs, encode } = fakeEncoder();
+  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"), async f => (f.includes("render") ? "prores" : "h264"));
+  q.pause("playing", true);
+  q.sync(project, dir, async id => files[id]);
+  await new Promise(r => setTimeout(r, 30));
+  await settle(q);
+  assert.deepEqual(jobs.map(j => j.assetId), ["render"], "Full: only the ProRes video, whatever its size, while playing");
+  assert.equal(q.mustCopy("render"), true);
+  assert.deepEqual(q.wanted(project).map(a => a.id), ["render"], "Full rows: only the required copy");
+  // The decoder can't play the 4K camera (say HEVC on this Mac): it is made too, still in Full.
+  q.require("camera");
+  await new Promise(r => setTimeout(r, 30));
+  await settle(q);
+  assert.deepEqual(jobs.map(j => j.assetId), ["render", "camera"]);
+});
+
+test("required copies play in Full and never put the unplayable original on top", async () => {
+  const s = await import("../apps/desktop/renderer/preview-source");
+  s.setPreviewPlaying(false);
+  s.setPreviewQuality("full");
+  s.setPreviewRows([{ assetId: "pro", state: "ready", progress: 1, required: true }, { assetId: "cam", state: "ready", progress: 1 }]);
+  assert.equal(s.previewURL("pro"), "nami-media://preview/pro", "the copy plays in Full");
+  assert.equal(s.stillURL("pro"), undefined, "no original still: it can't be decoded");
+  assert.equal(s.previewURL("cam"), "nami-media://asset/cam", "other videos keep the original in Full");
+  s.setPreviewRows([{ assetId: "pro", state: "making", progress: 0.4, required: true }]);
+  assert.equal(s.previewURL("pro"), "nami-media://asset/pro", "no copy yet");
+  assert.equal(s.previewRequired("pro"), true);
+  s.setPreviewQuality("fast");
+  s.setPreviewRows([]);
+});

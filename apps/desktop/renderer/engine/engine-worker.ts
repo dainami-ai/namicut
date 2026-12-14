@@ -2,7 +2,7 @@
 import { CLOCK, LAYER, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
 import { Compositor, type DrawLayer } from "./compositor";
 import { LayerStore } from "./layer-store";
-import { frameCount, VideoSourceReader } from "./source-pool";
+import { frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
 import { lookahead, runSourceTime, type Segment } from "./scheduler";
 import { AudioFeeder } from "./audio-feeder";
 
@@ -19,6 +19,10 @@ const HORIZON = 1_000_000;
 const PRESENT_LEAD = 16_000;
 /** Paused: wait this long for every layer's frame before drawing what there is. */
 const COMPLETE_WAIT = 400;
+/** Dragging the playhead: no new position for this long = the pointer rests, decode the exact frame. */
+const SCRUB_REST = 120;
+/** Dragging: a nearest decoded frame this close (source µs) shows instead of asking for a keyframe. */
+const SCRUB_NEAR = 500_000;
 
 let model: PlaybackModel | null = null;
 /** One compositor per band canvas (bottom = 0). */
@@ -33,6 +37,16 @@ let dirty = false;
 let clock: Float64Array | null = null;
 let feeder: AudioFeeder | null = null;
 const readers = new Map<string, VideoSourceReader>();
+/** Paused on a preview copy: the original of each source, for one sharp exact frame (spec 4.6). */
+const stills = new Map<string, VideoSourceReader>();
+/** The paused time the stills were asked for (-1 none), and the seek whose still was reported. */
+let stillTarget = -1;
+let stillPosted = -1;
+/** Dragging the playhead: show the nearest frame at once, refine when the pointer rests. */
+let scrubbing = false;
+let lastSeekAt = 0;
+/** The last keyframe-only request while dragging (one in flight at a time, newest position wins). */
+let keyAsk = { at: 0, time: -1 };
 /** Lanes bottom to top and their runs. */
 let lanes: { id: string; runs: VideoRun[] }[] = [];
 let playing = false;
@@ -77,13 +91,18 @@ function setModel(next: PlaybackModel) {
   const ids = new Set(next.videoRuns.map((r) => r.sourceId));
   for (const [id, r] of readers) {
     const src = next.sources.find((x) => x.id === id);
-    if (!ids.has(id) || !src || src.url !== r.url) { r.dispose(); readers.delete(id); }
+    if (!ids.has(id) || !src || src.url !== r.url) { r.dispose(); readers.delete(id); errors.delete(id); }
   }
+  for (const [id, r] of stills) {
+    const src = next.sources.find((x) => x.id === id);
+    if (!ids.has(id) || src?.stillUrl !== r.url) { r.dispose(); stills.delete(id); }
+  }
+  stillTarget = -1;
   for (const id of ids) if (!readers.has(id)) {
     const src = next.sources.find((x) => x.id === id);
     if (!src) continue;
     const r = new VideoSourceReader(id, src.url, () => {});
-    r.ready.catch((e) => { if (!errors.has(id)) { errors.add(id); post({ type: "error", message: String(e?.message || e), sourceId: id }); } });
+    r.ready.catch((e) => { if (!errors.has(id)) { errors.add(id); post({ type: "error", message: String(e?.message || e), sourceId: id, unsupported: e instanceof UnsupportedSource }); } });
     readers.set(id, r);
   }
   const order = next.bands.flat();
@@ -97,7 +116,9 @@ function setModel(next: PlaybackModel) {
 /** Tell every reader what to decode next. `reset`: a jump, throw away what they hold. */
 function replan(time: number, reset: boolean) {
   if (!model) return;
-  const plan = lookahead(model.videoRuns, time, (playing || preparing ? HORIZON * rate : 300_000));
+  // Paused: only the runs at the playhead (each decodes on through its own run for frame steps); the run after
+  // the next cut would take the hardware decoder from the exact frame the user is waiting for.
+  const plan = lookahead(model.videoRuns, time, (playing || preparing ? HORIZON * rate : 1));
   for (const [id, r] of readers) {
     const segs: Segment[] = plan.get(id) ?? [];
     if (reset) r.reset(segs); else r.setPlan(segs);
@@ -105,15 +126,27 @@ function replan(time: number, reset: boolean) {
   lastPlan = performance.now();
 }
 
+type Layer = { frame: VideoFrame | null; fresh: boolean; wanted: boolean; reader?: VideoSourceReader; run?: VideoRun; src: number; still?: boolean; near?: boolean };
 function layersAt(time: number) {
-  const out: { frame: VideoFrame | null; fresh: boolean; wanted: boolean; reader?: VideoSourceReader; run?: VideoRun; src: number }[] = [];
+  const out: Layer[] = [];
+  const paused = !playing && !preparing;
   for (const lane of lanes) {
     const run = lane.runs.find((r) => time >= r.start && time < r.end);
     if (!run) { out.push({ frame: null, fresh: true, wanted: false, src: 0 }); continue; }
     const reader = readers.get(run.sourceId);
     const src = runSourceTime(run, time);
     const got = reader?.frameFor(run.id, src);
-    out.push({ frame: got?.held?.frame ?? null, fresh: !!got?.fresh, wanted: !!reader && !reader.error, reader, run, src });
+    const layer: Layer = { frame: got?.held?.frame ?? null, fresh: !!got?.fresh, wanted: !!reader && !reader.error, reader, run, src };
+    if (paused && !scrubbing && time === stillTarget) {
+      // The sharp original replaces the copy's frame once its exact frame is decoded.
+      const still = stills.get(run.sourceId)?.frameFor(run.id, src);
+      if (still?.held && still.fresh) Object.assign(layer, { frame: still.held.frame, fresh: true, still: true });
+    }
+    if (paused && scrubbing && reader && !(layer.frame && layer.fresh)) {
+      const near = reader.nearest(run.id, src);
+      if (near && Math.abs(near.timestamp - src) <= SCRUB_NEAR) Object.assign(layer, { frame: near.frame, near: true });
+    }
+    out.push(layer);
   }
   return out;
 }
@@ -176,10 +209,61 @@ function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
   });
 }
 
+/** Paused and the copy's frame is up: decode the one exact frame from each original (sharp still). */
+function planStills() {
+  if (!model || stillTarget === target) return;
+  stillTarget = target;
+  const want = new Map<string, Segment[]>();
+  for (const lane of lanes) {
+    const run = lane.runs.find((r) => target >= r.start && target < r.end);
+    const url = run && model.sources.find((x) => x.id === run.sourceId)?.stillUrl;
+    if (!run || !url) continue;
+    const src = runSourceTime(run, target);
+    const list = want.get(run.sourceId) ?? [];
+    list.push({ runId: run.id, sourceId: run.sourceId, from: src, to: src + 1, at: target, until: target + 1 });
+    want.set(run.sourceId, list);
+  }
+  for (const [id, segs] of want) {
+    let r = stills.get(id);
+    if (!r) { r = new VideoSourceReader(id, model.sources.find((x) => x.id === id)!.stillUrl!, () => {}); stills.set(id, r); }
+    r.reset(segs);
+  }
+  for (const [id, r] of stills) if (!want.has(id)) r.reset([]);
+}
+function dropStills() {
+  stillTarget = -1;
+  for (const r of stills.values()) r.reset([]);
+}
+
+/** Dragging: decode only the keyframe at each position, one request at a time, the newest position wins. */
+function askKeyframes(now: number) {
+  if (!model || keyAsk.time === target) return;
+  // The last keyframe is still decoding: let it land first (else every move would cancel the one before).
+  if (now - keyAsk.at < 150 && [...readers.values()].some((r) => r.busy)) return;
+  keyAsk = { at: now, time: target };
+  const plan = lookahead(model.videoRuns, target, 1);
+  for (const [id, r] of readers) r.reset((plan.get(id) ?? []).map((seg) => ({ ...seg, keyOnly: true })));
+  lastPlan = now;
+}
+
 function present(now: number) {
   if (!model || !compositors[0]) return;
   const time = Math.max(0, Math.min(model.duration - 1, playing ? clockTime(now) + PRESENT_LEAD * rate : target));
+  if (!playing && !preparing && scrubbing) {
+    if (now - lastSeekAt > SCRUB_REST) {
+      // The pointer rests: the exact frame.
+      scrubbing = false;
+      keyAsk = { at: 0, time: -1 };
+      targetSince = now;
+      const ready = layersAt(target).every((l) => !l.wanted || (l.frame && l.fresh));
+      replan(target, !ready);
+    } else {
+      const missing = layersAt(target).some((l) => l.wanted && !(l.frame && (l.fresh || l.near)));
+      if (missing) askKeyframes(now);
+    }
+  }
   if (playing && now - lastPlan > 100) replan(time, false);
+  if (playing) for (const r of readers.values()) r.showing(time);
   if (playing || preparing) feeder?.service(clock ? clock[CLOCK.position] || time : time);
   const layers = layersAt(time);
   sampleLayers(time, layers);
@@ -192,7 +276,7 @@ function present(now: number) {
   const moved = records.length !== lastRecords.length || records.some((v, k) => v !== lastRecords[k]);
   const changed = dirty || moved || frames.some((f, i) => f !== lastDrawn[i]) || frames.length !== lastDrawn.length;
   const complete = layers.every((l) => !l.wanted || (l.frame && (l.fresh || playing)));
-  if (changed && (playing || complete || now - targetSince > COMPLETE_WAIT)) {
+  if (changed && (playing || complete || scrubbing || now - targetSince > COMPLETE_WAIT)) {
     draw(frames);
     dirty = false;
     lastDrawn = frames;
@@ -213,17 +297,28 @@ function present(now: number) {
         const r = lane >= 0 && lane < (model.bands[0]?.length ?? 0) ? compositors[0]!.readFrameNumber(lane) : { n: -1, flash: false };
         probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing });
       }
-    } else if (landed !== seekId && complete) {
-      landed = seekId;
-      post({ type: "presented", time: target, key: model.key, playing: false });
+    } else {
+      const n = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))).n : undefined;
+      if (scrubbing) post({ type: "presented", time: target, key: model.key, playing: false, kind: "scrub", n });
+      if (layers.some((l) => l.still) && stillPosted !== seekId) {
+        stillPosted = seekId;
+        post({ type: "presented", time: target, key: model.key, playing: false, kind: "still", n });
+      }
     }
   } else if (playing) {
     s.repeated++;
+  }
+  // Paused: the exact frame of every layer is on the stage (just drawn, or already there after a drag).
+  if (!playing && !preparing && !scrubbing && landed !== seekId && complete && frames.every((f, i) => f === lastDrawn[i])) {
+    landed = seekId;
+    const n = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))).n : undefined;
+    post({ type: "presented", time: target, key: model.key, playing: false, kind: "exact", n });
   }
   if (playing) {
     for (const l of layers) if (l.reader && l.run) l.reader.release(l.run.id, l.src);
     post({ type: "presented", time: Math.round(time), key: model.key, playing: true });
   }
+  if (!playing && !preparing && !scrubbing && landed === seekId) planStills();
   s.framesHeld = frameCount.held;
   s.framesHeldMax = frameCount.max;
   if (probe && probeRows.length && now - lastProbeSend > 500) { post({ type: "probe", rows: probeRows }); probeRows = []; lastProbeSend = now; }
@@ -236,6 +331,8 @@ function loop(now: number) {
 
 async function prepare(time: number, r: number) {
   const id = ++preparing;
+  scrubbing = false;
+  dropStills();
   rate = r;
   target = time;
   feeder?.clear();
@@ -306,15 +403,20 @@ self.onmessage = (e: MessageEvent<EngineCommand>) => {
       if (playing) break;
       preparing = 0;
       const jump = Math.abs(m.time - target) > 1;
+      const now = performance.now();
+      if (!jump) { if (!scrubbing) replan(target, false); break; }
       target = m.time;
-      targetSince = performance.now();
+      targetSince = now;
       seekId++;
       s.seeks++;
-      // Ready already (a step inside what is decoded)? Else decode from the keyframe.
+      scrubbing = m.scrubbing;
+      lastSeekAt = now;
+      // Ready already (a step inside what is decoded)? Else decode from the keyframe; dragging: the keyframe only.
       const layers = layersAt(target);
       const ready = layers.every((l) => !l.wanted || (l.frame && l.fresh));
-      if (jump && !ready) replan(target, true);
-      else replan(target, false);
+      if (ready) replan(target, false);
+      else if (scrubbing) askKeyframes(now);
+      else replan(target, true);
       break;
     }
     case "stats":

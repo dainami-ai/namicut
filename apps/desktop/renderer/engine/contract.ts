@@ -141,10 +141,15 @@ export type ProbeRow = { t: number; n: number; flash: boolean; wall: number; pla
 /** Engine worker → editor. */
 export type EngineEvent =
   | { type: "prepared"; time: number; key: number }
-  /** Sent on every presented frame while playing, and once after each seek lands. */
-  | { type: "presented"; time: number; key: number; playing: boolean }
+  /**
+   * Sent on every presented frame while playing, and once after each seek lands. Paused: `kind` "exact" (the exact
+   * frame of every layer), "scrub" (the nearest ready frame while dragging), "still" (the sharp original on top).
+   * `n`: QA frame number read back (probe on).
+   */
+  | { type: "presented"; time: number; key: number; playing: boolean; kind?: "exact" | "scrub" | "still"; n?: number }
   | { type: "stats"; stats: EngineStats }
-  | { type: "error"; message: string; sourceId?: string }
+  /** `unsupported`: the decoder can't play this source; the editor switches it to its preview copy. */
+  | { type: "error"; message: string; sourceId?: string; unsupported?: boolean }
   | { type: "probe"; rows: ProbeRow[] };
 
 export type EngineStats = {

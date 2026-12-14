@@ -28,6 +28,9 @@ export class EnginePlayer {
   private statsWaiters: ((s: EngineStats) => void)[] = [];
   private rate = 1;
   private pausedAt = 0;
+  private lastSeek = { at: 0, time: -1 };
+  /** QA: every paused seek and when its frames reached the stage (performance.now ms; n = frame number read back). */
+  seekLog: { time: number; sent: number; scrubbing: boolean; exact?: number; n?: number; still?: number; stillN?: number; scrub?: number; scrubN?: number }[] = [];
   /** Smoothing of the worklet clock for the main thread (bursty writes). */
   private anchor = { time: 0, at: 0, raw: NaN };
   probeRows: ProbeRow[] = [];
@@ -35,6 +38,8 @@ export class EnginePlayer {
   /** QA: measured beep pitch (Hz) at the output. */
   pitches: number[] = [];
   onPresented?: (time: number) => void;
+  /** A source the decoder can't play (ProRes…): the editor makes and plays its preview copy instead. */
+  onUnsupported?: (assetId: string) => void;
   constructor(base = "./") {
     this.worker = new Worker(`${base}engine-worker.js`);
     this.worker.onmessage = (e: MessageEvent<EngineEvent>) => this.event(e.data);
@@ -58,9 +63,22 @@ export class EnginePlayer {
   private mixer(m: MixerCommand) { this.node?.port.postMessage(m); }
   private event(e: EngineEvent) {
     if (e.type === "stats") { this.latest = e.stats; for (const w of this.statsWaiters.splice(0)) w(e.stats); }
-    else if (e.type === "error") { console.warn("NAMI_ENGINE", e.message, e.sourceId ?? ""); if (!e.sourceId) this.error = e.message; }
+    else if (e.type === "error") {
+      console.warn("NAMI_ENGINE", e.message, e.sourceId ?? "");
+      if (!e.sourceId) this.error = e.message;
+      else if (e.unsupported) this.onUnsupported?.(this.model?.sources.find((s) => s.id === e.sourceId)?.assetId ?? e.sourceId);
+    }
     else if (e.type === "probe") this.probeRows.push(...e.rows);
-    else if (e.type === "presented") this.onPresented?.(e.time);
+    else if (e.type === "presented") {
+      if (!e.playing && e.kind) {
+        const now = performance.now();
+        const row = [...this.seekLog].reverse().find((r) => r.time === e.time);
+        if (row && e.kind === "exact" && row.exact === undefined) Object.assign(row, { exact: now, n: e.n });
+        else if (row && e.kind === "still" && row.still === undefined) Object.assign(row, { still: now, stillN: e.n });
+        else if (row && e.kind === "scrub" && row.scrub === undefined) Object.assign(row, { scrub: now, scrubN: e.n });
+      }
+      this.onPresented?.(e.time);
+    }
   }
   /** A band's canvas (0 = under everything). A canvas can be handed over only once; a new element gets a new transfer. */
   attach(canvas: HTMLCanvasElement, band = 0) {
@@ -99,10 +117,19 @@ export class EnginePlayer {
     }));
     this.mixer({ type: "runs", key: model.key, runs });
   }
-  /** Paused: show the frame at `time` (µs). */
-  seek(time: number) {
+  /**
+   * Paused: show the frame at `time` (µs). Positions coming faster than every 80 ms (dragging, held keys) are a
+   * scrub: the nearest ready frame shows at once and the exact one follows when they stop.
+   */
+  seek(time: number, o: { scrubbing?: boolean } = {}) {
+    time = Math.round(time);
     this.pausedAt = time;
-    this.send({ type: "seek", time: Math.round(time), exact: true, scrubbing: false });
+    const now = performance.now();
+    if (time === this.lastSeek.time && o.scrubbing === undefined) return void this.send({ type: "seek", time, exact: true, scrubbing: false });
+    const scrubbing = o.scrubbing ?? now - this.lastSeek.at < 80;
+    this.lastSeek = { at: now, time };
+    if (this.seekLog.length < 2000) this.seekLog.push({ time, sent: now, scrubbing });
+    this.send({ type: "seek", time, exact: !scrubbing, scrubbing });
   }
   /** Same call as PlaybackTransport.start: `position` in seconds. */
   start(position: number, rate: number, _now?: number) {

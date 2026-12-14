@@ -28,6 +28,8 @@ export type Segment = {
   at: number;
   /** Timeline µs where it stops. */
   until: number;
+  /** Decode only the keyframe at or before `from` (dragging the playhead: a picture right away). */
+  keyOnly?: boolean;
 };
 
 /** Source µs of a run at timeline `time`. */
@@ -54,15 +56,23 @@ export function lookahead(runs: readonly VideoRun[], time: number, horizon: numb
   return out;
 }
 
+/** Longest stretch of source (µs) a decoder may run through, decoding and throwing frames away, to reach the next
+ * segment instead of handing it to the next-cut decoder. Longer gaps are decoded ahead by that second decoder. */
+export const RUN_ON_MAX = 300_000;
+
 /**
- * Whether the decoder can run on from `fed` (source µs of the last packet given to it) to reach `from` without a
- * seek: the next segment starts ahead, and no closer keyframe than where we are.
+ * Whether the decoder that finishes `prev` can simply continue into `next` (same file): `next` starts ahead within
+ * RUN_ON_MAX, and its keyframe (`keyBefore`, source µs of the last keyframe at or before `next.from`) is not after
+ * `prev`'s end, so a seek would decode at least as much. Otherwise the next-cut decoder seeks to it early.
  */
-export function canRunOn(fed: number, keyBefore: number, from: number) {
-  return from >= fed && keyBefore <= fed;
+export function canRunOn(prev: { to: number }, next: { from: number }, keyBefore: number) {
+  return next.from >= prev.to && next.from - prev.to <= RUN_ON_MAX && keyBefore <= prev.to;
 }
 
 /** Frames each source keeps decoded at most: fewer for big pictures (GPU memory). */
 export function frameCap(width = 1920, height = 1080) {
   return width * height > 1920 * 1088 ? 10 : 16;
 }
+
+/** Decoded frames the next-cut decoder keeps ready for a run that is not showing yet (the first frames after the cut). */
+export const SPARE_FRAMES = 3;
