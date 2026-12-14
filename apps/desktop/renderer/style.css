@@ -1175,6 +1175,30 @@ button.export:hover:not(:disabled) {
   pointer-events: none;
   z-index: 5;
 }
+/* Moved by transform only (TimelinePlayhead): the left edge stays put, so moving it needs no layout. */
+.timeline-playhead {
+  left: 0;
+}
+/* A timecode that changes without layout (ClockDigits): fixed 1ch boxes, each digit a 0-9 strip moved by transform. */
+.clock-digits {
+  white-space: pre;
+}
+.clock-digit {
+  position: relative;
+  display: inline-block;
+}
+.clock-digit-size {
+  visibility: hidden;
+}
+.clock-digit-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.clock-digit-strip {
+  display: flex;
+  flex-direction: column;
+}
 .playhead > span {
   display: block;
   width: 9px;

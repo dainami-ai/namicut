@@ -7,7 +7,7 @@ import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
 import { audioRuns, PlaybackTransport, rollNudge } from "./playback-transport";
-import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect } from "./playback-clock";
+import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, ClockDigits } from "./playback-clock";
 import { cutTimes, cutAhead, preroll, runEnds, lastFrameBeforeOut, switchLead } from "./cut-sync";
 import {
   anchoredZoom,
@@ -182,6 +182,18 @@ const timecode = (t: number) => {
   const s = seconds(t);
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`;
 };
+/** The timeline playhead: moved by `transform` only (no layout), on every stored-time change (30 a second while
+ * playing, like the panels) and after renders (zoom, scroll). */
+function TimelinePlayhead({ clock, zoom, scrollLeft }: { clock: PlaybackClock; zoom: number; scrollLeft: number }) {
+  const el = useRef<HTMLDivElement>(null), last = useRef("");
+  const write = () => {
+    const value = `translateX(${Math.round((144 + seconds(clock.get()) * zoom - scrollLeft) * 100) / 100}px)`;
+    if (el.current && value !== last.current) el.current.style.transform = last.current = value;
+  };
+  useLayoutEffect(write);
+  useLayoutEffect(() => clock.subscribe(write));
+  return <div ref={el} className="playhead timeline-playhead"><span /></div>;
+}
 function canvasBackground(canvas: Project["canvas"]) {
   if (backgroundAsset(canvas))
     return `url("nami-media://asset/${encodeURIComponent(backgroundAsset(canvas)!)}")`;
@@ -2301,7 +2313,7 @@ function App() {
                     <Icon name={playing ? "pause" : "play"} />
                   </button>
                   <span>
-                    <LiveTime clock={clock}>{time => timecode(time)}</LiveTime> <i>/ {timecode(total)}</i>
+                    <ClockDigits clock={clock} text={timecode} /> <i>/ {timecode(total)}</i>
                   </span>
                 </div>
                 <select
@@ -3342,7 +3354,7 @@ function App() {
               </div>
             </div>}
             <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${PLAYHEAD_CLIP_LEFT}px)`, width: timelineViewportWidth}} aria-hidden="true">
-              <LiveTime clock={clock}>{time => <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>}</LiveTime>
+              <TimelinePlayhead clock={clock} zoom={zoom} scrollLeft={timelineScrollLeft} />
               {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineScrollLeft - 1}} />}
             </div>
             <AgentLightTimeline project={p} zoom={zoom} rows={state.agents} />
