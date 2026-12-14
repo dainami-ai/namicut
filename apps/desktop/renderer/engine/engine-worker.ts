@@ -19,6 +19,8 @@ const HORIZON = 1_000_000;
 const PRESENT_LEAD = 16_000;
 /** Paused: wait this long for every layer's frame before drawing what there is. */
 const COMPLETE_WAIT = 400;
+/** Paused edit: keep the old picture up this long at most while the new one is prepared. */
+const EDIT_WAIT = 1500;
 /** Dragging the playhead: no new position for this long = the pointer rests, decode the exact frame. */
 const SCRUB_REST = 120;
 /** Dragging: a nearest decoded frame this close (source µs) shows instead of asking for a keyframe. */
@@ -58,6 +60,12 @@ let targetSince = 0;
 let seekId = 0;
 let landed = -1;
 let lastPlan = 0;
+/**
+ * Paused edit (ChatCut's preparing → awaiting-frame → ready): when the model changed (0 = no edit waiting). Until
+ * every layer's new frame is decoded and the table part under the playhead is the new one, nothing is drawn, so the
+ * old picture stays on the canvas.
+ */
+let editSince = 0;
 let lastDrawn: (VideoFrame | ImageBitmap | null | "hold")[] = [];
 let records = new Float32Array(0);
 let lastRecords = new Float32Array(0);
@@ -66,7 +74,7 @@ let probe = false;
 let probeRows: ProbeRow[] = [];
 let lastProbeSend = 0;
 const errors = new Set<string>();
-const stats = () => ({ presented: 0, dropped: 0, repeated: 0, blank: 0, decodeMsAvg: 0, decodeMsMax: 0, queueDepthMin: Infinity, avOffsetMs: 0, framesHeld: 0, framesHeldMax: 0, underruns: 0, seeks: 0 });
+const stats = () => ({ presented: 0, dropped: 0, repeated: 0, blank: 0, decodeMsAvg: 0, decodeMsMax: 0, queueDepthMin: Infinity, avOffsetMs: 0, framesHeld: 0, framesHeldMax: 0, underruns: 0, seeks: 0, decoderResets: 0, pausedDraws: 0, pausedIncomplete: 0 });
 let s: EngineStats = stats();
 let avSum = 0;
 
@@ -110,7 +118,12 @@ function setModel(next: PlaybackModel) {
   for (const r of next.videoRuns) if (!order.includes(r.laneId) && !lanes.some((l) => l.id === r.laneId)) lanes.push({ id: r.laneId, runs: next.videoRuns.filter((x) => x.laneId === r.laneId) });
   const urls = new Map(next.sources.map((x) => [x.id, x.url]));
   feeder?.setModel(next.key, next.audioRuns, urls);
-  replan(playing ? clockTime(performance.now()) : target, true);
+  if (playing || preparing) return replan(clockTime(performance.now()), true);
+  // Paused: the frames already decoded are still the file's frames; when every layer at the playhead has its exact
+  // one, keep the decoders (a trim elsewhere, a move, a layout change), else decode from the keyframe.
+  editSince = performance.now();
+  const ready = layersAt(target).every((l) => !l.wanted || (l.frame && l.fresh));
+  replan(target, !ready);
 }
 
 /** Tell every reader what to decode next. `reset`: a jump, throw away what they hold. */
@@ -276,7 +289,14 @@ function present(now: number) {
   const moved = records.length !== lastRecords.length || records.some((v, k) => v !== lastRecords[k]);
   const changed = dirty || moved || frames.some((f, i) => f !== lastDrawn[i]) || frames.length !== lastDrawn.length;
   const complete = layers.every((l) => !l.wanted || (l.frame && (l.fresh || playing)));
-  if (changed && (playing || complete || scrubbing || now - targetSince > COMPLETE_WAIT)) {
+  const paused = !playing && !preparing;
+  // After an edit: wait for all new frames and the new table part; a seek or drag ends the wait.
+  if (editSince && (!paused || scrubbing || targetSince > editSince)) editSince = 0;
+  const editReady = !editSince || (complete && table.covers(time));
+  const late = editSince ? now - editSince > EDIT_WAIT : now - targetSince > COMPLETE_WAIT;
+  if (changed && (playing || (editReady && (complete || scrubbing)) || late)) {
+    if (paused) { s.pausedDraws++; if (!complete) s.pausedIncomplete++; }
+    editSince = 0;
     draw(frames);
     dirty = false;
     lastDrawn = frames;
@@ -298,7 +318,8 @@ function present(now: number) {
         probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing });
       }
     } else {
-      const n = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))).n : undefined;
+      const read = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))) : undefined, n = read?.n;
+      if (read) probeRows.push({ t: target, n: read.n, flash: read.flash, wall: performance.timeOrigin + now, playing: false });
       if (scrubbing) post({ type: "presented", time: target, key: model.key, playing: false, kind: "scrub", n });
       if (layers.some((l) => l.still) && stillPosted !== seekId) {
         stillPosted = seekId;
@@ -420,9 +441,10 @@ self.onmessage = (e: MessageEvent<EngineCommand>) => {
       break;
     }
     case "stats":
-      if (m.reset) { s = stats(); avSum = 0; frameCount.max = frameCount.held; frameCount.decodeMax = 0; frameCount.decodeMs = 0; frameCount.decoded = 0; if (clock) clock[CLOCK.underruns] = 0; }
+      if (m.reset) { s = stats(); avSum = 0; frameCount.resets = 0; frameCount.max = frameCount.held; frameCount.decodeMax = 0; frameCount.decodeMs = 0; frameCount.decoded = 0; if (clock) clock[CLOCK.underruns] = 0; }
       s.decodeMsAvg = frameCount.decoded ? frameCount.decodeMs / frameCount.decoded : 0;
       s.decodeMsMax = frameCount.decodeMax;
+      s.decoderResets = frameCount.resets;
       s.underruns = clock ? clock[CLOCK.underruns] : 0;
       post({ type: "stats", stats: { ...s, queueDepthMin: Number.isFinite(s.queueDepthMin) ? s.queueDepthMin : 0 } });
       break;

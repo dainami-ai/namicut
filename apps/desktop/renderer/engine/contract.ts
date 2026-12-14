@@ -164,6 +164,12 @@ export type EngineStats = {
   framesHeldMax: number;
   underruns: number;
   seeks: number;
+  /** Decoders thrown back to their last keyframe (a seek or an edit that moved what shows); edits of place only keep them. */
+  decoderResets: number;
+  /** Paused draws: after an edit, every draw waited for all of its new frames (0 = the stage never showed a part-ready picture). */
+  pausedDraws: number;
+  /** Paused draws that showed a layer without its frame (a hold or nothing) after waiting too long. */
+  pausedIncomplete: number;
   decodeMsAvg: number;
   decodeMsMax: number;
   queueDepthMin: number;

@@ -9,7 +9,7 @@ const FEED_PAST = 200_000;
 const IN_FLIGHT = 4;
 
 /** Decoded-frame counters shared by all sources (stats). */
-export const frameCount = { held: 0, max: 0, decodeMs: 0, decodeMax: 0, decoded: 0 };
+export const frameCount = { held: 0, max: 0, decodeMs: 0, decodeMax: 0, decoded: 0, resets: 0 };
 const track = (d: number) => { frameCount.held += d; frameCount.max = Math.max(frameCount.max, frameCount.held); };
 const close = (f: VideoFrame) => { f.close(); track(-1); };
 
@@ -155,6 +155,7 @@ export class VideoSourceReader {
       lane.tags.clear();
       lane.fedAt.clear();
       if (lane.decoder?.state === "configured") {
+        frameCount.resets++;
         lane.decoder.reset();
         lane.decoder.configure(this.config!);
       } else lane.decoder = undefined;
