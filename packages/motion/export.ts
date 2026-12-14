@@ -35,7 +35,7 @@ import {createHash} from "node:crypto";
 import { Project, Clip, duration, seconds, uid } from "../project-core/index";
 import { binary, confined, confinedMedia, run } from "../project-core/store";
 import { frameDocument } from "./index";
-import { exportFrameCount, frameTime } from "../project-core/frames";
+import { exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../project-core/frames";
 // A clip shows, at every moment, the newest source frame that has already started: the frame
 // the preview's <video> shows at the same source time. FFmpeg's seek instead starts at the first
 // frame at or after the seek point, so read the real frame times and start on the showing frame.
@@ -60,6 +60,10 @@ function sourceClock(file: string, signal?: AbortSignal) {
 export type SourceFrameIndex = Map<string, { from: number; to: number; starts: Promise<number[]> }[]>;
 /** How far past a block a shared read reaches (s), so the next blocks reuse it instead of probing again. */
 const INDEX_LOOKAHEAD = 30;
+/** How far past the asked end (s) packets are listed. Files with B-frames store frames out of order and the listing
+ * stops at the first stored packet past its end, so without this the last frames before the end are missing (the
+ * frame tool then started 2–3 frames early). */
+const REORDER_READ = 2;
 /** Frame start times (s, from the file start, sorted). With `index`, a window around `from`–`to` (plus a lookahead) is
  * read once and shared by the export's blocks. Never the whole file: an 11-minute 4K film in a cloud folder would be
  * downloaded in full to export 20 seconds of it. */
@@ -75,14 +79,14 @@ async function sourceFrameStarts(file: string, from: number, to: number, signal?
     // A window covers a block when it starts 2 s before it (the frame already showing) and reaches its end.
     const hit = windows.find((w) => w.from <= Math.max(0, from - 2) && w.to >= to);
     if (hit) return hit.starts;
-    const w = { from: Math.max(0, from - 2), to: to + INDEX_LOOKAHEAD, starts: read(`${origin / 1e6 + Math.max(0, from - 2)}%${origin / 1e6 + to + INDEX_LOOKAHEAD}`) };
+    const w = { from: Math.max(0, from - 2), to: to + INDEX_LOOKAHEAD, starts: read(`${origin / 1e6 + Math.max(0, from - 2)}%${origin / 1e6 + to + INDEX_LOOKAHEAD + REORDER_READ}`) };
     windows.push(w);
     w.starts.catch(() => { const i = windows.indexOf(w); if (i >= 0) windows.splice(i, 1); });
     return w.starts;
   }
   // Packets are listed from the interval start onward, so start 2 s early to include the frame
   // already showing at `from`. (A gap over 2 s between frames falls back to FFmpeg's own seek.)
-  return read(`${Math.max(0, origin / 1e6 + from - 2)}%${origin / 1e6 + to}`);
+  return read(`${Math.max(0, origin / 1e6 + from - 2)}%${origin / 1e6 + to + REORDER_READ}`);
 }
 /** A seek point (s) at or before `time` that FFmpeg can subtract from frame times without rounding. */
 async function exactSeek(file: string, time: number, signal?: AbortSignal) {
@@ -91,12 +95,12 @@ async function exactSeek(file: string, time: number, signal?: AbortSignal) {
   const at = Math.floor((origin + Math.round(time * 1e6)) / tick) * tick - origin;
   return Math.max(0, at) / 1e6;
 }
-/** Start time (s) of the source frame showing at `time`, tolerating microsecond rounding. */
+/** Start time (s) of the source frame showing at `time`: the preview's rule, slack included (SOURCE_FRAME_SLACK). */
 function showingFrame(starts: number[], time: number) {
   let lo = 0, hi = starts.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (starts[mid] <= time + 1e-6) lo = mid + 1;
+    if (starts[mid] <= time + SOURCE_FRAME_SLACK / 1e6) lo = mid + 1;
     else hi = mid;
   }
   return lo ? starts[lo - 1] : undefined;
@@ -459,8 +463,9 @@ export async function exportProject(
             videoRead = sourceAt(span.end) - seek + 0.001;
             videoTiming = (start, end) => {
               const at = sourceAt(start), shown = showingFrame(starts, at) ?? at;
-              // Keep frames from the one showing at the piece start; place each at its exact time.
-              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek})/${speed})/TB'`;
+              // Keep frames from the one showing at the piece start; place each where the preview first shows it,
+              // SOURCE_FRAME_SLACK before its exact time (a cut a hair before a frame line still shows that frame).
+              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek + SOURCE_FRAME_SLACK / 1e6})/${speed})/TB'`;
             };
           }
           const alpha = asset!.kind === "video" ? await alphaInputOptions(file) : [];

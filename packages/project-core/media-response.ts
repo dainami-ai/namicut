@@ -31,6 +31,8 @@ export async function mediaResponse(
       mime[path.extname(file).toLowerCase()] || "application/octet-stream",
     "Accept-Ranges": "bytes",
     "Access-Control-Allow-Origin": "*",
+    // Readable from a cross-origin-isolated page or worker too.
+    "Cross-Origin-Resource-Policy": "cross-origin",
     "Cache-Control": "no-store",
   };
   let start = 0,

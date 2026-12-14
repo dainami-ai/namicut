@@ -7,7 +7,7 @@ import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
 import { audioRuns, PlaybackTransport, rollNudge } from "./playback-transport";
-import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect } from "./playback-clock";
+import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, ClockDigits } from "./playback-clock";
 import { cutTimes, cutAhead, preroll, runEnds, lastFrameBeforeOut, switchLead } from "./cut-sync";
 import {
   anchoredZoom,
@@ -67,7 +67,11 @@ import {
 } from "../../../packages/project-core/captions";
 import { TranscriptionTools, useTranscriptionState } from "./transcription-ui";
 import { CanvasLayer, type LayerFrame } from "./canvas-tools";
-import { previewURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
+import { EngineCanvas } from "./engine/engine-canvas";
+import { EnginePlayer, engineUnsupported, newPlayerEnabled } from "./engine/engine-player";
+import { playbackBands, playbackModel } from "../../../packages/project-core/playback-model";
+import { cursorTrack } from "../../../packages/project-core/zooms";
+import { previewURL, stillURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
@@ -78,7 +82,7 @@ import {
   bladeTime,
   timelineToolShortcut,
 } from "../../../packages/project-core/layout-presets";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Project,
@@ -118,6 +122,7 @@ import { ReplaceSourceDialog } from "./replace-source-dialog";
 import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { COMPACT_TIMELINE, DEFAULT_SIZES, SIDE_MIN, TRANSCRIPT_MIN, dragTimeline, dragWidth, loadLayout, openSide, railClick, resetPanels, saveLayout, toggleBig, type PanelLayout, type Panels } from "./editor-layout";
 import { FullscreenControls, fullScreenIcon } from "./fullscreen-view";
+import { useViewerZoom } from "./viewer-zoom";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
@@ -177,6 +182,18 @@ const timecode = (t: number) => {
   const s = seconds(t);
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`;
 };
+/** The timeline playhead: moved by `transform` only (no layout), on every stored-time change (30 a second while
+ * playing, like the panels) and after renders (zoom, scroll). */
+function TimelinePlayhead({ clock, zoom, scrollLeft }: { clock: PlaybackClock; zoom: number; scrollLeft: number }) {
+  const el = useRef<HTMLDivElement>(null), last = useRef("");
+  const write = () => {
+    const value = `translateX(${Math.round((144 + seconds(clock.get()) * zoom - scrollLeft) * 100) / 100}px)`;
+    if (el.current && value !== last.current) el.current.style.transform = last.current = value;
+  };
+  useLayoutEffect(write);
+  useLayoutEffect(() => clock.subscribe(write));
+  return <div ref={el} className="playhead timeline-playhead"><span /></div>;
+}
 function canvasBackground(canvas: Project["canvas"]) {
   if (backgroundAsset(canvas))
     return `url("nami-media://asset/${encodeURIComponent(backgroundAsset(canvas)!)}")`;
@@ -508,6 +525,9 @@ function App() {
     return () => observer.disconnect();
   }, [home, overview]);
   const p = state.project;
+  // Pinch zoom in the preview: view only, off in full screen.
+  const viewerZoom = useViewerZoom({ well, view: wellSize, canvas: p?.canvas, projectId: p?.id,
+    enabled: !!p?.clips.length && !home && !overview && !record && !fullScreen });
   const previewProject = useMemo(() => p && paddingDraft !== null ? { ...p, layoutStyle: { ...p.layoutStyle, padding: paddingDraft } } : p, [p, paddingDraft]);
   const [changes, setChanges] = useState<ChangeEntry[]>([]);
   const projectIdRef = useRef<string | undefined>(undefined);
@@ -1315,6 +1335,40 @@ function App() {
   useEffect(()=>()=>audioPool.dispose(),[audioPool]);
   const transport=useMemo(()=>new PlaybackTransport(playbackRuns,assetId=>audioPool.create(previewURL(assetId)),media=>audioPool.release(media)),[audioPlanKey]);
   useEffect(() => () => transport.dispose(), [transport]);
+  // The player: one engine for picture and sound. View → "Use old player" (one release) goes back to the media tags.
+  const [newPlayer, setNewPlayer] = useState(newPlayerEnabled);
+  useEffect(() => {
+    const use = (e: Event) => {
+      const old = !!(e as CustomEvent<boolean>).detail;
+      localStorage.setItem("oldPlayer", String(old));
+      setNewPlayer(newPlayerEnabled());
+    };
+    window.addEventListener("namicut:old-player", use);
+    return () => window.removeEventListener("namicut:old-player", use);
+  }, []);
+  const { engine, unsupported } = useMemo(() => {
+    const why = newPlayer ? engineUnsupported() : "";
+    if (!newPlayer || why) return { engine: null, unsupported: why };
+    try { return { engine: new EnginePlayer(), unsupported: "" }; } catch (e) { return { engine: null, unsupported: String((e as Error)?.message || e) }; }
+  }, [newPlayer]);
+  const [engineError, setEngineError] = useState("");
+  const playerError = unsupported ? `Player could not start: ${unsupported}` : engineError;
+  useEffect(() => {
+    setEngineError(engine?.startError ?? "");
+    if (engine) engine.onStartError = (message) => { setEngineError(message); if (message) setPlaying(false); };
+    (window as any).__namiEngine = engine;
+    // A video the decoder can't play (ProRes…) plays from its preview copy, made first, in Full too.
+    if (engine) engine.onUnsupported = (assetId) => void window.nami.call("previewRequire", { assetId }).catch(() => {});
+    return () => engine?.dispose();
+  }, [engine]);
+  useEffect(() => {
+    if (!engine || !previewProject) return;
+    engine.setModel(playbackModel(previewProject, (id) => ({ url: previewURL(id), stillUrl: stillURL(id) })));
+    engine.setLayers(previewProject, now(), mediaURL);
+  }, [engine, previewProject, previewVersion]);
+  useEffect(() => { if (engine && !playing) engine.seek(now()); }, [engine, playing, p?.revision, previewVersion]);
+  useClockEffect(clock, (t) => { if (engine && !playingRef.current) engine.seek(t); });
+  const player = engine ?? transport;
   // Copies switch in only while paused; copy-making waits while the preview plays.
   const previewRunning = playing && !home && !overview;
   useEffect(() => {
@@ -1328,26 +1382,26 @@ function App() {
     return () => { delete (window as any).__namiPreviewOriginals; };
   }, []);
   useEffect(() => {
-    if (!playing || home || overview) {
-      transport.pause(); setPlaybackReady(false); clock.sync(null);
-      if (home || overview) setPlaying(false);
+    if (!playing || home || overview || playerError) {
+      player.pause(); setPlaybackReady(false); clock.sync(null);
+      if (home || overview || playerError) setPlaying(false);
       return;
     }
-    transport.start(seconds(now()), previewRate, performance.now());
+    player.start(seconds(now()), previewRate, performance.now());
     const generation=seekGeneration.current;
     let frame = 0, nextPaint = performance.now(), shown = now(), lastStep = performance.now();
     const smooth = new SmoothTime();
     function step() {
       if(generation!==seekGeneration.current)return;
       const now=performance.now();
-      const sound = ticks(transport.tick(now));
-      const running = transport.state === "playing";
+      const sound = ticks(player.tick(now));
+      const running = player.state === "playing";
       // The sound's position moves in uneven steps; the picture runs on evenly between them.
       const next = smooth.at(sound, now, running ? previewRate * 1000 : 0);
       // Videos steer to this, not to the painted time: that one is up to a frame and a half old.
       clock.sync({ time: next, at: now, rate: running ? previewRate * 1000 : 0 });
       setPlaybackReady(running);
-      if (transport.error) { setError(transport.error); setPlaying(false); return; }
+      if (player.error) { setError(player.error); setPlaying(false); return; }
       // Stop the picture in the same update as the last time, not one render later.
       if (next >= total) { setPlaybackReady(false); setTime(total); setPlaying(false); return; }
       const rangeEnd = reviewPlaybackEnd.current;
@@ -1370,8 +1424,8 @@ function App() {
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); transport.pause(); clock.sync(null); clock.paint(null); };
-  }, [playing, total, previewRate, transport, home, overview]);
+    return () => { cancelAnimationFrame(frame); player.pause(); clock.sync(null); clock.paint(null); };
+  }, [playing, total, previewRate, player, home, overview, playerError]);
   function scrollTimeline(left: number) {
     const el = horizontalScroll.current;
     const value = Math.max(0, Math.min(left, el ? el.scrollWidth - el.clientWidth : left));
@@ -1470,6 +1524,8 @@ function App() {
   }
   const seekRef = useRef(seek);
   seekRef.current = seek;
+  // QA: move the playhead from DevTools (µs), like a click on the timeline.
+  useEffect(() => { (window as any).__namiSeek = (t: number) => { seekRef.current(t); return true; }; return () => { delete (window as any).__namiSeek; }; }, []);
   const frameSteps = useMemo(() => new FrameSteps((flush) => requestAnimationFrame(flush), (t) => seekRef.current(t)), []);
   useClockEffect(clock, t => frameSteps.sync(t));
   useEffect(() => {
@@ -2175,7 +2231,7 @@ function App() {
               <div className={`preview-well ${review && right === "review" ? "review-open" : ""}`} ref={well}>
                 {p && !p.clips.length ? (
                   <div className="flow-empty"><button onClick={() => openRecord()}>◉ Record</button><button onClick={() => send("import", {revision:p.revision})}>＋ Import media</button><button onClick={() => showTab("page")}>Plan on Page</button></div>
-                ) : p ? (<LiveTime clock={clock}>{(time, playbackReady) =>
+                ) : p ? (<StageTime clock={clock} project={previewProject!} live={!!engine && playing}>{(time, playbackReady) =>
                   <div
                     className={`stage ${review ? "reviewing" : ""}`}
                     data-project-id={p.id} data-revision={p.revision} data-time={time} data-playing={playing}
@@ -2191,7 +2247,10 @@ function App() {
                       background: `${canvasBackground(evaluatedCanvas(p, time))} center / cover no-repeat`,
                     }}
                   >
+                    {engine && <EngineCanvas engine={engine} canvas={p.canvas} />}
                     <Preview
+                      engine={engine}
+                      stopped={!!playerError}
                       clock={clock}
                       cursorVersion={cursorVersion}
                       suspended={home || overview}
@@ -2214,7 +2273,7 @@ function App() {
                     />
                     <AgentLightPicture project={p} time={time} />
                   </div>
-                }</LiveTime>) : (
+                }</StageTime>) : (
                   <div className="welcome">
                     <img src="./brand-mark.svg" alt="" />
                     <span className="eyebrow">NAMICUT</span>
@@ -2236,6 +2295,8 @@ function App() {
                     <small>Your files stay in a folder you choose.</small>
                   </div>
                 )}
+                {viewerZoom.pill}
+                {p && p.clips.length > 0 && playerError && <div className="player-error" role="alert">{playerError}</div>}
                 {fullScreen && p && (
                   <FullscreenControls host={well.current} clock={clock} total={total} playing={playing} rate={previewRate} timecode={timecode}
                     onPlay={() => { if (now() >= total) setTime(0); setPlaying((v) => !v); }}
@@ -2270,7 +2331,7 @@ function App() {
                     <Icon name={playing ? "pause" : "play"} />
                   </button>
                   <span>
-                    <LiveTime clock={clock}>{time => timecode(time)}</LiveTime> <i>/ {timecode(total)}</i>
+                    <ClockDigits clock={clock} text={timecode} /> <i>/ {timecode(total)}</i>
                   </span>
                 </div>
                 <select
@@ -3311,7 +3372,7 @@ function App() {
               </div>
             </div>}
             <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${PLAYHEAD_CLIP_LEFT}px)`, width: timelineViewportWidth}} aria-hidden="true">
-              <LiveTime clock={clock}>{time => <div className="playhead" style={{left: 144 + seconds(time) * zoom - timelineScrollLeft}}><span /></div>}</LiveTime>
+              <TimelinePlayhead clock={clock} zoom={zoom} scrollLeft={timelineScrollLeft} />
               {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineScrollLeft - 1}} />}
             </div>
             <AgentLightTimeline project={p} zoom={zoom} rows={state.agents} />
@@ -3485,6 +3546,8 @@ function Field({
   );
 }
 function Preview({
+  engine = null,
+  stopped = false,
   clock,
   cursorVersion,
   suspended,
@@ -3498,6 +3561,10 @@ function Preview({
   disabled,
   patch,
 }: {
+  /** The new player draws the videos and images on its canvases: no media tags here. */
+  engine?: EnginePlayer | null;
+  /** "Player could not start" shows: no media tags either (the old player's videos would load under the line). */
+  stopped?: boolean;
   clock: PlaybackClock;
   cursorVersion: number;
   suspended: boolean;
@@ -3553,7 +3620,7 @@ function Preview({
   const baseClips = previewClips(project, time, experimentalMotionPlayer).filter(
     (c) => c.sourceStream !== "audio" && !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
   );
-  const warmVideos = upcomingVideoClips(project, time, runKeys);
+  const warmVideos = engine || stopped ? [] : upcomingVideoClips(project, time, runKeys);
 
   // During playback, if an incoming video clip at a real cut is not decoded yet, keep the outgoing
   // clip visible on its last frame until the incoming decoder has a frame ready at the right time.
@@ -3570,7 +3637,7 @@ function Preview({
       runKey: runKeys.get(original.id) ?? original.id,
     });
   }
-  if (!transportPlaying) {
+  if (!transportPlaying || engine) {
     heldByTrack.current.clear();
   } else {
     const now = performance.now();
@@ -3635,6 +3702,8 @@ function Preview({
   }
   const trackOrder = new Map(project.tracks.map((t, i) => [t.id, i]));
   const clipOrder = new Map(project.clips.map((c, i) => [c.id, i]));
+  // New player: media lanes above a graphics lane are drawn on a canvas of their own, above that lane.
+  const bands = useMemo(() => (engine ? playbackBands(project) : []), [engine, project]);
   const roleOrder = { held: 0, base: 1, upcoming: 2 } as const;
   // Lane, then the clip's place in the project: a graphic keeps its place when it turns held, because moving
   // its frame in the page would reload it.
@@ -3645,9 +3714,7 @@ function Preview({
       roleOrder[a.role] - roleOrder[b.role],
   );
 
-  return (
-    <>
-      {entries.map((entry) => {
+  const layers = entries.map((entry) => {
         const original = entry.clip;
         const evalTime = entry.role === "held" ? entry.holdTime : entry.role === "upcoming" ? original.start : time;
         const active = entry.role === "base" && time >= original.start && time < original.start + original.duration;
@@ -3686,6 +3753,11 @@ function Preview({
             : false;
           return { clip, time: t, hidden: !shows, warm };
         };
+        // The new player draws videos and images itself; the layer here keeps the handles and the cursor.
+        const engineDraws = !!engine && !m && (a?.kind === "video" || a?.kind === "image");
+        // The page still moves the cursor and device-frame chrome on this layer while playing.
+        const overlay = engineDraws && ((c.trackId === "video" && a?.kind === "video" && !!cursorTrack(a.id)) ||
+          (c.appearance?.shape !== "circle" && !!c.appearance?.frame && c.appearance.frame !== "none") || !!c.appearance?.padding);
         // An upcoming clip runs hidden through the last moments before its cut, so the cut is only a switch.
         const roll = entry.role === "upcoming" ? preroll(original, time, previewRate, transportPlaying) : null;
         const mediaTime = roll
@@ -3710,6 +3782,7 @@ function Preview({
             select={() => select(c.id)}
             patch={(v) => patch(c.id, v)}
             layoutControlled={!!layoutState && (c.trackId === "video" || c.trackId === "camera")}
+            engine={engineDraws ? { frozen: transportPlaying && !overlay, override: (record) => engine!.override(c.trackId, record) } : undefined}
             snaps={layoutState?.kind === "bubble" && !layoutState.gliding && c.trackId === "camera" ? bubbleSnaps(c.rect) : undefined}
           >
             {m ? (
@@ -3731,10 +3804,10 @@ function Preview({
                 time={seconds((time - c.start) * (c.speed ?? 1) + c.in)}
               />
             ) : a?.kind === "image" ? (
-              <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
+              engineDraws || stopped ? null : <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
             ) : a ? (
               <>
-                <Media
+                {!engine && !stopped && <Media
                   assetId={a.id}
                   time={mediaTime}
                   // Keep a layout-hidden active source advancing silently; paused
@@ -3748,13 +3821,23 @@ function Preview({
                   onReady={(ready) => onMediaReady(entry.runKey, ready)}
                   clip={{ ...c, muted: true }}
                   previewRate={previewRate}
-                />
-                {active && !waitingForHold && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} />}
+                />}
+                {active && !waitingForHold && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} clock={clock} timeAt={(playhead) => viewerTime(total, project.canvas.fps, playhead)} />}
               </>
             ) : null}
           </CanvasLayer>
         );
-      })}
+      });
+  // Each band's canvas goes before the first layer of its lowest lane (after the graphics below it).
+  for (let b = bands.length - 1; b >= 1; b--) {
+    const from = trackOrder.get(bands[b][0]) ?? 0;
+    let at = entries.findIndex((e) => (trackOrder.get(e.clip.trackId) ?? 0) >= from);
+    if (at < 0) at = layers.length;
+    layers.splice(at, 0, <EngineCanvas key={`engine-band-${b}`} engine={engine!} band={b} canvas={project.canvas} />);
+  }
+  return (
+    <>
+      {layers}
       {caption && (
         <div
           className="caption-preview"
@@ -3769,6 +3852,33 @@ function Preview({
       )}
     </>
   );
+}
+/**
+ * What is on the stage at `time`, as one string: which layers are mounted and showing, graphics warming up, the
+ * caption, the layout kind and the background section. Between two changes of it nothing on the stage needs React.
+ */
+const captionCache = new WeakMap<Project, ReturnType<typeof captionSegments>>();
+function stageKey(project: Project, playhead: number) {
+  const time = viewerTime(duration(project), project.canvas.fps, playhead);
+  let key = "";
+  for (const c of previewClips(project, time, experimentalMotionPlayer)) {
+    const on = time >= c.start && time < c.start + c.duration;
+    key += c.id + (on ? "+" : c.motionId && c.start > time && c.start - time <= MOTION_WARMUP_US ? "~" : "-");
+  }
+  let segments = captionCache.get(project);
+  if (!segments) captionCache.set(project, (segments = captionSegments(project)));
+  const caption = activeCaption(project, time, segments);
+  const layout = layoutStateAt(project, time);
+  return `${key}|${caption ? caption.start + caption.text : ""}|${layout ? layout.kind + layout.gliding : ""}|${evaluateLayout(project, playhead)?.id ?? ""}`;
+}
+/**
+ * Renders the stage. Paused (and with the old player): on every time change. New player playing: only when
+ * `stageKey` changes; the engine draws the picture and painters on the clock move the overlays in between.
+ */
+function StageTime({ clock, project, live, children }: { clock: PlaybackClock; project: Project; live: boolean; children: (time: number, ready: boolean) => React.ReactNode }) {
+  useClockValue<string | number>(clock, (t) => (live && project ? stageKey(project, t) : t));
+  const ready = useSyncExternalStore(clock.ready.subscribe, clock.ready.get);
+  return <>{children(clock.get(), ready)}</>;
 }
 /** Graphics warm up this long before they enter. */
 const MOTION_WARMUP_US = 2_000_000;

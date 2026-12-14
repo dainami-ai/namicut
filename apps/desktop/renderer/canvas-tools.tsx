@@ -9,7 +9,9 @@ import {
 import { frameHeightPx, frameSVG } from "../../../packages/project-core/visuals";
 import "./appearance.css";
 import { usePainter, writeStyle, type PlaybackClock } from "./playback-clock";
-import { layerBox, paintLayer, type LayerFrame } from "./layer-paint";
+import { layerBox, layerFrame, paintLayer, type LayerFrame } from "./layer-paint";
+import { writeRecord } from "./engine/layer-table";
+import { LAYER } from "./engine/contract";
 export type { LayerFrame } from "./layer-paint";
 
 export function CanvasLayer({
@@ -28,6 +30,7 @@ export function CanvasLayer({
   snaps,
   clock,
   at,
+  engine,
 }: {
   clip: Clip;
   asset?: Project["assets"][number];
@@ -50,6 +53,11 @@ export function CanvasLayer({
   clock?: PlaybackClock;
   /** The clip, its time and visibility at a playhead time. Without it: the props. */
   at?: (time: number) => LayerFrame;
+  /**
+   * The new player draws this layer's picture. `frozen`: playing, nothing inside follows the picture, so the
+   * page is left alone (no style writes per frame). `override`: a drag or crop drawn by the player while paused.
+   */
+  engine?: { frozen: boolean; override: (record: Float32Array | null) => void };
 }) {
   const ref = useRef<HTMLDivElement>(null),
     cleanup = useRef<(() => void) | null>(null);
@@ -114,6 +122,8 @@ export function CanvasLayer({
     return () => window.removeEventListener("namicut:crop", start);
   }, [clip.id]);
   const { rect, crop, aw, ah, rw, rh, geometry, scale } = layerBox(clip, asset, canvas, draft, cropping);
+  // Device frames and padding keep their page chrome; the new player draws plain shapes, shadow and stroke itself.
+  const chrome = (clip.appearance?.shape !== "circle" && !!clip.appearance?.frame && clip.appearance.frame !== "none") || !!clip.appearance?.padding;
   // Everything that moves with time (place, zoom, punch, transition, which clip shows) is painted straight onto
   // the page on every screen frame while playing, never through a render: see paintLayer.
   const outer = useRef(new Map<string, string>()), frameBox = useRef<HTMLDivElement>(null), frameStyle = useRef(new Map<string, string>()),
@@ -121,15 +131,29 @@ export function CanvasLayer({
     imageBox = useRef<HTMLDivElement>(null), imageStyle = useRef(new Map<string, string>()),
     punchBox = useRef<HTMLDivElement>(null), punchStyle = useRef(new Map<string, string>());
   usePainter(clock, (playhead) => {
+    if (engine?.frozen) return;
     const frame = at ? at(playhead) : { clip, time, hidden: !!hidden, warm };
-    const look = paintLayer(frame, asset, canvas, draft, cropping);
+    const look = paintLayer(frame, asset, canvas, draft, cropping, !!engine);
     writeStyle(ref.current, look.outer, outer.current);
-    if (ref.current) ref.current.ariaHidden = frame.hidden ? "true" : null;
+    const ariaHidden = frame.hidden ? "true" : null;
+    if (ref.current && ref.current.ariaHidden !== ariaHidden) ref.current.ariaHidden = ariaHidden;
     writeStyle(frameBox.current, look.frame, frameStyle.current);
     writeStyle(contentBox.current, look.content, contentStyle.current);
     writeStyle(imageBox.current, look.image, imageStyle.current);
     writeStyle(punchBox.current, look.punch, punchStyle.current);
   });
+  // The new player shows a drag or crop as it happens (the table only has saved edits).
+  const overrideTo = engine?.override;
+  const live = !!engine && (!!draft || cropping);
+  useEffect(() => {
+    if (!overrideTo || !live) return;
+    const frame = at ? at(clock ? clock.shown() : time) : { clip, time, hidden: !!hidden, warm };
+    const g = layerFrame({ ...frame, hidden: false }, asset, canvas, draft, cropping);
+    const record = new Float32Array(LAYER.STRIDE);
+    writeRecord(record, 0, 1, g, 0);
+    overrideTo(record);
+  });
+  useEffect(() => { if (overrideTo && !live) overrideTo(null); }, [live]);
   function start(e: React.MouseEvent, handle: string) {
     if (disabled || e.button !== 0) return;
     if (layoutControlled && !snaps && !cropping) {
@@ -339,7 +363,7 @@ export function CanvasLayer({
           )}
         </div>
       </div>
-      {!cropping && (
+      {!cropping && (!engine || chrome) && (
         <div
           className="device-frame-art"
           style={{

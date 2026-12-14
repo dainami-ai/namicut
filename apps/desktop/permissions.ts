@@ -7,14 +7,15 @@ export function allowPagePermission(permission: string) {
   return permission === "fullscreen";
 }
 
-export type MenuItem = { role?: string; label?: string; accelerator?: string; registerAccelerator?: boolean; type?: "separator"; submenu?: MenuItem[]; click?: () => void };
+export type MenuItem = { id?: string; role?: string; label?: string; accelerator?: string; registerAccelerator?: boolean; type?: "separator" | "checkbox"; checked?: boolean; submenu?: MenuItem[]; click?: (item: { checked?: boolean }) => void };
 
 /**
  * The app menu: Electron's default menu, except View's "Toggle Full Screen" (⌃⌘F) becomes "Full screen video".
  * The key reaches the page (registerAccelerator: false) so the editor can open full screen from a real key press.
- * The green window button still makes the window full screen.
+ * The green window button still makes the window full screen. View → "Use old player" (next to the developer
+ * tools, kept for one release) switches the preview back to the media-tag player.
  */
-export function appMenuTemplate(name: string, fullScreenVideo: () => void, isMac = process.platform === "darwin"): MenuItem[] {
+export function appMenuTemplate(name: string, fullScreenVideo: () => void, isMac = process.platform === "darwin", oldPlayer: (on: boolean) => void = () => {}): MenuItem[] {
   return [
     ...(isMac ? [{ label: name, role: "appMenu" }] : []),
     { role: "fileMenu" },
@@ -25,6 +26,7 @@ export function appMenuTemplate(name: string, fullScreenVideo: () => void, isMac
         { role: "reload" },
         { role: "forceReload" },
         { role: "toggleDevTools" },
+        { id: "old-player", label: "Use old player", type: "checkbox", checked: false, click: (item) => oldPlayer(!!item.checked) },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },

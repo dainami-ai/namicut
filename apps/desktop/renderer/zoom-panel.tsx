@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { usePainter, writeStyle, type PlaybackClock } from "./playback-clock";
 import { seconds, ticks, type Command, type Clip, type Project } from "../../../packages/project-core/index";
 import {
   cursorTrack, levelLabel, screenClipAt, toSource, timelineCursor, zoomBadge, zoomPieces, zoomStyleOf, setCursorTrack,
@@ -73,29 +74,63 @@ function ringURL(u: number) {
   }
   return url;
 }
-/** The redrawn cursor over a screen clip's whole picture (zooms and crops apply to it like pixels). */
-export function CursorOverlay({ project, clip, time }: { project: Project; clip: Clip; time: number }) {
+/** Rings drawn at once at most (a fast double click shows two or three). */
+const RING_POOL = 4;
+/**
+ * The redrawn cursor over a screen clip's whole picture (zooms and crops apply to it like pixels). Its pictures keep
+ * a fixed size; every frame only their `transform` and `opacity` change (a translate in % of their own size, so
+ * nothing is measured), painted from the clock while playing, never through a render.
+ */
+export function CursorOverlay({ project, clip, time, clock, timeAt }: {
+  project: Project; clip: Clip; time: number;
+  /** With `timeAt`: follow this clock on every paint (playing). */
+  clock?: PlaybackClock; timeAt?: (playhead: number) => number;
+}) {
   const track = cursorTrack(clip.assetId);
-  const frame = track ? timelineCursor(project, clip, time) : null;
-  if (!track || !frame) return null;
-  const size = cursorStyleOf(project).size, pt = track.pt;
-  const pic = cursorPicture(track.assetId, frame.cursor), k = (size / 32) * frame.scale;
-  const w = pic.box.w * k, h = pic.box.h * k;
-  const ringSide = (size * 100) / 46;
+  const root = useRef<HTMLDivElement>(null);
+  const last = useRef<Map<string, string>[]>([]);
+  usePainter(clock, (playhead) => {
+    const el = root.current;
+    if (!el || !track) return;
+    paintCursor(el, last.current, project, clip, clock && timeAt ? timeAt(playhead) : time);
+  });
+  if (!track) return null;
   return (
-    <div className="cursor-overlay" aria-hidden="true">
-      {frame.rings.map((r, i) => (
-        <img key={i} className="cursor-ring" src={ringURL(r.u)} style={{
-          left: `${(r.x - ringSide / 2 / pt.w) * 100}%`, top: `${(r.y - ringSide / 2 / pt.h) * 100}%`,
-          width: `${(ringSide / pt.w) * 100}%`, height: `${(ringSide / pt.h) * 100}%`,
-        }} />
-      ))}
-      {frame.opacity > 0 && <img className="cursor-pointer" src={pic.src} style={{
-        left: `${(frame.x - (pic.hotspot.x * k) / pt.w) * 100}%`, top: `${(frame.y - (pic.hotspot.y * k) / pt.h) * 100}%`,
-        width: `${(w / pt.w) * 100}%`, height: `${(h / pt.h) * 100}%`, opacity: frame.opacity,
-      }} />}
+    <div ref={root} className="cursor-overlay" aria-hidden="true">
+      {Array.from({ length: RING_POOL }, (_, i) => <img key={i} className="cursor-ring" alt="" style={{ left: 0, top: 0, opacity: 0, transformOrigin: "0 0" }} />)}
+      <img className="cursor-pointer" alt="" style={{ left: 0, top: 0, opacity: 0, transformOrigin: "0 0" }} />
     </div>
   );
+}
+function paintCursor(el: HTMLDivElement, last: Map<string, string>[], project: Project, clip: Clip, time: number) {
+  const track = cursorTrack(clip.assetId)!;
+  const frame = timelineCursor(project, clip, time);
+  const imgs = el.children as HTMLCollectionOf<HTMLImageElement>;
+  const write = (i: number, src: string | null, style: Record<string, string>) => {
+    const img = imgs[i];
+    if (!img) return;
+    const seen = (last[i] ??= new Map());
+    if (src !== null && seen.get("src") !== src) { seen.set("src", src); img.src = src; }
+    writeStyle(img, style, seen);
+  };
+  const size = cursorStyleOf(project).size, pt = track.pt;
+  const ringSide = (size * 100) / 46, rw = ringSide / pt.w, rh = ringSide / pt.h;
+  for (let i = 0; i < RING_POOL; i++) {
+    const r = frame?.rings[i];
+    if (!r) { write(i, null, { opacity: "0" }); continue; }
+    write(i, ringURL(r.u), {
+      width: `${rw * 100}%`, height: `${rh * 100}%`, opacity: "1",
+      transform: `translate(${((r.x - rw / 2) / rw) * 100}%, ${((r.y - rh / 2) / rh) * 100}%)`,
+    });
+  }
+  if (!frame || frame.opacity <= 0) return write(RING_POOL, null, { opacity: "0" });
+  const pic = cursorPicture(track.assetId, frame.cursor), base = size / 32;
+  const w = (pic.box.w * base) / pt.w, h = (pic.box.h * base) / pt.h, k = base * frame.scale;
+  const left = frame.x - (pic.hotspot.x * k) / pt.w, top = frame.y - (pic.hotspot.y * k) / pt.h;
+  write(RING_POOL, pic.src, {
+    width: `${w * 100}%`, height: `${h * 100}%`, opacity: String(frame.opacity),
+    transform: `translate(${(left / w) * 100}%, ${(top / h) * 100}%) scale(${frame.scale})`,
+  });
 }
 
 // ---- Panel ----

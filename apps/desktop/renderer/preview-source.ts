@@ -6,7 +6,8 @@ import { useSyncExternalStore } from "react";
  * use the same choice.
  */
 export type PreviewQuality = "fast" | "full";
-export type PreviewRow = { assetId: string; state: "waiting" | "making" | "ready" | "failed"; progress: number; error?: string };
+/** `required`: the preview's decoder can't play the original, so the copy plays in Full too. */
+export type PreviewRow = { assetId: string; state: "waiting" | "making" | "ready" | "failed"; progress: number; error?: string; required?: boolean };
 
 const KEY = "previewQuality";
 let quality: PreviewQuality = readQuality();
@@ -15,6 +16,7 @@ let paused = false;
 let playing = false;
 let originals = false;
 let copies = new Set<string>();
+let required = new Set<string>();
 let version = 0;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
@@ -29,9 +31,12 @@ function readQuality(): PreviewQuality {
 }
 function commit() {
   if (playing) return;
-  const next = new Set(quality === "fast" && !originals ? rows.filter((r) => r.state === "ready").map((r) => r.assetId) : []);
-  if (next.size === copies.size && [...next].every((id) => copies.has(id))) return;
+  const all = quality === "fast" && !originals;
+  const next = new Set(rows.filter((r) => r.state === "ready" && (all || r.required)).map((r) => r.assetId));
+  const must = new Set(rows.filter((r) => r.required).map((r) => r.assetId));
+  if (next.size === copies.size && [...next].every((id) => copies.has(id)) && must.size === required.size && [...must].every((id) => required.has(id))) return;
   copies = next;
+  required = must;
   version++;
 }
 
@@ -101,8 +106,10 @@ export function usePreviewSummary() {
  * dragging the playhead) the copy underneath shows, so there is never an empty picture.
  */
 export function stillURL(assetId: string) {
-  return copies.has(assetId) ? `nami-media://asset/${encodeURIComponent(assetId)}` : undefined;
+  return copies.has(assetId) && !required.has(assetId) ? `nami-media://asset/${encodeURIComponent(assetId)}` : undefined;
 }
+/** The original can't be played here: its copy plays, or nothing until the copy is ready. */
+export const previewRequired = (assetId: string) => required.has(assetId);
 export function usePreviewStill(assetId: string) {
   return useSyncExternalStore(subscribe, () => stillURL(assetId));
 }

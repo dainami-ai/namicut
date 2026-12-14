@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 /** One value kept outside React state. Whoever subscribes is told when it changes; nobody else renders. */
 export class LiveValue<T> {
@@ -170,4 +170,36 @@ export function useClockEffect(clock: PlaybackClock, effect: (time: number) => v
   const latest = useRef(effect);
   latest.current = effect;
   useEffect(() => clock.subscribe(() => latest.current(clock.get())), [clock]);
+}
+
+const digitShape = (text: string) => text.replace(/\d/g, "0");
+const DIGITS = "0123456789".split("").map((d) => createElement("span", { key: d }, d));
+/**
+ * Text that follows the clock (a timecode) without a layout per tick: one fixed box per character, and each digit
+ * is a 0–9 strip moved by `transform`. It renders again only when the text's shape (length, separators) changes.
+ * Updates on every stored-time change, like `LiveTime`.
+ */
+export function ClockDigits({ clock, text }: { clock: PlaybackClock; text: (time: number) => string }) {
+  const latest = useRef(text);
+  latest.current = text;
+  const [shape, setShape] = useState(() => digitShape(text(clock.get())));
+  const box = useRef<HTMLSpanElement>(null);
+  const shown = useRef<string[]>([]);
+  const write = () => {
+    const value = latest.current(clock.get()), el = box.current;
+    if (!el) return;
+    if (digitShape(value) !== shape) return setShape(digitShape(value));
+    for (let i = 0; i < value.length; i++) {
+      const strip = el.children[i]?.lastElementChild?.firstElementChild as HTMLElement | null;
+      if (!strip || shown.current[i] === value[i]) continue;
+      shown.current[i] = value[i];
+      strip.style.transform = `translateY(${-10 * Number(value[i])}%)`;
+    }
+  };
+  useLayoutEffect(() => { shown.current = []; write(); });
+  useLayoutEffect(() => clock.subscribe(write));
+  return createElement("span", { ref: box, className: "clock-digits" },
+    [...shape].map((c, i) => c === "0"
+      ? createElement("span", { key: i, className: "clock-digit" }, createElement("span", { className: "clock-digit-size" }, "0"), createElement("span", { className: "clock-digit-clip", "aria-hidden": true }, createElement("span", { className: "clock-digit-strip" }, DIGITS)))
+      : createElement("span", { key: i }, c)));
 }

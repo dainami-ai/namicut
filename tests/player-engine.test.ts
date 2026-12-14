@@ -1,0 +1,237 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createProject, fullRect, ticks, uid, type Clip, type Project } from "../packages/project-core/index";
+import { playbackModel, playbackAudioRuns, playbackBands, laneSegments, laneLayers } from "../packages/project-core/playback-model";
+import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
+import { LAYER } from "../apps/desktop/renderer/engine/contract";
+import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
+import { pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX } from "../apps/desktop/renderer/engine/scheduler";
+import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
+import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
+
+const clip = (v: Partial<Clip> & Pick<Clip, "assetId" | "start" | "in" | "duration">): Clip => ({
+  id: uid(), trackId: "video", name: "c", rect: fullRect(), fit: "contain", volume: 1, muted: false, ...v,
+});
+function project(): Project {
+  const p = createProject();
+  p.assets.push({ id: "talk", name: "t", path: "media/t.mp4", kind: "video", duration: ticks(60), width: 1920, height: 1080, hasAudio: true });
+  p.assets.push({ id: "cam", name: "c", path: "media/c.mp4", kind: "video", duration: ticks(60), width: 3840, height: 2160, hasAudio: false });
+  return p;
+}
+const url = (id: string) => ({ url: `nami-media://asset/${id}` });
+
+test("playback model: one source per file, split runs merged, jumps kept, µs everywhere", () => {
+  const p = project();
+  p.clips = [
+    clip({ assetId: "talk", start: 0, in: 0, duration: ticks(2) }),
+    clip({ assetId: "talk", start: ticks(2), in: ticks(2), duration: ticks(1) }), // continues
+    clip({ assetId: "talk", start: ticks(3), in: ticks(10), duration: ticks(1) }), // jump cut in the same file
+    clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(4) }),
+  ];
+  const m = playbackModel(p, url);
+  assert.deepEqual(m.sources.map((s) => s.id).sort(), ["cam", "talk"]);
+  const screen = m.videoRuns.filter((r) => r.laneId === "video");
+  assert.deepEqual(screen.map((r) => [r.start, r.end, r.in]), [[0, ticks(3), 0], [ticks(3), ticks(4), ticks(10)]]);
+  assert.equal(m.videoRuns.filter((r) => r.laneId === "camera").length, 1);
+  // Sound: the camera file has none; the talk runs merge the same way, in µs.
+  assert.deepEqual(m.audioRuns.map((r) => [r.start, r.end, r.in]), [[0, ticks(3), 0], [ticks(3), ticks(4), ticks(10)]]);
+  assert.ok(Number.isInteger(m.duration) && m.duration === ticks(4));
+});
+
+test("playback model: hidden lanes draw nothing; muted clips and fades split sound runs", () => {
+  const p = project();
+  p.tracks.find((t) => t.id === "camera")!.hidden = true;
+  p.clips = [
+    clip({ assetId: "talk", start: 0, in: 0, duration: ticks(2) }),
+    clip({ assetId: "talk", start: ticks(2), in: ticks(2), duration: ticks(2), fadeIn: ticks(0.5) }),
+    clip({ assetId: "talk", start: ticks(4), in: ticks(4), duration: ticks(1), muted: true }),
+    clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(4) }),
+  ];
+  const m = playbackModel(p, url);
+  assert.ok(!m.videoRuns.some((r) => r.laneId === "camera"));
+  const sound = playbackAudioRuns(p);
+  assert.equal(sound.length, 2);
+  assert.equal(sound[1].fadeIn, 0.5);
+});
+
+test("bands: a graphics lane between media lanes starts a new canvas band", () => {
+  const p = project();
+  p.tracks = [{ id: "video", name: "S", kind: "video" }, { id: "motion", name: "G", kind: "motion" }, { id: "camera", name: "C", kind: "video" }];
+  p.clips = [clip({ assetId: "talk", start: 0, in: 0, duration: ticks(1) }), clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(1) }),
+    { ...clip({ assetId: undefined as unknown as string, start: 0, in: 0, duration: ticks(1) }), assetId: undefined, motionId: "m1", trackId: "motion" }];
+  assert.deepEqual(playbackBands(p), [["video"], ["camera"]]);
+  p.clips = p.clips.filter((c) => !c.motionId);
+  assert.deepEqual(playbackBands(p), [["video", "camera"]]);
+});
+
+test("frame pick: the last frame at or before the time, variable frame rate safe", () => {
+  const frames = [0, 33_333, 50_000, 120_000, 121_000].map((timestamp) => ({ timestamp }));
+  assert.equal(pickFrame(frames, 0), 0);
+  assert.equal(pickFrame(frames, 49_000), 1);
+  assert.equal(pickFrame(frames, 49_999), 2); // µs rounding: 50 000 counts as at 49 999
+  assert.equal(pickFrame(frames, 119_999), 3); // within rounding slack of 120 000
+  assert.equal(pickFrame(frames, 119_000), 2); // VFR: a long-held frame stays
+  assert.equal(pickFrame(frames, 10_000_000), 4);
+  assert.equal(pickFrame([{ timestamp: 5000 }], 0), -1);
+});
+
+test("look-ahead crosses cuts: the clip after the next cut is in the plan, per source", () => {
+  const runs = [
+    { id: "a", laneId: "video", sourceId: "talk", start: 0, end: 500_000, in: 1_000_000, speed: 1 },
+    { id: "b", laneId: "video", sourceId: "talk", start: 500_000, end: 700_000, in: 9_000_000, speed: 1 },
+    { id: "c", laneId: "video", sourceId: "other", start: 700_000, end: 2_000_000, in: 0, speed: 2 },
+    { id: "d", laneId: "video", sourceId: "talk", start: 2_000_000, end: 3_000_000, in: 0, speed: 1 },
+  ];
+  const plan = lookahead(runs, 400_000, 1_000_000);
+  assert.deepEqual(plan.get("talk")!.map((s) => [s.runId, s.from, s.to]), [["a", 1_400_000, 1_500_000], ["b", 9_000_000, 9_200_000]]);
+  assert.deepEqual(plan.get("other")!.map((s) => [s.runId, s.from, s.to]), [["c", 0, 2_600_000]]);
+  assert.equal(plan.get("talk")!.some((s) => s.runId === "d"), false);
+  assert.ok(frameCap(3840, 2160) < frameCap(1920, 1080));
+});
+
+test("sample-rate converter keeps time: output ≈ input / ratio, no gap across pushes", () => {
+  const st = new LinearResampler(2, 48000);
+  st.setRate(1.5);
+  let out = 0;
+  const buf = [new Float32Array(128), new Float32Array(128)];
+  for (let i = 0; i < 300; i++) {
+    st.push([new Float32Array(480).fill(0.5), new Float32Array(480).fill(0.5)]);
+    let n;
+    while ((n = st.pull(buf)) > 0) { out += n; assert.ok(buf[0].subarray(0, n).every((v) => Math.abs(v - 0.5) < 1e-6)); if (n < 128) break; }
+  }
+  assert.ok(Math.abs(out - (300 * 480) / 1.5) < 4, String(out));
+});
+
+test("mixer gain: volume, fades and gain envelopes, the same math as export", () => {
+  const sr = 48000;
+  const run = { index: 0, start: toSample(1_000_000, sr), end: toSample(5_000_000, sr), volume: 0.8, fadeIn: 1, fadeOut: 2 };
+  assert.equal(mixGain(run, run.start, sr), 0);
+  assert.ok(Math.abs(mixGain(run, run.start + sr / 2, sr) - 0.4) < 1e-9);
+  assert.ok(Math.abs(mixGain(run, run.start + 2 * sr, sr) - 0.8) < 1e-9);
+  assert.ok(Math.abs(mixGain(run, run.end - sr, sr) - 0.4) < 1e-9);
+  const env = { ...run, fadeIn: 0, fadeOut: 0, gainEnvelopes: [{ offset: 0, duration: 4, fadeIn: 2, fadeOut: 0 }] };
+  assert.ok(Math.abs(mixGain(env, env.start + sr, sr) - 0.4) < 1e-9);
+});
+
+test("unplayable codecs get a preview copy whatever their size", () => {
+  const p = project();
+  p.assets.push({ id: "pro", name: "p", path: "media/p.mov", kind: "video", duration: ticks(5), width: 1280, height: 720, hasAudio: false });
+  p.clips = [clip({ assetId: "talk", start: 0, in: 0, duration: ticks(1) }), clip({ assetId: "pro", start: ticks(1), in: 0, duration: ticks(1) }), clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(1) })];
+  assert.equal(needsPreviewCopy(p.assets.find((a) => a.id === "pro")!, "prores"), true);
+  assert.equal(needsPreviewCopy(p.assets.find((a) => a.id === "talk")!, "h264"), false);
+  assert.deepEqual(heavyAssets(p).map((a) => a.id), ["cam"]);
+  assert.deepEqual(heavyAssets(p, new Map([["pro", "prores"], ["talk", "h264"]])).map((a) => a.id).sort(), ["cam", "pro"]);
+});
+
+test("next-cut decoder: short forward jumps run on, backward or past a keyframe seek ahead on the second decoder", () => {
+  const prev = { to: 5_000_000 };
+  // Forward 100 ms, keyframe before the end of the last segment: decode on.
+  assert.equal(canRunOn(prev, { from: 5_100_000 }, 4_000_000), true);
+  // A keyframe between: seeking there is cheaper, the second decoder does it early.
+  assert.equal(canRunOn(prev, { from: 5_100_000 }, 5_050_000), false);
+  // Backward jump.
+  assert.equal(canRunOn(prev, { from: 3_000_000 }, 2_000_000), false);
+  // Too far ahead to decode through in time.
+  assert.equal(canRunOn(prev, { from: 5_000_000 + RUN_ON_MAX + 1 }, 4_000_000), false);
+});
+
+test("overlapping clips on a lane: the later clip shows, as in export; hidden parts are not decoded", () => {
+  // A 0.5× clip is twice as long and (speed does not ripple) runs into the next clip on its lane. Export overlays
+  // clips in project order, so the next clip is on top from its start; the slow clip is cut there and comes back
+  // after a fully covered short clip only where nothing later covers it.
+  const p = project();
+  p.clips = [
+    clip({ assetId: "talk", start: 0, in: ticks(10), duration: ticks(2), speed: 0.5 }), // 0–2 s, covered from 1 s
+    clip({ assetId: "talk", start: ticks(1), in: ticks(30), duration: ticks(2) }), // 1–3 s, on top
+    clip({ assetId: "talk", start: ticks(1.5), in: ticks(40), duration: ticks(0.25) }), // on top of both, 1.5–1.75 s
+  ];
+  const m = playbackModel(p, url);
+  assert.deepEqual(m.videoRuns.map((r) => [r.start, r.end, r.in, r.speed]), [
+    [0, ticks(1), ticks(10), 0.5], [ticks(1), ticks(1.5), ticks(30), 1], [ticks(1.5), ticks(1.75), ticks(40), 1], [ticks(1.75), ticks(3), ticks(30.75), 1],
+  ]);
+  const plan = lookahead(m.videoRuns, ticks(0.5), 1_000_000).get("talk")!;
+  assert.equal(plan[0].from, ticks(10.25));
+  // Project order, not start order, decides: listed the other way round, the slow clip is on top of both others.
+  p.clips.reverse();
+  const back = playbackModel(p, url);
+  assert.deepEqual(back.videoRuns.map((r) => [r.start, r.end, r.in]), [[0, ticks(2), ticks(10)], [ticks(2), ticks(3), ticks(31)]]);
+});
+
+test("laneSegments: one clip per moment, the last in project order on top", () => {
+  const a = { id: "a", start: 0, duration: 10 }, b = { id: "b", start: 2, duration: 3 }, c = { id: "c", start: 12, duration: 1 };
+  const order = (x: { id: string }) => ["a", "b", "c"].indexOf(x.id);
+  assert.deepEqual(laneSegments([c, a, b], order).map((s) => [s.clip.id, s.start, s.end]), [["a", 0, 2], ["b", 2, 5], ["a", 5, 10], ["c", 12, 13]]);
+  assert.deepEqual(laneSegments([a, b], (x) => (x.id === "a" ? 1 : 0)).map((s) => [s.clip.id, s.start, s.end]), [["a", 0, 10]]);
+});
+
+test("laneLayers: the clip below shows where the one above doesn't cover the picture", () => {
+  const a = { id: "a", start: 0, duration: 10 }, b = { id: "b", start: 2, duration: 3 }, c = { id: "c", start: 3, duration: 1 };
+  const order = (x: { id: string }) => ["a", "b", "c"].indexOf(x.id), seg = (s: { clip: { id: string }; start: number; end: number }) => [s.clip.id, s.start, s.end];
+  assert.deepEqual(laneLayers([a, b], order, () => false).map((l) => l.map(seg)), [[["a", 0, 2], ["b", 2, 5], ["a", 5, 10]], [["a", 2, 5]]]);
+  assert.deepEqual(laneLayers([a, b], order, () => true).map((l) => l.map(seg)), [[["a", 0, 2], ["b", 2, 5], ["a", 5, 10]]]);
+  // Three deep: c over b over a; c covers nothing, b covers everything → a stays hidden under b.
+  assert.deepEqual(laneLayers([a, b, c], order, (x) => x.id === "b").map((l) => l.map(seg)),
+    [[["a", 0, 2], ["b", 2, 3], ["c", 3, 4], ["b", 4, 5], ["a", 5, 10]], [["b", 3, 4]]]);
+});
+
+test("overlapping clips on one lane: the player shows the lower clip around a small top clip, like export", () => {
+  const p = project();
+  const under = clip({ assetId: "talk", start: 0, in: 0, duration: ticks(3) });
+  const small = clip({ assetId: "cam", start: ticks(1), in: 0, duration: ticks(1), rect: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } });
+  p.clips = [under, small];
+  const m = playbackModel(p, url);
+  assert.deepEqual(m.bands[0].slice(0, 2), ["video~1", "video"]);
+  assert.deepEqual(m.videoRuns.filter((r) => r.laneId === "video").map((r) => [r.sourceId, r.start, r.end]), [["talk", 0, ticks(1)], ["cam", ticks(1), ticks(2)], ["talk", ticks(2), ticks(3)]]);
+  assert.deepEqual(m.videoRuns.filter((r) => r.laneId === "video~1").map((r) => [r.id, r.start, r.end, r.in]), [[`${under.id}~1`, ticks(1), ticks(2), ticks(1)]]);
+  const lanes = m.bands.flat(), chunk = buildChunk(p, lanes, tablePlan(p, lanes), 0, 90, 1, (id) => id);
+  const S = LAYER.STRIDE, rec = (f: number, lane: string) => chunk.data.subarray((f * lanes.length + lanes.indexOf(lane)) * S);
+  assert.ok(rec(45, "video~1")[LAYER.key] > 0 && rec(45, "video~1")[LAYER.box + 2] === p.canvas.width);
+  assert.equal(rec(45, "video")[LAYER.box + 2], p.canvas.width / 2);
+  assert.equal(rec(15, "video~1")[LAYER.key], 0);
+  // A top clip that covers the whole picture hides the one below: nothing decoded under it.
+  small.rect = fullRect();
+  small.fit = "cover";
+  const full = playbackModel(p, url);
+  assert.ok(!full.videoRuns.some((r) => r.laneId === "video~1"));
+  assert.ok(!full.bands.flat().includes("video~1"));
+  // Letterboxed (contain, other shape) still shows the lower clip at the sides.
+  small.fit = "contain";
+  p.assets.find((a) => a.id === "cam")!.width = 1080;
+  assert.ok(playbackModel(p, url).videoRuns.some((r) => r.laneId === "video~1"));
+});
+
+test("the new player is the default; it says why it can't start instead of drawing black", async () => {
+  const { engineUnsupported, newPlayerEnabled } = await import("../apps/desktop/renderer/engine/engine-player");
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+  try {
+    assert.equal(newPlayerEnabled(), true);
+    store.set("oldPlayer", "true");
+    assert.equal(newPlayerEnabled(), false);
+    store.set("oldPlayer", "false");
+    assert.equal(newPlayerEnabled(), true);
+  } finally { delete (globalThis as any).localStorage; }
+  const f = function () {};
+  const all = { SharedArrayBuffer: f, VideoDecoder: f, AudioDecoder: f, AudioWorkletNode: f, OffscreenCanvas: f };
+  assert.equal(engineUnsupported(all), "");
+  assert.equal(engineUnsupported({ ...all, VideoDecoder: undefined }), "WebCodecs is not available");
+  assert.equal(engineUnsupported({ ...all, SharedArrayBuffer: undefined }), "SharedArrayBuffer is not available");
+});
+
+test("sound: chunks decoded before a clip's in-point are cut until the in-point, so the sound is not late", async () => {
+  const { AudioFeeder } = await import("../apps/desktop/renderer/engine/audio-feeder");
+  const { createRings } = await import("../apps/desktop/renderer/engine/audio-ring");
+  const rate = 48000, rings = createRings(rate), feeder = new AudioFeeder(rings);
+  // Source chunks of 1024 samples whose value is the source sample index; decoding starts 50 ms before the in-point.
+  const chunk = (first: number) => ({
+    numberOfChannels: 1, numberOfFrames: 1024, sampleRate: rate, timestamp: first / rate,
+    copyTo: (p: Float32Array) => { for (let i = 0; i < p.length; i++) p[i] = first + i; },
+  });
+  const inPoint = 100_000, write = 5000;
+  const f: any = { run: { speed: 1 }, index: 0, slot: 0, write, end: write + 10_000, busy: false, done: false, skip: inPoint / rate };
+  for (let first = inPoint - 2400 - 37; first < inPoint + 2048; first += 1024) (feeder as any).push(f, chunk(first));
+  const data = new Float32Array(rings.data[0]);
+  // The first sample written at the run's start is the in-point's sample, and the stream carries on from it.
+  assert.equal(data[write * 2], inPoint);
+  assert.equal(data[(write + 1500) * 2], inPoint + 1500);
+});

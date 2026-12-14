@@ -236,6 +236,10 @@ function stopPreview(): Promise<void> {
   });
   return previewStopping;
 }
+// The new preview player shares decoded sound and its clock between the engine worker and the audio worklet in
+// SharedArrayBuffers. The editor loads from file://, which cannot be cross-origin isolated, so the buffer is
+// enabled outright (measured: no change to graphics frames or images; they load as before).
+app.commandLine.appendSwitch("enable-features", "SharedArrayBuffer");
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "nami-media",
@@ -488,9 +492,9 @@ const previews = new PreviewCopies();
 function previewRows(s: ProjectStore = store) {
   if (!s.project) return [];
   const same = s.directory === store.directory;
-  return heavyAssets(s.project).map((a) => {
+  return previews.wanted(s.project).map((a) => {
     const row = (same && previews.status.get(a.id)) || { state: "waiting", progress: 0 };
-    return { assetId: a.id, ...row, progress: Math.round(row.progress * 100) / 100 };
+    return { assetId: a.id, ...row, progress: Math.round(row.progress * 100) / 100, ...(previews.mustCopy(a.id) ? { required: true } : {}) };
   });
 }
 let previewEmit: ReturnType<typeof setTimeout> | undefined;
@@ -2093,6 +2097,12 @@ async function dispatch(
     case "updateAuto":
       if (agent) throw new Error("Change update settings in Settings");
       return updates.setAuto(a.auto !== false);
+    case "previewRequire":
+      // The new player's decoder can't play this video: make its copy first, whatever the quality setting.
+      if (agent) throw new Error("Preview is controlled in the app");
+      previews.require(String(a.assetId));
+      syncPreviews();
+      return true;
     case "previewCopies":
       return { bytes: await previews.bytes(), previews: previewRows(), paused: previews.isPaused, jobsStarted: previews.jobsStarted };
     case "previewCopiesClear":
@@ -3873,7 +3883,16 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.name, () => {
     // A real menu click counts as a user gesture, so the page may go full screen.
     if (win && !win.isDestroyed()) void win.webContents.executeJavaScript('window.dispatchEvent(new Event("namicut:fullscreen-video"))', true);
+  }, process.platform === "darwin", (on) => {
+    if (win && !win.isDestroyed()) void win.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent("namicut:old-player", { detail: ${on} }))`);
   }) as Electron.MenuItemConstructorOptions[]));
+  // The page keeps the "Use old player" choice; the menu tick follows it after each load.
+  win.webContents.on("did-finish-load", () => {
+    void win.webContents.executeJavaScript('localStorage.getItem("oldPlayer") === "true"').then((on) => {
+      const item = Menu.getApplicationMenu()?.getMenuItemById("old-player");
+      if (item) item.checked = !!on;
+    }).catch(() => {});
+  });
   ipcMain.handle("nami:call", (event, method, args) => {
     if (
       event.sender !== win.webContents ||

@@ -34,6 +34,17 @@ async function prepareFrame(projectId: string, revision: number, time: number, w
       [...stage!.querySelectorAll<HTMLElement>(".preview-swap-cover")].some((c) => c.style.display !== "none")) && performance.now() < until)
       await new Promise((r) => setTimeout(r, 25));
   }
+  // The new player draws on a canvas: wait until it shows this exact frame (from the originals) instead of video tags.
+  const engine = (window as any).__namiEngine;
+  if (engine?.whenShown) {
+    // The switch to the originals reaches the player as a new model (copies it can't decode stay copies).
+    const until = performance.now() + 3000;
+    do await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    while (engine.model?.sources.some((s: { url: string }) => s.url.includes("//preview/")) && performance.now() < until);
+    check();
+    if (!(await engine.whenShown(time, 8000)))
+      throw new Error("Frame is still loading. Your draft is safe; retry when it is ready.");
+  }
   const start = performance.now();
   while (true) {
     check();

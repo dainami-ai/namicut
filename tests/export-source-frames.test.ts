@@ -7,12 +7,12 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import { createProject } from "../packages/project-core/index";
 import { binary } from "../packages/project-core/store";
-import { exportFrameCount, frameTime } from "../packages/project-core/frames";
+import { exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../packages/project-core/frames";
 import { exportProject, type SourceFrameIndex } from "../packages/motion/export";
 
 // The source-frame rule: export frame i (at range.start + i/fps) shows, for a video clip, the
-// newest source frame that has started by in + (t - clip.start) × speed — what the preview's
-// <video> shows at that source time. It must not depend on where composition blocks start.
+// newest source frame that has started by in + (t - clip.start) × speed, counting a frame that starts up to
+// SOURCE_FRAME_SLACK later — what the preview player shows at that time. It must not depend on where blocks start.
 const W = 32, H = 16;
 const sources: [string, string, string[]][] = [
   ["29.97", "30000/1001", []],
@@ -32,7 +32,7 @@ for (const [name, rate, timing] of sources)
         "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", "-g", "24", file]);
       const starts = execFileSync(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", file])
         .toString().split("\n").filter(Boolean).map(Number).sort((a, b) => a - b);
-      const showing = (s: number) => { let k = -1; for (let j = 0; j < starts.length; j++) if (starts[j] <= s + 1e-6) k = j; else break; return k; };
+      const showing = (s: number) => { let k = -1; for (let j = 0; j < starts.length; j++) if (starts[j] <= s + SOURCE_FRAME_SLACK / 1e6) k = j; else break; return k; };
       for (const speed of [1, 1.5]) {
         const p = createProject("Source frames");
         p.canvas = { ...p.canvas, width: W, height: H, fps: 30, background: "#000000", backdrop: "solid" };
@@ -54,9 +54,9 @@ for (const [name, rate, timing] of sources)
           const raw = Buffer.concat(chunks), bytes = W * H * 1.5;
           assert.equal(raw.length, frames * bytes);
           for (let i = 0; i < frames; i++) {
-            const t = (i * 1e6) / 30;
+            const t = frameTime(range, 30, i);
             if (t < clip.start) continue;
-            const expected = showing((clip.in + (t - clip.start) * speed) / 1e6);
+            const expected = showing((clip.in + Math.round((t - clip.start) * speed)) / 1e6);
             const lo = raw[i * bytes + 8 * W + 8], hi = raw[i * bytes + 8 * W + 24];
             const got = Math.round((hi - 16) / 4) * 50 + Math.round((lo - 16) / 4);
             assert.equal(got, expected, `speed ${speed}, ${size}-frame blocks: export frame ${i} shows source frame ${got}, expected ${expected}`);

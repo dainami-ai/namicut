@@ -1,0 +1,244 @@
+import { LAYER } from "./contract";
+
+/**
+ * WebGL2 compositor on one of the worker's OffscreenCanvases (one per band). Each layer is a VideoFrame or an
+ * ImageBitmap drawn where the layer table puts it: crop and fit as the image box, round corners / circle / top
+ * corners and wipes as masks by signed distance, the layout's soft shadow and thin stroke, and opacity.
+ * Coordinates are project canvas pixels (y down); the canvas may be any size with the project's aspect.
+ */
+const VS = `#version 300 es
+in vec2 p;
+uniform vec4 quad;   // canvas px: x, y, w, h
+uniform vec2 canvas; // project canvas size
+out vec2 pos;
+void main(){
+  pos = quad.xy + p * quad.zw;
+  gl_Position = vec4(pos.x / canvas.x * 2.0 - 1.0, 1.0 - pos.y / canvas.y * 2.0, 0.0, 1.0);
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec2 pos;
+uniform sampler2D tex;
+uniform vec4 box, content, image, clipr;
+uniform vec4 shape; // radius, top corners only, circle, opacity
+uniform vec4 fx;    // elevation, plain shadow, margin, chrome by the page
+uniform float px;   // canvas px per device pixel (edge softness)
+uniform float hasPicture;
+uniform vec2 tap;    // minifying: half the source footprint of one device pixel, in uv (0 = one plain sample)
+out vec4 color;
+const float PI = 3.141592653589793;
+
+float sdShape(vec2 p) {
+  vec2 c = box.xy + box.zw * 0.5, h = box.zw * 0.5, q = p - c;
+  if (shape.z > 0.5) return length(q) - min(h.x, h.y);
+  float r = (shape.y > 0.5 && q.y > 0.0) ? 0.0 : min(shape.x, min(h.x, h.y));
+  vec2 d = abs(q) - h + r;
+  return min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - r;
+}
+float inside(float d) { return clamp(0.5 - d / px, 0.0, 1.0); }
+float rectMask(vec2 p, vec4 r) {
+  vec2 a = clamp((p - r.xy) / px + 0.5, 0.0, 1.0), b = clamp((r.xy + r.zw - p) / px + 0.5, 0.0, 1.0);
+  return a.x * a.y * b.x * b.y;
+}
+// Gaussian-blurred rounded box (Evan Wallace, "Fast rounded rectangle shadows", CC0).
+float gaussian(float x, float s) { return exp(-(x * x) / (2.0 * s * s)) / (sqrt(2.0 * PI) * s); }
+vec2 erf2(vec2 x) { vec2 s = sign(x), a = abs(x); x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a; x *= x; return s - s / (x * x); }
+float shadowX(float x, float y, float s, float corner, vec2 half_) {
+  float delta = min(half_.y - corner - abs(y), 0.0);
+  float curved = half_.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+  vec2 integral = 0.5 + 0.5 * erf2((x + vec2(-curved, curved)) * (sqrt(0.5) / s));
+  return integral.y - integral.x;
+}
+// topOnly: only the top corners are round (rows below the centre use square corners).
+float boxShadow(vec2 lower, vec2 upper, vec2 point, float s, float corner, bool topOnly) {
+  vec2 center = (lower + upper) * 0.5, half_ = (upper - lower) * 0.5;
+  point -= center;
+  float low = point.y - half_.y, high = point.y + half_.y;
+  float start = clamp(-3.0 * s, low, high), end = clamp(3.0 * s, low, high);
+  float step = (end - start) / 4.0, y = start + step * 0.5, value = 0.0;
+  for (int i = 0; i < 4; i++) { float row = point.y - y; value += shadowX(point.x, row, s, topOnly && row > 0.0 ? 0.0 : corner, half_) * gaussian(y, s) * step; y += step; }
+  return value;
+}
+float shapeShadow(vec2 p, float dy, float s) {
+  vec2 c = box.xy + box.zw * 0.5, h = box.zw * 0.5;
+  float corner = min(shape.x, min(h.x, h.y));
+  if (shape.z > 0.5) { float r = min(h.x, h.y); h = vec2(r); corner = r; }
+  return boxShadow(c - h + vec2(0.0, dy), c + h + vec2(0.0, dy), p, max(s, 0.3), corner, shape.z < 0.5 && shape.y > 0.5);
+}
+
+void main() {
+  vec2 p = pos;
+  float d = sdShape(p), inPic = inside(d);
+  float wipe = rectMask(p, vec4(clipr.xy, clipr.zw - clipr.xy));
+  vec4 pic = vec4(0.0);
+  if (hasPicture > 0.5) {
+    vec2 uv = (p - image.xy) / image.zw;
+    float m = inPic * rectMask(p, content) * rectMask(p, image);
+    if (m > 0.0) {
+      vec2 c = clamp(uv, 0.0, 1.0);
+      // A big picture drawn small: four bilinear taps spread over the pixel's footprint (a box filter), instead of
+      // mipmaps rebuilt for every 4K frame.
+      pic = (tap.x > 0.0
+        ? 0.25 * (texture(tex, c + vec2(-tap.x, -tap.y)) + texture(tex, c + vec2(tap.x, -tap.y)) + texture(tex, c + vec2(-tap.x, tap.y)) + texture(tex, c + tap))
+        : texture(tex, c)) * m;
+    }
+  }
+  vec4 outv = pic;
+  if (fx.w < 0.5) {
+    float e = fx.x, sh = 0.0;
+    if (e > 0.0) {
+      float s1 = 0.42 * shapeShadow(p, 28.0 * e, 40.0 * e), s2 = 0.28 * shapeShadow(p, 6.0 * e, 9.0 * e);
+      sh = s2 + s1 * (1.0 - s2);
+      // Thin 14% white line just inside the picture edge.
+      float lw = max(1.0, 1.5 * e);
+      float line = inPic * clamp((d + lw) / px + 0.5, 0.0, 1.0) * 0.14;
+      outv = vec4(1.0) * line + outv * (1.0 - line);
+    } else if (fx.y > 0.0) {
+      sh = fx.y * 0.55 * shapeShadow(p, 0.0, max(0.1, fx.z * 0.32));
+    }
+    sh *= 1.0 - inPic;
+    outv = outv + vec4(0.0, 0.0, 0.0, sh) * (1.0 - outv.a);
+  }
+  color = outv * shape.w * wipe;
+}`;
+
+type Picture = VideoFrame | ImageBitmap;
+/** A layer to draw: its record (LAYER fields) and picture. "hold" = what this lane showed last. */
+export type DrawLayer = { record: Float32Array; offset: number; picture: Picture | null | "hold" };
+
+export class Compositor {
+  private gl: WebGL2RenderingContext;
+  private u: Record<string, WebGLUniformLocation>;
+  private textures: WebGLTexture[] = [];
+  /** Which picture each texture holds, to skip re-uploads. */
+  private uploaded: (Picture | null)[] = [];
+  /** Picture size held by each texture, so a layer can be drawn again from it ("hold"). */
+  private sizes: { w: number; h: number }[] = [];
+  /** Project canvas size the records are in. */
+  project = { width: 1920, height: 1080 };
+  constructor(readonly canvas: OffscreenCanvas) {
+    const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, desynchronized: false, preserveDrawingBuffer: false });
+    if (!gl) throw new Error("WebGL2 is not available");
+    this.gl = gl;
+    const sh = (type: number, src: string) => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || "shader");
+      return s;
+    };
+    const prog = gl.createProgram()!;
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || "program");
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "p");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    this.u = Object.fromEntries(["quad", "canvas", "box", "content", "image", "clipr", "shape", "fx", "px", "hasPicture", "tex", "tap"]
+      .map((n) => [n, gl.getUniformLocation(prog, n)!]));
+    gl.uniform1i(this.u.tex, 0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+  private pending: { width: number; height: number } | null = null;
+  /** Applied just before the next draw: re-sizing clears the canvas, so the cleared state is never shown. */
+  resize(width: number, height: number) {
+    this.pending = { width, height };
+  }
+  private texture(i: number) {
+    const gl = this.gl;
+    while (this.textures.length <= i) {
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.textures.push(t);
+      this.uploaded.push(null);
+    }
+    return this.textures[i];
+  }
+  /** Draws the layers (bottom first). A null picture or a zero key skips a layer. */
+  draw(layers: DrawLayer[]) {
+    if (this.pending && (this.canvas.width !== this.pending.width || this.canvas.height !== this.pending.height)) {
+      this.canvas.width = this.pending.width;
+      this.canvas.height = this.pending.height;
+    }
+    this.pending = null;
+    const gl = this.gl, W = this.canvas.width, H = this.canvas.height, P = this.project;
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(this.u.canvas, P.width, P.height);
+    gl.uniform1f(this.u.px, P.width / W);
+    layers.forEach(({ record: r, offset: o, picture }, i) => {
+      if (!r[o + LAYER.key] || r[o + LAYER.opacity] <= 0.001) return;
+      if (!picture || (picture === "hold" && !this.sizes[i])) return;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.texture(i));
+      if (picture !== "hold" && this.uploaded[i] !== picture) {
+        const size = "displayWidth" in picture ? { w: picture.displayWidth, h: picture.displayHeight } : { w: picture.width, h: picture.height };
+        // Same size as the texture holds: write into it (no new storage per frame, no mipmaps).
+        if (this.sizes[i]?.w === size.w && this.sizes[i]?.h === size.h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+        this.uploaded[i] = picture;
+        this.sizes[i] = size;
+      }
+      const v = (k: number) => r[o + k];
+      // Source pixels per device pixel; above 1.25 the shader filters over that footprint.
+      const tex = this.sizes[i], mx = (tex.w / Math.max(1e-3, v(LAYER.image + 2))) * (P.width / W), my = (tex.h / Math.max(1e-3, v(LAYER.image + 3))) * (P.width / W);
+      if (mx > 1.25 || my > 1.25) gl.uniform2f(this.u.tap, mx / 4 / tex.w, my / 4 / tex.h);
+      else gl.uniform2f(this.u.tap, 0, 0);
+      const e = v(LAYER.elevation), pad = v(LAYER.chrome) ? 0 : e ? 28 * e + 3 * 40 * e + 2 : v(LAYER.shadow) ? v(LAYER.margin) * 1.2 + 2 : 2;
+      const bx = v(LAYER.box), by = v(LAYER.box + 1), bw = v(LAYER.box + 2), bh = v(LAYER.box + 3);
+      // The quad: the box plus room for its shadow, kept inside the wipe.
+      let x0 = bx - pad, y0 = by - pad, x1 = bx + bw + pad, y1 = by + bh + pad;
+      x0 = Math.max(x0, v(LAYER.clip)); y0 = Math.max(y0, v(LAYER.clip + 1)); x1 = Math.min(x1, v(LAYER.clip + 2)); y1 = Math.min(y1, v(LAYER.clip + 3));
+      if (x1 <= x0 || y1 <= y0) return;
+      gl.uniform4f(this.u.quad, x0, y0, x1 - x0, y1 - y0);
+      gl.uniform4f(this.u.box, bx, by, bw, bh);
+      gl.uniform4f(this.u.content, v(LAYER.content), v(LAYER.content + 1), v(LAYER.content + 2), v(LAYER.content + 3));
+      gl.uniform4f(this.u.image, v(LAYER.image), v(LAYER.image + 1), v(LAYER.image + 2), v(LAYER.image + 3));
+      gl.uniform4f(this.u.clipr, v(LAYER.clip), v(LAYER.clip + 1), v(LAYER.clip + 2), v(LAYER.clip + 3));
+      gl.uniform4f(this.u.shape, v(LAYER.radius), v(LAYER.topCorners), v(LAYER.circle), Math.min(1, v(LAYER.opacity)));
+      gl.uniform4f(this.u.fx, e, v(LAYER.shadow), v(LAYER.margin), v(LAYER.chrome));
+      gl.uniform1f(this.u.hasPicture, 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    });
+  }
+  /** A frame that is about to be closed must not stay referenced. */
+  forget(frame: VideoFrame) {
+    this.uploaded = this.uploaded.map((f) => (f === frame ? null : f));
+  }
+  /**
+   * QA probe: the test clip draws its frame number as 16 black/white blocks across the top-left half of the
+   * picture (one block = 1/32 of the width). Reads them back from what was just drawn (a full-frame, contain
+   * layer). -1 if no picture.
+   */
+  readFrameNumber(layer: number) {
+    const size = this.sizes[layer];
+    if (!size) return { n: -1, flash: false };
+    const gl = this.gl, W = this.canvas.width, H = this.canvas.height;
+    const fw = size.w, fh = size.h;
+    const s = Math.min(W / fw, H / fh), x0 = (W - fw * s) / 2, y0 = (H - fh * s) / 2;
+    const block = (fw / 32) * s;
+    const y = Math.round(y0 + block / 2);
+    const row = new Uint8Array(W * 4);
+    gl.readPixels(0, H - 1 - y, W, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+    let n = 0;
+    for (let b = 0; b < 16; b++) {
+      const x = Math.min(W - 1, Math.round(x0 + block * (b + 0.5)));
+      const v = (row[x * 4] + row[x * 4 + 1] + row[x * 4 + 2]) / 3;
+      if (v > 128) n |= 1 << b;
+    }
+    // The flash frame (once a second) is white everywhere outside the number blocks.
+    const k = Math.round(x0 + fw * s * 0.75) * 4;
+    return { n, flash: row[k] > 200 && row[k + 1] > 200 && row[k + 2] > 200 };
+  }
+}

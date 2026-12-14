@@ -201,6 +201,7 @@ Current limits: notes the user captures are **preview-resolution** pictures of t
 
 - A five-minute four-source capture with five pauses, including rapid pauses, passed on the development Mac: zero writer drops, append failures or backward timestamps. Camera/screen ends differed by 10 microseconds, microphone by 25 microseconds, and system audio ended 16.68 milliseconds earlier. Audio decoded sample counts matched the native clock exactly. This is not an hour-long or perceptual lip-sync certification.
 - The studio offers 24, 30 or 60 FPS screen capture, independently of canvas/export FPS. ScreenCaptureKit is variable-frame-rate: static content and device/load limits can reduce delivered FPS. Camera cadence remains device-controlled. Live previews target up to 30 FPS, with a 1440-pixel maximum edge (camera preview 1280×720), and per-source backpressure prevents a slow renderer from queuing stale frames. The camera records 1920×1080 when the device offers it, otherwise 1280×720 or the device default. The first recording in an empty project sets the canvas size from the screen file (never the camera) and the canvas FPS from the capture FPS. Startup warms devices inside the three-second countdown. Multi-monitor mixed-DPI layouts need broader testing.
+- Preview zoom (`renderer/viewer-zoom.ts`) is view only: pinch/⌘-scroll zooms 5–1000% around the pointer, two-finger scroll pans when zoomed; dragging the black area, Space + drag anywhere and middle-drag move the picture at any zoom (it snaps back to the centre when dropped near it; a Space tap without a drag still plays/pauses, on release), `+`/`-`/`0` and double-click on the black area. It is one CSS transform on the stage, so tools and marks inside it follow the picture. Video stays sharp; a review capture is taken at fit size, so its frozen still looks soft when zoomed in. The stage exposes `data-viewer-scale` for a future renderer that draws at the zoomed size. The agent preview pop-up still places itself from the zoomed stage box.
 - Undo/redo is session-local. The saved project persists; undo history does not survive restart.
 - No general keyframe UI, nested motion editor, handle-aware between-clip transitions, multi-output variants, publishing, thumbnail generation or analytics yet. Entrance effects are available, not every ChatCut transition.
 - Local profile/settings are implemented; cloud accounts and sign-in are not.
@@ -453,3 +454,55 @@ Not done: delta/background installs, Windows/Intel, a public feed. Apps older th
 - Full screen video puts the preview box (`.preview-well`) itself full screen, so the same stage and paint loop draw it. Its time and scrub bar are written on the clock's paint, not rendered by React. Nothing on the picture is clickable in full screen.
 - The main window allows only the `fullscreen` page permission (`permissions.ts`); this also fixes the Publish/Exports, Library and Page video ⤢ buttons. View → "Full screen video" (⌃⌘F) replaces Electron's Toggle Full Screen; the green window button still does window full screen.
 - Not verified: entering video full screen while the window is already in macOS full screen (Electron should return to window full screen on exit).
+
+## Preview player
+
+The preview plays through one engine: `apps/desktop/renderer/engine/`. View → "Use old player" (a tick next to the
+developer tools, kept for one release; the page keeps it in `localStorage.oldPlayer`) goes back to the media-tag
+player. If the engine can't run (no SharedArrayBuffer, WebCodecs, AudioWorklet or OffscreenCanvas, no WebGL2, the
+worker fails, or the GPU context is lost and not back within 3 s), the preview says "Player could not start: <reason>"
+and does not play; a context that comes back rebuilds the compositor on the same canvas. A worker demuxes with mediabunny over `nami-media://` and
+decodes with one hardware `VideoDecoder` per file, decoding ahead across cuts; it draws on a WebGL2 canvas under the
+graphics. Sound is decoded into SharedArrayBuffer rings and mixed in an AudioWorklet with the export gain math;
+the samples played are the clock. The app enables `SharedArrayBuffer` with a Chromium switch because the editor loads
+from `file://`, which cannot be cross-origin isolated; `nami-media` responses also carry CORP for a later move.
+
+Picture (Step 2): the worker's WebGL2 compositor draws every video and image lane where export puts it. The main
+thread builds a layer table (`engine/layer-table.ts`): one Float32 record per timeline frame and lane — box, content,
+fitted+cropped picture with the punch folded in, wipe, opacity, corner radius / top corners / circle, layout shadow,
+stroke — from the same `evaluatedClip` and `layerFrame()` (`layer-paint.ts`, which `paintLayer`'s page styles now
+use too). It is built 60 frames at a time (≤ 6 ms each), the part under the playhead first, and transferred; the
+worker blends geometry between two frames of one clip, so 30 fps glides move at the display's rate and frame times
+are exact. Edits that change only layers (crop, zoom, layout, punch) send only a new table: decoders keep running.
+The shader masks round corners, circles and wipes by signed distance and draws the layout's two-layer soft shadow
+(erf box blur) and 14 % stroke. Device frames (window, browser, phones, MacBook) and padding keep the page's SVG
+chrome over the picture. Media lanes above a graphics lane go to a second canvas placed above that lane's graphics.
+Canvases are CSS size × devicePixelRatio × viewer zoom (`data-viewer-scale`), capped at the project size × dpr.
+The DOM layers stay for handles and hit-testing; while playing they are not touched unless they carry the cursor
+overlay or device chrome. Drags and crops are drawn by the engine from a one-off record while paused.
+Parity (Gate 2, copy of a real screen + camera project, 20 times): new player vs export 26.2 dB (old player 24.0 dB), 33.4 dB
+after a 3 px blur (layout, not scaler noise); the outliers are a wipe whose progress differs between both previews
+and export, and one screen frame export takes from a different source time.
+
+Clips on one lane may overlap (a speed change does not move later clips). Export overlays clips in project order,
+so the clip later in the project's list is on top; the player follows the same rule (`laneSegments` in
+`playback-model.ts`, used by the layer table and the runs). A hidden part is cut off its run, so a clip is decoded
+from the frame it shows when it appears (before: decoded from its start and held, up to 24 frames late after a 0.5×
+clip). Unlike export, the player shows only the top clip, also where it doesn't fill the picture.
+While playing, the timeline playhead moves by `transform` and the timecode is fixed character boxes whose digits are
+0–9 strips moved by `transform` (`ClockDigits`): no layout per tick (30.7 → 0.8 layouts a second).
+
+Speed ≠ 1 (in the worker, per run) and preview rates (in the worklet,
+on the mix) keep pitch with `WsolaStretcher`; `resample.ts` only converts sample rates.
+Each file has at most two decoders: the playing one, and a next-cut one that seeks to the next run's in-point ahead
+of time when the playing decoder can't just decode on to it (a backward jump, or forward past a keyframe or more than
+0.3 s); at the cut it becomes the playing one. The next-cut decoder keeps 3 frames. Before an in-point, frames no other
+frame refers to (H.264 `nal_ref_idc` 0, HEVC non-reference) are not decoded. Files WebCodecs cannot decode (ProRes,
+DNxHD…, or any file the engine's `isConfigSupported` refuses, reported back with `previewRequire`) get a preview copy
+first, also in Full, also while playing, and play from it; until it is ready the status bar shows the copy progress.
+
+Paused: only the runs at the playhead are decoded. On a preview copy, the exact frame is then decoded from the original
+(`stillUrl`) and replaces the copy's frame. Seeks closer than 80 ms apart are a scrub: the nearest decoded frame (or the
+keyframe, one request at a time) shows at once; 120 ms after the last move the exact frame is decoded.
+Measured (hidden Electron, `_local/native-player/gate1-4k/`): paused exact frame ~20–30 ms on a 1080p copy,
+~180 ms median / ~290 ms worst on a 4K60 original with 2 s keyframes; the sharp 4K still ~0.2 s after the copy frame.
