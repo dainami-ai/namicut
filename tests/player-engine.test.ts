@@ -132,3 +132,19 @@ test("next-cut decoder: short forward jumps run on, backward or past a keyframe 
   // Too far ahead to decode through in time.
   assert.equal(canRunOn(prev, { from: 5_000_000 + RUN_ON_MAX + 1 }, 4_000_000), false);
 });
+
+test("slowed clip covering the next one: the next run starts where it shows, decoded from that frame", () => {
+  // A 0.5× clip is twice as long and (speed does not ripple) covers the start of the next clip on its lane. The
+  // earlier clip shows there (layer table, runAt), so the hidden part must not be decoded or held: the next run
+  // starts when the slow clip ends, at the source frame it shows then.
+  const p = project();
+  p.clips = [
+    clip({ assetId: "talk", start: 0, in: ticks(10), duration: ticks(2), speed: 0.5 }), // shows 0–2 s
+    clip({ assetId: "talk", start: ticks(1), in: ticks(30), duration: ticks(2) }), // 1–3 s, hidden until 2 s
+    clip({ assetId: "talk", start: ticks(1.5), in: ticks(40), duration: ticks(0.25) }), // fully covered
+  ];
+  const m = playbackModel(p, url);
+  assert.deepEqual(m.videoRuns.map((r) => [r.start, r.end, r.in, r.speed]), [[0, ticks(2), ticks(10), 0.5], [ticks(2), ticks(3), ticks(31), 1]]);
+  const plan = lookahead(m.videoRuns, ticks(1.5), 1_000_000).get("talk")!;
+  assert.deepEqual(plan.map((s) => [s.at, s.from]), [[ticks(1.5), ticks(10.75)], [ticks(2), ticks(31)]]);
+});

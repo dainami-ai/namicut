@@ -33,7 +33,16 @@ export function playbackModel(project: Project, sourceUrl: SourceUrl): PlaybackM
       .filter((c) => c.trackId === track.id && c.assetId && videoAssets.has(c.assetId) && c.sourceStream !== "audio")
       .sort((a, b) => a.start - b.start);
     let last: VideoRun | undefined;
-    for (const c of clips) {
+    // Clips on one lane can overlap (a speed change does not ripple): the earlier one shows, as in the layer table
+    // and `runAt`. A covered part is cut off its run, so it is never decoded or held for nothing, and the run starts
+    // at the frame it shows when it appears.
+    let covered = -Infinity;
+    for (const original of clips) {
+      const end = original.start + original.duration;
+      if (end <= covered) continue;
+      const cut = Math.max(0, covered - original.start);
+      const c = cut ? { ...original, start: covered, duration: end - covered, in: original.in + Math.round(cut * (original.speed ?? 1)) } : original;
+      covered = Math.max(covered, end);
       const speed = c.speed ?? 1;
       // Same rule as visualRunKeys: a split of one file that carries on where the last one stopped is one run.
       const continues = !!last && last.sourceId === c.assetId && last.speed === speed && last.end === c.start &&
