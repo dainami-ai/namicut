@@ -1,3 +1,4 @@
+import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
 import {motionSourceKey} from "../../../packages/project-core/index";
 import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
@@ -18,7 +19,6 @@ import {
   fitTimelineZoom,
   visibleRulerTicks,
 } from "./timeline-viewport";
-import { backgroundAsset } from "../../../packages/project-core/backgrounds";
 import { recordingAudio, packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
 import { MotionPlayer } from "./motion-player";
@@ -40,10 +40,8 @@ import {
   evaluatedCanvas,
 } from "../../../packages/project-core/layouts";
 import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
-import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
 import { SettingsDialog, UpdateDot } from "./settings-ui";
 import { LibraryBrowser } from "./library-browser";
-import { backdropStyle } from "../../../packages/project-core/visuals";
 import { TimelineMenu } from "./timeline-menu";
 import { seamNear, type Seam } from "../../../packages/project-core/seams";
 import { footageAt, mainFootageTrack } from "../../../packages/project-core/pinned";
@@ -190,13 +188,6 @@ function TimelinePlayhead({ clock, zoom, scrollLeft }: { clock: PlaybackClock; z
   useLayoutEffect(write);
   useLayoutEffect(() => clock.subscribe(write));
   return <div ref={el} className="playhead timeline-playhead"><span /></div>;
-}
-function canvasBackground(canvas: Project["canvas"]) {
-  if (backgroundAsset(canvas))
-    return `url("nami-media://asset/${encodeURIComponent(backgroundAsset(canvas)!)}")`;
-  if (canvas.wallpaperId)
-    return `url("${wallpaperDataURL(canvas.wallpaperId)}")`;
-  return backdropStyle(canvas);
 }
 const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
@@ -3426,6 +3417,7 @@ function App() {
           key={p.id}
           onRename={name => void send("projectAction", {type:"rename", id:p.id, name})}
           open={record}
+          send={send}
           material={recordMaterial ? { ...recordMaterial, clips: materialClips } : null}
           continueEditing={() => {
             setRecord(false);

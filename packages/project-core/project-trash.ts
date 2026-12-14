@@ -32,7 +32,7 @@ export function projectHasNoContent(p: Project) {
   const wallpaper = new Set(Object.values(p.canvas.wallpaperSet?.assets ?? {}));
   return (
     p.name === DEFAULT_PROJECT_NAME &&
-    !p.takes.length &&
+    !p.takes.length && !p.recordingTemplates?.length && !p.recordingDefault &&
     !p.clips.length &&
     !p.motions.length &&
     !p.comments.length &&

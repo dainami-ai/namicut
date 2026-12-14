@@ -1,3 +1,4 @@
+import { changeRecordingLayout, placeRecordingLayout, type RecordingStyle, type RecordingTemplate, type RecordingCommand } from "./recording-layout";
 import { validateLibraryContext, type LibraryContext, type GuidancePin } from "./library-context";
 import type { MotionBinding } from "./motion-bindings";
 import { applyReview, remapReviews, validateReview, type ReviewNote, type ReviewCommand } from "./review";
@@ -22,6 +23,7 @@ import { joinPairs } from "./seams";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
+  recordingLayoutId?: string;
   id: string;
   name: string;
   path: string;
@@ -164,6 +166,7 @@ export type TakeEdit = {
   savedAt: string;
 };
 export type Take = {
+  recordingLayoutId?: string;
   id: string;
   name: string;
   assetIds: string[];
@@ -182,6 +185,8 @@ export type LayoutSource = {
   visible?: boolean;
 };
 export type LayoutSegment = LayoutOptions & {
+  recordingLayoutId?: string;
+  recordingStyle?: RecordingStyle;
   id: string;
   name?: string;
   start: number;
@@ -233,6 +238,8 @@ export type Project = {
   layouts?: LayoutSegment[];
   /** Project-wide layout look: padding, camera shape and size. */
   layoutStyle?: LayoutStyle;
+  recordingDefault?: string;
+  recordingTemplates?: RecordingTemplate[];
   /** Zoom blocks, pinned to each screen recording's own time. */
   zooms?: Zoom[];
   zoomStyle?: Partial<ZoomStyle>;
@@ -284,6 +291,7 @@ export type Command =
   | { type: "layoutDuplicate"; id: string; start?: number }
   | { type: "layoutRemove"; id: string }
   | { type: "layoutBackgroundReset"; id: string }
+  | RecordingCommand
   | { type: "layoutStyle"; value: Partial<LayoutStyle> }
   | { type: "screenLook"; value: ScreenLookValue; source?: ScreenLookSource }
   /** Copy this section's position, side and split to every section of the same kind. */
@@ -352,6 +360,7 @@ export type Command =
   | { type: "rename"; name: string }
   | {
       type: "import";
+      recordedMaterial?: boolean;
       assets: Asset[];
       takeId?: string;
       takeName?: string;
@@ -1467,6 +1476,12 @@ export function apply(
         return project;
       break;
     }
+    case "recordingDefault":
+    case "recordingTemplate":
+    case "materialLayout":
+    case "takeLayout":
+      changeRecordingLayout(p, command);
+      break;
     case "teleprompter": {
       const wpm = command.wpm ?? p.teleprompter?.wpm ?? 150;
       assert(Number.isInteger(wpm) && wpm >= 80 && wpm <= 240, "Teleprompter speed is 80 to 240 words a minute");
@@ -1509,6 +1524,8 @@ export function apply(
           };
         }),
       );
+      const placed = p.clips.filter(c=>c.instanceId===instanceId);
+      placeRecordingLayout(p,take.recordingLayoutId,placed,at,Math.max(...placed.map(c=>c.start+c.duration)));
       break;
     }
     case "moveTake": {
@@ -1683,6 +1700,7 @@ export function apply(
     case "layoutBackgroundReset": {
       const layout = p.layouts?.find((l) => l.id === command.id);
       assert(layout, "Layout not found");
+      delete layout.recordingLayoutId;
       delete layout.background;
       delete layout.backdrop;
       delete layout.backgroundAssetId;
@@ -1718,6 +1736,7 @@ export function apply(
             "wallpaperSet",
             "kind",
             "transitionIn",
+            "recordingStyle",
             "position",
             "cameraFirst",
             "split",
@@ -1732,6 +1751,7 @@ export function apply(
         delete layout.gradient;
         delete layout.wallpaperSet;
       }
+      delete layout.recordingLayoutId;
       Object.assign(layout, copy(command.value));
       // null or undefined clears a layout option (Reset, or a Custom section becoming a kind).
       for (const k of ["kind", "transitionIn", "position", "cameraFirst", "split", "screen", "camera"] as const)
@@ -1759,6 +1779,7 @@ export function apply(
           command.at < layout.start + layout.duration,
         "Split must be inside layout",
       );
+      delete layout.recordingLayoutId;
       p.layouts!.push({
         ...copy(layout),
         id: uid(),
@@ -1775,6 +1796,7 @@ export function apply(
         ...copy(layout),
         id: uid(),
         start: command.start ?? layout.start + layout.duration,
+        recordingLayoutId: undefined,
       });
       break;
     }
@@ -1820,11 +1842,13 @@ export function apply(
       const source = p.layouts?.find((l) => l.id === command.id);
       assert(source?.kind, "Pick a layout for this section first");
       for (const l of p.layouts!)
-        if (l !== source && l.kind === source.kind)
+        if (l !== source && l.kind === source.kind) {
+          delete l.recordingLayoutId;
           for (const k of ["position", "cameraFirst", "split"] as const) {
             if (source[k] === undefined) delete l[k];
             else (l as any)[k] = copy(source[k]);
           }
+        }
       break;
     }
     case "layoutRemove":
@@ -1945,7 +1969,8 @@ export function apply(
     case "import": {
       if (command.start !== undefined) assert(Number.isSafeInteger(command.start) && command.start >= 0, "Import start must be timeline microseconds");
       const at = command.start ?? duration(p);
-      p.assets.push(...command.assets);
+      p.assets.push(...command.assets.map(a=>command.recordedMaterial && a.kind==="video"
+        ? {...a, recordingLayoutId:p.recordingDefault ?? "auto"} : a));
       if (command.chunkAction) {
         assert(command.takeId && !p.takes.some(t => t.id === command.takeId), "Recording already saved");
         assert(command.sceneId && command.insert !== false, "Recording target required");
@@ -1969,6 +1994,7 @@ export function apply(
             `Take ${p.takes.filter((t) => t.sceneId === scene?.id).length + 1}`,
           sceneId: scene?.id,
           assetIds: command.assets.map((a) => a.id),
+          ...(p.recordingDefault ? {recordingLayoutId:p.recordingDefault} : {}),
           ...(command.capture ? { capture: command.capture } : {}),
         });
       if (command.chunkAction === "replace" && scene) {
@@ -2048,6 +2074,8 @@ export function apply(
         for (const c of set) c.start += move;
       }
       p.clips.push(...set);
+      const selected=p.assets.find(a=>a.id===command.assetId)?.recordingLayoutId;
+      if (!command.asOverlay) placeRecordingLayout(p,selected,set,clip.start,Math.max(...set.map(c=>c.start+c.duration)));
       break;
     }
     case "forgetAssets": {

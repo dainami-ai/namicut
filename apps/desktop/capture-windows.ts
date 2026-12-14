@@ -1,3 +1,7 @@
+import { promptPage } from "./prompt-page";
+import { promptBody, promptScript } from "./prompter-document";
+import { barDocument, barScript, type RecorderViews } from "./recorder-bar";
+import type { Page } from "../../packages/project-core/page";
 import { pickerDocument } from "./picker-document";
 import { validRegion } from "../../packages/project-core/capture-selection";
 import { BrowserWindow, ipcMain, screen } from "electron";
@@ -18,7 +22,7 @@ function page(body: string, script: string) {
   return (
     "data:text/html;charset=utf-8," +
     encodeURIComponent(
-      `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><style>${styles}</style>${body}<script>${script}</script>`,
+      `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><style>${styles}</style>${body}<script>${script}</script>`,
     )
   );
 }
@@ -45,67 +49,123 @@ export function closeRecorderBar() {
   hud?.destroy();
   hud = null;
   popoverOpen = false;
+  boundary?.destroy();
+  boundary = null;
+  monitor?.destroy();
+  monitor = null;
+  monitorFeed = null;
   closeCameraBox();
   warnings.clear();
   prompter?.destroy();
   prompter = null;
 }
-const js = (v: string) => JSON.stringify(v).replace(/</g, "\\u003c");
-const escape = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-/**
- * Teleprompter: the scene's line at the top centre of the recorded display, under the camera. Content-protected,
- * so screen capture leaves it out. Scrolls at the chosen pace, pauses with the recording, ↑/↓ scroll by hand.
- */
-export function showTeleprompter(area: Electron.Rectangle, text: string, wpm: number, label: string) {
-  prompter?.destroy();
-  const bounds = { width: 640, height: 128, x: Math.round(area.x + (area.width - 640) / 2), y: area.y + 32 };
-  const w = new BrowserWindow({ ...options(), ...bounds, focusable: true });
-  prompter = w;
-  promptRunning = false;
+let boundary: BrowserWindow | null = null;
+let monitor: BrowserWindow | null = null;
+let monitorFeed: CameraBoxFeed | null = null;
+const monitorPrefs = new Map<string, boolean>();
+function protect(w: BrowserWindow) {
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   w.setContentProtection(true);
-  w.on("closed", () => { if (prompter === w) prompter = null; });
-  w.webContents.once("did-finish-load", () => {
-    if (!w.isDestroyed()) w.webContents.send("capture:status", {event:"prompt", words:text.split(/\s+/).filter(Boolean), running:promptRunning});
-  });
-  void w.loadURL(
-    page(
-      `<style>body{height:100vh;overflow:hidden}.t{height:128px;border-radius:16px;background:#141414f0;border:1px solid #ffffff1c;padding:12px 16px 16px;display:flex;flex-direction:column}.h{height:24px;flex:none;display:grid;grid-template-columns:8px minmax(0,1fr) auto 64px 64px;column-gap:8px;align-items:center;color:#a8a8a8;font-size:12px}.h b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.r{width:8px;height:8px;border-radius:50%;background:#ef6461}.h button{height:24px;padding:0;font-size:12px;border-radius:6px;background:#ffffff12;border:0;color:#ddd}.v{margin-top:8px;height:72px;overflow:hidden;position:relative}#l{margin:0;font-size:26px;line-height:36px;color:#7b7b7b;font-weight:500;transition:transform .35s ease}#l i{font-style:normal}#l i.on{color:#fff;font-weight:600}</style><div class="t"><div class="h"><span class="r"></span><b>${escape(label)}</b><span id="wpm"></span><button id="slow">Slower</button><button id="fast">Faster</button></div><div class="v"><p id="l"></p></div></div>`,
-      `let wpm=${Math.round(wpm)},pos=0,running=false,last=Date.now(),words=[],first=-1,drawn=-1;
-const l=document.getElementById('l'),ends=[],starts=[];
-function draw(){
-  document.getElementById('wpm').textContent=wpm+' wpm';
-  if(!words.length)return;
-  const i=Math.min(words.length-1,Math.floor(pos));
-  if(i===drawn)return;
-  const group=Math.floor(i/32)*32;
-  if(group!==first){
-    first=group;
-    const nodes=[];
-    for(let k=group;k<Math.min(words.length,group+64);k++){
-      const node=document.createElement('i');node.textContent=words[k];nodes.push(node,document.createTextNode(' '));
-    }
-    l.replaceChildren(...nodes);
-  }
-  const items=l.children;
-  for(let k=0;k<items.length;k++)items[k].className=first+k>=starts[i]&&first+k<=ends[i]?'on':'';
-  l.style.transform='translateY('+(-items[i-first].offsetTop)+'px)';
-  drawn=i;
 }
-setInterval(()=>{const now=Date.now();if(running)pos=Math.min(Math.max(0,words.length-1),pos+(now-last)/60000*wpm);last=now;draw()},100);
-document.getElementById('slow').onclick=()=>{wpm=Math.max(80,wpm-10);draw()};document.getElementById('fast').onclick=()=>{wpm=Math.min(240,wpm+10);draw()};
-addEventListener('keydown',e=>{const i=Math.floor(pos);if(e.key==='ArrowDown')pos=Math.min(words.length-1,(ends[i]??i)+1);if(e.key==='ArrowUp')pos=starts[Math.max(0,(starts[i]??i)-1)]??0;draw()});
-addEventListener('wheel',e=>{pos=Math.max(0,Math.min(words.length-1,pos+e.deltaY/40));draw()});
-window.captureUI.status(e=>{if(e.event==='prompt'){
-  words=e.words;running=e.running;last=Date.now();
-  let start=0,end=words.length-1;
-  for(let i=0;i<words.length;i++){starts[i]=start;if(/[.!?]$/.test(words[i]))start=i+1}
-  for(let i=words.length-1;i>=0;i--){if(/[.!?]$/.test(words[i]))end=i;ends[i]=end}
-  draw();
-}if(e.event==='countdown'){document.querySelector('.h b').textContent='Starting in '+e.remaining+'… · '+${js(label)}}if(e.event==='recording'){running=true;document.querySelector('.h b').textContent=${js(label)}}if(e.event==='paused')running=false});draw();`,
-    ),
-  );
+function onControl(w: BrowserWindow, action: string, fn: () => void) {
+  const handler = (e: Electron.IpcMainEvent, value: string) => {
+    if (!w.isDestroyed() && e.sender === w.webContents && e.senderFrame === w.webContents.mainFrame && value === action) fn();
+  };
+  ipcMain.on("capture:control", handler);
+  w.on("closed", () => ipcMain.removeListener("capture:control", handler));
+}
+function visible(w: BrowserWindow | null, show: boolean) {
+  if (!w || w.isDestroyed()) return;
+  if (show) w.showInactive(); else w.hide();
+  w.webContents.send("capture:status", {event:"visible", shown: show});
+  tellBar();
+}
+
+export function showTeleprompter(area: Electron.Rectangle, text: string, wpm: number, doc?: Page) {
+  const width = Math.min(584, area.width);
+  const w = new BrowserWindow({ ...options(), width, height: doc ? 266 : 194, resizable:true, minWidth:380, minHeight:148,
+    x: Math.round(area.x + (area.width - width) / 2), y: area.y + 32, show:false, title:"Teleprompter" });
+  prompter = w;
+  promptRunning = false;
+  protect(w);
+  onControl(w, "promptHide", () => visible(w,false));
+  w.on("closed", () => { if (prompter === w) prompter = null; });
+  const html = doc ? promptPage(doc) : "";
+  w.webContents.once("did-finish-load", () => {
+    if (w.isDestroyed()) return;
+    w.webContents.send("capture:status", {event:"prompt", text, wpm, html, running:promptRunning});
+    visible(w,true);
+  });
+  void w.loadURL(page(promptBody,promptScript));
+}
+
+function outline(r?: Electron.Rectangle) {
+  if (!boundary) return;
+  if (!r || ![r.x,r.y,r.width,r.height].every(Number.isFinite) || r.width < 1 || r.height < 1) {
+    boundary.hide();
+    return;
+  }
+  // A window may span displays. Clip only at the outer edges of the displays it intersects.
+  const displays = screen.getAllDisplays().map(d=>d.bounds).filter(b=>
+    r.x < b.x+b.width && r.x+r.width > b.x && r.y < b.y+b.height && r.y+r.height > b.y);
+  if (!displays.length) { boundary.hide(); return; }
+  const x = Math.max(Math.min(...displays.map(b=>b.x)),r.x-2), y = Math.max(Math.min(...displays.map(b=>b.y)),r.y-2);
+  const right = Math.min(Math.max(...displays.map(b=>b.x+b.width)),r.x+r.width+2), bottom = Math.min(Math.max(...displays.map(b=>b.y+b.height)),r.y+r.height+2);
+  if (right<=x || bottom<=y) { boundary.hide(); return; }
+  boundary.setBounds({x:Math.round(x),y:Math.round(y),width:Math.round(right-x),height:Math.round(bottom-y)});
+  boundary.showInactive();
+}
+export function monitorFrame(f:CameraFrame) { monitorFeed?.frame(f); }
+export function showScreenMonitor(area: Electron.Rectangle, rect: Electron.Rectangle, name: string,
+  control:(action:string)=>void, ack:(sequence:number)=>void) {
+  const edge = new BrowserWindow({...options(),show:false,focusable:false, title:"Capture boundary"});
+  boundary=edge;
+  protect(edge);
+  edge.setIgnoreMouseEvents(true);
+  void edge.loadURL(page('<style>body{height:100vh;border:2px solid #ef6461;overflow:hidden}</style>',""));
+  outline(rect);
+  const width = 244, height = Math.round(Math.max(84, Math.min(310, width*rect.height/rect.width)))+30;
+  const x = rect.x+rect.width+width+24 <= area.x+area.width ? rect.x+rect.width+12
+    : rect.x-width-12 >= area.x ? rect.x-width-12 : area.x+area.width-width-16;
+  const y = area.y+16;
+  const w = new BrowserWindow({...options(),title:name,show:false,width,height,x:Math.round(x),y,acceptFirstMouse:true});
+  monitor = w;
+  protect(w);
+  const frames = new CameraBoxFeed(f=>w.webContents.send("capture:status",{event:"frame",...f}));
+  monitorFeed=frames;
+  let ready=false;
+  const toggle=(show:boolean) => {
+    monitorPrefs.set(name,show);
+    if (!ready) return;
+    frames.setVisible(show);
+    visible(w,show);
+    control(show?"monitorOn":"monitorOff");
+  };
+  onControl(w,"monitorHide",()=>toggle(false));
+  if (hud) {
+    onControl(hud,"monitorShow",()=>toggle(true));
+    onControl(hud,"monitorHide",()=>toggle(false));
+  }
+  const drawn = (e: Electron.IpcMainEvent, n: unknown) => {
+    if (!w.isDestroyed() && e.sender === w.webContents && e.senderFrame === w.webContents.mainFrame && frames.ack(n)) ack(n as number);
+  };
+  ipcMain.on("capture:frameAck",drawn);
+  w.on("closed",()=>ipcMain.removeListener("capture:frameAck",drawn));
+  const initial = monitorPrefs.get(name) ?? name === "Area preview";
+  w.webContents.once("did-finish-load",()=>{
+    if (w.isDestroyed()) return;
+    ready=true;
+    const show=monitorPrefs.get(name) ?? initial;
+    frames.setVisible(show);
+    visible(w,show);
+    if (show!==initial) control(show?"monitorOn":"monitorOff");
+  });
+  void w.loadURL(page(`<style>body{background:#19191c;border:1px solid #555;border-radius:11px;overflow:hidden;height:100vh;display:flex;flex-direction:column}header{height:28px;flex:none;display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:0 8px;-webkit-app-region:drag}button{padding:0 5px;border:none;background:none}img{width:100%;height:0;flex:1;min-height:0;object-fit:contain}</style>
+    <header>⠿ ${name}<button title="Minimize">—</button></header><img alt="">`,
+    `document.querySelector('button').onclick=()=>window.captureUI.control('monitorHide');
+     window.captureUI.status(e=>{if(e.event!=='frame')return;const img=document.querySelector('img');img.onload=img.onerror=()=>window.captureUI.frameAck(e.sequence);img.src=e.image});`));
+  return initial;
 }
 /* ---------- 3 · 2 · 1 ---------- */
 let counter: BrowserWindow | null = null;
@@ -146,29 +206,33 @@ export function showCountdown(display: Electron.Rectangle, seconds: number, onSh
 
 /** Live capture warnings (screen frozen, mic silent, camera busy) grow the bar upwards. */
 export function recorderEvent(e: any) {
+  if (e.event === "windowBounds") { outline(e); return; }
+  if (e.event === "error") boundary?.hide();
   if (e.event === "recording") promptRunning = true;
   if (e.event === "paused" || e.event === "stopped") promptRunning = false;
   if (e?.event === "warning" && typeof e.code === "string") {
     if (e.active) warnings.set(e.code, String(e.message || e.code).slice(0, 200));
     else warnings.delete(e.code);
     layoutHud();
-    hud?.webContents.send("capture:status", { event: "warnings", messages: [...warnings.values()] });
+    hud?.webContents.send("capture:status", { event: "warnings", messages: [...warnings.values()], codes:[...warnings.keys()] });
     return;
   }
   hud?.webContents.send("capture:status", e);
-  prompter?.webContents.send("capture:status", e);
+  if (e.event === "recording" || e.event === "paused") prompter?.webContents.send("capture:status", e);
   if (e?.event === "countdown") counter?.webContents.send("capture:status", e);
   if (e?.event === "recording" || e?.event === "stopped" || e?.event === "error") closeCountdown();
 }
 /** The bar window: its base spot, grown upwards for warnings and for the camera popover (so it stays clickable). */
-const POPOVER_HEIGHT = 120;
+const POPOVER_HEIGHT = 130;
 let popoverOpen = false;
 let sizing = false;
 function layoutHud() {
   if (!hud || hud.isDestroyed() || !hudBase) return;
   const extra = (warnings.size ? WARNING_HEIGHT : 0) + (popoverOpen ? POPOVER_HEIGHT : 0);
   sizing = true;
-  hud.setBounds({ ...hudBase, y: hudBase.y - extra, height: hudBase.height + extra });
+  const a=screen.getDisplayMatching(hudBase).workArea;
+  hud.setBounds({ ...hudBase, x:Math.max(a.x,Math.min(hudBase.x,a.x+a.width-hudBase.width)),
+    y: Math.max(a.y,hudBase.y - extra), height: hudBase.height + extra });
   sizing = false;
 }
 
@@ -196,7 +260,7 @@ function remember() {
   savePrefs(boxPrefs);
 }
 function tellBar() {
-  hud?.webContents.send("capture:status", { event: "camera", shown: boxPrefs.shown, size: boxPrefs.size, open: popoverOpen });
+  hud?.webContents.send("capture:status", { event: "camera", shown: boxPrefs.shown, size: boxPrefs.size, prompt: !!prompter?.isVisible(), monitor: !!monitor?.isVisible() });
 }
 /** One camera action from the recorder bar. Hiding never touches the recording: only this window goes. */
 function cameraAction(action: string) {
@@ -274,20 +338,10 @@ export function showCameraBox(o: { area: Electron.Rectangle; prefs: CameraBoxPre
   });
 }
 
-const CAM_ICON = `<svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="10.5" height="9" rx="2"/><path d="M12 6l4.5-2.5v7L12 8"/><path class="slash" d="M1 1l15.5 12"/></svg>`;
-const CHEVRON = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 7.5 3-3 3 3"/></svg>`;
-
-/**
- * The floating recorder bar: `⠿ NamiCut ● 00:12 <scene> [camera ▴] Pause Finish`. The camera split button shows
- * only when the camera records: its icon hides/shows the camera box, its arrow opens Size + Show camera above the bar.
- */
-export function showRecorderBar(control: (action: string) => void, scene = "", camera = false) {
+export function showRecorderBar(control: (action: string) => void, scene:string, views: RecorderViews) {
   closeRecorderBar();
-  popoverOpen = false;
-  const width = (scene ? 470 : 380) + (camera ? 70 : 0);
-  const b = screen.getDisplayNearestPoint(
-    screen.getCursorScreenPoint(),
-  ).workArea;
+  const b = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const width = Math.min(b.width, (scene ? 640 : 540) - (views.microphone || views.system ? 0 : 116));
   hudBase = { width, height: 62, x: Math.round(b.x + (b.width - width) / 2), y: b.y + b.height - 90 };
   const w = new BrowserWindow({ ...options(), ...hudBase, acceptFirstMouse: true });
   hud = w;
@@ -306,44 +360,20 @@ export function showRecorderBar(control: (action: string) => void, scene = "", c
     // The window's empty, transparent part (above the bar while the popover or warnings grow it) lets clicks through
     // to the apps under it; the page says when the pointer is over the bar, popover or warning, or not.
     else if (action === "pass" || action === "hit") w.setIgnoreMouseEvents(action === "pass", { forward: true });
-    else if (camera) cameraAction(action);
+    else if (action === "promptShow" || action === "promptHide") visible(prompter,action === "promptShow");
+    else if (views.camera || action === "popoverOpen" || action === "popoverClose") cameraAction(action);
   };
   ipcMain.on("capture:control", handler);
   w.on("closed", () => ipcMain.removeListener("capture:control", handler));
-  if (camera) w.webContents.once("did-finish-load", tellBar);
-  const cam = camera
-    ? `<div class="cam" id="cam"><button class="tog" id="tog" aria-label="Hide camera" title="Hide camera">${CAM_ICON}</button><button class="chev" id="chev" aria-label="Camera" aria-haspopup="dialog" aria-expanded="false" title="Camera">${CHEVRON}</button></div>`
-    : "";
-  const pop = camera
-    ? `<div class="pop" id="pop" role="dialog" aria-label="Camera" hidden><div class="row"><span>Size</span><div class="seg" role="group" aria-label="Size">${["S", "M", "L"].map((s) => `<button data-size="${s}" aria-pressed="false">${s}</button>`).join("")}</div></div><div class="row"><span>Show camera</span><button class="sw" id="sw" role="switch" aria-checked="true" aria-label="Show camera"></button></div></div>`
-    : "";
-  void w.loadURL(
-    page(
-      `<style>body{height:100vh;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}#warn{margin:0 0 4px;padding:6px 10px;border-radius:10px;background:#5a3b12;border:1px solid #a8742a;color:#ffe2b0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:${width}px}.hud{position:relative;width:${width}px}.bar{width:${width}px;height:58px;padding:8px;gap:8px}#scene{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#ddd}.drag{padding:4px;white-space:nowrap}#time{font-variant-numeric:tabular-nums;min-width:43px}#pause{width:78px;${camera ? "" : "margin-left:auto"}}#stop{width:76px}.bar>button{height:40px;padding:0 8px}button:disabled{opacity:.55}
-.cam{display:flex;flex:none;height:40px;${scene ? "" : "margin-left:auto;"}border:1px solid #555;border-radius:8px;background:#353535;overflow:hidden}.cam button{border:0;border-radius:0;background:transparent;padding:0;display:flex;align-items:center;justify-content:center;height:100%}.cam .tog{width:40px}.cam .tog svg{stroke:#eee}.cam .slash{display:none}.cam .chev{width:22px;border-left:1px solid #555;color:#bbb}.cam .tog:hover,.cam .chev:hover,.cam.open .chev{background:#494949}.cam.open .chev{color:#eee}.cam.off .tog{background:#ef64612b}.cam.off .tog:hover{background:#ef646140}.cam.off .tog svg{stroke:#f2a09e}.cam.off .slash{display:inline}
-.pop{position:absolute;bottom:66px;width:212px;padding:10px 12px;border-radius:12px;background:#2a2a2a;border:1px solid #555;box-shadow:0 8px 16px #0009}.pop[hidden]{display:none}.pop::after{content:"";position:absolute;bottom:-6px;left:var(--caret,100px);width:10px;height:10px;background:#2a2a2a;border-right:1px solid #555;border-bottom:1px solid #555;transform:rotate(45deg)}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;height:32px;color:#ddd}.row+.row{margin-top:8px}.seg{display:grid;grid-template-columns:repeat(3,34px);gap:4px;padding:4px;height:32px;background:#1d1d20;border-radius:7px}.seg button{height:24px;border:0;padding:0;background:transparent;border-radius:5px;color:#cfcfcf}.seg button:hover{background:#ffffff10}.seg button.on{background:#101012;color:#fff;box-shadow:0 1px 3px #0004}.sw{width:28px;height:16px;padding:0;border:0;border-radius:999px;background:#3a3a3a;position:relative}.sw:hover{background:#444}.sw::before{content:"";position:absolute;inset:-4px -2px}.sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#bdbdbd;transition:left .12s}.sw.on,.sw.on:hover{background:#d95452}.sw.on::after{left:14px;background:#fff}</style><div id="warn" role="status" hidden></div><div class="hud">${pop}<div class="bar"><span class="drag">⠿ NamiCut</span><span style="color:#ef6461">●</span><b id="time">Ready…</b>${scene ? `<span id="scene" title="${escape(scene)}">${escape(scene)}</span>` : ""}${cam}<button id="pause" disabled>Pause</button><button class="coral" id="stop">Finish</button></div></div>`,
-      `let paused=false,started=false,elapsed=0,last=Date.now();setInterval(()=>{let now=Date.now();if(started&&!paused)elapsed+=now-last;last=now;let s=Math.floor(elapsed/1000);if(started)document.getElementById('time').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},200);document.getElementById('pause').onclick=()=>{document.getElementById('pause').disabled=true;window.captureUI.control(paused?'resume':'pause')};document.getElementById('stop').onclick=()=>{document.getElementById('pause').disabled=true;document.getElementById('stop').disabled=true;document.getElementById('stop').textContent='Saving…';window.captureUI.control('stop')};
-const cam=document.getElementById('cam'),pop=document.getElementById('pop');let shown=true,size='M',open=false;
-function draw(){if(!cam)return;cam.classList.toggle('off',!shown);cam.classList.toggle('open',open);const t=document.getElementById('tog'),l=shown?'Hide camera':'Show camera';t.title=l;t.setAttribute('aria-label',l);document.getElementById('chev').setAttribute('aria-expanded',String(open));pop.hidden=!open;for(const b of pop.querySelectorAll('[data-size]')){b.classList.toggle('on',b.dataset.size===size);b.setAttribute('aria-pressed',String(b.dataset.size===size))}const sw=document.getElementById('sw');sw.classList.toggle('on',shown);sw.setAttribute('aria-checked',String(shown));
-  if(open){const h=document.querySelector('.hud').getBoundingClientRect(),c=cam.getBoundingClientRect(),v=document.getElementById('chev').getBoundingClientRect(),left=Math.round(c.left+c.width/2-106-h.left);pop.style.left=left+'px';pop.style.setProperty('--caret',Math.round(v.left+v.width/2-h.left-left-5)+'px')}}
-function setOpen(v){if(open===v)return;open=v;draw();window.captureUI.control(v?'popoverOpen':'popoverClose')}
-function setShown(v){shown=v;draw();window.captureUI.control(v?'cameraShow':'cameraHide')}
-if(cam){document.getElementById('tog').onclick=()=>setShown(!shown);document.getElementById('chev').onclick=()=>setOpen(!open);document.getElementById('sw').onclick=()=>setShown(!shown);
-  for(const b of pop.querySelectorAll('[data-size]'))b.onclick=()=>{size=b.dataset.size;draw();window.captureUI.control('camera'+size)};
-  addEventListener('mousedown',e=>{if(open&&!pop.contains(e.target)&&!document.getElementById('chev').contains(e.target))setOpen(false)},true);
-  addEventListener('keydown',e=>{if(e.key==='Escape'&&open){e.preventDefault();setOpen(false)}});
-  addEventListener('blur',()=>setOpen(false));draw()}
-let through=false;addEventListener('mousemove',e=>{const t=document.elementFromPoint(e.clientX,e.clientY),solid=!!t&&!!t.closest('.bar,.pop:not([hidden]),#warn:not([hidden])');if(solid===through){through=!solid;window.captureUI.control(through?'pass':'hit')}});
-window.captureUI.status(e=>{if(e.event==='camera'&&cam){shown=e.shown;size=e.size;open=e.open;draw()}if(e.event==='warnings'){const w=document.getElementById('warn');w.textContent=e.messages.length?'⚠ '+e.messages.join(' · '):'';w.title=w.textContent;w.hidden=!e.messages.length}if(e.event==='countdown')document.getElementById('time').textContent=e.remaining+'…';if(e.event==='recording'){started=true;paused=false}if(e.event==='paused')paused=true;if(e.event==='recording'||e.event==='paused'){document.getElementById('pause').disabled=false;document.getElementById('pause').textContent=paused?'Resume':'Pause'}});`,
-    ),
-  );
+  w.webContents.once("did-finish-load", tellBar);
+  void w.loadURL(page(barDocument(scene,views),barScript));
 }
 export async function pickDesktop(
   main: BrowserWindow,
   sources: any,
   mode: string,
 ): Promise<any> {
-  if (!sources.displays?.length) throw new Error(sources.desktopError || "No display is available. Check Screen Recording permission and try again.");
+  if (!sources.displays?.length) throw new Error(sources.desktopError || "No display is available. Retry to reconnect.");
   if (overlays.size) throw new Error("Finish the current selection");
   main.hide();
   return new Promise((resolve) => {

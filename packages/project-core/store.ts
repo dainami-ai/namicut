@@ -467,6 +467,7 @@ export class ProjectSession {
       trackId?: "video" | "camera";
       sceneId?: string;
       chunkAction?: "append" | "replace";
+      recordedMaterial?: boolean;
       offsets?: Record<string, number>;
       durations?: Record<string, number>;
       trusted?: boolean;
@@ -520,6 +521,7 @@ export class ProjectSession {
         takeId: options.takeId,
         sceneId: options.sceneId,
         chunkAction: options.chunkAction,
+        ...(options.recordedMaterial ? {recordedMaterial:true} : {}),
         ...(capture ? { capture } : {}),
         ...(zooms?.length ? { zooms } : {}),
       },

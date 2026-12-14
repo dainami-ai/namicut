@@ -25,7 +25,7 @@ export function clipForWindow(open: RecordMaterialSession | null, projectId: str
   if (!open || !e || e.type !== "materialRecorded" || !projectId || e.projectId !== projectId) return null;
   if (typeof e.session !== "string" || !e.session || e.session !== open.session) return null;
   return {
-    clip: { assetId: String(e.assetId), name: String(e.name ?? ""), ...(e.cameraId ? { cameraId: String(e.cameraId) } : {}) },
+    clip: { assetId: String(e.assetId), name: String(e.name ?? ""), ...(e.cameraId ? { cameraId: String(e.cameraId) } : {}), ...(Array.isArray(e.audioIds)?{audioIds:e.audioIds as string[]}:{}) },
     // The next clip goes after this one (its empty line was replaced by the clip).
     place: open.place && e.place ? e.place as MaterialTarget : open.place,
   };

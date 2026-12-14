@@ -181,7 +181,9 @@ export function LayoutPanel({
   resetBackground,
   busy,
   onCrop,
+  template = false,
 }: {
+  template?: boolean;
   project: Project;
   target?: LayoutSegment;
   start: number;
@@ -200,8 +202,8 @@ export function LayoutPanel({
 }) {
   const { width: W, height: H } = project.canvas,
     portrait = isPortrait(project.canvas),
-    style = project.layoutStyle || {},
-    can = availableKinds(project, start, end),
+    style = { ...project.layoutStyle, ...target?.recordingStyle },
+    can = template ? {screen:true,camera:true,bubble:true,side:true} : availableKinds(project, start, end),
     aspects = {
       screen: can.screen ? clipAspect(project, layoutSourceClip(project, "screen", start, end)) ?? 16 / 9 : undefined,
       camera: can.camera ? clipAspect(project, layoutSourceClip(project, "camera", start, end)) ?? 16 / 9 : undefined,
@@ -236,12 +238,14 @@ export function LayoutPanel({
   });
   // On a gap, adjusting the automatic layout creates a section for it.
   const adjust = (v: Partial<LayoutSegment>) => change(target?.kind ? v : { kind, name: kindLabel(kind!, portrait), ...v });
-  const styleChange = (value: Partial<NonNullable<Project["layoutStyle"]>>) => edit({ type: "layoutStyle", value });
+  const styleChange = (value: Partial<NonNullable<Project["layoutStyle"]>>) => target?.recordingStyle && !value.cameraFocus
+    ? change({ recordingStyle:{ ...target.recordingStyle, ...value } })
+    : edit({ type: "layoutStyle", value });
   const position = (options as LayoutSegment).position || defaultBubble(portrait);
   const spots = bubbleSpots(portrait);
   const sameKind = (project.layouts || []).filter((l) => l.kind && l.kind === target?.kind).length;
   // Reset and Apply to all, on a chosen Screen + camera or Side by side section.
-  const optionButtons = target?.kind && (
+  const optionButtons = !template && target?.kind && (
     <div className="pc-btns fit layout-group-actions">
       <button disabled={target.position === undefined && target.cameraFirst === undefined && target.split === undefined}
         onClick={() => change({ position: undefined, cameraFirst: undefined, split: undefined })}>Reset</button>
@@ -250,8 +254,8 @@ export function LayoutPanel({
     </div>
   );
   return (
-    <Panel title="Layout" chip={`${tc(start)} – ${tc(end)}`} className="layout-panel kinds" disabled={busy}>
-      <p className="pc-why">
+    <Panel title="Layout" chip={template ? undefined : `${tc(start)} – ${tc(end)}`} className="layout-panel kinds" disabled={busy}>
+      {!template && <p className="pc-why">
         {legacy
           ? "Custom layout from an earlier version. Pick a layout to replace it."
           : target?.kind
@@ -259,7 +263,7 @@ export function LayoutPanel({
             : automatic
               ? "Automatic: follows the sources here. Pick one to set this section."
               : "Pick a layout for this section."}
-      </p>
+      </p>}
       <div className="kind-tiles pc-block" role="group" aria-label="Layout">
         {KIND_ORDER.map((k) => (
           <button key={k} className="kind-tile" aria-pressed={kind === k && (!!target?.kind || !!automatic)}
@@ -271,7 +275,7 @@ export function LayoutPanel({
           </button>
         ))}
       </div>
-      <Section title="Camera" reason={!kind || kind === "screen" || !can.camera ? "No camera in this layout" : undefined}>
+      {(!template || kind==="bubble") && <Section title="Camera" reason={!kind || kind === "screen" || !can.camera ? "No camera in this layout" : undefined}>
         {kind === "bubble" && (
           <>
             <div className="pc-row pc-spots">
@@ -292,7 +296,7 @@ export function LayoutPanel({
               onPick={(cameraShape) => styleChange({ cameraShape })} />
             <NumberRow label="Size" value={style.cameraSize ?? 1} def={1} {...units.percent()} spec={{ min: SIZE_RANGE[0], max: SIZE_RANGE[1], step: 0.01 }}
               onCommit={(cameraSize) => styleChange({ cameraSize })}
-              hint="Shape and size apply to every section. Drag the camera on the preview to move it." />
+              hint={template || target?.recordingStyle ? undefined : "Shape and size apply to every section. Drag the camera on the preview to move it."} />
           </>
         )}
         {cameraStill && kind && kind !== "screen" && (
@@ -302,16 +306,16 @@ export function LayoutPanel({
           </div>
         )}
         {target?.kind === "bubble" && kind === "bubble" && optionButtons}
-      </Section>
-      <Section title="Crop">
+      </Section>}
+      {!template && <Section title="Crop">
         <div className="pc-btns">
           <button disabled={!screenSource.clip || !onCrop} title={screenSource.clip ? "Drag on the video to crop the screen" : "No screen in this section"}
             onClick={() => screenSource.clip && onCrop?.(screenSource.clip.id)}>Crop screen</button>
           <button disabled={!cameraSource.clip || !onCrop} title={cameraSource.clip ? "Drag on the video to crop the camera" : "No camera in this section"}
             onClick={() => cameraSource.clip && onCrop?.(cameraSource.clip.id)}>Crop camera</button>
         </div>
-      </Section>
-      <Section title={portrait ? "Stacked" : "Side by side"} reason={kind === "side" ? undefined : `Only for ${kindLabel("side", portrait)} sections.`}>
+      </Section>}
+      {(!template || kind==="side") && <Section title={portrait ? "Stacked" : "Side by side"} reason={kind === "side" ? undefined : `Only for ${kindLabel("side", portrait)} sections.`}>
         <ChoiceRow label={portrait ? "Camera position" : "Camera side"} value={kind === "side" ? !!(options as LayoutSegment).cameraFirst : null}
           options={[true, false].map((first) => [first, portrait ? (first ? "Top" : "Bottom") : first ? "Left" : "Right"] as [boolean, string])}
           onPick={(first) => adjust({ cameraFirst: first || undefined })} />
@@ -319,18 +323,18 @@ export function LayoutPanel({
           spec={{ min: SPLIT_RANGE[0], max: SPLIT_RANGE[1], step: 0.01 }}
           onCommit={(split) => adjust({ split: Math.abs(split - defaultSplit) < 1e-9 ? undefined : split })} />
         {target?.kind === "side" && optionButtons}
-      </Section>
-      <Section title="Transition in" reason={!target || legacy ? "Pick a layout for this section first." : target.start === 0 ? "First section: nothing to move from." : undefined}>
+      </Section>}
+      {!template && <Section title="Transition in" reason={!target || legacy ? "Pick a layout for this section first." : target.start === 0 ? "First section: nothing to move from." : undefined}>
         <ChoiceRow value={target && target.start > 0 ? target.transitionIn || "glide" : null} options={[["glide", "Glide"], ["cut", "Cut"]]}
           onPick={(v) => change({ transitionIn: v === "glide" ? undefined : "cut" })} />
-      </Section>
-      {hasBackgroundOverride(target) && (
+      </Section>}
+      {!template && hasBackgroundOverride(target) && (
         <p className="pc-why">
-          This section has its own background from an earlier version.{" "}
+          This section has its own background.{" "}
           <button className="link-button" onClick={() => resetBackground()}>Use the canvas background</button>
         </p>
       )}
-      {target && (
+      {!template && target && (
         <div className="pc-btns one layout-footer-actions">
           <button onClick={() => edit({ type: "layoutRemove", id: target.id })}>Remove section</button>
         </div>

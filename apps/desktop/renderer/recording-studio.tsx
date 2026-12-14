@@ -1,3 +1,4 @@
+import { RecordingLayout } from "./recording-layout";
 import { useDialogFocus } from "./dialog-focus";
 import React, { useEffect, useState, useRef } from "react";
 import type { Project } from "../../../packages/project-core/index";
@@ -10,7 +11,9 @@ import {
 import { RecordedClips } from "./recorded-clips";
 import { nextRecordingName, sceneSpans } from "../../../packages/project-core/scenes";
 import type { Page } from "../../../packages/project-core/page";
-import { promptSections } from "./prompt-sections";
+import { insertExcerpt } from "../prompt-page";
+import { flushSync } from "react-dom";
+import { ScriptPicker } from "./script-picker";
 import "./recording-studio.css";
 import { ProjectTitle } from "./project-title";
 import type { MaterialTarget } from "../../../packages/project-core/material-place";
@@ -38,6 +41,7 @@ type Props = {
   page: Page | null;
   replaced: boolean;
   close: () => void;
+  send: (method:string,args?:any)=>Promise<any>;
   edit: (command: any) => Promise<any>;
   start: (config: any) => void;
   review: string;
@@ -51,7 +55,7 @@ export function RecordingStudio({
   countdown,
   capturing,
   redoTarget, onRedoTarget, page, replaced,
-  close, edit, start, review,
+  close, edit, send, start, review,
 }: Props) {
   const dialog = useRef<HTMLElement>(null);
   useDialogFocus(dialog, open, true);
@@ -77,8 +81,15 @@ export function RecordingStudio({
     [appPid, setAppPid] = useState("");
   const mic = material ? materialMic : filmMic;
   const microphone = mic.on;
-  // A remembered device that is gone falls back to the system default.
-  const microphoneId = mic.id && sources && !sources.microphones?.some((m: any) => m.id === mic.id) ? "" : mic.id;
+  const microphoneId = mic.id;
+  const selectedMic = sources?.microphones?.find((m: any) => m.id === microphoneId);
+  const missingMic = !!(microphoneId && sources && !selectedMic);
+  const micName = selectedMic?.name || (microphoneId ? stored("nami.mic." + microphoneId) || "Missing microphone" : "System default");
+  const lastFrame = useRef<{ key: string; image: string } | null>(null);
+  const refreshId = useRef(0);
+  const [denied, setDenied] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const retryCount = useRef(0);
   const changeMic = (change: Partial<MaterialMic>) => {
     if (!material) { setFilmMic((m) => ({ ...m, ...change })); return; }
     const next = { ...materialMic, ...change };
@@ -94,20 +105,32 @@ export function RecordingStudio({
     [ready, setReady] = useState(false),
     [previewError, setPreviewError] = useState("");
   async function refresh() {
+    const id = ++refreshId.current;
     setFailure("");
     try {
       const v = await window.nami.call("sources");
+      if (id !== refreshId.current) return;
       if (v.event === "error") throw new Error(v.message);
-      setSources(v);
+      if (v.screenDenied && (screenOn || systemAudio)) setDenied(true);
+      setSources((old: any) => old && (v.desktopError || !v.displays?.length)
+        ? { ...v, displays:old.displays, windows:old.windows, applications:old.applications } : v);
       // Start with the main display so the preview and Record are ready; Window and Area are one click away.
       if (v.displays?.[0]) setSelection((s) => s || { kind: "display", sourceId: v.displays[0].id });
     } catch (e) {
-      setFailure(String(e));
+      if (id === refreshId.current) setFailure(String(e));
     }
   }
   useEffect(() => {
-    if (open) void refresh();
-  }, [open]);
+    if (!open || capturing || countdown || picking) return;
+    void refresh();
+    const focus = () => void refresh();
+    window.addEventListener("focus", focus);
+    return () => { ++refreshId.current; window.removeEventListener("focus", focus); };
+  }, [open, capturing, !!countdown, picking, screenOn, systemAudio]);
+  useEffect(() => {
+    if (selectedMic) store("nami.mic." + microphoneId, selectedMic.name);
+  }, [microphoneId, selectedMic?.name]);
+  const soundApp = sources?.applications?.find((s:any) => String(s.pid) === appPid);
   const source =
     selection &&
     (selection.kind === "display" ? sources?.displays : sources?.windows)?.find(
@@ -118,6 +141,9 @@ export function RecordingStudio({
   const config = visual
     ? {
         ...visual,
+        micName,
+        systemName: soundApp?.name || (appPid ? "Selected app" : "All apps"),
+        windowBounds: selection?.kind === "window" ? source : undefined,
         fps,
         cameraId,
         cameraMirrored: mirror,
@@ -129,19 +155,44 @@ export function RecordingStudio({
     : null;
   // Preview cadence is independent of the requested recording FPS. Mirroring is drawn with CSS on the
   // preview, so a flip never restarts the camera; only the recording asks the camera to mirror its frames.
-  const previewConfig = config && { ...config, fps: 30, cameraMirrored: false };
+  const previewConfig = config && { ...config, microphone: microphone && !missingMic, fps: 30, cameraMirrored: false };
   const configKey = JSON.stringify(previewConfig);
+  const frameKey = JSON.stringify(selection);
+  const cached = screenOn && lastFrame.current?.key === frameKey ? lastFrame.current.image : "";
+  useEffect(() => { retryCount.current = 0; }, [configKey, open, capturing, picking]);
   useEffect(() => {
     setReady(false);
     setScreen(false);
     setCameraFrame(false);
-    for (const image of [screenImage.current, cameraImage.current])
-      image?.removeAttribute("src");
+    if (screenImage.current) {
+      if (cached) screenImage.current.src = cached;
+      else screenImage.current.removeAttribute("src");
+    }
+    cameraImage.current?.removeAttribute("src");
+    setUnavailable(false);
     setPreviewError("");
     setMicLevel(0);
     setSystemLevel(0);
     if (!open || !config || picking || countdown || capturing) return;
+    if (denied && (screenOn || systemAudio)) return;
+    setDenied(false);
     const sessionId = uid();
+    let retry = 0;
+    function fail(message: string, permission = false) {
+      if (!alive || failed) return;
+      failed = true;
+      setReady(false);
+      const gone = /Selected (window|display) is no longer available|region is outside/i.test(message);
+      const device = /microphone|camera|audio/i.test(message);
+      if (permission) setDenied(true);
+      else if (gone) setUnavailable(true);
+      else if (device) {
+        setPreviewError(message);
+        if (/microphone disconnected/i.test(message)) void refresh();
+      } else if (retryCount.current++ === 0) {
+        retry = window.setTimeout(() => { if (alive) setEpoch(n => n + 1); }, 400);
+      } else setPreviewError("Couldn’t reconnect to " + (source?.name || "the preview") + ".");
+    }
     const openedAt = Date.now();
     let alive = true,
       first = !screenOn,
@@ -153,7 +204,10 @@ export function RecordingStudio({
     const checkReady = () => setReady(!failed && first && cameraFirst && initialized);
     const unsubscribe = window.nami.subscribe((e) => {
       if (!alive || e.type !== "preview" || e.sessionId !== sessionId) return;
-      if (e.event === "frame" && !failed) {
+      if (e.event === "devicesChanged") { void refresh(); return; }
+      if (failed) return;
+      if (e.event === "heartbeat" && first && screenOn) last = Date.now();
+      if (e.event === "frame") {
         const image =
           e.channel === "screen" ? screenImage.current : cameraImage.current;
         const acknowledge = () => {
@@ -180,12 +234,14 @@ export function RecordingStudio({
             if (e.channel === "screen") {
               first = true;
               last = Date.now();
+              lastFrame.current = { key:frameKey, image:e.image };
               setScreen(true);
             } else {
               if (!screenOn) last = Date.now();
               cameraFirst = true;
               setCameraFrame(true);
             }
+            if (first && cameraFirst) retryCount.current = 0;
             setPreviewError("");
             checkReady();
             acknowledge();
@@ -208,45 +264,23 @@ export function RecordingStudio({
         if (e.channel === "system") setSystemLevel(e.level);
         else setMicLevel(e.level);
       } else if (e.event === "error") {
-        failed = true;
-        setPreviewError(
-          String(e.message).includes("declined TCC")
-            ? "macOS denied capture access. Allow screen and system audio recording for this app, then retry."
-            : e.message,
-        );
-        setReady(false);
+        fail(String(e.message), e.screenDenied === true);
       }
     });
     const timeout = window.setInterval(() => {
       if (failed) return;
-      if (!first && Date.now() - last > 5000) {
-        setPreviewError(
-          "Preview has not delivered a frame. Check recording permission, then retry or select another source.",
-        );
-        setReady(false);
-      } else if (first && Date.now() - last > 10000) {
-        setPreviewError(
-          "No recent preview frames. Check that this source is still available.",
-        );
-        setReady(false);
-      } else if (first && !cameraFirst && Date.now() - openedAt > 5000)
-        setPreviewError(
-          "The camera is not ready. Choose another camera or turn it off.",
-        );
+      if ((!first || !initialized) && Date.now() - openedAt > 12000) fail("Timeout");
+      else if (first && Date.now() - last > 10000) fail("Stream stopped");
+      else if (first && !cameraFirst && Date.now() - openedAt > 10000)
+        fail("The camera is not ready. Choose another camera or turn it off.");
     }, 1000);
-    void window.nami
-      .call("preview", { ...previewConfig, sessionId })
-      .catch((e) => {
-        if (alive) {
-          failed = true;
-          setPreviewError(String(e));
-          setReady(false);
-        }
-      });
+    void window.nami.call("preview", { ...previewConfig, sessionId })
+      .catch(e => fail(String(e)));
     return () => {
       alive = false;
       unsubscribe();
       clearInterval(timeout);
+      clearTimeout(retry);
       draws.forEach(cancelAnimationFrame);
       for (const image of [screenImage.current, cameraImage.current]) {
         if (image) {
@@ -256,17 +290,15 @@ export function RecordingStudio({
       }
       void window.nami.call("previewStop", { sessionId });
     };
-  }, [configKey, open, picking, countdown, capturing, epoch]);
+  }, [configKey, open, picking, countdown, capturing, epoch, denied]);
   async function choose(mode: string) {
     setPicking(true);
     setReady(false);
     setFailure("");
     try {
       const result = await window.nami.call("pickDesktop", { mode });
-      const fresh = await window.nami.call("sources");
-      if (fresh.event === "error") throw new Error(fresh.message);
-      setSources(fresh);
-      if (result) setSelection(result);
+      if (result?.screenDenied) { setDenied(true); return; }
+      if (result) { setDenied(false); setSelection(result); }
     } catch (e) {
       setFailure(String(e));
     } finally {
@@ -289,18 +321,50 @@ export function RecordingStudio({
   };
   const wpm = setting?.wpm ?? 150;
   const [prompt, setPrompt] = useState(setting?.text ?? "");
-  const [sourceKey, setSourceKey] = useState(setting?.source ?? "standalone");
-  useEffect(() => { setPrompt(setting?.text ?? ""); setSourceKey(setting?.source ?? "standalone"); }, [setting?.text, setting?.source]);
-  const sections = React.useMemo(() => promptSections(page), [page]);
+  const [pickerOpen,setPickerOpen] = useState(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const caret = useRef<number | undefined>(undefined);
+  const hasPage = !!page?.blocks.length;
   const savingPrompt = useRef<Promise<any>>(Promise.resolve(true));
-  function savePrompt() {
-    if (prompt === (setting?.text ?? "") && sourceKey === (setting?.source ?? "standalone")) return;
-    savingPrompt.current = promptEdit({text:prompt, source:sourceKey});
+  const submitted = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // An acknowledgement must not overwrite newer typing or reset the insertion point.
+    if (submitted.current !== undefined && submitted.current === setting?.text) {
+      submitted.current = undefined;
+      return;
+    }
+    setPrompt(setting?.text ?? "");
+    caret.current = undefined;
+  }, [setting?.text, material?.session]);
+  useEffect(() => { if (!open) setPickerOpen(false); }, [open]);
+  function addExcerpt(excerpt:string) {
+    const at = caret.current ?? prompt.length;
+    const next = insertExcerpt(prompt,excerpt,at);
+    // Return focus before inserting so Chromium includes this edit in the textarea's undo stack.
+    flushSync(() => setPickerOpen(false));
+    const field = textarea.current;
+    field?.focus();
+    field?.setSelectionRange(at,at);
+    const inserted = next.text.slice(at,at + next.text.length - prompt.length);
+    if (!field || !document.execCommand("insertText",false,inserted)) setPrompt(next.text);
+    field?.setSelectionRange(next.caret,next.caret);
+    caret.current = next.caret;
+    if (next.text.length <= 500000) savePrompt(next.text);
   }
-  const canRecord = ready && !locked && !picking && !!config && prompt.length <= 500000;
+  function savePrompt(text = prompt) {
+    if (text === submitted.current || text === (setting?.text ?? "")) return;
+    submitted.current = text;
+    savingPrompt.current = promptEdit({text, source:"standalone"}).then(ok => {
+      if (!ok && submitted.current === text) submitted.current = undefined;
+      return ok;
+    });
+  }
+  const canRecord = ready && !(missingMic && microphone) && !denied && !unavailable && !locked && !picking && !!config && prompt.length <= 500000;
   async function recordChunk(id?: string) {
-    if (!config || !canRecord || !await savingPrompt.current) return;
-    const teleprompter = setting?.on && prompt.trim() ? {text:prompt, wpm} : null;
+    if (!config || !canRecord) return;
+    savePrompt();
+    if (!await savingPrompt.current) return;
+    const teleprompter = setting?.on && (prompt.trim() || hasPage) ? {text:prompt, wpm, page:hasPage ? page : null} : null;
     if (material) {
       start({ ...config, destination: "materials", materialSession: material.session, ...(material.place ? { place: material.place } : {}), countdownSeconds: 3, teleprompter });
       return;
@@ -316,7 +380,11 @@ export function RecordingStudio({
     ...(sources?.windows || []).map((s: any) => ({ ...s, kind: "window" })),
   ];
 
-  const sourceError = previewError || failure || (screenOn && sources?.desktopError);
+  const sourceError = denied ? "Screen Recording permission is off for NamiCut."
+    : unavailable ? "This source is no longer available."
+    : previewError || failure || (screenOn && !selection && sources?.desktopError);
+  const area = selection?.region;
+  const aspect = dimensions.width / dimensions.height;
   if (!open) return null;
   return (
     <div className="modal-backdrop studio-backdrop">
@@ -374,6 +442,7 @@ export function RecordingStudio({
                     }}
                   >
                     {(!selection || !screenOn) && <option value="">{screenOn ? "Choose a screen" : "Off"}</option>}
+                    {selection && !source && !selection.region && <option value={selection.kind+":"+selection.sourceId}>Unavailable</option>}
                     {selection?.region && <option value={`${selection.kind}:${selection.sourceId}:area`}>Area of {source?.name || "display"}</option>}
                     {sourceList.map((s: any) => (
                       <option key={`${s.kind}-${s.id}`} value={`${s.kind}:${s.id}`}>{s.name}</option>
@@ -381,10 +450,12 @@ export function RecordingStudio({
                   </select>
                 </div>
                 {screenOn && <><div className="st-pv" style={{ aspectRatio: "16 / 9" }}>
-                  <img ref={screenImage} hidden={!screen} alt="Screen live preview" />
-                  {!screen && (
+                  <img ref={screenImage} hidden={!screen && !cached} style={{opacity:screen ? 1 : 0.72}} alt="Screen live preview" />
+                  {area && (screen || cached) && <i className="st-area-edge" style={{width:Math.min(100,aspect*900/16)+"%", height:Math.min(100,1600/9/aspect)+"%"}}/>}
+                  {selection && !screen && !picking && !sourceError && <span className="st-connect">Connecting…</span>}
+                  {!screen && !cached && (!selection || picking) && (
                     <div className="st-pv-empty">
-                      {picking ? "Choose what to record" : selection ? "Opening preview…" : "Choose a display, window or area"}
+                      {picking ? "Choose what to record" : "Choose a display, window or area"}
                     </div>
                   )}
                   {screen && selection && <span className="st-chip">{dimensions.width} × {dimensions.height}</span>}
@@ -407,13 +478,16 @@ export function RecordingStudio({
                 {sourceError && (
                   <div role="alert" className="st-error">
                     <span>{sourceError}</span>
-                    <button onClick={() => { setEpoch((v) => v + 1); void refresh(); }}>Retry</button>
+                    {unavailable ? <button onClick={() => void choose(mode || "display")}>Choose source</button> : <>
+                      {denied && <button onClick={() => void window.nami.call("openScreenSettings")}>Open System Settings</button>}
+                      <button onClick={() => { retryCount.current = 0; setDenied(false); setEpoch(v => v + 1); void refresh(); }}>Retry</button>
+                    </>}
                   </div>
                 )}
               </div>
               <div className="st-card">
                 <div className="st-src">
-                  <button role="switch" aria-checked={!!cameraId} aria-label="Camera" className={`sw ${cameraId ? "on" : ""}`} disabled={locked || !sources?.cameras?.length}
+                  <button role="switch" aria-checked={!!cameraId} aria-label="Camera" className={`sw ${cameraId ? "on" : ""}`} disabled={locked || (!cameraId && !sources?.cameras?.length)}
                     onClick={() => setCamera(cameraId ? "" : sources?.cameras?.[0]?.id || "")} />
                   <strong>Camera</strong>
                   <select aria-label="Camera device" title={sources?.cameras?.find((s: any) => s.id === cameraId)?.name || "Off"} disabled={locked} value={cameraId} onChange={(e) => setCamera(e.target.value)}>
@@ -441,54 +515,60 @@ export function RecordingStudio({
                 <div className="st-src">
                   <button role="switch" aria-checked={microphone} aria-label="Microphone" className={`sw ${microphone ? "on" : ""}`} disabled={locked} onClick={() => changeMic({ on: !microphone })} />
                   <strong>Microphone</strong>
-                  <select aria-label="Microphone device" title={sources?.microphones?.find((s: any) => s.id === microphoneId)?.name || "System default"} disabled={locked || !microphone} value={microphoneId} onChange={(e) => changeMic({ id: e.target.value })}>
+                  <select aria-label="Microphone device" title={micName} aria-invalid={missingMic && microphone} disabled={locked || !microphone} value={microphoneId} onChange={(e) => changeMic({ id: e.target.value })}>
                     <option value="">System default</option>
+                    {missingMic && <option value={microphoneId}>{micName}</option>}
                     {sources?.microphones?.map((s: any) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </select>
+                  {microphone && <div className="st-meter" role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={1} aria-valuenow={micLevel}><i style={{ width: `${Math.round(Math.min(1, micLevel) * 100)}%` }} /></div>}
+                  {microphone && missingMic && <div className="st-missing" role="alert">
+                    Microphone disconnected
+                    <button disabled={locked} onClick={() => changeMic({id:""})}>Use system default</button>
+                    <button disabled={locked} onClick={() => changeMic({on:false})}>Record without mic</button>
+                  </div>}
                 </div>
-                {microphone && <div className="st-meter" role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={1} aria-valuenow={micLevel}><i style={{ width: `${Math.round(Math.min(1, micLevel) * 100)}%` }} /></div>}
                 <div className={`st-src ${systemAudio ? "" : "st-off"}`}>
                   <button role="switch" aria-checked={systemAudio} aria-label="System sound" className={`sw ${systemAudio ? "on" : ""}`} disabled={locked} onClick={() => setSystem(!systemAudio)} />
                   <strong>System sound</strong>
                   <select aria-label="System sound source" disabled={locked || !systemAudio} value={appPid} onChange={(e) => setAppPid(e.target.value)}>
                     <option value="">All apps</option>
+                    {appPid && !soundApp && <option value={appPid}>App unavailable</option>}
                     {sources?.applications?.map((s: any) => (
                       <option key={s.pid} value={s.pid}>{s.name}</option>
                     ))}
                   </select>
+                  {systemAudio && <div className="st-meter" role="meter" aria-label="System sound level" aria-valuemin={0} aria-valuemax={1} aria-valuenow={systemLevel}><i style={{ width: `${Math.round(Math.min(1, systemLevel) * 100)}%` }} /></div>}
                 </div>
-                {systemAudio && <div className="st-meter" role="meter" aria-label="System sound level" aria-valuemin={0} aria-valuemax={1} aria-valuenow={systemLevel}><i style={{ width: `${Math.round(Math.min(1, systemLevel) * 100)}%` }} /></div>}
               </div>
             </div>
           </div>
           <div className="st-col st-scenes" data-m="col-scenes">
             {material ? <>
               <span className="st-announcement" role="status">{material.clips.length ? `${material.clips.at(-1)!.name} saved` : ""}</span>
-              <MaterialClips project={project} clips={material.clips} />
+              <MaterialClips edit={edit} project={project} clips={material.clips} />
             </> : <>
               <span className="st-announcement" role="status">{last && `${last.scene.name} ${replaced ? "replaced" : "added to timeline"}`}</span>
-              <RecordedClips key={review} project={project} scenes={chunks.map(c => c.scene)} target={redoTarget}
+              <RecordedClips edit={edit} key={review} project={project} scenes={chunks.map(c => c.scene)} target={redoTarget}
                 initialScene={target?.scene.id ?? last?.scene.id} locked={locked || picking} onRedo={onRedoTarget} />
             </>}
+            <RecordingLayout project={project} send={send} edit={edit} disabled={locked || picking}
+              sources={()=>({screen:screenOn && screen ? screenImage.current : null,
+                camera:camera && cameraId ? cameraImage.current : null, mirrored:mirror})}/>
+            {pickerOpen && page && <ScriptPicker page={page} place={material?.place} close={() => setPickerOpen(false)} add={addExcerpt}/>}
             <div className={`st-tp ${setting?.on ? "" : "off"}`}>
               <div className="st-tp-head">
                 <button role="switch" aria-checked={!!setting?.on} aria-label="Teleprompter" className={`sw ${setting?.on ? "on" : ""}`}
                   disabled={locked} onClick={() => void promptEdit({on:!setting?.on})}/>
-                <strong>Teleprompter</strong><span/>
+                <strong>Teleprompter</strong>
+                {setting?.on && hasPage ? <button className="st-add-page" disabled={locked} onClick={() => setPickerOpen(true)}>Add from Page…</button> : <span/>}
                 {setting?.on && <><label htmlFor="prompt-speed">Speed</label><select id="prompt-speed" value={wpm} disabled={locked}
                   onChange={e => void promptEdit({wpm:Number(e.target.value)})}>
                   {[...new Set([100,120,150,180,210,wpm])].sort((a,b)=>a-b).map(v => <option key={v} value={v}>{v} wpm</option>)}
                 </select></>}
               </div>
-              {setting?.on && <><select aria-label="Teleprompter source" disabled={locked} value={sourceKey}
-                onChange={e => { const key=e.target.value; const text=sections.find(s=>s.id===key)?.text ?? prompt;
-                  setSourceKey(key); setPrompt(text); if(text.length <= 500000) savingPrompt.current=promptEdit({source:key,text}); }}>
-                <option value="standalone">Standalone</option>
-                {sections.map(s=><option key={s.id} value={s.id}>Pull from Page — {s.label}</option>)}
-                {sourceKey !== "standalone" && !sections.some(s=>s.id===sourceKey) && <option value={sourceKey}>Saved Page excerpt</option>}
-              </select><textarea aria-label="Teleprompter text" placeholder="Type or paste your script" rows={6} value={prompt}
+              {setting?.on && <><textarea ref={textarea} onSelect={e => {caret.current = e.currentTarget.selectionEnd;}} aria-label="Teleprompter text" placeholder="Type or paste your script" rows={6} value={prompt}
                 disabled={locked} onChange={e=>setPrompt(e.target.value)} onBlur={() => { if(prompt.length <= 500000) savePrompt(); }}/>
                 {prompt.length > 500000 && <p role="alert">Shorten the prompt to 500,000 characters before recording.</p>}</>}
             </div>

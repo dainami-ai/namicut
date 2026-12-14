@@ -41,6 +41,7 @@ import "./page.test";
 import "./publish-pack.test";
 import "./scenes.test";
 import "./prompt-sections.test";
+import "./recording-layout.test";
 import "./posts.test";
 import "./publishing-senders.test";
 import "./publishing-providers.test";

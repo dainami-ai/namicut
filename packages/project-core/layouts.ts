@@ -248,7 +248,7 @@ export function validateLayouts(p: Project) {
   };
   background(p.canvas);
   for (const c of p.clips) appearance(c.appearance);
-  const style = p.layoutStyle;
+  const validateStyle = (style: Project["layoutStyle"]) => {
   if (style !== undefined)
     ok(
       style && typeof style === "object" &&
@@ -268,6 +268,29 @@ export function validateLayouts(p: Project) {
           (Number.isFinite(style.cameraSize) && style.cameraSize >= SIZE_RANGE[0] && style.cameraSize <= SIZE_RANGE[1])),
       "Invalid layout style",
     );
+  };
+  validateStyle(p.layoutStyle);
+  const recordingStyle = (style:LayoutSegment["recordingStyle"]) => {
+    ok(style && Object.keys(style).every(k=>["padding","cameraSize","cameraShape"].includes(k)), "Invalid recording style");
+    validateStyle(style);
+  };
+  const templates=p.recordingTemplates ?? [];
+  ok(Array.isArray(templates) && templates.length<=500, "Invalid recording templates");
+  const ids=new Set<string>(["auto",...layoutKinds]);
+  for (const t of templates) {
+    ok(t && t.version===1 && typeof t.id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(t.id) && !ids.has(t.id)
+      && typeof t.name==="string" && t.name.trim() && t.name.length<=80 && layoutKinds.includes(t.kind)
+      && Object.keys(t).every(k=>["version","id","name","kind","style","background","split","cameraFirst","position"].includes(k)), "Invalid recording template");
+    ids.add(t.id);
+    recordingStyle(t.style);
+    ok(t.background && typeof t.background==="object" && Object.keys(t.background).every(k=>backgroundFields.some(f=>f===k)), "Invalid template background");
+    background({...t.background,id:t.id,start:0,duration:1});
+    ok(t.split===undefined || Number.isFinite(t.split) && t.split>=SPLIT_RANGE[0] && t.split<=SPLIT_RANGE[1], "Invalid template split");
+    ok(t.cameraFirst===undefined || typeof t.cameraFirst==="boolean","Invalid template side");
+    ok(t.position===undefined || t.position && [t.position.x,t.position.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1),"Invalid template position");
+  }
+  for (const id of [p.recordingDefault,...p.takes.map(t=>t.recordingLayoutId),...p.assets.map(a=>a.recordingLayoutId)])
+    ok(id===undefined || ids.has(id),"Unknown recording layout");
   const layouts = [...(p.layouts || [])].sort((a, b) => a.start - b.start);
   for (let i = 0; i < layouts.length; i++) {
     const l = layouts[i];
@@ -289,6 +312,8 @@ export function validateLayouts(p: Project) {
         "Layout segments cannot overlap",
       );
     background(l);
+    if (l.recordingStyle!==undefined) recordingStyle(l.recordingStyle);
+    if (l.recordingLayoutId!==undefined) ok(ids.has(l.recordingLayoutId),"Unknown recording layout");
     ok(l.kind === undefined || layoutKinds.includes(l.kind), "Invalid layout kind");
     ok([undefined, "glide", "cut"].includes(l.transitionIn), "Invalid layout transition");
     ok(
