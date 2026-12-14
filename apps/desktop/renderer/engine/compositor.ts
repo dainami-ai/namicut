@@ -24,6 +24,7 @@ uniform vec4 shape; // radius, top corners only, circle, opacity
 uniform vec4 fx;    // elevation, plain shadow, margin, chrome by the page
 uniform float px;   // canvas px per device pixel (edge softness)
 uniform float hasPicture;
+uniform vec2 tap;    // minifying: half the source footprint of one device pixel, in uv (0 = one plain sample)
 out vec4 color;
 const float PI = 3.141592653589793;
 
@@ -73,7 +74,14 @@ void main() {
   if (hasPicture > 0.5) {
     vec2 uv = (p - image.xy) / image.zw;
     float m = inPic * rectMask(p, content) * rectMask(p, image);
-    if (m > 0.0) pic = texture(tex, clamp(uv, 0.0, 1.0)) * m;
+    if (m > 0.0) {
+      vec2 c = clamp(uv, 0.0, 1.0);
+      // A big picture drawn small: four bilinear taps spread over the pixel's footprint (a box filter), instead of
+      // mipmaps rebuilt for every 4K frame.
+      pic = (tap.x > 0.0
+        ? 0.25 * (texture(tex, c + vec2(-tap.x, -tap.y)) + texture(tex, c + vec2(tap.x, -tap.y)) + texture(tex, c + vec2(-tap.x, tap.y)) + texture(tex, c + tap))
+        : texture(tex, c)) * m;
+    }
   }
   vec4 outv = pic;
   if (fx.w < 0.5) {
@@ -131,7 +139,7 @@ export class Compositor {
     const loc = gl.getAttribLocation(prog, "p");
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    this.u = Object.fromEntries(["quad", "canvas", "box", "content", "image", "clipr", "shape", "fx", "px", "hasPicture", "tex"]
+    this.u = Object.fromEntries(["quad", "canvas", "box", "content", "image", "clipr", "shape", "fx", "px", "hasPicture", "tex", "tap"]
       .map((n) => [n, gl.getUniformLocation(prog, n)!]));
     gl.uniform1i(this.u.tex, 0);
     gl.enable(gl.BLEND);
@@ -147,7 +155,7 @@ export class Compositor {
     while (this.textures.length <= i) {
       const t = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -175,13 +183,18 @@ export class Compositor {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture(i));
       if (picture !== "hold" && this.uploaded[i] !== picture) {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
-        // Smooth when a big picture is drawn small (a 4K screen in a small preview).
-        gl.generateMipmap(gl.TEXTURE_2D);
+        const size = "displayWidth" in picture ? { w: picture.displayWidth, h: picture.displayHeight } : { w: picture.width, h: picture.height };
+        // Same size as the texture holds: write into it (no new storage per frame, no mipmaps).
+        if (this.sizes[i]?.w === size.w && this.sizes[i]?.h === size.h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
         this.uploaded[i] = picture;
-        this.sizes[i] = "displayWidth" in picture ? { w: picture.displayWidth, h: picture.displayHeight } : { w: picture.width, h: picture.height };
+        this.sizes[i] = size;
       }
       const v = (k: number) => r[o + k];
+      // Source pixels per device pixel; above 1.25 the shader filters over that footprint.
+      const tex = this.sizes[i], mx = (tex.w / Math.max(1e-3, v(LAYER.image + 2))) * (P.width / W), my = (tex.h / Math.max(1e-3, v(LAYER.image + 3))) * (P.width / W);
+      if (mx > 1.25 || my > 1.25) gl.uniform2f(this.u.tap, mx / 4 / tex.w, my / 4 / tex.h);
+      else gl.uniform2f(this.u.tap, 0, 0);
       const e = v(LAYER.elevation), pad = v(LAYER.chrome) ? 0 : e ? 28 * e + 3 * 40 * e + 2 : v(LAYER.shadow) ? v(LAYER.margin) * 1.2 + 2 : 2;
       const bx = v(LAYER.box), by = v(LAYER.box + 1), bw = v(LAYER.box + 2), bh = v(LAYER.box + 3);
       // The quad: the box plus room for its shadow, kept inside the wipe.
