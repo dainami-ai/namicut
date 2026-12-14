@@ -24,7 +24,7 @@ import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, p
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
-import { startExclusive } from "./capture-start";
+import { CaptureSetup, startExclusive } from "./capture-start";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
@@ -126,7 +126,7 @@ import { PartsService } from "./parts-service";
 import { PartsHelpersService } from "./parts-helpers-service";
 import {
   pickDesktop,
-  showRecorderBar,
+  showRecorderBar, showCaptureBoundary,
   showCountdown,
   showCameraBox,
   cameraBoxFrame,
@@ -216,10 +216,35 @@ async function communitySource(id:string) {
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string }>();
 let preview: ChildProcessWithoutNullStreams | null = null;
+const captureSetup = new CaptureSetup();
 let previewGeneration = 0;
 let previewRequest = 0;
 let previewSession = "";
 let previewStopping: Promise<void> = Promise.resolve();
+let sourceReply: ((sources: unknown) => void) | undefined;
+
+// Even after preview-ready, exiting a separate discovery helper can disconnect
+// ScreenCaptureKit. Keep source refreshes in the process that owns the live stream.
+async function discoverSources() {
+  if (capturing) throw new Error("Finish recording before choosing sources");
+  await previewStopping;
+  const child = preview;
+  if (!child) return JSON.parse(await run(helper(), ["sources"]));
+  return new Promise((resolve, reject) => {
+    const closed = () => finish(undefined, new Error("Preview stopped during source discovery"));
+    const timer = setTimeout(() => finish(undefined, new Error("Source discovery timed out")), 8000);
+    function finish(value:unknown, error?: Error) {
+      clearTimeout(timer);
+      child!.off("close", closed);
+      sourceReply = undefined;
+      if (error) reject(error);
+      else resolve(value);
+    }
+    sourceReply = finish;
+    child.once("close", closed);
+    child.stdin.write(JSON.stringify({action:"sources"})+"\n");
+  });
+}
 function stopPreview(): Promise<void> {
   previewGeneration++;
   const child = preview;
@@ -2065,11 +2090,20 @@ async function dispatch(
       ensureIdle(store, agent);
       previewRequest++;
       await stopPreview();
-      const sources = JSON.parse(await run(helper(), ["sources", "--request-screen"]));
+      const sources = await captureSetup.run(async () => JSON.parse(await run(helper(), ["sources", "--request-screen"])));
+      if (sources.screenDenied) return { screenDenied: true };
+      const sizesFile = path.join(app.getPath("userData"), "area-sizes.json");
       return pickDesktop(
         win,
         sources,
         ["area", "window", "display"].includes(a.mode) ? a.mode : "area",
+        {
+          read: async () => JSON.parse(await fs.readFile(sizesFile, "utf8").catch(e=>{
+            if (e.code === "ENOENT") return "[]";
+            throw e;
+          })),
+          write: sizes => atomic(sizesFile,sizes),
+        },
       );
     }
     case "previewPlaying":
@@ -2141,57 +2175,65 @@ async function dispatch(
       const request = ++previewRequest;
       previewSession = String(a.sessionId || "");
       await stopPreview();
-      if (request !== previewRequest) return false;
-      const generation = previewGeneration;
-      const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
-      preview = child;
-      // In-flight acknowledgements can race a helper exit; close/error below
-      // reports the failure without an unhandled EPIPE on stdin.
-      child.stdin.on("error", () => {});
-      let errors = "", failed = false;
-      child.stderr.on("data", (d) => (errors = (errors + d).slice(-1000)));
-      createInterface({ input: child.stdout }).on("line", (line) => {
-        if (generation !== previewGeneration) return;
-        try {
-          const event = JSON.parse(line);
-          if (event.event === "error") {
-            failed = true;
-            console.warn("NAMI_PREVIEW_ERROR", event.message);
-          }
-          emit({ type: "preview", ...event, sessionId: a.sessionId });
-        } catch {}
+      return captureSetup.run(async () => {
+        if (request !== previewRequest) return false;
+        const generation = previewGeneration;
+        const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+        preview = child;
+        let started!: () => void;
+        const boot = new Promise<void>(resolve => { started = resolve; });
+        child.once("close", started);
+        // In-flight acknowledgements can race a helper exit; close/error below
+        // reports the failure without an unhandled EPIPE on stdin.
+        child.stdin.on("error", () => {});
+        let errors = "", failed = false;
+        child.stderr.on("data", (d) => (errors = (errors + d).slice(-1000)));
+        createInterface({ input: child.stdout }).on("line", (line) => {
+          if (generation !== previewGeneration) return;
+          try {
+            const event = JSON.parse(line);
+            if (event.event === "sources") { sourceReply?.(event.sources); return; }
+            if (event.event === "preview-ready") started();
+            if (event.event === "error") {
+              failed = true;
+              console.warn("NAMI_PREVIEW_ERROR", event.message);
+            }
+            emit({ type: "preview", ...event, sessionId: a.sessionId });
+          } catch {}
+        });
+        child.on("error", (e) => {
+          failed = true;
+          if (generation === previewGeneration)
+            emit({
+              type: "preview",
+              event: "error",
+              message: e.message,
+              sessionId: a.sessionId,
+            });
+        });
+        child.on("close", () => {
+          if (preview === child) preview = null;
+          if (generation === previewGeneration && !failed)
+            emit({
+              type: "preview",
+              event: "error",
+              sessionId: a.sessionId,
+              message: errors || "Preview stopped. Select the source again.",
+            });
+        });
+        child.stdin.write(
+          JSON.stringify({
+            ...a,
+            action: "start",
+            preview: true,
+            fps,
+            excludePid: process.pid,
+            directory: "/tmp",
+          }) + "\n",
+        );
+        await boot;
+        return request === previewRequest;
       });
-      child.on("error", (e) => {
-        failed = true;
-        if (generation === previewGeneration)
-          emit({
-            type: "preview",
-            event: "error",
-            message: e.message,
-            sessionId: a.sessionId,
-          });
-      });
-      child.on("close", () => {
-        if (preview === child) preview = null;
-        if (generation === previewGeneration && !failed)
-          emit({
-            type: "preview",
-            event: "error",
-            sessionId: a.sessionId,
-            message: errors || "Preview stopped. Select the source again.",
-          });
-      });
-      child.stdin.write(
-        JSON.stringify({
-          ...a,
-          action: "start",
-          preview: true,
-          fps,
-          excludePid: process.pid,
-          directory: "/tmp",
-        }) + "\n",
-      );
-      return true;
     }
     case "templatePreview": {
       const linked = libraries
@@ -2818,9 +2860,12 @@ async function dispatch(
       }
       return state(store);
     }
+    case "openScreenSettings":
+      if (agent) throw new Error("Open Settings from Record");
+      return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
     case "sources":
       if (agent) throw new Error("Select recording sources in the app");
-      return JSON.parse((await run(helper(), ["sources"])).trim());
+      return captureSetup.discover(discoverSources);
     case "capture": {
       if (agent) throw new Error("Start recording in the app");
       const startedAt = Date.now();
@@ -2837,6 +2882,7 @@ async function dispatch(
         async () => {
           previewRequest++;
           await stopPreview();
+          await captureSetup.idle();
           const captureDirectory = path.join(directory, "recordings", uid());
           await fs.mkdir(captureDirectory, { recursive: true });
           return {
@@ -2860,7 +2906,7 @@ async function dispatch(
       // Camera box acknowledgements can race the recorder's exit; the exit handler reports that, not an EPIPE.
       child.stdin.on("error", () => {});
       // NamiCut-only options: the scene name on the bar, the teleprompter and where a material goes (never sent to the recorder).
-      const { teleprompter, sceneLabel: askedLabel, destination: _destination, place: _place, materialSession: _session, ...request } = a;
+      const { teleprompter, windowBounds, micName, systemName, sceneLabel: askedLabel, destination: _destination, place: _place, materialSession: _session, ...request } = a;
       const sceneLabel = quick ? materialLabel : askedLabel;
       const label = typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "";
       const control = (action: string) => {
@@ -2869,19 +2915,29 @@ async function dispatch(
       };
       const displays = screen.getAllDisplays();
       const shown = (request.kind === "display" && displays.find((d) => d.id === Number(request.sourceId))) ||
+        (request.kind === "window" && windowBounds && screen.getDisplayMatching(windowBounds)) ||
         screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
       // Start: the window goes at once (no minimize animation, no frozen previews), a big 3 · 2 · 1 shows on the
       // recorded display with the camera box already live, then the recording runs. The window returns on stop/error.
       const countdown = Math.min(10, Math.max(0, Number(request.countdownSeconds) || 0));
       win.hide();
-      showRecorderBar(control, label, !!cameraBox);
+      const prompt = teleprompter && typeof teleprompter.text === "string" && !!(teleprompter.text.trim() || teleprompter.page?.blocks?.length);
+      showRecorderBar(control, label, {camera:!!cameraBox, prompt,
+        microphone:request.microphone ? String(micName || "Microphone") : undefined,
+        system:request.systemAudio ? String(systemName || "System sound") : undefined});
+      if (request.kind === "display" || (request.kind === "window" && windowBounds)) {
+        const r = request.region;
+        const rect = r ? {x:shown.bounds.x+r.x, y:shown.bounds.y+r.y,width:r.width,height:r.height}
+          : request.kind === "window" ? windowBounds : shown.bounds;
+        showCaptureBoundary(rect);
+      }
       if (countdown) showCountdown(shown.bounds, countdown, (at) => console.log(`[capture] 3-2-1 shown ${at - startedAt} ms after Start`));
       if (cameraBox)
         showCameraBox({ area: shown.workArea, prefs: cameraBox, save: saveCameraBox,
           ack: (sequence) => { if (capture === child && child.stdin.writable) child.stdin.write(JSON.stringify({ action: "previewAck", channel: "box", sequence }) + "\n"); } });
-      if (teleprompter && typeof teleprompter.text === "string" && teleprompter.text.trim()) {
+      if (prompt) {
         const wpm = Math.min(240, Math.max(80, Math.round(Number(teleprompter.wpm) || 150)));
-        showTeleprompter(shown.workArea, teleprompter.text, wpm, label);
+        showTeleprompter(shown.workArea, teleprompter.text, wpm, teleprompter.page);
       }
       let errors = "";
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
@@ -2895,6 +2951,7 @@ async function dispatch(
             const e = JSON.parse(line);
             // The camera box's frames go only to the box.
             if (e.event === "frame") { if (e.channel === "box") cameraBoxFrame(e); return; }
+            if (["level","micDevice","windowBounds"].includes(e.event)) { recorderEvent(e); return; }
             emit({ type: "capture", ...e });
             recorderEvent(e);
             if (e.event === "error") {
@@ -2925,7 +2982,7 @@ async function dispatch(
                 const before = new Set(recording.project!.assets.map((x) => x.id));
                 await job(recording, "Saving recording…", () =>
                   recording.importFiles(files.map((name) => path.join(captureDirectory, name)), captureRevision,
-                    { insert: false, offsets: take.offsets, durations: take.durations, trusted: true }));
+                    { insert: false, recordedMaterial: true, offsets: take.offsets, durations: take.durations, trusted: true }));
                 const added = recording.project!.assets.filter((x) => !before.has(x.id));
                 const roles: Record<string, CaptureRole> = {}, starts: Record<string, number> = {};
                 for (const x of added) {
@@ -2935,7 +2992,7 @@ async function dispatch(
                 const saved = await materials.recorded(recording, added.map((x) => x.id), roles, starts, place);
                 store.onChange();
                 const cameraId = added.find((x) => roles[x.id] === "camera" && x.kind === "video")?.id;
-                emit({ type: "materialRecorded", projectId: recordingProjectId, session: materialSession, assetId: saved.assetId, name: saved.name, with: saved.with, ...(saved.pair ? { pair: saved.pair } : {}), ...(cameraId ? { cameraId } : {}), ...(saved.next ? { place: saved.next } : {}) });
+                emit({ type: "materialRecorded", projectId: recordingProjectId, session: materialSession, assetId: saved.assetId, name: saved.name, audioIds:added.filter(a=>a.kind==="audio").map(a=>a.id), with: saved.with, ...(saved.pair ? { pair: saved.pair } : {}), ...(cameraId ? { cameraId } : {}), ...(saved.next ? { place: saved.next } : {}) });
                 return;
               }
               const cursorFile = path.join(captureDirectory, "cursor.json");

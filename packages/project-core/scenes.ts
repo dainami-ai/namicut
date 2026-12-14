@@ -1,3 +1,4 @@
+import { placeRecordingLayout } from "./recording-layout";
 /**
  * Scenes and takes on the timeline. Pure helpers used by the reducer in index.ts.
  * A scene's span is the time range of the clips of its active take instance (`scene.instanceId`).
@@ -242,7 +243,7 @@ export function useTakeInPlace(p: Project, take: Take, makeClip: (assetId: strin
     const edit: TakeEdit = { length: oldLength, clips: clips.map(rel), layouts: layouts.map(rel), captions: captions.map(rel), savedAt: new Date().toISOString() };
     const old = activeTake(p, scene);
     if (old) old.edit = edit;
-    pattern = edit.layouts;
+    pattern = edit.layouts.filter(l=>!l.recordingLayoutId);
     looks = edit.clips;
     p.clips = p.clips.filter((c) => !ids.has(c.id));
     if (p.layouts) p.layouts = p.layouts.filter((l) => !layouts.includes(l));
@@ -295,6 +296,7 @@ export function useTakeInPlace(p: Project, take: Take, makeClip: (assetId: strin
     const last = sections.sort((a, b) => a.start - b.start).at(-1);
     if (last && newLength > oldLength && Math.max(...pattern.map(end)) >= oldLength) last.duration = at + newLength - last.start;
     if (sections.length) (p.layouts ||= []).push(...sections);
+    placeRecordingLayout(p,take.recordingLayoutId,p.clips.filter(c=>c.instanceId===instanceId),at,at+newLength);
     scene.instanceId = instanceId;
   }
   scene.selectedTakeId = take.id;
@@ -309,6 +311,7 @@ export function insertTakeAt(p: Project, scene: Scene, take: Take, clips: Clip[]
   for (const c of clips) p.clips.push({ ...c, start: c.start + at, instanceId: take.id, linkId: take.id });
   scene.selectedTakeId = take.id;
   scene.instanceId = take.id;
+  placeRecordingLayout(p,take.recordingLayoutId,clips,at,at+length);
 }
 
 // ——— Page scene board ———

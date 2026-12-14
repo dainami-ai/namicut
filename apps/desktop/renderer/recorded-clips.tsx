@@ -1,3 +1,9 @@
+import { LayoutSelect, pictureStyle } from "./recording-layout";
+import { canvasBackground } from "./canvas-background";
+import { recordingPreset, takeLayoutRange } from "../../../packages/project-core/recording-layout";
+import { computeLayout } from "../../../packages/project-core/layout-kinds";
+import { evaluatedCanvas } from "../../../packages/project-core/layouts";
+import type { Command } from "../../../packages/project-core/index";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { seconds, type Project, type Scene, type Take } from "../../../packages/project-core/index";
 import { PlaybackTransport } from "./playback-transport";
@@ -5,17 +11,48 @@ import { clock, media, TakeThumb, takeLength } from "./scenes-ui";
 
 type RecordedClip = { scene: Scene; take: Take };
 
-function TakePlayer({ project, clip, close }: { project: Project; clip: RecordedClip; close: () => void }) {
+type Edit = (command:Command)=>Promise<any>;
+export function TakePlayer({ project, clip, close, edit, material=false }: {
+  project: Project; clip: RecordedClip; close: () => void; edit: Edit; material?:boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const transport = useRef<PlaybackTransport | null>(null);
   const frame = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [error, setError] = useState("");
+  const [pending,setPending]=useState("");
+  const [saving,setSaving]=useState(false);
+  const take = project.takes.find(t=>t.id===clip.take.id) ?? clip.take;
+  const range = !material ? takeLayoutRange(project,take) : undefined;
   const assets = project.assets.filter(a => clip.take.assetIds.includes(a.id));
   const screenId = clip.take.capture?.sources.find(s => s.role === "screen")?.assetId;
   const mainPicture = assets.find(a => a.id === screenId) ?? assets.find(a => a.kind === "video" && !/camera/i.test(a.name)) ?? assets.find(a => a.kind !== "audio");
   const duration = seconds(takeLength(project, clip.take));
+  const faceId=take.capture?.sources.find(s=>s.role==="camera")?.assetId;
+  const visuals=assets.filter(a=>a.kind!=="audio");
+  const face=visuals.find(a=>a.id===faceId) ?? visuals.find(a=>range?.clips.some(c=>c.assetId===a.id && c.trackId==="camera") || /camera/i.test(a.name));
+  const desktop=visuals.find(a=>a!==face);
+  const selected=material ? mainPicture?.recordingLayoutId : range?.sections[0]?.recordingLayoutId;
+  const template=material ? recordingPreset(project,selected) : undefined;
+  const time=range ? Math.min(range.end-1,range.start+Math.round(position*1e6)) : 0;
+  const section=range?.sections.find(l=>l.start<=time && time<l.start+l.duration);
+  const canvas=material ? {...project.canvas,...template?.background} : evaluatedCanvas(project,time);
+  const look={...project.layoutStyle,...(section?.recordingStyle ?? template?.style)};
+  const kind=!face ? "screen" : !desktop ? "camera" : section?.kind ?? template?.kind ??
+    (selected==="screen" || selected==="camera" || selected==="side" ? selected : "bubble");
+  const ratio=(a?:typeof face)=>a?.width && a.height ? a.width/a.height : 16/9;
+  const boxes=computeLayout(kind,section ?? template ?? {},look,canvas.width,canvas.height,{screen:ratio(desktop),camera:ratio(face)});
+  async function chooseLayout(id:string,replace=false){
+    if (range?.manual && !replace) {setPending(id);return;}
+    setSaving(true);
+    try {
+      const ok=await edit(material ? {type:"materialLayout",assetIds:visuals.map(a=>a.id),id}
+        : {type:"takeLayout",takeId:take.id,id,replace});
+      if(!ok)setError("Couldn’t change this layout.");
+      setPending("");
+    } finally {setSaving(false)}
+  }
   function stop() {
     cancelAnimationFrame(frame.current);
     transport.current?.dispose();
@@ -28,6 +65,7 @@ function TakePlayer({ project, clip, close }: { project: Project; clip: Recorded
     const elements = Array.from(dialog.current!.querySelectorAll<HTMLMediaElement>("video, audio"));
     const audible = assets.filter(a => a.hasAudio);
     // Let recorded sound drive the clock. Silent recordings use their first video.
+    if (!elements.length) return;
     const clockIds = new Set(audible.length ? audible.map(a => a.id) : [elements[0]?.dataset.id]);
     const pictures = elements.filter(el => !clockIds.has(el.dataset.id)).map(el => {
       const asset = assets.find(a => a.id === el.dataset.id)!;
@@ -79,16 +117,25 @@ function TakePlayer({ project, clip, close }: { project: Project; clip: Recorded
   }, []);
   return <dialog ref={dialog} className="st-clip-player" aria-labelledby="st-clip-title"
     onCancel={e => { e.preventDefault(); close(); }} onKeyDown={e => e.stopPropagation()}>
-    <header><h2 id="st-clip-title">{clip.scene.name}</h2><button onClick={close} autoFocus>Done</button></header>
-    <div className="st-clip-picture">
+    <header><h2 id="st-clip-title">{clip.scene.name}</h2>
+      {visuals.length>0 && <div className="st-clip-layout">Layout <LayoutSelect clip label="Take layout" project={project}
+        value={selected ?? "auto"} manual={range?.manual} disabled={saving || !!range?.overlaps || !!pending}
+        change={id=>void chooseLayout(id)}/></div>}
+      <button onClick={close} autoFocus>Done</button></header>
+    {pending && <div className="st-layout-confirm" role="alert">Replace edited layouts for this take?
+      <button onClick={()=>setPending("")}>Cancel</button>
+      <button disabled={saving} onClick={()=>chooseLayout(pending,true)}>Replace take layouts</button></div>}
+    <div className="st-clip-picture" style={{aspectRatio:canvas.width/canvas.height,
+      width:"min(100%, "+(canvas.width/canvas.height*64)+"vh)",margin:"auto",background:canvasBackground(canvas)+" center / cover no-repeat"}}>
       {!mainPicture && <span>Audio recording</span>}
       {assets.map(a => {
         const src = media(a.id);
         function failed() { pause(); setError(`Could not load ${a.name}.`); }
         if (a.kind === "audio") return <audio key={a.id} data-id={a.id} src={src} preload="auto" onError={failed} />;
         const active = position >= seconds(a.offset ?? 0) && (position < seconds((a.offset ?? 0) + a.duration) || position === duration);
-        const style = { visibility: active ? "visible" as const : "hidden" as const };
-        const className = a === mainPicture ? "main-picture" : "camera-inset";
+        const style = {...pictureStyle(project,a===face ? boxes.camera : boxes.screen,a===face,ratio(a)),
+          visibility: active ? "visible" as const : "hidden" as const};
+        const className = "st-review-source";
         return a.kind === "image" ? <img key={a.id} className={className} style={style} src={src} alt="" onError={failed} />
           : <video key={a.id} className={className} style={style} data-id={a.id} src={src} preload="auto" muted={!a.hasAudio} playsInline onError={failed} />;
       })}
@@ -103,7 +150,8 @@ function TakePlayer({ project, clip, close }: { project: Project; clip: Recorded
   </dialog>;
 }
 
-export function RecordedClips({ project, scenes, initialScene, target, locked, onRedo }: {
+export function RecordedClips({ project, scenes, initialScene, target, locked, onRedo, edit }: {
+  edit: Edit;
   project: Project; scenes: Scene[]; initialScene?: string; target: string; locked: boolean; onRedo: (id:string) => void;
 }) {
   const byId = new Map(project.takes.map(t => [t.id, t]));
@@ -150,6 +198,6 @@ export function RecordedClips({ project, scenes, initialScene, target, locked, o
             onClick={() => onRedo(target === clip.scene.id ? "" : clip.scene.id)}>↻ Redo</button></figcaption>
       </figure>)}
     </div>
-    {preview && <TakePlayer project={project} clip={preview} close={() => setPreview(null)}/>}
+    {preview && <TakePlayer edit={edit} project={project} clip={preview} close={() => setPreview(null)}/>}
   </section>;
 }

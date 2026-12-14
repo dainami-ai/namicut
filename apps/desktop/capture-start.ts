@@ -11,3 +11,25 @@ export async function startExclusive<T>(take: () => void, giveBack: () => void, 
     throw e;
   }
 }
+
+/**
+ * ScreenCaptureKit can attribute a new stream to a concurrent, short-lived
+ * discovery process. Only serialize setup. Stop and frame acknowledgements
+ * must still reach the current helper while its start is pending.
+ */
+export class CaptureSetup {
+  private tail: Promise<void> = Promise.resolve();
+  private discovering?: Promise<unknown>;
+
+  run<T>(start: () => Promise<T>): Promise<T> {
+    const next = this.tail.then(start);
+    this.tail = next.then(() => {}, () => {});
+    return next;
+  }
+
+  idle() { return this.tail; }
+
+  discover(load: () => Promise<unknown>) {
+    return this.discovering ??= this.run(load).finally(() => { this.discovering = undefined; });
+  }
+}

@@ -209,7 +209,7 @@ export function clipAspect(p: Project, c?: Clip) {
 /** A section with neither a kind nor its own rectangles inherits the default (a gap). */
 export const inheritsDefault = (l?: LayoutSegment) => !l || (!l.kind && !l.screen && !l.camera);
 
-type Segment = { start: number; kind: LayoutKind; options: LayoutOptions; glide: boolean };
+type Segment = { start: number; kind: LayoutKind; options: LayoutOptions & Pick<LayoutSegment, "recordingStyle">; glide: boolean };
 function segmentAt(p: Project, time: number, aspects: Aspects): Segment | undefined {
   const layouts = [...(p.layouts || [])].sort((a, b) => a.start - b.start);
   const l = layouts.find((l) => time >= l.start && time < l.start + l.duration);
@@ -269,7 +269,7 @@ function baseLayoutStateAt(p: Project, time: number, depth = 0): LayoutState | u
   };
   const s = segmentAt(p, time, aspects);
   if (!s) return undefined;
-  const frame = computeLayout(s.kind, s.options, p.layoutStyle || {}, p.canvas.width, p.canvas.height, aspects);
+  const frame = computeLayout(s.kind, s.options, { ...p.layoutStyle, ...s.options.recordingStyle }, p.canvas.width, p.canvas.height, aspects);
   const elapsed = time - s.start;
   if (s.glide && s.start > 0 && elapsed < GLIDE && depth < 8) {
     const before = baseLayoutStateAt(p, s.start - 1, depth + 1);
@@ -314,7 +314,7 @@ export function glideWindows(p: Project, from: number, to: number) {
 }
 
 /** Source region (0..1) of `base` with the box's aspect, kept around a focus point. */
-function coverCrop(base: Rect, sourceAspect: number, boxAspect: number, focus: { x: number; y: number }): Rect {
+export function coverCrop(base: Rect, sourceAspect: number, boxAspect: number, focus: { x: number; y: number }): Rect {
   let width = base.width, height = base.height;
   if (sourceAspect > boxAspect) width = (base.width * boxAspect) / sourceAspect;
   else height = (base.height * sourceAspect) / boxAspect;

@@ -524,6 +524,13 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline .timeline-clip > .clip-label > .clip-sync svg { width: 11px; height: 11px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .editor-theme .timeline .timeline-clip > .clip-cut-mark { position: absolute; top: 4px; bottom: 4px; width: 0; border-left: 1.5px dashed rgba(33, 16, 11, .55); pointer-events: none; z-index: 0; }
 .editor-context-menu > hr { width: calc(100% - 12px); margin: 4px 6px; border: 0; border-top: 1px solid #444; }
+/* A short layout must not grow to the width of the old 10px side padding.
+   Keep the full title on hover when there is only room for a partial glyph. */
+.editor-theme .timeline .track-layouts .timeline-clip { padding-inline: 0; }
+.editor-theme .timeline .track-layouts .clip-label { container-type: inline-size; }
+@container (max-width: 23px) {
+  .editor-theme .timeline .track-layouts .clip-label > .clip-text { display: none; }
+}
 /* Layout lane: a glide chip (18 px, centred on the joint) never covers a label. The label starts 8 px after the chip
    (joint + 17) and the label before it ends 8 px before the chip (joint − 17), ellipsized. */
 .editor-theme .timeline .timeline-clip.chip-start > .clip-label { left: 17px; }

@@ -8,6 +8,13 @@ import Vision
 
 let outputLock = NSLock()
 func emit(_ value: [String: Any]) { outputLock.lock(); defer { outputLock.unlock() }; if let data = try? JSONSerialization.data(withJSONObject: value), let s = String(data: data, encoding: .utf8) { print(s); fflush(stdout) } }
+func screenDenied(_ error: Error) -> Bool {
+    let e = error as NSError
+    // A stale discovery PID can also surface as userDeclined during stream startup.
+    // Send users to Settings only when macOS confirms access is actually off.
+    return e.domain == SCStreamErrorDomain && e.code == SCStreamError.Code.userDeclined.rawValue
+        && !CGPreflightScreenCaptureAccess()
+}
 struct CaptureError: LocalizedError { let message: String; var errorDescription: String? { message } }
 
 // Device services occasionally fail to invoke their stop completion handler.
@@ -387,6 +394,22 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     var previewing = false
     /// While recording, small camera frames also go to NamiCut's camera box, so the camera has one client: this helper.
     var cameraBox = false
+    // A still screen may not deliver another complete frame after the countdown.
+    var latestScreen: CMSampleBuffer?
+    var windowID: CGWindowID?
+    var lastWindowFrame: CGRect?
+    var selectedMic: AVCaptureDevice?
+    var soundApp: NSRunningApplication?
+    func trackWindow() {
+        guard let id = windowID else { return }
+        let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]]
+        let frame = (info?.first?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+        guard frame != lastWindowFrame else { return }
+        lastWindowFrame = frame
+        if let f = frame {
+            emit(["event":"windowBounds", "x":f.minX, "y":f.minY, "width":f.width, "height":f.height])
+        } else { emit(["event":"windowBounds"]) }
+    }
     let imageContext = CIContext()
     var lastPreview: [String: Double] = [:]
     func previewFrame(_ buffer: CMSampleBuffer, channel: String, maxSide: Double = 1440, quality: Double = 0.82) {
@@ -426,7 +449,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         let key = "level-" + channel
         guard now() - (lastPreview[key] ?? 0) > 0.06 else { return }; lastPreview[key] = now()
         guard let peak = audioPeak(buffer) else { return }
-        emit(["event":"level", "channel":channel, "level": peak])
+        previewQueue.async { emit(["event":"level", "channel":channel, "level": peak]) }
     }
     // AVFoundation camera timestamps belong to the session clock, not implicitly to host time.
     func hostSample(_ buffer: CMSampleBuffer, clock: CMClock?) -> CMSampleBuffer? {
@@ -463,13 +486,19 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
            let format = CMSampleBufferGetFormatDescription(buffer),
            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format) {
             let count = CMSampleBufferGetNumSamples(buffer)
-            let keep = Int(floor((boundary - timestamp) * asbd.pointee.mSampleRate))
+            // Host times pass through nanosecond CMTime. Do not trim (and potentially
+            // discard) an entire PCM packet for sub-nanosecond rounding at a pause.
+            let keep = Int(floor((boundary - timestamp + 1e-9) * asbd.pointee.mSampleRate))
             if keep < count {
                 guard keep > 0 else { return }
                 var trimmed: CMSampleBuffer?
                 guard CMSampleBufferCopySampleBufferForRange(allocator: kCFAllocatorDefault, sampleBuffer: buffer, sampleRange: CFRange(location: 0, length: keep), sampleBufferOut: &trimmed) == noErr, let trimmed else { return }
                 sample = trimmed
             }
+        }
+        if name == "microphone.m4a", fixedWarnings.contains("microphoneDisconnected") { return }
+        if sink.input.mediaType == .audio, pausedAt == nil, stopBoundary == nil {
+            previewLevel(sample, channel: name == "microphone.m4a" ? "microphone" : "system")
         }
         sink.append(sample, offset: offset)
     }
@@ -555,13 +584,23 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         if screenEnabled, let content {
             if kind == "window" {
                 guard let window = content.windows.first(where: { Int($0.windowID) == identifier }) else { throw CaptureError(message: "Selected window is no longer available") }
+                if !previewing { windowID = window.windowID; trackWindow() }
                 filter = SCContentFilter(desktopIndependentWindow: window); origin = window.frame
                 let scale = Double(filter!.pointPixelScale)
                 w = Int(window.frame.width * scale); h = Int(window.frame.height * scale)
             } else {
                 guard let display = content.displays.first(where: { Int($0.displayID) == identifier }) else { throw CaptureError(message: "Selected display is no longer available") }
-                filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { Int($0.owningApplication?.processID ?? -1) == (c["excludePid"] as? Int ?? -2) })
-                origin = display.frame; w = display.width; h = display.height
+                // Application exclusion also covers overlays created after stream setup.
+                let pid = c["excludePid"] as? Int ?? -2
+                let own = content.applications.filter { Int($0.processID) == pid }
+                if pid > 0 && own.isEmpty && !previewing {
+                    throw CaptureError(message: "Could not exclude the recorder windows. Retry recording.")
+                }
+                filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+                // SCDisplay.width can be measured in points even on a Retina display.
+                let scale = Double(filter!.pointPixelScale)
+                origin = display.frame
+                w = Int(origin.width * scale); h = Int(origin.height * scale)
             }
         } else if (c["cameraId"] as? String ?? "").isEmpty {
             throw CaptureError(message: "Choose a camera")
@@ -585,7 +624,28 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         config.excludesCurrentProcessAudio = true
         config.sampleRate = 48000; config.channelCount = 2
         config.captureMicrophone = c["microphone"] as? Bool ?? false
-        if let id = c["microphoneId"] as? String, !id.isEmpty { config.microphoneCaptureDeviceID = id }
+        if config.captureMicrophone {
+            let id = c["microphoneId"] as? String ?? ""
+            let device = id.isEmpty ? AVCaptureDevice.default(for: .audio) : AVCaptureDevice(uniqueID: id)
+            guard let device, device.isConnected, device.hasMediaType(.audio) else { throw CaptureError(message: "Microphone disconnected") }
+            selectedMic = device
+            config.microphoneCaptureDeviceID = device.uniqueID
+            emit(["event":"micDevice", "name":device.localizedName, "id":device.uniqueID])
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: device, queue: nil) { [weak self] _ in
+                self?.queue.async {
+                    guard let self else { return }
+                    self.fixedWarnings.insert("microphoneDisconnected")
+                    self.checkHealth()
+                    if self.previewing { emit(["event":"devicesChanged"]) }
+                }
+            })
+        }
+        if previewing {
+            for notification in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: notification, object: nil, queue: nil) { _ in emit(["event":"devicesChanged"]) })
+            }
+        }
         if config.captureMicrophone { guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CaptureError(message: "Microphone permission was denied") } }
         microphoneOn = config.captureMicrophone
         if !previewing {
@@ -614,7 +674,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
                 connection.isVideoMirrored = c["cameraMirrored"] as? Bool ?? false
             }
             if !screenEnabled && microphoneOn {
-                let mic = (c["microphoneId"] as? String).flatMap { AVCaptureDevice(uniqueID: $0) } ?? AVCaptureDevice.default(for: .audio)
+                let mic = selectedMic
                 guard let mic else { throw CaptureError(message: "Microphone unavailable") }
                 let input = try AVCaptureDeviceInput(device: mic)
                 let audio = AVCaptureAudioDataOutput()
@@ -641,6 +701,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             let audioFilter: SCContentFilter
             if let pid = c["systemAudioAppPid"] as? Int, pid > 0 {
                 guard let app = content.applications.first(where: { Int($0.processID) == pid }) else { throw CaptureError(message: "Selected audio application is no longer running") }
+                soundApp = NSRunningApplication(processIdentifier: pid_t(pid))
                 audioFilter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
             } else {
                 let excluded = content.applications.filter { Int($0.processID) == (c["excludePid"] as? Int ?? -1) || $0.processID == ProcessInfo.processInfo.processIdentifier }
@@ -670,12 +731,21 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             switch await startWithin(10, s) {
             case .started: break
             case .failed(let error): throw error
-            case .timedOut: throw CaptureError(message: "Screen capture did not start. Check Screen Recording permission for NamiCut.")
+            case .timedOut: throw CaptureError(message: "Screen capture did not start. Retry to reconnect.")
             }
         }
         stage("Sources ready")
         let setupMs = Int((now() - startupHost) * 1000)
         if !previewing {
+            // Follow a window through the countdown and pauses. Health checks start at arm.
+            let health = DispatchSource.makeTimerSource(queue: queue)
+            health.schedule(deadline: .now(), repeating: windowID == nil ? 0.5 : 0.1)
+            health.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.trackWindow()
+                if self.armed { self.checkHealth() }
+            }
+            watchdog = health; health.resume()
             let delay = min(10, max(0, c["countdownSeconds"] as? Double ?? 0))
             let deadline = startupHost + delay
             var previous = -1
@@ -689,6 +759,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         let canArm = queue.sync { () -> Bool in
             guard !stopping, !stopRequested else { return false }
             startedHost = now(); armed = true
+            if !previewing, let frame = latestScreen {
+                // Seed time zero with the most recent complete image, never its pre-roll timestamp.
+                var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(screenFPS)), presentationTimeStamp: CMTime(seconds: startedHost, preferredTimescale: 1_000_000_000), decodeTimeStamp: .invalid)
+                var copy: CMSampleBuffer?
+                CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: frame, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
+                if let copy { sinks["screen.mov"]?.append(copy, offset: 0) }
+            }
             for key in ["screen", "camera", "microphone", "microphoneSound"] { lastSeen[key] = startedHost }
             return true
         }
@@ -699,9 +776,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         pointer.ownPid = Int32(ownPid)
         cursorRecorder = pointer; pointer.start()
         }
-        let health = DispatchSource.makeTimerSource(queue: queue); health.schedule(deadline: .now() + 0.5, repeating: 0.5)
-        health.setEventHandler { [weak self] in self?.checkHealth() }
-        watchdog = health; health.resume(); emit(["event": "recording", "width": w, "height": h, "startupMs": Int((now() - startupHost) * 1000), "setupMs": setupMs])
+        emit(["event": "recording", "width": w, "height": h, "startupMs": Int((now() - startupHost) * 1000), "setupMs": setupMs])
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard buffer.isValid, !stopping else { return }
@@ -716,8 +791,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             }
         }
         if type == .screen {
+            if previewing && now() - (lastPreview["heartbeat"] ?? 0) > 1 {
+                lastPreview["heartbeat"] = now()
+                emit(["event":"heartbeat"])
+            }
             if let a = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]], let status = a.first?[.status] as? Int, status != SCFrameStatus.complete.rawValue { return }
             if previewing { previewFrame(buffer, channel:"screen"); return }
+            latestScreen = buffer
             append(buffer, name: "screen.mov")
         } else if type == .audio { if previewing { previewLevel(buffer, channel: "system"); return }; append(buffer, name: "system-audio.m4a") }
         else if type == .microphone { if previewing { previewLevel(buffer, channel: "microphone"); return }; append(buffer, name: "microphone.m4a") }
@@ -745,7 +825,15 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         // A system-audio stream that was given up on must not end the recording.
         guard stream === self.stream || stream === audioStream else { return }
-        emit(["event": "error", "message": error.localizedDescription]); Task { try? await stop() } }
+        if stream === audioStream {
+            queue.async { [self] in
+                fixedWarnings.insert("systemAudioUnavailable")
+                checkHealth()
+            }
+            return
+        }
+        emit(["event": "error", "message": error.localizedDescription, "screenDenied": screenDenied(error)]); Task { try? await stop() }
+    }
     func pause() { let boundary = now(); queue.sync { if pausedAt == nil { pausedAt = boundary } }; cursorRecorder?.pause(at: boundary); emit(["event": "paused"]) }
     func resume() {
         let boundary = now()
@@ -771,6 +859,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     }
     static let warningText = [
         "screenStalled": "No new screen frames for 2 seconds. The recording may be frozen.",
+        "microphoneStalled": "Microphone stopped sending audio.",
+        "microphoneDisconnected": "Microphone disconnected. Recording continues without it.",
         "microphoneSilent": "No sound from the microphone.",
         "cameraStalled": "The camera stopped sending video.",
         "cameraBusy": "The camera is being used by another app.",
@@ -781,9 +871,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     func checkHealth() {
         guard armed, !previewing, !stopping, pausedAt == nil else { return }
         let t = now()
+        if soundApp?.isTerminated == true { fixedWarnings.insert("systemAudioUnavailable") }
         var active = fixedWarnings
         if screenEnabled && t - (lastSeen["screen"] ?? t) > 2 { active.insert("screenStalled") }
-        if microphoneOn && t - (lastSeen["microphoneSound"] ?? t) > 4 { active.insert("microphoneSilent") }
+        if microphoneOn && !active.contains("microphoneDisconnected") {
+            if t - (lastSeen["microphone"] ?? t) > 3 { active.insert("microphoneStalled") }
+            else if t - (lastSeen["microphoneSound"] ?? t) > 4 { active.insert("microphoneSilent") }
+        }
         if camera != nil {
             if cameraFlags.contains("cameraDisconnected") || !(cameraDevice?.isConnected ?? true) { active.insert("cameraDisconnected") }
             else if cameraFlags.contains("cameraBusy") { active.insert("cameraBusy") }
@@ -889,6 +983,33 @@ func readTextLines() {
     group.wait()
 }
 
+@available(macOS 15.0, *)
+@MainActor func sourceList(requestScreen: Bool) async -> [String: Any] {
+    var content: SCShareableContent?
+    var desktopError: String?
+    var denied = false
+    if requestScreen || CGPreflightScreenCaptureAccess() {
+        do { content = try await desktopSources(within: requestScreen ? 30 : 3) }
+        catch { desktopError = error.localizedDescription; denied = screenDenied(error) }
+    }
+    let displays = (content?.displays ?? []).map { display -> [String:Any] in
+        let scale = Double(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
+        let f = display.frame
+        return ["id": Int(display.displayID), "name": "Display \(display.displayID)",
+                "width": Int(f.width * scale), "height": Int(f.height * scale), "pixelScale":scale,
+                "x": f.minX, "y": f.minY, "logicalWidth":f.width, "logicalHeight":f.height]
+    }
+    let stacking = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).enumerated().reduce(into: [Int: Int]()) { result, pair in if let id = pair.element[kCGWindowNumber as String] as? Int { result[id] = pair.offset } }
+    let windows = (content?.windows ?? []).sorted { (stacking[Int($0.windowID)] ?? Int.max) < (stacking[Int($1.windowID)] ?? Int.max) }.filter { $0.windowLayer == 0 && $0.owningApplication != nil && !($0.title ?? "").isEmpty && $0.frame.width > 50 && $0.frame.height > 50 }.map { ["id": Int($0.windowID), "name": "\($0.owningApplication?.applicationName ?? "") · \($0.title ?? "Window")", "x": $0.frame.minX, "y": $0.frame.minY, "pid": Int($0.owningApplication?.processID ?? -1), "width": $0.frame.width, "height": $0.frame.height, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height, "pixelScale": Double(SCContentFilter(desktopIndependentWindow: $0).pointPixelScale)] as [String: Any] }
+    let cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
+    let microphones = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
+    let applications = (content?.applications ?? []).filter { !$0.applicationName.isEmpty }.map { ["pid": Int($0.processID), "name": $0.applicationName, "bundleId": $0.bundleIdentifier] as [String: Any] }
+    var result: [String: Any] = ["displays": displays, "windows": windows, "cameras": cameras, "microphones": microphones, "applications": applications]
+    if denied { result["screenDenied"] = true }
+    if let desktopError { result["desktopError"] = desktopError }
+    return result
+}
+
 @main struct Main {
  @MainActor static func main() async {
     let application = NSApplication.shared
@@ -897,24 +1018,7 @@ func readTextLines() {
     guard #available(macOS 15.0, *) else { emit(["event": "error", "message": "NamiCut capture requires macOS 15 or newer"]); return }
     if CommandLine.arguments.contains("permissions") { emit(["screen": CGPreflightScreenCaptureAccess(), "camera": AVCaptureDevice.authorizationStatus(for: .video).rawValue, "microphone": AVCaptureDevice.authorizationStatus(for: .audio).rawValue]); return }
     if CommandLine.arguments.contains("sources") {
-        do {
-            let requestScreen = CommandLine.arguments.contains("--request-screen")
-            var content: SCShareableContent?
-            var desktopError: String?
-            if requestScreen || CGPreflightScreenCaptureAccess() {
-                do { content = try await desktopSources(within: requestScreen ? 30 : 3) }
-                catch { desktopError = error.localizedDescription }
-            }
-            let displays = (content?.displays ?? []).map { ["id": Int($0.displayID), "name": "Display \($0.displayID)", "width": $0.width, "height": $0.height, "x": $0.frame.minX, "y": $0.frame.minY, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height] as [String: Any] }
-            let stacking = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).enumerated().reduce(into: [Int: Int]()) { result, pair in if let id = pair.element[kCGWindowNumber as String] as? Int { result[id] = pair.offset } }
-            let windows = (content?.windows ?? []).sorted { (stacking[Int($0.windowID)] ?? Int.max) < (stacking[Int($1.windowID)] ?? Int.max) }.filter { $0.windowLayer == 0 && $0.owningApplication != nil && !($0.title ?? "").isEmpty && $0.frame.width > 50 && $0.frame.height > 50 }.map { ["id": Int($0.windowID), "name": "\($0.owningApplication?.applicationName ?? "") · \($0.title ?? "Window")", "x": $0.frame.minX, "y": $0.frame.minY, "pid": Int($0.owningApplication?.processID ?? -1), "width": $0.frame.width, "height": $0.frame.height, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height, "pixelScale": Double(SCContentFilter(desktopIndependentWindow: $0).pointPixelScale)] as [String: Any] }
-            let cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
-            let microphones = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
-            let applications = (content?.applications ?? []).filter { !$0.applicationName.isEmpty }.map { ["pid": Int($0.processID), "name": $0.applicationName, "bundleId": $0.bundleIdentifier] as [String: Any] }
-            var result: [String: Any] = ["displays": displays, "windows": windows, "cameras": cameras, "microphones": microphones, "applications": applications]
-            if let desktopError { result["desktopError"] = desktopError }
-            emit(result)
-        }
+        emit(await sourceList(requestScreen: CommandLine.arguments.contains("--request-screen")))
         return
     }
     let recorder = Recorder()
@@ -940,12 +1044,14 @@ func readTextLines() {
             guard let data = line.data(using: .utf8), let c = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             switch c["action"] as? String {
             case "start": try await recorder.start(c)
+            case "sources" where recorder.previewing:
+                emit(["event":"sources", "sources":await sourceList(requestScreen:false)])
             case "pause": recorder.pause()
             case "resume": recorder.resume()
             case "stop": try await recorder.stop(); return
             default: emit(["event": "error", "message": "Unknown capture command"])
             }
-        } catch { emit(["event": "error", "message": error.localizedDescription]); try? await recorder.stop(); return }
+        } catch { emit(["event": "error", "message": error.localizedDescription, "screenDenied":screenDenied(error)]); try? await recorder.stop(); return }
     }
     try? await recorder.stop()
  }
