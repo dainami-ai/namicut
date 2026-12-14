@@ -277,7 +277,10 @@ export function validateLayouts(p: Project) {
   const templates=p.recordingTemplates ?? [];
   ok(Array.isArray(templates) && templates.length<=500, "Invalid recording templates");
   const ids=new Set<string>(["auto",...layoutKinds]);
-  for (const t of templates) {
+  const custom = p.recordingCustom ?? [];
+  ok(Array.isArray(custom) && custom.length <= 10000
+    && custom.every(t=>t?.name==="Custom"), "Invalid recording defaults");
+  for (const t of [...templates, ...custom]) {
     ok(t && t.version===1 && typeof t.id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(t.id) && !ids.has(t.id)
       && typeof t.name==="string" && t.name.trim() && t.name.length<=80 && layoutKinds.includes(t.kind)
       && Object.keys(t).every(k=>["version","id","name","kind","style","background","split","cameraFirst","position"].includes(k)), "Invalid recording template");

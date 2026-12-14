@@ -1,6 +1,6 @@
 import { LayoutSelect, pictureStyle } from "./recording-layout";
 import { canvasBackground } from "./canvas-background";
-import { takeLayoutRange } from "../../../packages/project-core/recording-layout";
+import { recordingPreset, takeLayoutRange } from "../../../packages/project-core/recording-layout";
 import { computeLayout } from "../../../packages/project-core/layout-kinds";
 import { evaluatedCanvas } from "../../../packages/project-core/layouts";
 import type { Command } from "../../../packages/project-core/index";
@@ -34,7 +34,7 @@ export function TakePlayer({ project, clip, close, edit, material=false }: {
   const face=visuals.find(a=>a.id===faceId) ?? visuals.find(a=>range?.clips.some(c=>c.assetId===a.id && c.trackId==="camera") || /camera/i.test(a.name));
   const desktop=visuals.find(a=>a!==face);
   const selected=material ? mainPicture?.recordingLayoutId : range?.sections[0]?.recordingLayoutId;
-  const template=material ? project.recordingTemplates?.find(t=>t.id===selected) : undefined;
+  const template=material ? recordingPreset(project,selected) : undefined;
   const time=range ? Math.min(range.end-1,range.start+Math.round(position*1e6)) : 0;
   const section=range?.sections.find(l=>l.start<=time && time<l.start+l.duration);
   const canvas=material ? {...project.canvas,...template?.background} : evaluatedCanvas(project,time);

@@ -10,7 +10,10 @@ let outputLock = NSLock()
 func emit(_ value: [String: Any]) { outputLock.lock(); defer { outputLock.unlock() }; if let data = try? JSONSerialization.data(withJSONObject: value), let s = String(data: data, encoding: .utf8) { print(s); fflush(stdout) } }
 func screenDenied(_ error: Error) -> Bool {
     let e = error as NSError
+    // A stale discovery PID can also surface as userDeclined during stream startup.
+    // Send users to Settings only when macOS confirms access is actually off.
     return e.domain == SCStreamErrorDomain && e.code == SCStreamError.Code.userDeclined.rawValue
+        && !CGPreflightScreenCaptureAccess()
 }
 struct CaptureError: LocalizedError { let message: String; var errorDescription: String? { message } }
 
@@ -841,7 +844,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             }
             return
         }
-        emit(["event": "error", "message": error.localizedDescription]); Task { try? await stop() }
+        emit(["event": "error", "message": error.localizedDescription, "screenDenied": screenDenied(error)]); Task { try? await stop() }
     }
     func pause() { let boundary = now(); queue.sync { if pausedAt == nil { pausedAt = boundary } }; cursorRecorder?.pause(at: boundary); emit(["event": "paused"]) }
     func resume() {
@@ -992,6 +995,33 @@ func readTextLines() {
     group.wait()
 }
 
+@available(macOS 15.0, *)
+@MainActor func sourceList(requestScreen: Bool) async -> [String: Any] {
+    var content: SCShareableContent?
+    var desktopError: String?
+    var denied = false
+    if requestScreen || CGPreflightScreenCaptureAccess() {
+        do { content = try await desktopSources(within: requestScreen ? 30 : 3) }
+        catch { desktopError = error.localizedDescription; denied = screenDenied(error) }
+    }
+    let displays = (content?.displays ?? []).map { display -> [String:Any] in
+        let scale = Double(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
+        let f = display.frame
+        return ["id": Int(display.displayID), "name": "Display \(display.displayID)",
+                "width": Int(f.width * scale), "height": Int(f.height * scale), "pixelScale":scale,
+                "x": f.minX, "y": f.minY, "logicalWidth":f.width, "logicalHeight":f.height]
+    }
+    let stacking = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).enumerated().reduce(into: [Int: Int]()) { result, pair in if let id = pair.element[kCGWindowNumber as String] as? Int { result[id] = pair.offset } }
+    let windows = (content?.windows ?? []).sorted { (stacking[Int($0.windowID)] ?? Int.max) < (stacking[Int($1.windowID)] ?? Int.max) }.filter { $0.windowLayer == 0 && $0.owningApplication != nil && !($0.title ?? "").isEmpty && $0.frame.width > 50 && $0.frame.height > 50 }.map { ["id": Int($0.windowID), "name": "\($0.owningApplication?.applicationName ?? "") · \($0.title ?? "Window")", "x": $0.frame.minX, "y": $0.frame.minY, "pid": Int($0.owningApplication?.processID ?? -1), "width": $0.frame.width, "height": $0.frame.height, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height, "pixelScale": Double(SCContentFilter(desktopIndependentWindow: $0).pointPixelScale)] as [String: Any] }
+    let cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
+    let microphones = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
+    let applications = (content?.applications ?? []).filter { !$0.applicationName.isEmpty }.map { ["pid": Int($0.processID), "name": $0.applicationName, "bundleId": $0.bundleIdentifier] as [String: Any] }
+    var result: [String: Any] = ["displays": displays, "windows": windows, "cameras": cameras, "microphones": microphones, "applications": applications]
+    if denied { result["screenDenied"] = true }
+    if let desktopError { result["desktopError"] = desktopError }
+    return result
+}
+
 @main struct Main {
  @MainActor static func main() async {
     let application = NSApplication.shared
@@ -1000,32 +1030,7 @@ func readTextLines() {
     guard #available(macOS 15.0, *) else { emit(["event": "error", "message": "NamiCut capture requires macOS 15 or newer"]); return }
     if CommandLine.arguments.contains("permissions") { emit(["screen": CGPreflightScreenCaptureAccess(), "camera": AVCaptureDevice.authorizationStatus(for: .video).rawValue, "microphone": AVCaptureDevice.authorizationStatus(for: .audio).rawValue]); return }
     if CommandLine.arguments.contains("sources") {
-        do {
-            let requestScreen = CommandLine.arguments.contains("--request-screen")
-            var content: SCShareableContent?
-            var desktopError: String?
-            var denied = false
-            if requestScreen || CGPreflightScreenCaptureAccess() {
-                do { content = try await desktopSources(within: requestScreen ? 30 : 3) }
-                catch { desktopError = error.localizedDescription; denied = screenDenied(error) }
-            }
-            let displays = (content?.displays ?? []).map { display -> [String:Any] in
-                let scale = Double(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
-                let f = display.frame
-                return ["id": Int(display.displayID), "name": "Display \(display.displayID)",
-                        "width": Int(f.width * scale), "height": Int(f.height * scale), "pixelScale":scale,
-                        "x": f.minX, "y": f.minY, "logicalWidth":f.width, "logicalHeight":f.height]
-            }
-            let stacking = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).enumerated().reduce(into: [Int: Int]()) { result, pair in if let id = pair.element[kCGWindowNumber as String] as? Int { result[id] = pair.offset } }
-            let windows = (content?.windows ?? []).sorted { (stacking[Int($0.windowID)] ?? Int.max) < (stacking[Int($1.windowID)] ?? Int.max) }.filter { $0.windowLayer == 0 && $0.owningApplication != nil && !($0.title ?? "").isEmpty && $0.frame.width > 50 && $0.frame.height > 50 }.map { ["id": Int($0.windowID), "name": "\($0.owningApplication?.applicationName ?? "") · \($0.title ?? "Window")", "x": $0.frame.minX, "y": $0.frame.minY, "pid": Int($0.owningApplication?.processID ?? -1), "width": $0.frame.width, "height": $0.frame.height, "logicalWidth": $0.frame.width, "logicalHeight": $0.frame.height, "pixelScale": Double(SCContentFilter(desktopIndependentWindow: $0).pointPixelScale)] as [String: Any] }
-            let cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
-            let microphones = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices.map { ["id": $0.uniqueID, "name": $0.localizedName] }
-            let applications = (content?.applications ?? []).filter { !$0.applicationName.isEmpty }.map { ["pid": Int($0.processID), "name": $0.applicationName, "bundleId": $0.bundleIdentifier] as [String: Any] }
-            var result: [String: Any] = ["displays": displays, "windows": windows, "cameras": cameras, "microphones": microphones, "applications": applications]
-            if denied { result["screenDenied"] = true }
-            if let desktopError { result["desktopError"] = desktopError }
-            emit(result)
-        }
+        emit(await sourceList(requestScreen: CommandLine.arguments.contains("--request-screen")))
         return
     }
     let recorder = Recorder()
@@ -1051,6 +1056,8 @@ func readTextLines() {
             guard let data = line.data(using: .utf8), let c = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             switch c["action"] as? String {
             case "start": try await recorder.start(c)
+            case "sources" where recorder.previewing:
+                emit(["event":"sources", "sources":await sourceList(requestScreen:false)])
             case "monitorOn", "monitorOff":
                 recorder.queue.sync { recorder.monitor(c["action"] as? String == "monitorOn") }
             case "pause": recorder.pause()

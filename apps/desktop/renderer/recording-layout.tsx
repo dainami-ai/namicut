@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { fullRect, uid, type Command, type LayoutSegment, type Project } from "../../../packages/project-core/index";
 import { computeLayout, coverCrop, DEFAULT_CAMERA_FOCUS, DEFAULT_PADDING, isPortrait, kindLabel, layoutKinds, paddingOf,
   type Box, type LayoutKind } from "../../../packages/project-core/layout-kinds";
-import type { RecordingTemplate } from "../../../packages/project-core/recording-layout";
+import { recordingPreset, type RecordingTemplate } from "../../../packages/project-core/recording-layout";
 import { BackgroundPicker, type BackgroundValue } from "./background-picker";
 import { canvasBackground } from "./canvas-background";
 import { LayoutPanel } from "./layout-panel";
@@ -16,6 +16,8 @@ export function LayoutSelect({project, value, change, disabled, label, manual=fa
   value:string; change:(id:string)=>void; label:string; manual?:boolean;
 }) {
   const options = [{id:"auto",name:"Auto"}, ...layoutKinds.map(id=>({id,name:kindLabel(id,isPortrait(project.canvas))})),
+    ...project.recordingCustom?.filter(t=>t.id===value || (t.id===project.recordingDefault &&
+      !project.recordingCustom?.some(other=>other.id===value))) ?? [],
     ...project.recordingTemplates ?? []];
   return <select className="st-layout-select" aria-label={label} title={manual?"Edited":options.find(o=>o.id===value)?.name}
     value={manual?"":value} disabled={disabled} onChange={e=>change(e.target.value)}>
@@ -33,25 +35,46 @@ export function pictureStyle(p:Project, b:Box, camera:boolean, aspect:number): R
     objectPosition:(crop.width<1?100*crop.x/(1-crop.width):50)+"% "+(crop.height<1?100*crop.y/(1-crop.height):50)+"%",
     zIndex:camera?1:0,boxShadow:b.r?"0 6px 18px #0004":undefined};
 }
-type Sources = {screen?: HTMLImageElement | null; camera?: HTMLImageElement | null; mirrored:boolean};
+// undefined is switched off, null is enabled and still waiting for its first frame.
+type Sources = {screen?: HTMLImageElement | null; camera?: HTMLImageElement | null; mirrored:boolean; stopped:boolean};
+
+/** Reuse each frame already decoded by Record. No second capture or per-frame React updates. */
+function LivePicture({image,style,role}:{image:HTMLImageElement;style:React.CSSProperties;role:string}) {
+  const ref=useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(()=>{
+    const canvas=ref.current!;
+    const ctx=canvas.getContext("2d");
+    const draw=()=>{
+      if (!image.naturalWidth || !image.naturalHeight) return;
+      if (canvas.width!==image.naturalWidth) canvas.width=image.naturalWidth;
+      if (canvas.height!==image.naturalHeight) canvas.height=image.naturalHeight;
+      ctx?.drawImage(image,0,0);
+    };
+    image.addEventListener("load",draw);
+    draw();
+    return ()=>image.removeEventListener("load",draw);
+  },[image]);
+  return <canvas aria-label={"Live "+role} ref={ref} style={style}/>;
+}
 type Settings = Props & { send:(method:string,args?:any)=>Promise<any> };
 export function RecordingLayout({sources,...props}:Settings & {sources:()=>Sources}) {
   const {project,edit,disabled}=props;
-  const [frames,setFrames]=useState<Sources>();
+  const [open,setOpen]=useState(false);
   return <div className="st-layout-card">
     <strong>Default layout</strong>
     <LayoutSelect label="Default layout" value={project.recordingDefault ?? "auto"} project={project} disabled={disabled}
       change={id=>void edit({type:"recordingDefault",id})}/>
-    <button disabled={disabled} onClick={()=>setFrames(sources())}>Customize…</button>
-    {frames && <TemplateSheet {...props} sources={frames} close={()=>setFrames(undefined)}/>}
+    <button disabled={disabled} onClick={()=>setOpen(true)}>Customize…</button>
+    {open && <TemplateSheet {...props} sources={sources()} close={()=>setOpen(false)}/>}
   </div>;
 }
 
 function TemplateSheet({project,send,edit,sources,close,disabled}:Settings & {sources:Sources;close:()=>void}) {
   const ref=useRef<HTMLDialogElement>(null);
   useLayoutEffect(()=>{const w=ref.current!;w.showModal();return ()=>w.close()},[]);
-  const previous=project.recordingTemplates?.find(t=>t.id===project.recordingDefault);
+  const previous=recordingPreset(project,project.recordingDefault);
   const initial=layoutKinds.find(k=>k===project.recordingDefault) ?? previous?.kind ?? "bubble";
+  const [named,setNamed]=useState(false);
   const [name,setName]=useState("");
   const [useDefault,setDefault]=useState(true);
   const [saving,setSaving]=useState(false);
@@ -69,24 +92,28 @@ function TemplateSheet({project,send,edit,sources,close,disabled}:Settings & {so
   const draft={...project,canvas,layoutStyle:look,layouts:[],clips:[]};
   const aspect=canvas.width/canvas.height;
   const ratio=(img?:HTMLImageElement|null)=>img?.naturalWidth && img.naturalHeight ? img.naturalWidth/img.naturalHeight : 16/9;
-  const boxes=computeLayout(target.kind!,target,{...look,padding:padding??paddingOf(look)},canvas.width,canvas.height,
+  // Match recordingSection's single-source fallback when a device is turned off.
+  const kind=sources.camera===undefined ? "screen" : sources.screen===undefined ? "camera" : target.kind!;
+  const hint=kind===target.kind ? "" : kind==="screen" ? "Camera is off · Previewing screen only" : "Screen is off · Previewing camera only";
+  const boxes=computeLayout(kind,target,{...look,padding:padding??paddingOf(look)},canvas.width,canvas.height,
     {screen:ratio(sources.screen),camera:ratio(sources.camera)});
   async function save(){
-    if (!name.trim() || saving) return;
-    if (project.recordingTemplates?.some(t=>t.name.toLowerCase()===name.trim().toLowerCase())) {setError("Choose another template name");return;}
-    const template:RecordingTemplate={id:uid(),version:1,name:name.trim(),kind:target.kind!,position:target.position,
+    if ((named && !name.trim()) || saving) return;
+    if (named && project.recordingTemplates?.some(t=>t.name.toLowerCase()===name.trim().toLowerCase())) {setError("Choose another template name");return;}
+    const template:RecordingTemplate={id:uid(),version:1,name:named ? name.trim() : "Custom",kind:target.kind!,position:target.position,
       split:target.split,cameraFirst:target.cameraFirst,background,
       style:{padding:paddingOf(look),cameraShape:look.cameraShape??"rounded",cameraSize:look.cameraSize??1}};
     setSaving(true);
     try {
-      if(await edit({type:"recordingTemplate",template,useDefault}))close();
-      else setError("Couldn’t save this template. Check the project and retry.");
+      const ok=await edit(named ? {type:"recordingTemplate",template,useDefault} : {type:"recordingCustom",layout:template});
+      if(ok)close();
+      else setError("Couldn’t apply this layout. Please retry.");
     } finally {setSaving(false)}
   }
   return createPortal(<dialog ref={ref} aria-label="Recording layout" className="st-sheet st-template editor-theme"
     onCancel={close} onKeyDown={e=>e.stopPropagation()}>
     <header><h2>Recording layout</h2>
-      <input aria-label="Template name" placeholder="Template name" value={name} maxLength={80} onChange={e=>{setName(e.target.value);setError("")}}/>
+      {hint && <small>{hint}</small>}
       <button aria-label="Close" onClick={close}>×</button></header>
     <div className="st-template-body">
       <div className="inspector">
@@ -106,16 +133,27 @@ function TemplateSheet({project,send,edit,sources,close,disabled}:Settings & {so
       <div className="st-layout-stage">
         <div style={{aspectRatio:aspect,width:"min(100cqw, "+100*aspect+"cqh)",background:canvasBackground(canvas)+" center / cover no-repeat"}}>
           {(["screen","camera"] as const).map(role=>{
+            if (!boxes[role].o) return null;
             const source=sources[role], camera=role==="camera";
             const style=pictureStyle(draft,boxes[role],camera,ratio(source));
-            return source?.src ? <img key={role} style={{...style,transform:camera && sources.mirrored?"scaleX(-1)":undefined}} src={source.src} alt={role}/>
-              : <span key={role} style={style}>{camera?"Camera":"Screen"}</span>;
+            return source ? <LivePicture key={role} role={role} image={source}
+                style={{...style,transform:camera && sources.mirrored?"scaleX(-1)":undefined}}/>
+              : <span key={role} style={style}>{source===undefined ? "Source off" : sources.stopped ? "Preview stopped" : "Connecting…"}</span>;
           })}
         </div>
       </div>
     </div>
-    <footer><label><input type="checkbox" checked={useDefault} onChange={e=>setDefault(e.target.checked)}/> Use as project recording default</label>
-      {error && <span role="alert">{error}</span>}
-      <button onClick={close}>Cancel</button><button className="primary" disabled={!name.trim() || disabled || loading || saving} onClick={save}>Save template</button></footer>
+    {error && <div role="alert">{error}</div>}
+    <footer>
+      <label><input type="checkbox" checked={named} onChange={e=>{setNamed(e.target.checked);setError("")}}/> Save as template</label>
+      {named && <>
+        <input autoFocus aria-label="Template name" placeholder="Template name" value={name} maxLength={80} onChange={e=>{setName(e.target.value);setError("")}}/>
+        <label><input type="checkbox" checked={useDefault} onChange={e=>setDefault(e.target.checked)}/> Use as default</label>
+      </>}
+      <button onClick={close}>Cancel</button>
+      <button className="primary" disabled={(named && !name.trim()) || disabled || loading || saving} onClick={save}>
+        {named ? "Save template" : "Use layout"}
+      </button>
+    </footer>
   </dialog>,document.body);
 }

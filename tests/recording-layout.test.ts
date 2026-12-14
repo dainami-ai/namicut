@@ -127,3 +127,22 @@ test("new player layer boxes match exported recording and background pixels in b
     }
   } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+test("Use layout pins a custom default without creating a template or changing earlier takes", () => {
+  const custom = (id:string,padding:number): Command => ({
+    type:"recordingCustom",layout:{...template,id,style:{...template.style,padding}},
+  });
+  let p = edit(createProject("Custom"),custom("first",0.04));
+  assert.equal(p.recordingDefault,"first");
+  assert.equal(p.recordingTemplates,undefined);
+  p = edit(p,record(p.scenes![0].id,"a"));
+  const media=assets("m").map(({takeId,...asset})=>asset);
+  p = edit(p,{type:"import",insert:false,recordedMaterial:true,assets:media});
+  p = edit(edit(p,custom("unused",0.1)),custom("latest",0.12));
+  assert.deepEqual(p.recordingCustom?.map(t=>t.id),["first","latest"]);
+  p = edit(p,{...record("second","b"),chunkAction:"append"});
+  p = edit(p,{type:"insert",assetId:"mscreen",with:["mcamera"]});
+  assert.deepEqual(p.layouts!.map(l=>l.recordingStyle?.padding),[0.04,0.12,0.04]);
+  assert.equal(p.recordingTemplates,undefined);
+  assert.throws(()=>edit(p,custom("invalid",-1)),/style/);
+});

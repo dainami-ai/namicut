@@ -24,7 +24,7 @@ import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, p
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
-import { startExclusive } from "./capture-start";
+import { CaptureSetup, startExclusive } from "./capture-start";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
@@ -216,10 +216,35 @@ async function communitySource(id:string) {
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string }>();
 let preview: ChildProcessWithoutNullStreams | null = null;
+const captureSetup = new CaptureSetup();
 let previewGeneration = 0;
 let previewRequest = 0;
 let previewSession = "";
 let previewStopping: Promise<void> = Promise.resolve();
+let sourceReply: ((sources: unknown) => void) | undefined;
+
+// Even after preview-ready, exiting a separate discovery helper can disconnect
+// ScreenCaptureKit. Keep source refreshes in the process that owns the live stream.
+async function discoverSources() {
+  if (capturing) throw new Error("Finish recording before choosing sources");
+  await previewStopping;
+  const child = preview;
+  if (!child) return JSON.parse(await run(helper(), ["sources"]));
+  return new Promise((resolve, reject) => {
+    const closed = () => finish(undefined, new Error("Preview stopped during source discovery"));
+    const timer = setTimeout(() => finish(undefined, new Error("Source discovery timed out")), 8000);
+    function finish(value:unknown, error?: Error) {
+      clearTimeout(timer);
+      child!.off("close", closed);
+      sourceReply = undefined;
+      if (error) reject(error);
+      else resolve(value);
+    }
+    sourceReply = finish;
+    child.once("close", closed);
+    child.stdin.write(JSON.stringify({action:"sources"})+"\n");
+  });
+}
 function stopPreview(): Promise<void> {
   previewGeneration++;
   const child = preview;
@@ -2065,7 +2090,7 @@ async function dispatch(
       ensureIdle(store, agent);
       previewRequest++;
       await stopPreview();
-      const sources = JSON.parse(await run(helper(), ["sources", "--request-screen"]));
+      const sources = await captureSetup.run(async () => JSON.parse(await run(helper(), ["sources", "--request-screen"])));
       if (sources.screenDenied) return { screenDenied: true };
       return pickDesktop(
         win,
@@ -2142,57 +2167,65 @@ async function dispatch(
       const request = ++previewRequest;
       previewSession = String(a.sessionId || "");
       await stopPreview();
-      if (request !== previewRequest) return false;
-      const generation = previewGeneration;
-      const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
-      preview = child;
-      // In-flight acknowledgements can race a helper exit; close/error below
-      // reports the failure without an unhandled EPIPE on stdin.
-      child.stdin.on("error", () => {});
-      let errors = "", failed = false;
-      child.stderr.on("data", (d) => (errors = (errors + d).slice(-1000)));
-      createInterface({ input: child.stdout }).on("line", (line) => {
-        if (generation !== previewGeneration) return;
-        try {
-          const event = JSON.parse(line);
-          if (event.event === "error") {
-            failed = true;
-            console.warn("NAMI_PREVIEW_ERROR", event.message);
-          }
-          emit({ type: "preview", ...event, sessionId: a.sessionId });
-        } catch {}
+      return captureSetup.run(async () => {
+        if (request !== previewRequest) return false;
+        const generation = previewGeneration;
+        const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+        preview = child;
+        let started!: () => void;
+        const boot = new Promise<void>(resolve => { started = resolve; });
+        child.once("close", started);
+        // In-flight acknowledgements can race a helper exit; close/error below
+        // reports the failure without an unhandled EPIPE on stdin.
+        child.stdin.on("error", () => {});
+        let errors = "", failed = false;
+        child.stderr.on("data", (d) => (errors = (errors + d).slice(-1000)));
+        createInterface({ input: child.stdout }).on("line", (line) => {
+          if (generation !== previewGeneration) return;
+          try {
+            const event = JSON.parse(line);
+            if (event.event === "sources") { sourceReply?.(event.sources); return; }
+            if (event.event === "preview-ready") started();
+            if (event.event === "error") {
+              failed = true;
+              console.warn("NAMI_PREVIEW_ERROR", event.message);
+            }
+            emit({ type: "preview", ...event, sessionId: a.sessionId });
+          } catch {}
+        });
+        child.on("error", (e) => {
+          failed = true;
+          if (generation === previewGeneration)
+            emit({
+              type: "preview",
+              event: "error",
+              message: e.message,
+              sessionId: a.sessionId,
+            });
+        });
+        child.on("close", () => {
+          if (preview === child) preview = null;
+          if (generation === previewGeneration && !failed)
+            emit({
+              type: "preview",
+              event: "error",
+              sessionId: a.sessionId,
+              message: errors || "Preview stopped. Select the source again.",
+            });
+        });
+        child.stdin.write(
+          JSON.stringify({
+            ...a,
+            action: "start",
+            preview: true,
+            fps,
+            excludePid: process.pid,
+            directory: "/tmp",
+          }) + "\n",
+        );
+        await boot;
+        return request === previewRequest;
       });
-      child.on("error", (e) => {
-        failed = true;
-        if (generation === previewGeneration)
-          emit({
-            type: "preview",
-            event: "error",
-            message: e.message,
-            sessionId: a.sessionId,
-          });
-      });
-      child.on("close", () => {
-        if (preview === child) preview = null;
-        if (generation === previewGeneration && !failed)
-          emit({
-            type: "preview",
-            event: "error",
-            sessionId: a.sessionId,
-            message: errors || "Preview stopped. Select the source again.",
-          });
-      });
-      child.stdin.write(
-        JSON.stringify({
-          ...a,
-          action: "start",
-          preview: true,
-          fps,
-          excludePid: process.pid,
-          directory: "/tmp",
-        }) + "\n",
-      );
-      return true;
     }
     case "templatePreview": {
       const linked = libraries
@@ -2824,7 +2857,7 @@ async function dispatch(
       return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
     case "sources":
       if (agent) throw new Error("Select recording sources in the app");
-      return JSON.parse((await run(helper(), ["sources"])).trim());
+      return captureSetup.discover(discoverSources);
     case "capture": {
       if (agent) throw new Error("Start recording in the app");
       const startedAt = Date.now();
@@ -2841,6 +2874,7 @@ async function dispatch(
         async () => {
           previewRequest++;
           await stopPreview();
+          await captureSetup.idle();
           const captureDirectory = path.join(directory, "recordings", uid());
           await fs.mkdir(captureDirectory, { recursive: true });
           return {

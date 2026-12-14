@@ -171,6 +171,18 @@ function FacePicker({ still, focus, onPick }: { still: Still | null; focus: { x:
     </button>
   );
 }
+/** Stable icons for Record, independent of the selected wallpaper, padding and source state. */
+function RecordingIcon({kind,portrait}:{kind:LayoutKind;portrait:boolean}) {
+  return <svg width="24" height="20" viewBox="0 0 24 20" fill="none" stroke="currentColor"
+    strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="1.5" y="2.5" width="21" height="15" rx="3"/>
+    {kind==="screen" && <path d="M9 6.5l1.6 7 1.4-3 3-1.3Z" fill="currentColor" stroke="none"/>}
+    {kind==="bubble" && <rect x="14" y="10" width="6" height="5" rx="1.5" fill="currentColor" stroke="none"/>}
+    {kind==="side" && <path d={portrait?"M2 10h20":"M14 3v14"}/>}
+    {kind==="camera" && <><circle cx="12" cy="8" r="2.4"/><path d="M7 16c.2-5 9.8-5 10 0"/></>}
+  </svg>;
+}
+
 export function LayoutPanel({
   project,
   target,
@@ -217,7 +229,7 @@ export function LayoutPanel({
   const frameOf = (k: LayoutKind, o: Partial<LayoutSegment> = {}) => computeLayout(k, o, style, W, H, aspects);
   const frame = kind ? frameOf(kind, options) : undefined;
   const defaultSplit = kind === "side" ? effectiveSplit(frameOf("side", { ...options, split: undefined }), portrait) : 0.5;
-  const thumbBackground = thumbnailBackground(evaluatedCanvas(project, start));
+  const thumbBackground = template ? "" : thumbnailBackground(evaluatedCanvas(project, start));
   // One still per source at the section start, shared by the tiles and the face picker.
   const sourceAt = (role: "screen" | "camera") => {
     const clip = layoutSourceClip(project, role, start, end);
@@ -270,7 +282,7 @@ export function LayoutPanel({
             disabled={!can[k]}
             title={can[k] ? kindLabel(k, portrait) : k === "camera" ? "No camera in this section" : k === "screen" ? "No screen in this section" : "Needs screen and camera in this section"}
             onClick={() => (target?.kind === k ? undefined : pick(k))}>
-            <KindThumbnail project={project} frame={frameOf(k, kind === k ? options : {})} kind={k} background={thumbBackground} sources={sources} />
+            {template ? <RecordingIcon kind={k} portrait={portrait}/> : <KindThumbnail project={project} frame={frameOf(k, kind === k ? options : {})} kind={k} background={thumbBackground} sources={sources} />}
             <span>{kindLabel(k, portrait)}</span>
           </button>
         ))}

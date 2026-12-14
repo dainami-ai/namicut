@@ -240,6 +240,8 @@ export type Project = {
   layoutStyle?: LayoutStyle;
   recordingDefault?: string;
   recordingTemplates?: RecordingTemplate[];
+  /** Unnamed recording defaults retained only while in use, separate from saved presets. */
+  recordingCustom?: RecordingTemplate[];
   /** Zoom blocks, pinned to each screen recording's own time. */
   zooms?: Zoom[];
   zoomStyle?: Partial<ZoomStyle>;
@@ -1477,6 +1479,7 @@ export function apply(
       break;
     }
     case "recordingDefault":
+    case "recordingCustom":
     case "recordingTemplate":
     case "materialLayout":
     case "takeLayout":

@@ -15,16 +15,20 @@ export type RecordingTemplate = LayoutOptions & {
 };
 export type RecordingCommand =
   | {type:"recordingDefault"; id:string}
+  | {type:"recordingCustom"; layout:RecordingTemplate}
   | {type:"recordingTemplate"; template:RecordingTemplate; useDefault:boolean}
   | {type:"takeLayout"; takeId:string; id:string; replace?:boolean}
   | {type:"materialLayout"; assetIds:string[]; id:string};
 
+export const recordingPreset = (p:Project,id?:string) =>
+  p.recordingTemplates?.find(t=>t.id===id) ?? p.recordingCustom?.find(t=>t.id===id);
+
 export const knownLayout = (p:Project,id:string) => id==="auto" || layoutKinds.includes(id as LayoutKind)
-  || !!p.recordingTemplates?.some(t=>t.id===id);
+  || !!recordingPreset(p,id);
 
 export function recordingSection(p:Project, id:string, clips:Clip[], start:number, duration:number): LayoutSegment | undefined {
   if (id==="auto") return;
-  const template=p.recordingTemplates?.find(t=>t.id===id);
+  const template=recordingPreset(p,id);
   const screen=clips.some(c=>c.trackId==="video"), camera=clips.some(c=>c.trackId==="camera");
   if (!screen && !camera) return;
   // A two-source preset still needs to show something when a source was off or failed.
@@ -61,6 +65,17 @@ export function takeLayoutRange(p:Project,take:Take) {
 }
 
 export function changeRecordingLayout(p:Project,cmd:RecordingCommand) {
+  if (cmd.type==="recordingCustom") {
+    if (!cmd.layout || knownLayout(p,cmd.layout.id)) throw Error("Invalid recording layout");
+    // A new default must never change a retake, an earlier edit or a later material insertion.
+    const used = new Set([
+      ...p.assets, ...p.takes, ...(p.layouts ?? []), ...p.takes.flatMap(t=>t.edit?.layouts ?? []),
+    ].map(item=>item.recordingLayoutId));
+    p.recordingCustom = (p.recordingCustom ?? []).filter(t=>used.has(t.id));
+    p.recordingCustom.push({...structuredClone(cmd.layout), name:"Custom"});
+    p.recordingDefault = cmd.layout.id;
+    return;
+  }
   if (cmd.type==="recordingTemplate") {
     const t=structuredClone(cmd.template);
     if (!t || knownLayout(p,t.id) || typeof cmd.useDefault!=="boolean") throw Error("Invalid recording template");

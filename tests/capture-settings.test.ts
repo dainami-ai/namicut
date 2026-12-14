@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { CaptureSetup } from "../apps/desktop/capture-start";
 import { captureFrameRate } from "../packages/project-core/capture-selection";
 
 test("capture FPS keeps the legacy default and accepts independent screen rates", () => {
@@ -40,4 +41,34 @@ test("camera and microphone discovery finishes when the screen service never res
   assert.match(sources.desktopError, /macOS did not return the screen sources/);
   assert.deepEqual(sources.displays, []);
   assert.ok(Array.isArray(sources.cameras) && Array.isArray(sources.microphones));
+});
+
+test("overlapping source refreshes share one helper and cannot race stream startup", async () => {
+  const setup = new CaptureSetup();
+  const order: string[] = [];
+  let finish!: () => void;
+  const opening = new Promise<void>(resolve => { finish = resolve; });
+  const scan = () => setup.discover(async () => { order.push("sources"); return 42; });
+  const initial = scan();
+  const preview = setup.run(async () => {
+    order.push("starting");
+    await opening;
+    order.push("ready");
+  });
+  assert.equal(await initial, 42);
+  const focus = scan(), devices = scan();
+  await Promise.resolve();
+  assert.deepEqual(order, ["sources", "starting"]);
+  finish();
+  await Promise.all([preview, focus, devices, setup.idle()]);
+  assert.deepEqual(order, ["sources", "starting", "ready", "sources"]);
+});
+
+test("a failed discovery or cancelled start does not block retry", async () => {
+  const setup = new CaptureSetup();
+  await assert.rejects(setup.discover(async () => { throw Error("timeout"); }), /timeout/);
+  const opening = setup.run(async () => { throw Error("cancelled"); });
+  const retry = setup.discover(async () => ["display"]);
+  await assert.rejects(opening, /cancelled/);
+  assert.deepEqual(await retry, ["display"]);
 });

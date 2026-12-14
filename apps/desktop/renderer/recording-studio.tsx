@@ -155,7 +155,12 @@ export function RecordingStudio({
     : null;
   // Preview cadence is independent of the requested recording FPS. Mirroring is drawn with CSS on the
   // preview, so a flip never restarts the camera; only the recording asks the camera to mirror its frames.
-  const previewConfig = config && { ...config, microphone: microphone && !missingMic, fps: 30, cameraMirrored: false };
+  // A window move or device label change is not a new stream.
+  const previewConfig = visual && {
+    ...visual, microphone: microphone && !missingMic, microphoneId, cameraId,
+    systemAudio, systemAudioAppPid: systemAudio && appPid ? Number(appPid) : undefined,
+    fps: 30, cameraMirrored: false,
+  };
   const configKey = JSON.stringify(previewConfig);
   const frameKey = JSON.stringify(selection);
   const cached = screenOn && lastFrame.current?.key === frameKey ? lastFrame.current.image : "";
@@ -182,8 +187,11 @@ export function RecordingStudio({
       if (!alive || failed) return;
       failed = true;
       setReady(false);
+      setScreen(false);
+      setCameraFrame(false);
+      void window.nami.call("previewStop", {sessionId}).catch(() => {});
       const gone = /Selected (window|display) is no longer available|region is outside/i.test(message);
-      const device = /microphone|camera|audio/i.test(message);
+      const device = /microphone|camera|audio/i.test(message) && !/screen sources/i.test(message);
       if (permission) setDenied(true);
       else if (gone) setUnavailable(true);
       else if (device) {
@@ -193,7 +201,7 @@ export function RecordingStudio({
         retry = window.setTimeout(() => { if (alive) setEpoch(n => n + 1); }, 400);
       } else setPreviewError("Couldn’t reconnect to " + (source?.name || "the preview") + ".");
     }
-    const openedAt = Date.now();
+    let openingSince = Date.now();
     let alive = true,
       first = !screenOn,
       cameraFirst = !cameraId,
@@ -201,11 +209,16 @@ export function RecordingStudio({
       failed = false,
       last = Date.now();
     const draws = new Set<number>();
-    const checkReady = () => setReady(!failed && first && cameraFirst && initialized);
+    const checkReady = () => {
+      const live = !failed && first && cameraFirst && initialized;
+      if (live) retryCount.current = 0;
+      setReady(live);
+    };
     const unsubscribe = window.nami.subscribe((e) => {
       if (!alive || e.type !== "preview" || e.sessionId !== sessionId) return;
       if (e.event === "devicesChanged") { void refresh(); return; }
       if (failed) return;
+      if (e.event === "preparing" && !initialized) openingSince = Date.now();
       if (e.event === "heartbeat" && first && screenOn) last = Date.now();
       if (e.event === "frame") {
         const image =
@@ -241,7 +254,6 @@ export function RecordingStudio({
               cameraFirst = true;
               setCameraFrame(true);
             }
-            if (first && cameraFirst) retryCount.current = 0;
             setPreviewError("");
             checkReady();
             acknowledge();
@@ -259,6 +271,7 @@ export function RecordingStudio({
         image.src = e.image;
       } else if (e.event === "preview-ready") {
         initialized = true;
+        last = openingSince = Date.now();
         checkReady();
       } else if (e.event === "level") {
         if (e.channel === "system") setSystemLevel(e.level);
@@ -269,10 +282,10 @@ export function RecordingStudio({
     });
     const timeout = window.setInterval(() => {
       if (failed) return;
-      if ((!first || !initialized) && Date.now() - openedAt > 12000) fail("Timeout");
-      else if (first && Date.now() - last > 10000) fail("Stream stopped");
-      else if (first && !cameraFirst && Date.now() - openedAt > 10000)
+      if ((!first || !initialized) && Date.now() - openingSince > 12000) fail("Timeout");
+      else if (initialized && !cameraFirst && Date.now() - openingSince > 10000)
         fail("The camera is not ready. Choose another camera or turn it off.");
+      else if (initialized && first && Date.now() - last > 10000) fail("Stream stopped");
     }, 1000);
     void window.nami.call("preview", { ...previewConfig, sessionId })
       .catch(e => fail(String(e)));
@@ -380,7 +393,7 @@ export function RecordingStudio({
     ...(sources?.windows || []).map((s: any) => ({ ...s, kind: "window" })),
   ];
 
-  const sourceError = denied ? "Screen Recording permission is off for NamiCut."
+  const sourceError = denied ? "macOS blocked screen recording. Check access in System Settings."
     : unavailable ? "This source is no longer available."
     : previewError || failure || (screenOn && !selection && sources?.desktopError);
   const area = selection?.region;
@@ -453,6 +466,8 @@ export function RecordingStudio({
                   <img ref={screenImage} hidden={!screen && !cached} style={{opacity:screen ? 1 : 0.72}} alt="Screen live preview" />
                   {area && (screen || cached) && <i className="st-area-edge" style={{width:Math.min(100,aspect*900/16)+"%", height:Math.min(100,1600/9/aspect)+"%"}}/>}
                   {selection && !screen && !picking && !sourceError && <span className="st-connect">Connecting…</span>}
+                  {!screen && !cached && selection && !picking && sourceError &&
+                    <div className="st-pv-empty">{unavailable ? "Source unavailable" : "Screen preview stopped"}</div>}
                   {!screen && !cached && (!selection || picking) && (
                     <div className="st-pv-empty">
                       {picking ? "Choose what to record" : "Choose a display, window or area"}
@@ -500,7 +515,7 @@ export function RecordingStudio({
                 {cameraId && (
                   <div className={`st-pv ${mirror ? "mirror" : ""}`} style={{ aspectRatio: "16 / 9" }}>
                     <img ref={cameraImage} hidden={!camera} alt="Camera live preview" />
-                    {!camera && <div className="st-pv-empty">Opening camera…</div>}
+                    {!camera && <div className="st-pv-empty">{sourceError ? "Camera preview stopped" : "Opening camera…"}</div>}
                     <button className="st-mirror" aria-label="Mirror camera" aria-pressed={mirror} title="Mirror camera" disabled={locked}
                       onClick={() => {
                         setMirror(!mirror);
@@ -554,8 +569,8 @@ export function RecordingStudio({
                 initialScene={target?.scene.id ?? last?.scene.id} locked={locked || picking} onRedo={onRedoTarget} />
             </>}
             <RecordingLayout project={project} send={send} edit={edit} disabled={locked || picking}
-              sources={()=>({screen:screenOn && screen ? screenImage.current : null,
-                camera:camera && cameraId ? cameraImage.current : null, mirrored:mirror})}/>
+              sources={()=>({screen:!screenOn ? undefined : screen ? screenImage.current : null,
+                camera:!cameraId ? undefined : camera ? cameraImage.current : null, mirrored:mirror,stopped:!!sourceError})}/>
             {pickerOpen && page && <ScriptPicker page={page} place={material?.place} close={() => setPickerOpen(false)} add={addExcerpt}/>}
             <div className={`st-tp ${setting?.on ? "" : "off"}`}>
               <div className="st-tp-head">
