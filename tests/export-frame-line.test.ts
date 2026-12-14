@@ -54,3 +54,33 @@ test("Export shows the same source frame as the preview when cut times sit a hai
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// One frame on its own (editor_frame, review frames) lists only a short span of source frame times. Files with
+// B-frames store frames out of order, and the listing stops at the first stored frame past the span, before the
+// frames that are shown just before it: the frame tool then drew a frame 2–3 frames early.
+test("A single frame shows the right source frame in a file with B-frames", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "nami-frame-bframes-"));
+  try {
+    execFileSync(binary("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "nullsrc=s=64x64:r=30:d=2.5",
+      // Lossless x264 never uses B-frames (nor does a 16×16 picture), so a near-lossless 64×64 file, luma 3 apart per frame.
+      "-vf", "geq=lum='16+3*N':cb=128:cr=128", "-c:v", "libx264", "-qp", "6", "-x264-params", "bframes=3:b-adapt=0:b-pyramid=normal:scenecut=0",
+      "-g", "60", "-pix_fmt", "yuv420p", "-video_track_timescale", "15360", path.join(root, "count.mp4")]);
+    const p = createProject("B-frames");
+    p.canvas = { ...p.canvas, width: 64, height: 64, fps: 30, background: "#000000", backdrop: "solid" };
+    p.assets = [{ id: "count", name: "count.mp4", path: "count.mp4", kind: "video", hasAudio: false, duration: 2_500_000, width: 64, height: 64 } as any];
+    p.clips = [{ id: "c", name: "c", assetId: "count", trackId: p.tracks[0].id, start: 0, in: 0, duration: 3_000_000, speed: 1, volume: 0, muted: true, fit: "cover", rect: { x: 0, y: 0, width: 1, height: 1 } } as any];
+    const all = { start: 0, end: 3_000_000 }, wrong: string[] = [];
+    for (const n of [5, 6, 9, 13, 17, 22, 38, 45, 61, 66]) {
+      const chunks: Buffer[] = [];
+      const destination = new Writable({ write(chunk, _e, next) { chunks.push(Buffer.from(chunk)); next(); } });
+      await exportProject(p, root, () => {}, { output: path.join(root, "unused"), losslessVideoOnly: true, videoStream: destination, videoFrames: 1,
+        range: { start: frameTime(all, 30, n), end: frameTime(all, 30, n + 1) } });
+      destination.end();
+      const got = Math.round((Buffer.concat(chunks)[32 * 64 + 32] - 16) / 3);
+      if (got !== n) wrong.push(`frame ${n}: shows source frame ${got}`);
+    }
+    assert.deepEqual(wrong, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

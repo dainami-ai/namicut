@@ -60,6 +60,10 @@ function sourceClock(file: string, signal?: AbortSignal) {
 export type SourceFrameIndex = Map<string, { from: number; to: number; starts: Promise<number[]> }[]>;
 /** How far past a block a shared read reaches (s), so the next blocks reuse it instead of probing again. */
 const INDEX_LOOKAHEAD = 30;
+/** How far past the asked end (s) packets are listed. Files with B-frames store frames out of order and the listing
+ * stops at the first stored packet past its end, so without this the last frames before the end are missing (the
+ * frame tool then started 2–3 frames early). */
+const REORDER_READ = 2;
 /** Frame start times (s, from the file start, sorted). With `index`, a window around `from`–`to` (plus a lookahead) is
  * read once and shared by the export's blocks. Never the whole file: an 11-minute 4K film in a cloud folder would be
  * downloaded in full to export 20 seconds of it. */
@@ -75,14 +79,14 @@ async function sourceFrameStarts(file: string, from: number, to: number, signal?
     // A window covers a block when it starts 2 s before it (the frame already showing) and reaches its end.
     const hit = windows.find((w) => w.from <= Math.max(0, from - 2) && w.to >= to);
     if (hit) return hit.starts;
-    const w = { from: Math.max(0, from - 2), to: to + INDEX_LOOKAHEAD, starts: read(`${origin / 1e6 + Math.max(0, from - 2)}%${origin / 1e6 + to + INDEX_LOOKAHEAD}`) };
+    const w = { from: Math.max(0, from - 2), to: to + INDEX_LOOKAHEAD, starts: read(`${origin / 1e6 + Math.max(0, from - 2)}%${origin / 1e6 + to + INDEX_LOOKAHEAD + REORDER_READ}`) };
     windows.push(w);
     w.starts.catch(() => { const i = windows.indexOf(w); if (i >= 0) windows.splice(i, 1); });
     return w.starts;
   }
   // Packets are listed from the interval start onward, so start 2 s early to include the frame
   // already showing at `from`. (A gap over 2 s between frames falls back to FFmpeg's own seek.)
-  return read(`${Math.max(0, origin / 1e6 + from - 2)}%${origin / 1e6 + to}`);
+  return read(`${Math.max(0, origin / 1e6 + from - 2)}%${origin / 1e6 + to + REORDER_READ}`);
 }
 /** A seek point (s) at or before `time` that FFmpeg can subtract from frame times without rounding. */
 async function exactSeek(file: string, time: number, signal?: AbortSignal) {
