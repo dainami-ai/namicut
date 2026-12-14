@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import "./viewer-zoom.css";
 
 /**
@@ -46,6 +46,19 @@ export function zoomAround(z: ViewerZoom, next: number, anchor: { x: number; y: 
   const u = on(anchor.x, z.x, canvas.width), v = on(anchor.y, z.y, canvas.height);
   return clampPan({ size: n, x: u * n - anchor.x, y: v * n - anchor.y }, view, canvas);
 }
+/** Within this many px of the centre, a dragged picture settles exactly on the centre. */
+const SNAP = 8;
+/**
+ * Hand drag (black area, Space, middle button): the picture follows the pointer by (dx, dy) screen px from where
+ * it was when the drag started. Works at fit too. Near the centre it snaps there; at fit size that is fit again.
+ */
+export function dragPan(start: ViewerZoom, dx: number, dy: number, view: Size, canvas: Size): ViewerZoom {
+  const s = scaleOf(start, view, canvas), fit = fitScale(view, canvas);
+  const from = start.size === "fit" ? { x: 0, y: 0 } : start;
+  const z = clampPan({ size: s, x: from.x - dx, y: from.y - dy }, view, canvas) as { size: number; x: number; y: number };
+  const x = Math.abs(z.x) < SNAP ? 0 : z.x, y = Math.abs(z.y) < SNAP ? 0 : z.y;
+  return x === 0 && y === 0 && Math.abs(s - fit) <= fit * 1e-9 ? FIT : { size: s, x, y };
+}
 export function panBy(z: ViewerZoom, dx: number, dy: number, view: Size, canvas: Size): ViewerZoom {
   return z.size === "fit" ? z : clampPan({ ...z, x: z.x + dx, y: z.y + dy }, view, canvas);
 }
@@ -75,8 +88,17 @@ type Options = {
  * (one write per animation frame, no React render of the editor). Returns the pill.
  */
 export function useViewerZoom({ well, view, canvas, projectId, enabled }: Options) {
-  const [zoom, setZoomState] = useState<ViewerZoom>(FIT);
-  const live = useRef({ zoom, view, canvas, enabled });
+  // The zoom lives outside React: a pan or pinch frame redraws only the pill, never the editor.
+  const store = useMemo(() => {
+    let value: ViewerZoom = FIT;
+    const subs = new Set<() => void>();
+    return {
+      get: () => value,
+      set: (next: ViewerZoom) => { if (next !== value) { value = next; subs.forEach((f) => f()); } },
+      subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; },
+    };
+  }, []);
+  const live = useRef({ zoom: FIT, view, canvas, enabled });
   live.current.view = view;
   live.current.canvas = canvas;
   live.current.enabled = enabled;
@@ -87,11 +109,13 @@ export function useViewerZoom({ well, view, canvas, projectId, enabled }: Option
     const next = canvas ? clampPan(z, view, canvas) : FIT;
     live.current.zoom = next;
     paint();
-    setZoomState((old) => (old.size === next.size && old.x === next.x && old.y === next.y ? old : next));
+    const old = store.get();
+    if (old.size !== next.size || old.x !== next.x || old.y !== next.y) store.set(next);
   };
   const paint = () => {
     const stage = well.current?.querySelector<HTMLElement>(":scope > .stage") ?? null;
     stageRef.current = stage;
+    well.current?.classList.toggle("viewer-can-pan", !!stage && live.current.enabled);
     if (!stage) return;
     const { zoom, view, canvas, enabled } = live.current;
     const t = enabled && canvas ? stageTransform(zoom, view, canvas) : "";
@@ -164,25 +188,34 @@ export function useViewerZoom({ well, view, canvas, projectId, enabled }: Option
       else if (pending?.kind === "pan" && next.kind === "pan") { pending.dx += next.dx; pending.dy += next.dy; }
       else pending = next;
     };
-    // Middle mouse button drags the picture.
-    const down = (e: PointerEvent) => {
-      if (e.button !== 1 || !live.current.enabled || live.current.zoom.size === "fit") return;
-      e.preventDefault();
+    // Hand drag: the middle button anywhere, the left button on the black area (after a few px, so a click stays a
+    // click), or the left button anywhere while Space is held. The picture follows the pointer; transform only.
+    let space = false, spaceUsed = false, replaying = false;
+    const hand = (e: PointerEvent, threshold: number) => {
       const start = { x: e.clientX, y: e.clientY, z: live.current.zoom };
-      el.classList.add("viewer-panning");
-      let raf = 0, last = e;
+      let raf = 0, last = e, moving = threshold === 0;
+      if (moving) el.classList.add("viewer-panning");
       const move = (ev: PointerEvent) => {
         last = ev;
+        if (!moving) {
+          if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < threshold) return;
+          moving = true;
+          el.classList.add("viewer-panning");
+        }
         if (raf) return;
         raf = requestAnimationFrame(() => {
           raf = 0;
           const { view, canvas } = live.current;
-          if (canvas) applyRef.current(panBy(start.z, start.x - last.clientX, start.y - last.clientY, view, canvas));
+          if (canvas) applyRef.current(dragPan(start.z, last.clientX - start.x, last.clientY - start.y, view, canvas));
         });
       };
       const up = () => {
         el.classList.remove("viewer-panning");
         cancelAnimationFrame(raf);
+        if (moving) {
+          const { view, canvas } = live.current;
+          if (canvas) applyRef.current(dragPan(start.z, last.clientX - start.x, last.clientY - start.y, view, canvas));
+        }
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
         window.removeEventListener("pointercancel", up);
@@ -191,19 +224,61 @@ export function useViewerZoom({ well, view, canvas, projectId, enabled }: Option
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", up);
     };
+    const down = (e: PointerEvent) => {
+      if (!live.current.enabled || !stageRef.current) return;
+      if (e.button === 1) { e.preventDefault(); hand(e, 0); return; }
+      if (e.button !== 0) return;
+      // Space held: the picture's own tools never see this press.
+      if (space) { e.preventDefault(); e.stopPropagation(); spaceUsed = true; hand(e, 0); return; }
+      if (e.target === el) hand(e, 3);
+    };
+    const block = (e: MouseEvent) => { if (space && e.button === 0) { e.preventDefault(); e.stopPropagation(); } };
+    // Space over the preview is held for the hand; a tap with no drag still plays / pauses (on release).
+    const spaceDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || replaying || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!space) {
+        if (!live.current.enabled || !stageRef.current || !el.matches(":hover")) return;
+        const t = e.target as HTMLElement;
+        if (t.closest?.("input, textarea, select, [contenteditable=true], [role=switch], [role=checkbox], .modal, [role=dialog], [data-review-ui]")) return;
+        if (e.repeat) return;
+        space = true; spaceUsed = false;
+        el.classList.add("viewer-space");
+      }
+      e.preventDefault();
+    };
+    const release = () => { space = false; el.classList.remove("viewer-space"); };
+    const spaceUp = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || !space) return;
+      release();
+      if (spaceUsed) return;
+      replaying = true;
+      try { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true })); }
+      finally { replaying = false; }
+    };
     // No autoscroll circle on a middle click.
     const middle = (e: MouseEvent) => { if (e.button === 1 && live.current.enabled) e.preventDefault(); };
     // Double-click the black area (not the picture) goes back to fit.
     const dbl = (e: MouseEvent) => { if (live.current.enabled && e.target === el) applyRef.current(FIT); };
     el.addEventListener("wheel", wheel, { passive: false });
-    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointerdown", down, true);
+    el.addEventListener("mousedown", block, true);
+    el.addEventListener("click", block, true);
+    window.addEventListener("keydown", spaceDown, true);
+    window.addEventListener("keyup", spaceUp, true);
+    window.addEventListener("blur", release);
     el.addEventListener("mousedown", middle);
     el.addEventListener("auxclick", middle);
     el.addEventListener("dblclick", dbl);
     return () => {
       cancelAnimationFrame(frame);
       el.removeEventListener("wheel", wheel);
-      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointerdown", down, true);
+      el.removeEventListener("mousedown", block, true);
+      el.removeEventListener("click", block, true);
+      window.removeEventListener("keydown", spaceDown, true);
+      window.removeEventListener("keyup", spaceUp, true);
+      window.removeEventListener("blur", release);
+      release();
       el.removeEventListener("mousedown", middle);
       el.removeEventListener("auxclick", middle);
       el.removeEventListener("dblclick", dbl);
@@ -227,10 +302,16 @@ export function useViewerZoom({ well, view, canvas, projectId, enabled }: Option
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const pill = enabled && canvas && zoom.size !== "fit"
-    ? createElement("div", { className: "viewer-zoom-pill" },
-        createElement("span", null, `${percent(zoom, view, canvas)}%`),
-        createElement("button", { type: "button", onClick: () => applyRef.current(FIT) }, "Fit"))
-    : null;
-  return { pill, zoom };
+  const pill = createElement(ViewerZoomPill, { store, view, canvas, enabled, onFit: () => applyRef.current(FIT) });
+  return { pill };
+}
+/** "NN% · Fit" while not at fit. Redraws on its own when the zoom moves. */
+function ViewerZoomPill({ store, view, canvas, enabled, onFit }: {
+  store: { get: () => ViewerZoom; subscribe: (f: () => void) => () => void }; view: Size; canvas: Size | undefined; enabled: boolean; onFit: () => void;
+}) {
+  const zoom = useSyncExternalStore(store.subscribe, store.get);
+  if (!enabled || !canvas || zoom.size === "fit") return null;
+  return createElement("div", { className: "viewer-zoom-pill" },
+    createElement("span", null, `${percent(zoom, view, canvas)}%`),
+    createElement("button", { type: "button", onClick: onFit }, "Fit"));
 }

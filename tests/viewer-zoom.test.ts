@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FIT, ZOOM_MAX, ZOOM_MIN, clampPan, fitScale, panBy, percent, pinchScale, stageTransform, zoomAround } from "../apps/desktop/renderer/viewer-zoom";
+import { FIT, ZOOM_MAX, ZOOM_MIN, clampPan, dragPan, fitScale, panBy, percent, pinchScale, stageTransform, zoomAround } from "../apps/desktop/renderer/viewer-zoom";
 
 const view = { width: 960, height: 540 }, canvas = { width: 1920, height: 1080 };
 
@@ -39,4 +39,25 @@ test("Viewer zoom: keys zoom around the centre; pan is clamped so 50 px of pictu
   assert.equal(far.y, -(540 / 2 + 4 * 1080 / 2 - 50));
   assert.deepEqual(panBy(FIT, 100, 100, view, canvas), FIT, "two-finger scroll does nothing at fit");
   assert.deepEqual(clampPan(FIT, view, canvas), FIT);
+});
+
+test("Viewer hand drag: the picture follows the pointer, at fit too, and stays findable", () => {
+  // From fit: drag 100 right, 40 down → picture centre moves the same way; scale stays the fit scale.
+  assert.deepEqual(dragPan(FIT, 100, 40, view, canvas), { size: 0.5, x: -100, y: -40 });
+  // Zoomed in and off-centre: the drag is added to where it was.
+  assert.deepEqual(dragPan({ size: 2, x: 300, y: -200 }, -50, 25, view, canvas), { size: 2, x: 350, y: -225 });
+  // Clamp: 50 px of picture stays in view however far it is dragged.
+  const far = dragPan({ size: 0.25, x: 0, y: 0 }, 1e6, -1e6, view, canvas);
+  assert.equal(far.x, -(960 / 2 + 0.25 * 1920 / 2 - 50));
+  assert.equal(far.y, 540 / 2 + 0.25 * 1080 / 2 - 50);
+});
+
+test("Viewer hand drag: dropped near the centre it snaps there; at fit size it is fit again", () => {
+  // Zoomed out below fit and off-centre: dragging back by about the offset lands exactly on the centre.
+  assert.deepEqual(dragPan({ size: 0.2, x: 150, y: -90 }, 155, -86, view, canvas), { size: 0.2, x: 0, y: 0 });
+  // At fit size, back to the centre means fit (no pill).
+  assert.deepEqual(dragPan(FIT, 5, -3, view, canvas), FIT);
+  assert.deepEqual(dragPan({ size: 0.5, x: 120, y: 0 }, 118, 0, view, canvas), FIT);
+  // Outside the snap distance it stays where it was dropped.
+  assert.deepEqual(dragPan({ size: 0.2, x: 150, y: 0 }, 100, 0, view, canvas), { size: 0.2, x: 50, y: 0 });
 });
