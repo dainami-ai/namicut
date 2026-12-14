@@ -1,16 +1,11 @@
 import { duration, type Clip, type Project } from "../../../../packages/project-core/index";
 import { evaluatedClip } from "../../../../packages/project-core/layouts";
 import { frameIndexAt } from "../../../../packages/project-core/frames";
-import { laneSegments } from "../../../../packages/project-core/playback-model";
+import { canvasClip, laneDepth, trackLayers } from "../../../../packages/project-core/playback-model";
 import { layerFrame, type LayerGeometry } from "../layer-paint";
 import { LAYER, LAYER_CHUNK_FRAMES as CHUNK_FRAMES, type LayerChunk } from "./contract";
 
-/** Clips the compositor draws: videos (not their sound-only halves) and images. */
-export function canvasClip(project: Project, clip: Clip) {
-  if (clip.motionId || !clip.assetId || clip.sourceStream === "audio") return false;
-  const kind = project.assets.find((a) => a.id === clip.assetId)?.kind;
-  return kind === "video" || kind === "image";
-}
+export { canvasClip };
 
 /** One layer's record, written at `o` (same field order as LAYER). */
 export function writeRecord(out: Float32Array, o: number, key: number, g: LayerGeometry, picture: number) {
@@ -34,10 +29,15 @@ export function writeRecord(out: Float32Array, o: number, key: number, g: LayerG
 export function tablePlan(project: Project, lanes: string[]) {
   const hidden = new Set(project.tracks.filter((t) => t.hidden).map((t) => t.id));
   const order = new Map(project.clips.map((c, i) => [c.id, i]));
-  // Per lane, which clip shows when: where clips overlap, the one export draws on top (`laneSegments`).
-  const byLane = lanes.map((id) =>
-    hidden.has(id) ? [] : laneSegments(project.clips.filter((c) => c.trackId === id && canvasClip(project, c)), (c) => order.get(c.id) ?? 0),
-  );
+  // Per lane, which clip shows when: where clips overlap they stack as export draws them (`trackLayers`); a lane
+  // `<track>~k` draws layer k under the track's own lane.
+  const layers = new Map<string, ReturnType<typeof trackLayers>>();
+  const byLane = lanes.map((id) => {
+    const { trackId, depth } = laneDepth(id);
+    if (hidden.has(trackId)) return [];
+    if (!layers.has(trackId)) layers.set(trackId, trackLayers(project, trackId));
+    return layers.get(trackId)![depth] ?? [];
+  });
   const images: string[] = [];
   const imageIndex = new Map<string, number>();
   for (const list of byLane) for (const { clip: c } of list) {

@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createProject, fullRect, ticks, uid, type Clip, type Project } from "../packages/project-core/index";
-import { playbackModel, playbackAudioRuns, playbackBands, laneSegments } from "../packages/project-core/playback-model";
+import { playbackModel, playbackAudioRuns, playbackBands, laneSegments, laneLayers } from "../packages/project-core/playback-model";
+import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
+import { LAYER } from "../apps/desktop/renderer/engine/contract";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
 import { pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX } from "../apps/desktop/renderer/engine/scheduler";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
@@ -160,6 +162,42 @@ test("laneSegments: one clip per moment, the last in project order on top", () =
   const order = (x: { id: string }) => ["a", "b", "c"].indexOf(x.id);
   assert.deepEqual(laneSegments([c, a, b], order).map((s) => [s.clip.id, s.start, s.end]), [["a", 0, 2], ["b", 2, 5], ["a", 5, 10], ["c", 12, 13]]);
   assert.deepEqual(laneSegments([a, b], (x) => (x.id === "a" ? 1 : 0)).map((s) => [s.clip.id, s.start, s.end]), [["a", 0, 10]]);
+});
+
+test("laneLayers: the clip below shows where the one above doesn't cover the picture", () => {
+  const a = { id: "a", start: 0, duration: 10 }, b = { id: "b", start: 2, duration: 3 }, c = { id: "c", start: 3, duration: 1 };
+  const order = (x: { id: string }) => ["a", "b", "c"].indexOf(x.id), seg = (s: { clip: { id: string }; start: number; end: number }) => [s.clip.id, s.start, s.end];
+  assert.deepEqual(laneLayers([a, b], order, () => false).map((l) => l.map(seg)), [[["a", 0, 2], ["b", 2, 5], ["a", 5, 10]], [["a", 2, 5]]]);
+  assert.deepEqual(laneLayers([a, b], order, () => true).map((l) => l.map(seg)), [[["a", 0, 2], ["b", 2, 5], ["a", 5, 10]]]);
+  // Three deep: c over b over a; c covers nothing, b covers everything → a stays hidden under b.
+  assert.deepEqual(laneLayers([a, b, c], order, (x) => x.id === "b").map((l) => l.map(seg)),
+    [[["a", 0, 2], ["b", 2, 3], ["c", 3, 4], ["b", 4, 5], ["a", 5, 10]], [["b", 3, 4]]]);
+});
+
+test("overlapping clips on one lane: the player shows the lower clip around a small top clip, like export", () => {
+  const p = project();
+  const under = clip({ assetId: "talk", start: 0, in: 0, duration: ticks(3) });
+  const small = clip({ assetId: "cam", start: ticks(1), in: 0, duration: ticks(1), rect: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } });
+  p.clips = [under, small];
+  const m = playbackModel(p, url);
+  assert.deepEqual(m.bands[0].slice(0, 2), ["video~1", "video"]);
+  assert.deepEqual(m.videoRuns.filter((r) => r.laneId === "video").map((r) => [r.sourceId, r.start, r.end]), [["talk", 0, ticks(1)], ["cam", ticks(1), ticks(2)], ["talk", ticks(2), ticks(3)]]);
+  assert.deepEqual(m.videoRuns.filter((r) => r.laneId === "video~1").map((r) => [r.id, r.start, r.end, r.in]), [[`${under.id}~1`, ticks(1), ticks(2), ticks(1)]]);
+  const lanes = m.bands.flat(), chunk = buildChunk(p, lanes, tablePlan(p, lanes), 0, 90, 1, (id) => id);
+  const S = LAYER.STRIDE, rec = (f: number, lane: string) => chunk.data.subarray((f * lanes.length + lanes.indexOf(lane)) * S);
+  assert.ok(rec(45, "video~1")[LAYER.key] > 0 && rec(45, "video~1")[LAYER.box + 2] === p.canvas.width);
+  assert.equal(rec(45, "video")[LAYER.box + 2], p.canvas.width / 2);
+  assert.equal(rec(15, "video~1")[LAYER.key], 0);
+  // A top clip that covers the whole picture hides the one below: nothing decoded under it.
+  small.rect = fullRect();
+  small.fit = "cover";
+  const full = playbackModel(p, url);
+  assert.ok(!full.videoRuns.some((r) => r.laneId === "video~1"));
+  assert.ok(!full.bands.flat().includes("video~1"));
+  // Letterboxed (contain, other shape) still shows the lower clip at the sides.
+  small.fit = "contain";
+  p.assets.find((a) => a.id === "cam")!.width = 1080;
+  assert.ok(playbackModel(p, url).videoRuns.some((r) => r.laneId === "video~1"));
 });
 
 test("the new player is the default; it says why it can't start instead of drawing black", async () => {
