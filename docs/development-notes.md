@@ -481,6 +481,12 @@ Parity (Gate 2, copy of a real screen + camera project, 20 times): new player vs
 after a 3 px blur (layout, not scaler noise); the outliers are a wipe whose progress differs between both previews
 and export, and one screen frame export takes from a different source time.
 
+Clips on one lane may overlap (a speed change does not move later clips): the earlier clip shows, in the layer
+table and in the runs, and a covered part is cut off its run, so the covered clip is decoded from the frame it shows
+when it appears (before: decoded from its start and held, up to 24 frames late after a 0.5× clip).
+While playing, the timeline playhead moves by `transform` and the timecode is fixed character boxes whose digits are
+0–9 strips moved by `transform` (`ClockDigits`): no layout per tick (30.7 → 0.8 layouts a second).
+
 Speed ≠ 1 (in the worker, per run) and preview rates (in the worklet,
 on the mix) keep pitch with `WsolaStretcher`; `resample.ts` only converts sample rates.
 Each file has at most two decoders: the playing one, and a next-cut one that seeks to the next run's in-point ahead
