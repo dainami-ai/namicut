@@ -1,5 +1,9 @@
 /* Pinch zoom in the preview (viewer-zoom.ts). */
 .preview-well { position: relative; }
+/* Hand drag: grab on the black area; Space shows the hand over the picture too. */
+.preview-well.viewer-can-pan { cursor: grab; }
+.preview-well.viewer-can-pan > .stage, .preview-well.viewer-can-pan > .viewer-zoom-pill { cursor: auto; }
+.preview-well.viewer-space, .preview-well.viewer-space * { cursor: grab !important; }
 .preview-well.viewer-panning, .preview-well.viewer-panning * { cursor: grabbing !important; }
 .preview-well > .stage { transform-origin: 50% 50%; }
 /* Capture and full screen always see the whole picture at fit. */
