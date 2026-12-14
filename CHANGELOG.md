@@ -4,18 +4,18 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
-## 0.7.0 — 2026-12-14 — Smooth preview player
+## 0.7.0 — 2026-12-14 — Smoother playback and simpler recording
 
-1. Play your edit smoothly in the preview: a new player draws every frame on time, so cuts, crops, zooms and layout moves look like the export.
-2. Land every cut on the exact first frame of the next clip, with no freeze or black flash, in 1080p, 4K, ProRes and screen recordings.
-3. Hear sound in step with the picture, with no gaps or clicks at cuts, and keep voices at their normal pitch at 1.5×.
-4. Jump to the exact frame right away when you click the timeline while paused, and keep the picture on screen while you edit.
-5. Pinch the preview to zoom in and out, scroll to move around, and drag the dark area or hold Space and drag to move the picture; Fit brings it back.
-6. Fix exports that showed the frame before at some cuts, and shapes with only their top corners rounded that got a shadow over their bottom corners.
-7. Fix agent frame captures and review notes that could show a frame or two away from the playhead.
-8. See why in the preview if the player can't start.
+1. Preview cuts, crops, zooms and layout changes more smoothly, with better audio sync and natural voice pitch at 1.5×.
+2. Seek to a frame while paused, pinch to zoom and drag to move the picture.
+3. Get more accurate frames in exports, review notes and agent previews.
+4. See the recording boundary in coral and check microphone and system audio levels separately on the recorder bar.
+5. Save recording area sizes by dimensions or give them names.
+6. Use a layout without saving a template, or apply a saved layout or the project default to a clip.
+7. Combine text, cells, columns and tables from a Page in one script import.
+8. Get clearer recovery options when a recording permission is missing or a source disconnects.
 
-Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI. At 1.5× a few frames can still be skipped on a 60 Hz display.
+Known limits include Apple Silicon support only and occasional skipped frames at 1.5× on a 60 Hz display. Private updates require a signed-in GitHub CLI.
 
 [Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.7.0)
 
