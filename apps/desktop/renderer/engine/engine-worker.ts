@@ -111,6 +111,7 @@ function present(now: number) {
   if (!model || !compositor) return;
   const time = Math.max(0, Math.min(model.duration - 1, playing ? clockTime(now) + PRESENT_LEAD * rate : target));
   if (playing && now - lastPlan > 100) replan(time, false);
+  if (playing) for (const r of readers.values()) r.showing(time);
   if (playing || preparing) feeder?.service(clock ? clock[CLOCK.position] || time : time);
   const layers = layersAt(time);
   // Never blank: a layer whose next frame is not decoded yet keeps its last picture (a short hold, counted as dropped).

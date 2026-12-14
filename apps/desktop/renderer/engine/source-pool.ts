@@ -1,5 +1,5 @@
 import { ALL_FORMATS, EncodedPacketSink, Input, UrlSource, type EncodedPacket, type InputVideoTrack } from "mediabunny";
-import { frameCap, pickFrame, PICK_SLACK, type Segment } from "./scheduler";
+import { canRunOn, frameCap, pickFrame, PICK_SLACK, SPARE_FRAMES, type Segment } from "./scheduler";
 
 export type Held = { frame: VideoFrame; timestamp: number; runId: string };
 
@@ -11,65 +11,96 @@ export const frameCount = { held: 0, max: 0, decodeMs: 0, decodeMax: 0, decoded:
 const track = (d: number) => { frameCount.held += d; frameCount.max = Math.max(frameCount.max, frameCount.held); };
 const close = (f: VideoFrame) => { f.close(); track(-1); };
 
-type Plan = Segment & { lead?: VideoFrame; fed: boolean };
+type Plan = Segment & {
+  lead?: VideoFrame;
+  fed: boolean;
+  /** Which decoder makes it (0 or 1); undefined until assigned. */
+  lane?: number;
+  /** Made by running on from `after` on the same decoder, without a seek. */
+  runOn?: boolean;
+  after?: Plan;
+};
+
+/** One decoder of a source and where it is feeding. */
+type Lane = {
+  index: number;
+  decoder?: VideoDecoder;
+  sink?: EncodedPacketSink;
+  cursor?: { seg: Plan; packet: EncodedPacket | null; count: number };
+  /** Fed chunks by timestamp: the segments each one's frame may belong to (oldest feed first). */
+  tags: Map<number, Plan[][]>;
+  fedAt: Map<number, number>;
+  running: boolean;
+  wake?: () => void;
+};
+
+/** The reason a source cannot play (codec not supported by the decoder). */
+export class UnsupportedSource extends Error {}
 
 /**
- * One video file: one demuxer and ONE hardware decoder, shared by every run that shows this file. It decodes the
- * segments the scheduler asks for, in order, keyframe-seeking into each, and keeps a few decoded frames per run.
+ * One video file: one demuxer and at most TWO hardware decoders, shared by every run that shows this file. The
+ * scheduler lists the segments to decode in timeline order. A segment that the playing decoder can reach by just
+ * decoding on (a short forward jump with no keyframe between) stays on that decoder; any other one (a backward
+ * jump, or forward past a keyframe) goes to the other decoder, which seeks to it ahead of time, so the first
+ * frame after a jump cut inside a long-GOP file is ready when the cut comes. When the cut passes, that decoder
+ * is the playing one ("promoted") and the first one takes the next jump.
  */
 export class VideoSourceReader {
   private input: Input;
-  private sink?: EncodedPacketSink;
-  private decoder?: VideoDecoder;
+  private video?: InputVideoTrack;
+  private keys?: EncodedPacketSink;
   private config?: VideoDecoderConfig;
   readonly ready: Promise<void>;
   private frames: Held[] = [];
   private plan: Plan[] = [];
-  /** Feeding: the segment, and the next packet to give the decoder. */
-  private cursor?: { seg: Plan; packet: EncodedPacket | null };
-  /** Fed chunks by timestamp: which segment their frame belongs to. */
-  private tags = new Map<number, Plan[]>();
-  private fedAt = new Map<number, number>();
-  private wake?: () => void;
-  private running = false;
+  private lanes: Lane[] = [0, 1].map((index) => ({ index, tags: new Map(), fedAt: new Map(), running: false }));
+  private assigning?: Promise<void>;
   private disposed = false;
   private epoch = 0;
+  private time = 0;
   cap = 16;
   error = "";
+  /** The decoder can't play this codec: the editor plays the preview copy instead. */
+  unsupported = false;
   width = 0;
   height = 0;
+  /** Decoders opened so far (QA). */
+  decoders = 0;
   constructor(readonly id: string, readonly url: string, private onFrame: () => void) {
     this.input = new Input({ source: new UrlSource(url), formats: ALL_FORMATS });
     this.ready = this.open();
+    this.ready.catch(() => {});
   }
   private async open() {
     const video = (await this.input.getPrimaryVideoTrack()) as InputVideoTrack | null;
     if (!video) throw new Error("No picture in this file");
     const config = await video.getDecoderConfig();
-    if (!config) throw new Error(`Can't decode ${video.codec ?? "this codec"}`);
+    if (!config) throw new UnsupportedSource(`Can't decode ${video.codec ?? "this codec"}`);
     config.hardwareAcceleration = "prefer-hardware";
     const support = await VideoDecoder.isConfigSupported(config);
-    if (!support.supported) throw new Error(`Unsupported codec ${config.codec}`);
+    if (!support.supported) throw new UnsupportedSource(`Unsupported codec ${config.codec}`);
     this.width = video.displayWidth;
     this.height = video.displayHeight;
     this.cap = frameCap(this.width, this.height);
-    this.sink = new EncodedPacketSink(video);
+    this.video = video;
+    this.keys = new EncodedPacketSink(video);
     this.config = config;
-    this.makeDecoder();
   }
-  private makeDecoder() {
-    this.decoder = new VideoDecoder({
-      output: (frame) => this.output(frame),
-      error: (e) => { this.error = String(e?.message || e); this.decoder = undefined; },
+  private makeDecoder(lane: Lane) {
+    lane.sink ??= new EncodedPacketSink(this.video!);
+    lane.decoder = new VideoDecoder({
+      output: (frame) => this.output(lane, frame),
+      error: (e) => { this.error = String(e?.message || e); lane.decoder = undefined; },
     });
-    this.decoder.configure(this.config!);
+    lane.decoder.configure(this.config!);
+    this.decoders++;
   }
-  /** Replace the plan. Segments for the same run keep their frames and progress. */
+  /** Replace the plan. Segments for the same run keep their frames, decoder and progress. */
   setPlan(segments: Segment[]) {
     const old = this.plan;
     const next: Plan[] = segments.map((s) => {
       const same = old.find((p) => p.runId === s.runId);
-      if (same) { same.until = s.until; same.to = s.to; return same; }
+      if (same) { same.until = s.until; same.to = s.to; same.at = s.at; return same; }
       return { ...s, fed: false };
     });
     const keep = new Set(next);
@@ -82,34 +113,43 @@ export class VideoSourceReader {
   /** Throw everything away (a seek): frames, decoder work, plan. */
   reset(segments: Segment[]) {
     this.epoch++;
+    this.time = segments.length ? Math.min(...segments.map((s) => s.at)) : 0;
     for (const h of this.frames) close(h.frame);
     this.frames = [];
     for (const p of this.plan) this.drop(p);
     this.plan = segments.map((s) => ({ ...s, fed: false }));
-    this.cursor = undefined;
-    this.tags.clear();
-    this.fedAt.clear();
-    if (this.decoder && this.decoder.state === "configured") {
-      this.decoder.reset();
-      this.decoder.configure(this.config!);
-    } else if (this.config) this.makeDecoder();
+    for (const lane of this.lanes) {
+      lane.cursor = undefined;
+      lane.tags.clear();
+      lane.fedAt.clear();
+      if (lane.decoder?.state === "configured") {
+        lane.decoder.reset();
+        lane.decoder.configure(this.config!);
+      } else lane.decoder = undefined;
+    }
     this.kick();
   }
   private drop(p: Plan) {
     if (p.lead) { close(p.lead); p.lead = undefined; }
     p.fed = true;
-    if (this.cursor?.seg === p) this.cursor = undefined;
+    for (const lane of this.lanes) if (lane.cursor?.seg === p) lane.cursor = undefined;
   }
   /** The frame for `runId` at source time `t`; also whether a later one exists (false = maybe stale). */
   frameFor(runId: string, t: number) {
     const list = this.frames.filter((h) => h.runId === runId);
     const i = pickFrame(list, t);
     const seg = this.plan.find((p) => p.runId === runId);
-    const done = !!seg?.fed && !this.cursor;
+    const done = !!seg?.fed && (seg.lane === undefined || !this.lanes[seg.lane].cursor);
     const held = i >= 0 ? list[i] : undefined;
     // Right for sure when a later frame is decoded, the run is fully decoded, or `t` is still inside its duration.
     const fresh = !!held && (i < list.length - 1 || done || (!!held.frame.duration && held.timestamp + held.frame.duration > t + PICK_SLACK));
     return { held, fresh, any: list.length > 0 };
+  }
+  /** Any decoded frame of `runId`, the closest to `t` (dragging the playhead: something right away). */
+  nearest(runId: string, t: number) {
+    let best: Held | undefined;
+    for (const h of this.frames) if (h.runId === runId && (!best || Math.abs(h.timestamp - t) < Math.abs(best.timestamp - t))) best = h;
+    return best;
   }
   /** Close frames of `runId` older than the one now showing at `t`. */
   release(runId: string, t: number) {
@@ -121,74 +161,158 @@ export class VideoSourceReader {
     this.kick();
   }
   private kick() {
-    if (!this.running) void this.pump();
-    else this.wake?.();
+    for (const lane of this.lanes) {
+      if (!lane.running) void this.pump(lane);
+      else lane.wake?.();
+    }
   }
-  private async pump() {
-    this.running = true;
+  /**
+   * Gives every new segment a decoder: the same one as the segment before it when it can run on into it, the
+   * other one otherwise (that one seeks to it ahead of time).
+   */
+  private assign() {
+    if (!this.assigning) this.assigning = this.assignNow().finally(() => { this.assigning = undefined; });
+    return this.assigning;
+  }
+  private async assignNow() {
+    await Promise.resolve();
+    const epoch = this.epoch;
+    for (let i = 0; i < this.plan.length; i++) {
+      const seg = this.plan[i];
+      if (seg.lane !== undefined) continue;
+      const prev = this.plan[i - 1];
+      if (!prev || prev.lane === undefined) { seg.lane = 0; seg.runOn = false; continue; }
+      let same = false;
+      if (!seg.keyOnly && !prev.keyOnly && seg.from >= prev.to) {
+        const key = await this.keys!.getKeyPacket(seg.from / 1e6, { verifyKeyPackets: true });
+        if (epoch !== this.epoch || !this.plan.includes(seg) || seg.lane !== undefined) return;
+        same = canRunOn(prev, seg, key ? Math.round(key.timestamp * 1e6) : 0);
+      }
+      seg.lane = same ? prev.lane : 1 - prev.lane;
+      seg.runOn = same;
+      seg.after = prev;
+    }
+  }
+  /** Frames held for segments this decoder makes. */
+  private laneFrames(lane: number) {
+    let n = 0;
+    for (const h of this.frames) if (this.plan.find((p) => p.runId === h.runId)?.lane === lane) n++;
+    return n;
+  }
+  /** Chunks fed to this decoder whose frame will be kept (at or after its segment's in-point), not out yet. */
+  private coming(lane: Lane) {
+    let n = 0;
+    for (const [ts, list] of lane.tags) for (const segs of list) if (ts >= segs[0].from - PICK_SLACK && ts < segs[segs.length - 1].to) n++;
+    return n;
+  }
+  /** The decoder of a showing run keeps the full queue; the next-cut decoder keeps only the first few frames. */
+  private laneCap(lane: number) {
+    const now = Math.max(this.time, Math.min(...this.plan.map((p) => p.at)));
+    return this.plan.some((p) => p.lane === lane && p.at <= now) ? this.cap : SPARE_FRAMES;
+  }
+  /** Timeline µs being shown (every display frame). At a cut the next-cut decoder becomes the playing one at once. */
+  showing(time: number) {
+    const was = this.time;
+    this.time = time;
+    if (this.plan.some((p) => p.at > was && p.at <= time)) this.kick();
+  }
+  private async pump(lane: Lane) {
+    lane.running = true;
     try {
       await this.ready;
       while (!this.disposed) {
         const epoch = this.epoch;
-        const dec = this.decoder;
-        if (!dec || dec.state !== "configured") { await this.idle(); continue; }
-        if (!this.cursor) {
-          const seg = this.plan.find((p) => !p.fed);
-          if (!seg) { await this.idle(); continue; }
-          const key = (await this.sink!.getKeyPacket(seg.from / 1e6, { verifyKeyPackets: true })) ?? (await this.sink!.getFirstKeyPacket());
+        if (this.plan.some((p) => p.lane === undefined)) {
+          await this.assign();
           if (epoch !== this.epoch) continue;
-          this.cursor = { seg, packet: key };
+          if (this.plan.some((p) => p.lane === undefined)) { await this.idle(lane); continue; }
+          this.kick();
         }
-        if (this.frames.length + dec.decodeQueueSize >= this.cap) { await this.idle(); continue; }
-        const { seg, packet } = this.cursor;
-        if (!packet || packet.timestamp * 1e6 >= seg.to + FEED_PAST) {
+        const work = () => this.plan.find((p) => p.lane === lane.index && !p.fed);
+        if (!lane.decoder && work()) this.makeDecoder(lane);
+        const dec = lane.decoder;
+        if (!dec || dec.state !== "configured") { await this.idle(lane); continue; }
+        if (!lane.cursor) {
+          const seg = work();
+          if (!seg) { await this.idle(lane); continue; }
+          const key = (await lane.sink!.getKeyPacket(seg.from / 1e6, { verifyKeyPackets: true })) ?? (await lane.sink!.getFirstKeyPacket());
+          if (epoch !== this.epoch || seg.fed || !this.plan.includes(seg) || lane.cursor) continue;
+          lane.cursor = { seg, packet: key, count: 0 };
+        }
+        const mine = this.laneFrames(lane.index), laneCap = this.laneCap(lane.index);
+        // The next-cut decoder also counts frames still inside it (those at or after an in-point): it keeps few.
+        const coming = laneCap < this.cap ? this.coming(lane) : 0;
+        if (mine + coming >= laneCap || mine + dec.decodeQueueSize >= this.cap) { await this.idle(lane); continue; }
+        const cursor = lane.cursor;
+        const { seg, packet } = cursor;
+        if (!packet || packet.timestamp * 1e6 >= seg.to + FEED_PAST || (seg.keyOnly && cursor.count > 0)) {
           seg.fed = true;
-          this.cursor = undefined;
-          // Nothing else to decode for now: let the last frames out of the decoder.
-          if (!this.plan.some((p) => !p.fed)) await dec.flush().catch(() => {});
+          const next = work();
+          if (next && packet && next.runOn && next.after === seg) {
+            // Run on: the chunks already fed past `seg`'s end carry frames `next` needs.
+            for (const list of lane.tags.values()) for (const segs of list) if (segs.includes(seg) && !segs.includes(next)) segs.push(next);
+            lane.cursor = { seg: next, packet, count: 0 };
+            continue;
+          }
+          lane.cursor = undefined;
+          if (!next) {
+            // Nothing else to decode for now: let the last frames out of the decoder.
+            await dec.flush().catch(() => {});
+            if (epoch === this.epoch) this.flushLeads(lane.index);
+          }
           continue;
         }
-        const ts = Math.round(packet.timestamp * 1e6);
         const chunk = packet.toEncodedVideoChunk();
-        const list = this.tags.get(chunk.timestamp) ?? [];
-        list.push(seg);
-        this.tags.set(chunk.timestamp, list);
-        this.fedAt.set(chunk.timestamp, performance.now());
+        const list = lane.tags.get(chunk.timestamp) ?? [];
+        list.push([seg]);
+        lane.tags.set(chunk.timestamp, list);
+        lane.fedAt.set(chunk.timestamp, performance.now());
         dec.decode(chunk);
-        void ts;
-        const next = await this.sink!.getNextPacket(packet);
-        if (epoch !== this.epoch || this.cursor?.seg !== seg) continue;
-        this.cursor.packet = next;
+        cursor.count++;
+        if (seg.keyOnly) continue;
+        const next = await lane.sink!.getNextPacket(packet);
+        if (epoch !== this.epoch || lane.cursor !== cursor) continue;
+        cursor.packet = next;
       }
     } catch (e) {
       this.error = String((e as Error)?.message || e);
+      this.unsupported = e instanceof UnsupportedSource;
     } finally {
-      this.running = false;
+      lane.running = false;
     }
   }
-  private idle() {
+  /** After a flush no later frame comes: a frame held before an in-point is the one to show there. */
+  private flushLeads(lane: number) {
+    for (const p of this.plan) if (p.lane === lane && p.fed && p.lead) {
+      this.insert({ frame: p.lead, timestamp: p.lead.timestamp, runId: p.runId });
+      p.lead = undefined;
+      this.onFrame();
+    }
+  }
+  private idle(lane: Lane) {
     return new Promise<void>((resolve) => {
       const t = setTimeout(done, 50);
       function done() { clearTimeout(t); resolve(); }
-      this.wake = () => { this.wake = undefined; done(); };
+      lane.wake = () => { lane.wake = undefined; done(); };
     });
   }
-  private output(frame: VideoFrame) {
+  private output(lane: Lane, frame: VideoFrame) {
     track(1);
-    const list = this.tags.get(frame.timestamp);
-    const seg = list?.shift();
-    if (list && !list.length) this.tags.delete(frame.timestamp);
-    const fed = this.fedAt.get(frame.timestamp);
+    const ts = frame.timestamp;
+    const list = lane.tags.get(ts);
+    const segs = list?.shift();
+    if (list && !list.length) lane.tags.delete(ts);
+    const fed = lane.fedAt.get(ts);
     if (fed !== undefined) {
       const ms = performance.now() - fed;
-      this.fedAt.delete(frame.timestamp);
+      lane.fedAt.delete(ts);
       frameCount.decoded++;
       frameCount.decodeMs += ms;
       frameCount.decodeMax = Math.max(frameCount.decodeMax, ms);
     }
-    if (!seg || !this.plan.includes(seg)) return close(frame);
-    const ts = frame.timestamp;
-    if (ts >= seg.to) return close(frame);
+    const live = (segs ?? []).filter((s) => this.plan.includes(s));
+    const seg = live.find((s) => ts < s.to) ?? live.at(-1);
+    if (!seg) return close(frame);
     if (ts < seg.from - PICK_SLACK) {
       // Before the in-point: keep only the latest, it is what shows at the in-point if no frame sits exactly on it.
       if (seg.lead) close(seg.lead);
@@ -196,10 +320,11 @@ export class VideoSourceReader {
       return;
     }
     if (seg.lead) {
-      if (ts > seg.from + PICK_SLACK) this.insert({ frame: seg.lead, timestamp: seg.lead.timestamp, runId: seg.runId });
+      if (ts > seg.from + PICK_SLACK) { this.insert({ frame: seg.lead, timestamp: seg.lead.timestamp, runId: seg.runId }); this.onFrame(); }
       else close(seg.lead);
       seg.lead = undefined;
     }
+    if (ts >= seg.to) return close(frame);
     this.insert({ frame, timestamp: ts, runId: seg.runId });
     this.onFrame();
   }
@@ -215,8 +340,7 @@ export class VideoSourceReader {
     for (const h of this.frames) close(h.frame);
     for (const p of this.plan) this.drop(p);
     this.frames = [];
-    try { this.decoder?.close(); } catch {}
-    this.wake?.();
+    for (const lane of this.lanes) { try { lane.decoder?.close(); } catch {} lane.wake?.(); }
     this.input.dispose?.();
   }
 }

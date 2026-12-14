@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createProject, fullRect, ticks, uid, type Clip, type Project } from "../packages/project-core/index";
 import { playbackModel, playbackAudioRuns, playbackBands } from "../packages/project-core/playback-model";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
-import { pickFrame, lookahead, frameCap } from "../apps/desktop/renderer/engine/scheduler";
+import { pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX } from "../apps/desktop/renderer/engine/scheduler";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
 import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
 
@@ -119,4 +119,16 @@ test("unplayable codecs get a preview copy whatever their size", () => {
   assert.equal(needsPreviewCopy(p.assets.find((a) => a.id === "talk")!, "h264"), false);
   assert.deepEqual(heavyAssets(p).map((a) => a.id), ["cam"]);
   assert.deepEqual(heavyAssets(p, new Map([["pro", "prores"], ["talk", "h264"]])).map((a) => a.id).sort(), ["cam", "pro"]);
+});
+
+test("next-cut decoder: short forward jumps run on, backward or past a keyframe seek ahead on the second decoder", () => {
+  const prev = { to: 5_000_000 };
+  // Forward 100 ms, keyframe before the end of the last segment: decode on.
+  assert.equal(canRunOn(prev, { from: 5_100_000 }, 4_000_000), true);
+  // A keyframe between: seeking there is cheaper, the second decoder does it early.
+  assert.equal(canRunOn(prev, { from: 5_100_000 }, 5_050_000), false);
+  // Backward jump.
+  assert.equal(canRunOn(prev, { from: 3_000_000 }, 2_000_000), false);
+  // Too far ahead to decode through in time.
+  assert.equal(canRunOn(prev, { from: 5_000_000 + RUN_ON_MAX + 1 }, 4_000_000), false);
 });
