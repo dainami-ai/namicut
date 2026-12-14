@@ -72,3 +72,12 @@ test("a failed discovery or cancelled start does not block retry", async () => {
   await assert.rejects(opening, /cancelled/);
   assert.deepEqual(await retry, ["display"]);
 });
+
+test("area presets keep unique logical sizes without positions or display identity",async()=>{
+  const {areaSizes}=await import("../apps/desktop/picker-document");
+  assert.deepEqual(areaSizes(null),[]);
+  assert.deepEqual(areaSizes([null,{width:-1,height:720},{width:32.5,height:18},
+    {width:"1280",height:720},{x:20,y:0,width:1280,height:720,sourceId:1},
+    {width:1280,height:720},{width:720,height:1280}]),
+    [{width:1280,height:720},{width:720,height:1280}]);
+});

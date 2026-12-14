@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { type Block, emptyPage } from "../packages/project-core/page";
-import { columnText, insertExcerpt, promptPage } from "../apps/desktop/prompt-page";
+import { combineSpans, insertExcerpt, promptPage } from "../apps/desktop/prompt-page";
 
-test("script import reads only the requested column, in order, with merged cells once", () => {
+test("script import offers table selection and labels headerless columns with merged cells once", () => {
   const table: Block = { by:"user", updatedAt:"", id: "b", type: "table", rows: [
     ["Line", "Line"], ["direction", "First"], ["aside", ""], ["", " "], ["todo", " Last "],
   ], merges: [{r:1,c:1,rows:2,cols:1}] };
-  assert.equal(columnText(table, 1), "First\n\nLast");
+
   table.header = false;
-  assert.equal(columnText(table, 1), "Line\n\nFirst\n\nLast");
   const html = promptPage({...emptyPage(), blocks:[table]}, true);
+  assert.match(html, /Select table/);
   assert.match(html, /Column 2/);
   assert.match(html, /rowspan="2"/);
 });
@@ -30,4 +30,21 @@ test("repeated imports keep prior and following paragraphs and default to append
   const next = insertExcerpt(initial.text, "Next", initial.caret);
   assert.equal(next.text, "Intro\n\nFirst\n\nNext\n\nEnd");
   assert.equal(insertExcerpt(next.text, "Credits").text, next.text + "\n\nCredits");
+});
+
+test("disjoint script excerpts stay in reading order and overlapping selections are imported once",()=>{
+  const clips=combineSpans([[15,24]],[2,6]);
+  assert.deepEqual(clips,[[2,6],[15,24]]);
+  assert.deepEqual(combineSpans(clips,[5,17]),[[2,24]]);
+  assert.deepEqual(combineSpans(clips,[0,24]),[[0,24]]);
+  assert.deepEqual(clips,[[2,6],[15,24]]);
+});
+
+
+test("import after undo inserts the whole excerpt even with an old caret",()=>{
+  const previous=insertExcerpt("","First selection");
+  const next=insertExcerpt("","Second",previous.caret);
+  assert.equal(next.at,0);
+  assert.equal(next.inserted,"Second");
+  assert.equal(next.text,"Second");
 });

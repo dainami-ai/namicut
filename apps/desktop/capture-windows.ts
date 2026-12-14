@@ -2,7 +2,7 @@ import { promptPage } from "./prompt-page";
 import { promptBody, promptScript } from "./prompter-document";
 import { barDocument, barScript, type RecorderViews } from "./recorder-bar";
 import type { Page } from "../../packages/project-core/page";
-import { pickerDocument } from "./picker-document";
+import { areaSizes, pickerDocument, type AreaSize } from "./picker-document";
 import { validRegion } from "../../packages/project-core/capture-selection";
 import { BrowserWindow, ipcMain, screen } from "electron";
 import path from "node:path";
@@ -51,18 +51,12 @@ export function closeRecorderBar() {
   popoverOpen = false;
   boundary?.destroy();
   boundary = null;
-  monitor?.destroy();
-  monitor = null;
-  monitorFeed = null;
   closeCameraBox();
   warnings.clear();
   prompter?.destroy();
   prompter = null;
 }
 let boundary: BrowserWindow | null = null;
-let monitor: BrowserWindow | null = null;
-let monitorFeed: CameraBoxFeed | null = null;
-const monitorPrefs = new Map<string, boolean>();
 function protect(w: BrowserWindow) {
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -116,56 +110,13 @@ function outline(r?: Electron.Rectangle) {
   boundary.setBounds({x:Math.round(x),y:Math.round(y),width:Math.round(right-x),height:Math.round(bottom-y)});
   boundary.showInactive();
 }
-export function monitorFrame(f:CameraFrame) { monitorFeed?.frame(f); }
-export function showScreenMonitor(area: Electron.Rectangle, rect: Electron.Rectangle, name: string,
-  control:(action:string)=>void, ack:(sequence:number)=>void) {
+export function showCaptureBoundary(rect: Electron.Rectangle) {
   const edge = new BrowserWindow({...options(),show:false,focusable:false, title:"Capture boundary"});
   boundary=edge;
   protect(edge);
   edge.setIgnoreMouseEvents(true);
   void edge.loadURL(page('<style>body{height:100vh;border:2px solid #ef6461;overflow:hidden}</style>',""));
   outline(rect);
-  const width = 244, height = Math.round(Math.max(84, Math.min(310, width*rect.height/rect.width)))+30;
-  const x = rect.x+rect.width+width+24 <= area.x+area.width ? rect.x+rect.width+12
-    : rect.x-width-12 >= area.x ? rect.x-width-12 : area.x+area.width-width-16;
-  const y = area.y+16;
-  const w = new BrowserWindow({...options(),title:name,show:false,width,height,x:Math.round(x),y,acceptFirstMouse:true});
-  monitor = w;
-  protect(w);
-  const frames = new CameraBoxFeed(f=>w.webContents.send("capture:status",{event:"frame",...f}));
-  monitorFeed=frames;
-  let ready=false;
-  const toggle=(show:boolean) => {
-    monitorPrefs.set(name,show);
-    if (!ready) return;
-    frames.setVisible(show);
-    visible(w,show);
-    control(show?"monitorOn":"monitorOff");
-  };
-  onControl(w,"monitorHide",()=>toggle(false));
-  if (hud) {
-    onControl(hud,"monitorShow",()=>toggle(true));
-    onControl(hud,"monitorHide",()=>toggle(false));
-  }
-  const drawn = (e: Electron.IpcMainEvent, n: unknown) => {
-    if (!w.isDestroyed() && e.sender === w.webContents && e.senderFrame === w.webContents.mainFrame && frames.ack(n)) ack(n as number);
-  };
-  ipcMain.on("capture:frameAck",drawn);
-  w.on("closed",()=>ipcMain.removeListener("capture:frameAck",drawn));
-  const initial = monitorPrefs.get(name) ?? name === "Area preview";
-  w.webContents.once("did-finish-load",()=>{
-    if (w.isDestroyed()) return;
-    ready=true;
-    const show=monitorPrefs.get(name) ?? initial;
-    frames.setVisible(show);
-    visible(w,show);
-    if (show!==initial) control(show?"monitorOn":"monitorOff");
-  });
-  void w.loadURL(page(`<style>body{background:#19191c;border:1px solid #555;border-radius:11px;overflow:hidden;height:100vh;display:flex;flex-direction:column}header{height:28px;flex:none;display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:0 8px;-webkit-app-region:drag}button{padding:0 5px;border:none;background:none}img{width:100%;height:0;flex:1;min-height:0;object-fit:contain}</style>
-    <header>⠿ ${name}<button title="Minimize">—</button></header><img alt="">`,
-    `document.querySelector('button').onclick=()=>window.captureUI.control('monitorHide');
-     window.captureUI.status(e=>{if(e.event!=='frame')return;const img=document.querySelector('img');img.onload=img.onerror=()=>window.captureUI.frameAck(e.sequence);img.src=e.image});`));
-  return initial;
 }
 /* ---------- 3 · 2 · 1 ---------- */
 let counter: BrowserWindow | null = null;
@@ -223,7 +174,7 @@ export function recorderEvent(e: any) {
   if (e?.event === "recording" || e?.event === "stopped" || e?.event === "error") closeCountdown();
 }
 /** The bar window: its base spot, grown upwards for warnings and for the camera popover (so it stays clickable). */
-const POPOVER_HEIGHT = 130;
+const POPOVER_HEIGHT = 100;
 let popoverOpen = false;
 let sizing = false;
 function layoutHud() {
@@ -260,7 +211,7 @@ function remember() {
   savePrefs(boxPrefs);
 }
 function tellBar() {
-  hud?.webContents.send("capture:status", { event: "camera", shown: boxPrefs.shown, size: boxPrefs.size, prompt: !!prompter?.isVisible(), monitor: !!monitor?.isVisible() });
+  hud?.webContents.send("capture:status", { event: "camera", shown: boxPrefs.shown, size: boxPrefs.size, prompt: !!prompter?.isVisible() });
 }
 /** One camera action from the recorder bar. Hiding never touches the recording: only this window goes. */
 function cameraAction(action: string) {
@@ -372,9 +323,12 @@ export async function pickDesktop(
   main: BrowserWindow,
   sources: any,
   mode: string,
+  prefs: {read:()=>Promise<unknown>; write:(sizes:AreaSize[])=>Promise<void>},
 ): Promise<any> {
   if (!sources.displays?.length) throw new Error(sources.desktopError || "No display is available. Retry to reconnect.");
   if (overlays.size) throw new Error("Finish the current selection");
+  let sizes = mode === "area" ? areaSizes(await prefs.read()) : [];
+  let writing = Promise.resolve();
   main.hide();
   return new Promise((resolve) => {
     let done = false;
@@ -386,13 +340,27 @@ export async function pickDesktop(
       overlays.clear();
       main.show();
       main.focus();
-      resolve(value);
+      void writing.then(()=>resolve(value));
     };
     const handler = (e: Electron.IpcMainEvent, value: any) => {
       const w = [...overlays].find((w) => w.webContents === e.sender);
       if (!w || e.senderFrame !== w.webContents.mainFrame) return;
       if (value === null) {
         finish(null);
+        return;
+      }
+      if (mode === "area" && (value?.sizeAction === "save" || value?.sizeAction === "remove")) {
+        const [size] = areaSizes([value]);
+        const {width,height} = w.getContentBounds();
+        if (!size || size.width>width || size.height>height) return;
+        writing = writing.then(async()=>{
+          const next=sizes.filter(s=>s.width!==size.width || s.height!==size.height);
+          if (value.sizeAction==="save") next.unshift(size);
+          let error=false;
+          try { await prefs.write(next); sizes=next; } catch { error=true; }
+          for (const overlay of overlays) if (!overlay.isDestroyed())
+            overlay.webContents.send("capture:status",{event:"areaSizes",sizes,error});
+        });
         return;
       }
       const d = sources.displays.find((d: any) => d.id === value.sourceId);
@@ -429,7 +397,7 @@ export async function pickDesktop(
       const doc = pickerDocument(mode, display, windows, {
         x: point.x - b.x,
         y: point.y - b.y,
-      });
+      }, sizes);
       void w.loadURL(page(doc.body, doc.script));
       w.on("closed", () => {
         if (!done) finish(null);

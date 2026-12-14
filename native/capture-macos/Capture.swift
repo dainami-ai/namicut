@@ -394,22 +394,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     var previewing = false
     /// While recording, small camera frames also go to NamiCut's camera box, so the camera has one client: this helper.
     var cameraBox = false
-    var showMonitor = false
+    // A still screen may not deliver another complete frame after the countdown.
     var latestScreen: CMSampleBuffer?
     var windowID: CGWindowID?
     var lastWindowFrame: CGRect?
     var selectedMic: AVCaptureDevice?
     var soundApp: NSRunningApplication?
-    // The capture queue owns the retained frame. An idle display need not deliver a new
-    // complete frame after the countdown, or after the preview is shown again.
-    func monitor(_ on: Bool) {
-        showMonitor = on
-        if on, let sample = latestScreen { sendMonitor(sample) }
-    }
-    func sendMonitor(_ buffer: CMSampleBuffer) {
-        guard showMonitor else { return }
-        previewFrame(buffer, channel: "monitor", maxSide: 480, quality: 0.7)
-    }
     func trackWindow() {
         guard let id = windowID else { return }
         let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]]
@@ -425,7 +415,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     func previewFrame(_ buffer: CMSampleBuffer, channel: String, maxSide: Double = 1440, quality: Double = 0.82) {
         let time = now()
         // Tolerance avoids halving 29.97fps cameras at a strict 1/30 threshold.
-        guard time - (lastPreview[channel] ?? 0) >= (channel == "monitor" ? 0.1 : 0.9 / 30),
+        guard time - (lastPreview[channel] ?? 0) >= 0.9 / 30,
               let pixel = CMSampleBufferGetImageBuffer(buffer) else { return }
         previewLock.lock()
         guard previewPending[channel] == nil else { previewLock.unlock(); return }
@@ -566,7 +556,6 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         guard let out = c["directory"] as? String else { throw CaptureError(message: "Missing capture directory") }
         startupHost = now(); stage("Opening selected source")
         previewing = c["preview"] as? Bool ?? false
-        showMonitor = !previewing && (c["monitor"] as? Bool ?? false)
         cameraBox = !previewing && (c["cameraBox"] as? Bool ?? false)
         if let requested = c["fps"] {
             guard let rate = requested as? NSNumber, CFGetTypeID(rate) != CFBooleanGetTypeID(),
@@ -809,7 +798,6 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             if let a = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]], let status = a.first?[.status] as? Int, status != SCFrameStatus.complete.rawValue { return }
             if previewing { previewFrame(buffer, channel:"screen"); return }
             latestScreen = buffer
-            sendMonitor(buffer)
             append(buffer, name: "screen.mov")
         } else if type == .audio { if previewing { previewLevel(buffer, channel: "system"); return }; append(buffer, name: "system-audio.m4a") }
         else if type == .microphone { if previewing { previewLevel(buffer, channel: "microphone"); return }; append(buffer, name: "microphone.m4a") }
@@ -1058,8 +1046,6 @@ func readTextLines() {
             case "start": try await recorder.start(c)
             case "sources" where recorder.previewing:
                 emit(["event":"sources", "sources":await sourceList(requestScreen:false)])
-            case "monitorOn", "monitorOff":
-                recorder.queue.sync { recorder.monitor(c["action"] as? String == "monitorOn") }
             case "pause": recorder.pause()
             case "resume": recorder.resume()
             case "stop": try await recorder.stop(); return

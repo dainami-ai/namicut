@@ -118,9 +118,9 @@ export function TakePlayer({ project, clip, close, edit, material=false }: {
   return <dialog ref={dialog} className="st-clip-player" aria-labelledby="st-clip-title"
     onCancel={e => { e.preventDefault(); close(); }} onKeyDown={e => e.stopPropagation()}>
     <header><h2 id="st-clip-title">{clip.scene.name}</h2>
-      {visuals.length>0 && <label>Layout <LayoutSelect label="Take layout" project={project}
+      {visuals.length>0 && <div className="st-clip-layout">Layout <LayoutSelect clip label="Take layout" project={project}
         value={selected ?? "auto"} manual={range?.manual} disabled={saving || !!range?.overlaps || !!pending}
-        change={id=>void chooseLayout(id)}/></label>}
+        change={id=>void chooseLayout(id)}/></div>}
       <button onClick={close} autoFocus>Done</button></header>
     {pending && <div className="st-layout-confirm" role="alert">Replace edited layouts for this take?
       <button onClick={()=>setPending("")}>Cancel</button>

@@ -1,7 +1,6 @@
 export type RecorderViews = {
   camera: boolean;
   prompt: boolean;
-  preview?: string;
   microphone?: string;
   system?: string;
 };
@@ -14,8 +13,7 @@ export function barDocument(scene:string, views:RecorderViews) {
   const toggle = (id:string,label:string,extra="") =>
     `<div class="row">${escape(label)}${extra}<button class="sw" id="${id}" role="switch" aria-label="${escape(label)}"></button></div>`;
   const menu = (views.camera ? toggle("camera","Camera preview",'<div class="seg">'+["S","M","L"].map(s=>`<button data-size="${s}">${s}</button>`).join("")+'</div>') : "")
-    + (views.prompt ? toggle("prompt","Teleprompter") : "")
-    + (views.preview ? toggle("monitor",views.preview) : "");
+    + (views.prompt ? toggle("prompt","Teleprompter") : "");
   const levels = meter("microphone","Mic",views.microphone) + meter("system","System",views.system);
   return `<style>
 body{height:100vh;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
@@ -93,7 +91,7 @@ window.captureUI.status(e=>{
   if(e.event==='level')meter(e.channel,e.level);
   if(e.event==='micDevice'&&el('microphone')){el('microphone').parentNode.title=e.name;el('microphone').setAttribute('aria-label','Mic · '+e.name)}
   if(e.event==='camera'){
-    for(const key of ['camera','prompt','monitor'])el(key)?.setAttribute('aria-checked',key==='camera'?e.shown:e[key]);
+    for(const key of ['camera','prompt'])el(key)?.setAttribute('aria-checked',key==='camera'?e.shown:e[key]);
     for(const b of pop.querySelectorAll('[data-size]'))b.setAttribute('aria-pressed',b.dataset.size===e.size);
   }
   if(e.event==='warnings'){

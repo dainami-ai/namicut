@@ -1,21 +1,26 @@
-import { cellAt, type Block, type Page } from "../../packages/project-core/page";
+import { cellAt, type Page } from "../../packages/project-core/page";
 
-/** A column is identified by position. Never infer a script from a label or an attachment. */
-export function columnText(block: Block, column: number) {
-  const lines: string[] = [];
-  for (const [r,row] of (block.rows ?? []).entries()) {
-    if (r === 0 && block.header !== false) continue;
-    const cell = cellAt(block, r, column);
-    if (cell.r === r && row[cell.c]?.trim()) lines.push(row[cell.c].trim());
+export type Span = [start:number,end:number];
+
+/** One text node can be selected through a cell, a whole table and a drag. Read overlaps once. */
+export function combineSpans(current:Span[], next:Span):Span[] {
+  const result:Span[]=[];
+  for(const [start,end] of [...current,next].sort((a,b)=>a[0]-b[0])) {
+    const last=result.at(-1);
+    if(last && start<=last[1])last[1]=Math.max(last[1],end);
+    else result.push([start,end]);
   }
-  return lines.join("\n\n");
+  return result;
 }
 
 export function insertExcerpt(text: string, excerpt: string, caret = text.length) {
+  // Undo can shorten the draft before the textarea reports its new selection.
+  caret = Math.max(0,Math.min(text.length,caret));
   const before = text.slice(0, caret), after = text.slice(caret);
   const gap = (n: number) => "\n".repeat(Math.max(0, 2 - n));
   const prefix = before + (before ? gap(before.match(/\n*$/)![0].length) : "") + excerpt;
-  return { text: prefix + (after ? gap(after.match(/^\n*/)![0].length) : "") + after, caret: prefix.length };
+  const inserted = prefix.slice(caret) + (after ? gap(after.match(/^\n*/)![0].length) : "");
+  return { text: before + inserted + after, caret: prefix.length, at:caret, inserted };
 }
 
 const escape = (v = "") => v.replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
@@ -30,7 +35,8 @@ export function promptPage(page: Page, pick = false) {
         const heading = b.header !== false;
         const header = !heading && pick ? '<tr data-meta>' + (rows[0] ?? []).map((_,c) =>
           `<th tabindex="0" data-col="${c}">Column ${c+1}</th>`).join("") + '</tr>' : "";
-        body = '<div class="page-grid"><table>' + header + rows.map((row,r) =>
+        body = (pick ? '<button type="button" data-meta data-table aria-pressed="false">Select table</button>' : "")
+          + '<div class="page-grid"><table>' + header + rows.map((row,r) =>
           `<tr data-row="${r}">` + row.map((value,c) => {
             const m = cellAt(b,r,c);
             if (m.r !== r || m.c !== c) return "";
@@ -64,5 +70,8 @@ export const pageStyles = `
 .prompt-doc .check:before{content:"☐ ";color:#aaa}.prompt-doc .done:before{content:"☑ "}.prompt-doc .done{color:#999;text-decoration:line-through}
 .prompt-doc [data-meta]{user-select:none;color:#aaa}.prompt-doc small{display:block}
 .prompt-doc [data-col]{cursor:pointer}.prompt-doc [data-col]:hover{background:#ffffff14}
-.prompt-doc .chosen,.prompt-doc ::selection{background:#ef64614d;color:white}
+.prompt-doc .chosen,.prompt-doc .chosen:hover,.prompt-doc ::selection{background:#ef64614d;color:white}
+.prompt-doc ::highlight(script-excerpts){background:#ef646177;color:white}
+.prompt-doc [data-table]{height:24px;margin:0 0 5px;padding:0 8px;border:1px solid #ffffff20;background:#ffffff08;font-size:11px}
+.prompt-doc [data-table][aria-pressed=true]{background:#ef646126;color:#ffaba8}
 `;

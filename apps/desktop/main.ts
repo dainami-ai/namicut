@@ -126,7 +126,7 @@ import { PartsService } from "./parts-service";
 import { PartsHelpersService } from "./parts-helpers-service";
 import {
   pickDesktop,
-  showRecorderBar, showScreenMonitor, monitorFrame,
+  showRecorderBar, showCaptureBoundary,
   showCountdown,
   showCameraBox,
   cameraBoxFrame,
@@ -2092,10 +2092,18 @@ async function dispatch(
       await stopPreview();
       const sources = await captureSetup.run(async () => JSON.parse(await run(helper(), ["sources", "--request-screen"])));
       if (sources.screenDenied) return { screenDenied: true };
+      const sizesFile = path.join(app.getPath("userData"), "area-sizes.json");
       return pickDesktop(
         win,
         sources,
         ["area", "window", "display"].includes(a.mode) ? a.mode : "area",
+        {
+          read: async () => JSON.parse(await fs.readFile(sizesFile, "utf8").catch(e=>{
+            if (e.code === "ENOENT") return "[]";
+            throw e;
+          })),
+          write: sizes => atomic(sizesFile,sizes),
+        },
       );
     }
     case "previewPlaying":
@@ -2914,18 +2922,14 @@ async function dispatch(
       const countdown = Math.min(10, Math.max(0, Number(request.countdownSeconds) || 0));
       win.hide();
       const prompt = teleprompter && typeof teleprompter.text === "string" && !!(teleprompter.text.trim() || teleprompter.page?.blocks?.length);
-      const preview = request.kind === "display" ? (request.region ? "Area preview" : "Display preview")
-        : request.kind === "window" && windowBounds ? "Window preview" : undefined;
-      showRecorderBar(control, label, {camera:!!cameraBox, prompt, preview,
+      showRecorderBar(control, label, {camera:!!cameraBox, prompt,
         microphone:request.microphone ? String(micName || "Microphone") : undefined,
         system:request.systemAudio ? String(systemName || "System sound") : undefined});
-      if (preview) {
+      if (request.kind === "display" || (request.kind === "window" && windowBounds)) {
         const r = request.region;
         const rect = r ? {x:shown.bounds.x+r.x, y:shown.bounds.y+r.y,width:r.width,height:r.height}
           : request.kind === "window" ? windowBounds : shown.bounds;
-        request.monitor = showScreenMonitor(shown.workArea,rect,preview,control, sequence => {
-          if (capture === child && child.stdin.writable) child.stdin.write(JSON.stringify({action:"previewAck",channel:"monitor",sequence})+"\n");
-        });
+        showCaptureBoundary(rect);
       }
       if (countdown) showCountdown(shown.bounds, countdown, (at) => console.log(`[capture] 3-2-1 shown ${at - startedAt} ms after Start`));
       if (cameraBox)
@@ -2946,7 +2950,7 @@ async function dispatch(
           try {
             const e = JSON.parse(line);
             // The camera box's frames go only to the box.
-            if (e.event === "frame") { if (e.channel === "box") cameraBoxFrame(e); else if (e.channel === "monitor") monitorFrame(e); return; }
+            if (e.event === "frame") { if (e.channel === "box") cameraBoxFrame(e); return; }
             if (["level","micDevice","windowBounds"].includes(e.event)) { recorderEvent(e); return; }
             emit({ type: "capture", ...e });
             recorderEvent(e);

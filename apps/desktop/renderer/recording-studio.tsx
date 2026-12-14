@@ -351,15 +351,13 @@ export function RecordingStudio({
   }, [setting?.text, material?.session]);
   useEffect(() => { if (!open) setPickerOpen(false); }, [open]);
   function addExcerpt(excerpt:string) {
-    const at = caret.current ?? prompt.length;
-    const next = insertExcerpt(prompt,excerpt,at);
+    const next = insertExcerpt(prompt,excerpt,caret.current);
     // Return focus before inserting so Chromium includes this edit in the textarea's undo stack.
     flushSync(() => setPickerOpen(false));
     const field = textarea.current;
     field?.focus();
-    field?.setSelectionRange(at,at);
-    const inserted = next.text.slice(at,at + next.text.length - prompt.length);
-    if (!field || !document.execCommand("insertText",false,inserted)) setPrompt(next.text);
+    field?.setSelectionRange(next.at,next.at);
+    if (!field || !document.execCommand("insertText",false,next.inserted)) setPrompt(next.text);
     field?.setSelectionRange(next.caret,next.caret);
     caret.current = next.caret;
     if (next.text.length <= 500000) savePrompt(next.text);
@@ -584,7 +582,7 @@ export function RecordingStudio({
                 </select></>}
               </div>
               {setting?.on && <><textarea ref={textarea} onSelect={e => {caret.current = e.currentTarget.selectionEnd;}} aria-label="Teleprompter text" placeholder="Type or paste your script" rows={6} value={prompt}
-                disabled={locked} onChange={e=>setPrompt(e.target.value)} onBlur={() => { if(prompt.length <= 500000) savePrompt(); }}/>
+                disabled={locked} onChange={e=>{caret.current=e.currentTarget.selectionEnd;setPrompt(e.currentTarget.value)}} onBlur={() => { if(prompt.length <= 500000) savePrompt(); }}/>
                 {prompt.length > 500000 && <p role="alert">Shorten the prompt to 500,000 characters before recording.</p>}</>}
             </div>
           </div>

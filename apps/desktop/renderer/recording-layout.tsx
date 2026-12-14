@@ -12,18 +12,46 @@ import { units } from "./panel-values";
 
 type Props = { project: Project; edit: (c:Command)=>Promise<any>; disabled:boolean };
 
-export function LayoutSelect({project, value, change, disabled, label, manual=false}: Pick<Props,"project"|"disabled"> & {
-  value:string; change:(id:string)=>void; label:string; manual?:boolean;
+export function LayoutSelect({project, value, change, disabled, label, manual=false, clip=false}: Pick<Props,"project"|"disabled"> & {
+  value:string; change:(id:string)=>void; label:string; manual?:boolean; clip?:boolean;
 }) {
-  const options = [{id:"auto",name:"Auto"}, ...layoutKinds.map(id=>({id,name:kindLabel(id,isPortrait(project.canvas))})),
-    ...project.recordingCustom?.filter(t=>t.id===value || (t.id===project.recordingDefault &&
-      !project.recordingCustom?.some(other=>other.id===value))) ?? [],
-    ...project.recordingTemplates ?? []];
-  return <select className="st-layout-select" aria-label={label} title={manual?"Edited":options.find(o=>o.id===value)?.name}
-    value={manual?"":value} disabled={disabled} onChange={e=>change(e.target.value)}>
-    {manual && <option disabled value="">Edited</option>}
-    {options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
-  </select>;
+  const id=React.useId();
+  const popup=useRef<HTMLDivElement>(null);
+  const builtins=[{id:"auto",name:"Auto"}, ...layoutKinds.map(id=>({id,name:kindLabel(id,isPortrait(project.canvas))}))];
+  const templates=project.recordingTemplates ?? [];
+  const currentDefault=project.recordingDefault ?? "auto";
+  const name=(id:string)=>recordingPreset(project,id)?.name ?? builtins.find(o=>o.id===id)?.name ?? "Auto";
+  const current=manual?"Edited":name(value);
+  const [saved,setSaved]=useState(false);
+  function apply(next:string) {
+    popup.current?.hidePopover();
+    if(!manual && next===value)return;
+    change(next);
+  }
+  return <>
+    <button className="st-layout-select" aria-label={label} title={current} disabled={disabled}
+      popoverTarget={id} aria-haspopup="dialog"
+      onKeyDown={e=>{if(e.key==="Escape" && popup.current?.matches(":popover-open"))e.stopPropagation()}}
+      onClick={()=>setSaved(templates.some(t=>t.id===value) && !manual)}>
+      <span>{current}</span><svg width="10" height="6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.4"/></svg>
+    </button>
+    <div id={id} popover="auto" role="dialog" aria-label={label+" choices"} className="st-layout-menu" ref={popup}
+      onKeyDown={e=>e.stopPropagation()}>
+      {clip && <button className="st-use-default" onClick={()=>apply(currentDefault)}>
+        Use default <span title={name(currentDefault)}>{name(currentDefault)}</span>
+      </button>}
+      <div className="st-layout-tabs">
+        <button aria-pressed={!saved} onClick={()=>setSaved(false)}>Built-in</button>
+        <button aria-pressed={saved} onClick={()=>setSaved(true)}>Saved{templates.length>0 && " ("+templates.length+")"}</button>
+      </div>
+      <div key={String(saved)} className="st-layout-list">
+        {(saved ? templates : builtins).map(o=><button key={o.id} title={o.name} aria-pressed={!manual && o.id===value} onClick={()=>apply(o.id)}>
+          <span>{o.name}</span>
+        </button>)}
+        {saved && !templates.length && <p>To save a layout for this project, open Customize and choose Save as template.</p>}
+      </div>
+    </div>
+  </>;
 }
 
 export function pictureStyle(p:Project, b:Box, camera:boolean, aspect:number): React.CSSProperties {

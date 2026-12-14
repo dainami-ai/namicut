@@ -36,6 +36,7 @@
   flex: none;
   margin: 0;
   font-size: 18px;
+  line-height: 32px;
   font-weight: 600;
   letter-spacing: -0.4px;
   white-space: nowrap;
@@ -45,6 +46,9 @@
   min-width: 48px;
   max-width: 420px;
   height: 32px;
+  line-height: 30px;
+  position: relative;
+  top: 1px;
   box-sizing: border-box;
   border: 1px solid var(--line);
   padding: 0 10px;
@@ -301,7 +305,8 @@
 .st-sheet>header button,.st-sheet>footer button,.st button.st-add-page{padding:0 12px;border:1px solid #ffffff18;background:#292929;color:#eee;white-space:nowrap}
 .st-sheet>footer button.primary{background:#ef6461;color:#191919;font-weight:600}
 .st-picker{width:760px}
-.st-picker .prompt-doc{padding:22px 28px;min-height:150px;font-size:13px;background:#1b1b1d}
+.st-picker-help{padding:10px 18px;color:#bcbcc1;font-size:12px}
+.st-picker .prompt-doc{padding:18px 22px;min-height:150px;font-size:13px;background:#1b1b1d}
 .st-tp{container-type:inline-size}
 .st-add-page{justify-self:start}
 @container (max-width:430px){
@@ -312,13 +317,36 @@
 }
 
 .st-layout-card{container-type:inline-size;flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);padding:10px 12px;border-radius:12px}
-@container (min-width:285px){.st .st-layout-card select.st-layout-select{max-width:min(180px,100cqw - 216px)}}
+@container (min-width:285px){.st .st-layout-card .st-layout-select{max-width:min(180px,100cqw - 216px)}}
 .st-layout-card strong{margin-right:2px;font-size:12px;font-weight:600}
-.st-layout-card button{margin-left:auto;padding:0 12px;border:1px solid #ffffff18;background:#292929}
-.st select.st-layout-select{field-sizing:content;width:auto;min-width:72px;max-width:180px;flex:0 1 auto;text-overflow:ellipsis}
+.st-layout-card>button:last-of-type{margin-left:auto;padding:0 12px;border:1px solid #ffffff18;background:#292929}
 .st-clip-player header h2{margin-right:auto;min-width:0}
-.st-clip-player header button{flex:none}
-.st-clip-player header label{display:flex;align-items:center;gap:6px;color:#bbb;min-width:0}
+.st-clip-player header>button{flex:none}
+.st-clip-layout{display:flex;align-items:center;gap:8px;color:#bbb;min-width:0}
+.st button.st-layout-select{display:flex;align-items:center;gap:10px;padding:0 10px;min-width:72px;max-width:180px;justify-content:space-between;background:#292929;color:#eee;border:1px solid #ffffff18}
+.st-layout-select svg{color:#aaa;flex:none}
+.st-layout-select span,.st-layout-menu span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-layout-select:has(+ :popover-open){border-color:#ef6461}
+.st-layout-card .st-layout-select{anchor-name:--record-default}
+.st-clip-layout .st-layout-select{anchor-name:--record-clip}
+.st-layout-menu{
+  position-anchor:--record-default;
+  position:fixed;inset:auto;top:anchor(bottom);left:anchor(left);margin:6px 0;
+  position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;
+  width:min(252px,94vw);max-height:80vh;padding:6px;border-radius:12px;
+  background:#252527;color:#eee;border:1px solid #ffffff24;box-shadow:0 10px 28px #0008;
+}
+.st-clip-layout .st-layout-menu{position-anchor:--record-clip;left:auto;right:anchor(right)}
+.st .st-layout-menu button{background:transparent;color:inherit;padding:0 10px;width:100%;border:0;display:flex;align-items:center;gap:10px;justify-content:space-between;white-space:nowrap}
+.st .st-layout-menu button:hover{background:#ffffff0d}
+.st .st-layout-menu .st-use-default{font-weight:600;margin-bottom:5px}
+.st-use-default span{color:#bbb;font-weight:400}
+.st-layout-tabs{display:flex;gap:3px;background:#19191a;padding:3px;border-radius:8px;margin-bottom:5px}
+.st .st-layout-tabs button{justify-content:center;color:#aaa;height:26px}
+.st .st-layout-tabs button[aria-pressed=true]{background:#38383b;color:#fff}
+.st-layout-list{max-height:min(220px,45vh);overflow:auto;scrollbar-width:thin}
+.st-layout-list p{color:#bdbdc4;line-height:1.5;margin:10px}
+.st-layout-list [aria-pressed=true]::after{content:"✓";color:#ff837c;font-weight:bold}
 .st-clip-picture{overflow:hidden}
 .st-template{width:1040px;height:860px}
 .st-template>header h2{margin:0;font-size:16px}
