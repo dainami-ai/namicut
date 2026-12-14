@@ -739,6 +739,22 @@ function PreviewsSection({ projectId, send }: { projectId: string; send: Send })
   );
 }
 
+/**
+ * Where an element sits on screen without its CSS transform: the preview stage keeps its fitted place in the layout
+ * while pinch zoom scales and pans it, and the pop-up belongs over the fitted picture, not the zoomed one.
+ */
+export function unzoomedBox(el: HTMLElement) {
+  const parent = el.offsetParent as HTMLElement | null;
+  if (!parent) return el.getBoundingClientRect();
+  const p = parent.getBoundingClientRect();
+  return {
+    left: p.left + parent.clientLeft + el.offsetLeft - parent.scrollLeft,
+    top: p.top + parent.clientTop + el.offsetTop - parent.scrollTop,
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+  };
+}
+
 /** A small player over the video (Esc closes). Times are timeline times, like the editor's. */
 function PreviewPlayer({ row, onClose, renderAtProjectRate, rendering }: {
   row: PreviewRow; onClose: () => void; renderAtProjectRate?: () => void; rendering: boolean;
@@ -750,9 +766,9 @@ function PreviewPlayer({ row, onClose, renderAtProjectRate, rendering }: {
   const length = (row.end - row.start) / 1e6;
   // Sits over the editor's video picture and follows it when the window or panels resize.
   useLayoutEffect(() => {
-    const target = document.querySelector(".viewer .stage") || document.querySelector(".viewer");
+    const target = document.querySelector<HTMLElement>(".viewer .stage") || document.querySelector<HTMLElement>(".viewer");
     const place = () => {
-      const r = target?.getBoundingClientRect();
+      const r = target ? unzoomedBox(target) : undefined;
       if (!r) return setBox({ left: window.innerWidth / 2 - 280, top: 80, width: 560 });
       // 16:9 picture plus its 40 px title row and 44 px controls (and borders), kept inside the video area.
       const chrome = 86, width = Math.max(300, Math.min(720, r.width - 32, ((r.height - 16 - chrome) * 16) / 9));
