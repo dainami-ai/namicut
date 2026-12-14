@@ -14,3 +14,6 @@ Third-party material in this repository keeps its own licence:
 
 Home start-card pictures (assets/start) combine free photos from Pexels (Pexels License, free to use,
 no attribution required) with NamiCut interface pieces.
+
+The preview player reads media files with mediabunny (MPL-2.0, used unmodified from npm;
+source at https://github.com/Vanilagy/mediabunny).
