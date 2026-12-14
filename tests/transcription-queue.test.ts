@@ -141,3 +141,91 @@ test("takeSpeechAssets and cameraImportSpeechAssets pick speech sources and skip
   // Camera import auto-picks ONLY camera track video with audio, never video/B-roll or audio/music
   assert.deepEqual(cameraImportSpeechAssets(p, ["cam", "broll", "music"]), ["cam"]);
 });
+
+import { chooseModel, speechSources, turbo } from "../packages/project-core/speech-policy";
+import { alignExistingWords, speechWords } from "../packages/project-core/word-alignment";
+import { readingTranscript, type SpeechAnalysis } from "../packages/project-core/speech";
+
+const quiet:SpeechAnalysis = {version:1,method:"silero-vad",duration:5_000_000,activity:[],quiet:[{start:0,end:5_000_000}]};
+function sample() {
+  const p=createProject("Speech");
+  return apply(p,{type:"import",assets:["microphone","voiceover","camera"].map(id=>({
+    id,name:id+".mp4",kind:id==="camera"?"video":"audio",path:"media/"+id+".mp4",duration:5_000_000,hasAudio:true,
+  }))},p.revision);
+}
+test("Auto respects language, manual model and missing downloads",()=>{
+  assert.equal(chooseModel([turbo,"small.en"]),"small.en");
+  assert.equal(chooseModel(["small.en",turbo],"auto","auto"),turbo);
+  assert.equal(chooseModel(["small.en"],"auto","es"),null);
+  assert.equal(chooseModel(["base","small.en"],"small.en","fr"),null);
+  assert.equal(chooseModel(["small.en"],"base"),null);
+});
+test("isolated mic wins over linked camera and independent voiceover remains eligible",()=>{
+  const p=sample();
+  for(const c of p.clips) if(c.assetId!=="voiceover") c.linkId="take";
+  assert.deepEqual(speechSources(p).sort(),["microphone","voiceover"]);
+  p.clips.find(c=>c.assetId==="microphone")!.muted=true;
+  assert.deepEqual(speechSources(p).sort(),["camera","voiceover"]);
+});
+test("concurrent voices read as passages without changing seek positions",()=>{
+  const p=sample();
+  for(const c of p.clips)c.start=0;
+  p.transcript=["microphone","voiceover","microphone"].map((assetId,i)=>({
+    id:String(i),assetId,text:String(i),start:i*200000,end:i*200000+100000}));
+  assert.deepEqual(readingTranscript(p).map(w=>w.start),[0,400000,200000]);
+  assert.deepEqual(readingTranscript(p,["voiceover"],true).map(w=>w.start),[200000]);
+});
+test("a silent result stays complete, force is explicit and joined jobs commit once",async()=>{
+  const p=sample(),{store,commits}=makeStore(p);
+  p.assets[0].speech=quiet;
+  const id=p.assets[0].id;
+  const q=new TranscriptionQueue({viewFor:async()=>store as any,resolveModel:async()=> "small.en",
+    transcribe:async(_f,_m,_c,_n,{force})=>{assert.equal(force,true);return {words:[],analysis:quiet}},emit:()=>{}});
+  assert.equal((await q.enqueue(p.id,[id],{onlyMissing:true})).queued,0);
+  await q.enqueue(p.id,[id]);
+  await Promise.all([q.waitFor(p.id,id,()=>{}),q.waitFor(p.id,id,()=>{})]);
+  assert.equal(commits.length,1);
+  assert.equal((await q.enqueue(p.id,[id],{onlyMissing:true})).queued,0);
+});
+test("cancelling or correcting while recognition runs preserves user words",async()=>{
+  for(const action of ["edit","cancel"]){
+    const p=sample(),{store,commits}=makeStore(p),id=p.assets[0].id;
+    p.transcript=[{id:"w",text:"Original",start:100,end:200,assetId:id}];
+    const q=new TranscriptionQueue({viewFor:async()=>store as any,resolveModel:async()=> "small.en",
+      transcribe:async(_f,_m,_c,_n,{signal})=>{
+        if(action==="edit")p.transcript[0].text="Corrected";
+        else { q.cancel(p.id,id); assert.ok(signal.aborted); }
+        return {words:[{text:"Replacement",start:0,end:0.7}]};
+      },emit:()=>{}});
+    await q.enqueue(p.id,[id]);
+    await assert.rejects(q.waitFor(p.id,id,()=>{}),/Cancelled|edits were kept/);
+    assert.equal(commits.length,0);
+    assert.equal(store.project.transcript[0].text,action==="edit"?"Corrected":"Original");
+  }
+});
+test("padded onsets are clipped at observed boundaries, ambiguous timings marked",()=>{
+  const words=speechWords([{text:"A",start:-1000,end:100000},{text:"B",start:0,end:300000},
+    {text:"C",start:250000,end:5100000}],{...quiet,quiet:[]});
+  assert.deepEqual(words.map(w=>[w.start,w.end]),[[0,100000],[100000,250000],[250000,5000000]]);
+  assert.ok(words[0].timingUncertain && words[1].timingUncertain);
+});
+test("long timing repairs keep corrected IDs and use bounded matched sections",()=>{
+  const words=Array.from({length:2100},(_,i)=>({id:i,text:"word"+i,start:i*2000,end:i*2000+1000}));
+  const fresh=words.map(w=>({...w,start:w.start+100,end:w.end+100}));
+  words[25].text="corrected";
+  const aligned=alignExistingWords(words,fresh,{...quiet,quiet:[]});
+  assert.equal(aligned[25].text,"corrected");
+  assert.equal(aligned[2099].id,2099);
+  assert.equal(aligned[2099].start,fresh[2099].start);
+});
+
+test("queued timing repair retains corrections, IDs and uncertainty",async()=>{
+  const p=sample(),{store}=makeStore(p),id=p.assets[0].id;
+  p.transcript=[{id:"stable",assetId:id,text:"Corrected",start:1,end:500000}];
+  const q=new TranscriptionQueue({viewFor:async()=>store as any,resolveModel:async()=> "small.en",
+    transcribe:async()=>({words:[{text:"Corrected",start:0.1,end:0.4,timingUncertain:true}],
+      analysis:{...quiet,quiet:[],activity:[{start:0,end:500000}]}}),emit:()=>{}});
+  await q.enqueue(p.id,[id],{repair:true});
+  await q.waitFor(p.id,id,()=>{});
+  assert.deepEqual(store.project.transcript,[{id:"stable",assetId:id,text:"Corrected",start:100000,end:400000,timingUncertain:true}]);
+});

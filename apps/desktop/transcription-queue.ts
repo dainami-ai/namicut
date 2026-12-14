@@ -1,13 +1,10 @@
 import { ticks, uid, type Project, type Take } from "../../packages/project-core/index";
+import { alignExistingWords, type AlignedWord } from "../../packages/project-core/word-alignment";
+import { noSpeech } from "../../packages/project-core/speech-policy";
 import type { SpeechAnalysis } from "../../packages/project-core/speech";
 import type { ProjectStore } from "../../packages/project-core/store";
 
-export type TranscribedWord = {
-  text: string;
-  start: number;
-  end: number;
-  timingUncertain?: boolean;
-};
+export type TranscribedWord = AlignedWord;
 
 export type TranscriptionJobState = {
   projectId: string;
@@ -31,8 +28,11 @@ export type QueueDeps = {
     modelId: string,
     cacheDir: string,
     notify: (message: string) => void,
+    options: { signal: AbortSignal; force: boolean; language?: string },
   ) => Promise<{ words: TranscribedWord[]; analysis?: SpeechAnalysis }>;
-  cancelCurrent: () => void;
+  blocked?: () => boolean;
+  deferCommit?: (projectId:string) => boolean;
+  cancelCurrent?: () => void;
   emit: (event: unknown) => void;
   /** Called after a commit succeeds so open windows refresh immediately. */
   onCommit?: (projectId: string) => void;
@@ -44,7 +44,20 @@ type QueueItem = {
   name: string;
   modelId?: string;
   strict: boolean;
+  language?: string;
+  force: boolean;
+  source: string;
+  originalWords: string;
+  repair: boolean;
 };
+
+function sourceKey(p: Project, assetId: string) {
+  const a = p.assets.find(v=>v.id===assetId);
+  return JSON.stringify([a?.path,a?.linked,a?.duration,a?.hasAudio]);
+}
+function wordKey(p: Project, assetId: string) {
+  return JSON.stringify(p.transcript.filter(w=>w.assetId===assetId));
+}
 
 const percentOf = (message: string) => {
   const m = /(\d+)%/.exec(message);
@@ -95,6 +108,12 @@ export class TranscriptionQueue {
   private active: (QueueItem & { message: string; percent: number; aborted: boolean }) | null = null;
   private errors = new Map<string, string>();
   private pumping = false;
+  private controller?: AbortController;
+  restoreErrors(projectId: string, errors: Record<string,string>) {
+    for (const [id, message] of Object.entries(errors)) {
+      if (typeof message === "string") this.errors.set(this.errKey(projectId,id),message);
+    }
+  }
 
   constructor(private readonly deps: QueueDeps) {}
 
@@ -126,7 +145,26 @@ export class TranscriptionQueue {
     return { active, queued, errors };
   }
 
+  private listeners = new Set<() => void>();
+
+  /** The film card joins the editor job, including a simultaneous first placement. */
+  async waitFor(projectId: string, assetId: string, notify: (message: string) => void) {
+    return new Promise<void>((resolve,reject)=>{
+      const check = () => {
+        const {active,queued,errors} = this.status(projectId);
+        if (active?.assetId === assetId) return notify(active.message);
+        if (queued.some(item => item.assetId === assetId)) return;
+        this.listeners.delete(check);
+        if (errors[assetId]) reject(Error(errors[assetId]));
+        else resolve();
+      };
+      this.listeners.add(check);
+      check();
+    });
+  }
+
   private broadcast(projectId?: string) {
+    for (const check of this.listeners) check();
     this.deps.emit({
       type: "transcriptionQueue",
       projectId,
@@ -137,7 +175,7 @@ export class TranscriptionQueue {
   async enqueue(
     projectId: string,
     assetIds: readonly string[],
-    opts: { modelId?: string; onlyMissing?: boolean; auto?: boolean } = {},
+    opts: { modelId?: string; onlyMissing?: boolean; auto?: boolean; language?: string; repair?: boolean } = {},
   ): Promise<{ queued: number; skipped?: "no-model"; snapshot: TranscriptionQueueSnapshot }> {
     const view = await this.deps.viewFor(projectId);
     const project = view.project;
@@ -148,13 +186,13 @@ export class TranscriptionQueue {
     const eligible = unique
       .map((id) => project.assets.find((a) => a.id === id))
       .filter((a): a is NonNullable<typeof a> => !!a && !!a.hasAudio)
-      .filter((a) => (!opts.onlyMissing ? true : !transcribed.has(a.id)));
+      .filter((a) => (!opts.onlyMissing || (!transcribed.has(a.id) && !noSpeech(a))));
 
     if (!eligible.length) {
       return { queued: 0, snapshot: this.status(projectId) };
     }
 
-    const strict = !opts.auto && !!opts.modelId;
+    const strict = !!opts.modelId && opts.modelId !== "auto";
     const model = await this.deps.resolveModel(opts.modelId, strict);
     if (!model) {
       if (opts.auto) {
@@ -172,13 +210,20 @@ export class TranscriptionQueue {
         (q) => q.projectId === projectId && q.assetId === asset.id,
       );
       if (alreadyActive || alreadyQueued) continue;
-      this.queue.push({
+      const item = {
         projectId,
         assetId: asset.id,
         name: asset.name,
         modelId: model,
         strict,
-      });
+        force: !opts.onlyMissing,
+        language: opts.language,
+        source: sourceKey(project,asset.id),
+        originalWords: wordKey(project,asset.id),
+        repair: !!opts.repair,
+      };
+      if (opts.auto) this.queue.push(item);
+      else this.queue.splice(added,0,item);
       added++;
     }
 
@@ -193,10 +238,13 @@ export class TranscriptionQueue {
     const matches = (item: { projectId: string; assetId: string }) =>
       (!projectId || item.projectId === projectId) &&
       (!assetId || item.assetId === assetId);
+    const cancelled = [...this.queue, ...(this.active ? [this.active] : [])].filter(matches);
+    for (const item of cancelled) this.errors.set(this.errKey(item.projectId,item.assetId),"Cancelled");
     this.queue = this.queue.filter((item) => !matches(item));
     if (this.active && matches(this.active)) {
       this.active.aborted = true;
-      this.deps.cancelCurrent();
+      this.controller?.abort();
+      this.deps.cancelCurrent?.();
     }
     this.broadcast(projectId);
   }
@@ -209,15 +257,23 @@ export class TranscriptionQueue {
         const next = this.queue.shift()!;
         const current = { ...next, message: "Preparing audio…", percent: 0, aborted: false };
         this.active = current;
+        const controller = this.controller = new AbortController();
         this.broadcast(current.projectId);
         try {
+          while (!current.aborted && this.deps.blocked?.()) {
+            current.message = "Waiting for recording, playback or download";
+            this.broadcast(current.projectId);
+            await new Promise(r=>setTimeout(r,500));
+          }
+          if (current.aborted) continue;
           const view = await this.deps.viewFor(current.projectId);
           if (!view.project || view.project.id !== current.projectId) {
             throw new Error("Project is no longer open");
           }
-          const model =
-            (await this.deps.resolveModel(current.modelId, current.strict)) ||
-            (await this.deps.resolveModel(undefined, false));
+          const model = current.modelId;
+          if (sourceKey(view.project,current.assetId) !== current.source ||
+              wordKey(view.project,current.assetId) !== current.originalWords)
+            throw Error("The audio or transcript changed. Your edits were kept.");
           if (!model) throw new Error("Download a local transcription model first");
           const file = await view.assetPath(current.assetId);
           let lastEmit = 0;
@@ -236,9 +292,25 @@ export class TranscriptionQueue {
                 this.broadcast(current.projectId);
               }
             },
+            { signal:controller.signal, force:current.force, language:current.language },
           );
           if (current.aborted) continue;
-          const words = entries.words.map((w) => ({
+          // A transcript landing mid-take would invalidate the revision held
+          // for importing the saved recording. Yield until that import finishes.
+          while (!current.aborted && this.deps.deferCommit?.(current.projectId)) {
+            current.message = "Waiting for recording to finish";
+            this.broadcast(current.projectId);
+            await new Promise(r=>setTimeout(r,300));
+          }
+          if (current.aborted) continue;
+          if (!entries.words.length && current.originalWords !== "[]")
+            throw Error("No words recognized. Your previous transcript was kept.");
+          const existing = view.project.transcript.filter(w=>w.assetId===current.assetId);
+          if (current.repair && (!entries.analysis || !existing.length))
+            throw Error("No words to align. Your previous transcript was kept.");
+          const words = current.repair
+            ? alignExistingWords(existing,entries.words.map(w=>({...w,start:ticks(w.start),end:ticks(w.end)})),entries.analysis!)
+            : entries.words.map((w) => ({
             id: uid(),
             assetId: current.assetId,
             text: w.text,
@@ -250,7 +322,9 @@ export class TranscriptionQueue {
           for (let attempt = 0; ; attempt++) {
             if (current.aborted) break;
             if (!view.project || view.project.id !== current.projectId) break;
-            if (!view.project.assets.some((a) => a.id === current.assetId)) break;
+            if (sourceKey(view.project,current.assetId) !== current.source ||
+                wordKey(view.project,current.assetId) !== current.originalWords)
+              throw Error("The audio or transcript changed. Your edits were kept.");
             try {
               await view.commit(
                 {
@@ -267,7 +341,7 @@ export class TranscriptionQueue {
               if (attempt >= 5 || !/Project changed/.test(String(err))) throw err;
             }
           }
-          this.errors.delete(this.errKey(current.projectId, current.assetId));
+          if (!current.aborted) this.errors.delete(this.errKey(current.projectId, current.assetId));
         } catch (err) {
           if (!current.aborted && !/cancelled/i.test(String(err))) {
             const msg = (err instanceof Error ? err.message : String(err)).replace(/^Error:\s*/, "");
@@ -275,6 +349,7 @@ export class TranscriptionQueue {
           }
         } finally {
           const finishedProjectId = current.projectId;
+          this.controller = undefined;
           this.active = null;
           this.broadcast(finishedProjectId);
         }

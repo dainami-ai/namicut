@@ -7,7 +7,6 @@ import type { IndexStatus } from "../source-indexer";
 
 const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 const call = (method: string, args: any) => window.nami.call(method, args);
-const model = () => localStorage.getItem("transcription-model") || undefined;
 
 export function length(us = 0) {
   const s = Math.floor(us / 1e6), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
@@ -221,8 +220,8 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
           <small>On the timeline · {suggested.words ? "transcribed" : "not transcribed yet"}</small>
         </div>
         <div className="page-source-actions">
-          <button className="home-primary" disabled={busy} onClick={() => void run("filmUse", { assetId: suggested.assetId, modelId: model() })}>Use the recording on the timeline</button>
-          <button onClick={() => void run("filmAdd", { modelId: model() })}>Add filmed video…</button>
+          <button className="home-primary" disabled={busy} onClick={() => void run("filmUse", { assetId: suggested.assetId })}>Use the recording on the timeline</button>
+          <button onClick={() => void run("filmAdd", {})}>Add filmed video…</button>
         </div>
       </section>
     );
@@ -236,7 +235,7 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
         </div>
         <div className="page-source-actions">
           <button disabled={!view || busy} onClick={onRecord}>◉ Record</button>
-          <button disabled={!view} onClick={() => void run("filmAdd", { modelId: model() })}>Add filmed video…</button>
+          <button disabled={!view} onClick={() => void run("filmAdd", {})}>Add filmed video…</button>
         </div>
       </section>
     );
@@ -284,9 +283,9 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
           </button>
         )}
         {!film.words && job?.state !== "transcribing" && !film.missing && (
-          <button disabled={busy} onClick={() => void run("filmTranscribe", { modelId: model() })}>{job?.state === "failed" ? "Try again" : "Transcribe"}</button>
+          <button disabled={busy} onClick={() => void run("filmTranscribe", {})}>{job?.state === "failed" ? "Try again" : "Transcribe"}</button>
         )}
-        <button disabled={job?.state === "transcribing" || matching} onClick={() => void run("filmReplace", { modelId: model() })}>Replace…</button>
+        <button disabled={job?.state === "transcribing" || matching} onClick={() => void run("filmReplace", {})}>Replace…</button>
         {film.words > 0 && job?.state !== "transcribing" && !film.missing && (
           <button
             className="page-film-first-cut"

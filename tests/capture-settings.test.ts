@@ -93,3 +93,19 @@ test("area names are optional, bounded, and safe to embed in the selection windo
   const doc = pickerDocument("area",{id:1},[],{x:0,y:0},[{...size,name:hostile}]);
   assert.doesNotMatch(doc.body + doc.script, /<\/script>/i);
 });
+
+test("a finalized recorder retains ownership until its helper closes, even on an external stop", async () => {
+  const { retireFinalized } = await import("../apps/desktop/capture-start");
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: () => { throw Error("early kill"); } });
+  let released = false;
+  const drained = retireFinalized(child).then(() => released = true);
+  assert.equal(child.stdin.writableEnded, true);
+  child.emit("exit", 0);
+  await Promise.resolve();
+  assert.equal(released, false);
+  child.emit("close", 0);
+  await drained;
+  assert.equal(released, true);
+});

@@ -53,7 +53,7 @@ type Deps = {
   /** Native file picker; null when cancelled. */
   pick: (title: string, multiple: boolean, kind: "film" | "material") => Promise<string[] | null>;
   /** Transcribes one asset with the local model and commits the words (one undo step). */
-  transcribe: (view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void) => Promise<void>;
+  transcribe: (view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void, manual?: boolean) => Promise<void>;
   /** Swaps the media under the edit (Replace footage); returns the new asset id. */
   replace: (view: ProjectStore, oldAssetId: string, file: string, pickedInApp: boolean) => Promise<string>;
   /** Moves a file or folder to the Trash. */
@@ -546,7 +546,7 @@ export class MaterialsService {
         const asset = await this.importOne(view, chosen[0], "film", true, "camera");
         await updateMaterials(view.directory, [{ op: "film", assetId: asset.id }]);
         this.changed(projectId);
-        await this.transcribe(projectId, modelId);
+        await this.transcribe(projectId, modelId, false);
       } catch {}
     })();
     return { started: 1 };
@@ -571,10 +571,10 @@ export class MaterialsService {
       this.changed(projectId);
       throw e;
     }
-    void this.transcribe(projectId, modelId).catch(() => {});
+    void this.transcribe(projectId, modelId, false).catch(() => {});
     return { started: 1 };
   }
-  async transcribe(projectId: string, modelId?: string) {
+  async transcribe(projectId: string, modelId?: string, manual = true) {
     const view = await this.d.viewFor(projectId);
     const m = await readMaterials(view.directory);
     if (!m.film) throw new Error("Add the filmed video first");
@@ -588,7 +588,7 @@ export class MaterialsService {
         const pct = percentOf(message);
         if (!Number.isNaN(pct)) job.percent = pct;
         if (Date.now() - last > 300) { last = Date.now(); this.changed(projectId); }
-      });
+      }, manual);
       this.filmJobs.delete(projectId);
       this.changed(projectId);
     } catch (e) {
@@ -628,7 +628,7 @@ export class MaterialsService {
     }
     await updateMaterials(view.directory, [{ op: "film", assetId }]);
     this.changed(projectId);
-    if (!view.project!.transcript.some((w) => w.assetId === assetId)) void this.transcribe(projectId, modelId).catch(() => {});
+    if (!view.project!.transcript.some((w) => w.assetId === assetId)) void this.transcribe(projectId, modelId, false).catch(() => {});
     return true;
   }
   /** After a recording lands in a project that has no filmed video: the take's camera (else screen) file. */

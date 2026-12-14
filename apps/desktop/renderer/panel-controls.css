@@ -560,57 +560,6 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
   pointer-events: none;
 }
 
-/* The transcription action belongs to its video or audio clip. */
-.editor-theme .timeline .source-clip {
-  --transcribe-fill: color-mix(in srgb, var(--timeline-video) 64%, white);
-  --transcribe-ink: #382c0b;
-}
-.editor-theme .timeline .source-clip.audio-clip {
-  --transcribe-fill: #acdbbc;
-  --transcribe-ink: #163e2b;
-}
-.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  background: rgba(255,255,255,.05);
-  border-bottom: 1px dashed rgba(0,0,0,.22);
-  box-sizing: border-box;
-}
-.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip.working {
-  border-bottom-style: solid;
-}
-.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip .clip-untranscribed-text {
-  font-size: 11px;
-  line-height: 1;
-  color: inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip button.clip-transcribe-btn {
-  position: static;
-  flex: none;
-  height: 18px;
-  min-height: 18px;
-  line-height: 16px;
-  padding: 0 7px;
-  margin: 0;
-  border: 1px solid color-mix(in srgb, var(--transcribe-ink) 44%, transparent);
-  border-radius: 4px;
-  background: var(--transcribe-fill);
-  color: var(--transcribe-ink);
-  font-size: 10.5px;
-  font-weight: 600;
-  text-align: center;
-}
-.editor-theme .timeline .track-with-words .timeline-word-strip.clip-untranscribed-strip button.clip-transcribe-btn:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--transcribe-fill) 70%, white);
-  border-color: var(--transcribe-ink);
-}
-
 /* Transcript sidebar: unified 2×2 action grid — all 4 controls share 28 px height, 10 px left text inset,
    and identical 12 px chevron 10 px from the right edge. Hairline 2 px progress bar sits on the divider (0 px jump). */
 .editor-theme .transcript-library :is(.transcript-actions, .transcript-secondary-actions) {
@@ -832,107 +781,46 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
   margin-top: 4px;
 }
 
-/* Seamless inline untranscribed pill inside paragraph flow (matches pause-dots rhythm, never breaks lines like a banner) */
-@keyframes transcript-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.8); }
+.editor-theme .transcript-library .transcript-secondary-actions {
+  grid-template-columns: minmax(0,1fr) auto;
 }
-.editor-theme .transcript-inline-slot {
-  display: inline-flex;
-  align-items: center;
-  vertical-align: middle;
-  margin: 0 4px;
-  gap: 2px;
+.reading-modes {
+  display:flex; padding:2px; border-radius:7px; background:#171719;
+  border:1px solid var(--editor-border); align-items:center;
 }
-.editor-theme .transcript-untranscribed-pill {
-  position: relative;
-  overflow: hidden;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  min-height: 22px;
-  padding: 0 8px;
-  margin: 0;
-  border-radius: 999px;
-  border: 1px solid #524838;
-  background: #2b2721;
-  color: #e2cfa8;
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+.editor-theme .transcript-library .reading-modes button {
+  background:transparent; height:22px; min-height:22px; padding:0 7px;
+  font-size:11px; border:0; color:var(--editor-muted); border-radius:5px;
 }
-.editor-theme .transcript-untranscribed-pill:hover {
-  background: #ef6461;
-  border-color: #ef6461;
-  color: #20100f;
+.editor-theme .transcript-library .reading-modes button[aria-pressed=true] {
+  background:#414144; color:#fff;
 }
-.editor-theme .transcript-untranscribed-pill.working {
-  background: #1c2c23;
-  border-color: #2f5b42;
-  color: #a8f5c7;
+.speech-heading {
+  display:flex; align-items:baseline; justify-content:space-between; gap:10px;
+  font-size:11px; font-weight:550; color:#b8b8c2; margin:14px 0 3px; line-height:18px;
+  user-select:none;
 }
-.editor-theme .transcript-untranscribed-pill.working:hover {
-  background: #22362b;
-  border-color: #3c7555;
-  color: #c5fada;
+.speech-heading:first-child { margin-top:0; }
+.speech-heading time { font-weight:400; font-variant-numeric:tabular-nums; color:#aaaab2; }
+.speech-heading > span, .speech-status, .speech-status button {
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
-.editor-theme .transcript-untranscribed-pill.failed {
-  border-color: #7c3f3d;
-  background: #332020;
-  color: #f4a9a7;
+.speech-status {
+  padding:8px 14px; flex-shrink:0; font-size:11px; color:#b8b8c2;
+  border-top:1px solid var(--editor-border);
 }
-.editor-theme .transcript-pill-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  background: rgba(74, 222, 128, 0.18);
-  transition: width 220ms ease-out;
-  pointer-events: none;
+.editor-theme .speech-status button, .editor-theme .transcription-models button.manage-speech {
+  min-height:18px; height:auto; background:transparent; color:#ffa19a; font-size:11px;
+  border:0; padding:0; text-align:left; max-width:100%;
 }
-.editor-theme .transcript-pill-dot {
-  position: relative;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-  opacity: 0.75;
+.editor-theme .transcription-models label.speech-choice {
+  display:grid; grid-template-columns:74px minmax(0,1fr); align-items:center; gap:6px;
+  font-size:12px; width:100%; color:#ddd;
 }
-.editor-theme .transcript-untranscribed-pill.working .transcript-pill-dot {
-  background: #4ade80;
-  opacity: 1;
-  animation: transcript-dot-pulse 1.2s ease-in-out infinite;
+.editor-theme .transcription-models label.speech-choice select {
+  min-width:0; width:100%; height:28px; font-size:12px; text-overflow:ellipsis;
 }
-.editor-theme .transcript-pill-label {
-  position: relative;
-  line-height: 1;
-}
-.editor-theme .transcript-pill-cancel {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  min-height: 20px;
-  padding: 0;
-  margin: 0;
-  border-radius: 999px;
-  border: 1px solid #355442;
-  background: #1c2c23;
-  color: #a8f5c7;
-  font-size: 13px;
-  line-height: 1;
-}
-.editor-theme .transcript-pill-cancel:hover {
-  background: #462b2b;
-  border-color: #824a48;
-  color: #ffc2c0;
-}
+.editor-theme .transcription-models .model-installation { font-size:11px; color:#bbb; }
 
 /* Short windows: the rail gets tighter so every tool and Settings stay fully visible down to the
    600 px minimum window height (full rail = 356 px inside its padding). Below 302 px only the icons show; the tooltip

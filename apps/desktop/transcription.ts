@@ -4,12 +4,14 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { binary } from "../../packages/project-core/store";
+import { chooseModel, turbo } from "../../packages/project-core/speech-policy";
+import { atomic, binary } from "../../packages/project-core/store";
 import { detectSpeech } from "./speech-audio";
-import { alignExistingWords, parseWhisperWords } from "../../packages/project-core/word-alignment";
-import { repairWordTimings, subtractQuiet, type SpeechRange } from "../../packages/project-core/speech";
+import { parseWhisperWords, speechWords } from "../../packages/project-core/word-alignment";
 const revision = "5359861c739e955e79d9a303bcbc70fb988958b1";
 const catalog = [
+  { id:turbo, name:"Whisper Large v3 Turbo", bytes:574041195,
+    sha:"394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" },
   {
     id: "tiny.en",
     name: "Whisper tiny.en",
@@ -71,10 +73,17 @@ async function existing(m: (typeof catalog)[number]) {
   }
   return null;
 }
+const verified = new Map<string,string>();
 async function hash(file: string) {
+  const stat = await fs.stat(file);
+  const key = JSON.stringify([file,stat.size,stat.mtimeMs,stat.ctimeMs]);
+  const known = verified.get(key);
+  if (known) return known;
   const h = createHash("sha256");
   for await (const chunk of createReadStream(file)) h.update(chunk);
-  return h.digest("hex");
+  const digest = h.digest("hex");
+  verified.set(key,digest);
+  return digest;
 }
 export async function modelStatus() {
   return {
@@ -93,11 +102,8 @@ export async function modelStatus() {
 export function transcriptionBusy() {
   return !!task;
 }
-/** The model to use: the chosen one if installed, else the best installed one, else null. */
-export async function installedModel(preferred?: string) {
-  const ready = new Set((await modelStatus()).models.filter((m) => m.ready).map((m) => m.id));
-  if (preferred && ready.has(preferred)) return preferred;
-  return ["small.en", "small", "base.en", "base", "tiny.en"].find((id) => ready.has(id)) ?? null;
+export async function installedModel(preferred = "auto", language = "en") {
+  return chooseModel((await modelStatus()).models.filter(m=>m.ready).map(m=>m.id), preferred, language);
 }
 export function cancelTranscription() {
   task?.abort();
@@ -190,26 +196,55 @@ function processRun(
     );
   });
 }
-export async function transcribeLocal(
+// All callers (Materials, film, timing repair and editor) use one local engine.
+// Never let a second job replace the active controller while it verifies weights.
+let speechTail = Promise.resolve();
+type SpeechOptions = { language?:string; signal?:AbortSignal; force?:boolean; cpu?:boolean };
+export function transcribeLocal(file:string, id:string, cache:string, notify:(s:string)=>void, options:SpeechOptions={}) {
+  const next = speechTail.then(async () => {
+    options.signal?.throwIfAborted();
+    return recognize(file,id,cache,notify,options);
+  });
+  speechTail = next.then(()=>{},()=>{});
+  return next;
+}
+async function recognize(
   file: string,
   id: string,
   cache: string,
   notify: (s: string) => void,
+  options: SpeechOptions,
 ) {
-  if (task) throw new Error("Finish or cancel the current transcription task");
   const m = catalog.find((m) => m.id === id);
   if (!m) throw new Error("Choose a local model");
   const model = await existing(m);
   if (!model) throw new Error("Download this model first");
+  const language = options.language ?? (id.endsWith(".en") ? "en" : "auto");
+  if (language !== "en" && id.endsWith(".en")) throw Error("Choose a multilingual model for this language");
+  const identity = async () => {
+    const stat = await fs.stat(file);
+    return createHash("sha256").update(JSON.stringify([file,stat.size,stat.mtimeMs,stat.ctimeMs,m.sha,language,"a:0/v1"])).digest("hex");
+  };
+  const key = await identity();
+  const saved = path.join(cache,"speech",key+".json");
+  options.signal?.throwIfAborted();
+  if (task) throw new Error("Finish or cancel the current transcription task");
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  options.signal?.addEventListener("abort",cancel,{once:true});
   task = controller;
   const dir = path.join(cache, "transcribe-" + crypto.randomUUID());
-  await fs.mkdir(dir, { recursive: true });
   try {
+    await fs.mkdir(dir, { recursive: true });
     notify("Verifying local model…");
     if ((await hash(model)) !== m.sha)
       throw new Error("Model verification failed");
     controller.signal.throwIfAborted();
+    if (!options.force) {
+      const hit = await fs.readFile(saved,"utf8").then(s=>JSON.parse(s)).catch(()=>null);
+      if (hit?.key === key && Array.isArray(hit.raw) && hit.analysis?.method === "silero-vad")
+        return timedResult(hit.raw,hit.analysis);
+    }
     const wav = path.join(dir, "audio.wav"),
       out = path.join(dir, "transcript");
     notify("Preparing audio…");
@@ -221,6 +256,7 @@ export async function transcribeLocal(
         "-y",
         "-i",
         file,
+        "-map","0:a:0",
         "-vn",
         "-ar",
         "16000",
@@ -235,9 +271,12 @@ export async function transcribeLocal(
     );
     notify("Detecting speech…");
     const analysis = await detectSpeech(wav, binary("ffmpeg"), speechRuntime(), speechModel(), controller.signal);
-    if (!analysis.activity.length) return { words: [], analysis };
+    if (!analysis.activity.length && !options.force) {
+      await atomic(saved,{key,analysis,raw:[]});
+      return { words: [], analysis };
+    }
     notify("Aligning words to speech…");
-    await processRun(
+    const recognizeWith = (cpu: boolean) => processRun(
       runtime(),
       [
         "-m",
@@ -245,7 +284,7 @@ export async function transcribeLocal(
         "-f",
         wav,
         "-l",
-        id.endsWith(".en") ? "en" : "auto",
+        language,
         "-ojf",
         "-of",
         out,
@@ -253,7 +292,7 @@ export async function transcribeLocal(
         "1",
         "-sow",
         "-pp",
-        "-ng",
+        ...(cpu ? ["-ng"] : []),
         "--vad",
         "-vm", speechModel(),
         "--vad-min-speech-duration-ms", "80",
@@ -263,30 +302,31 @@ export async function transcribeLocal(
       controller.signal,
       notify,
     );
-    const json = JSON.parse(await fs.readFile(out + ".json", "utf8"));
-    const words = parseWhisperWords(json);
-    const repaired = repairWordTimings(words, analysis);
-    return {words: repaired.map(w=>({...w,timingUncertain:subtractQuiet(w,analysis.quiet).length!==1,start:w.start/1e6,end:w.end/1e6})), analysis};
+    const cpu = options.cpu || process.platform !== "darwin" || process.arch !== "arm64";
+    try { await recognizeWith(cpu); }
+    catch (error) {
+      if (cpu || controller.signal.aborted) throw error;
+      notify("Retrying on CPU…");
+      await recognizeWith(true);
+    }
+    const raw = parseWhisperWords(JSON.parse(await fs.readFile(out + ".json", "utf8")));
+    if (await identity() !== key) throw Error("The audio changed during transcription. Retry.");
+    const result = timedResult(raw,analysis);
+    if (!result.words.length && analysis.activity.length) throw Error("Speech detected but no words recognized. Check the language and retry.");
+    await atomic(saved,{key,analysis,raw});
+    return result;
   } finally {
+    options.signal?.removeEventListener("abort",cancel);
     task = null;
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
 
-/** Existing transcript repair only changes timing; originals and recognized text remain intact. */
-export async function repairTranscriptTiming<T extends SpeechRange & {text:string}>(
-  file:string, words:T[], cache:string, notify:(message:string)=>void, preferredModel?: string,
-) {
-  // Repair corrected transcripts using an installed acoustic model, preserving
-  // word identities and wording. No background model downloads.
-  const ordered = [...catalog].sort((a,b) => Number(b.id === preferredModel)-Number(a.id === preferredModel));
-  let model: string | undefined;
-  for (const m of ordered) if (await existing(m)) { model = m.id; break; }
-  if (!model) throw new Error("Install a local transcription model before checking word timing");
-  const result = await transcribeLocal(file, model, cache, notify);
-  const recognized = result.words.map(w => ({ ...w, start: Math.round(w.start*1e6), end: Math.round(w.end*1e6) }));
-  return { words: alignExistingWords(words, recognized, result.analysis), analysis: result.analysis };
+function timedResult(raw: ReturnType<typeof parseWhisperWords>, analysis: import("../../packages/project-core/speech").SpeechAnalysis) {
+  const words = speechWords(raw,analysis).map(w=>({...w,start:w.start/1e6,end:w.end/1e6}));
+  return { words,analysis };
 }
+
 export async function analyzeSpeechBoundaries(file:string, cache:string, notify:(message:string)=>void) {
   if(task) throw new Error("Finish or cancel the current transcription task");
   const controller=new AbortController();

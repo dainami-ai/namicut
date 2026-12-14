@@ -49,13 +49,50 @@ test("separate word picks with other speech between them stay separate cuts", ()
   assert.equal(wordCutRanges(p, ids).length, 2);
 });
 
-test("waveform columns always sample a peak when zoomed in, and quiet stays flat", () => {
+test("waveform columns always sample a peak when zoomed in, and quiet speech stays visible", () => {
   // 1000 peaks over 10 s, drawn 2000 px wide for 1 s: each 2 px column is less than one peak wide.
+  const data = {start:2_000_000,step:10_000,peaks:new Int16Array(2000)};
   for (let x = 0; x < 2000; x += 2) {
-    const [from, to] = waveformSpan(x, 2000, 0, 1e6, 10e6, 1000);
+    const [from, to] = waveformSpan(data.start+x*500,data.start+(x+2)*500,data);
     assert.ok(to > from, `column ${x} reads a peak`);
   }
-  assert.equal(waveformHeight(0.01, 1, 20), 0, "room noise draws no bar");
+  assert.ok(waveformHeight(0.01, 1, 20) > 1);
+  assert.equal(waveformHeight(0,1,20),0);
   assert.equal(Math.round(waveformHeight(1, 1, 20)), 20, "the loudest peak fills the lane");
   assert.ok(waveformHeight(0.2, 1, 20) > 7, "normal speech is clearly visible");
+});
+
+import { waveformRange } from "../apps/desktop/renderer/workspace-ui";
+import { waveformWindow } from "../packages/project-core/waveform";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import os from "node:os";
+
+test("linked waveform respects delayed start, speed and end at every pan",()=>{
+  const audio={...talk().clips[0],in:1_000_000,duration:2_000_000,speed:2};
+  assert.deepEqual(waveformRange(0,6_000_000,600,0,600,audio),{start:1_000_000,end:5_000_000,step:5000});
+  assert.deepEqual(waveformRange(0,6_000_000,600,200,50,audio),{start:2_000_000,end:2_500_000,step:5000});
+});
+test("opposite-phase impulses at the partial final bin do not stretch to picture length",async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"wave-"));
+  try {
+    const file=path.join(dir,"phase.wav"),samples=48001,buf=Buffer.alloc(44+4*samples);
+    buf.write("RIFF");buf.writeUInt32LE(buf.length-8,4);buf.write("WAVEfmt ",8);
+    buf.writeUInt32LE(16,16);buf.writeUInt16LE(1,20);buf.writeUInt16LE(2,22);
+    buf.writeUInt32LE(48000,24);buf.writeUInt32LE(192000,28);buf.writeUInt16LE(4,32);
+    buf.writeUInt16LE(16,34);buf.write("data",36);buf.writeUInt32LE(4*samples,40);
+    buf.writeInt16LE(-20000,buf.length-4);buf.writeInt16LE(20000,buf.length-2);
+    await fs.writeFile(file,buf);
+    for(const step of [250,1000,4000,16000]){
+      const w=await waveformWindow(file,dir,3000000,{start:980000,end:3000000,step});
+      assert.deepEqual([...w.peaks.slice(-2)],[-20000,20000]);
+      assert.equal(w.maximum,20000);
+      assert.ok(Math.abs(w.start+(w.peaks.length/2-1)*w.step-1000000)<w.step);
+      assert.equal(w.peaks.slice(0,-2).some(Boolean),false);
+    }
+    const before=await waveformWindow(file,dir,3000000,{start:985000,end:1000000,step:16000});
+    assert.equal(before.peaks.some(Boolean),false,"coarse bin must not borrow the following impulse");
+    const empty=await waveformWindow(file,dir,3000000,{start:1500000,end:2000000,step:1000});
+    assert.equal(empty.peaks.length,0);
+  } finally {await fs.rm(dir,{recursive:true,force:true});}
 });

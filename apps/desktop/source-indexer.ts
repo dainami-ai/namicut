@@ -22,7 +22,7 @@ export type IndexerDeps = {
   /** Starts a text reader (the native helper's `ocr` mode). */
   text: () => TextReader;
   /** Transcribes a file's sound; times in microseconds. Throws a plain reason when it can't. */
-  speech?: (file: string, notify: (percent: number) => void, signal: AbortSignal) => Promise<{ words: SourceIndex["speech"] }>;
+  speech?: (job: IndexJob, notify: (percent: number) => void, signal: AbortSignal) => Promise<{ words: SourceIndex["speech"] }>;
 };
 export type IndexJob = {
   projectId: string;
@@ -229,7 +229,7 @@ export class SourceIndexer {
         stage = "speech";
         progress(span, true);
         try {
-          speech = (await this.deps.speech(job.file, (p) => progress(span + ((100 - span) * p) / 100), signal)).words;
+          speech = (await this.deps.speech(job, (p) => progress(span + ((100 - span) * p) / 100), signal)).words;
         } catch (e) {
           signal.throwIfAborted();
           speechNote = "Speech not indexed: " + (e instanceof Error ? e.message : String(e));

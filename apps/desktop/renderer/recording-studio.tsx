@@ -64,6 +64,10 @@ export function RecordingStudio({
     [selection, setSelection] = useState<CaptureSelection | null>(null),
     [picking, setPicking] = useState(false),
     [epoch, setEpoch] = useState(0);
+  const [stoppedByUser, setStoppedByUser] = useState(false);
+  useEffect(() => window.nami.subscribe((e: any) => {
+    if (e.type === "capture" && e.event === "stopped" && e.reason === "userStopped") setStoppedByUser(true);
+  }), []);
   const [screenOn, setScreenOn] = useState(true);
   const [cameraId, setCamera] = useState(""),
     [mirror, setMirror] = useState(() => {
@@ -121,12 +125,12 @@ export function RecordingStudio({
     }
   }
   useEffect(() => {
-    if (!open || capturing || countdown || picking) return;
+    if (!open || capturing || countdown || picking || stoppedByUser) return;
     void refresh();
     const focus = () => void refresh();
     window.addEventListener("focus", focus);
     return () => { ++refreshId.current; window.removeEventListener("focus", focus); };
-  }, [open, capturing, !!countdown, picking, screenOn, systemAudio]);
+  }, [open, capturing, !!countdown, picking, screenOn, systemAudio, stoppedByUser]);
   useEffect(() => {
     if (selectedMic) store("nami.mic." + microphoneId, selectedMic.name);
   }, [microphoneId, selectedMic?.name]);
@@ -178,7 +182,7 @@ export function RecordingStudio({
     setPreviewError("");
     setMicLevel(0);
     setSystemLevel(0);
-    if (!open || !config || picking || countdown || capturing) return;
+    if (!open || !config || picking || countdown || capturing || stoppedByUser) return;
     if (denied && (screenOn || systemAudio)) return;
     setDenied(false);
     const sessionId = uid();
@@ -197,6 +201,8 @@ export function RecordingStudio({
       else if (device) {
         setPreviewError(message);
         if (/microphone disconnected/i.test(message)) void refresh();
+      } else if (/interrupted/i.test(message)) {
+        setPreviewError(message);
       } else if (retryCount.current++ === 0) {
         retry = window.setTimeout(() => { if (alive) setEpoch(n => n + 1); }, 400);
       } else setPreviewError("Couldn’t reconnect to " + (source?.name || "the preview") + ".");
@@ -216,6 +222,11 @@ export function RecordingStudio({
     };
     const unsubscribe = window.nami.subscribe((e) => {
       if (!alive || e.type !== "preview" || e.sessionId !== sessionId) return;
+      if (e.event === "preview-stopped" && e.reason === "userStopped") {
+        failed = true;
+        setStoppedByUser(true);
+        return;
+      }
       if (e.event === "devicesChanged") { void refresh(); return; }
       if (failed) return;
       if (e.event === "preparing" && !initialized) openingSince = Date.now();
@@ -285,6 +296,7 @@ export function RecordingStudio({
       if ((!first || !initialized) && Date.now() - openingSince > 12000) fail("Timeout");
       else if (initialized && !cameraFirst && Date.now() - openingSince > 10000)
         fail("The camera is not ready. Choose another camera or turn it off.");
+      // Idle ScreenCaptureKit buffers still emit heartbeats on a static display.
       else if (initialized && first && Date.now() - last > 10000) fail("Stream stopped");
     }, 1000);
     void window.nami.call("preview", { ...previewConfig, sessionId })
@@ -303,7 +315,7 @@ export function RecordingStudio({
       }
       void window.nami.call("previewStop", { sessionId });
     };
-  }, [configKey, open, picking, countdown, capturing, epoch, denied]);
+  }, [configKey, open, picking, countdown, capturing, epoch, denied, stoppedByUser]);
   async function choose(mode: string) {
     setPicking(true);
     setReady(false);
@@ -391,7 +403,7 @@ export function RecordingStudio({
     ...(sources?.windows || []).map((s: any) => ({ ...s, kind: "window" })),
   ];
 
-  const sourceError = denied ? "macOS blocked screen recording. Check access in System Settings."
+  const sourceError = stoppedByUser ? "Screen sharing stopped in macOS." : denied ? "macOS blocked screen recording. Check access in System Settings."
     : unavailable ? "This source is no longer available."
     : previewError || failure || (screenOn && !selection && sources?.desktopError);
   const area = selection?.region;
@@ -493,7 +505,7 @@ export function RecordingStudio({
                     <span>{sourceError}</span>
                     {unavailable ? <button onClick={() => void choose(mode || "display")}>Choose source</button> : <>
                       {denied && <button onClick={() => void window.nami.call("openScreenSettings")}>Open System Settings</button>}
-                      <button onClick={() => { retryCount.current = 0; setDenied(false); setEpoch(v => v + 1); void refresh(); }}>Retry</button>
+                      <button onClick={() => { retryCount.current = 0; setStoppedByUser(false); setDenied(false); setEpoch(v => v + 1); void refresh(); }}>{stoppedByUser ? "Resume preview" : "Retry"}</button>
                     </>}
                   </div>
                 )}
@@ -513,7 +525,7 @@ export function RecordingStudio({
                 {cameraId && (
                   <div className={`st-pv ${mirror ? "mirror" : ""}`} style={{ aspectRatio: "16 / 9" }}>
                     <img ref={cameraImage} hidden={!camera} alt="Camera live preview" />
-                    {!camera && <div className="st-pv-empty">{sourceError ? "Camera preview stopped" : "Opening camera…"}</div>}
+                    {!camera && <div className="st-pv-empty">{sourceError ? "Preview paused" : "Opening camera…"}</div>}
                     <button className="st-mirror" aria-label="Mirror camera" aria-pressed={mirror} title="Mirror camera" disabled={locked}
                       onClick={() => {
                         setMirror(!mirror);

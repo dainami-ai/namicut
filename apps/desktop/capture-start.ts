@@ -33,3 +33,16 @@ export class CaptureSetup {
     return this.discovering ??= this.run(load).finally(() => { this.discovering = undefined; });
   }
 }
+
+/** Only call after the native writer has finished and emitted its final manifest.
+ * Close stdin to wake any remaining readers and drain stdout before releasing ownership. */
+export function retireFinalized(child: { stdin: NodeJS.WritableStream; once(event: "close", cb: () => void): unknown; kill(signal: "SIGKILL"): unknown }, graceMs = 1500): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => child.kill("SIGKILL"), graceMs);
+    child.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.stdin.end();
+  });
+}

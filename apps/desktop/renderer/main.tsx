@@ -1292,6 +1292,7 @@ function App() {
         // Warnings go to the recorder bar; they are not a recording state.
         if (e.event !== "warning") setCaptureStatus(e.event);
         if (e.event === "countdown") setCountdown(e.remaining);
+        if (e.event === "stopped" || e.event === "error") setCountdown(0);
         if (e.event === "recording") {
           setCountdown(0);
           setRecord(false);
@@ -1784,6 +1785,7 @@ function App() {
           edit={edit}
           onDeleteClip={deleteClip}
           onCloseGap={closeGap}
+          transcription={transcription}
           onTranscribeAsset={transcribeSingleAsset}
           close={() => setContext(null)}
           openClip={openClipSection}
@@ -1849,7 +1851,7 @@ function App() {
               </button>
             </div>
             {settingsPanel === "models" ? (
-              <TranscriptionTools assetIds={[]} busy={busy} send={send} />
+              <TranscriptionTools assetIds={[]} busy={busy} send={send} state={transcription} />
             ) : settingsPanel === "publishing" ? (
               <PublishingSettings />
             ) : (
@@ -3114,14 +3116,7 @@ function App() {
                             zoom={zoom}
                             scrollLeft={timelineScrollLeft}
                             viewportWidth={timelineViewportWidth}
-                            transcribeState={
-                              soundAsset && !p?.transcript.some(w => w.assetId === soundAsset.id)
-                                ? transcription.queue.active?.assetId === soundAsset.id
-                                  ? { kind: "active", message: transcription.queue.active.message, percent: transcription.queue.active.percent }
-                                  : transcription.queue.queued.some(q => q.assetId === soundAsset.id) ? { kind: "queued" } : { kind: "missing" }
-                                : undefined
-                            }
-                            onTranscribeAsset={transcribeSingleAsset}
+                            soundMuted={p?.tracks.find(t => t.id === soundClip?.trackId)?.muted}
                             glow={!!glow && glow.projectId === p?.id && glow.ids.includes(c.id)}
                             selected={
                               c.id === selected ||
@@ -3836,7 +3831,6 @@ function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
     onSeek:(t:number)=>latest.current.onSeek(t),
     onPatch:(v:Partial<Clip>)=>latest.current.onPatch(v),
     onTrimDrag:(mode:string,d:number|null)=>latest.current.onTrimDrag?.(mode,d),
-    onTranscribeAsset:(assetId:string)=>latest.current.onTranscribeAsset?.(assetId),
   }),[]);
   return <StableTimelineClip {...props} {...handlers}/>;
 }
@@ -3855,8 +3849,7 @@ function TimelineClipBody({
   zoom,
   scrollLeft,
   viewportWidth,
-  transcribeState,
-  onTranscribeAsset,
+  soundMuted,
   selected,
   glow = false,
   pinned = false,
@@ -3896,8 +3889,7 @@ function TimelineClipBody({
   zoom: number;
   scrollLeft?: number;
   viewportWidth?: number;
-  transcribeState?: { kind: "missing" } | { kind: "queued" } | { kind: "active"; message: string; percent: number };
-  onTranscribeAsset?: (assetId: string) => unknown;
+  soundMuted?: boolean;
   selected: boolean;
   disabled: boolean;
   onContextMenu?: (e: React.MouseEvent) => void;
@@ -4011,7 +4003,7 @@ function TimelineClipBody({
   const name = displayName || clip.name;
   const audioStart = soundClip ? soundClip.in + Math.round((preview.start - soundClip.start) * (soundClip.speed ?? 1)) : 0;
   const waveStart = soundClip?.id === clip.id ? preview.in : audioStart;
-  const showWordZone = wordBlocks.length > 0 || !!transcribeState;
+  const showWordZone = wordBlocks.length > 0;
   return (
     <div
       className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
@@ -4058,8 +4050,10 @@ function TimelineClipBody({
       <span className="trim left" onMouseDown={(e) => start(e, "left")} />
       {sound && soundClip && (
         <Waveform
+          key={JSON.stringify([sound.id,sound.path,sound.linked?.hash])}
           assetId={sound.id}
-          sourceDuration={sound.duration}
+          audio={soundClip.id === clip.id ? preview : soundClip}
+          muted={!!soundMuted || !!soundClip.muted || soundClip.volume === 0}
           start={waveStart}
           duration={Math.round(len * (soundClip.speed ?? 1))}
           clipLeft={clipLeftPx}
@@ -4081,36 +4075,6 @@ function TimelineClipBody({
           {block.text}
         </button>)}
       </div>}
-      {!wordBlocks.length && transcribeState && (
-        <div
-          className={`timeline-word-strip clip-untranscribed-strip ${transcribeState.kind !== "missing" ? "working" : ""}`}
-          aria-label={transcribeState.kind === "missing" ? "Untranscribed clip" : "Transcribing clip"}
-        >
-          {transcribeState.kind === "active" ? (
-            <span className="clip-untranscribed-text">
-              Transcribing… {transcribeState.percent}%
-            </span>
-          ) : transcribeState.kind === "queued" ? (
-            <span className="clip-untranscribed-text">Queued for transcription…</span>
-          ) : (
-            <>
-              {clipWidthPx >= 150 && <span className="clip-untranscribed-text">No transcript</span>}
-              {clipWidthPx >= 72 && sound && onTranscribeAsset && (
-                <button
-                  className="clip-transcribe-btn"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void onTranscribeAsset(sound.id);
-                  }}
-                >
-                  Transcribe
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
       {sound || showFilm ? (
         // The file name sits on its own strip above the waveform, never on it. Full name on hover.
         <div className="clip-namebar" aria-hidden="true">

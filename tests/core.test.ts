@@ -11,6 +11,8 @@ import "./playback-clock.test";
 import "./editor-layout.test";
 import "./paint-loop.test";
 import "./timeline-view.test";
+import "./timeline-zoom.test";
+import "./transcription-queue.test";
 import "./motion-capture-audio.test";
 import "./motion-bridge.test";
 import "./motion-preview.test";

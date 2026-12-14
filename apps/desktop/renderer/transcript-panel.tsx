@@ -1,21 +1,16 @@
 import React, { useMemo, useEffect, useRef, useState } from "react";
 import { type Project, type Command, wordRanges, seconds } from "../../../packages/project-core/index";
 import { readingTranscript, transcriptGaps, type TranscriptGap } from "../../../packages/project-core/speech";
-import type { TranscriptionQueueState } from "./transcription-ui";
 export type TranscriptRange={start:number;end:number};
 type PlaybackWord=ReturnType<typeof readingTranscript>[number];
-type UntranscribedClipItem={clipId:string;assetId:string;name:string;start:number;duration:number};
 type Entry={kind:"word";word:PlaybackWord;index:number;start:number;key:string}
   |{kind:"gap";gap:TranscriptGap;start:number;key:string}
-  |{kind:"cut";id:string;start:number;key:string}
-  |{kind:"untranscribed-clip";clip:UntranscribedClipItem;start:number;key:string};
+  |{kind:"cut";id:string;start:number;key:string};
 const anchor=(w:PlaybackWord)=>"word:"+(w.instanceId||w.clipId)+":"+w.id;
 const strip=(el:HTMLElement)=>el.textContent?.replaceAll("\u200b","")||"";
-function formatShortDuration(us:number){
-  const s=Math.max(0,seconds(us));
-  if(s<60)return `${s.toFixed(1)}s`;
-  const m=Math.floor(s/60),rem=Math.round(s%60);
-  return `${m}:${String(rem).padStart(2,"0")}`;
+function clockLabel(us:number){
+  const total = Math.floor(seconds(us));
+  return [Math.floor(total/60),total%60].map(n=>String(n).padStart(2,"0")).join(":");
 }
 function selectionOffsets(el:HTMLElement){
   const s=window.getSelection();if(!s?.rangeCount)return [strip(el).length,strip(el).length];
@@ -33,7 +28,7 @@ function caret(el:HTMLElement,a:number,b=a){
 // Highlight changes only at word/gap boundaries; do not rebuild thousands of buttons at video frame rate.
 export function TranscriptWords(props:Parameters<typeof TranscriptWordsBody>[0]) {
   const latest=useRef(props);latest.current=props;
-  const list=useMemo(()=>readingTranscript(props.project,props.assetIds),[props.project,props.assetIds.join(",")]);
+  const list=useMemo(()=>readingTranscript(props.project,props.assetIds,props.clipsView),[props.project,props.clipsView,props.assetIds.join(",")]);
   const gaps=useMemo(()=>transcriptGaps(props.project,props.assetIds),[props.project,props.assetIds.join(",")]);
   const interval=list.findLast(w=>w.intervals.some(r=>props.time>=r.start&&props.time<r.end))?.intervals.find(r=>props.time>=r.start&&props.time<r.end);
   const gap=gaps.find(g=>props.time>=g.start&&props.time<g.end);
@@ -42,8 +37,6 @@ export function TranscriptWords(props:Parameters<typeof TranscriptWordsBody>[0])
     onSelect:(ids:string[])=>latest.current.onSelect(ids),seek:(t:number)=>latest.current.seek(t),
     edit:(c:Command)=>latest.current.edit(c),onFormattingChange:(v:boolean)=>latest.current.onFormattingChange(v),
     onTogglePlayback:()=>latest.current.onTogglePlayback(),onRangeSelect:(r:TranscriptRange|null)=>latest.current.onRangeSelect(r),
-    onTranscribeAsset:(assetId:string)=>latest.current.onTranscribeAsset?.(assetId),
-    onCancelAsset:(assetId:string)=>latest.current.onCancelAsset?.(assetId),
   }),[]);
   return <StableTranscriptWords {...props} {...handlers} time={time}/>;
 }
@@ -53,43 +46,37 @@ const StableTranscriptWords=React.memo(TranscriptWordsBody,(a,b)=>Object.keys({.
 }));
 function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,disabled,
   formatting,onFormattingChange,onTogglePlayback,onRangeSelect,timelineRange,
-  queue,onTranscribeAsset,onCancelAsset,
+  clipsView,
 }:{
   project:Project;assetIds:string[];time:number;selected:string[];onSelect:(ids:string[])=>void;
   seek:(t:number)=>void;edit:(c:Command)=>Promise<any>;disabled:boolean;
   formatting:boolean;onFormattingChange:(v:boolean)=>void;onTogglePlayback:()=>void;
   onRangeSelect:(r:TranscriptRange|null)=>void;timelineRange?:TranscriptRange|null;
-  queue?:TranscriptionQueueState;onTranscribeAsset?:(assetId:string)=>unknown;onCancelAsset?:(assetId:string)=>unknown;
+  clipsView:boolean;
 }){
-  const list=useMemo(()=>readingTranscript(project,assetIds),[project,assetIds.join(",")]);
+  const list=useMemo(()=>readingTranscript(project,assetIds,clipsView),[project,clipsView,assetIds.join(",")]);
   const gaps=useMemo(()=>transcriptGaps(project,assetIds),[project,assetIds.join(",")]);
-  const untranscribedClips=useMemo<UntranscribedClipItem[]>(()=>{
-    const hasWords=new Set(project.transcript.map(w=>w.assetId));
-    const seen=new Set<string>();
-    const out:UntranscribedClipItem[]=[];
-    const clips=[...project.clips]
-      .filter(c=>c.sourceStream!=="picture"&&c.assetId&&assetIds.includes(c.assetId)&&!hasWords.has(c.assetId))
-      .filter(c=>!c.muted&&c.volume!==0&&!project.tracks.find(t=>t.id===c.trackId)?.muted)
-      .sort((a,b)=>a.start-b.start);
-    for(const c of clips){
-      const asset=project.assets.find(a=>a.id===c.assetId&&a.hasAudio);
-      if(!asset||seen.has(asset.id))continue;
-      // Show inline cards for camera/screen/speech clips (not silent or music-only beds when speech exists, unless active in queue).
-      const activeOrQueued=queue?.active?.assetId===asset.id||queue?.queued.some(q=>q.assetId===asset.id);
-      if(c.trackId==="audio"&&!activeOrQueued&&project.clips.some(x=>x.trackId==="camera"||x.trackId==="video"))continue;
-      seen.add(asset.id);
-      out.push({clipId:c.id,assetId:asset.id,name:asset.name.replace(/\.[^.]+$/,""),start:c.start,duration:c.duration});
+  const names = useMemo(()=>new Map(project.assets.map(a=>[a.id,a.name.replace(/\.[^.]+$/,"")])),[project.assets]);
+  const entries:Entry[]=useMemo(()=>{
+    // Place gap and restore controls next to their actual neighbours. A passage
+    // may contain pauses, and simultaneous speakers have separate reading order.
+    const timed = list.map((word,index)=>({kind:"word" as const,word,index,start:word.start,key:anchor(word)}));
+    const byTime = [...timed].sort((a,b)=>a.start-b.start);
+    const markers:Entry[]=[
+      ...gaps.map(gap=>{const after=byTime.find(w=>w.start>=gap.end),before=byTime.findLast(w=>w.word.end<=gap.start);return {
+        kind:"gap" as const,gap,start:gap.start,key:"gap:"+(after?.key??"end")+":"+(before?.key??"start")};}),
+      ...(project.removedMedia||[]).filter(c=>!c.parentId&&c.clips.some(x=>x.assetId&&assetIds.includes(x.assetId)))
+        .map(c=>({kind:"cut" as const,id:c.id,start:c.at,key:"cut:"+c.id})),
+    ];
+    const before = new Map<number,Entry[]>();
+    for(const marker of markers.sort((a,b)=>a.start-b.start)) {
+      const i = byTime.find(w=>w.start>=marker.start)?.index ?? timed.length;
+      const bucket = before.get(i) ?? [];
+      bucket.push(marker);
+      before.set(i,bucket);
     }
-    return out;
-  },[project,assetIds.join(","),queue?.active?.assetId,queue?.queued.length]);
-  const entries:Entry[]=useMemo(()=>[
-    ...list.map((word,index)=>({kind:"word" as const,word,index,start:word.start,key:anchor(word)})),
-    ...gaps.map(gap=>{const after=list.find(w=>w.start>=gap.end),before=list.findLast(w=>w.end<=gap.start);return {
-      kind:"gap" as const,gap,start:gap.start,key:"gap:"+(after?anchor(after):"end")+":"+(before?anchor(before):"start")};}),
-    ...untranscribedClips.map(clip=>({kind:"untranscribed-clip" as const,clip,start:clip.start,key:"untranscribed:"+clip.assetId})),
-    ...(project.removedMedia||[]).filter(c=>!c.parentId&&c.clips.some(x=>x.assetId&&assetIds.includes(x.assetId)))
-      .map(c=>({kind:"cut" as const,id:c.id,start:c.at,key:"cut:"+c.id})),
-  ].sort((a,b)=>a.start-b.start||({cut:0,gap:1,"untranscribed-clip":2,word:3}[a.kind]-{cut:0,gap:1,"untranscribed-clip":2,word:3}[b.kind])),[list,gaps,untranscribedClips,project.removedMedia]);
+    return [...timed.flatMap((w,i)=>[...(before.get(i)??[]),w]),...(before.get(timed.length)??[])];
+  },[list,gaps,project.removedMedia]);
   const active=list.findLast(w=>w.intervals.some(r=>time>=r.start&&time<r.end))?.key;
   const activeGap=gaps.find(g=>time>=g.start&&time<g.end);
   const [chosenGap,setChosenGap]=useState<TranscriptGap|null>(null);
@@ -187,47 +174,16 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
       if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();e.stopPropagation();if(!e.repeat)void remove();}
       if(e.metaKey&&!e.ctrlKey&&e.key==="a"){e.preventDefault();e.stopPropagation();chooseWords(list.map(w=>w.key));}
     }}>
-    {entries.map((entry,n)=>{
-      if(entry.kind==="untranscribed-clip"){
-        const c=entry.clip;
-        const isActive=queue?.active?.assetId===c.assetId;
-        const isQueued=!isActive&&!!queue?.queued.some(q=>q.assetId===c.assetId);
-        const err=queue?.errors?.[c.assetId];
-        const pct=isActive?(queue?.active?.percent??0):0;
-        return <span key={entry.key} className="transcript-inline-slot">
-          <button
-            className={"transcript-untranscribed-pill"+(isActive||isQueued?" working":"")+(err?" failed":"")}
-            data-untranscribed-asset={c.assetId}
-            title={isActive?`${c.name} · ${queue?.active?.message||"Transcribing…"} · Click to seek`:isQueued?`${c.name} · Queued for transcription`:err?`${c.name} · ${err} · Click to retry`:`${c.name} (${formatShortDuration(c.duration)}) · Click to transcribe`}
-            onClick={()=>{
-              seek(c.start);
-              if(!isActive&&!isQueued&&onTranscribeAsset)void onTranscribeAsset(c.assetId);
-            }}
-          >
-            {isActive&&<i className="transcript-pill-fill" style={{width:`${Math.max(8,pct)}%`}} aria-hidden="true"/>}
-            <span className="transcript-pill-dot" aria-hidden="true"/>
-            <span className="transcript-pill-label">
-              {isActive?`Transcribing${pct?` ${pct}%`:"…"}`:isQueued?"Queued…":err?"Retry transcribe":`Transcribe · ${formatShortDuration(c.duration)}`}
-            </span>
-          </button>
-          {(isActive||isQueued)&&onCancelAsset&&(
-            <button
-              className="transcript-pill-cancel"
-              aria-label={`Cancel transcribing ${c.name}`}
-              title="Cancel transcription"
-              onClick={e=>{e.stopPropagation();void onCancelAsset(c.assetId);}}
-            >×</button>
-          )}
-        </span>;
-      }
+    {entries.map((entry)=>{
       const word=entry.kind==="word"?entry.word:null;
       const chosen=word?word.pieceKeys.some(k=>selected.includes(k)):entry.kind==="gap"?chosenGap===entry.gap:false;
       const current=word?active===word.key:entry.kind==="gap"?activeGap===entry.gap:false;
       const spacing=drafts.current.get(entry.key)??project.transcriptSpacing?.[entry.key]??" ";
-      const paragraph=n>0&&word&&entries[n-1].kind==="word"
-        && /[.!?]$/.test((entries[n-1] as Extract<Entry,{kind:"word"}>).word.text)&&word.start-entries[n-1].start>2_000_000;
+      const prev = entry.kind==="word" ? list[entry.index-1] : undefined;
+      const paragraph = word && prev?.group!==word.group;
       return <React.Fragment key={entry.kind==="word"?entry.word.key:entry.key}>
-        {paragraph&&<span className="transcript-paragraph-break"/>}
+        {paragraph&&<span className="speech-heading"><span title={names.get(word.assetId)}>{names.get(word.assetId)}</span>
+          <time>{clockLabel(word.groupStart)}</time></span>}
         <span className="transcript-pair">
         {word&&editing===word.key?<input autoFocus className="transcript-word-edit" aria-label="Correct transcript word"
           defaultValue={word.text} onKeyDown={e=>{e.stopPropagation();if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape"){cancelCorrection.current=true;e.currentTarget.blur();}}}
@@ -272,7 +228,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         </span>
       </React.Fragment>;
     })}
-    {!list.length&&!untranscribedClips.length&&<div className="transcript-empty">{assetIds.some(id=>project.assets.find(a=>a.id===id)?.speech)?"No speech detected in the selected audio.":"Transcribe your timeline audio to get started."}</div>}
+    {!list.length&&<div className="transcript-empty">No words in this selection.</div>}
     {menu&&<div role="menu" className="editor-context-menu transcript-menu" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-225)),top:Math.max(8,Math.min(menu.y,window.innerHeight-130))}}>
       {menu.entry.kind==="cut"?<button role="menuitem" onClick={async()=>{const entry=menu.entry;if(entry.kind!=="cut")return;setMenu(null);await edit({type:"restoreMedia",id:entry.id});onRangeSelect(null);}}>Bring back cut part</button>
         :<>{menu.entry.kind==="word"&&<button role="menuitem" onClick={()=>{const entry=menu.entry;if(entry.kind==="word"){cancelCorrection.current=false;setEditing(entry.word.key);}setMenu(null);}}>Edit word</button>}

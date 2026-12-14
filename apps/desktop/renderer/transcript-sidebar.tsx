@@ -1,3 +1,4 @@
+import { speechSources as dialogue, noSpeech } from "../../../packages/project-core/speech-policy";
 import React, { useEffect, useRef, useState } from "react";
 import type { Project, Command } from "../../../packages/project-core/index";
 import { TranscriptWords, type TranscriptRange } from "./transcript-panel";
@@ -44,7 +45,7 @@ export function TranscriptSidebar({
   timelineRange: TranscriptRange | null;
   transcription: ReturnType<typeof useTranscriptionState>;
 }) {
-  const [excluded, setExcluded] = useState<string[]>([]);
+  const { excluded, toggleSource } = transcription;
   const [formatting, setFormatting] = useState(false);
   const root = useRef<HTMLElement>(null);
   const transcribeDetails = useRef<HTMLDetailsElement>(null);
@@ -72,43 +73,19 @@ export function TranscriptSidebar({
             r.clips.some((c) => c.assetId === a.id),
           )),
     ) || [];
-  const assetIds = sources.filter((a) => !excluded.includes(a.id)).map((a) => a.id);
-
-  // Speech-eligible active timeline clips missing a transcript:
-  // camera lane clips with audio (or video/audio lane clips when no camera lane exists).
-  // Never count deleted/removedMedia clips, muted clips, or B-roll/SFX overlays.
-  const transcribedSet = new Set((project?.transcript ?? []).map((w) => w.assetId));
-  const activeClips = (project?.clips ?? []).filter(
-    (c) =>
-      c.sourceStream !== "picture" && c.assetId &&
-      assetIds.includes(c.assetId) &&
-      !c.muted &&
-      c.volume !== 0 &&
-      !project?.tracks.find((t) => t.id === c.trackId)?.muted,
-  );
-  const hasCameraSpeech = activeClips.some((c) => c.trackId === "camera");
-  const speechAssetSet = new Set(
-    activeClips
-      .filter((c) =>
-        hasCameraSpeech
-          ? c.trackId === "camera"
-          : c.trackId === "video" || c.trackId === "audio",
-      )
-      .map((c) => c.assetId!),
-  );
-  const speechIds = [...speechAssetSet];
-  const missingIds = speechIds.filter((id) => {
-    if (transcribedSet.has(id)) return false;
-    const isActive = transcription.queue.active?.assetId === id;
-    const isQueued = transcription.queue.queued.some((q) => q.assetId === id);
-    return !isActive && !isQueued;
-  });
-  const speechSources = sources.filter(
-    (a) => speechAssetSet.has(a.id) || transcribedSet.has(a.id),
-  );
-  const otherSources = sources.filter(
-    (a) => !speechAssetSet.has(a.id) && !transcribedSet.has(a.id),
-  );
+  const [clipsView, setClipsView] = useState(false);
+  const transcribedSet = new Set(project?.transcript.map(w => w.assetId));
+  const eligible = new Set(project ? dialogue(project) : []);
+  const speechSources = sources.filter(a => eligible.has(a.id) || transcribedSet.has(a.id));
+  const otherSources = sources.filter(a => !eligible.has(a.id) && !transcribedSet.has(a.id));
+  const assetIds = speechSources.filter(a => !excluded.includes(a.id)).map(a => a.id);
+  const speechIds = assetIds.filter(id => eligible.has(id));
+  const { active: activeJob, queued, errors } = transcription.queue;
+  const pending = (id:string) => activeJob?.assetId === id || queued.some(q => q.assetId === id);
+  const missingIds = speechSources.filter(a => speechIds.includes(a.id) &&
+    !transcribedSet.has(a.id) && !pending(a.id) && !errors[a.id] && !noSpeech(a)).map(a => a.id);
+  const problems = assetIds.filter(id => errors[id] && !pending(id));
+  const sourceDetails = useRef<HTMLDetailsElement>(null);
   const renderSourceRow = (a: (typeof sources)[number], isSpeech: boolean) => {
     const count = wordCounts.get(a.id) ?? 0;
     const isRunning = activeJob?.assetId === a.id;
@@ -120,17 +97,10 @@ export function TranscriptSidebar({
         <label className="transcript-check">
           <input
             type="checkbox"
+            aria-label={"Include " + shortName}
             checked={!excluded.includes(a.id)}
-            disabled={!excluded.includes(a.id) && assetIds.length === 1}
             onChange={(e) => {
-              const value = e.target.checked
-                ? excluded.filter((id) => id !== a.id)
-                : [...excluded, a.id];
-              setExcluded(value);
-              localStorage.setItem(
-                "transcriptSources:" + project?.id,
-                JSON.stringify(value),
-              );
+              toggleSource(a.id);
               onSelect([]);
               onRangeSelect(null);
             }}
@@ -139,8 +109,9 @@ export function TranscriptSidebar({
             {shortName}
           </span>
         </label>
-        {(isRunning || isQueued || count > 0 || isSpeech) && (
+        {isSpeech && (
           <span
+            title={errors[a.id]}
             className={
               "transcript-source-status " +
               (isRunning || isQueued || count > 0 ? "ok" : "miss")
@@ -150,12 +121,14 @@ export function TranscriptSidebar({
               ? `${activeJob?.percent ?? 0}%`
               : isQueued
                 ? "Queued"
-                : count > 0
+                : excluded.includes(a.id) ? "Skipped" : errors[a.id] ? "Review" : count > 0
                   ? `${count}w`
-                  : "None"}
+                  : noSpeech(a) ? "No speech" : "Unchecked"}
           </span>
         )}
-        {!isRunning && !isQueued && (
+        {isRunning || isQueued ? (
+          <button className="transcript-source-btn" onClick={() => void transcription.cancel(a.id)}>Cancel</button>
+        ) : !excluded.includes(a.id) && (
           <button
             className="transcript-source-btn"
             title={
@@ -167,12 +140,13 @@ export function TranscriptSidebar({
               if (!transcription.modelReady) {
                 if (transcribeDetails.current)
                   transcribeDetails.current.open = true;
+                if (sourceDetails.current) sourceDetails.current.open = false;
                 return;
               }
               void transcription.enqueue([a.id], { onlyMissing: false });
             }}
           >
-            {count > 0 ? "Redo" : "Transcribe"}
+            {errors[a.id] ? "Retry" : count > 0 ? "Redo" : noSpeech(a) ? "Try anyway" : "Transcribe"}
           </button>
         )}
       </div>
@@ -180,15 +154,6 @@ export function TranscriptSidebar({
   };
 
   useEffect(() => {
-    let saved: string[] = [];
-    try {
-      const value = JSON.parse(
-        localStorage.getItem("transcriptSources:" + project?.id) || "[]",
-      );
-      if (Array.isArray(value) && value.every((x) => typeof x === "string"))
-        saved = value;
-    } catch {}
-    setExcluded(sources.every((a) => saved.includes(a.id)) ? [] : saved);
     setFormatting(false);
   }, [project?.id]);
 
@@ -226,7 +191,6 @@ export function TranscriptSidebar({
     setFormatting(false);
   }
 
-  const activeJob = transcription.queue.active;
   const queuedCount = transcription.queue.queued.length;
   const wordCounts = new Map<string, number>();
   for (const w of project?.transcript ?? []) {
@@ -309,21 +273,8 @@ export function TranscriptSidebar({
             className="transcript-popover transcribe-popover"
             ref={transcribeDetails}
           >
-            <summary
-              className={missingIds.length > 0 ? "primary" : ""}
-              title={
-                missingIds.length > 0
-                  ? `${missingIds.length} speech clip${missingIds.length > 1 ? "s" : ""} not transcribed yet`
-                  : "Local transcription options"
-              }
-            >
-              <span>
-                {activeJob
-                  ? `Transcribing${activeJob.percent ? ` ${activeJob.percent}%` : "…"}`
-                  : missingIds.length > 0
-                    ? `Transcribe (${missingIds.length})`
-                    : "Transcribe"}
-              </span>
+            <summary>
+              <span>{transcription.modelReady ? "Speech setup" : "Set up model"}</span>
               <svg
                 className="dd-chevron"
                 width="12"
@@ -377,28 +328,28 @@ export function TranscriptSidebar({
                   Import transcript JSON
                 </button>
               )}
+              {assetIds.some(id => transcribedSet.has(id)) && <SpeechTimingCheck
+                assetIds={assetIds.filter(id => transcribedSet.has(id))}
+                missing={speechSources.some(a => !a.speech && transcribedSet.has(a.id))}
+                busy={busy} send={send}
+              />}
             </div>
           </details>
-          <SpeechTimingCheck
-            assetIds={assetIds}
-            missing={sources.some((a) => !a.speech)}
-            busy={busy}
-            send={send}
-          />
+          {project && (
+            <CaptionTools
+              project={project}
+              assetIds={assetIds}
+              busy={busy}
+              edit={transcriptEdit}
+              openRequest={captionsRequest}
+            />
+          )}
         </div>
         <div className={"transcript-secondary-actions" + (activeJob ? " is-transcribing" : "")}>
-          <details className="transcript-popover transcript-sources">
+          <details ref={sourceDetails} className="transcript-popover transcript-sources">
             <summary>
               <span className="transcript-source-label">
-                {assetIds.length === sources.length
-                  ? speechSources.length > 0 && otherSources.length > 0
-                    ? `Speech (${speechSources.length})`
-                    : `All audio${sources.length > 1 ? ` (${sources.length})` : ""}`
-                  : assetIds.length === 1
-                    ? sources
-                        .find((a) => a.id === assetIds[0])
-                        ?.name.replace(/\.[^.]+$/, "")
-                    : "Selected audio"}
+                {assetIds.length === speechSources.length ? "All dialogue" : assetIds.length + " selected"}
               </span>
               <svg
                 className="transcript-source-chevron dd-chevron"
@@ -433,15 +384,10 @@ export function TranscriptSidebar({
               {!sources.length && <span>No timeline audio</span>}
             </div>
           </details>
-          {project && (
-            <CaptionTools
-              project={project}
-              assetIds={assetIds}
-              busy={busy}
-              edit={transcriptEdit}
-              openRequest={captionsRequest}
-            />
-          )}
+          <div className="reading-modes">
+            {["Paragraph", "Clips"].map((mode,i) => <button key={mode} aria-pressed={clipsView === !!i}
+              onClick={() => setClipsView(!!i)}>{mode}</button>)}
+          </div>
           {activeJob && (
             <div
               className="transcript-hairline-progress"
@@ -475,20 +421,21 @@ export function TranscriptSidebar({
                 }}
                 onRangeSelect={onRangeSelect}
                 timelineRange={timelineRange}
-                queue={transcription.queue}
-                onTranscribeAsset={(id) => {
-                  if (!transcription.modelReady) {
-                    if (transcribeDetails.current)
-                      transcribeDetails.current.open = true;
-                    return;
-                  }
-                  void transcription.enqueue([id], { onlyMissing: false });
-                }}
-                onCancelAsset={(id) => void transcription.cancel(id)}
+                clipsView={clipsView}
               />
             )}
           </LiveTime>
         )}
+        <div className="speech-status" role="status">
+          {activeJob ? activeJob.message + (queued.length ? " · " + queued.length + " queued" : "") :
+            queued.length ? queued.length + " queued" :
+            problems.length ? <button title={errors[problems[0]]} onClick={()=>{if(sourceDetails.current) sourceDetails.current.open=true;}}>
+              {problems.length} to review · {errors[problems[0]]}
+            </button> : missingIds.length && transcription.modelReady ?
+              <button onClick={()=>void transcription.enqueue(missingIds,{onlyMissing:true})}>Check missing speech ({missingIds.length})</button> :
+              missingIds.length ? "Choose a local model to start" : !assetIds.length ? "No dialogue selected" :
+              speechSources.filter(a=>assetIds.includes(a.id)).every(a=>noSpeech(a)&&!transcribedSet.has(a.id)) ? "No speech detected" : "Up to date"}
+        </div>
       </div>
     </aside>
   );

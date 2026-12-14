@@ -1,5 +1,5 @@
 import { repairWordTimings, subtractQuiet, type SpeechAnalysis } from "./speech";
-export type AlignedWord = { text: string; start: number; end: number; parts?: { text: string; start: number; end: number }[] };
+export type AlignedWord = { timingUncertain?:boolean; text: string; start: number; end: number; parts?: { text: string; start: number; end: number }[] };
 const normalized = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /** Whisper's full JSON keeps token offsets in the compacted VAD audio, while
@@ -32,7 +32,29 @@ export function alignExistingWords<T extends { text: string; start: number; end:
     return [w];
   });
   const n = original.length, m = fresh.length;
-  if (n * m > 25_000_000) throw new Error("Split this long source into shorter recordings before checking word alignment");
+  if (n * m > 4_000_000) {
+    // Only partition on a unique five-word match near the middle. If none
+    // exists, preserve the corrected text and timing for manual review.
+    const anchors = (rows: { text:string }[]) => {
+      const map = new Map<string,number>();
+      for (let i=2; i<rows.length-2; i++) {
+        const key = rows.slice(i-2,i+3).map(w=>normalized(w.text)).join(" ");
+        map.set(key, map.has(key) ? -1 : i);
+      }
+      return map;
+    };
+    const a = anchors(original), b = anchors(fresh);
+    let split = 0, at = 0;
+    for (const [key,i] of a) {
+      const j = b.get(key) ?? -1;
+      if (i > n/5 && i < n*0.8 && j>0 && Math.abs(i-n/2)<Math.abs(split-n/2)) {
+        split = i; at = j;
+      }
+    }
+    if (!split) return original.map(w=>({...w,timingUncertain:true}));
+    return [...alignExistingWords(original.slice(0,split),fresh.slice(0,at),analysis),
+      ...alignExistingWords(original.slice(split),fresh.slice(at),analysis)];
+  }
   const direction = new Uint8Array((n + 1) * (m + 1));
   let prev = new Float64Array(m + 1), curr = new Float64Array(m + 1);
   for (let j = 0; j <= m; j++) prev[j] = j;
@@ -63,7 +85,32 @@ export function alignExistingWords<T extends { text: string; start: number; end:
       const other=matches.get(j);
       return original[j]&&other!==undefined&&normalized(original[j].text)===normalized(fresh[other].text);
     });
-    return { ...repaired, timingUncertain: subtractQuiet(repaired,analysis.quiet).length!==1
+    return { ...repaired, timingUncertain: !!aligned.timingUncertain || subtractQuiet(repaired,analysis.quiet).length!==1
       ||(normalized(w.text)!==normalized(aligned.text)&&!adjacentMatch) };
   });
+}
+
+/** Whisper sometimes pads adjacent segments by up to 100 ms. Keep the next
+ * observed onset, trimming only the previous tail. Flag ambiguous collisions. */
+export function speechWords(words: AlignedWord[], analysis: SpeechAnalysis) {
+  const result: (AlignedWord & { timingUncertain:boolean })[] = [];
+  for (const w of repairWordTimings(words, analysis)) {
+    let start = Math.max(0,w.start);
+    const end = Math.min(w.end,analysis.duration);
+    if (!(end > start)) continue;
+    const prev = result.at(-1);
+    let uncertain = subtractQuiet({start,end},analysis.quiet).length !== 1;
+    if (prev && prev.end > start) {
+      if (prev.end - start > 100000 || start <= prev.start) {
+        prev.timingUncertain = true;
+        uncertain = true;
+      }
+      if (start > prev.start) prev.end = start;
+      // Identical onsets with a measured earlier end are common in padded
+      // segments. Keep both words for review, using only observed boundaries.
+      else if (start === prev.start && prev.end < end && prev.end - start <= 100000) start = prev.end;
+    }
+    result.push({ ...w, start, end, timingUncertain:uncertain });
+  }
+  return result;
 }

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Motion } from "../../../packages/project-core/index";
+import type { WaveWindow } from "../../../packages/project-core/waveform";
+import { envelopeGain } from "../../../packages/project-core/audio-envelope";
+import { Motion, type Clip } from "../../../packages/project-core/index";
 
 export function Splitter({
   label,
@@ -88,15 +90,13 @@ export function Splitter({
     />
   );
 }
-const peaksCache = new Map<string, Promise<number[]>>();
 const MAX_WAVEFORM_CANVAS_PX = 4096;
-/** Peak indexes under the 2 px column at x. */
-export function waveformSpan(x: number, width: number, start: number, duration: number, sourceDuration: number, count: number): [number, number] {
-  const from = Math.max(0, Math.floor(((start + (duration * x) / width) / sourceDuration) * count));
-  const to = Math.min(count, Math.ceil(((start + (duration * (x + 2)) / width) / sourceDuration) * count));
-  return [from, Math.max(from + (from < count ? 1 : 0), to)];
+/** Map one visible column on the actual sample clock. */
+export function waveformSpan(start: number, end: number, data: Pick<WaveWindow,"start"|"step"|"peaks">): [number,number] {
+  return [Math.max(0,Math.floor((start-data.start)/data.step)),
+    Math.min(data.peaks.length/2,Math.ceil((end-data.start)/data.step))];
 }
-/** Visible horizontal slice of a clip inside the timeline viewport, capped below Chromium's Retina canvas limit. */
+/** Visible horizontal slice of a clip inside the timeline viewport, split into Retina-safe tiles by Waveform. */
 export function waveformVisibleSlice(
   clipLeft: number,
   clipWidth: number,
@@ -113,120 +113,100 @@ export function waveformVisibleSlice(
   const visEnd = scrollLeft + Math.max(200, viewportWidth) + pad;
   const start = Math.max(0, Math.floor(visStart - clipLeft));
   const end = Math.min(total, Math.ceil(visEnd - clipLeft));
-  const width = Math.max(0, Math.min(end - start, MAX_WAVEFORM_CANVAS_PX));
+  const width = Math.max(0, end - start);
   return { offset: start, width };
 }
-/** Bar height: loud speech fills the lane, quiet noise stays a flat line (below ~4% of the loudest peak draws nothing). */
+/** Keep quiet speech visible and reserve the hairline for digital silence. */
 export function waveformHeight(peak: number, maximum: number, room: number) {
   const level = peak / Math.max(maximum, 0.001);
-  return level < 0.04 ? 0 : Math.max(1, Math.pow(level, 0.6) * room);
+  return level <= 0 ? 0 : Math.max(1.5, Math.pow(Math.min(1,level), 0.6) * room);
 }
-export function Waveform({
-  assetId,
-  sourceDuration,
-  start,
-  duration,
-  clipLeft,
-  clipWidth,
-  scrollLeft,
-  viewportWidth,
-}: {
-  assetId: string;
-  sourceDuration: number;
-  start: number;
-  duration: number;
-  clipLeft?: number;
-  clipWidth?: number;
-  scrollLeft?: number;
-  viewportWidth?: number;
+type WaveProps = {
+  assetId: string; start: number; duration: number;
+  clipLeft: number; clipWidth: number; scrollLeft?: number; viewportWidth?: number;
+  audio: Clip; muted: boolean;
+};
+
+/** Map the actual edited sound occurrence into a visible picture tile. */
+export function waveformRange(start: number, duration: number, width: number, offset: number, pixels: number, audio: Clip) {
+  const perPixel = duration / width;
+  const end = audio.in + Math.round(audio.duration * (audio.speed ?? 1));
+  const from = Math.max(start + offset * perPixel, audio.in);
+  return {start: from, end: Math.max(from, Math.min(end,start + (offset + pixels) * perPixel)),
+    step: Math.max(250,perPixel / 2)};
+}
+
+export function Waveform(props: WaveProps) {
+  const {clipLeft,clipWidth,scrollLeft,viewportWidth} = props;
+  const slice = waveformVisibleSlice(clipLeft,clipWidth,scrollLeft,viewportWidth);
+  if (!slice.width) return null;
+  const tiles = [];
+  // Fixed tile boundaries avoid repeated IPC and canvas allocation on each scroll.
+  const size = 1024;
+  for (let offset = Math.floor(slice.offset / size) * size; offset < slice.offset + slice.width; offset += size) {
+    const pixels = Math.min(size, clipWidth - offset);
+    const range = waveformRange(props.start, props.duration, clipWidth, offset, pixels, props.audio);
+    if (range.end <= range.start) continue;
+    tiles.push(<WaveTile key={JSON.stringify([props.assetId,offset,range])} {...props} offset={offset} pixels={pixels} range={range}/>);
+  }
+  return <>{tiles}</>;
+}
+
+function WaveTile({assetId, start, duration, clipWidth, audio, muted, offset, pixels, range}: WaveProps & {
+  offset:number; pixels:number; range:ReturnType<typeof waveformRange>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [peaks, setPeaks] = useState<number[]>([]);
-  const [box, setBox] = useState({ width: 0, height: 0 });
-  const totalWidth = clipWidth ?? box.width;
-  const slice = waveformVisibleSlice(clipLeft ?? 0, totalWidth, scrollLeft, viewportWidth);
-  const [failure, setFailure] = useState("");
-  const [attempt, setAttempt] = useState(0);
+  const [data, setData] = useState<WaveWindow>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const [height,setHeight] = useState(20);
   useEffect(() => {
     let active = true;
-    if (!peaksCache.has(assetId))
-      peaksCache.set(assetId, window.nami.call("waveform", { assetId }));
-    setFailure("");
-    peaksCache
-      .get(assetId)!
-      .then((v) => {
-        if (active) setPeaks(v);
-      })
-      .catch((e) => {
-        peaksCache.delete(assetId);
-        if (active) setFailure(String(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, [assetId, attempt]);
+    setFailed(false);
+    window.nami.call("waveform",{assetId,range}).then((w: WaveWindow) => {
+      if (!w?.peaks) throw Error("Source unavailable");
+      if (active) setData(w);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [assetId,range.start,range.end,range.step,attempt]);
   useEffect(() => {
-    if (!canvas.current) return;
-    const o = new ResizeObserver(([v]) => setBox({ width: v.contentRect.width, height: v.contentRect.height }));
-    o.observe(canvas.current);
+    const o = new ResizeObserver(([v]) => setHeight(Math.max(4,v.contentRect.height)));
+    o.observe(canvas.current!);
     return () => o.disconnect();
   }, []);
   useEffect(() => {
-    const c = canvas.current;
-    if (!c || !totalWidth || !slice.width) {
-      if (c && !slice.width) c.width = 0;
-      return;
-    }
-    // Draw only the visible slice at the size the lane shows (no squashing, never exceeding Retina canvas limits).
-    // A hairline marks the middle so silence reads as obviously flat.
-    const height = Math.max(8, box.height || 38), ratio = devicePixelRatio || 1;
-    c.width = Math.ceil(slice.width * ratio);
+    const c = canvas.current!;
+    const ratio = devicePixelRatio || 1;
+    c.width = Math.ceil(pixels * ratio);
     c.height = Math.ceil(height * ratio);
+    if (!data) return;
     const ctx = c.getContext("2d")!;
     ctx.scale(ratio, ratio);
-    ctx.clearRect(0, 0, slice.width, height);
-    ctx.fillStyle = getComputedStyle(c).color || "#f0e4d7";
-    const mid = height / 2, room = height - 2;
-    if (peaks.length) { ctx.globalAlpha = 0.45; ctx.fillRect(0, mid - 0.5, slice.width, 1); ctx.globalAlpha = 1; }
-    const maximum = peaks.reduce((m, p) => Math.max(m, p), 0.001);
-    const firstBar = slice.offset % 2 === 0 ? 0 : 1;
-    for (let x = firstBar; x < slice.width; x += 2) {
-      const [from, to] = waveformSpan(slice.offset + x, totalWidth, start, duration, sourceDuration, peaks.length);
+    ctx.fillStyle = getComputedStyle(c).color;
+    const mid = height / 2, perPixel = duration / clipWidth;
+    ctx.globalAlpha = muted ? 0.15 : 0.35;
+    ctx.fillRect((range.start-start)/perPixel-offset,mid-0.5,(range.end-range.start)/perPixel,1);
+    ctx.globalAlpha = muted ? 0.32 : 1;
+    const speed = audio.speed ?? 1;
+    for (let x = 0; x < pixels; x += 2) {
+      const t = start + (offset + x) * perPixel;
+      const a = Math.max(range.start,t), b = Math.min(range.end,t + 2 * perPixel);
+      if (b <= a) continue;
+      const [from,to] = waveformSpan(a,b,data);
       let peak = 0;
-      for (let i = from; i < to; i++) peak = Math.max(peak, peaks[i]);
-      const h = waveformHeight(peak, maximum, room);
-      if (h > 0) ctx.fillRect(x, mid - h / 2, 1.5, h);
+      for (let i = from; i < to; i++) peak = Math.max(peak, -data.peaks[i*2], data.peaks[i*2+1]);
+      const gain = envelopeGain(((a+b)/2-audio.in)/speed, audio.duration,audio.fadeIn,audio.fadeOut);
+      const h = waveformHeight(peak * gain * (muted ? 1 : audio.volume),data.maximum,height-2);
+      if (h > 0) ctx.fillRect(x+(a-t)/perPixel,mid-h/2,Math.min(1.5,(b-a)/perPixel),h);
     }
-  }, [totalWidth, slice.offset, slice.width, box.height, peaks, start, duration, sourceDuration]);
-  return (
-    <>
-      <canvas
-        ref={canvas}
-        className="real-waveform"
-        style={clipWidth !== undefined ? { left: slice.offset, width: Math.max(1, slice.width), visibility: slice.width ? "visible" : "hidden" } : undefined}
-        aria-label={
-          failure
-            ? "Waveform unavailable"
-            : peaks.length
-              ? "Audio waveform"
-              : "Analysing audio"
-        }
-      />
-      {failure && (
-        <button
-          className="waveform-retry"
-          title={failure}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={() => setAttempt((v) => v + 1)}
-        >
-          Retry waveform
-        </button>
-      )}
-      {!peaks.length && !failure && (
-        <small className="waveform-status">Reading audio…</small>
-      )}
-    </>
-  );
+  }, [pixels,height,data,offset,start,duration,clipWidth,audio,muted,range.start,range.end]);
+  return <>
+    <canvas ref={canvas} className="real-waveform" style={{left:offset,width:pixels}}
+      aria-label={failed ? "Waveform unavailable" : data ? "Audio waveform" : "Analysing audio"} />
+    {failed && <button className="waveform-retry" style={{left:offset+8}} onMouseDown={e=>e.stopPropagation()}
+      onClick={()=>retry(v=>v+1)}>Retry waveform</button>}
+    {!failed && !data && pixels > 110 && <small style={{left:offset+8}} className="waveform-status">Reading audio…</small>}
+  </>;
 }
 export function TemplateCard({
   template,
