@@ -1017,3 +1017,4 @@ import "./agent-preview.test";
 import "./project-trash.test";
 import "./undo-steps.test";
 import "./player-engine.test";
+import "./time-stretch.test";
