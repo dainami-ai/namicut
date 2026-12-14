@@ -1,0 +1,158 @@
+import { CLOCK, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow } from "./contract";
+import { createRings, toSample, type MixRun, type MixerCommand } from "./audio-ring";
+import type { PlaybackState } from "../playback-transport";
+
+/**
+ * The editor's handle on the new player (main thread). Same surface as the old PlaybackTransport — start, tick,
+ * pause, state, error — so the play loop in main.tsx keeps its shape. Picture and sound run elsewhere: frames in the
+ * engine worker, sound in the audio worklet; this only orchestrates prepare → start and reads the clock.
+ */
+export class EnginePlayer {
+  state: PlaybackState = "paused";
+  error = "";
+  private worker: Worker;
+  private ctx: AudioContext;
+  private node?: AudioWorkletNode;
+  private nodeReady: Promise<void>;
+  private clockBuffer = new SharedArrayBuffer(CLOCK.SLOTS * 8);
+  private clock = new Float64Array(this.clockBuffer);
+  private model?: PlaybackModel;
+  private canvas?: HTMLCanvasElement;
+  private startId = 0;
+  private latest?: EngineStats;
+  private statsWaiters: ((s: EngineStats) => void)[] = [];
+  private rate = 1;
+  private pausedAt = 0;
+  /** Smoothing of the worklet clock for the main thread (bursty writes). */
+  private anchor = { time: 0, at: 0, raw: NaN };
+  probeRows: ProbeRow[] = [];
+  beeps: { contextTime: number; timeline: number; wall: number }[] = [];
+  onPresented?: (time: number) => void;
+  constructor(base = "./") {
+    this.worker = new Worker(`${base}engine-worker.js`);
+    this.worker.onmessage = (e: MessageEvent<EngineEvent>) => this.event(e.data);
+    this.worker.onerror = (e) => { this.error = `Player could not start: ${e.message}`; };
+    this.ctx = new AudioContext({ latencyHint: "interactive" });
+    const rings = createRings(this.ctx.sampleRate);
+    this.nodeReady = this.ctx.audioWorklet.addModule(`${base}audio-mixer.js`).then(() => {
+      this.node = new AudioWorkletNode(this.ctx, "nami-mixer", { numberOfInputs: 0, outputChannelCount: [2] });
+      this.node.connect(this.ctx.destination);
+      this.node.port.onmessage = (e) => {
+        if (e.data?.type === "beep") this.beeps.push({ ...e.data, wall: this.contextToWall(e.data.contextTime) });
+      };
+      this.mixer({ type: "init", rings, clock: this.clockBuffer });
+      if (this.model) this.sendRuns(this.model);
+    }).catch((e) => { this.error = `Player could not start sound: ${e?.message || e}`; });
+    this.send({ type: "init", canvases: [], clock: this.clockBuffer, audio: rings });
+    void this.ctx.suspend();
+  }
+  private send(m: EngineCommand, transfer: Transferable[] = []) { this.worker.postMessage(m, transfer); }
+  private mixer(m: MixerCommand) { this.node?.port.postMessage(m); }
+  private event(e: EngineEvent) {
+    if (e.type === "stats") { this.latest = e.stats; for (const w of this.statsWaiters.splice(0)) w(e.stats); }
+    else if (e.type === "error") { console.warn("NAMI_ENGINE", e.message, e.sourceId ?? ""); if (!e.sourceId) this.error = e.message; }
+    else if (e.type === "probe") this.probeRows.push(...e.rows);
+    else if (e.type === "presented") this.onPresented?.(e.time);
+  }
+  /** The stage canvas. A canvas can be handed over only once; a new element gets a new transfer. */
+  attach(canvas: HTMLCanvasElement) {
+    if (this.canvas === canvas) return;
+    this.canvas = canvas;
+    const off = canvas.transferControlToOffscreen();
+    this.send({ type: "canvas", canvases: [off] }, [off]);
+  }
+  setSize(width: number, height: number) {
+    this.send({ type: "size", width: Math.max(2, Math.round(width)), height: Math.max(2, Math.round(height)) });
+  }
+  setModel(model: PlaybackModel) {
+    this.model = model;
+    this.send({ type: "model", model });
+    this.sendRuns(model);
+  }
+  private sendRuns(model: PlaybackModel) {
+    const sr = this.ctx.sampleRate;
+    const runs: MixRun[] = model.audioRuns.map((r, index) => ({
+      index, start: toSample(r.start, sr), end: toSample(r.end, sr), volume: r.volume, fadeIn: r.fadeIn, fadeOut: r.fadeOut, gainEnvelopes: r.gainEnvelopes,
+    }));
+    this.mixer({ type: "runs", key: model.key, runs });
+  }
+  /** Paused: show the frame at `time` (µs). */
+  seek(time: number) {
+    this.pausedAt = time;
+    this.send({ type: "seek", time: Math.round(time), exact: true, scrubbing: false });
+  }
+  /** Same call as PlaybackTransport.start: `position` in seconds. */
+  start(position: number, rate: number, _now?: number) {
+    const id = ++this.startId, time = Math.round(position * 1e6);
+    this.rate = rate;
+    this.pausedAt = time;
+    this.state = "preparing";
+    this.clock[CLOCK.position] = time;
+    this.clock[CLOCK.rate] = 0;
+    this.anchor = { time, at: performance.now(), raw: NaN };
+    const prepared = new Promise<void>((resolve) => {
+      const listen = (e: MessageEvent<EngineEvent>) => {
+        if (e.data.type === "prepared" && e.data.time === time) { this.worker.removeEventListener("message", listen); resolve(); }
+      };
+      this.worker.addEventListener("message", listen);
+    });
+    this.send({ type: "prepare", time, rate });
+    void Promise.all([prepared, this.nodeReady, this.ctx.resume()]).then(() => {
+      if (id !== this.startId) return;
+      this.clock[CLOCK.latency] = (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0);
+      this.mixer({ type: "start", time, rate });
+      this.send({ type: "play" });
+      this.state = "playing";
+    });
+  }
+  /** Same as PlaybackTransport.tick: the position (seconds) now. */
+  tick(now: number) {
+    if (this.state !== "playing") return this.pausedAt / 1e6;
+    this.clock[CLOCK.latency] = (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0);
+    const raw = this.clock[CLOCK.position], perMs = this.clock[CLOCK.rate] / 1000;
+    if (!perMs) return raw / 1e6;
+    const estimate = this.anchor.time + (now - this.anchor.at) * perMs;
+    if (raw !== this.anchor.raw) {
+      const error = raw - estimate;
+      this.anchor = Math.abs(error) > 40_000 ? { time: raw, at: now, raw } : { time: estimate + error * 0.08, at: now, raw };
+    }
+    return Math.max(0, this.anchor.time + (now - this.anchor.at) * perMs) / 1e6;
+  }
+  pause() {
+    if (this.state === "paused") return;
+    if (this.state === "playing") this.pausedAt = Math.round(this.tick(performance.now()) * 1e6);
+    this.startId++;
+    this.state = "paused";
+    this.mixer({ type: "pause" });
+    this.send({ type: "pause" });
+    void this.ctx.suspend();
+  }
+  stats(reset = false): Promise<EngineStats> {
+    return new Promise((resolve) => { this.statsWaiters.push(resolve); this.send({ type: "stats", reset }); });
+  }
+  probe(on: boolean) {
+    this.probeRows = [];
+    this.beeps = [];
+    this.send({ type: "probe", on });
+    this.mixer({ type: "probe", on });
+  }
+  /** Audio context time → epoch ms when it reaches the speakers. */
+  private contextToWall(contextTime: number) {
+    const ts = this.ctx.getOutputTimestamp();
+    const perf = (ts.performanceTime ?? performance.now()) + (contextTime - (ts.contextTime ?? this.ctx.currentTime)) * 1000;
+    // The output timestamp is what is heard now, so the latency is already in it.
+    return performance.timeOrigin + perf;
+  }
+  get lastStats() { return this.latest; }
+  dispose() {
+    this.startId++;
+    this.send({ type: "dispose" });
+    this.worker.terminate();
+    void this.ctx.close();
+  }
+}
+
+/** The dev setting "new player" (off by default). */
+export const newPlayerEnabled = () => {
+  try { return localStorage.getItem("newPlayer") === "true" && typeof SharedArrayBuffer === "function"; } catch { return false; }
+};

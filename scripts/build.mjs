@@ -16,6 +16,9 @@ await Promise.all([
   build({entryPoints:["apps/desktop/export-worker.ts"],bundle:true,platform:"node",format:"cjs",outfile:"dist/export-worker.cjs",external:["electron"],packages:"external"}),
   build({entryPoints:["apps/desktop/frame-worker.ts"],bundle:true,platform:"node",format:"cjs",outfile:"dist/frame-worker.cjs",external:["electron"],packages:"external"}),
   build({entryPoints:["packages/motion/media-runtime.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/motion-media.js"}),
+  // The new preview player: engine worker and audio worklet (see apps/desktop/renderer/engine).
+  build({entryPoints:["apps/desktop/renderer/engine/engine-worker.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/engine-worker.js",sourcemap:true}),
+  build({entryPoints:["apps/desktop/renderer/engine/audio-mixer.worklet.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/audio-mixer.js"}),
   build({
     define,
     entryPoints: ["apps/desktop/capture-preload.ts"],

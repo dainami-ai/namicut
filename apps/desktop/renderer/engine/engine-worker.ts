@@ -1,0 +1,238 @@
+/// <reference lib="webworker" />
+import { CLOCK, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
+import { Compositor } from "./compositor";
+import { frameCount, VideoSourceReader } from "./source-pool";
+import { lookahead, runSourceTime, type Segment } from "./scheduler";
+import { AudioFeeder } from "./audio-feeder";
+
+/**
+ * The engine worker: one player for the whole timeline. Reads and decodes every video source (one decoder per
+ * file), keeps frames ready ahead across cuts, writes sound into the rings for the worklet, and on every display
+ * frame draws the frame for the sound clock.
+ */
+const post = (e: EngineEvent) => (self as unknown as Worker).postMessage(e);
+
+/** Decode this far ahead while playing (timeline µs, times the rate). */
+const HORIZON = 1_000_000;
+/** The frame drawn now reaches the screen about one display frame later. */
+const PRESENT_LEAD = 16_000;
+/** Paused: wait this long for every layer's frame before drawing what there is. */
+const COMPLETE_WAIT = 400;
+
+let model: PlaybackModel | null = null;
+let compositor: Compositor | null = null;
+let clock: Float64Array | null = null;
+let feeder: AudioFeeder | null = null;
+const readers = new Map<string, VideoSourceReader>();
+/** Lanes bottom to top and their runs. */
+let lanes: { id: string; runs: VideoRun[] }[] = [];
+let playing = false;
+let preparing = 0;
+let rate = 1;
+/** Paused: the time to show. */
+let target = 0;
+let targetSince = 0;
+let seekId = 0;
+let landed = -1;
+let lastPlan = 0;
+let lastDrawn: (VideoFrame | null)[] = [];
+let size = { width: 0, height: 0 };
+let probe = false;
+let probeRows: ProbeRow[] = [];
+let lastProbeSend = 0;
+const errors = new Set<string>();
+const stats = () => ({ presented: 0, dropped: 0, repeated: 0, blank: 0, decodeMsAvg: 0, decodeMsMax: 0, queueDepthMin: Infinity, avOffsetMs: 0, framesHeld: 0, framesHeldMax: 0, underruns: 0, seeks: 0 });
+let s: EngineStats = stats();
+let avSum = 0;
+
+/** The clock, smoothed: the worklet writes it in bursts, the picture needs it per display frame. */
+const smooth = { anchor: 0, at: 0, raw: NaN, generation: -1 };
+function clockTime(now: number) {
+  if (!clock) return target;
+  const raw = clock[CLOCK.position], perSecond = clock[CLOCK.rate];
+  if (clock[CLOCK.state] !== 2 || !perSecond) { smooth.raw = NaN; return raw; }
+  const estimate = smooth.anchor + ((now - smooth.at) * perSecond) / 1000;
+  if (raw !== smooth.raw) {
+    smooth.raw = raw;
+    const error = raw - estimate;
+    if (!Number.isFinite(estimate) || Math.abs(error) > 40_000) { smooth.anchor = raw; smooth.at = now; }
+    else { smooth.anchor = estimate + error * 0.08; smooth.at = now; }
+  }
+  return smooth.anchor + ((now - smooth.at) * perSecond) / 1000;
+}
+
+function setModel(next: PlaybackModel) {
+  model = next;
+  const ids = new Set(next.videoRuns.map((r) => r.sourceId));
+  for (const [id, r] of readers) {
+    const src = next.sources.find((x) => x.id === id);
+    if (!ids.has(id) || !src || src.url !== r.url) { r.dispose(); readers.delete(id); }
+  }
+  for (const id of ids) if (!readers.has(id)) {
+    const src = next.sources.find((x) => x.id === id);
+    if (!src) continue;
+    const r = new VideoSourceReader(id, src.url, () => {});
+    r.ready.catch((e) => { if (!errors.has(id)) { errors.add(id); post({ type: "error", message: String(e?.message || e), sourceId: id }); } });
+    readers.set(id, r);
+  }
+  const order = next.bands.flat();
+  lanes = order.map((id) => ({ id, runs: next.videoRuns.filter((r) => r.laneId === id).sort((a, b) => a.start - b.start) }));
+  for (const r of next.videoRuns) if (!order.includes(r.laneId) && !lanes.some((l) => l.id === r.laneId)) lanes.push({ id: r.laneId, runs: next.videoRuns.filter((x) => x.laneId === r.laneId) });
+  const urls = new Map(next.sources.map((x) => [x.id, x.url]));
+  feeder?.setModel(next.key, next.audioRuns, urls);
+  replan(playing ? clockTime(performance.now()) : target, true);
+}
+
+/** Tell every reader what to decode next. `reset`: a jump, throw away what they hold. */
+function replan(time: number, reset: boolean) {
+  if (!model) return;
+  const plan = lookahead(model.videoRuns, time, (playing || preparing ? HORIZON * rate : 300_000));
+  for (const [id, r] of readers) {
+    const segs: Segment[] = plan.get(id) ?? [];
+    if (reset) r.reset(segs); else r.setPlan(segs);
+  }
+  lastPlan = performance.now();
+}
+
+function layersAt(time: number) {
+  const out: { frame: VideoFrame | null; fresh: boolean; wanted: boolean; reader?: VideoSourceReader; run?: VideoRun; src: number }[] = [];
+  for (const lane of lanes) {
+    const run = lane.runs.find((r) => time >= r.start && time < r.end);
+    if (!run) { out.push({ frame: null, fresh: true, wanted: false, src: 0 }); continue; }
+    const reader = readers.get(run.sourceId);
+    const src = runSourceTime(run, time);
+    const got = reader?.frameFor(run.id, src);
+    out.push({ frame: got?.held?.frame ?? null, fresh: !!got?.fresh, wanted: !!reader && !reader.error, reader, run, src });
+  }
+  return out;
+}
+
+function present(now: number) {
+  if (!model || !compositor) return;
+  const time = Math.max(0, Math.min(model.duration - 1, playing ? clockTime(now) + PRESENT_LEAD * rate : target));
+  if (playing && now - lastPlan > 100) replan(time, false);
+  if (playing || preparing) feeder?.service(clock ? clock[CLOCK.position] || time : time);
+  const layers = layersAt(time);
+  const frames = layers.map((l) => l.frame);
+  const changed = frames.some((f, i) => f !== lastDrawn[i]) || frames.length !== lastDrawn.length;
+  const complete = layers.every((l) => !l.wanted || (l.frame && (l.fresh || playing)));
+  if (changed && (playing || complete || now - targetSince > COMPLETE_WAIT)) {
+    compositor.draw(frames);
+    lastDrawn = frames;
+    if (playing) {
+      s.presented++;
+      if (layers.some((l) => l.wanted && l.frame && !l.fresh)) s.dropped++;
+      if (layers.some((l) => l.wanted && !l.frame)) s.blank++;
+      const bottom = layers.find((l) => l.frame && l.run);
+      if (bottom?.frame && bottom.run) {
+        const shownAt = bottom.run.start + (bottom.frame.timestamp - bottom.run.in) / bottom.run.speed;
+        avSum += (shownAt - time) / 1000;
+        s.avOffsetMs = avSum / s.presented;
+      }
+      if (probe) {
+        const r = compositor.readFrameNumber(bottom?.frame ?? null);
+        probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing });
+      }
+    } else if (landed !== seekId && complete) {
+      landed = seekId;
+      post({ type: "presented", time: target, key: model.key, playing: false });
+    }
+  } else if (playing) {
+    s.repeated++;
+  }
+  if (playing) {
+    for (const l of layers) if (l.reader && l.run) l.reader.release(l.run.id, l.src);
+    post({ type: "presented", time: Math.round(time), key: model.key, playing: true });
+  }
+  s.framesHeld = frameCount.held;
+  s.framesHeldMax = frameCount.max;
+  if (probe && probeRows.length && now - lastProbeSend > 500) { post({ type: "probe", rows: probeRows }); probeRows = []; lastProbeSend = now; }
+}
+
+function loop(now: number) {
+  try { present(now); } catch (e) { post({ type: "error", message: String((e as Error)?.message || e) }); }
+  requestAnimationFrame(loop);
+}
+
+async function prepare(time: number, r: number) {
+  const id = ++preparing;
+  rate = r;
+  target = time;
+  feeder?.clear();
+  replan(time, true);
+  const started = performance.now();
+  while (id === preparing && performance.now() - started < 3000) {
+    feeder?.service(time);
+    const audioReady = !feeder || feeder.filled(time, 250_000);
+    const layers = layersAt(time);
+    const videoReady = layers.every((l) => !l.wanted || l.frame);
+    if (audioReady && videoReady) break;
+    await new Promise((res) => setTimeout(res, 10));
+  }
+  if (id !== preparing) return;
+  preparing = 0;
+  post({ type: "prepared", time, key: model?.key ?? 0 });
+}
+
+function attach(canvases: OffscreenCanvas[]) {
+  const c = canvases[0];
+  if (!c) return;
+  compositor = new Compositor(c);
+  if (size.width) compositor.resize(size.width, size.height);
+  lastDrawn = [];
+}
+
+self.onmessage = (e: MessageEvent<EngineCommand>) => {
+  const m = e.data;
+  switch (m.type) {
+    case "init":
+      clock = new Float64Array(m.clock);
+      feeder = new AudioFeeder(m.audio);
+      attach(m.canvases);
+      requestAnimationFrame(loop);
+      break;
+    case "canvas": attach(m.canvases); break;
+    case "model": setModel(m.model); break;
+    case "size":
+      size = { width: m.width, height: m.height };
+      compositor?.resize(m.width, m.height);
+      lastDrawn = [];
+      break;
+    case "prepare": void prepare(m.time, m.rate); break;
+    case "play": playing = true; smooth.raw = NaN; smooth.anchor = target; smooth.at = performance.now(); break;
+    case "pause":
+      if (playing) target = Math.round(clockTime(performance.now()));
+      playing = false;
+      preparing = 0;
+      break;
+    case "seek": {
+      if (playing) break;
+      preparing = 0;
+      const jump = Math.abs(m.time - target) > 1;
+      target = m.time;
+      targetSince = performance.now();
+      seekId++;
+      s.seeks++;
+      // Ready already (a step inside what is decoded)? Else decode from the keyframe.
+      const layers = layersAt(target);
+      const ready = layers.every((l) => !l.wanted || (l.frame && l.fresh));
+      if (jump && !ready) replan(target, true);
+      else replan(target, false);
+      break;
+    }
+    case "stats":
+      if (m.reset) { s = stats(); avSum = 0; frameCount.max = frameCount.held; frameCount.decodeMax = 0; frameCount.decodeMs = 0; frameCount.decoded = 0; if (clock) clock[CLOCK.underruns] = 0; }
+      s.decodeMsAvg = frameCount.decoded ? frameCount.decodeMs / frameCount.decoded : 0;
+      s.decodeMsMax = frameCount.decodeMax;
+      s.underruns = clock ? clock[CLOCK.underruns] : 0;
+      post({ type: "stats", stats: { ...s, queueDepthMin: Number.isFinite(s.queueDepthMin) ? s.queueDepthMin : 0 } });
+      break;
+    case "probe": probe = m.on; probeRows = []; break;
+    case "dispose":
+      for (const r of readers.values()) r.dispose();
+      readers.clear();
+      feeder?.dispose();
+      close();
+      break;
+  }
+};

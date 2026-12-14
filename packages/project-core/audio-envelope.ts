@@ -1,4 +1,6 @@
-import { seconds, type Clip } from "./index";
+import type { Clip } from "./index";
+// No value import from ./index: the audio worklet bundles this file on its own.
+const seconds = (t: number) => t / 1_000_000;
 export function fadeDurations(clip: Clip) {
   return { fadeIn: seconds(Math.min(clip.duration,clip.fadeIn || 0)), fadeOut: seconds(Math.min(clip.duration,clip.fadeOut || 0)) };
 }

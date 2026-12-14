@@ -24,6 +24,22 @@ export type PreviewStatus = { state: PreviewState; progress: number; error?: str
 export const isHeavyVideo = (a: Pick<Asset, "kind" | "width" | "height">) =>
   a.kind === "video" && (a.width || 0) * (a.height || 0) > PREVIEW_BOX.width * PREVIEW_BOX.height;
 
+/** Codecs (ffprobe names) the preview's WebCodecs decoder plays. Anything else (ProRes, DNxHD, MJPEG…) always
+ * plays from an H.264 preview copy, whatever its size. */
+export const PLAYABLE_CODECS = new Set(["h264", "hevc", "vp8", "vp9", "av1"]);
+export const needsPreviewCopy = (a: Pick<Asset, "kind" | "width" | "height">, codec?: string) =>
+  isHeavyVideo(a) || (a.kind === "video" && !!codec && !PLAYABLE_CODECS.has(codec));
+
+/** The video codec of a file (ffprobe name), or "" if unknown. */
+export async function videoCodec(file: string) {
+  try {
+    const p = JSON.parse(await run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "json", file]));
+    return String(p.streams?.[0]?.codec_name || "");
+  } catch {
+    return "";
+  }
+}
+
 /** Fits inside 1920×1080 with the aspect kept; even sides for H.264. */
 export function previewSize(width: number, height: number) {
   const scale = Math.min(1, PREVIEW_BOX.width / width, PREVIEW_BOX.height / height);
@@ -143,13 +159,19 @@ export class PreviewCopies {
   private enabled = false;
   /** Copy jobs started since launch (for tests and agents). */
   jobsStarted = 0;
+  /** Video codec per asset id, probed once in the background (decides copies for unplayable codecs). */
+  codecs = new Map<string, string>();
+  private probing = new Set<string>();
+  private last?: { project: Project | null | undefined; directory: string; resolve: (assetId: string) => Promise<string> };
   onChange?: () => void;
-  constructor(private encode: PreviewEncoder = ffmpegEncoder, private key: (file: string) => Promise<string> = previewKey) {}
+  constructor(private encode: PreviewEncoder = ffmpegEncoder, private key: (file: string) => Promise<string> = previewKey, private codecOf: (file: string) => Promise<string> = videoCodec) {}
 
   /** Call on every project change. Cheap unless the project or its heavy videos changed. */
   sync(project: Project | null | undefined, directory: string, resolve: (assetId: string) => Promise<string>) {
     if (!this.enabled) return;
-    const heavy = project ? heavyAssets(project) : [];
+    this.last = { project, directory, resolve };
+    this.probe(project, resolve);
+    const heavy = project ? heavyAssets(project, this.codecs) : [];
     const signature = `${directory}\n${heavy.map(a => `${a.id}:${a.path}:${a.linked?.hash || ""}`).join("\n")}`;
     if (signature === this.signature) return;
     if (directory !== this.directory) {
@@ -168,6 +190,21 @@ export class PreviewCopies {
     void this.pump();
   }
 
+  /** Learns the codec of each placed video once; a newly found unplayable one starts its copy. */
+  private probe(project: Project | null | undefined, resolve: (assetId: string) => Promise<string>) {
+    for (const a of project?.assets ?? []) {
+      if (a.kind !== "video" || this.codecs.has(a.id) || this.probing.has(a.id) || !project!.clips.some((c) => c.assetId === a.id)) continue;
+      this.probing.add(a.id);
+      void resolve(a.id).then((f) => this.codecOf(f), () => "").then((codec) => {
+        this.probing.delete(a.id);
+        this.codecs.set(a.id, codec);
+        if (codec && !PLAYABLE_CODECS.has(codec) && this.last) {
+          this.signature = "";
+          this.sync(this.last.project, this.last.directory, this.last.resolve);
+        }
+      });
+    }
+  }
   /** Fast on: copy work may run (call sync next). Off (Full): the running copy is stopped and thrown away. */
   setEnabled(on: boolean) {
     if (on === this.enabled) return;
@@ -295,10 +332,10 @@ export class PreviewCopies {
 }
 
 /** Heavy videos used on the timeline, in the order they first play. Library files not placed get no copy. */
-export function heavyAssets(project: Project): Asset[] {
+export function heavyAssets(project: Project, codecs?: Map<string, string>): Asset[] {
   const first = new Map<string, number>();
   for (const c of project.clips) if (c.assetId) first.set(c.assetId, Math.min(first.get(c.assetId) ?? Infinity, c.start));
-  return project.assets.filter(a => isHeavyVideo(a) && first.has(a.id)).sort((a, b) => first.get(a.id)! - first.get(b.id)!);
+  return project.assets.filter(a => needsPreviewCopy(a, codecs?.get(a.id)) && first.has(a.id)).sort((a, b) => first.get(a.id)! - first.get(b.id)!);
 }
 
 async function exists(file: string) {

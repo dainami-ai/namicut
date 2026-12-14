@@ -1,0 +1,122 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createProject, fullRect, ticks, uid, type Clip, type Project } from "../packages/project-core/index";
+import { playbackModel, playbackAudioRuns, playbackBands } from "../packages/project-core/playback-model";
+import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
+import { pickFrame, lookahead, frameCap } from "../apps/desktop/renderer/engine/scheduler";
+import { ResampleStretcher } from "../apps/desktop/renderer/engine/resample-stretcher";
+import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
+
+const clip = (v: Partial<Clip> & Pick<Clip, "assetId" | "start" | "in" | "duration">): Clip => ({
+  id: uid(), trackId: "video", name: "c", rect: fullRect(), fit: "contain", volume: 1, muted: false, ...v,
+});
+function project(): Project {
+  const p = createProject();
+  p.assets.push({ id: "talk", name: "t", path: "media/t.mp4", kind: "video", duration: ticks(60), width: 1920, height: 1080, hasAudio: true });
+  p.assets.push({ id: "cam", name: "c", path: "media/c.mp4", kind: "video", duration: ticks(60), width: 3840, height: 2160, hasAudio: false });
+  return p;
+}
+const url = (id: string) => ({ url: `nami-media://asset/${id}` });
+
+test("playback model: one source per file, split runs merged, jumps kept, µs everywhere", () => {
+  const p = project();
+  p.clips = [
+    clip({ assetId: "talk", start: 0, in: 0, duration: ticks(2) }),
+    clip({ assetId: "talk", start: ticks(2), in: ticks(2), duration: ticks(1) }), // continues
+    clip({ assetId: "talk", start: ticks(3), in: ticks(10), duration: ticks(1) }), // jump cut in the same file
+    clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(4) }),
+  ];
+  const m = playbackModel(p, url);
+  assert.deepEqual(m.sources.map((s) => s.id).sort(), ["cam", "talk"]);
+  const screen = m.videoRuns.filter((r) => r.laneId === "video");
+  assert.deepEqual(screen.map((r) => [r.start, r.end, r.in]), [[0, ticks(3), 0], [ticks(3), ticks(4), ticks(10)]]);
+  assert.equal(m.videoRuns.filter((r) => r.laneId === "camera").length, 1);
+  // Sound: the camera file has none; the talk runs merge the same way, in µs.
+  assert.deepEqual(m.audioRuns.map((r) => [r.start, r.end, r.in]), [[0, ticks(3), 0], [ticks(3), ticks(4), ticks(10)]]);
+  assert.ok(Number.isInteger(m.duration) && m.duration === ticks(4));
+});
+
+test("playback model: hidden lanes draw nothing; muted clips and fades split sound runs", () => {
+  const p = project();
+  p.tracks.find((t) => t.id === "camera")!.hidden = true;
+  p.clips = [
+    clip({ assetId: "talk", start: 0, in: 0, duration: ticks(2) }),
+    clip({ assetId: "talk", start: ticks(2), in: ticks(2), duration: ticks(2), fadeIn: ticks(0.5) }),
+    clip({ assetId: "talk", start: ticks(4), in: ticks(4), duration: ticks(1), muted: true }),
+    clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(4) }),
+  ];
+  const m = playbackModel(p, url);
+  assert.ok(!m.videoRuns.some((r) => r.laneId === "camera"));
+  const sound = playbackAudioRuns(p);
+  assert.equal(sound.length, 2);
+  assert.equal(sound[1].fadeIn, 0.5);
+});
+
+test("bands: a graphics lane between media lanes starts a new canvas band", () => {
+  const p = project();
+  p.tracks = [{ id: "video", name: "S", kind: "video" }, { id: "motion", name: "G", kind: "motion" }, { id: "camera", name: "C", kind: "video" }];
+  p.clips = [clip({ assetId: "talk", start: 0, in: 0, duration: ticks(1) }), clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(1) }),
+    { ...clip({ assetId: undefined as unknown as string, start: 0, in: 0, duration: ticks(1) }), assetId: undefined, motionId: "m1", trackId: "motion" }];
+  assert.deepEqual(playbackBands(p), [["video"], ["camera"]]);
+  p.clips = p.clips.filter((c) => !c.motionId);
+  assert.deepEqual(playbackBands(p), [["video", "camera"]]);
+});
+
+test("frame pick: the last frame at or before the time, variable frame rate safe", () => {
+  const frames = [0, 33_333, 50_000, 120_000, 121_000].map((timestamp) => ({ timestamp }));
+  assert.equal(pickFrame(frames, 0), 0);
+  assert.equal(pickFrame(frames, 49_000), 1);
+  assert.equal(pickFrame(frames, 49_999), 2); // µs rounding: 50 000 counts as at 49 999
+  assert.equal(pickFrame(frames, 119_999), 3); // within rounding slack of 120 000
+  assert.equal(pickFrame(frames, 119_000), 2); // VFR: a long-held frame stays
+  assert.equal(pickFrame(frames, 10_000_000), 4);
+  assert.equal(pickFrame([{ timestamp: 5000 }], 0), -1);
+});
+
+test("look-ahead crosses cuts: the clip after the next cut is in the plan, per source", () => {
+  const runs = [
+    { id: "a", laneId: "video", sourceId: "talk", start: 0, end: 500_000, in: 1_000_000, speed: 1 },
+    { id: "b", laneId: "video", sourceId: "talk", start: 500_000, end: 700_000, in: 9_000_000, speed: 1 },
+    { id: "c", laneId: "video", sourceId: "other", start: 700_000, end: 2_000_000, in: 0, speed: 2 },
+    { id: "d", laneId: "video", sourceId: "talk", start: 2_000_000, end: 3_000_000, in: 0, speed: 1 },
+  ];
+  const plan = lookahead(runs, 400_000, 1_000_000);
+  assert.deepEqual(plan.get("talk")!.map((s) => [s.runId, s.from, s.to]), [["a", 1_400_000, 1_500_000], ["b", 9_000_000, 9_200_000]]);
+  assert.deepEqual(plan.get("other")!.map((s) => [s.runId, s.from, s.to]), [["c", 0, 2_600_000]]);
+  assert.equal(plan.get("talk")!.some((s) => s.runId === "d"), false);
+  assert.ok(frameCap(3840, 2160) < frameCap(1920, 1080));
+});
+
+test("placeholder stretcher keeps time: output ≈ input / rate, no gap across pushes", () => {
+  const st = new ResampleStretcher(2, 48000);
+  st.setRate(1.5);
+  let out = 0;
+  const buf = [new Float32Array(128), new Float32Array(128)];
+  for (let i = 0; i < 300; i++) {
+    st.push([new Float32Array(480).fill(0.5), new Float32Array(480).fill(0.5)]);
+    let n;
+    while ((n = st.pull(buf)) > 0) { out += n; assert.ok(buf[0].subarray(0, n).every((v) => Math.abs(v - 0.5) < 1e-6)); if (n < 128) break; }
+  }
+  assert.ok(Math.abs(out - (300 * 480) / 1.5) < 4, String(out));
+});
+
+test("mixer gain: volume, fades and gain envelopes, the same math as export", () => {
+  const sr = 48000;
+  const run = { index: 0, start: toSample(1_000_000, sr), end: toSample(5_000_000, sr), volume: 0.8, fadeIn: 1, fadeOut: 2 };
+  assert.equal(mixGain(run, run.start, sr), 0);
+  assert.ok(Math.abs(mixGain(run, run.start + sr / 2, sr) - 0.4) < 1e-9);
+  assert.ok(Math.abs(mixGain(run, run.start + 2 * sr, sr) - 0.8) < 1e-9);
+  assert.ok(Math.abs(mixGain(run, run.end - sr, sr) - 0.4) < 1e-9);
+  const env = { ...run, fadeIn: 0, fadeOut: 0, gainEnvelopes: [{ offset: 0, duration: 4, fadeIn: 2, fadeOut: 0 }] };
+  assert.ok(Math.abs(mixGain(env, env.start + sr, sr) - 0.4) < 1e-9);
+});
+
+test("unplayable codecs get a preview copy whatever their size", () => {
+  const p = project();
+  p.assets.push({ id: "pro", name: "p", path: "media/p.mov", kind: "video", duration: ticks(5), width: 1280, height: 720, hasAudio: false });
+  p.clips = [clip({ assetId: "talk", start: 0, in: 0, duration: ticks(1) }), clip({ assetId: "pro", start: ticks(1), in: 0, duration: ticks(1) }), clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(1) })];
+  assert.equal(needsPreviewCopy(p.assets.find((a) => a.id === "pro")!, "prores"), true);
+  assert.equal(needsPreviewCopy(p.assets.find((a) => a.id === "talk")!, "h264"), false);
+  assert.deepEqual(heavyAssets(p).map((a) => a.id), ["cam"]);
+  assert.deepEqual(heavyAssets(p, new Map([["pro", "prores"], ["talk", "h264"]])).map((a) => a.id).sort(), ["cam", "pro"]);
+});

@@ -236,6 +236,10 @@ function stopPreview(): Promise<void> {
   });
   return previewStopping;
 }
+// The new preview player shares decoded sound and its clock between the engine worker and the audio worklet in
+// SharedArrayBuffers. The editor loads from file://, which cannot be cross-origin isolated, so the buffer is
+// enabled outright (measured: no change to graphics frames or images; they load as before).
+app.commandLine.appendSwitch("enable-features", "SharedArrayBuffer");
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "nami-media",
@@ -488,7 +492,7 @@ const previews = new PreviewCopies();
 function previewRows(s: ProjectStore = store) {
   if (!s.project) return [];
   const same = s.directory === store.directory;
-  return heavyAssets(s.project).map((a) => {
+  return heavyAssets(s.project, previews.codecs).map((a) => {
     const row = (same && previews.status.get(a.id)) || { state: "waiting", progress: 0 };
     return { assetId: a.id, ...row, progress: Math.round(row.progress * 100) / 100 };
   });

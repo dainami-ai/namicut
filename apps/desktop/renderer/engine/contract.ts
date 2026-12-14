@@ -34,6 +34,7 @@ export type VideoRun = {
 };
 
 /** A stretch of sound. Gains use the existing envelope math in packages/project-core/audio-envelope.ts. */
+/** Start/end/in are timeline/source µs; fadeIn, fadeOut and gainEnvelopes are output seconds (audio-envelope.ts). */
 export type AudioRunModel = {
   id: string;
   sourceId: string;
@@ -67,7 +68,9 @@ export type PlaybackModel = {
 
 /** Editor → engine worker. */
 export type EngineCommand =
-  | { type: "init"; canvases: OffscreenCanvas[]; clock: SharedArrayBuffer }
+  | { type: "init"; canvases: OffscreenCanvas[]; clock: SharedArrayBuffer; audio: AudioRingBuffers }
+  /** A new stage canvas (the old one was unmounted). */
+  | { type: "canvas"; canvases: OffscreenCanvas[] }
   | { type: "model"; model: PlaybackModel }
   | { type: "size"; width: number; height: number }
   /** Prepare to play from `time`: fill queues, then reply `prepared`. */
@@ -76,7 +79,16 @@ export type EngineCommand =
   | { type: "pause" }
   /** exact: the exact frame (paused click, step). scrubbing: show the nearest ready frame fast, refine at rest. */
   | { type: "seek"; time: number; exact: boolean; scrubbing: boolean }
+  | { type: "stats"; reset?: boolean }
+  /** QA: read the test clip's frame number back from every presented frame. */
+  | { type: "probe"; on: boolean }
   | { type: "dispose" };
+
+/** Sound rings shared by the worker (writes) and the worklet (reads); see engine/audio-ring.ts. */
+export type AudioRingBuffers = { meta: SharedArrayBuffer; data: SharedArrayBuffer[]; sampleRate: number; capacity: number };
+
+/** QA probe row: one presented frame. `wall` = epoch ms the frame is meant to be on screen. */
+export type ProbeRow = { t: number; n: number; flash: boolean; wall: number; playing: boolean };
 
 /** Engine worker → editor. */
 export type EngineEvent =
@@ -84,12 +96,21 @@ export type EngineEvent =
   /** Sent on every presented frame while playing, and once after each seek lands. */
   | { type: "presented"; time: number; key: number; playing: boolean }
   | { type: "stats"; stats: EngineStats }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; sourceId?: string }
+  | { type: "probe"; rows: ProbeRow[] };
 
 export type EngineStats = {
   presented: number;
+  /** Presents where a layer's right frame was not decoded yet (an older frame stayed up). */
   dropped: number;
   repeated: number;
+  /** Presents where a layer had no frame at all to show. */
+  blank: number;
+  /** Decoded frames currently held, all sources. */
+  framesHeld: number;
+  framesHeldMax: number;
+  underruns: number;
+  seeks: number;
   decodeMsAvg: number;
   decodeMsMax: number;
   queueDepthMin: number;
@@ -112,6 +133,12 @@ export const CLOCK = {
   latency: 3,
   /** Bumps on every start/seek so readers can tell a jump from motion. */
   generation: 4,
+  /** Timeline µs of the next sample the worklet renders (ahead of `position` by the output latency). */
+  render: 5,
+  /** Times the worklet had to wait for sound data (count). */
+  underruns: 6,
+  /** Timeline µs per output second (the preview rate) while running. */
+  previewRate: 7,
   SLOTS: 8,
 } as const;
 

@@ -67,7 +67,10 @@ import {
 } from "../../../packages/project-core/captions";
 import { TranscriptionTools, useTranscriptionState } from "./transcription-ui";
 import { CanvasLayer, type LayerFrame } from "./canvas-tools";
-import { previewURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
+import { EngineCanvas } from "./engine/engine-canvas";
+import { EnginePlayer, newPlayerEnabled } from "./engine/engine-player";
+import { playbackModel } from "../../../packages/project-core/playback-model";
+import { previewURL, stillURL, showStill, usePreviewStill, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSource, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
@@ -1315,6 +1318,15 @@ function App() {
   useEffect(()=>()=>audioPool.dispose(),[audioPool]);
   const transport=useMemo(()=>new PlaybackTransport(playbackRuns,assetId=>audioPool.create(previewURL(assetId)),media=>audioPool.release(media)),[audioPlanKey]);
   useEffect(() => () => transport.dispose(), [transport]);
+  // The new player (dev setting, off by default): one engine for picture and sound instead of the media tags.
+  const [newPlayer, setNewPlayer] = useState(newPlayerEnabled);
+  useEffect(() => { (window as any).__namiNewPlayer = (on: boolean) => { localStorage.setItem("newPlayer", String(on)); setNewPlayer(newPlayerEnabled()); return newPlayerEnabled(); }; }, []);
+  const engine = useMemo(() => (newPlayer ? new EnginePlayer() : null), [newPlayer]);
+  useEffect(() => { (window as any).__namiEngine = engine; return () => engine?.dispose(); }, [engine]);
+  useEffect(() => { if (engine && p) engine.setModel(playbackModel(p, (id) => ({ url: previewURL(id), stillUrl: stillURL(id) }))); }, [engine, p, previewVersion]);
+  useEffect(() => { if (engine && !playing) engine.seek(now()); }, [engine, playing, p?.revision, previewVersion]);
+  useClockEffect(clock, (t) => { if (engine && !playingRef.current) engine.seek(t); });
+  const player = engine ?? transport;
   // Copies switch in only while paused; copy-making waits while the preview plays.
   const previewRunning = playing && !home && !overview;
   useEffect(() => {
@@ -1329,25 +1341,25 @@ function App() {
   }, []);
   useEffect(() => {
     if (!playing || home || overview) {
-      transport.pause(); setPlaybackReady(false); clock.sync(null);
+      player.pause(); setPlaybackReady(false); clock.sync(null);
       if (home || overview) setPlaying(false);
       return;
     }
-    transport.start(seconds(now()), previewRate, performance.now());
+    player.start(seconds(now()), previewRate, performance.now());
     const generation=seekGeneration.current;
     let frame = 0, nextPaint = performance.now(), shown = now(), lastStep = performance.now();
     const smooth = new SmoothTime();
     function step() {
       if(generation!==seekGeneration.current)return;
       const now=performance.now();
-      const sound = ticks(transport.tick(now));
-      const running = transport.state === "playing";
+      const sound = ticks(player.tick(now));
+      const running = player.state === "playing";
       // The sound's position moves in uneven steps; the picture runs on evenly between them.
       const next = smooth.at(sound, now, running ? previewRate * 1000 : 0);
       // Videos steer to this, not to the painted time: that one is up to a frame and a half old.
       clock.sync({ time: next, at: now, rate: running ? previewRate * 1000 : 0 });
       setPlaybackReady(running);
-      if (transport.error) { setError(transport.error); setPlaying(false); return; }
+      if (player.error) { setError(player.error); setPlaying(false); return; }
       // Stop the picture in the same update as the last time, not one render later.
       if (next >= total) { setPlaybackReady(false); setTime(total); setPlaying(false); return; }
       const rangeEnd = reviewPlaybackEnd.current;
@@ -1370,8 +1382,8 @@ function App() {
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); transport.pause(); clock.sync(null); clock.paint(null); };
-  }, [playing, total, previewRate, transport, home, overview]);
+    return () => { cancelAnimationFrame(frame); player.pause(); clock.sync(null); clock.paint(null); };
+  }, [playing, total, previewRate, player, home, overview]);
   function scrollTimeline(left: number) {
     const el = horizontalScroll.current;
     const value = Math.max(0, Math.min(left, el ? el.scrollWidth - el.clientWidth : left));
@@ -2191,7 +2203,9 @@ function App() {
                       background: `${canvasBackground(evaluatedCanvas(p, time))} center / cover no-repeat`,
                     }}
                   >
+                    {engine && <EngineCanvas engine={engine} />}
                     <Preview
+                      engine={!!engine}
                       clock={clock}
                       cursorVersion={cursorVersion}
                       suspended={home || overview}
@@ -3485,6 +3499,7 @@ function Field({
   );
 }
 function Preview({
+  engine = false,
   clock,
   cursorVersion,
   suspended,
@@ -3498,6 +3513,8 @@ function Preview({
   disabled,
   patch,
 }: {
+  /** The new player draws the videos on its canvas: no media tags here. */
+  engine?: boolean;
   clock: PlaybackClock;
   cursorVersion: number;
   suspended: boolean;
@@ -3553,7 +3570,7 @@ function Preview({
   const baseClips = previewClips(project, time, experimentalMotionPlayer).filter(
     (c) => c.sourceStream !== "audio" && !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
   );
-  const warmVideos = upcomingVideoClips(project, time, runKeys);
+  const warmVideos = engine ? [] : upcomingVideoClips(project, time, runKeys);
 
   // During playback, if an incoming video clip at a real cut is not decoded yet, keep the outgoing
   // clip visible on its last frame until the incoming decoder has a frame ready at the right time.
@@ -3570,7 +3587,7 @@ function Preview({
       runKey: runKeys.get(original.id) ?? original.id,
     });
   }
-  if (!transportPlaying) {
+  if (!transportPlaying || engine) {
     heldByTrack.current.clear();
   } else {
     const now = performance.now();
@@ -3734,7 +3751,7 @@ function Preview({
               <img src={mediaURL(a.id)} style={{ objectFit: c.fit }} />
             ) : a ? (
               <>
-                <Media
+                {!engine && <Media
                   assetId={a.id}
                   time={mediaTime}
                   // Keep a layout-hidden active source advancing silently; paused
@@ -3748,7 +3765,7 @@ function Preview({
                   onReady={(ready) => onMediaReady(entry.runKey, ready)}
                   clip={{ ...c, muted: true }}
                   previewRate={previewRate}
-                />
+                />}
                 {active && !waitingForHold && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} />}
               </>
             ) : null}
