@@ -86,6 +86,8 @@ export type EngineCommand =
   | { type: "stats"; reset?: boolean }
   /** QA: read the test clip's frame number back from every presented frame. */
   | { type: "probe"; on: boolean }
+  /** Paused: answer `shown` once the exact frame of every layer at `time` (with the latest model) is on the canvas. */
+  | { type: "whenShown"; time: number; id: number }
   | { type: "dispose" };
 
 /**
@@ -155,7 +157,8 @@ export type EngineEvent =
   | { type: "error"; message: string; sourceId?: string; unsupported?: boolean; fatal?: boolean }
   | { type: "probe"; rows: ProbeRow[] }
   /** The GPU context came back after a loss: the player draws again. */
-  | { type: "restored" };
+  | { type: "restored" }
+  | { type: "shown"; id: number };
 
 export type EngineStats = {
   presented: number;

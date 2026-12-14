@@ -80,6 +80,7 @@ export class EnginePlayer {
       else if (e.unsupported) this.onUnsupported?.(this.model?.sources.find((s) => s.id === e.sourceId)?.assetId ?? e.sourceId);
     }
     else if (e.type === "probe") this.probeRows.push(...e.rows);
+    else if (e.type === "shown") { this.shownWaiters.get(e.id)?.(true); this.shownWaiters.delete(e.id); }
     else if (e.type === "restored") {
       if (!this.startError) return;
       this.startError = this.error = "";
@@ -192,6 +193,20 @@ export class EnginePlayer {
     this.mixer({ type: "pause" });
     this.send({ type: "pause" });
     void this.ctx.suspend();
+  }
+  private shownWaiters = new Map<number, (ok: boolean) => void>();
+  private shownId = 0;
+  /**
+   * Paused: resolves true once the exact frame of every layer at `time` (µs) is on the canvas with the model sent
+   * last (a review capture waits for it, as it waits for video tags in the old player); false after `ms`.
+   */
+  whenShown(time: number, ms = 5000): Promise<boolean> {
+    const id = ++this.shownId;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { this.shownWaiters.delete(id); resolve(false); }, ms);
+      this.shownWaiters.set(id, (ok) => { clearTimeout(timer); resolve(ok); });
+      this.send({ type: "whenShown", time: Math.round(time), id });
+    });
   }
   stats(reset = false): Promise<EngineStats> {
     return new Promise((resolve) => { this.statsWaiters.push(resolve); this.send({ type: "stats", reset }); });

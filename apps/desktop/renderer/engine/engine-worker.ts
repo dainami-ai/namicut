@@ -74,6 +74,8 @@ let probe = false;
 let probeRows: ProbeRow[] = [];
 let lastProbeSend = 0;
 const errors = new Set<string>();
+/** Waiting for an exact paused frame (review captures). */
+let shownAsks: { time: number; id: number }[] = [];
 const stats = () => ({ presented: 0, dropped: 0, repeated: 0, blank: 0, decodeMsAvg: 0, decodeMsMax: 0, queueDepthMin: Infinity, avOffsetMs: 0, framesHeld: 0, framesHeldMax: 0, underruns: 0, seeks: 0, decoderResets: 0, pausedDraws: 0, pausedIncomplete: 0 });
 let s: EngineStats = stats();
 let avSum = 0;
@@ -340,6 +342,11 @@ function present(now: number) {
     post({ type: "presented", time: Math.round(time), key: model.key, playing: true });
   }
   if (!playing && !preparing && !scrubbing && landed === seekId) planStills();
+  // Review captures: the exact frame of every layer for the latest model is on the canvas.
+  if (shownAsks.length && paused && !scrubbing && !editSince && !dirty && complete && table.covers(target) && frames.every((f, i) => f === lastDrawn[i])) {
+    for (const a of shownAsks.filter((a) => a.time === target)) post({ type: "shown", id: a.id });
+    shownAsks = shownAsks.filter((a) => a.time !== target);
+  }
   s.framesHeld = frameCount.held;
   s.framesHeldMax = frameCount.max;
   if (probe && probeRows.length && now - lastProbeSend > 500) { post({ type: "probe", rows: probeRows }); probeRows = []; lastProbeSend = now; }
@@ -467,6 +474,7 @@ self.onmessage = (e: MessageEvent<EngineCommand>) => {
       else replan(target, true);
       break;
     }
+    case "whenShown": shownAsks.push({ time: m.time, id: m.id }); break;
     case "stats":
       if (m.reset) { s = stats(); avSum = 0; frameCount.resets = 0; frameCount.max = frameCount.held; frameCount.decodeMax = 0; frameCount.decodeMs = 0; frameCount.decoded = 0; if (clock) clock[CLOCK.underruns] = 0; }
       s.decodeMsAvg = frameCount.decoded ? frameCount.decodeMs / frameCount.decoded : 0;
