@@ -17,14 +17,16 @@ export function pickerDocument(
 #save,#confirm,#cancel{width:94px}
 #cancel kbd{font:11px/16px -apple-system,sans-serif;color:#ccc;margin-left:8px}
 .panel{position:absolute;top:calc(100% + 9px);padding:6px;border-radius:12px;background:#252527;border:1px solid #505053;box-shadow:0 10px 24px #0006}
-#list{left:0;top:calc(100% + 17px);width:min(302px,100vw - 48px);overflow:auto;max-height:min(318px,55vh);scrollbar-width:thin}
-#list button{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:8px;text-align:left;width:100%;height:38px;background:transparent;border:0;padding:0 10px}
+#list{left:0;top:calc(100% + 17px);width:max-content;min-width:100%;max-width:min(220px,100vw - 48px);overflow:auto;max-height:min(318px,55vh);scrollbar-width:thin;scrollbar-color:#606064 transparent}
+#list button{display:grid;grid-template-columns:minmax(0,1fr) 14px;column-gap:12px;text-align:left;width:100%;height:auto;min-height:34px;background:transparent;border:0;padding:7px 9px}
 #list button[aria-pressed=true]{background:#ffffff0c}
-#list button[aria-pressed=true]::before{content:"✓";color:#ff827e}
+#list button[aria-pressed=true]::after{content:"✓";color:#ff827e;grid-column:2;grid-row:1;justify-self:center}
 #list button:not(:disabled):is(:hover,:focus-visible){background:#ffffff12}
-#list strong{grid-column:2;font-weight:500;overflow:hidden;text-overflow:ellipsis}
-#list small{color:#bbb;font-size:12px;font-variant-numeric:tabular-nums}
-#editor{width:min(308px,100vw - 48px);left:50%;transform:translateX(-50%);padding:14px}
+#list span{min-width:0;font-variant-numeric:tabular-nums}
+#list strong,#list small{display:block;overflow:hidden;text-overflow:ellipsis}
+#list strong{font-weight:500}
+#list small{color:#bbb;font-size:11px;line-height:15px}
+#editor{width:min(264px,100vw - 48px);left:50%;transform:translateX(-50%);padding:14px}
 #editor header,#editor footer{display:flex;align-items:center;gap:8px}
 #editor header{justify-content:space-between;margin-bottom:12px}
 #editor output{font-variant-numeric:tabular-nums;color:#bbb;font-size:12px}
@@ -88,11 +90,17 @@ function listSizes(){
     const button=document.createElement('button');
     button.disabled=item.width>innerWidth||item.height>innerHeight;
     button.setAttribute('aria-pressed',String(item===saved()));
-    const label=document.createElement('strong'),detail=document.createElement('small');
+    const text=document.createElement('span');
+    const label=document.createElement('strong');
     label.textContent=item.name||dimensions(item);
-    detail.textContent=button.disabled?'Too large':item.name?dimensions(item):'';
+    text.append(label);
+    if(item.name||button.disabled){
+      const detail=document.createElement('small');
+      detail.textContent=[item.name && dimensions(item),button.disabled && 'Too large'].filter(Boolean).join(' · ');
+      text.append(detail);
+    }
     button.title=(item.name?item.name+' · ':'')+dimensions(item);
-    button.append(label,detail);
+    button.append(text);
     button.onclick=()=>applySize(item);
     list.append(button);
   }
