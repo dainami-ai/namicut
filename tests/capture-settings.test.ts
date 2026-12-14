@@ -81,3 +81,15 @@ test("area presets keep unique logical sizes without positions or display identi
     {width:1280,height:720},{width:720,height:1280}]),
     [{width:1280,height:720},{width:720,height:1280}]);
 });
+
+test("area names are optional, bounded, and safe to embed in the selection window", async () => {
+  const {areaSizes, pickerDocument} = await import("../apps/desktop/picker-document");
+  const size = {width:1051,height:687};
+  const named = {...size,name:"Product demo"};
+  assert.deepEqual(areaSizes([size, {...size,name:"  Product\ndemo  "}]), [named]);
+  assert.deepEqual(areaSizes([named,{...size,name:" "}]), [size]);
+  assert.equal(areaSizes([{...size,name:"x".repeat(60)}])[0].name?.length,48);
+  const hostile = "</script><script>bad()</script>";
+  const doc = pickerDocument("area",{id:1},[],{x:0,y:0},[{...size,name:hostile}]);
+  assert.doesNotMatch(doc.body + doc.script, /<\/script>/i);
+});

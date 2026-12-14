@@ -17,7 +17,14 @@ let hudBase: Electron.Rectangle | null = null;
 const warnings = new Map<string, string>();
 const WARNING_HEIGHT = 34;
 const overlays = new Set<BrowserWindow>();
-const styles = `*{box-sizing:border-box}body{margin:0;font:13px -apple-system,sans-serif;color:#eee}button{color:inherit;background:#353535;border:1px solid #555;border-radius:8px;padding:10px 14px;cursor:pointer}button:hover{background:#494949}.coral{background:#d95452;border-color:#d95452}.bar{display:flex;gap:10px;align-items:center;padding:10px;background:#242424;border:1px solid #555;border-radius:15px}.drag{-webkit-app-region:drag;padding:8px;color:#bbb}button{-webkit-app-region:no-drag}`;
+const styles = `*{box-sizing:border-box}body{margin:0;font:13px -apple-system,sans-serif;color:#eee}button{color:inherit;background:#353535;border:1px solid #555;border-radius:8px;padding:10px 14px;cursor:pointer}button:hover{background:#494949}.coral{background:#d95452;border-color:#d95452}.bar{display:flex;gap:10px;align-items:center;padding:10px;background:#242424;border:1px solid #555;border-radius:15px}.drag{-webkit-app-region:drag;padding:8px;color:#bbb}button{-webkit-app-region:no-drag}
+.bar button,.bar input,.pop button{appearance:none;font:inherit;line-height:18px;box-sizing:border-box;margin:0}
+.bar button,.bar input{height:36px;padding:0 12px;border-radius:8px}
+.bar button,.pop button{display:inline-flex;align-items:center;justify-content:center}
+.bar button.dropdown{gap:8px}
+.dropdown::after{content:"";flex:none;width:12px;height:12px;background:center/12px 12px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4L6 8L10 4' fill='none' stroke='%23ccc' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.dropdown[aria-expanded=true]::after{transform:rotate(180deg)}
+.dropdown[aria-expanded=true]{background:#444;border-color:#777}`;
 function page(body: string, script: string) {
   return (
     "data:text/html;charset=utf-8," +
@@ -174,7 +181,7 @@ export function recorderEvent(e: any) {
   if (e?.event === "recording" || e?.event === "stopped" || e?.event === "error") closeCountdown();
 }
 /** The bar window: its base spot, grown upwards for warnings and for the camera popover (so it stays clickable). */
-const POPOVER_HEIGHT = 100;
+const POPOVER_HEIGHT = 112;
 let popoverOpen = false;
 let sizing = false;
 function layoutHud() {
@@ -292,7 +299,8 @@ export function showCameraBox(o: { area: Electron.Rectangle; prefs: CameraBoxPre
 export function showRecorderBar(control: (action: string) => void, scene:string, views: RecorderViews) {
   closeRecorderBar();
   const b = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const width = Math.min(b.width, (scene ? 640 : 540) - (views.microphone || views.system ? 0 : 116));
+  const width = Math.min(b.width, (scene ? 668 : 584) - (views.microphone || views.system ? 0 : 124)
+    - (views.camera || views.prompt ? 0 : 90));
   hudBase = { width, height: 62, x: Math.round(b.x + (b.width - width) / 2), y: b.y + b.height - 90 };
   const w = new BrowserWindow({ ...options(), ...hudBase, acceptFirstMouse: true });
   hud = w;

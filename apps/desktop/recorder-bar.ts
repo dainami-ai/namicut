@@ -11,40 +11,50 @@ export function barDocument(scene:string, views:RecorderViews) {
   const meter = (channel:string,label:string,name?:string) => name ?
     `<label title="${escape(name)}">${label}<span id="${channel}" role="meter" aria-label="${label} · ${escape(name)}" aria-valuemin="0" aria-valuemax="1"><i></i></span></label>` : "";
   const toggle = (id:string,label:string,extra="") =>
-    `<div class="row">${escape(label)}${extra}<button class="sw" id="${id}" role="switch" aria-label="${escape(label)}"></button></div>`;
-  const menu = (views.camera ? toggle("camera","Camera preview",'<div class="seg">'+["S","M","L"].map(s=>`<button data-size="${s}">${s}</button>`).join("")+'</div>') : "")
+    `<div class="row"><span>${escape(label)}</span>${extra}<button class="sw" id="${id}" role="switch" aria-label="${escape(label)}"></button></div>`;
+  const menu = (views.camera ? toggle("camera","Camera preview",'<div class="seg">'+["S","M","L"].map(s=>`<button aria-label="Camera size ${s}" data-size="${s}">${s}</button>`).join("")+'</div>') : "")
     + (views.prompt ? toggle("prompt","Teleprompter") : "");
   const levels = meter("microphone","Mic",views.microphone) + meter("system","System",views.system);
   return `<style>
 body{height:100vh;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
 #warn{margin-bottom:4px;padding:6px 10px;border-radius:10px;background:#5a3b12;border:1px solid #a8742a;color:#ffe2b0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hud{position:relative}.bar{height:58px;padding:8px;gap:8px}
+.hud{position:relative}.bar{height:54px;padding:8px;gap:8px;font:500 13px/18px -apple-system,sans-serif}
 #scene{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#ddd}
-.drag{padding:4px;white-space:nowrap}#time{font-variant-numeric:tabular-nums;min-width:43px}
-#pause{width:78px}#stop{width:76px}.bar>button{height:40px;padding:0 10px;flex:none}button:disabled{opacity:.55}
-.levels{height:40px;width:116px;flex:none;padding:4px 8px;border-radius:8px;background:#19191c;border:1px solid #444;display:flex;flex-direction:column;justify-content:center}
+.drag{padding:4px;white-space:nowrap;display:flex;gap:7px;align-items:center}
+.grip{width:8px;height:12px;background:radial-gradient(circle,#aaa 1px,transparent 1.3px) 0 0/4px 4px}
+.dot{width:7px;height:7px;flex:none;border-radius:50%;background:#ef6461}
+#time{font-variant-numeric:tabular-nums;min-width:43px}
+.bar>button{width:82px;padding:0 8px;flex:none}button:disabled{opacity:.55}
+.levels{height:36px;width:116px;flex:none;padding:4px 8px;border-radius:8px;background:#19191c;border:1px solid #444;display:flex;flex-direction:column;justify-content:center}
 label{display:grid;grid-template-columns:44px 1fr;align-items:center;font-size:11px;line-height:14px;color:#ddd}
 label span{height:4px;border-radius:2px;background:#333338;overflow:hidden}
 label i{display:block;width:100%;height:100%;transform:scaleX(0);transform-origin:left;background:#5ad18a;transition:transform .08s}
 #system i{background:#5ca8f0}label .lost{background:#c68a36}
-.pop{position:absolute;bottom:66px;width:264px;padding:10px 12px;border-radius:12px;background:#2a2a2a;border:1px solid #555;box-shadow:0 8px 16px #0009}
-.pop::after{content:"";position:absolute;bottom:-6px;left:var(--caret,100px);width:10px;height:10px;background:#2a2a2a;border-right:1px solid #555;border-bottom:1px solid #555;transform:rotate(45deg)}
-.row{display:flex;align-items:center;justify-content:space-between;gap:8px;height:30px;color:#ddd;font-size:12px}
+.pop{position:absolute;bottom:calc(100% + 10px);width:min(300px,100%);padding:8px 14px;border-radius:12px;background:#2a2a2a;border:1px solid #555;box-shadow:0 8px 16px #0009}
+.pop::after{content:"";position:absolute;bottom:-6px;left:calc(var(--caret) - 6px);width:10px;height:10px;background:#2a2a2a;border-right:1px solid #555;border-bottom:1px solid #555;transform:rotate(45deg)}
+.row{display:grid;grid-template-columns:1fr auto 32px;align-items:center;gap:12px;height:38px;color:#eee;font:500 13px/18px -apple-system,sans-serif}
+.row .sw{grid-column:3;justify-self:end}
 .seg{display:flex;margin-left:auto;padding:2px;background:#191919;border-radius:7px}
-.seg button{width:26px;height:22px;border:0;padding:0;background:transparent;border-radius:5px;color:#ccc}
+.seg button{width:28px;height:24px;font-size:12px;border:0;padding:0;background:transparent;border-radius:5px;color:#ccc}
 .seg button[aria-pressed=true]{background:#353535;color:white}
-.sw{width:28px;height:16px;padding:0;border:0;border-radius:999px;background:#444;position:relative}
-.sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#eee}
-.sw[aria-checked=true]{background:#d95452}.sw[aria-checked=true]::after{left:14px}
-@media(max-width:520px){.drag b,#scene{display:none}.bar{gap:4px;font-size:12px}#time{margin-right:auto}}
-@media(max-width:406px){.bar>button{width:auto!important;padding:0 5px}.levels{width:90px}}
+.pop .sw{width:32px;height:18px;padding:0;border:0;border-radius:999px;background:#444;position:relative}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#eee}
+.pop .sw[aria-checked=true]{background:#d95452}.sw[aria-checked=true]::after{left:16px}
+@media(max-width:575px){.bar:has(.levels) .drag b,.bar:has(.levels) #scene{display:none}.bar:has(.levels) #time{margin-right:auto}}
+@media(max-width:450px){
+  .bar{gap:4px;font-size:12px}
+  .bar:has(#views) .drag b,#scene{display:none}
+  #time{margin-right:auto}
+  .levels{width:90px}
+  .bar:has(.levels)>button{width:64px;padding:0 4px}
+}
 </style>
 <div id="warn" role="status" hidden></div>
 <div class="hud"><div class="pop" id="pop" role="dialog" aria-label="Views" hidden>${menu}</div>
-<div class="bar"><span class="drag">⠿ <b>NamiCut</b></span><span style="color:#ef6461">●</span><b id="time">Ready…</b>
+<div class="bar"><span class="drag"><i class="grip"></i><b>NamiCut</b></span><i class="dot"></i><b id="time">Ready…</b>
 <span id="scene" title="${escape(scene)}">${escape(scene)}</span>
 ${levels ? '<div class="levels">'+levels+'</div>' : ""}
-${menu ? '<button id="views" aria-haspopup="dialog" aria-expanded="false">Views ﹀</button>' : ""}
+${menu ? '<button id="views" class="dropdown" aria-haspopup="dialog" aria-controls="pop" aria-expanded="false">Views</button>' : ""}
 <button id="pause" disabled>Pause</button><button class="coral" id="stop">Finish</button></div></div>`;
 }
 
@@ -63,14 +73,15 @@ el('stop').onclick=()=>{el('pause').disabled=el('stop').disabled=true;el('stop')
 function locate(){
   if(!views||pop.hidden)return;
   const center=views.offsetLeft+views.offsetWidth/2,left=Math.min(innerWidth-pop.offsetWidth,Math.max(0,center-pop.offsetWidth/2));
-  pop.style.left=left+'px';pop.style.setProperty('--caret',(center-left-5)+'px');
-  pop.style.bottom=(el('warn').hidden?66:100)+'px'
+  pop.style.left=left+'px';pop.style.setProperty('--caret',(center-left-1)+'px');
+  pop.style.bottom='calc(100% + '+(el('warn').hidden?10:44)+'px)'
 }
 function menu(open){
   if(!views||open===!pop.hidden)return;
   pop.hidden=!open;views.setAttribute('aria-expanded',open);locate();send(open?'popoverOpen':'popoverClose')
 }
 if(views)views.onclick=()=>menu(pop.hidden);
+addEventListener('resize',locate);
 for(const button of pop.querySelectorAll('.sw'))button.onclick=()=>send(button.id+(button.getAttribute('aria-checked')==='true'?'Hide':'Show'));
 for(const b of pop.querySelectorAll('[data-size]'))b.onclick=()=>send('camera'+b.dataset.size);
 addEventListener('mousedown',e=>{if(!pop.contains(e.target)&&e.target!==views)menu(false)},true);
