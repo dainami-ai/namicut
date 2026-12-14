@@ -82,7 +82,7 @@ import {
   bladeTime,
   timelineToolShortcut,
 } from "../../../packages/project-core/layout-presets";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Project,
@@ -2203,7 +2203,7 @@ function App() {
               <div className={`preview-well ${review && right === "review" ? "review-open" : ""}`} ref={well}>
                 {p && !p.clips.length ? (
                   <div className="flow-empty"><button onClick={() => openRecord()}>◉ Record</button><button onClick={() => send("import", {revision:p.revision})}>＋ Import media</button><button onClick={() => showTab("page")}>Plan on Page</button></div>
-                ) : p ? (<LiveTime clock={clock}>{(time, playbackReady) =>
+                ) : p ? (<StageTime clock={clock} project={previewProject!} live={!!engine && playing}>{(time, playbackReady) =>
                   <div
                     className={`stage ${review ? "reviewing" : ""}`}
                     data-project-id={p.id} data-revision={p.revision} data-time={time} data-playing={playing}
@@ -2244,7 +2244,7 @@ function App() {
                     />
                     <AgentLightPicture project={p} time={time} />
                   </div>
-                }</LiveTime>) : (
+                }</StageTime>) : (
                   <div className="welcome">
                     <img src="./brand-mark.svg" alt="" />
                     <span className="eyebrow">NAMICUT</span>
@@ -3789,7 +3789,7 @@ function Preview({
                   clip={{ ...c, muted: true }}
                   previewRate={previewRate}
                 />}
-                {active && !waitingForHold && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} />}
+                {active && !waitingForHold && c.trackId === "video" && a.kind === "video" && cursorVersion >= 0 && <CursorOverlay project={project} clip={original} time={time} clock={clock} timeAt={(playhead) => viewerTime(total, project.canvas.fps, playhead)} />}
               </>
             ) : null}
           </CanvasLayer>
@@ -3819,6 +3819,33 @@ function Preview({
       )}
     </>
   );
+}
+/**
+ * What is on the stage at `time`, as one string: which layers are mounted and showing, graphics warming up, the
+ * caption, the layout kind and the background section. Between two changes of it nothing on the stage needs React.
+ */
+const captionCache = new WeakMap<Project, ReturnType<typeof captionSegments>>();
+function stageKey(project: Project, playhead: number) {
+  const time = viewerTime(duration(project), project.canvas.fps, playhead);
+  let key = "";
+  for (const c of previewClips(project, time, experimentalMotionPlayer)) {
+    const on = time >= c.start && time < c.start + c.duration;
+    key += c.id + (on ? "+" : c.motionId && c.start > time && c.start - time <= MOTION_WARMUP_US ? "~" : "-");
+  }
+  let segments = captionCache.get(project);
+  if (!segments) captionCache.set(project, (segments = captionSegments(project)));
+  const caption = activeCaption(project, time, segments);
+  const layout = layoutStateAt(project, time);
+  return `${key}|${caption ? caption.start + caption.text : ""}|${layout ? layout.kind + layout.gliding : ""}|${evaluateLayout(project, playhead)?.id ?? ""}`;
+}
+/**
+ * Renders the stage. Paused (and with the old player): on every time change. New player playing: only when
+ * `stageKey` changes; the engine draws the picture and painters on the clock move the overlays in between.
+ */
+function StageTime({ clock, project, live, children }: { clock: PlaybackClock; project: Project; live: boolean; children: (time: number, ready: boolean) => React.ReactNode }) {
+  useClockValue<string | number>(clock, (t) => (live && project ? stageKey(project, t) : t));
+  const ready = useSyncExternalStore(clock.ready.subscribe, clock.ready.get);
+  return <>{children(clock.get(), ready)}</>;
 }
 /** Graphics warm up this long before they enter. */
 const MOTION_WARMUP_US = 2_000_000;
