@@ -46,7 +46,7 @@ export function timelineGroupForClip(project: Project, clip: Clip) {
   return project.tracks.find(t => t.id === clip.trackId)?.kind === "audio" ? "audio" : "visual";
 }
 
-/** Pair synchronous captured sources for display. Stored media and edit identities stay independent. */
+/** Pair synchronous, linked audio and picture for display. Stored media and edit identities stay independent. */
 export function recordingAudio(project: Project) {
   const groups = new Map<string, Clip[]>();
   for (const c of project.clips) {
@@ -71,6 +71,18 @@ export function recordingAudio(project: Project) {
       byPicture.set(picture.id, audio);
       folded.add(audio.id);
     }
+    // A replacement voice has its own instance. Only an explicit link can attach it.
+    const imported = clips.filter(c => c.trackId === "audio");
+    if (imported.length !== 1) continue;
+    const voice = imported[0];
+    if (!project.assets.some(a => a.id === voice.assetId && a.kind === "audio" && a.hasAudio)) continue;
+    const picture = screen ?? camera;
+    if (!picture || byPicture.has(picture.id) || clips.filter(c => c.trackId === picture.trackId).length !== 1) continue;
+    if (voice.start !== picture.start || voice.duration > picture.duration || (voice.speed ?? 1) !== (picture.speed ?? 1)) continue;
+    if (picture.sourceStream !== "picture" && project.assets.some(a => a.id === picture.assetId && a.hasAudio)) continue;
+    owner.set(voice.id, picture.id);
+    byPicture.set(picture.id, voice);
+    folded.add(voice.id);
   }
   return { byPicture, owner, folded };
 }
