@@ -46,13 +46,13 @@ const StableTranscriptWords=React.memo(TranscriptWordsBody,(a,b)=>Object.keys({.
 }));
 function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,disabled,
   formatting,onFormattingChange,onTogglePlayback,onRangeSelect,timelineRange,
-  clipsView,
+  clipsView,showHeadings,
 }:{
   project:Project;assetIds:string[];time:number;selected:string[];onSelect:(ids:string[])=>void;
   seek:(t:number)=>void;edit:(c:Command)=>Promise<any>;disabled:boolean;
   formatting:boolean;onFormattingChange:(v:boolean)=>void;onTogglePlayback:()=>void;
   onRangeSelect:(r:TranscriptRange|null)=>void;timelineRange?:TranscriptRange|null;
-  clipsView:boolean;
+  clipsView:boolean;showHeadings:boolean;
 }){
   const list=useMemo(()=>readingTranscript(project,assetIds,clipsView),[project,clipsView,assetIds.join(",")]);
   const gaps=useMemo(()=>transcriptGaps(project,assetIds),[project,assetIds.join(",")]);
@@ -174,16 +174,19 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
       if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();e.stopPropagation();if(!e.repeat)void remove();}
       if(e.metaKey&&!e.ctrlKey&&e.key==="a"){e.preventDefault();e.stopPropagation();chooseWords(list.map(w=>w.key));}
     }}>
-    {entries.map((entry)=>{
+    {entries.map((entry,index)=>{
       const word=entry.kind==="word"?entry.word:null;
       const chosen=word?word.pieceKeys.some(k=>selected.includes(k)):entry.kind==="gap"?chosenGap===entry.gap:false;
       const current=word?active===word.key:entry.kind==="gap"?activeGap===entry.gap:false;
       const spacing=drafts.current.get(entry.key)??project.transcriptSpacing?.[entry.key]??" ";
+      // Keep leading pause and restore markers under the first heading.
+      const headingWord = index===0 ? list[0] : word;
       const prev = entry.kind==="word" ? list[entry.index-1] : undefined;
-      const paragraph = word && prev?.group!==word.group;
+      const paragraph = headingWord && (index===0 || (prev && prev.group!==headingWord.group));
       return <React.Fragment key={entry.kind==="word"?entry.word.key:entry.key}>
-        {paragraph&&<span className="speech-heading"><span title={names.get(word.assetId)}>{names.get(word.assetId)}</span>
-          <time>{clockLabel(word.groupStart)}</time></span>}
+        {paragraph&&!showHeadings&&prev&&<span className="transcript-paragraph-break"/>}
+        {paragraph&&showHeadings&&headingWord&&<span className="speech-heading"><span title={names.get(headingWord.assetId)}>{names.get(headingWord.assetId)}</span>
+          <button className="speech-time" title="Seek to passage" onClick={()=>seek(headingWord.groupStart)}>{clockLabel(headingWord.groupStart)}</button></span>}
         <span className="transcript-pair">
         {word&&editing===word.key?<input autoFocus className="transcript-word-edit" aria-label="Correct transcript word"
           defaultValue={word.text} onKeyDown={e=>{e.stopPropagation();if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape"){cancelCorrection.current=true;e.currentTarget.blur();}}}
@@ -197,10 +200,18 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
           title={word?(word.uncertain?"Uncertain timing · ":"")+"Click to seek · Right-click to edit word"
             :entry.kind==="cut"?"Right-click to restore media":entry.kind==="gap"&&entry.gap.kind==="quiet"?"Pause · Click to seek":"No transcribed words · Not verified silence"}
           onContextMenu={e=>{e.preventDefault();e.stopPropagation();setMenu({x:e.clientX,y:e.clientY,entry});}}
-          onPointerDown={e=>{if(word&&e.button===0&&!e.shiftKey)drag.current={index:(entry as Extract<Entry,{kind:"word"}>).index,moved:false};}}
+          onPointerDown={e=>{
+            if(formatting && word && e.button===0) {
+              e.preventDefault();
+              const slot=e.currentTarget.nextElementSibling as HTMLElement;
+              slot.focus();caret(slot,strip(slot).length);
+              return;
+            }
+            if(word&&e.button===0&&!e.shiftKey)drag.current={index:(entry as Extract<Entry,{kind:"word"}>).index,moved:false};}}
           onPointerEnter={e=>{if(word&&drag.current&&e.buttons===1){drag.current.moved=true;const a=Math.min(drag.current.index,(entry as Extract<Entry,{kind:"word"}>).index),b=Math.max(drag.current.index,(entry as Extract<Entry,{kind:"word"}>).index);chooseWords(list.slice(a,b+1).map(w=>w.key));}}}
           onDoubleClick={()=>{if(word){cancelCorrection.current=false;setEditing(word.key);}}}
           onClick={e=>{
+            if(formatting&&word)return;
             onFormattingChange(false);setMenu(null);
             if(entry.kind==="cut"){seek(entry.start);return;}
             if(entry.kind==="gap"){onSelect([]);setChosenGap(entry.gap);seek(entry.start);onRangeSelect(entry.gap);return;}

@@ -26,18 +26,20 @@ body.drag-row, body.drag-row * { cursor: row-resize !important; user-select: non
 #root .app .editor-body > .editor-rail { width: 56px; box-sizing: border-box; justify-self: start; }
 #root .app .editor-body > .inspector { margin-left: 0 !important; }
 #root .app .editor-body { grid-template-columns: 67px var(--right-width) 5px minmax(200px, 1fr) 5px var(--left-width) !important; }
-#root .app .editor-body.transcript-collapsed { grid-template-columns: 67px var(--right-width) 5px minmax(200px, 1fr) 5px 36px !important; }
+#root .app .editor-body.transcript-collapsed { grid-template-columns: 67px var(--right-width) 5px minmax(200px, 1fr) 5px 44px !important; }
 #root .app .editor-body.side-closed { grid-template-columns: 67px 0 0 minmax(200px, 1fr) 5px var(--left-width) !important; }
-#root .app .editor-body.side-closed.transcript-collapsed { grid-template-columns: 67px 0 0 minmax(200px, 1fr) 5px 36px !important; }
+#root .app .editor-body.side-closed.transcript-collapsed { grid-template-columns: 67px 0 0 minmax(200px, 1fr) 5px 44px !important; }
 /* 1100–1250 px: the same columns, so dragging a divider resizes there too (its max keeps room for the video). */
 /* Narrow (< 1100 px): one drawer at a time, same 5 px gaps. */
-#root .app.narrow .editor-body.editor-body.editor-body { grid-template-columns: 67px 0 0 minmax(0, 1fr) 5px 36px !important; }
-#root .app.narrow .editor-body.editor-body.editor-body.drawer-open { grid-template-columns: 67px 288px 5px minmax(0, 1fr) 5px 36px !important; }
+#root .app.narrow .editor-body.editor-body.editor-body { grid-template-columns: 67px 0 0 minmax(0, 1fr) 5px 44px !important; }
+#root .app.narrow .editor-body.editor-body.editor-body.drawer-open { grid-template-columns: 67px 288px 5px minmax(0, 1fr) 5px 44px !important; }
 #root .app.narrow .editor-body.editor-body.editor-body.transcript-drawer { grid-template-columns: 67px 0 0 minmax(0, 1fr) 5px 300px !important; }
 /* ⤢ Fill the editor. */
 #root .app .editor-body.editor-body.editor-body.editor-body.expand-viewer { grid-template-columns: 67px 0 0 minmax(0, 1fr) 0 0 !important; }
 #root .app .editor-body.editor-body.editor-body.editor-body.expand-panel { grid-template-columns: 67px minmax(0, 1fr) 0 0 0 0 !important; }
-#root .app .editor-body.editor-body.editor-body.editor-body.expand-transcript { grid-template-columns: 67px 0 0 0 0 minmax(0, 1fr) !important; }
+#root .app .editor-body.editor-body.editor-body.editor-body.expand-transcript { grid-template-columns: 67px 0 0 minmax(0,1fr) 5px min(590px,64vw) !important; }
+#root .app .editor-body.expand-transcript > .viewer { display:flex !important; grid-column:4; }
+#root .app .editor-body.expand-transcript > .transcript-library { grid-column:6; }
 
 /* ---------- Close panel (next to ⤢, same look) ---------- */
 .inspector > .inspector-head-end { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; align-items: center; gap: 6px; }

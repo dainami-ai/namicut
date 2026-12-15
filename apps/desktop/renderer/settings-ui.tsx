@@ -211,7 +211,6 @@ export function SettingsDialog({
             </div>
           </section>
           <PlaybackSettings />
-          <TranscriptionSettings />
           <AgentLightSetting />
           <section className="nami-settings-section">
             <button
@@ -220,8 +219,8 @@ export function SettingsDialog({
               onClick={() => go(onModels)}
             >
               <span>
-                <strong>Transcription models</strong>
-                <span>Download and manage local speech models</span>
+                <strong>Transcription</strong>
+                <span>Automatic transcription, language and local model</span>
               </span>
               <span aria-hidden="true">›</span>
             </button>
@@ -258,54 +257,6 @@ export function SettingsDialog({
 
 const megabytes = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(bytes ? 1 : 0, Math.round(bytes / 1e6))} MB`);
 /** Settings → Playback: Fast plays light copies of videos over 1080p once they are ready; Full always plays originals. */
-function TranscriptionSettings() {
-  const [autoTranscribe, setAutoTranscribe] = useState(true);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    let active = true;
-    void window.nami.call("transcriptionPrefs").then((prefs: any) => {
-      if (active && typeof prefs?.autoTranscribe === "boolean") {
-        setAutoTranscribe(prefs.autoTranscribe);
-      }
-    }).catch(() => {});
-    const unsub = window.nami.subscribe((e: any) => {
-      if (e.type === "transcriptionPrefs" && typeof e.prefs?.autoTranscribe === "boolean") {
-        setAutoTranscribe(e.prefs.autoTranscribe);
-      }
-    });
-    return () => { active = false; unsub(); };
-  }, []);
-  async function toggle(next: boolean) {
-    setAutoTranscribe(next);
-    setSaving(true);
-    try {
-      await window.nami.call("transcriptionPrefs", { autoTranscribe: next });
-    } finally {
-      setSaving(false);
-    }
-  }
-  return (
-    <section className="nami-settings-section">
-      <div className="nami-settings-row">
-        <div>
-          <h3>Auto-transcribe new takes</h3>
-          <p className="nami-settings-note">
-            Automatically transcribe new recorded scenes and Camera imports in the background when a local Whisper model is installed. Music and B-roll stay opt-in.
-          </p>
-        </div>
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", flex: "none" }}>
-          <input
-            type="checkbox"
-            checked={autoTranscribe}
-            disabled={saving}
-            onChange={(e) => void toggle(e.target.checked)}
-          />
-          <span>{autoTranscribe ? "On" : "Off"}</span>
-        </label>
-      </div>
-    </section>
-  );
-}
 function PlaybackSettings() {
   const quality = usePreviewQuality();
   const [info, setInfo] = useState<{ bytes: number; count: number } | null>(null);

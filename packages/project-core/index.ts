@@ -1676,9 +1676,12 @@ export function apply(
         "Use 1 to 12 words per caption",
       );
       const captions = generateCaptions(p, words, size);
-      const manual = command.preserveManual ? (p.captions || []).filter(c => !c.wordIds) : [];
-      p.captions = [...manual, ...captions.filter(c => !manual.some(m =>
-        m.start < c.start + c.duration && m.start + m.duration > c.start))];
+      const scope = command.assetIds ?? (command.assetId ? [command.assetId] : undefined);
+      const kept = (p.captions || []).filter(c =>
+        (scope && c.assetId && !scope.includes(c.assetId)) || (command.preserveManual && !c.wordIds));
+      const manual = kept.filter(c => !c.wordIds);
+      p.captions = [...kept, ...captions.filter(c => !manual.some(m =>
+        m.start < c.start + c.duration && m.start + m.duration > c.start))].sort((a,b)=>a.start-b.start);
       p.captionsEnabled = true;
       break;
     }
