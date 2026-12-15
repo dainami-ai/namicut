@@ -15,6 +15,13 @@ func screenDenied(_ error: Error) -> Bool {
     return e.domain == SCStreamErrorDomain && e.code == SCStreamError.Code.userDeclined.rawValue
         && !CGPreflightScreenCaptureAccess()
 }
+func screenMessage(_ error: Error) -> String {
+    let e = error as NSError
+    if e.domain == SCStreamErrorDomain && e.code == SCStreamError.Code.userDeclined.rawValue {
+        return screenDenied(error) ? "Allow screen recording in System Settings." : "The screen connection was interrupted. Retry to reconnect."
+    }
+    return error.localizedDescription
+}
 struct CaptureError: LocalizedError { let message: String; var errorDescription: String? { message } }
 
 // Device services occasionally fail to invoke their stop completion handler.
@@ -398,12 +405,30 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     var latestScreen: CMSampleBuffer?
     var windowID: CGWindowID?
     var lastWindowFrame: CGRect?
+    var missingWindowSince: Double?
+    // The command consumer is the sole writer finalizer. Waking it also handles
+    // a stop from the macOS menu when the parent never sends a stop command.
+    var finishCommands: (() -> Void)?
+    private var stopReason: String?
+    private var screenEnded = false
+    private var audioEnded = false
+    var shouldFinish: Bool { queue.sync { stopReason != nil } }
     var selectedMic: AVCaptureDevice?
     var soundApp: NSRunningApplication?
     func trackWindow() {
         guard let id = windowID else { return }
         let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]]
         let frame = (info?.first?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+        if frame == nil && armed {
+            if missingWindowSince == nil { missingWindowSince = now() }
+            if now() - (missingWindowSince ?? now()) >= 0.5 && !fixedWarnings.contains("windowClosed") {
+                fixedWarnings.insert("windowClosed")
+                if camera == nil && !microphoneOn && (audioStream == nil || audioEnded) && stopReason == nil {
+                    stopReason = "windowClosed"
+                    finishCommands?()
+                }
+            }
+        } else { missingWindowSince = nil }
         guard frame != lastWindowFrame else { return }
         lastWindowFrame = frame
         if let f = frame {
@@ -757,7 +782,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             }
         }
         let canArm = queue.sync { () -> Bool in
-            guard !stopping, !stopRequested else { return false }
+            guard !stopping, !stopRequested, stopReason == nil else { return false }
             startedHost = now(); armed = true
             if !previewing, let frame = latestScreen {
                 // Seed time zero with the most recent complete image, never its pre-roll timestamp.
@@ -769,6 +794,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             for key in ["screen", "camera", "microphone", "microphoneSound"] { lastSeen[key] = startedHost }
             return true
         }
+        if shouldFinish { return }
         guard canArm else { throw CaptureError(message: "Capture stopped before recording started") }
         if previewing { emit(["event":"preview-ready", "width":w,"height":h, "fps":30, "screenFPS":screenFPS]); return }
         if screenEnabled {
@@ -827,12 +853,23 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         guard stream === self.stream || stream === audioStream else { return }
         if stream === audioStream {
             queue.async { [self] in
+                audioEnded = true
                 fixedWarnings.insert("systemAudioUnavailable")
                 checkHealth()
             }
             return
         }
-        emit(["event": "error", "message": error.localizedDescription, "screenDenied": screenDenied(error)]); Task { try? await stop() }
+        queue.async { [self] in
+            screenEnded = true
+            guard !stopRequested, stopReason == nil else { return }
+            let e = error as NSError
+            let intentional = e.domain == SCStreamErrorDomain && e.code == SCStreamError.Code.userStopped.rawValue
+            stopReason = intentional ? "userStopped" : "interrupted"
+            if !intentional {
+                emit(["event": "error", "message": screenMessage(error), "screenDenied": screenDenied(error)])
+            }
+            finishCommands?()
+        }
     }
     func pause() { let boundary = now(); queue.sync { if pausedAt == nil { pausedAt = boundary } }; cursorRecorder?.pause(at: boundary); emit(["event": "paused"]) }
     func resume() {
@@ -858,6 +895,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         })
     }
     static let warningText = [
+        "windowClosed": "The selected window closed.",
         "screenStalled": "No new screen frames for 2 seconds. The recording may be frozen.",
         "microphoneStalled": "Microphone stopped sending audio.",
         "microphoneDisconnected": "Microphone disconnected. Recording continues without it.",
@@ -873,7 +911,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         let t = now()
         if soundApp?.isTerminated == true { fixedWarnings.insert("systemAudioUnavailable") }
         var active = fixedWarnings
-        if screenEnabled && t - (lastSeen["screen"] ?? t) > 2 { active.insert("screenStalled") }
+        if screenEnabled && !active.contains("windowClosed") && t - (lastSeen["screen"] ?? t) > 2 { active.insert("screenStalled") }
         if microphoneOn && !active.contains("microphoneDisconnected") {
             if t - (lastSeen["microphone"] ?? t) > 3 { active.insert("microphoneStalled") }
             else if t - (lastSeen["microphoneSound"] ?? t) > 4 { active.insert("microphoneSilent") }
@@ -887,9 +925,29 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         for code in active.symmetricDifference(activeWarnings).sorted() {
             let on = active.contains(code)
             warningLog.append(["code": code, "active": on, "t": at])
-            emit(["event": "warning", "code": code, "active": on, "message": Self.warningText[code] ?? code])
+            var message = Self.warningText[code] ?? code
+            if code == "windowClosed" {
+                let remaining = [camera != nil ? "camera" : nil, microphoneOn ? "microphone" : nil, audioStream != nil && !audioEnded ? "system sound" : nil].compactMap { $0 }
+                if !remaining.isEmpty { message += " Still recording " + remaining.joined(separator: ", ") + "." }
+            }
+            emit(["event": "warning", "code": code, "active": on, "message": message])
         }
         activeWarnings = active
+    }
+    private func stopStream(_ source: SCStream) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let gate = CompletionGate()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                gate.once { continuation.resume(returning: false) }
+            }
+            source.stopCapture { error in
+                gate.once {
+                    let e = error as NSError?
+                    let ended = e?.domain == SCStreamErrorDomain && e?.code == SCStreamError.Code.attemptToStopStreamState.rawValue
+                    continuation.resume(returning: error == nil || ended)
+                }
+            }
+        }
     }
     func stop() async throws {
         let shouldStop = queue.sync { () -> Bool in
@@ -925,14 +983,15 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             }
         }
         var cleanup: [String: Bool] = [:]
-        if let stream { cleanup["screen"] = await cleanupWithinTwoSeconds { done in stream.stopCapture { _ in done() } } }
-        if let audioStream { cleanup["systemAudio"] = await cleanupWithinTwoSeconds { done in audioStream.stopCapture { _ in done() } } }
+        let (reason, ended, soundEnded) = queue.sync { (stopReason ?? "stop", screenEnded, audioEnded) }
+        if let stream { cleanup["screen"] = ended ? true : await stopStream(stream) }
+        if let audioStream { cleanup["systemAudio"] = soundEnded ? true : await stopStream(audioStream) }
         if let camera {
             cleanup["camera"] = await cleanupWithinTwoSeconds { done in
                 DispatchQueue.global(qos: .userInitiated).async { camera.stopRunning(); done() }
             }
         }
-        if previewing { stream = nil; audioStream = nil; emit(["event":"preview-stopped", "cleanup":cleanup]); return }
+        if previewing { stream = nil; audioStream = nil; emit(["event":"preview-stopped", "reason":reason, "cleanup":cleanup]); return }
         for o in observers { NotificationCenter.default.removeObserver(o) }; observers = []
         var cursorFile: String?, cursorError: String?
         // Cursor data is optional: a failure here must never lose the recorded media.
@@ -940,9 +999,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             do { try cursorRecorder.finish(directory: directory); cursorFile = "cursor.json" } catch { cursorError = error.localizedDescription }
         }
         let warnings = queue.sync { warningLog }
-        let manifest: [String: Any] = ["screenFPS": screenFPS, "startedHost": startedHost, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorSampleRateHz": cursorRecorder?.rate ?? 0, "cursorError": cursorError ?? NSNull(), "systemAudioError": systemAudioError ?? NSNull(), "warnings": warnings, "files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
+        let manifest: [String: Any] = ["stopReason": reason, "screenFPS": screenFPS, "startedHost": startedHost, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorSampleRateHz": cursorRecorder?.rate ?? 0, "cursorError": cursorError ?? NSNull(), "systemAudioError": systemAudioError ?? NSNull(), "warnings": warnings, "files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
         try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted).write(to: directory.appendingPathComponent("capture.json"), options: .atomic)
-        emit(["event": "stopped", "files": files, "directory": directory.path, "cleanup":cleanup, "screenFPS": screenFPS, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorError": cursorError ?? NSNull(), "warnings": warnings]); stream = nil; audioStream = nil
+        emit(["event": "stopped", "reason":reason, "files": files, "directory": directory.path, "cleanup":cleanup, "screenFPS": screenFPS, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorError": cursorError ?? NSNull(), "warnings": warnings]); stream = nil; audioStream = nil
     }
 }
 
@@ -990,7 +1049,7 @@ func readTextLines() {
     var denied = false
     if requestScreen || CGPreflightScreenCaptureAccess() {
         do { content = try await desktopSources(within: requestScreen ? 30 : 3) }
-        catch { desktopError = error.localizedDescription; denied = screenDenied(error) }
+        catch { desktopError = screenMessage(error); denied = screenDenied(error) }
     }
     let displays = (content?.displays ?? []).map { display -> [String:Any] in
         let scale = Double(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
@@ -1025,6 +1084,7 @@ func readTextLines() {
     // Frame acknowledgements are read on their own thread, so preview frames keep flowing while `start` waits
     // (the 3-2-1); every other command runs here in order.
     let commands = AsyncStream<String> { continuation in
+        recorder.finishCommands = { continuation.finish() }
         Thread {
             while let line = readLine() {
                 if let data = line.data(using: .utf8), let c = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1039,7 +1099,8 @@ func readTextLines() {
             continuation.finish()
         }.start()
     }
-    for await line in commands {
+    commandLoop: for await line in commands {
+        if recorder.shouldFinish { break }
         do {
             guard let data = line.data(using: .utf8), let c = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             switch c["action"] as? String {
@@ -1048,11 +1109,15 @@ func readTextLines() {
                 emit(["event":"sources", "sources":await sourceList(requestScreen:false)])
             case "pause": recorder.pause()
             case "resume": recorder.resume()
-            case "stop": try await recorder.stop(); return
+            case "stop": break commandLoop
             default: emit(["event": "error", "message": "Unknown capture command"])
             }
-        } catch { emit(["event": "error", "message": error.localizedDescription, "screenDenied":screenDenied(error)]); try? await recorder.stop(); return }
+        } catch {
+            if !recorder.shouldFinish { emit(["event": "error", "message": screenMessage(error), "screenDenied":screenDenied(error)]) }
+            break
+        }
     }
-    try? await recorder.stop()
+    do { try await recorder.stop() }
+    catch { emit(["event":"error", "message":"Could not finish saving. Files remain in the recordings folder. " + error.localizedDescription]) }
  }
 }

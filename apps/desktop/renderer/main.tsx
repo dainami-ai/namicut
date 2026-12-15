@@ -620,8 +620,8 @@ function App() {
     <button
       className={"box-expand" + (expanded === box ? " on" : "")}
       aria-pressed={expanded === box}
-      aria-label={expanded === box ? "Restore size" : "Fill the editor"}
-      title={expanded === box ? "Restore size" : "Fill the editor"}
+      aria-label={expanded === box ? "Restore size" : box==="transcript"?"Expand transcript":"Fill the editor"}
+      title={expanded === box ? "Restore size" : box==="transcript"?"Expand transcript":"Fill the editor"}
       onClick={() => setExpanded(expanded === box ? "" : box)}
     >
       <Icon name={expanded === box ? "shrink" : "expand"} size={15} />
@@ -773,11 +773,17 @@ function App() {
       }),
     [zoom, timelineScrollLeft, timelineViewportWidth, timelineWidth, p?.canvas.fps],
   );
+  const [redoSource,setRedoSource] = useState<string>();
   const transcription = useTranscriptionState(p?.id, send);
   function transcribeSingleAsset(assetId: string) {
     if (!transcription.modelReady) {
       foldTranscript(false);
-      setError("Download a local transcription model in the Transcript panel first.");
+      setSettingsPanel("models");
+      return;
+    }
+    if (p?.transcript.some(w=>w.assetId===assetId)) {
+      foldTranscript(false);
+      setRedoSource(assetId);
       return;
     }
     void transcription.enqueue([assetId], { onlyMissing: false });
@@ -1292,6 +1298,7 @@ function App() {
         // Warnings go to the recorder bar; they are not a recording state.
         if (e.event !== "warning") setCaptureStatus(e.event);
         if (e.event === "countdown") setCountdown(e.remaining);
+        if (e.event === "stopped" || e.event === "error") setCountdown(0);
         if (e.event === "recording") {
           setCountdown(0);
           setRecord(false);
@@ -1784,6 +1791,7 @@ function App() {
           edit={edit}
           onDeleteClip={deleteClip}
           onCloseGap={closeGap}
+          transcription={transcription}
           onTranscribeAsset={transcribeSingleAsset}
           close={() => setContext(null)}
           openClip={openClipSection}
@@ -1822,23 +1830,29 @@ function App() {
           }}
         >
           <section
-            className="modal settings-tools-modal"
+            className={"modal settings-tools-modal"+(settingsPanel==="models"?" speech-settings":"")}
             role="dialog"
             aria-modal="true"
             aria-label={
               settingsPanel === "models"
-                ? "Transcription models"
+                ? "Transcription"
                 : settingsPanel === "publishing" ? "Publishing" : "Connect your agents"
             }
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === "Escape") setSettingsPanel(null);
+              if (settingsPanel==="models" && e.key==="Tab") {
+                const items=e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled");
+                const first=items[0],last=items[items.length-1];
+                if (e.shiftKey && e.target===first) { e.preventDefault(); last.focus(); }
+                else if (!e.shiftKey && e.target===last) { e.preventDefault(); first.focus(); }
+              }
             }}
           >
             <div className="modal-heading">
               <h2>
                 {settingsPanel === "models"
-                  ? "Transcription models"
+                  ? "Transcription"
                   : settingsPanel === "publishing" ? "Publishing" : "Connect your agents"}
               </h2>
               <button
@@ -1849,7 +1863,7 @@ function App() {
               </button>
             </div>
             {settingsPanel === "models" ? (
-              <TranscriptionTools assetIds={[]} busy={busy} send={send} />
+              <TranscriptionTools busy={busy} send={send} state={transcription} />
             ) : settingsPanel === "publishing" ? (
               <PublishingSettings />
             ) : (
@@ -1859,14 +1873,14 @@ function App() {
                 send={send}
               />
             )}
-            <button
+            {settingsPanel==="models" ? <footer><button autoFocus onClick={()=>setSettingsPanel(null)}>Done</button></footer> : <button
               onClick={() => {
                 setSettingsPanel(null);
                 setShowSettings(true);
               }}
             >
               Back to settings
-            </button>
+            </button>}
           </section>
         </div>
       )}
@@ -2138,7 +2152,8 @@ function App() {
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
             )}
-            <TranscriptSidebar project={p} clock={clock} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
+            <TranscriptSidebar key={p?.id} project={p} openSettings={()=>setSettingsPanel("models")}
+              redoSource={redoSource} clearRedo={()=>setRedoSource(undefined)} clock={clock} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
               seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
               expandButton={expandButton("transcript")}
               onCollapse={foldTranscript}
@@ -3088,6 +3103,9 @@ function App() {
                             clip={c}
                             timelineWords={soundClip && timelineWordsByClip.get(soundClip.id)}
                             soundClip={soundClip}
+                            speechProgress={soundClip?.assetId && transcription.queue.active?.assetId===soundClip.assetId
+                              ? transcription.queue.active.percent ?? "working"
+                              : transcription.queue.queued.some(job=>job.assetId===soundClip?.assetId) ? "queued" : undefined}
                             soundAsset={soundAsset}
                             displayName={asset?.takeId ? takeNames.get(asset.takeId) : undefined}
                             selectedWords={words}
@@ -3114,14 +3132,7 @@ function App() {
                             zoom={zoom}
                             scrollLeft={timelineScrollLeft}
                             viewportWidth={timelineViewportWidth}
-                            transcribeState={
-                              soundAsset && !p?.transcript.some(w => w.assetId === soundAsset.id)
-                                ? transcription.queue.active?.assetId === soundAsset.id
-                                  ? { kind: "active", message: transcription.queue.active.message, percent: transcription.queue.active.percent }
-                                  : transcription.queue.queued.some(q => q.assetId === soundAsset.id) ? { kind: "queued" } : { kind: "missing" }
-                                : undefined
-                            }
-                            onTranscribeAsset={transcribeSingleAsset}
+                            soundMuted={p?.tracks.find(t => t.id === soundClip?.trackId)?.muted}
                             glow={!!glow && glow.projectId === p?.id && glow.ids.includes(c.id)}
                             selected={
                               c.id === selected ||
@@ -3836,7 +3847,6 @@ function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
     onSeek:(t:number)=>latest.current.onSeek(t),
     onPatch:(v:Partial<Clip>)=>latest.current.onPatch(v),
     onTrimDrag:(mode:string,d:number|null)=>latest.current.onTrimDrag?.(mode,d),
-    onTranscribeAsset:(assetId:string)=>latest.current.onTranscribeAsset?.(assetId),
   }),[]);
   return <StableTimelineClip {...props} {...handlers}/>;
 }
@@ -3851,12 +3861,11 @@ function TimelineClipBody({
   clip,
   sourceDuration = Infinity,
   timelineWords = [], selectedWords = [], onWordsSelect,
-  asset, soundAsset, soundClip, displayName,
+  asset, soundAsset, soundClip, displayName, speechProgress,
   zoom,
   scrollLeft,
   viewportWidth,
-  transcribeState,
-  onTranscribeAsset,
+  soundMuted,
   selected,
   glow = false,
   pinned = false,
@@ -3892,12 +3901,12 @@ function TimelineClipBody({
   asset?: Project["assets"][number];
   soundAsset?: Project["assets"][number];
   soundClip?: Clip;
+  speechProgress?: number | "queued" | "working";
   displayName?: string;
   zoom: number;
   scrollLeft?: number;
   viewportWidth?: number;
-  transcribeState?: { kind: "missing" } | { kind: "queued" } | { kind: "active"; message: string; percent: number };
-  onTranscribeAsset?: (assetId: string) => unknown;
+  soundMuted?: boolean;
   selected: boolean;
   disabled: boolean;
   onContextMenu?: (e: React.MouseEvent) => void;
@@ -4011,7 +4020,7 @@ function TimelineClipBody({
   const name = displayName || clip.name;
   const audioStart = soundClip ? soundClip.in + Math.round((preview.start - soundClip.start) * (soundClip.speed ?? 1)) : 0;
   const waveStart = soundClip?.id === clip.id ? preview.in : audioStart;
-  const showWordZone = wordBlocks.length > 0 || !!transcribeState;
+  const showWordZone = wordBlocks.length > 0;
   return (
     <div
       className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
@@ -4058,8 +4067,10 @@ function TimelineClipBody({
       <span className="trim left" onMouseDown={(e) => start(e, "left")} />
       {sound && soundClip && (
         <Waveform
+          key={JSON.stringify([sound.id,sound.path,sound.linked?.hash])}
           assetId={sound.id}
-          sourceDuration={sound.duration}
+          audio={soundClip.id === clip.id ? preview : soundClip}
+          muted={!!soundMuted || !!soundClip.muted || soundClip.volume === 0}
           start={waveStart}
           duration={Math.round(len * (soundClip.speed ?? 1))}
           clipLeft={clipLeftPx}
@@ -4081,41 +4092,14 @@ function TimelineClipBody({
           {block.text}
         </button>)}
       </div>}
-      {!wordBlocks.length && transcribeState && (
-        <div
-          className={`timeline-word-strip clip-untranscribed-strip ${transcribeState.kind !== "missing" ? "working" : ""}`}
-          aria-label={transcribeState.kind === "missing" ? "Untranscribed clip" : "Transcribing clip"}
-        >
-          {transcribeState.kind === "active" ? (
-            <span className="clip-untranscribed-text">
-              Transcribing… {transcribeState.percent}%
-            </span>
-          ) : transcribeState.kind === "queued" ? (
-            <span className="clip-untranscribed-text">Queued for transcription…</span>
-          ) : (
-            <>
-              {clipWidthPx >= 150 && <span className="clip-untranscribed-text">No transcript</span>}
-              {clipWidthPx >= 72 && sound && onTranscribeAsset && (
-                <button
-                  className="clip-transcribe-btn"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void onTranscribeAsset(sound.id);
-                  }}
-                >
-                  Transcribe
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
       {sound || showFilm ? (
         // The file name sits on its own strip above the waveform, never on it. Full name on hover.
         <div className="clip-namebar" aria-hidden="true">
-          {name}
-          {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
+          <span>{name}{(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}</span>
+          {speechProgress!==undefined && <>
+            <b>{speechProgress==="queued"?"Queued":"Transcribing"}{typeof speechProgress==="number" && " · "+speechProgress+"%"}</b>
+            <i className={speechProgress==="queued"?"queued":""} style={{width:typeof speechProgress==="number"?speechProgress+"%":"100%"}}/>
+          </>}
         </div>
       ) : (
         <div className="clip-label">

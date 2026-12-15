@@ -429,3 +429,29 @@ test("legacy recording labels stay on clips while authored timeline sections rem
   assert.equal(showTimelineSceneLabel(p, { ...legacy, board: { blockId: "table", rowId: "intro" } }), true);
   assert.equal(showTimelineSceneLabel(p, { ...scene, recordingChunk: true }), false);
 });
+
+test("a linked voice can share the screen clip while the camera keeps its original microphone", () => {
+  let p = edit(createProject("Linked voice"), {type:"import", takeId:"talk", assets:media("talk", 3)});
+  p = edit(p, {type:"import", assets:[{id:"voice", kind:"audio", hasAudio:true, name:"voice.wav", path:"media/voice.wav", duration:ticks(3)}]});
+  const id = (track:string) => p.clips.find(c=>c.trackId===track)!.id;
+  const voice = id("audio"), screen = id("video");
+  p = edit(p, {type:"patch", id:voice, value:{start:0}});
+  assert.equal(recordingAudio(p).folded.has(voice), false);
+  const before = audioRuns(p);
+  p = edit(p, {type:"link", ids:[screen,voice], linked:true});
+  const linked = recordingAudio(p);
+  assert.equal(linked.byPicture.get(screen)?.id, voice);
+  assert.equal(linked.owner.get(voice), screen);
+  assert.equal(linked.byPicture.get(id("camera"))?.id, id("microphone"));
+  assert.ok(linked.folded.has(voice));
+  assert.deepEqual(audioRuns(p), before);
+  const audio = p.clips.find(c=>c.id===voice)!;
+  const extra = (props: Partial<typeof audio>) => recordingAudio({...p, clips:p.clips.map(c=>c.id===voice?{...c,...props}:c)});
+  assert.equal(extra({duration:ticks(2.9)}).folded.has(voice),true);
+  assert.equal(extra({duration:ticks(3.1)}).folded.has(voice),false);
+  assert.equal(extra({speed:2}).folded.has(voice),false);
+  assert.equal(recordingAudio({...p, clips:[...p.clips,{...audio,id:"second"}]}).folded.has(voice),false);
+  p = edit(p, {type:"separateAudio", id:screen, sourceId:voice});
+  assert.equal(recordingAudio(p).folded.has(voice), false);
+  assert.deepEqual(audioRuns(p),before);
+});

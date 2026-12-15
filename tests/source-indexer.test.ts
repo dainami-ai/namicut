@@ -118,7 +118,12 @@ test("source indexer: an old index folder that can't be deleted never blocks a r
 test("source indexer: sound is transcribed when there is some; a failure leaves a note, not a failed index", async (t) => {
   const dir = await folder(t), file = await clip(dir);
   const words = [{ start: 1 * S, end: 1.4 * S, text: "hello" }, { start: 1.5 * S, end: 2 * S, text: "there" }];
-  let ix = new SourceIndexer({ ffmpeg: binary("ffmpeg"), text: fakeText().make, speech: async () => ({ words }) });
+  let ix = new SourceIndexer({ ffmpeg: binary("ffmpeg"), text: fakeText().make, speech: async job => {
+    assert.equal(job.directory,dir);
+    assert.equal(job.asset.id,"s");
+    assert.equal(job.file,file);
+    return {words};
+  } });
   ix.enqueue({ projectId: "p", directory: dir, asset: asset("s", { hasAudio: true }), file });
   await waitFor(ix, "p", "s", ["ready"]);
   assert.deepEqual((await ix.read(dir, "s"))!.speech, words);

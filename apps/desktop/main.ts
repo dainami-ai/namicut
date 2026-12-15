@@ -24,7 +24,7 @@ import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, p
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
-import { CaptureSetup, startExclusive } from "./capture-start";
+import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
@@ -114,7 +114,6 @@ import {
   downloadModel,
   cancelTranscription,
   transcribeLocal,
-  repairTranscriptTiming,
   transcriptionBusy,
   installedModel,
 } from "./transcription";
@@ -189,11 +188,11 @@ import {
 import { verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
 
-import { waveform } from "../../packages/project-core/waveform";
+import { speechLanguages, speechSources, type SpeechPreferences } from "../../packages/project-core/speech-policy";
+import { waveform, waveformWindow } from "../../packages/project-core/waveform";
 import {
   TranscriptionQueue,
   takeSpeechAssets,
-  cameraImportSpeechAssets,
 } from "./transcription-queue";
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { speechMatch } from "../../packages/project-core/replace-media";
@@ -284,20 +283,26 @@ const store = new ProjectStore();
 // Layout redesign: new projects start on the default premium wallpaper.
 setNewProjectSetup((directory, p) => addDefaultWallpaper(path.join(__dirname, "wallpapers"), directory, p));
 const agents = new AgentSessions();
+let previewPlaying = false;
 /** Recording index for Materials: frames, on-screen text (native helper) and speech, one file at a time. */
 const indexer = new SourceIndexer({
   ffmpeg: binary("ffmpeg"),
   text: () => new ScreenText(helper()),
-  speech: async (file, notify, signal) => {
+  speech: async ({file,directory,projectId,asset}, notify, signal) => {
     // One transcription at a time in NamiCut: wait for the film's (or the editor's) to finish.
-    while (transcriptionBusy()) {
+    while (capturing || previewPlaying || transcriptionBusy()) {
       signal.throwIfAborted();
       await new Promise((r) => setTimeout(r, 2000));
     }
-    const model = await installedModel();
+    const prefs = await readTranscriptionPrefs();
+    if (!prefs.autoTranscribe) throw Error("Automatic transcription is off");
+    const model = await installedModel(prefs.model,prefs.language);
     if (!model) throw new Error("no transcription model installed (download one in the editor's Transcript panel)");
-    const cache = path.join(path.dirname(path.dirname(file)), ".cache");
-    const result = await transcribeLocal(file, model, cache, (m) => { const pct = /(\d+)%/.exec(m); if (pct) notify(Number(pct[1])); });
+    const state = await speechState(projectId);
+    if (state.excluded.includes(asset.id) || state.errors[asset.id]) throw Error("Speech skipped for this source");
+    // Linked media can live outside the project. Always cache in the project.
+    const cache = path.join(directory, ".cache");
+    const result = await transcribeLocal(file, model, cache, (m) => { const pct = /(\d+)%/.exec(m); if (pct) notify(Number(pct[1])); }, {language:prefs.language,signal,cpu:exportJobs.hasActive()});
     return { words: result.words.map((w: any) => ({ start: ticks(w.start), end: ticks(w.end), text: String(w.text).trim() })).filter((w: any) => w.text) };
   },
 });
@@ -307,69 +312,102 @@ async function viewFor(projectId: string) {
   return store.sessions.some((s) => s.id === projectId) ? store.view(projectId) : store.load(projectId);
 }
 const transcriptionPrefsFile = () => path.join(app.getPath("userData"), "transcription-prefs.json");
-async function readTranscriptionPrefs(): Promise<{ autoTranscribe: boolean }> {
-  try {
-    const raw = JSON.parse(await fs.readFile(transcriptionPrefsFile(), "utf8"));
-    return { autoTranscribe: raw?.autoTranscribe !== false };
-  } catch {
-    return { autoTranscribe: true };
-  }
+async function readTranscriptionPrefs(): Promise<SpeechPreferences & { configured:boolean }> {
+  const raw = await fs.readFile(transcriptionPrefsFile(),"utf8").then(s=>JSON.parse(s)).catch(()=>null);
+  return { autoTranscribe:raw?.autoTranscribe !== false, model:raw?.model || "auto",
+    language:raw?.language || "en", configured:!!raw?.model };
 }
-async function writeTranscriptionPrefs(next: { autoTranscribe: boolean }) {
-  const value = { autoTranscribe: next.autoTranscribe !== false };
-  await atomic(transcriptionPrefsFile(), value);
-  emit({ type: "transcriptionPrefs", prefs: value });
+let prefsTail = Promise.resolve();
+function writeTranscriptionPrefs(next: Partial<SpeechPreferences>) {
+  const write = prefsTail.then(async () => {
+    const old = await readTranscriptionPrefs();
+    const language = next.language ?? old.language, model = next.model ?? old.model;
+    if (!Object.hasOwn(speechLanguages,language) || (model !== "auto" &&
+        !(await modelStatus()).models.some(m=>m.id===model)) || (language !== "en" && model.endsWith(".en")))
+      throw Error("Choose a model compatible with the selected language.");
+    const value = { language, model, autoTranscribe:next.autoTranscribe ?? old.autoTranscribe };
+    await atomic(transcriptionPrefsFile(), value);
+    emit({ type: "transcriptionPrefs", prefs: value });
+    return value;
+  });
+  prefsTail = write.then(()=>{},()=>{});
+  return write;
+}
+
+// Persist only IDs and status, never transcript content. Reopen interrupted jobs
+// as explicit retries, so opening an old project cannot start background work.
+type SpeechState = { excluded:string[]; errors:Record<string,string>; pending:string[] };
+const speechStates = new Map<string,Promise<SpeechState>>();
+const speechFile = (id:string) => path.join(app.getPath("userData"),"speech-status",createHash("sha256").update(id).digest("hex")+".json");
+function speechState(id:string) {
+  let value = speechStates.get(id);
+  if (!value) {
+    value = fs.readFile(speechFile(id),"utf8").then(text=>JSON.parse(text) as SpeechState)
+      .catch(():SpeechState=>({excluded:[],errors:{},pending:[]}))
+      .then(state=>{
+        for (const asset of state.pending) state.errors[asset] = "Interrupted";
+        state.pending = [];
+        transcriptionQueue.restoreErrors(id,state.errors);
+        return state;
+      });
+    speechStates.set(id,value);
+  }
   return value;
+}
+let journalTail = Promise.resolve();
+function saveSpeechState(id:string,state:SpeechState) {
+  const snapshot = structuredClone(state);
+  journalTail = journalTail.then(()=>atomic(speechFile(id),snapshot)).catch(e=>console.warn("Speech status",e));
+  return journalTail;
 }
 const transcriptionQueue = new TranscriptionQueue({
   viewFor,
-  resolveModel: async (preferred, strict) => {
-    if (strict && preferred) {
-      const ready = (await modelStatus()).models.find((m) => m.id === preferred && m.ready);
-      return ready ? ready.id : null;
-    }
-    return installedModel(preferred);
+  resolveModel: async preferred => {
+    const prefs = await readTranscriptionPrefs();
+    return installedModel(preferred ?? prefs.model,prefs.language);
   },
-  transcribe: transcribeLocal,
-  cancelCurrent: cancelTranscription,
-  emit: (e) => emit(e),
+  blocked: () => capturing || previewPlaying || transcriptionBusy(),
+  deferCommit: id => (capturing && id === captureProject) || !!store.sessions.find(s=>s.id===id)?.busy,
+  transcribe: (file,model,cache,notify,options) =>
+    transcribeLocal(file,model,cache,notify,{...options,cpu:exportJobs.hasActive()}),
+  emit: (e:any) => {
+    emit(e);
+    if (!e.projectId) return;
+    void speechState(e.projectId).then(state=>{
+      const q = e.queue as ReturnType<TranscriptionQueue["status"]>;
+      const pending = [...(q.active ? [q.active.assetId] : []),...q.queued.map(x=>x.assetId)];
+      if (JSON.stringify([pending,q.errors]) === JSON.stringify([state.pending,state.errors])) return;
+      Object.assign(state,{pending,errors:q.errors});
+      return saveSpeechState(e.projectId,state);
+    });
+  },
   onCommit: (projectId) => {
     if (store.project?.id === projectId) store.onChange();
   },
 });
 async function maybeAutoTranscribe(projectId: string, assetIds: string[]) {
   if (!assetIds.length) return;
-  const prefs = await readTranscriptionPrefs();
-  if (!prefs.autoTranscribe) return;
-  await transcriptionQueue.enqueue(projectId, assetIds, { onlyMissing: true, auto: true }).catch(() => {});
+  try {
+    const prefs = await readTranscriptionPrefs();
+    if (!prefs.autoTranscribe) return;
+    const state = await speechState(projectId);
+    const eligible = assetIds.filter(id=>!state.excluded.includes(id) && !state.errors[id]);
+    if (eligible.length) await transcriptionQueue.enqueue(projectId,eligible,{
+      onlyMissing:true,auto:true,modelId:prefs.model,language:prefs.language,
+    });
+  } catch(e) { emit({type:"error",message:String(e)}); }
 }
 /** Local transcription of one asset, committed as one undo step (the editor's Transcribe and the film card). */
 async function transcribeAsset(view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void, strict = false) {
   if (!view.project) throw new Error("Open a project");
-  // The editor's Transcribe uses exactly the model picked there; the Page card takes the best one installed.
-  const model = strict ? modelId : await installedModel(modelId);
-  if (!model) throw new Error("No transcription model yet. Download one in the editor's Transcript panel.");
-  const id = view.project.id, file = await view.assetPath(assetId), revision = view.project.revision;
-  await job(view, "Transcribing locally…", async () => {
-    const entries = await transcribeLocal(file, model, path.join(view.directory, ".cache"), (message) => {
-      view.busy = message;
-      view.onChange();
-      notify(message);
-    });
-    if (view.project?.id !== id) throw new Error("Project changed");
-    await view.commit(
-      {
-        type: "transcript",
-        assetId,
-        analysis: entries.analysis,
-        words: entries.words.map((w: any) => ({
-          id: uid(), assetId, text: w.text, start: ticks(w.start), end: ticks(w.end), timingUncertain: w.timingUncertain,
-        })),
-      },
-      // The editor keeps its old rule (no edits while transcribing); the Page card's long run lands on the current revision.
-      strict ? revision : view.project!.revision,
-    );
+  const id = view.project.id;
+  const prefs = await readTranscriptionPrefs();
+  const state = await speechState(id);
+  if (!strict && (!prefs.autoTranscribe || state.excluded.includes(assetId) || state.errors[assetId])) return;
+  await transcriptionQueue.enqueue(id,[assetId],{
+    modelId:modelId ?? prefs.model, language:prefs.language, onlyMissing:!strict,
   });
+  await transcriptionQueue.waitFor(id,assetId,notify);
 }
 const materials = new MaterialsService({
   viewFor,
@@ -593,6 +631,14 @@ async function showBeside(sessionId: string) {
 // Every change (user or agent) goes into that project's change list, in order.
 store.onSessionChange = (session, change) => {
   if (!change) return;
+  if (change.kind === "commit" && change.command !== "transcript" && change.meta?.author.kind !== "agent") {
+    const previous = session.past.at(-1);
+    if (previous) {
+      const seen = new Set(speechSources(previous));
+      const added = speechSources(session.project).filter(id=>!seen.has(id));
+      if (added.length) void maybeAutoTranscribe(session.id,added);
+    }
+  }
   void session
     .exclusive(() => recordChange(session.directory, change))
     .then(() => emit({ type: "changes", projectId: session.id }))
@@ -1874,34 +1920,14 @@ async function dispatch(
     case "repairTranscript": {
       ensureIdle(store, agent);
       if (!store.project) throw new Error("Open a project");
-      const id = store.project.id,
-        revision = store.project.revision;
-      const words = store.project.transcript.filter(
-        (w) => w.assetId === a.assetId,
-      );
-      const file = await store.assetPath(a.assetId);
-      await job(store, "Checking speech timing…", async () => {
-        const result = await repairTranscriptTiming(
-          file,
-          words,
-          path.join(store.directory, ".cache"),
-          (message) => {
-            store.busy = message;
-            store.onChange();
-          },
-          a.modelId,
-        );
-        if (store.project?.id !== id) throw new Error("Project changed");
-        await store.commit(
-          {
-            type: "transcript",
-            assetId: a.assetId,
-            words: result.words,
-            analysis: result.analysis,
-          },
-          revision,
-        );
+      const id = store.project.id;
+      const prefs = await readTranscriptionPrefs();
+      await speechState(id);
+      const result = await transcriptionQueue.enqueue(id,[a.assetId],{
+        repair:true,modelId:a.modelId ?? prefs.model,language:prefs.language,
       });
+      if (!result.queued) throw Error("Finish transcription for this source first.");
+      await transcriptionQueue.waitFor(id,a.assetId,()=>{});
       return state(store);
     }
     case "models":
@@ -1912,8 +1938,7 @@ async function dispatch(
       return downloadModel(a.id, emit);
     case "transcriptionCancel":
       if (agent) throw new Error("Cancel in the app");
-      transcriptionQueue.cancel(store.project?.id);
-      cancelTranscription();
+      if ((await modelStatus()).progress) cancelTranscription();
       return true;
     case "transcriptionEnqueue": {
       if (agent) throw new Error("Run transcription in the editor");
@@ -1923,16 +1948,19 @@ async function dispatch(
         : typeof a?.assetId === "string" && a.assetId
           ? [a.assetId]
           : [];
-      return transcriptionQueue.enqueue(store.project.id, assetIds, {
-        modelId: typeof a?.modelId === "string" ? a.modelId : undefined,
+      const projectId = store.project.id;
+      const prefs = await readTranscriptionPrefs();
+      await speechState(projectId);
+      return transcriptionQueue.enqueue(projectId, assetIds, {
+        modelId: typeof a?.modelId === "string" ? a.modelId : prefs.model,
+        language:prefs.language,
         onlyMissing: a?.onlyMissing === true,
       });
     }
     case "transcriptionQueueStatus":
       if (agent) throw new Error("Manage transcription in the app");
-      return transcriptionQueue.status(
-        typeof a?.projectId === "string" ? a.projectId : store.project?.id,
-      );
+      if (store.project) await speechState(store.project.id);
+      return transcriptionQueue.status(store.project?.id);
     case "transcriptionQueueCancel":
       if (agent) throw new Error("Cancel in the app");
       transcriptionQueue.cancel(
@@ -1942,8 +1970,17 @@ async function dispatch(
       return transcriptionQueue.status(store.project?.id);
     case "transcriptionPrefs":
       if (agent) throw new Error("Manage preferences in the app");
-      if (typeof a?.autoTranscribe === "boolean") {
-        return writeTranscriptionPrefs({ autoTranscribe: a.autoTranscribe });
+      if (Array.isArray(a?.excluded) && store.project?.id === a.projectId && store.project) {
+        const project = store.project;
+        const status = await speechState(project.id);
+        status.excluded = project.assets.filter(asset=>a.excluded.includes(asset.id)).map(asset=>asset.id);
+        for (const id of status.excluded) transcriptionQueue.cancel(project.id,id);
+        await saveSpeechState(project.id,status);
+        return true;
+      }
+      if (typeof a?.autoTranscribe === "boolean" || typeof a?.model === "string" || typeof a?.language === "string") {
+        return writeTranscriptionPrefs({ autoTranscribe: typeof a.autoTranscribe === "boolean" ? a.autoTranscribe : undefined,
+          model:typeof a.model === "string" ? a.model : undefined,language:typeof a.language === "string" ? a.language : undefined });
       }
       return readTranscriptionPrefs();
     case "layouts": {
@@ -2090,7 +2127,11 @@ async function dispatch(
       ensureIdle(store, agent);
       previewRequest++;
       await stopPreview();
-      const sources = await captureSetup.run(async () => JSON.parse(await run(helper(), ["sources", "--request-screen"])));
+      const sources = await captureSetup.run(async () => {
+        ensureIdle(store);
+        return JSON.parse(await run(helper(), ["sources", "--request-screen"]));
+      });
+      if (!sources.screenDenied && sources.desktopError) throw new Error(sources.desktopError);
       if (sources.screenDenied) return { screenDenied: true };
       const sizesFile = path.join(app.getPath("userData"), "area-sizes.json");
       return pickDesktop(
@@ -2109,7 +2150,8 @@ async function dispatch(
     case "previewPlaying":
       // Copy-making waits while the preview plays, so playback keeps the Mac's video engine to itself.
       if (agent) throw new Error("Preview is controlled in the app");
-      previews.pause("playing", a.playing === true);
+      previewPlaying = a.playing === true;
+      previews.pause("playing", previewPlaying);
       return true;
     case "previewQuality":
       // Full cancels copy work (the running copy is stopped and thrown away); Fast starts or resumes it.
@@ -2147,11 +2189,7 @@ async function dispatch(
       const asset = store.project?.assets.find((v) => v.id === a.assetId);
       if (!asset?.hasAudio) return [];
       const directory = store.directory;
-      return waveform(
-        await store.assetPath(asset.id),
-        directory,
-        asset.duration,
-      );
+      return waveformWindow(await store.assetPath(asset.id), directory, asset.duration, a.range);
     }
     case "previewAck":
       if (agent) throw new Error("Preview is controlled in the app");
@@ -2170,13 +2208,15 @@ async function dispatch(
       return true;
     case "preview": {
       if (agent) throw new Error("Preview is controlled in the app");
+      // A delayed preview effect can arrive after a new Start has claimed the helper.
+      if (capturing) return false;
       ensureIdle(store, agent);
       const fps = captureFrameRate(a.fps);
       const request = ++previewRequest;
       previewSession = String(a.sessionId || "");
       await stopPreview();
       return captureSetup.run(async () => {
-        if (request !== previewRequest) return false;
+        if (request !== previewRequest || capturing) return false;
         const generation = previewGeneration;
         const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
         preview = child;
@@ -2194,6 +2234,7 @@ async function dispatch(
             const event = JSON.parse(line);
             if (event.event === "sources") { sourceReply?.(event.sources); return; }
             if (event.event === "preview-ready") started();
+            if (event.event === "preview-stopped") { failed = true; started(); }
             if (event.event === "error") {
               failed = true;
               console.warn("NAMI_PREVIEW_ERROR", event.message);
@@ -2620,7 +2661,6 @@ async function dispatch(
         const addedIds = store.project.assets.map((x) => x.id).filter((id) => !beforeIds.has(id));
         // Imported media is a Material (agents' files too, with their name in Details).
         await materials.addImported(store, addedIds, agent ? ctx.client || "Agent" : "user").catch((e) => console.warn("[materials] import", e));
-        if (!agent) void maybeAutoTranscribe(store.project.id, cameraImportSpeechAssets(store.project, addedIds));
       }
       return state(store);
     }
@@ -2910,7 +2950,7 @@ async function dispatch(
       const sceneLabel = quick ? materialLabel : askedLabel;
       const label = typeof sceneLabel === "string" ? sceneLabel.slice(0, 120) : "";
       const control = (action: string) => {
-        if (capture === child)
+        if (capture === child && child.stdin.writable)
           child.stdin.write(JSON.stringify({ action }) + "\n");
       };
       const displays = screen.getAllDisplays();
@@ -2948,6 +2988,7 @@ async function dispatch(
       lines.on("line", (line) => {
         void (async () => {
           try {
+            if (capture !== child || stopped) return;
             const e = JSON.parse(line);
             // The camera box's frames go only to the box.
             if (e.event === "frame") { if (e.channel === "box") cameraBoxFrame(e); return; }
@@ -2961,17 +3002,23 @@ async function dispatch(
             }
             if (e.event === "recording") recordingStarted = true;
             if (e.event === "stopped") {
-              if (stopped) return;
               stopped = true;
+              const drained = retireFinalized(child);
               closeRecorderBar();
               win.restore();
               win.show();
               win.focus();
-              capturing = false; updates.refresh();
-              capture = null;
+              await drained;
+              if (capture !== child) return;
+              const release = () => {
+                capturing = false;
+                updates.refresh();
+                capture = null;
+              };
               const take = captureImport(Array.isArray(e.files) ? e.files : [], e.screenFPS);
               const files = take.names;
               if (!files.length) {
+                release();
                 store.onChange();
                 if (recordingStarted && !captureFailed) throw new Error("No recorded frames were saved");
                 return;
@@ -2980,6 +3027,7 @@ async function dispatch(
                 if (recording.project?.id !== recordingProjectId)
                   throw new Error("Recording saved, but project changed. Add it from the recordings folder.");
                 const before = new Set(recording.project!.assets.map((x) => x.id));
+                release();
                 await job(recording, "Saving recording…", () =>
                   recording.importFiles(files.map((name) => path.join(captureDirectory, name)), captureRevision,
                     { insert: false, recordedMaterial: true, offsets: take.offsets, durations: take.durations, trusted: true }));
@@ -3007,6 +3055,7 @@ async function dispatch(
                 throw new Error(
                   "Recording saved, but project changed. Import it from the recordings folder.",
                 );
+              release();
               await job(recording, "Saving take…", () =>
                   recording.importFiles(
                     files.map((name) => path.join(captureDirectory, name)),
@@ -3041,21 +3090,25 @@ async function dispatch(
               });
             }
           } catch (e) {
-            emit({ type: "error", message: String(e) });
+            if (stopped && capture === child) {
+              capture = null;
+              capturing = false;
+              updates.refresh();
+              store.onChange();
+            }
+            emit({ type: "error", message: String(e) + (stopped ? " Files remain in the project's recordings folder." : "") });
           }
         })();
       });
       child.on("error", (e) => {
-        closeRecorderBar();
-        win.restore();
-        win.show();
-        capturing = false; updates.refresh();
-        capture = null;
-        store.onChange();
+        if (capture !== child || stopped) return;
+        captureFailed = true;
         emit({ type: "error", message: e.message });
       });
-      child.on("exit", (code) => {
-        if (capture === child) {
+      // "exit" may precede the final stdout line. The manifest path above
+      // owns the session until close, even when macOS initiated the stop.
+      child.on("close", (code) => {
+        if (capture === child && !stopped) {
           closeRecorderBar();
           win.restore();
           win.show();
@@ -3087,7 +3140,7 @@ async function dispatch(
       return state(store);
     }
     case "captureControl":
-      if (agent || !capture || !["pause", "resume", "stop"].includes(a.action))
+      if (agent || !capture?.stdin.writable || !["pause", "resume", "stop"].includes(a.action))
         throw new Error("No active recording");
       capture.stdin.write(JSON.stringify({ action: a.action }) + "\n");
       return state(store);
@@ -3310,7 +3363,7 @@ async function dispatch(
     case "transcribe": {
       if (agent) throw new Error("Run transcription in the editor");
       if (!store.project) throw new Error("Open a project");
-      await transcribeAsset(store, a.assetId, a.modelId || "small", () => {}, true);
+      await transcribeAsset(store, a.assetId, a.modelId, () => {}, true);
       return state(store);
     }
     case "reveal":

@@ -16,7 +16,8 @@ Detailed feature notes, limits and history for people working on the code. The s
 - Native live screen/window and optional camera preview before capture, microphone level display,
   and drag-to-select regions on the desktop. Preview streams do not write recording files.
 - Resizable media, inspector and timeline panels with retained sizes and neutral charcoal styling.
-- Measured source-audio waveforms cached locally; visible waveforms follow each clip's source range.
+- Local waveform caches contain min/max peaks from the first audio stream at 48 kHz. Each level has an exact sample stride. The editor requests visible tiles against source time and applies the clip envelope. Media replacement uses a separate uniform grid. Old peak caches are ignored.
+- The recording helper finalizes once on stop, including a stop in macOS. The parent drains the child before the next preview. Screen sharing stays paused after an intentional system stop until Resume preview.
 - Trim gestures clamp at source limits before preview and commit. Core validation remains strict.
 - Real sandboxed template previews, editable instances and Save as template into a selected folder.
 
@@ -96,7 +97,9 @@ network calls, randomness or autonomous animation. Source and parameters are pin
 
 ## Transcription
 
-In Transcript, open Transcribe and select a Whisper model by name. Download it once, then transcribe offline. Multilingual Whisper small is the initial default; a saved choice is retained.
+Open Transcript → Speech settings. Auto prefers an installed Small English for English and a multilingual model for other languages or detection. Large v3 Turbo is an optional local download. Page, the editor and Materials share the same preference. Changing language never installs a model.
+When automatic transcription is enabled, new audible timeline sources and saved takes enter the local queue. Use Transcribe or Details → Transcribe missing speech to backfill projects. All sources filters the reader. Details shows individual jobs, retries and explicit Skip and Include actions. Settings → Transcription controls language, model and automatic transcription. The transcript menu toggles headings and timestamps. Paragraph groups by occurrence and pauses. Clips shows separate edited occurrences with timeline times. Timing repair preserves corrected wording. Explicit re-transcription replaces words as one undoable edit.
+
 English and multilingual Whisper options are separate choices. Downloads show progress, support
 cancellation and verify pinned size/SHA-256 before becoming ready. Audio never goes to a transcription
 service. Models live in macOS Application Support/Nami Editor/models/whisper, shared by all projects.
@@ -259,7 +262,7 @@ Create linear or radial gradients with 2–16 colour stops, stop positions, angl
 
 Installed Mac still wallpapers and custom PNG/JPEG/WebP/HEIC images are copied into projects. Remote Apple catalogue/download choices have been removed; Apple's artwork is not bundled. Dynamic wallpapers are used as stills. Saved layouts live in `.nami-editor/layouts.json`; their images and all four wallpaper variants are copied into `.nami-editor/layout-assets/` for reuse across videos. Asset provenance and the distribution manifest are in `assets/wallpapers/`. Normal builds require no generation account or private source-art folder.
 
-Transcription uses bundled local Silero VAD to distinguish speech from background noise, then whisper.cpp word timestamps within speech. Check speech timing runs a new acoustic pass using an installed Whisper model and aligns it to existing words, preserving corrections and IDs. Unmatched words are marked uncertain and are not played as confident captions. Source-time pauses and word ends drive the same preview/export intervals. Generated caption timing follows repaired words; manually edited cues are not rebuilt implicitly. New captions default to one word at a time, with optional groups of three or five. Speech and word boundary estimation is approximate: very soft speech, music/overlap and recognition errors still need review. Large sources exceeding the alignment bound require splitting into shorter sources. No audio is uploaded. The MIT Silero model is versioned and hash-checked with its license in native/transcription/models; npm run build:transcription bundles both local executables, libraries and the model.
+Transcription uses bundled local Silero VAD to distinguish speech from background noise, then whisper.cpp word timestamps within speech. Check word timing runs a new acoustic pass using an installed Whisper model and aligns it to existing words, preserving corrections and IDs. Unmatched words are marked uncertain and are not played as confident captions. Source-time pauses and word ends drive the same preview/export intervals. Generated caption timing follows repaired words; manually edited cues are not rebuilt implicitly. New captions default to one word at a time, with optional groups of three or five. Speech and word boundary estimation is approximate: very soft speech, music/overlap and recognition errors still need review. Large timing checks partition on unique five-word matches. Ambiguous sections retain their previous timing and are marked for review. No audio is uploaded. The MIT Silero model is versioned and hash-checked with its license in native/transcription/models; npm run build:transcription bundles both local executables, libraries and the model.
 
 Development review can use NAMI_USER_DATA pointing to a separate app profile together with --workspace pointing to disposable media. This keeps model settings, connection metadata and app preferences separate from the normal app.
 

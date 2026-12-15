@@ -1,13 +1,86 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Project, Command } from "../../../packages/project-core/index";
 import { TranscriptWords, type TranscriptRange } from "./transcript-panel";
+import type { useTranscriptionState } from "./transcription-ui";
 import {
-  SpeechTimingCheck,
-  TranscriptionTools,
-  type useTranscriptionState,
-} from "./transcription-ui";
+  projectStatus,
+  sourceStatus,
+  statusLabels,
+  transcriptSources,
+  type SourceStatus,
+} from "./transcript-status";
 import { CaptionTools } from "./caption-tools";
 import { LiveTime, type PlaybackClock } from "./playback-clock";
+
+type Menu = "view" | "more" | "sources" | "captions" | "details";
+type Action = "timing" | "redo" | "import" | "skip";
+
+const paths = {
+  paragraph: "M3 5h18M3 12h18M3 19h10",
+  clips: "M3 4h18v6H3zM3 14h18v6H3z",
+  timing: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
+  redo: "M4 4v6h6M4 10a8 8 0 1 1 1 7",
+  import: "M12 3v12M7 10l5 5 5-5M4 15v5h16v-5",
+  settings:
+    "M10 2h4l.7 2.6 2.3 1.3 2.6-.7 2 3.5-1.9 2v2.6l1.9 2-2 3.5-2.6-.7-2.3 1.3L14 22h-4l-.7-2.6L7 18.1l-2.6.7-2-3.5 1.9-2v-2.6l-1.9-2 2-3.5 2.6.7 2.3-1.3ZM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+};
+function SymbolIcon({ name }: { name: keyof typeof paths }) {
+  return (
+    <svg
+      className="reader-action-icon"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+function Chevron({ up = false }: { up?: boolean }) {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      aria-hidden="true"
+    >
+      <path d={up ? "m2 8 4-4 4 4" : "m2 4 4 4 4-4"} />
+    </svg>
+  );
+}
+function stamp(us: number) {
+  const t = Math.floor(us / 1e6);
+  return [Math.floor(t / 60), t % 60].map((v) => String(v).padStart(2, "0")).join(":");
+}
+const actions = {
+  timing: [
+    "Check word timing?",
+    "Align words with the audio. Your spelling corrections stay in place.",
+    "Check timing",
+  ],
+  redo: [
+    "Re-transcribe audio?",
+    "New words will replace the selected transcripts and corrections. You can undo each replacement.",
+    "Re-transcribe",
+  ],
+  import: [
+    "Import transcript",
+    "Select a source for the word-timed JSON file. Import replaces its words. You can undo it.",
+    "Choose JSON file…",
+  ],
+  skip: [
+    "Skip source?",
+    "Hide this source and skip automatic transcription. Keep its words and include it again from Details.",
+    "Skip source",
+  ],
+};
 
 export function TranscriptSidebar({
   project,
@@ -26,6 +99,9 @@ export function TranscriptSidebar({
   onRangeSelect,
   timelineRange,
   transcription,
+  openSettings,
+  redoSource,
+  clearRedo,
 }: {
   project: Project | null;
   clock: PlaybackClock;
@@ -42,12 +118,15 @@ export function TranscriptSidebar({
   onPausePlayback: () => void;
   onRangeSelect: (r: TranscriptRange | null) => void;
   timelineRange: TranscriptRange | null;
+  openSettings: () => void;
+  redoSource?: string;
+  clearRedo: () => void;
   transcription: ReturnType<typeof useTranscriptionState>;
 }) {
-  const [excluded, setExcluded] = useState<string[]>([]);
+  const { excluded, toggleSource } = transcription;
   const [formatting, setFormatting] = useState(false);
   const root = useRef<HTMLElement>(null);
-  const transcribeDetails = useRef<HTMLDetailsElement>(null);
+
   const latestEdit = useRef(edit),
     projectId = useRef(project?.id),
     editTail = useRef<Promise<any>>(Promise.resolve());
@@ -63,211 +142,241 @@ export function TranscriptSidebar({
     return result;
   }
 
-  const sources =
-    project?.assets.filter(
-      (a) =>
-        a.hasAudio &&
-        (project.clips.some((c) => c.assetId === a.id) ||
-          project.removedMedia?.some((r) =>
-            r.clips.some((c) => c.assetId === a.id),
-          )),
-    ) || [];
-  const assetIds = sources.filter((a) => !excluded.includes(a.id)).map((a) => a.id);
-
-  // Speech-eligible active timeline clips missing a transcript:
-  // camera lane clips with audio (or video/audio lane clips when no camera lane exists).
-  // Never count deleted/removedMedia clips, muted clips, or B-roll/SFX overlays.
-  const transcribedSet = new Set((project?.transcript ?? []).map((w) => w.assetId));
-  const activeClips = (project?.clips ?? []).filter(
-    (c) =>
-      c.sourceStream !== "picture" && c.assetId &&
-      assetIds.includes(c.assetId) &&
-      !c.muted &&
-      c.volume !== 0 &&
-      !project?.tracks.find((t) => t.id === c.trackId)?.muted,
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [action, setAction] = useState<Action | null>(null);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [filter, setFilter] = useState("");
+  const [clipsView, setClipsView] = useState(false);
+  const [headings, setHeadings] = useState(() => localStorage.getItem("transcriptHeadings") !== "off");
+  const [checking, setChecking] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { queue, modelReady } = transcription;
+  const sources = useMemo(() => (project ? transcriptSources(project) : []), [project]);
+  const rows = sources.map((a) => ({ ...a, status: sourceStatus(a, queue, excluded, modelReady) }));
+  const primary = rows.filter(
+    (a) =>
+      a.eligible || a.transcribed || a.status === "working" || a.status === "queued" || a.status === "failed",
   );
-  const hasCameraSpeech = activeClips.some((c) => c.trackId === "camera");
-  const speechAssetSet = new Set(
-    activeClips
-      .filter((c) =>
-        hasCameraSpeech
-          ? c.trackId === "camera"
-          : c.trackId === "video" || c.trackId === "audio",
-      )
-      .map((c) => c.assetId!),
-  );
-  const speechIds = [...speechAssetSet];
-  const missingIds = speechIds.filter((id) => {
-    if (transcribedSet.has(id)) return false;
-    const isActive = transcription.queue.active?.assetId === id;
-    const isQueued = transcription.queue.queued.some((q) => q.assetId === id);
-    return !isActive && !isQueued;
-  });
-  const speechSources = sources.filter(
-    (a) => speechAssetSet.has(a.id) || transcribedSet.has(a.id),
-  );
-  const otherSources = sources.filter(
-    (a) => !speechAssetSet.has(a.id) && !transcribedSet.has(a.id),
-  );
-  const renderSourceRow = (a: (typeof sources)[number], isSpeech: boolean) => {
-    const count = wordCounts.get(a.id) ?? 0;
-    const isRunning = activeJob?.assetId === a.id;
-    const isQueued =
-      !isRunning && transcription.queue.queued.some((q) => q.assetId === a.id);
-    const shortName = a.name.replace(/\.[^.]+$/, "");
-    return (
-      <div key={a.id} className="transcript-source-row">
-        <label className="transcript-check">
-          <input
-            type="checkbox"
-            checked={!excluded.includes(a.id)}
-            disabled={!excluded.includes(a.id) && assetIds.length === 1}
-            onChange={(e) => {
-              const value = e.target.checked
-                ? excluded.filter((id) => id !== a.id)
-                : [...excluded, a.id];
-              setExcluded(value);
-              localStorage.setItem(
-                "transcriptSources:" + project?.id,
-                JSON.stringify(value),
-              );
-              onSelect([]);
-              onRangeSelect(null);
-            }}
-          />
-          <span className="transcript-source-name" title={a.name}>
-            {shortName}
-          </span>
-        </label>
-        {(isRunning || isQueued || count > 0 || isSpeech) && (
-          <span
-            className={
-              "transcript-source-status " +
-              (isRunning || isQueued || count > 0 ? "ok" : "miss")
-            }
-          >
-            {isRunning
-              ? `${activeJob?.percent ?? 0}%`
-              : isQueued
-                ? "Queued"
-                : count > 0
-                  ? `${count}w`
-                  : "None"}
-          </span>
-        )}
-        {!isRunning && !isQueued && (
-          <button
-            className="transcript-source-btn"
-            title={
-              count > 0
-                ? `Re-transcribe ${shortName}`
-                : `Transcribe ${shortName}`
-            }
-            onClick={() => {
-              if (!transcription.modelReady) {
-                if (transcribeDetails.current)
-                  transcribeDetails.current.open = true;
-                return;
-              }
-              void transcription.enqueue([a.id], { onlyMissing: false });
-            }}
-          >
-            {count > 0 ? "Redo" : "Transcribe"}
-          </button>
-        )}
-      </div>
-    );
-  };
-
+  const other = rows.filter((a) => !primary.includes(a));
+  const choice = rows.find((a) => a.id === filter);
+  const visible = (choice ? [choice] : primary).filter((a) => !excluded.includes(a.id));
+  const assetIds = visible.map((a) => a.id);
+  const count = visible.reduce((n, a) => n + a.count, 0);
+  const scope = choice?.name || "All sources";
+  const status = projectStatus(rows.map((a) => a.status));
+  const missing = rows.filter((a) => a.status === "missing");
+  const active = queue.active;
+  const progress = active?.percent;
+  const working = !!active || !!queue.queued.length || checking;
+  const statusText = checking
+    ? "Checking timing"
+    : status === "working" && progress != null
+      ? `Transcribing · ${progress}%`
+      : status === "missing"
+        ? missing.length + " to transcribe"
+        : status
+          ? statusLabels[status]
+          : "No timeline audio";
+  const canSelect = (a: (typeof rows)[number], mode: Action) =>
+    mode === "skip" || (a.status !== "skipped" && a.start != null && (mode !== "timing" || a.count > 0));
+  function closeMenu(restore = false) {
+    if (restore) root.current?.querySelector<HTMLButtonElement>(`[data-popup="${menu}"]`)?.focus();
+    setMenu(null);
+  }
   useEffect(() => {
-    let saved: string[] = [];
-    try {
-      const value = JSON.parse(
-        localStorage.getItem("transcriptSources:" + project?.id) || "[]",
-      );
-      if (Array.isArray(value) && value.every((x) => typeof x === "string"))
-        saved = value;
-    } catch {}
-    setExcluded(sources.every((a) => saved.includes(a.id)) ? [] : saved);
-    setFormatting(false);
-  }, [project?.id]);
-
+    if (!menu) return;
+    function outside(e: MouseEvent) {
+      const target = e.target as HTMLElement;
+      if (!root.current?.contains(target) || !target.closest(".reader-menu,[data-popup]")) setMenu(null);
+    }
+    document.addEventListener("mousedown", outside);
+    return () => document.removeEventListener("mousedown", outside);
+  }, [menu]);
+  useEffect(() => {
+    if (action) dialog.current?.showModal();
+  }, [action]);
+  useEffect(() => {
+    if (redoSource) {
+      if (rows.some((a) => a.id === redoSource)) begin("redo", redoSource);
+      clearRedo();
+    }
+  }, [redoSource]);
+  useEffect(() => {
+    if (filter && !choice) setFilter("");
+  }, [filter, choice]);
   function changeFormatting(value: boolean) {
     if (value) onPausePlayback();
     setFormatting(value);
   }
-
-  useEffect(() => {
-    const close = (e: MouseEvent) => {
-      for (const d of root.current?.querySelectorAll<HTMLDetailsElement>(
-        "details[open]",
-      ) || [])
-        if (!d.contains(e.target as Node)) d.open = false;
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape")
-        for (const d of root.current?.querySelectorAll<HTMLDetailsElement>(
-          "details[open]",
-        ) || [])
-          d.open = false;
-    };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", key);
-    };
-  }, []);
-
-  const [captionsRequest, setCaptionsRequest] = useState(0);
-  function finishFormatting() {
-    const active = document.activeElement as HTMLElement;
-    if (active?.isContentEditable) active.blur();
-    setFormatting(false);
+  function settings() {
+    closeMenu();
+    openSettings();
   }
-
-  const activeJob = transcription.queue.active;
-  const queuedCount = transcription.queue.queued.length;
-  const wordCounts = new Map<string, number>();
-  for (const w of project?.transcript ?? []) {
-    wordCounts.set(w.assetId, (wordCounts.get(w.assetId) ?? 0) + 1);
+  function begin(mode: Action, id?: string) {
+    closeMenu();
+    if ((mode === "timing" || mode === "redo") && !modelReady) {
+      openSettings();
+      return;
+    }
+    const ids = id
+      ? [id]
+      : visible.filter((a) => canSelect(a, mode) && (mode !== "redo" || a.audible)).map((a) => a.id);
+    setChecked(mode === "import" ? ids.slice(0, 1) : ids);
+    setAction(mode);
+    onPausePlayback();
   }
-
+  async function confirm() {
+    const mode = action;
+    if (!mode || !checked.length || !project) return;
+    setAction(null);
+    if (mode === "skip") {
+      toggleSource(checked[0]);
+      onSelect([]);
+      onRangeSelect(null);
+      return;
+    }
+    if (mode === "import") {
+      await send("transcriptImport", { assetId: checked[0], revision: project.revision });
+      return;
+    }
+    if (mode === "redo") {
+      await transcription.enqueue(checked);
+      return;
+    }
+    setChecking(true);
+    try {
+      for (const assetId of checked) if ((await send("repairTranscript", { assetId })) === null) break;
+    } finally {
+      setChecking(false);
+    }
+  }
+  function start(ids: string[], onlyMissing = true) {
+    closeMenu();
+    if (!modelReady) {
+      openSettings();
+      return;
+    }
+    void transcription.enqueue(ids, { onlyMissing });
+  }
+  function toggle(which: Menu) {
+    return {
+      "data-popup": which,
+      "aria-expanded": menu === which,
+      onClick: (e: React.MouseEvent) => {
+        if (menu === which) {
+          closeMenu();
+          return;
+        }
+        setMenu(which);
+        if (!e.detail)
+          requestAnimationFrame(() =>
+            root.current
+              ?.querySelector<HTMLElement>(".reader-menu :is(button:not(:disabled),select)")
+              ?.focus(),
+          );
+      },
+    };
+  }
+  function choose(id: string) {
+    setFilter(id);
+    onSelect([]);
+    onRangeSelect(null);
+    closeMenu(true);
+  }
+  const mark = (v: boolean) => (v ? <span className="reader-check">✓</span> : null);
+  const detail = (a: (typeof rows)[number]) =>
+    a.status === "ready"
+      ? a.count + " words"
+      : a.status === "failed"
+        ? queue.errors[a.id]
+        : a.status === "working"
+          ? statusText
+          : statusLabels[a.status];
+  function option(a: (typeof rows)[number]) {
+    return (
+      <button key={a.id} title={a.name} onClick={() => choose(a.id)}>
+        <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5">
+          <path d="M2 6v4m3-7v10m3-12v14m3-11v8m3-6v4" />
+        </svg>
+        <span>
+          {a.name}
+          <small>
+            {a.start != null && stamp(a.start) + " · "}
+            {detail(a)}
+          </small>
+        </span>
+        {mark(choice === a)}
+      </button>
+    );
+  }
+  function sourceButton(a: (typeof rows)[number]) {
+    const state = a.status;
+    if (state === "working" || state === "queued")
+      return <button onClick={() => void transcription.cancel(a.id)}>Cancel</button>;
+    if (state === "skipped") return <button onClick={() => toggleSource(a.id)}>Include</button>;
+    if (state === "setup") return <button onClick={settings}>Set up</button>;
+    if (state === "ready") return <button onClick={() => begin("skip", a.id)}>Skip</button>;
+    if (state === "removed" || state === "muted" || state === "empty") return null;
+    return (
+      <button disabled={busy} onClick={() => start([a.id], state === "missing")}>
+        {state === "failed" ? "Retry" : state === "silent" ? "Try anyway" : "Transcribe"}
+      </button>
+    );
+  }
+  function row(a: (typeof rows)[number]) {
+    return (
+      <div className="reader-source" key={a.id}>
+        <i className={"reader-dot " + a.status} />
+        <span title={a.name}>
+          {a.name}
+          <small title={detail(a)}>{detail(a)}</small>
+        </span>
+        {sourceButton(a)}
+      </div>
+    );
+  }
+  const emptyState = projectStatus(visible.map((a) => a.status)) ?? choice?.status ?? status;
+  const showReader =
+    count > 0 ||
+    !!project?.removedMedia?.some(
+      (m) => !m.parentId && m.clips.some((c) => c.assetId && assetIds.includes(c.assetId)),
+    );
+  const pending = visible.filter(
+    (a) => !a.count && ["working", "queued", "failed", "missing", "setup"].includes(a.status),
+  );
+  const visibleMissing = visible.filter((a) => a.status === "missing");
+  const dot = (value?: SourceStatus) => <i className={"reader-dot " + (value || "")} />;
   return (
     <aside
-      className={"library transcript-library" + (collapsed ? " collapsed" : "")}
       ref={root}
+      className={"library transcript-library" + (collapsed ? " collapsed" : "")}
+      onKeyDown={(e) => {
+        if (!menu) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeMenu(true);
+        }
+        if (e.target instanceof HTMLSelectElement || !["ArrowDown", "ArrowUp"].includes(e.key)) return;
+        const items = [
+          ...e.currentTarget.querySelectorAll<HTMLElement>(".reader-menu :is(button:not(:disabled),select)"),
+        ];
+        const i = items.indexOf(document.activeElement as HTMLElement);
+        e.preventDefault();
+        e.stopPropagation();
+        items[(i + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length]?.focus();
+      }}
     >
       <div className="transcript-collapsed-rail">
-        <button
-          aria-label="Open transcript"
-          title="Open transcript (⌘T)"
-          onClick={() => onCollapse(false)}
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            aria-hidden="true"
-          >
-            <rect x="1.5" y="2" width="11" height="10" rx="1.5" />
-            <path d="M8.5 2v10" />
-            <path
-              d="M8.5 2h2.5a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H8.5z"
-              fill="currentColor"
-            />
-          </svg>
+        <button aria-label="Open transcript" onClick={() => onCollapse(false)}>
+          ⇤
         </button>
         <button
           className="transcript-cc"
           aria-label="Create captions"
-          title="Create captions — opens the transcript with the captions menu"
           onClick={() => {
             onCollapse(false);
-            setCaptionsRequest((n) => n + 1);
+            setMenu("captions");
           }}
         >
           CC
@@ -282,180 +391,56 @@ export function TranscriptSidebar({
           <button
             data-format-toggle
             aria-pressed={formatting}
+            disabled={!count || busy}
             title={formatting ? "Finish spacing · Esc" : "Edit transcript spacing"}
-            aria-label={
-              formatting ? "Finish editing spacing" : "Edit transcript spacing"
-            }
-            onClick={() =>
-              formatting ? finishFormatting() : changeFormatting(true)
-            }
+            aria-label={formatting ? "Finish editing spacing" : "Edit transcript spacing"}
+            onClick={() => changeFormatting(!formatting)}
           >
-            {formatting ? "Done" : "✎"}
+            {formatting ? (
+              "Done"
+            ) : (
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+              >
+                <path d="M14 5l5 5M4 20l4.9-1L21 6.9a1.6 1.6 0 0 0 0-2.2L19.3 3a1.6 1.6 0 0 0-2.2 0L5 15.1Z" />
+              </svg>
+            )}
           </button>
+          <button {...toggle("view")}>
+            View <Chevron />
+          </button>
+          <button {...toggle("more")} title="More transcript actions" aria-label="More transcript actions">
+            <i />
+            <i />
+            <i />
+          </button>
+          {expandButton}
           <button
             aria-label="Collapse transcript"
-            title="Collapse to the right"
+            title="Collapse transcript"
             onClick={() => {
-              finishFormatting();
+              setFormatting(false);
               onCollapse(true);
             }}
           >
             ⇥
           </button>
-          {expandButton}
         </div>
-        <div className="transcript-actions">
-          <details
-            className="transcript-popover transcribe-popover"
-            ref={transcribeDetails}
-          >
-            <summary
-              className={missingIds.length > 0 ? "primary" : ""}
-              title={
-                missingIds.length > 0
-                  ? `${missingIds.length} speech clip${missingIds.length > 1 ? "s" : ""} not transcribed yet`
-                  : "Local transcription options"
-              }
-            >
-              <span>
-                {activeJob
-                  ? `Transcribing${activeJob.percent ? ` ${activeJob.percent}%` : "…"}`
-                  : missingIds.length > 0
-                    ? `Transcribe (${missingIds.length})`
-                    : "Transcribe"}
-              </span>
-              <svg
-                className="dd-chevron"
-                width="12"
-                height="12"
-                viewBox="0 0 12 12"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m3 4.5 3 3 3-3" />
-              </svg>
-            </summary>
-            <div className="transcript-popover-body">
-              <TranscriptionTools
-                assetIds={assetIds}
-                speechIds={speechIds}
-                missingIds={missingIds}
-                busy={busy}
-                send={send}
-                state={transcription}
-                onStarted={() => {
-                  if (transcribeDetails.current)
-                    transcribeDetails.current.open = false;
-                }}
-              />
-              {activeJob && (
-                <button
-                  className="transcript-cancel-menu-btn"
-                  onClick={() => {
-                    void transcription.cancel();
-                    if (transcribeDetails.current)
-                      transcribeDetails.current.open = false;
-                  }}
-                >
-                  Cancel transcription
-                </button>
-              )}
-              {assetIds.length === 1 && (
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void send("transcriptImport", {
-                      assetId: assetIds[0],
-                      revision: project?.revision,
-                    })
-                  }
-                >
-                  Import transcript JSON
-                </button>
-              )}
-            </div>
-          </details>
-          <SpeechTimingCheck
-            assetIds={assetIds}
-            missing={sources.some((a) => !a.speech)}
-            busy={busy}
-            send={send}
-          />
+        <div className="reader-tools">
+          <button {...toggle("sources")} title={scope}>
+            <span>{scope}</span>
+            <Chevron />
+          </button>
+          <button {...toggle("captions")}>
+            <span className="reader-cc">CC</span>Captions <Chevron />
+          </button>
         </div>
-        <div className={"transcript-secondary-actions" + (activeJob ? " is-transcribing" : "")}>
-          <details className="transcript-popover transcript-sources">
-            <summary>
-              <span className="transcript-source-label">
-                {assetIds.length === sources.length
-                  ? speechSources.length > 0 && otherSources.length > 0
-                    ? `Speech (${speechSources.length})`
-                    : `All audio${sources.length > 1 ? ` (${sources.length})` : ""}`
-                  : assetIds.length === 1
-                    ? sources
-                        .find((a) => a.id === assetIds[0])
-                        ?.name.replace(/\.[^.]+$/, "")
-                    : "Selected audio"}
-              </span>
-              <svg
-                className="transcript-source-chevron dd-chevron"
-                width="12"
-                height="12"
-                viewBox="0 0 12 12"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m3 4.5 3 3 3-3" />
-              </svg>
-            </summary>
-            <div className="transcript-popover-body transcript-sources-list">
-              {speechSources.map((a) => renderSourceRow(a, true))}
-              {otherSources.length > 0 && (
-                <details
-                  className="transcript-other-audio"
-                  open={speechSources.length === 0}
-                >
-                  <summary>
-                    Other audio &amp; SFX ({otherSources.length})
-                  </summary>
-                  <div className="transcript-other-audio-list">
-                    {otherSources.map((a) => renderSourceRow(a, false))}
-                  </div>
-                </details>
-              )}
-              {!sources.length && <span>No timeline audio</span>}
-            </div>
-          </details>
-          {project && (
-            <CaptionTools
-              project={project}
-              assetIds={assetIds}
-              busy={busy}
-              edit={transcriptEdit}
-              openRequest={captionsRequest}
-            />
-          )}
-          {activeJob && (
-            <div
-              className="transcript-hairline-progress"
-              role="progressbar"
-              aria-valuenow={activeJob.percent}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              title={`${activeJob.name.replace(/\.[^.]+$/, "")} · ${activeJob.message}${queuedCount > 0 ? ` (+${queuedCount} queued)` : ""}`}
-            >
-              <i style={{ width: `${Math.max(8, activeJob.percent)}%` }} />
-            </div>
-          )}
-        </div>
-        {!collapsed && project && (
+        {!collapsed && project && showReader && (
           <LiveTime clock={clock}>
             {(time) => (
               <TranscriptWords
@@ -470,26 +455,234 @@ export function TranscriptSidebar({
                 formatting={formatting}
                 onFormattingChange={changeFormatting}
                 onTogglePlayback={() => {
-                  finishFormatting();
+                  changeFormatting(false);
                   onTogglePlayback();
                 }}
                 onRangeSelect={onRangeSelect}
                 timelineRange={timelineRange}
-                queue={transcription.queue}
-                onTranscribeAsset={(id) => {
-                  if (!transcription.modelReady) {
-                    if (transcribeDetails.current)
-                      transcribeDetails.current.open = true;
-                    return;
-                  }
-                  void transcription.enqueue([id], { onlyMissing: false });
-                }}
-                onCancelAsset={(id) => void transcription.cancel(id)}
+                clipsView={clipsView}
+                showHeadings={headings}
               />
             )}
           </LiveTime>
         )}
+        {showReader ? (
+          pending.length > 0 && <div className="reader-pending">{pending.map(row)}</div>
+        ) : (
+          <div className="reader-empty">
+            <strong>{emptyState ? statusLabels[emptyState] : "No timeline audio"}</strong>
+            <small>
+              {!sources.length
+                ? "Add a recording or timeline audio to get started."
+                : choice?.name ||
+                  visible
+                    .slice(0, 2)
+                    .map((a) => a.name)
+                    .join(" and ")}
+            </small>
+            {emptyState === "setup" ? (
+              <button onClick={settings}>Open transcription settings</button>
+            ) : emptyState === "missing" ? (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => start(visibleMissing.map((a) => a.id))}
+              >
+                Transcribe
+              </button>
+            ) : emptyState === "working" || emptyState === "queued" ? (
+              <>
+                <progress max={100} value={emptyState === "working" ? progress : undefined} />
+                <button
+                  onClick={() => {
+                    for (const a of pending)
+                      if (a.status === "working" || a.status === "queued") void transcription.cancel(a.id);
+                  }}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              sources.length > 0 && <button {...toggle("details")}>Review sources</button>
+            )}
+          </div>
+        )}
+        <button className="reader-footer" {...toggle("details")}>
+          {active && progress != null && <i className="reader-progress" style={{ width: progress + "%" }} />}
+          {dot(checking ? "working" : status)}
+          <span role="status">{statusText}</span>Details <Chevron up />
+        </button>
+        {menu && (
+          <div className={"reader-menu reader-" + menu} role="group" aria-label={menu}>
+            {menu === "view" &&
+              [false, true].map((clips) => (
+                <button
+                  key={String(clips)}
+                  onClick={() => {
+                    setClipsView(clips);
+                    closeMenu(true);
+                  }}
+                >
+                  <SymbolIcon name={clips ? "clips" : "paragraph"} />
+                  <span>
+                    {clips ? "Clips" : "Paragraph"}
+                    <small>{clips ? "One block per cut" : "Read continuously"}</small>
+                  </span>
+                  {mark(clips === clipsView)}
+                </button>
+              ))}
+            {menu === "sources" && (
+              <>
+                <h3>Show in transcript</h3>
+                <button onClick={() => choose("")}>
+                  <SymbolIcon name="paragraph" />
+                  <span>All sources</span>
+                  {mark(!choice)}
+                </button>
+                <hr />
+                {primary.map(option)}
+                {!!other.length && (
+                  <details>
+                    <summary>Other audio &amp; SFX ({other.length})</summary>
+                    {other.map(option)}
+                  </details>
+                )}
+              </>
+            )}
+            {menu === "more" && (
+              <>
+                <button
+                  role="switch"
+                  aria-checked={headings}
+                  onClick={() => {
+                    setHeadings(!headings);
+                    localStorage.setItem("transcriptHeadings", headings ? "off" : "on");
+                    closeMenu(true);
+                  }}
+                >
+                  Headings &amp; timestamps
+                  <i className="reader-switch" />
+                </button>
+                <hr />
+                <button disabled={!count || busy || working} onClick={() => begin("timing")}>
+                  <SymbolIcon name="timing" />
+                  Check word timing…
+                </button>
+                <button disabled={!assetIds.length || busy || working} onClick={() => begin("redo")}>
+                  <SymbolIcon name="redo" />
+                  Re-transcribe…
+                </button>
+                <button disabled={!assetIds.length || busy || working} onClick={() => begin("import")}>
+                  <SymbolIcon name="import" />
+                  Import transcript…
+                </button>
+              </>
+            )}
+            {menu === "captions" && project && (
+              <CaptionTools
+                project={project}
+                assetIds={assetIds}
+                busy={busy}
+                edit={transcriptEdit}
+                wordCount={count}
+                scope={scope}
+                onClose={() => closeMenu(true)}
+              />
+            )}
+            {menu === "details" && (
+              <>
+                <h3>Transcription by source</h3>
+                {primary.map(row)}
+                {!!other.length && (
+                  <details>
+                    <summary>Other audio &amp; SFX ({other.length})</summary>
+                    {other.map(row)}
+                  </details>
+                )}
+                {!!missing.length && (
+                  <button onClick={() => start(missing.map((a) => a.id))}>Transcribe missing speech</button>
+                )}
+              </>
+            )}
+            {(menu === "more" || menu === "details") && (
+              <>
+                <hr />
+                <button onClick={settings}>
+                  <SymbolIcon name="settings" />
+                  Transcription settings…
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
+      {action && (
+        <dialog
+          ref={dialog}
+          className="reader-confirm"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") setAction(null);
+          }}
+          aria-label={actions[action][0]}
+          onCancel={() => setAction(null)}
+        >
+          <header>
+            <strong>{actions[action][0]}</strong>
+            <button aria-label="Close" onClick={() => setAction(null)}>
+              ×
+            </button>
+          </header>
+          <section>
+            <p>{actions[action][1]}</p>
+            {action === "skip" ? (
+              <strong>{rows.find((a) => checked.includes(a.id))?.name}</strong>
+            ) : action === "import" ? (
+              <select
+                aria-label="Import source"
+                value={checked[0] || ""}
+                onChange={(e) => setChecked([e.target.value])}
+              >
+                {rows
+                  .filter((a) => canSelect(a, action))
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            ) : (
+              <>
+                {rows
+                  .filter((a) => canSelect(a, action))
+                  .map((a) => (
+                    <label key={a.id}>
+                      <input
+                        type="checkbox"
+                        checked={checked.includes(a.id)}
+                        onChange={(e) =>
+                          setChecked(
+                            e.target.checked ? [...checked, a.id] : checked.filter((id) => id !== a.id),
+                          )
+                        }
+                      />
+                      {a.name}
+                    </label>
+                  ))}
+                <small>
+                  {transcription.selectedModel?.name} · {transcription.language}
+                </small>
+              </>
+            )}
+          </section>
+          <footer>
+            <button onClick={() => setAction(null)}>Cancel</button>
+            <button className="primary" disabled={!checked.length || busy} onClick={() => void confirm()}>
+              {actions[action][2]}
+            </button>
+          </footer>
+        </dialog>
+      )}
     </aside>
   );
 }
