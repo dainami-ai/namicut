@@ -4,6 +4,20 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.8.0 — 2026-12-15 — Recording, waveform and transcript improvements
+
+1. Start another take more reliably after screen sharing stops or a recording source closes.
+2. See waveforms that stay aligned with the audio through long recordings, cuts and zoom changes.
+3. See an aligned voice recording inside its linked picture clip and separate it again when needed.
+4. Transcribe new speech automatically on your Mac, with progress and retry controls for each source.
+5. Choose a language and a compatible local model in one place, with an optional Large v3 Turbo download.
+6. Read by paragraph or clip, hide headings and timestamps, and adjust spacing directly in the transcript.
+7. Update captions for one source while preserving captions from other sources and your manual corrections by default.
+
+Known limits include Apple Silicon support only and occasional uncertain word timings. Private updates require a signed-in GitHub CLI.
+
+[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.0)
+
 ## 0.7.0 — 2026-12-14 — Smoother playback and simpler recording
 
 1. Preview cuts, crops, zooms and layout changes more smoothly, with better audio sync and natural voice pitch at 1.5×.
