@@ -3,6 +3,7 @@
 // Notarization runs only with --notarize and an existing notarytool Keychain profile or App Store Connect key.
 const { build, Platform, Arch } = require("electron-builder");
 const path = require("node:path");
+const { withScratch } = require("./scratch.cjs");
 const { execFileSync, spawnSync } = require("node:child_process");
 
 function findIdentity() {
@@ -32,14 +33,18 @@ function signedConfig({ identity, notarize, notaryArgs, extra = {} }) {
       const info = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", bundle], { encoding: "utf8" });
       if (info.status !== 0 || !info.stderr.includes("Authority=Developer ID Application:") || !info.stderr.includes("runtime"))
         throw Error("Signing verification failed: not a Developer ID signature with the hardened runtime.");
-      if (notarize) {
-        const archive = path.join(context.outDir, "notary-input.zip");
-        execFileSync("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", bundle, archive], { stdio: "ignore" });
-        execFileSync("/usr/bin/xcrun", ["notarytool", "submit", archive, ...notaryArgs, "--wait", "--timeout", "30m"], { stdio: "inherit" });
-        execFileSync("/usr/bin/xcrun", ["stapler", "staple", bundle], { stdio: "inherit" });
-      }
+      if (notarize) await notarizeBundle(bundle, notaryArgs);
     },
   };
+}
+
+function notarizeBundle(bundle, notaryArgs, execute = execFileSync) {
+  return withScratch(async root => {
+    const archive = path.join(root, "notary-input.zip");
+    execute("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", bundle, archive], { stdio: "ignore" });
+    execute("/usr/bin/xcrun", ["notarytool", "submit", archive, ...notaryArgs, "--wait", "--timeout", "30m"], { stdio: "inherit" });
+    execute("/usr/bin/xcrun", ["stapler", "staple", bundle], { stdio: "inherit" });
+  });
 }
 
 /** Signs the app, then writes release/mac-arm64/NamiCut.app plus the zip, blockmap and latest-mac.yml in-app updates use. */
@@ -57,7 +62,7 @@ async function pack({ notarize = false, extra } = {}) {
   await build({ config: signedConfig({ identity, notarize, notaryArgs, extra }), targets: Platform.MAC.createTarget(["zip"], Arch.arm64), publish: "never" });
   console.log(notarize ? "Signed and notarized local app built. Nothing published." : "Signed local app built (not notarized). Nothing published.");
 }
-module.exports = { pack };
+module.exports = { pack, notarizeBundle };
 if (require.main !== module) return;
 pack({ notarize: process.argv.includes("--notarize") }).catch((error) => {
   console.error("Signed packaging failed:", error.message);
