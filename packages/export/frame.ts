@@ -1,4 +1,4 @@
-import { promises as fs, constants, createWriteStream } from "node:fs";
+import { promises as fs, createWriteStream } from "node:fs";
 import { finished } from "node:stream/promises";
 import path from "node:path";
 import { duration, type Project } from "../project-core/index";
@@ -9,6 +9,7 @@ import { atomic, binary, run } from "../project-core/store";
 import { exportProject } from "../motion/export";
 import { renderHyperframesMotion } from "../motion/hyperframes-export";
 import { renderCaptionFrame } from "../motion/caption-export";
+import { copyWorkingFile, LARGE_INPUT } from "./working-copy";
 import { planSnapshot } from "./snapshot";
 import type { SnapshotFile } from "./types";
 
@@ -36,6 +37,7 @@ export async function planFrame(p: Project, directory: string, roots: AssetRoot[
  */
 export async function syncFrameRoot(root: string, project: Project, files: SnapshotFile[]) {
   await fs.mkdir(root, { recursive: true });
+  const device = (await fs.stat(root)).dev;
   const manifestFile = path.join(root, "frame-manifest.json");
   const manifest: Record<string, { source: string; size: number; mtimeMs: number }> =
     JSON.parse(await fs.readFile(manifestFile, "utf8").catch(() => "{}"));
@@ -47,7 +49,8 @@ export async function syncFrameRoot(root: string, project: Project, files: Snaps
     if (present && known?.source === f.source && known.size === f.size && known.mtimeMs === f.mtimeMs) continue;
     await fs.rm(target, { force: true });
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.copyFile(f.source, target, constants.COPYFILE_FICLONE);
+    const sameDevice = f.size >= LARGE_INPUT && (await fs.stat(f.source)).dev === device;
+    await copyWorkingFile(f.source, target, f.size, sameDevice);
     const after = await fs.stat(f.source);
     if (after.size !== f.size || after.mtimeMs !== f.mtimeMs)
       throw new Error("Source changed while preparing the frame: " + path.basename(f.source));

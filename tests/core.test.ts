@@ -4,6 +4,7 @@ import "./library-items.test";
 import "./library-catalogue.test";
 import "./portable-graphic.test";
 import "./export-jobs.test";
+import "./working-copy.test";
 import "./style-compatibility.test";
 import "./review.test";
 import "./playback-transport.test";
