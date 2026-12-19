@@ -36,8 +36,6 @@ void (async () => {
     const runtime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
     configureMotionRuntime(runtime);
     configureMediaRuntime(await fs.readFile(path.join(__dirname, "motion-media.js"), "utf8"));
-    await fs.mkdir(request.root, { recursive: true });
-    await fs.writeFile(path.join(request.root, "worker.pid"), String(process.pid));
     await syncFrameRoot(request.root, request.project, request.files);
     if ("kind" in request && request.kind === "preview") {
       // A preview: frame sheet, sound facts and/or a small video of one range, same engine as export.

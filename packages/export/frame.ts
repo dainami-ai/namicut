@@ -37,7 +37,12 @@ export async function planFrame(p: Project, directory: string, roots: AssetRoot[
  */
 export async function syncFrameRoot(root: string, project: Project, files: SnapshotFile[]) {
   await fs.mkdir(root, { recursive: true });
-  const device = (await fs.stat(root)).dev;
+  const folder = await fs.lstat(root);
+  if (!folder.isDirectory()) throw new Error("Invalid frame folder");
+  // Mark ownership only after checking the slot itself. Atomic replacement also
+  // avoids writing through a stale link in place of the process marker.
+  await atomic(path.join(root, "worker.pid"), process.pid);
+  const device = folder.dev;
   const parents = new Set([root]);
   async function destination(relative: string) {
     const file = path.resolve(root, relative);

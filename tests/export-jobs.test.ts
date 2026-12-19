@@ -529,7 +529,9 @@ for (const scenario of ["unchanged", "changed", "offline", "unknown"] as const) 
     let started!: () => void;
     const ready = new Promise<void>(resolve => { started = resolve; });
     let stopped = false;
-    const jobs = new ExportJobs(root, async (r, signal) => {
+    let lateProgress!: () => void;
+    const jobs = new ExportJobs(root, async (r, signal, report) => {
+      lateProgress = () => report({ stage: "assembling", message: "Still rendering" });
       const snapshot = await materializeSnapshot(r, () => {}, signal);
       const copy = path.join(snapshot, "media/clip");
       assert.equal(await readFile(copy, "utf8"), "original");
@@ -556,7 +558,10 @@ for (const scenario of ["unchanged", "changed", "offline", "unknown"] as const) 
     } else if (scenario === "offline") await rm(source);
     else if (scenario === "unknown") await symlink(source, path.join(dir, "snapshot/other"));
     const ended = assert.rejects(jobs.wait(job.id, root), /cancelled/);
-    await jobs.cancel(job.id, root);
+    const cancelling = jobs.cancel(job.id, root);
+    // Worker progress can arrive while the cancellation is being saved to disk.
+    if (scenario === "unchanged") lateProgress();
+    await cancelling;
     await ended;
     assert.ok(stopped);
     const retry = await jobs.retry(job.id, root);

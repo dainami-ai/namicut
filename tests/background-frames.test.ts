@@ -212,3 +212,15 @@ test("a replaced source refreshes the frame even with matching size and timestam
   await assert.rejects(syncFrameRoot(root, project(), []), /escapes/);
   assert.equal(await readFile(source, "utf8"), "two");
 });
+
+test("a replaced frame slot cannot redirect cleanup through a directory link", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-slot-link-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const slot = path.join(dir, "slot"), outside = path.join(dir, "outside");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "original"), "keep");
+  await writeFile(path.join(outside, "frame-manifest.json"), JSON.stringify({ original: {} }));
+  await symlink(outside, slot);
+  await assert.rejects(syncFrameRoot(slot, project(), []), /frame folder/i);
+  assert.equal(await readFile(path.join(outside, "original"), "utf8"), "keep");
+});

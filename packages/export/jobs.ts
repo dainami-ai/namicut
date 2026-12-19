@@ -226,11 +226,9 @@ export class ExportJobs {
         last = 0,
         reportError: unknown;
       const report = (p: ExportProgress) => {
-        if (
-          controller.signal.aborted ||
-          isExportTerminal(this.jobs.find((j) => j.id === id)!.stage)
-        )
-          return;
+        // A cancellation is visible before its disk write finishes and the signal fires.
+        const stage = this.jobs.find((j) => j.id === id)!.stage;
+        if (controller.signal.aborted || stage === "cancelling" || isExportTerminal(stage)) return;
         if (
           !["preparing", "animations", "assembling", "saving"].includes(p.stage)
         )
