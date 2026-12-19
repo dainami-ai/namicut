@@ -3822,12 +3822,13 @@ async function disableMcp() {
   await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
-app.on("will-quit", () => previews.stop());
+app.on("will-quit", () => { frames.close(); previews.stop(); });
 // A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
 process.on("exit", () => previews.stop());
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
   await exportJobs.init();
+  void frames.recover();
   configureMediaRuntime(await fs.readFile(path.join(__dirname,"motion-media.js"),"utf8"));
   motionRuntime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
   configureMotionRuntime(motionRuntime);

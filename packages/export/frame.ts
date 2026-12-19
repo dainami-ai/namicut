@@ -9,7 +9,7 @@ import { atomic, binary, run } from "../project-core/store";
 import { exportProject } from "../motion/export";
 import { renderHyperframesMotion } from "../motion/hyperframes-export";
 import { renderCaptionFrame } from "../motion/caption-export";
-import { copyWorkingFile, LARGE_INPUT } from "./working-copy";
+import { copyWorkingFile } from "./working-copy";
 import { planSnapshot } from "./snapshot";
 import type { SnapshotFile } from "./types";
 
@@ -38,23 +38,45 @@ export async function planFrame(p: Project, directory: string, roots: AssetRoot[
 export async function syncFrameRoot(root: string, project: Project, files: SnapshotFile[]) {
   await fs.mkdir(root, { recursive: true });
   const device = (await fs.stat(root)).dev;
+  const parents = new Set([root]);
+  async function destination(relative: string) {
+    const file = path.resolve(root, relative);
+    if (!file.startsWith(root + path.sep)) throw new Error("Frame dependency escapes its folder");
+    let parent = root;
+    for (const part of path.relative(root, path.dirname(file)).split(path.sep)) {
+      parent = path.join(parent, part);
+      if (parents.has(parent)) continue;
+      try { await fs.mkdir(parent); }
+      catch (e: any) { if (e.code !== "EEXIST") throw e; }
+      if (!(await fs.lstat(parent)).isDirectory()) throw new Error("Frame dependency escapes its folder");
+      parents.add(parent);
+    }
+    return file;
+  }
   const manifestFile = path.join(root, "frame-manifest.json");
-  const manifest: Record<string, { source: string; size: number; mtimeMs: number }> =
+  const manifest: Record<string, { source: string; size: number; mtimeMs: number; ino: number; ctimeMs: number }> =
     JSON.parse(await fs.readFile(manifestFile, "utf8").catch(() => "{}"));
+  // The previous worker has released this slot. Prune only its known inputs.
+  const keep = new Set(files.map(f => f.target));
+  for (const target of Object.keys(manifest)) {
+    if (keep.has(target)) continue;
+    await fs.rm(await destination(target), { force: true });
+    delete manifest[target];
+  }
   for (const f of files) {
-    const target = path.resolve(root, f.target);
-    if (!target.startsWith(root + path.sep)) throw new Error("Frame dependency escapes its folder");
+    const target = await destination(f.target);
     const known = manifest[f.target];
-    const present = await fs.stat(target).then(() => true, () => false);
-    if (present && known?.source === f.source && known.size === f.size && known.mtimeMs === f.mtimeMs) continue;
+    const before = await fs.stat(f.source);
+    const changed = () => new Error("Source changed while preparing the frame: " + path.basename(f.source));
+    if (!before.isFile() || before.size !== f.size || before.mtimeMs !== f.mtimeMs) throw changed();
+    if (known?.source === f.source && known.size === f.size && known.mtimeMs === f.mtimeMs &&
+        known.ino === before.ino && known.ctimeMs === before.ctimeMs &&
+        await fs.lstat(target).then(st => st.isFile(), () => false)) continue;
     await fs.rm(target, { force: true });
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    const sameDevice = f.size >= LARGE_INPUT && (await fs.stat(f.source)).dev === device;
-    await copyWorkingFile(f.source, target, f.size, sameDevice);
+    await copyWorkingFile(f.source, target, f.size, before.dev === device);
     const after = await fs.stat(f.source);
-    if (after.size !== f.size || after.mtimeMs !== f.mtimeMs)
-      throw new Error("Source changed while preparing the frame: " + path.basename(f.source));
-    manifest[f.target] = { source: f.source, size: f.size, mtimeMs: f.mtimeMs };
+    if (after.size !== f.size || after.mtimeMs !== f.mtimeMs || after.ino !== before.ino) throw changed();
+    manifest[f.target] = { source: f.source, size: f.size, mtimeMs: f.mtimeMs, ino: after.ino, ctimeMs: after.ctimeMs };
   }
   await atomic(manifestFile, manifest);
   await atomic(path.join(root, "project.nami.json"), project);

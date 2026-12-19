@@ -91,7 +91,11 @@ export async function materializeSnapshot(
     const target = path.resolve(root, f.target);
     if (!target.startsWith(root + path.sep))
       throw new Error("Snapshot dependency escapes job directory");
-    const before = await fs.stat(f.source);
+    const before = await fs.stat(f.source).catch((error) => {
+      if (request.job.retryOf && error.code === "ENOENT")
+        throw new Error("Reconnect or restore the original file to retry: " + path.basename(f.source));
+      throw error;
+    });
     if (before.size !== f.size || before.mtimeMs !== f.mtimeMs)
       throw new Error(
         "Source changed after export was queued: " + path.basename(f.source),
@@ -120,7 +124,7 @@ export async function materializeSnapshot(
     )
       throw new Error(
         "Export source changed or failed integrity verification: " +
-          path.basename(f.source),
+          path.basename(f.source) + (request.job.retryOf ? ". Restore the original or export the current edit." : ""),
       );
     if (actual) f.hash = actual;
     report({

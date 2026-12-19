@@ -10,6 +10,7 @@ import {
   lstat,
   realpath,
   symlink,
+  utimes,
 } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -277,7 +278,8 @@ import { createHash } from "node:crypto";
 test("relaunch recovers a verified published file even if delivery update was interrupted", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "namicut-recovery-")),
     project = path.join(root, "project"),
-    jobdir = path.join(root, "receipt");
+    id = crypto.randomUUID(),
+    jobdir = path.join(root, id);
   await mkdir(path.join(project, "exports"), { recursive: true });
   await mkdir(jobdir, { recursive: true });
   const file = path.join(project, "exports", "recovered.mp4");
@@ -288,7 +290,7 @@ test("relaunch recovers a verified published file even if delivery update was in
     base = input(root),
     job = {
       ...base.job,
-      id: "receipt",
+      id,
       projectDirectory: project,
       stage: "saving",
       createdAt: new Date().toISOString(),
@@ -312,12 +314,18 @@ test("relaunch recovers a verified published file even if delivery update was in
     path.join(jobdir, "published.json"),
     JSON.stringify({ file, bytes: 15, contentHash, record }),
   );
+  await writeFile(path.join(jobdir, "request.json"), JSON.stringify({ job, directory: jobdir }));
+  await writeFile(path.join(jobdir, "result.partial"), "verified output");
+  await mkdir(path.join(jobdir, "snapshot"));
   const jobs = new ExportJobs(root, async () => {
     throw Error("Should not rerender");
   });
   await jobs.init();
-  assert.equal(jobs.get("receipt", root).stage, "completed");
-  assert.equal(jobs.get("receipt", root).result?.file, file);
+  assert.equal(jobs.get(id, root).stage, "completed");
+  await assert.rejects(stat(path.join(jobdir, "snapshot")), { code: "ENOENT" });
+  await assert.rejects(stat(path.join(jobdir, "result.partial")), { code: "ENOENT" });
+  assert.equal(await readFile(file, "utf8"), "verified output");
+  assert.equal(jobs.get(id, root).result?.file, file);
   assert.equal(
     JSON.parse(await readFile(path.join(project, "delivery.nami.json"), "utf8"))
       .exports.length,
@@ -508,3 +516,65 @@ test("snapshot link choice: big files on another drive are linked; small or same
   assert.equal(shouldLinkSnapshotFile(3_000_000_000, 10, 10), false);
   assert.equal(shouldLinkSnapshotFile(1_000_000, 10, 20), false);
 });
+
+for (const scenario of ["unchanged", "changed", "offline", "unknown"] as const) {
+  test("cancel stops the worker before cleanup and preserves the frozen retry when " + scenario, async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "namicut-cancel-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = path.join(root, "source");
+    await writeFile(source, "original");
+    const time = new Date(1700000000000);
+    await utimes(source, time, time);
+    const { size, mtimeMs } = await stat(source);
+    let started!: () => void;
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    let stopped = false;
+    const jobs = new ExportJobs(root, async (r, signal) => {
+      const snapshot = await materializeSnapshot(r, () => {}, signal);
+      const copy = path.join(snapshot, "media/clip");
+      assert.equal(await readFile(copy, "utf8"), "original");
+      if (r.job.retryOf) return { file: "done", bytes: 8, delivery: {} };
+      const partial = path.join(r.directory, "result.partial");
+      await writeFile(partial, "in progress");
+      started();
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      await tick();
+      assert.equal(await readFile(partial, "utf8"), "in progress");
+      assert.equal(await readFile(copy, "utf8"), "original");
+      stopped = true;
+      throw Error("cancelled");
+    });
+    await jobs.init();
+    const a = input(root);
+    a.job.revision = 100;
+    const job = await jobs.submit({ ...a, files: [{ source, target: "media/clip", size, mtimeMs }] });
+    await ready;
+    const dir = path.join(root, job.id), copy = path.join(dir, "snapshot/media/clip");
+    if (scenario === "changed") {
+      await writeFile(source, "replaced");
+      await utimes(source, time, time);
+    } else if (scenario === "offline") await rm(source);
+    else if (scenario === "unknown") await symlink(source, path.join(dir, "snapshot/other"));
+    const ended = assert.rejects(jobs.wait(job.id, root), /cancelled/);
+    await jobs.cancel(job.id, root);
+    await ended;
+    assert.ok(stopped);
+    const retry = await jobs.retry(job.id, root);
+    assert.equal(retry.revision, 100);
+    await jobs.wait(retry.id, root);
+    await assert.rejects(stat(path.join(dir, "result.partial")), { code: "ENOENT" });
+    if (scenario === "unchanged") {
+      await assert.rejects(stat(copy), { code: "ENOENT" });
+      // Even with size and time restored, the original manifest hash must survive relaunch.
+      await writeFile(source, "replaced");
+      await utimes(source, time, time);
+      const again = new ExportJobs(root, async (r, signal) => {
+        await materializeSnapshot(r, () => {}, signal);
+        throw Error("unexpected success");
+      });
+      await again.init();
+      const changed = await again.retry(job.id, root);
+      await assert.rejects(again.wait(changed.id, root), /integrity verification/);
+    } else assert.equal(await readFile(copy, "utf8"), "original");
+  });
+}

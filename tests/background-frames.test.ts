@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, rename, symlink, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { apply, createProject } from "../packages/project-core/index";
@@ -53,6 +53,10 @@ test("the frame folder reuses unchanged media and refreshes changed media", asyn
     const changed = await stat(source);
     await syncFrameRoot(root, p, [{ ...files[0], size: changed.size, mtimeMs: changed.mtimeMs }]);
     assert.equal(await readFile(path.join(root, "media/a1.mp4"), "utf8"), "second version");
+    await writeFile(path.join(root, "untracked"), "keep");
+    await syncFrameRoot(root, p, []);
+    await assert.rejects(stat(path.join(root, "media/a1.mp4")), { code: "ENOENT" });
+    assert.equal(await readFile(path.join(root, "untracked"), "utf8"), "keep");
     await assert.rejects(syncFrameRoot(root, p, [{ ...files[0], target: "../escape.mp4" }]), /escapes/);
     // The plan's size/time must still match when copying.
     await assert.rejects(syncFrameRoot(path.join(dir, "other"), p, [{ ...files[0], size: 1 }]), /changed while preparing/);
@@ -140,4 +144,71 @@ console.log("NAMI_FRAME "+JSON.stringify({type:"result",result:{video:{mode:req.
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("idle frame slots expire, switch projects and never delete a supplied path", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-slots-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const worker = path.join(dir, "worker.cjs");
+  await writeFile(worker, `const fs = require("fs"), r = JSON.parse(fs.readFileSync(process.argv[3]));
+    fs.mkdirSync(r.root, {recursive:true});
+    fs.writeFileSync(r.output, r.root);
+    console.log('NAMI_FRAME {"type":"result"}');`);
+  const frames = new FrameService(process.execPath, worker, "", dir, 5000, 200);
+  const render = async (root: string) => String(await frames.render({
+    project: project(), files: [], root, cacheRoot: dir, sourceCache: dir, time: 0,
+  }));
+  const first = await render(worker);
+  assert.equal(await render(worker), first);
+  const second = await render(dir);
+  assert.notEqual(first, second);
+  await assert.rejects(stat(first), { code: "ENOENT" });
+  for (let i = 0; i < 100 && await stat(second).catch(() => false); i++)
+    await new Promise(r => setTimeout(r, 10));
+  await assert.rejects(stat(second), { code: "ENOENT" });
+  const third = await render(dir);
+  frames.close();
+  await assert.rejects(stat(third), { code: "ENOENT" });
+  assert.ok((await stat(worker)).isFile());
+});
+
+test("recovery skips live workers, other apps, links and old project directories", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-orphans-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dead = 2147483647;
+  const orphan = async (pid: number, worker: number) => {
+    const root = path.join(dir, `slot-${pid}-${crypto.randomUUID()}`);
+    await mkdir(root);
+    await writeFile(path.join(root, "worker.pid"), String(worker));
+    return root;
+  };
+  const stopped = await orphan(dead, dead);
+  const live = await orphan(dead, process.pid), other = await orphan(process.pid, dead);
+  const projects = path.join(dir, "projects");
+  await mkdir(projects);
+  await writeFile(path.join(projects, "worker.pid"), String(dead));
+  const alias = path.join(dir, `slot-${dead}-${crypto.randomUUID()}`);
+  await symlink(projects, alias);
+  await new FrameService(process.execPath, "", "", dir).recover();
+  await assert.rejects(stat(stopped), { code: "ENOENT" });
+  for (const folder of [live, other, alias, projects]) assert.ok((await stat(folder)).isDirectory());
+});
+
+test("a replaced source refreshes the frame even with matching size and timestamp", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-replace-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "slot"), source = path.join(dir, "clip");
+  const time = new Date(1700000000000);
+  const files = [{ source, target: "media/clip", size: 3, mtimeMs: time.getTime() }];
+  for (const text of ["one", "two"]) {
+    await writeFile(source + text, text);
+    await utimes(source + text, time, time);
+    await rename(source + text, source);
+    await syncFrameRoot(root, project(), files);
+    assert.equal(await readFile(path.join(root, "media/clip"), "utf8"), text);
+  }
+  await rm(path.join(root, "media"), { recursive: true });
+  await symlink(dir, path.join(root, "media"));
+  await assert.rejects(syncFrameRoot(root, project(), []), /escapes/);
+  assert.equal(await readFile(source, "utf8"), "two");
 });

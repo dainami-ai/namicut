@@ -190,7 +190,15 @@ Saved notes retain the clean PNG, marked PNG, optional crop/reference, normalize
 - `editor_review_frame {noteId,revision}` to draw the current composed result for that note in the background, return the PNG and mark the note Needs your review.
 - `editor_frame {time,revision}` to look at any composed frame.
 
-Agent frames are drawn by a hidden worker with the export engine (footage, layout, graphics, captions), so they work while NamiCut is covered, minimised or showing another video, and never move the user's playhead. Pictures are up to 1600 px on the long edge; on the development Mac a first frame took 1.4–4.8 s and a repeated frame about 0.7–1.2 s, and a frame matched the exported frame at 46 dB PSNR. Frames run one at a time; Stop cancels a stopped agent's waiting frames. The worker keeps copy-on-write copies of a project's frame media under the app profile (`frames/projects/`), which use extra disk space only when the media is on a disk without clone support.
+Agent frames are drawn by a hidden worker with the export engine (footage, layout, graphics, captions), so they work while NamiCut is covered, minimised or showing another video, and never move the user's playhead. Pictures are up to 1600 px on the long edge; on the development Mac a first frame took 1.4–4.8 s and a repeated frame about 0.7–1.2 s, and a frame matched the exported frame at 46 dB PSNR. Frames run one at a time; Stop cancels a stopped agent's waiting frames.
+
+### Temporary media
+
+One frame worker and two preview workers can each keep one reusable folder under the app profile's `frames/` directory. Switching projects in a slot, ten minutes of inactivity, or quitting releases idle files. Saved review videos are separate. Startup only reclaims marked folders whose app and worker have both stopped. Older `frames/projects/` folders are left alone.
+
+For local files of at least 64 MiB on the same volume, macOS workers try a native copy-on-write clone. Modifications can consume additional disk space. Unsupported filesystems and smaller files may require full copies. Large cross-volume export sources still use checked links.
+
+After a cancelled export stops, NamiCut removes its partial render and checks whether the original inputs can recreate the frozen revision. A retry waits for that check. Verified copies can be released. If the originals later change or disappear, retry may require restoring the original files. Failed and interrupted work, unavailable originals and uncertain publication records retain recovery data. There is no global storage limit.
 
 Agents answer a packet with `editor_review_report {revision, packetId?, notes:[{noteId, outcome: addressed|blocked|open, reason?}]}`: addressed notes get a result drawn in the background and become Ready for you; blocked notes need a reason and stay To do with it; open means not done. A chat message saying "done" does not change any note. While an agent holds a packet it has read, its notes show as Working; that state lives with the agent session (not in the project file), so reading notes never changes the project revision, and it ends when the agent answers, is stopped or closes.
 
