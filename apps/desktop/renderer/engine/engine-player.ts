@@ -1,4 +1,4 @@
-import { CLOCK, heardTime, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow } from "./contract";
+import { CLOCK, playbackAnchor, playbackTime, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow } from "./contract";
 import { createRings, toSample, type MixRun, type MixerCommand } from "./audio-ring";
 import type { Project } from "../../../../packages/project-core/index";
 import { LayerTableBuilder } from "./layer-table";
@@ -37,7 +37,7 @@ export class EnginePlayer {
   /** QA: every paused seek and when its frames reached the stage (performance.now ms; n = frame number read back). */
   seekLog: { time: number; sent: number; scrubbing: boolean; exact?: number; n?: number; still?: number; stillN?: number; scrub?: number; scrubN?: number }[] = [];
   /** Smoothing of the worklet clock for the main thread (bursty writes). */
-  private anchor = { time: 0, at: 0, raw: NaN };
+  private anchor = playbackAnchor(0);
   probeRows: ProbeRow[] = [];
   beeps: { contextTime: number; timeline: number; wall: number }[] = [];
   /** QA: measured beep pitch (Hz) at the output. */
@@ -157,7 +157,7 @@ export class EnginePlayer {
     this.state = "preparing";
     this.clock[CLOCK.position] = time;
     this.clock[CLOCK.rate] = 0;
-    this.anchor = { time, at: performance.now(), raw: NaN };
+    this.anchor = playbackAnchor(time);
     const prepared = new Promise<void>((resolve) => {
       const listen = (e: MessageEvent<EngineEvent>) => {
         if (e.data.type === "prepared" && e.data.time === time) { this.worker.removeEventListener("message", listen); resolve(); }
@@ -184,14 +184,7 @@ export class EnginePlayer {
       this.clock[CLOCK.outContext] = ts.contextTime;
       this.clock[CLOCK.outWall] = performance.timeOrigin + ts.performanceTime;
     }
-    const raw = heardTime(this.clock, performance.timeOrigin + now), perMs = this.clock[CLOCK.rate] / 1000;
-    if (!perMs) return raw / 1e6;
-    const estimate = this.anchor.time + (now - this.anchor.at) * perMs;
-    if (raw !== this.anchor.raw) {
-      const error = raw - estimate;
-      this.anchor = Math.abs(error) > 40_000 ? { time: raw, at: now, raw } : { time: estimate + error * 0.08, at: now, raw };
-    }
-    return Math.max(0, this.anchor.time + (now - this.anchor.at) * perMs) / 1e6;
+    return playbackTime(this.clock, this.anchor, now) / 1e6;
   }
   pause() {
     if (this.state === "paused") return;

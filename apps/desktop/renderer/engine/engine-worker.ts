@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { CLOCK, LAYER, heardTime, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
+import { CLOCK, LAYER, playbackAnchor, playbackTime, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
 import { Compositor, type DrawLayer } from "./compositor";
 import { LayerStore } from "./layer-store";
 import { frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
@@ -80,20 +80,9 @@ const stats = () => ({ presented: 0, dropped: 0, repeated: 0, blank: 0, decodeMs
 let s: EngineStats = stats();
 let avSum = 0;
 
-/** The clock, smoothed: the worklet writes it in bursts, the picture needs it per display frame. */
-const smooth = { anchor: 0, at: 0, raw: NaN, generation: -1 };
-function clockTime(now: number) {
-  if (!clock) return target;
-  const raw = heardTime(clock, performance.timeOrigin + now), perSecond = clock[CLOCK.rate];
-  if (clock[CLOCK.state] !== 2 || !perSecond) { smooth.raw = NaN; return raw; }
-  const estimate = smooth.anchor + ((now - smooth.at) * perSecond) / 1000;
-  if (raw !== smooth.raw) {
-    smooth.raw = raw;
-    const error = raw - estimate;
-    if (!Number.isFinite(estimate) || Math.abs(error) > 40_000) { smooth.anchor = raw; smooth.at = now; }
-    else { smooth.anchor = estimate + error * 0.08; smooth.at = now; }
-  }
-  return smooth.anchor + ((now - smooth.at) * perSecond) / 1000;
+let smooth = playbackAnchor(0);
+function clockTime(now: number, lead = 0) {
+  return clock ? playbackTime(clock, smooth, now, lead) : target;
 }
 
 function setModel(next: PlaybackModel) {
@@ -120,7 +109,7 @@ function setModel(next: PlaybackModel) {
   for (const r of next.videoRuns) if (!order.includes(r.laneId) && !lanes.some((l) => l.id === r.laneId)) lanes.push({ id: r.laneId, runs: next.videoRuns.filter((x) => x.laneId === r.laneId) });
   const urls = new Map(next.sources.map((x) => [x.id, x.url]));
   feeder?.setModel(next.key, next.audioRuns, urls);
-  if (playing || preparing) return replan(clockTime(performance.now()), true);
+  if (playing || preparing) return replan(playing ? clockTime(performance.now()) : target, true);
   // Paused: the frames already decoded are still the file's frames; when every layer at the playhead has its exact
   // one, keep the decoders (a trim elsewhere, a move, a layout change), else decode from the keyframe.
   editSince = performance.now();
@@ -263,7 +252,7 @@ function askKeyframes(now: number) {
 
 function present(now: number) {
   if (!model || !compositors[0]) return;
-  const time = Math.max(0, Math.min(model.duration - 1, playing ? clockTime(now) + PRESENT_LEAD * rate : target));
+  const time = Math.max(0, Math.min(model.duration - 1, playing ? clockTime(now, PRESENT_LEAD * rate) : target));
   if (!playing && !preparing && scrubbing) {
     if (now - lastSeekAt > SCRUB_REST) {
       // The pointer rests: the exact frame.
@@ -279,7 +268,7 @@ function present(now: number) {
   }
   if (playing && now - lastPlan > 100) replan(time, false);
   if (playing) for (const r of readers.values()) r.showing(time);
-  if (playing || preparing) feeder?.service(clock ? clock[CLOCK.position] || time : time);
+  if (playing || preparing) feeder?.service(clock ? Math.max(target, clock[CLOCK.position]) : time);
   const layers = layersAt(time);
   sampleLayers(time, layers);
   // Never blank: a layer whose next frame is not decoded yet keeps its last picture (a short hold, counted as dropped).
@@ -452,7 +441,7 @@ self.onmessage = (e: MessageEvent<EngineCommand>) => {
       dirty = true;
       break;
     case "prepare": void prepare(m.time, m.rate); break;
-    case "play": playing = true; smooth.raw = NaN; smooth.anchor = target; smooth.at = performance.now(); break;
+    case "play": playing = true; smooth = playbackAnchor(target); break;
     case "pause":
       if (playing) target = Math.round(clockTime(performance.now()));
       playing = false;
