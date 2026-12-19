@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { spawnSync } from "node:child_process";
+import { runTest } from "./scratch.cjs";
 await build({
   entryPoints: ["tests/core.test.ts"],
   bundle: true,
@@ -8,8 +8,4 @@ await build({
   format: "esm",
   outfile: "dist/core.test.mjs",
 });
-process.exit(
-  spawnSync(process.execPath, ["--test", "dist/core.test.mjs"], {
-    stdio: "inherit",
-  }).status ?? 1,
-);
+await runTest(["--test", "dist/core.test.mjs", "tests/scratch.test.cjs"]);

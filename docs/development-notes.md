@@ -274,6 +274,14 @@ Transcription uses bundled local Silero VAD to distinguish speech from backgroun
 
 Development review can use NAMI_USER_DATA pointing to a separate app profile together with --workspace pointing to disposable media. This keeps model settings, connection metadata and app preferences separate from the normal app.
 
+### Disposable test runs
+
+`npm test` and the motion preview and export checks in `npm run test:community` give each worker a fresh temporary folder. The Electron checks also use a private profile. Signed packaging uses a separate temporary ZIP for Apple and removes it after submission and stapling. The release files stay in `release/`.
+
+For one-off automated preview or export checks, run `node scripts/scratch.cjs path/to/check.cjs`. The child inherits isolated `TMPDIR`, `NAMI_USER_DATA` and `NAMI_AGENT_HOME` paths. Have the check create a disposable workspace under `os.tmpdir()`, pass that workspace to the app with `--workspace`, and wait for the app and all workers to exit. Keep logs and selected evidence outside the temporary folder. Only use generated media or disposable copies inside it.
+
+Success removes the run folder and everything inside it. The runner prints the path at startup and keeps remaining files on failure or interruption. After investigating, check that no process is using them before removing them manually. A hard stop may leave only the startup path in the log. There is no search for old folders and no cleanup during ordinary editing.
+
 Static device artwork, wallpapers and captions use CPU SVG rasterization, avoiding hidden-window compositor failures. Editable HTML motion still uses the isolated Electron seek renderer. Original media remains unchanged.
 
 
