@@ -1,4 +1,5 @@
-import { promises as fs, constants } from "node:fs";
+import { promises as fs } from "node:fs";
+import { copyWorkingFile, LARGE_INPUT } from "./working-copy";
 import path from "node:path";
 import type { Project } from "../project-core";
 import type { AssetRoot } from "../project-core/asset-roots";
@@ -64,11 +65,11 @@ export async function planSnapshot(
   return { project: p, files };
 }
 /** Files at least this big are pointed to instead of copied when they sit on another drive. */
-export const LINK_MIN_BYTES = 64 * 1024 * 1024;
+export const LINK_MIN_BYTES = LARGE_INPUT;
 /**
  * A big file on another drive (for example a Nami Cloud folder, which downloads on demand) is pointed to, not copied:
- * copying a 3 GB film to export 20 seconds downloads and duplicates all of it. Same-drive files are cloned (instant on
- * APFS) and small files are copied, as before. NamiCut never changes source media; linked files are checked for changes
+ * copying a 3 GB film to export 20 seconds downloads and duplicates all of it. Large same-volume inputs try native cloning.
+ * Small inputs are copied directly. NamiCut never changes source media; linked files are checked for changes
  * before and after rendering instead.
  */
 export function shouldLinkSnapshotFile(size: number, sourceDevice: number, snapshotDevice: number) {
@@ -90,7 +91,11 @@ export async function materializeSnapshot(
     const target = path.resolve(root, f.target);
     if (!target.startsWith(root + path.sep))
       throw new Error("Snapshot dependency escapes job directory");
-    const before = await fs.stat(f.source);
+    const before = await fs.stat(f.source).catch((error) => {
+      if (request.job.retryOf && error.code === "ENOENT")
+        throw new Error("Reconnect or restore the original file to retry: " + path.basename(f.source));
+      throw error;
+    });
     if (before.size !== f.size || before.mtimeMs !== f.mtimeMs)
       throw new Error(
         "Source changed after export was queued: " + path.basename(f.source),
@@ -106,11 +111,7 @@ export async function materializeSnapshot(
       await fs.symlink(f.source, target);
       f.linked = true;
     } else if (!exists)
-      await fs.copyFile(
-        f.source,
-        target,
-        constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
-      );
+      await copyWorkingFile(f.source, target, f.size, before.dev === snapshotDevice);
     else if ((await fs.lstat(target)).isSymbolicLink()) f.linked = true;
     // Linked files are identified by size and modified time (reading 3 GB from the cloud to hash it would download all
     // of it); a recorded hash (deliberately linked external media) is still checked.
@@ -123,7 +124,7 @@ export async function materializeSnapshot(
     )
       throw new Error(
         "Export source changed or failed integrity verification: " +
-          path.basename(f.source),
+          path.basename(f.source) + (request.job.retryOf ? ". Restore the original or export the current edit." : ""),
       );
     if (actual) f.hash = actual;
     report({

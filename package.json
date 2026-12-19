@@ -60,6 +60,10 @@
     ],
     "extraResources": [
       {
+        "from": "native/clone-macos/bin/nami-clone",
+        "to": "nami-clone"
+      },
+      {
         "from": "native/capture-macos/bin/nami-capture",
         "to": "nami-capture"
       },

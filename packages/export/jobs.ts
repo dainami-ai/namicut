@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { fileHash } from "../project-core/linked-media";
 import { readDelivery, recordExport } from "../project-core/delivery";
 import { atomic } from "../project-core/store";
+import { finishRetirement, retireCancelled } from "./retire";
 import { uid } from "../project-core";
 import {
   isExportTerminal,
@@ -20,6 +21,7 @@ export type ExportRunner = (
 export class ExportJobs {
   private jobs: ExportJob[] = [];
   private active = new Map<string, AbortController>();
+  private retiring = new Map<string, Promise<void>>();
   private writes: Promise<unknown> = Promise.resolve();
   private submitting: Promise<unknown> = Promise.resolve();
   private closing = false;
@@ -44,7 +46,9 @@ export class ExportJobs {
     } catch (e: any) {
       if (e.code !== "ENOENT") throw e;
     }
-    for (const j of this.jobs)
+    for (const j of this.jobs) {
+      if (j.stage === "cancelled")
+        await finishRetirement(this.root, j.id, false).catch(() => {});
       if (!isExportTerminal(j.stage)) {
         try {
           const directory = path.join(this.root, j.id),
@@ -83,6 +87,8 @@ export class ExportJobs {
             };
             await atomic(path.join(directory, "completed.json"), result);
           }
+          if (!this.jobs.some(other => other.retryOf === j.id))
+            await finishRetirement(this.root, j.id, true).catch(() => {});
           j.result = result;
           j.stage = "completed";
           j.message = "Export complete";
@@ -94,6 +100,7 @@ export class ExportJobs {
         }
         j.finishedAt = new Date().toISOString();
       }
+    }
     await this.persist();
   }
   list(workspace: string) {
@@ -219,11 +226,9 @@ export class ExportJobs {
         last = 0,
         reportError: unknown;
       const report = (p: ExportProgress) => {
-        if (
-          controller.signal.aborted ||
-          isExportTerminal(this.jobs.find((j) => j.id === id)!.stage)
-        )
-          return;
+        // A cancellation is visible before its disk write finishes and the signal fires.
+        const stage = this.jobs.find((j) => j.id === id)!.stage;
+        if (controller.signal.aborted || stage === "cancelling" || isExportTerminal(stage)) return;
         if (
           !["preparing", "animations", "assembling", "saving"].includes(p.stage)
         )
@@ -266,6 +271,15 @@ export class ExportJobs {
         this.jobs.find((j) => j.id === id)?.stage === "interrupted"
       )
         return;
+      // Do not hold rendering capacity during source verification. Reserve the
+      // snapshot before exposing "cancelled" so even an immediate retry waits.
+      if (!this.closing && controller.signal.aborted &&
+          this.jobs.find(j => j.id === id)?.stage === "cancelling") {
+        const cleanup = retireCancelled(this.root, id)
+          .catch(() => { /* Unavailable or ambiguous inputs stay recoverable. */ })
+          .finally(() => this.retiring.delete(id));
+        this.retiring.set(id, cleanup);
+      }
       await this.update(id, {
         stage: controller.signal.aborted ? "cancelled" : "failed",
         message: controller.signal.aborted
@@ -314,6 +328,7 @@ export class ExportJobs {
     const j = this.get(id, workspace);
     if (!isExportTerminal(j.stage) || j.stage === "completed")
       throw new Error("Only stopped exports can be retried");
+    await this.retiring.get(id);
     const r = JSON.parse(
       await fs.readFile(path.join(this.root, id, "request.json"), "utf8"),
     ) as ExportRequest;
@@ -329,9 +344,15 @@ export class ExportJobs {
         manifest.map(async (f) => {
           // A linked (pointed-to) source is re-checked against its original; it must not have changed.
           if (f.linked) return f;
-          const source = path.join(r.directory, "snapshot", f.target),
-            s = await fs.stat(source);
-          return { ...f, source, size: s.size, mtimeMs: s.mtimeMs };
+          const source = path.join(r.directory, "snapshot", f.target);
+          try {
+            const s = await fs.stat(source);
+            return { ...f, source, size: s.size, mtimeMs: s.mtimeMs };
+          } catch (e: any) {
+            if (e.code !== "ENOENT") throw e;
+            // Keep the verified hash when rebuilding from the original.
+            return f;
+          }
         }),
       );
     } catch (e: any) {

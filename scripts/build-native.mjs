@@ -46,4 +46,11 @@ const w = spawnSync(
   ],
   { stdio: "inherit" },
 );
-process.exit(w.status ?? 1);
+if (w.status !== 0) process.exit(w.status ?? 1);
+
+await mkdir("native/clone-macos/bin", { recursive: true });
+const clone = spawnSync("xcrun", [
+  "swiftc", "-swift-version", "5", "-O", "native/clone-macos/Clone.swift",
+  "-o", "native/clone-macos/bin/nami-clone",
+], { stdio: "inherit" });
+process.exit(clone.status ?? 1);

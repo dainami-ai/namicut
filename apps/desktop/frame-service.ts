@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { promises as fs, rmSync } from "node:fs";
 import path from "node:path";
 import { uid, type Project } from "../../packages/project-core/index";
 import type { SnapshotFile } from "../../packages/export/types";
@@ -8,7 +8,7 @@ import { choosePreviewMode, type PreviewModeRequest, type PreviewRequest, type P
 export type FrameRequest = {
   project: Project;
   files: SnapshotFile[];
-  /** Private per-project folder with copy-on-write copies of the frame's media. */
+  /** Project cache key. Workers only write to private, service-created folders. */
   root: string;
   time: number;
   output: string;
@@ -31,16 +31,68 @@ export class FrameService {
   private running = new Map<string, AbortController>();
   private cancelled = new Map<string, number>();
   private waiting = new Set<{ owner: string; reject: (e: Error) => void }>();
+  // Only idle slots appear here. A running worker has exclusive ownership until close.
+  private idle = new Map<number, { key: string; root: string; timer: NodeJS.Timeout }>();
   constructor(
     private readonly executable: string,
     private readonly workerPath: string,
     private readonly resources: string,
     private readonly workRoot: string,
     private readonly timeoutMs = 180_000,
+    private readonly idleMs = 10 * 60_000,
   ) {}
 
+  async recover() {
+    const stopped = (pid: number) => {
+      if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+      try { process.kill(pid, 0); return false; }
+      catch (e: any) { return e.code === "ESRCH"; }
+    };
+    for (const entry of await fs.readdir(this.workRoot, { withFileTypes: true }).catch(() => [])) {
+      const match = /^slot-(\d+)-[a-f0-9-]{36}$/.exec(entry.name);
+      if (!entry.isDirectory() || !match || !stopped(Number(match[1]))) continue;
+      const root = path.join(this.workRoot, entry.name);
+      try {
+        const worker = Number(await fs.readFile(path.join(root, "worker.pid"), "utf8"));
+        if (stopped(worker)) await fs.rm(root, { recursive: true, force: true });
+      } catch { /* Unknown ownership or a busy directory: leave it alone. */ }
+    }
+  }
+
+  close() {
+    for (const { timer, root } of this.idle.values()) {
+      clearTimeout(timer);
+      try { rmSync(root, { recursive: true, force: true }); } catch { /* Retry on launch. */ }
+    }
+    this.idle.clear();
+  }
+
+  private async withRoot<T>(slot: number, key: string, work: (root: string) => Promise<T>) {
+    const prior = this.idle.get(slot);
+    this.idle.delete(slot);
+    if (prior) clearTimeout(prior.timer);
+    const discard = (root: string) => fs.rm(root, { recursive: true, force: true }).catch(() => {});
+    const retiring = prior && prior.key !== key ? discard(prior.root) : undefined;
+    const root = prior?.key === key ? prior.root : path.join(this.workRoot, `slot-${process.pid}-${uid()}`);
+    try {
+      const result = await work(root);
+      await retiring;
+      const timer = setTimeout(() => {
+        if (this.idle.get(slot)?.root !== root) return;
+        this.idle.delete(slot);
+        void discard(root);
+      }, this.idleMs).unref();
+      this.idle.set(slot, { key, root, timer });
+      return result;
+    } catch (error) {
+      // A stopped worker might have left an incomplete copy or an old manifest.
+      await discard(root);
+      throw error;
+    }
+  }
+
   render(request: Omit<FrameRequest, "output">, owner = ""): Promise<Buffer> {
-    return this.enqueue("frame", owner, () => this.run(request, owner));
+    return this.enqueue("frame", owner, (slot) => this.withRoot(slot, request.root, root => this.run({ ...request, root }, owner)));
   }
 
   /** A preview (frame sheet, sound facts, small video) waits in the preview line, never in front of single frames. */
@@ -64,14 +116,15 @@ export class FrameService {
       const resolvedMode = choosePreviewMode(mode, busyOnArrival || busy());
       const dir = path.join(this.workRoot, "jobs", uid());
       // Each active preview needs its own snapshot, even when the requests span different revisions of one project.
-      const root = request.root + ".preview-" + slot;
-      try {
-        const out = await this.spawnWorker({ ...request, root, mode: resolvedMode, kind: "preview", work: path.join(dir, "work") }, dir, owner, timeoutMs, "The preview took too long. Try a shorter range, or ask for fewer of frames, sound and video.");
-        const sheet = out.result?.sheet ? await fs.readFile(out.result.sheet.file) : undefined;
-        return { ...out.result, timings: { ...out.result.timings, queue }, ...(sheet ? { sheet: { ...out.result.sheet, png: sheet } } : {}) } as PreviewResult;
-      } finally {
-        await fs.rm(dir, { recursive: true, force: true });
-      }
+      return this.withRoot(slot, request.root, async (root) => {
+        try {
+          const out = await this.spawnWorker({ ...request, root, mode: resolvedMode, kind: "preview", work: path.join(dir, "work") }, dir, owner, timeoutMs, "The preview took too long. Try a shorter range, or ask for fewer of frames, sound and video.");
+          const sheet = out.result?.sheet ? await fs.readFile(out.result.sheet.file) : undefined;
+          return { ...out.result, timings: { ...out.result.timings, queue }, ...(sheet ? { sheet: { ...out.result.sheet, png: sheet } } : {}) } as PreviewResult;
+        } finally {
+          await fs.rm(dir, { recursive: true, force: true });
+        }
+      });
     });
   }
 
