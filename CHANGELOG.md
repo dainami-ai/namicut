@@ -4,6 +4,16 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.8.1 — 2026-12-19 — Smaller temporary files for previews and exports
+
+1. Reduce temporary storage usage when previewing and exporting large videos.
+2. Automatically clear inactive preview working files.
+3. Safely reclaim space from cancelled exports while preserving retry capability.
+
+Known limits: Retrying a cancelled export may require the original media if it has changed or moved.
+
+[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.1)
+
 ## 0.8.0 — 2026-12-15 — Recording, waveform and transcript improvements
 
 1. Start another take more reliably after screen sharing stops or a recording source closes.
