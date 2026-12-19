@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AgentSessions } from "../apps/desktop/agent-sessions";
-import { changeLogFile, describe, readChanges, recordChange } from "../packages/project-core/change-log";
+import { PendingHistory, changeLogFile, describe, readChanges, recordChange } from "../packages/project-core/change-log";
 import { ProjectStore } from "../packages/project-core/store";
 import { PROJECT_METHODS, TOOLS, TOOL_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
 
@@ -182,4 +182,22 @@ test("teams and areas: helpers join with the code, areas expire, warnings never 
   a.focus(lead, { start: 0, end: 1e6 });
   a.stop("L");
   assert.equal(a.area(lead), undefined);
+});
+
+test("quit waits for history writes across projects, including ones queued while draining", async () => {
+  const history = new PendingHistory();
+  let finishFirst!: () => void, finishLast!: () => void;
+  const saved = history.track(new Promise<void>(resolve => { finishFirst = resolve; }));
+  const failed = assert.rejects(history.track(Promise.reject(new Error("disk full"))), /disk full/);
+  let finished = false;
+  const drain = history.drain().then(() => { finished = true; });
+  const later = history.track(new Promise<void>(resolve => { finishLast = resolve; }));
+  finishFirst();
+  await Promise.all([saved, failed]);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(finished, false);
+  finishLast();
+  await Promise.all([later, drain]);
+  assert.equal(history.pending, false);
+  assert.equal(finished, true);
 });

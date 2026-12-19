@@ -143,3 +143,19 @@ export async function recordChange(directory: string, change: SessionChange, at 
   for (const e of dropped) if (e.id && e.kind !== "takeover") await fs.rm(changeValuesFile(directory, e.id), { force: true }).catch(() => {});
   return entries;
 }
+
+/** Sessions serialize their own writes. Keep track of all projects until the last rename finishes. */
+export class PendingHistory {
+  private writes = new Set<Promise<unknown>>();
+  get pending() { return this.writes.size > 0; }
+
+  async track<T>(write: Promise<T>): Promise<T> {
+    this.writes.add(write);
+    try { return await write; }
+    finally { this.writes.delete(write); }
+  }
+
+  async drain() {
+    while (this.pending) await Promise.allSettled(this.writes);
+  }
+}
