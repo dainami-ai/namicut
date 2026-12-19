@@ -4016,7 +4016,9 @@ app.whenReady().then(async () => {
           "utf8",
         ),
       );
-      await store.setWorkspace(cfg.path);
+      const rows = await store.setWorkspace(cfg.path);
+      // A missing cover or offline drive must never hold up Home.
+      void store.warmHomeCover(rows).catch(() => {});
     } catch {
       /* First launch asks for a folder. */
     }

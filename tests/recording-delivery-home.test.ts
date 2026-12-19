@@ -352,3 +352,37 @@ test("actual audio exports retain timeline gaps, speed and mute without renderin
     /canceled/,
   );
 });
+
+test("Home reads at most the visible first MP4 header without opening a project", async (t) => {
+  const { root, store } = await fixture(t);
+  const project = createProject("Video");
+  const dir = path.join(root, "NamiCut Projects", project.id);
+  await fs.mkdir(dir);
+  const file = path.join(dir, "clip.mp4");
+  const data = Buffer.alloc(100_000, 9);
+  await fs.writeFile(file, data);
+  const clip = { id: "clip", kind: "video" as const, name: "clip.mp4", path: "clip.mp4", hasAudio: false, duration: ticks(1) };
+  project.assets.push(clip);
+  const manifest = path.join(dir, "project.nami.json");
+  await atomic(manifest, project);
+  const rows = await store.list();
+  assert.equal(rows[0].hasPreview, true);
+  assert.equal(await store.warmHomeCover(rows), 64 * 1024);
+  assert.equal(store.displayedId, "");
+  assert.deepEqual(await fs.readFile(file), data);
+  assert.equal(await store.warmHomeCover([{ ...rows[0], draft: true }]), 0);
+  assert.equal(await store.warmHomeCover([{ ...rows[0], stage: "Archived" as const }]), 0);
+  assert.equal(await store.warmHomeCover([{ ...rows[0], exportCount: 1 }, ...rows]), 0);
+  project.assets.unshift({ ...clip, id: "cover", kind: "image", path: "cover.png" });
+  await atomic(manifest, project);
+  assert.equal(await store.warmHomeCover(rows), 0);
+  project.assets.splice(0, 1);
+  project.assets[0] = { ...clip, linked: { rootId: "external", relative: "clip.mp4", realPath: file, size: data.length, mtimeMs: 1, hash: "0".repeat(64) } };
+  await atomic(manifest, project);
+  assert.equal(await store.warmHomeCover(rows), 0);
+  project.assets[0] = clip;
+  await atomic(manifest, project);
+  await fs.unlink(file);
+  await fs.symlink(path.join(root, ".nami-editor", "workspace.json"), file);
+  await assert.rejects(store.warmHomeCover(rows), /outside/);
+});
