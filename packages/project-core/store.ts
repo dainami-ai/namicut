@@ -16,7 +16,7 @@ import { publishState } from "./posts";
 import { markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
-import { promises as fs } from "node:fs";
+import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -843,6 +843,26 @@ export class ProjectStore {
       }
     }
     return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+  /** Start the first Home card's video read while the window loads. Leave caching to the filesystem. */
+  async warmHomeCover(rows: Awaited<ReturnType<ProjectStore["list"]>>) {
+    const row = rows.find(r => !r.draft && r.stage !== "Archived");
+    if (!row?.hasPreview || row.exportCount || row.unavailable) return 0;
+    const dir = await confined(this.ws.root, row.directory);
+    const manifest = await confined(dir, path.join(dir, "project.nami.json"));
+    const project: Project = JSON.parse(await fs.readFile(manifest, "utf8"));
+    validate(project);
+    if (project.id !== row.id) return 0;
+    const asset = project.assets.find(a => a.kind === "video" || a.kind === "image");
+    if (asset?.kind !== "video" || asset.linked || !/\.mp4$/i.test(asset.path)) return 0;
+    const file = await resolveAssetFile(dir, asset);
+    if (!(await fs.stat(file)).isFile()) return 0;
+    const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      return (await handle.read(Buffer.alloc(64 * 1024))).bytesRead;
+    } finally {
+      await handle.close();
+    }
   }
   /** Only the list preference changes. Reading a healthy project always takes precedence. */
   async setUnavailableDismissed(root: string, id: string, relative: string, dismiss: boolean) {

@@ -8,6 +8,7 @@ paths, keys, customer or test project names, and no internal file or function na
 
 1. Start playback at the frame you selected without jumping back while audio starts.
 2. Keep your latest edit history when quitting immediately after an edit, undo or redo.
+3. Open the first video on Home faster when its cover uses an MP4 stored in the project.
 
 [Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.2)
 
