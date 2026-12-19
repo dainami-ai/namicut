@@ -229,6 +229,33 @@ export function heardTime(c: Float64Array, wall: number) {
   return Math.max(0, c[CLOCK.render] + (heard - renderContext) * (c[CLOCK.previewRate] || 1) * 1e6);
 }
 
+/** One anchor per playback start. A new seek may go backwards, a device clock correction may not. */
+export function playbackAnchor(start: number) {
+  return { start, time: start, at: 0, raw: NaN, last: -Infinity };
+}
+
+/** Smooth the worklet's bursts for the playhead and display. Latency compensation can
+ * point before the seek, so hold the prepared frame until its presentation time. */
+export function playbackTime(clock: Float64Array, anchor: ReturnType<typeof playbackAnchor>, now: number, lead = 0) {
+  const raw = heardTime(clock, performance.timeOrigin + now);
+  const perMs = clock[CLOCK.rate] / 1000;
+  if (clock[CLOCK.state] !== 2 || !perMs) {
+    anchor.raw = NaN;
+    return Math.max(anchor.start, anchor.last + lead, raw);
+  }
+  if (raw !== anchor.raw) {
+    const estimate = anchor.time + (now - anchor.at) * perMs;
+    const error = raw - estimate;
+    // Preparation time is not playback time. Start at the first real sample.
+    anchor.time = Number.isNaN(anchor.raw) || Math.abs(error) > 40_000 ? raw : estimate + error * 0.08;
+    anchor.at = now;
+    anchor.raw = raw;
+  }
+  // Once displayed, earlier decoded frames can already have been released.
+  anchor.last = Math.max(anchor.last, anchor.time + (now - anchor.at) * perMs);
+  return Math.max(anchor.start, anchor.last + lead);
+}
+
 /**
  * Pitch-kept time stretch for speed ≠ 1 and preview rates (1.25×, 1.5×, 2×). Runs inside the audio worklet.
  * Push source samples in, pull stretched samples out. Must keep pitch, be click-free across rate changes, and

@@ -45,7 +45,7 @@ import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
-import { readChanges, recordChange, savedTakeovers } from "../../packages/project-core/change-log";
+import { PendingHistory, readChanges, recordChange, savedTakeovers } from "../../packages/project-core/change-log";
 import { ChangedError, ago as changeAgo, type ChangeOwner } from "../../packages/project-core/change-touch";
 import { UndoBlocked, ownerAfter, type UndoActor } from "../../packages/project-core/selective-undo";
 import { UndoRefused } from "../../packages/project-core/store";
@@ -629,6 +629,7 @@ async function showBeside(sessionId: string) {
   return beside.show({ sessionId, client: session.client, video, connectorPid: session.pid, others: othersWorking(session.projectId) });
 }
 // Every change (user or agent) goes into that project's change list, in order.
+const historyWrites = new PendingHistory();
 store.onSessionChange = (session, change) => {
   if (!change) return;
   if (change.kind === "commit" && change.command !== "transcript" && change.meta?.author.kind !== "agent") {
@@ -639,8 +640,7 @@ store.onSessionChange = (session, change) => {
       if (added.length) void maybeAutoTranscribe(session.id,added);
     }
   }
-  void session
-    .exclusive(() => recordChange(session.directory, change))
+  void historyWrites.track(session.exclusive(() => recordChange(session.directory, change)))
     .then(() => emit({ type: "changes", projectId: session.id }))
     .catch((e) => console.error("Change list not updated", e));
 };
@@ -4081,7 +4081,20 @@ app.whenReady().then(async () => {
 app.on("window-all-closed", () => app.quit());
 let exportQuitApproved=false,exportQuitPrompt=false;
 let draftChecked = false;
+let waitingForHistory = false;
 app.on("before-quit", (event) => {
+  // An acknowledged edit can still have its change list open, even in a hidden project.
+  if (!capturing && (waitingForHistory || historyWrites.pending)) {
+    event.preventDefault();
+    if (!waitingForHistory) {
+      waitingForHistory = true;
+      void historyWrites.drain().then(() => {
+        waitingForHistory = false;
+        app.quit();
+      });
+    }
+    return;
+  }
   // Quitting also leaves the open project: drop it if it is still an empty draft.
   if (!draftChecked && store.displayedId && !capturing) {
     event.preventDefault();

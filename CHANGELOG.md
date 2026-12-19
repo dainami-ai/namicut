@@ -4,6 +4,13 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.8.2 — 2026-12-19 — Smoother playback after seeking
+
+1. Start playback at the frame you selected without jumping back while audio starts.
+2. Keep your latest edit history when quitting immediately after an edit, undo or redo.
+
+[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.2)
+
 ## 0.8.1 — 2026-12-19 — Smaller temporary files for previews and exports
 
 1. Reduce temporary storage usage when previewing and exporting large videos.

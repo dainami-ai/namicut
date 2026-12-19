@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createProject, fullRect, ticks, uid, type Clip, type Project } from "../packages/project-core/index";
 import { playbackModel, playbackAudioRuns, playbackBands, laneSegments, laneLayers } from "../packages/project-core/playback-model";
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
-import { LAYER } from "../apps/desktop/renderer/engine/contract";
+import { CLOCK, LAYER, playbackAnchor, playbackTime } from "../apps/desktop/renderer/engine/contract";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
 import { pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX } from "../apps/desktop/renderer/engine/scheduler";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
@@ -225,4 +225,36 @@ test("sound: chunks decoded before a clip's in-point are cut until the in-point,
   // The first sample written at the run's start is the in-point's sample, and the stream carries on from it.
   assert.equal(data[write * 2], inPoint);
   assert.equal(data[(write + 1500) * 2], inPoint + 1500);
+});
+
+test("audio output latency cannot rewind the playhead or display before a seek", () => {
+  const clock = new Float64Array(CLOCK.SLOTS);
+  const start = 1_000_000;
+  const anchor = playbackAnchor(start);
+  clock[CLOCK.position] = 960_000;
+  assert.equal(playbackTime(clock, anchor, 0), start);
+  clock[CLOCK.state] = 2;
+  clock[CLOCK.rate] = 1_000_000;
+  clock[CLOCK.previewRate] = 1;
+  assert.equal(playbackTime(clock, anchor, 10, 16_000), start);
+  clock[CLOCK.render] = start;
+  clock[CLOCK.renderContext] = 0.05;
+  clock[CLOCK.outWall] = performance.timeOrigin;
+  assert.equal(playbackTime(clock, anchor, 20), start);
+  assert.equal(playbackTime(clock, anchor, 30, 16_000), start);
+  assert.equal(playbackTime(clock, anchor, 40, 16_000), start + 6_000);
+  assert.equal(playbackTime(clock, anchor, 60), start + 10_000);
+});
+
+test("starting and correcting the clock cannot request a released frame, but a new seek can", () => {
+  const clock = new Float64Array(CLOCK.SLOTS);
+  clock[CLOCK.state] = 2;
+  clock[CLOCK.rate] = 1_000_000;
+  const anchor = playbackAnchor(0);
+  assert.equal(playbackTime(clock, anchor, 32, 16_000), 16_000);
+  clock[CLOCK.position] = 90_000;
+  assert.equal(playbackTime(clock, anchor, 122), 90_000);
+  clock[CLOCK.position] = 30_000;
+  assert.equal(playbackTime(clock, anchor, 138), 90_000);
+  assert.equal(playbackTime(clock, playbackAnchor(0), 138), 30_000);
 });
