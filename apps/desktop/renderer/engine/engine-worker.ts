@@ -5,6 +5,7 @@ import { LayerStore } from "./layer-store";
 import { frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
 import { lookahead, runSourceTime, type Segment } from "./scheduler";
 import { AudioFeeder } from "./audio-feeder";
+import { bandOfLane } from "../../../../packages/project-core/playback-model";
 
 /**
  * The engine worker: one player for the whole timeline. Reads and decodes every video source (one decoder per
@@ -203,6 +204,12 @@ function sampleLayers(time: number, layers: ReturnType<typeof layersAt>) {
   });
 }
 
+/** QA probe: the frame number drawn by layer `lane` (counted over all bands), read from its band's canvas. */
+function readProbe(lane: number) {
+  const at = model && bandOfLane(model.bands, lane);
+  return at ? compositors[at.band]?.readFrameNumber(at.index) : undefined;
+}
+
 function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
   if (!model) return;
   let i = 0;
@@ -305,11 +312,11 @@ function present(now: number) {
       }
       if (probe) {
         const lane = frames.findIndex((f) => f);
-        const r = lane >= 0 && lane < (model.bands[0]?.length ?? 0) ? compositors[0]!.readFrameNumber(lane) : { n: -1, flash: false };
+        const r = readProbe(lane) ?? { n: -1, flash: false };
         probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing, late: performance.now() - now });
       }
     } else {
-      const read = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))) : undefined, n = read?.n;
+      const read = probe ? readProbe(Math.max(0, frames.findIndex((f) => f))) : undefined, n = read?.n;
       if (read) probeRows.push({ t: target, n: read.n, flash: read.flash, wall: performance.timeOrigin + now, playing: false });
       if (scrubbing) post({ type: "presented", time: target, key: model.key, playing: false, kind: "scrub", n });
       if (layers.some((l) => l.still) && stillPosted !== seekId) {
@@ -327,7 +334,7 @@ function present(now: number) {
   // Paused: the exact frame of every layer is on the stage (just drawn, or already there after a drag).
   if (!playing && !preparing && !scrubbing && landed !== seekId && complete && frames.every((f, i) => f === lastDrawn[i])) {
     landed = seekId;
-    const n = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))).n : undefined;
+    const n = probe ? readProbe(Math.max(0, frames.findIndex((f) => f)))?.n : undefined;
     post({ type: "presented", time: target, key: model.key, playing: false, kind: "exact", n });
   }
   if (playing) {
