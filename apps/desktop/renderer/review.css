@@ -59,7 +59,7 @@
   font-weight: 650;
 }
 .review-workspace button.primary:hover {
-  background: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
+  background: color-mix(in oklab, var(--accent) 80%, var(--white));
 }
 .review-workspace label {
   display: flex;
@@ -139,7 +139,7 @@
 }
 .review-error {
   background: color-mix(in oklab, var(--accent) 15%, var(--gray-2));
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 50%, var(--white));
 }
 .review-instruction {
   white-space: pre-wrap;
@@ -148,7 +148,7 @@
 }
 .review-text-button {
   align-self: flex-start;
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28)) !important;
+  color: color-mix(in oklab, var(--accent) 35%, var(--gray-28)) !important;
   border: 0 !important;
   background: transparent !important;
   padding-left: 0 !important;
@@ -175,7 +175,7 @@
   border-radius: 9px;
 }
 .review-card.active {
-  border-color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 65%, var(--gray-20));
 }
 .review-card > input {
   flex: 0 0 14px;
@@ -220,7 +220,7 @@
   font-size: 10px;
 }
 .review-status {
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 45%, var(--gray-28));
   font-size: 11px;
 }
 .review-compare,
@@ -507,4 +507,4 @@ fieldset.review-composer {
 .review-card small.review-board:has(+ .review-stale) { margin-bottom: 0; }
 .review-stale { color: var(--warning) !important; }
 .board-done { opacity: .8; }
-.review-board.blocked { color: color-mix(in oklab, var(--accent) 75%, var(--gray-28)) !important; }
+.review-board.blocked { color: color-mix(in oklab, var(--accent) 80%, var(--white)) !important; }

@@ -241,7 +241,7 @@
   padding-right: 14px;
 }
 .page-popup.mat-menu button.mat-danger {
-  color: color-mix(in oklab, var(--accent) 65%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 75%, var(--white));
 }
 /* Details and Clean up */
 .modal.mat-dialog {
@@ -299,7 +299,7 @@
   font-size: 12.5px;
 }
 .mat-error {
-  color: color-mix(in oklab, var(--accent) 65%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 75%, var(--white));
   font-size: 12px;
   margin: 8px 0 0;
 }
@@ -310,7 +310,7 @@
   font-weight: 600;
 }
 .mat-dialog-actions button.primary:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
+  background: color-mix(in oklab, var(--accent) 80%, var(--white));
   color: color-mix(in oklab, var(--accent) 5%, var(--gray-2));
 }
 
@@ -791,7 +791,7 @@
   bottom: 0;
   width: 2px;
   margin-left: -1px;
-  background: var(--coral, var(--accent));
+  background: var(--coral, color-mix(in oklab, var(--accent) 90%, var(--gray-2)));
   box-shadow: 0 0 0 1px var(--black-a40);
   pointer-events: none;
   z-index: 2;
@@ -916,7 +916,7 @@
   top: 10px;
   height: 4px;
   border-radius: 2px;
-  background: var(--coral, var(--accent));
+  background: var(--coral, color-mix(in oklab, var(--accent) 90%, var(--gray-2)));
 }
 .mat-player-bar b {
   position: absolute;
@@ -942,7 +942,7 @@
   white-space: nowrap;
 }
 .mat-player button.mat-player-add:hover:not(:disabled) { background: var(--gray-13); }
-.mat-player-error { margin: 8px 16px 0; font-size: 12px; color: color-mix(in oklab, var(--accent) 65%, var(--white)); }
+.mat-player-error { margin: 8px 16px 0; font-size: 12px; color: color-mix(in oklab, var(--accent) 55%, var(--gray-28)); }
 .mat-name > span.mat-name-split {
   display: flex;
   min-width: 0;

@@ -138,7 +138,7 @@
   color: var(--gray-19);
 }
 .nami-settings-dialog .nami-settings-error {
-  color: color-mix(in oklab, var(--accent) 60%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 55%, var(--gray-28));
   margin-top: 8px;
 }
 .nami-settings-section {
@@ -220,12 +220,12 @@
 .nami-version-current { color: var(--gray-26); font-variant-numeric: tabular-nums; }
 .nami-settings-dialog .nami-update-line { font-size: 12px; color: var(--gray-23); margin-top: 8px; }
 .nami-settings-dialog .nami-update-line.is-ok { color: color-mix(in oklab, var(--success) 60%, var(--gray-28)); }
-.nami-settings-dialog .nami-update-line.is-error { color: color-mix(in oklab, var(--accent) 60%, var(--gray-28)); }
+.nami-settings-dialog .nami-update-line.is-error { color: color-mix(in oklab, var(--accent) 55%, var(--gray-28)); }
 .nami-update-card { border: 1px solid var(--white-a8); border-radius: 10px; background: var(--gray-4); padding: 12px 12px 12px 14px; }
 .nami-update-card h3 { font-variant-numeric: tabular-nums; }
 .nami-settings-dialog .nami-update-notes { font-size: 11px; color: var(--gray-20); overflow-wrap: anywhere; }
 .nami-settings-dialog button.nami-update-primary { background: var(--accent); border-color: var(--accent); color: var(--white); }
-.nami-settings-dialog button.nami-update-primary:hover:not(:disabled) { background: color-mix(in oklab, var(--accent) 85%, var(--gray-28)); }
+.nami-settings-dialog button.nami-update-primary:hover:not(:disabled) { background: color-mix(in oklab, var(--accent) 90%, var(--white)); }
 .nami-update-percent { flex: none; min-width: 40px; text-align: right; font-size: 12px; color: var(--gray-26); font-variant-numeric: tabular-nums; }
 .nami-update-progress { display: block; width: 100%; height: 6px; margin-top: 10px; }
 .nami-settings-dialog .nami-update-blocked { font-size: 11px; margin-top: 8px; color: var(--gray-23); }

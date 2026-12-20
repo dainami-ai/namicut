@@ -41,7 +41,7 @@
 .project-menu button:disabled { opacity: 0.45; }
 .project-menu .action-icon { flex: none; width: 16px; color: var(--gray-22); }
 .project-menu .danger,
-.project-menu .danger .action-icon { color: color-mix(in oklab, var(--accent) 65%, var(--gray-28)); }
+.project-menu .danger .action-icon { color: color-mix(in oklab, var(--accent) 75%, var(--white)); }
 .project-menu hr { border: 0; border-top: 1px solid var(--white-a8); margin: 4px 6px; }
 .project-menu-tip { display: block; }
 .project-menu-label { padding: 6px 14px 4px 8px; font-size: 11px; color: var(--gray-20); white-space: nowrap; }
@@ -72,4 +72,4 @@
   font-size: 12px;
   width: auto; /* the app-wide .danger rule is full width */
 }
-.trash-actions button.danger { background: var(--accent); border-color: var(--accent); color: var(--white); }
+.trash-actions button.danger { background: color-mix(in oklab, var(--accent) 85%, var(--gray-2)); border-color: color-mix(in oklab, var(--accent) 85%, var(--gray-2)); color: var(--white); }

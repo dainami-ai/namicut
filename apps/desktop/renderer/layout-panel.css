@@ -183,7 +183,7 @@
 }
 .control-error {
   font-size: 11px;
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 40%, var(--white));
   padding: 8px 0;
 }
 .choice-tabs {

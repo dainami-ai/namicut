@@ -168,7 +168,7 @@
 .st-connect {position:absolute;right:8px;top:8px;padding:4px 8px;border-radius:6px;background:color-mix(in srgb, var(--gray-4) 93%, transparent);color:var(--gray-28)}
 .st-meter { grid-column:3; height: 4px; border-radius: 2px; background: var(--gray-8); overflow: hidden; margin-top: -4px; flex: none; }
 .st-meter i { display: block; height: 100%; background: var(--success); transition: width .1s; }
-.st-error { display: flex; flex-wrap:wrap; gap: 8px; align-items: center; color: color-mix(in oklab, var(--accent) 50%, var(--gray-28)); line-height: 16px; }
+.st-error { display: flex; flex-wrap:wrap; gap: 8px; align-items: center; color: color-mix(in oklab, var(--accent) 50%, var(--white)); line-height: 16px; }
 /* Scenes */
 .st-scene { flex: none; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; grid-template-columns: 16px 24px minmax(0, 1fr); column-gap: 8px; row-gap: 8px; cursor: default; }
 .st-scene.sel { border-color: color-mix(in srgb, var(--accent) 44%, transparent); background: var(--gray-5); }
@@ -346,7 +346,7 @@
 .st .st-layout-tabs button[aria-pressed=true]{background:var(--gray-10);color:var(--white)}
 .st-layout-list{max-height:min(220px,45vh);overflow:auto;scrollbar-width:thin}
 .st-layout-list p{color:var(--gray-24);line-height:1.5;margin:10px}
-.st-layout-list [aria-pressed=true]::after{content:"✓";color:color-mix(in oklab, var(--accent) 70%, var(--gray-28));font-weight:bold}
+.st-layout-list [aria-pressed=true]::after{content:"✓";color:color-mix(in oklab, var(--accent) 80%, var(--white));font-weight:bold}
 .st-clip-picture{overflow:hidden}
 .st-template{width:1040px;height:860px}
 .st-template>header h2{margin:0;font-size:16px}
@@ -357,7 +357,7 @@
 .st-template>footer {flex-wrap:wrap}
 .st-template>footer label{display:flex;align-items:center;gap:5px;font-size:12px}
 .st-template>footer button:first-of-type{margin-left:auto}
-.st-template>[role=alert]{padding:8px 16px;color:color-mix(in oklab, var(--accent) 50%, var(--gray-28))}
+.st-template>[role=alert]{padding:8px 16px;color:color-mix(in oklab, var(--accent) 55%, var(--white))}
 .st-template>footer input{accent-color:var(--accent)}
 .st-template-body{flex:1;min-height:0;display:grid;grid-template-columns:324px minmax(0,1fr)}
 .st-template-body>.inspector{width:auto;display:block;overflow-y:auto;background:var(--gray-4)}
@@ -365,7 +365,7 @@
 .st-template-body .kind-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .st-template-body .kind-tiles .kind-tile{flex-direction:row;align-items:center;gap:7px;height:44px;padding:0 8px;color:var(--gray-23);border:1px solid var(--white-a10);background:var(--gray-5);box-shadow:none}
 .st-template-body .kind-tiles .kind-tile:hover{background:var(--gray-7)}
-.st-template-body .kind-tiles .kind-tile[aria-pressed=true]{background:color-mix(in srgb, var(--accent) 8%, transparent);color:color-mix(in oklab, var(--accent) 70%, var(--gray-28));border-color:var(--accent)}
+.st-template-body .kind-tiles .kind-tile[aria-pressed=true]{background:color-mix(in srgb, var(--accent) 8%, transparent);color:color-mix(in oklab, var(--accent) 80%, var(--white));border-color:var(--accent)}
 .st-template-body .kind-tile svg{flex:none}
 .st-template-body .inspector .pc-body .kind-tiles .kind-tile>span:last-child{min-height:0;padding:0;font-size:11.5px;white-space:nowrap}
 .st-layout-stage{display:grid;place-items:center;background:var(--gray-2);padding:24px;container-type:size}

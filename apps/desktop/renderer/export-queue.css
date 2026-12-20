@@ -119,27 +119,27 @@
 .export-job-status {
   font-size: 11px;
   white-space: nowrap;
-  color: #bbbbbb;
+  color: color-mix(in oklab, var(--accent) 40%, var(--gray-28));
 }
 .export-job-completed .export-job-status {
   color: color-mix(in oklab, var(--success) 5%, var(--gray-24));
 }
 .export-job-failed .export-job-status,
 .export-job-interrupted .export-job-status {
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 40%, var(--gray-28));
 }
 .export-job progress {
   display: block;
   width: 100%;
   height: 3px;
-  accent-color: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
+  accent-color: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
   border: 0;
 }
 .export-job progress::-webkit-progress-bar {
   background: var(--gray-12);
 }
 .export-job progress::-webkit-progress-value {
-  background: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
+  background: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
 }
 .export-job-detail {
   border-top: 1px solid var(--gray-12);
@@ -169,7 +169,7 @@
   user-select: text;
 }
 .export-job-error {
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28)) !important;
+  color: color-mix(in oklab, var(--accent) 45%, var(--gray-28)) !important;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
