@@ -26,6 +26,7 @@ import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, p
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { captureReviewFrame } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
+import { WindowsRecorder, windowsSources } from "./windows-recorder";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
@@ -218,7 +219,11 @@ async function communitySource(id:string) {
   return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string }>();
-let preview: ChildProcessWithoutNullStreams | null = null;
+type Recorder = ChildProcessWithoutNullStreams | WindowsRecorder;
+function spawnRecorder(): Recorder {
+  return process.platform === "win32" ? new WindowsRecorder() : spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+}
+let preview: Recorder | null = null;
 const captureSetup = new CaptureSetup();
 let previewGeneration = 0;
 let previewRequest = 0;
@@ -231,6 +236,7 @@ let sourceReply: ((sources: unknown) => void) | undefined;
 async function discoverSources() {
   if (capturing) throw new Error("Finish recording before choosing sources");
   await previewStopping;
+  if (process.platform === "win32") return windowsSources();
   const child = preview;
   if (!child) return JSON.parse(await run(helper(), ["sources"]));
   return new Promise((resolve, reject) => {
@@ -520,7 +526,7 @@ store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProje
 /** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
 const ui = store;
 let win: BrowserWindow;
-let capture: ChildProcessWithoutNullStreams | null = null;
+let capture: Recorder | null = null;
 let capturing = false,
   /** The running capture records a Material, not a take. */
   captureQuick = false,
@@ -1168,7 +1174,7 @@ async function dispatch(
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
-  if (process.platform !== "darwin" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
+  if (process.platform !== "darwin" && process.platform !== "win32" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
     throw new Error("Recording currently requires macOS. You can import a video to edit it here.");
   switch (method) {
     case "reviewCapture": {
@@ -2170,6 +2176,7 @@ async function dispatch(
       await stopPreview();
       const sources = await captureSetup.run(async () => {
         ensureIdle(store);
+        if (process.platform === "win32") return windowsSources();
         return JSON.parse(await run(helper(), ["sources", "--request-screen"]));
       });
       if (!sources.screenDenied && sources.desktopError) throw new Error(sources.desktopError);
@@ -2274,7 +2281,7 @@ async function dispatch(
       return captureSetup.run(async () => {
         if (request !== previewRequest || capturing) return false;
         const generation = previewGeneration;
-        const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+        const child = spawnRecorder();
         preview = child;
         let started!: () => void;
         const boot = new Promise<void>(resolve => { started = resolve; });
@@ -2963,6 +2970,7 @@ async function dispatch(
     }
     case "openScreenSettings":
       if (agent) throw new Error("Open Settings from Record");
+      if (process.platform === "win32") return shell.openExternal("ms-settings:privacy");
       return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
     case "sources":
       if (agent) throw new Error("Select recording sources in the app");
@@ -3000,7 +3008,7 @@ async function dispatch(
       const takeId = uid();
       const chunkAction = quick ? undefined : a.chunkAction as "append" | "replace" | undefined;
       const sceneId = quick ? undefined : chunkAction === "append" ? uid() : a.sceneId;
-      capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+      capture = spawnRecorder();
       capturing = true; captureQuick = quick; updates.refresh();
       store.onChange();
       const child = capture;
@@ -3106,7 +3114,7 @@ async function dispatch(
                 return;
               }
               const cursorFile = path.join(captureDirectory, "cursor.json");
-              const cursorPath = path.relative(recording.directory, cursorFile);
+              const cursorPath = projectRelative(recording.directory, cursorFile);
               const cursor = e.cursor === "cursor.json" && !cursorPath.startsWith("..") &&
                 await fs.stat(cursorFile).then((s) => s.isFile(), () => false)
                 ? { path: cursorPath, version: 2 as const, baked: e.cursorBaked !== false, ...(e.cursorError ? { lost: true } : {}) } : undefined;

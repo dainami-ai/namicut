@@ -4,6 +4,7 @@ module.exports = {
   appId, productName, files,
   directories: { output: "release/windows" },
   publish: null,
+  asarUnpack: ["dist/nami-geometry.exe"],
   extraResources: [
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),
     { from: "dist/mcp.cjs", to: "mcp.cjs" },

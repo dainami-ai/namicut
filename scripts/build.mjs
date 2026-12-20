@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { build } from "esbuild";
 import { mkdir, copyFile, cp, rm, readFile } from "node:fs/promises";
 const { version, build: packaging } = JSON.parse(await readFile("package.json", "utf8"));
@@ -11,6 +13,12 @@ const define = {
 // Package only this build's product outputs, never old diagnostic/test bundles.
 await rm("dist",{recursive:true,force:true});
 await mkdir("dist", { recursive: true });
+if (process.platform === "win32") {
+  const csc = path.join(process.env.SystemRoot, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+  execFileSync(csc, ["/nologo", "/optimize+", "/out:dist/nami-geometry.exe", "native/capture-windows/Geometry.cs"], {stdio:"inherit"});
+  await copyFile("apps/desktop/windows-media.cjs", "dist/windows-media.cjs");
+  await copyFile("apps/desktop/windows-media.html", "dist/windows-media.html");
+}
 await Promise.all([
   build({entryPoints:["apps/desktop/bootstrap.ts"],platform:"node",format:"cjs",outfile:"dist/main.cjs"}),
   build({entryPoints:["apps/desktop/export-worker.ts"],bundle:true,platform:"node",format:"cjs",outfile:"dist/export-worker.cjs",external:["electron"],packages:"external"}),
