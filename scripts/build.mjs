@@ -15,7 +15,10 @@ await rm("dist",{recursive:true,force:true});
 await mkdir("dist", { recursive: true });
 if (process.platform === "win32") {
   const csc = path.join(process.env.SystemRoot, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
-  execFileSync(csc, ["/nologo", "/optimize+", "/out:dist/nami-geometry.exe", "native/capture-windows/Geometry.cs"], {stdio:"inherit"});
+  // The .NET Framework compiler interprets forward slashes as option separators.
+  const output = path.resolve("dist", "nami-geometry.exe");
+  const source = path.resolve("native", "capture-windows", "Geometry.cs");
+  execFileSync(csc, ["/nologo", "/optimize+", "/out:" + output, source], {stdio:"inherit"});
   await copyFile("apps/desktop/windows-media.cjs", "dist/windows-media.cjs");
   await copyFile("apps/desktop/windows-media.html", "dist/windows-media.html");
 }
