@@ -16,10 +16,9 @@ test("Home restores only the last workspace's display fields and survives unavai
   };
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
   try {
-    const row = { id: "A", name: "Video", updatedAt: "today", clips: 1, materials: 3,
-      exportCount: 0, hasFinal: false, stage: "Planning",
+    const row = { id: "A", name: "Video", updatedAt: "today", stage: "Planning", hasPreview: true, kind: "import" as const,
       publish: { state: "Scheduled" as const, apps: [{ app: "YT", live: false }] } };
-    rememberHome("/one", [{ ...row, directory: "/private", blocked: "busy", hasPreview: true },
+    rememberHome("/one", [{ ...row, directory: "/private", blocked: "busy" },
       { ...row, id: "B", unavailable: "Missing" }]);
     assert.deepEqual(previousHome("/one"), [row]);
     assert.ok(!data.includes("/private"));

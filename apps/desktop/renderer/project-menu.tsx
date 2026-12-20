@@ -13,6 +13,7 @@ export function ActionIcon({ name, size = 15 }: { name: string; size?: number })
     unarchive: <path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6M4 4v4.6h4.6" />,
     more: <><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none" /></>,
     chevron: <path d="m7 10 5 5 5-5" />,
+    close: <path d="M6 6l12 12M18 6 6 18" />,
     "move-folder": <><path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /><path d="M10 13.5h5M13 11l2.5 2.5L13 16" /></>,
   };
   return (
@@ -23,7 +24,7 @@ export function ActionIcon({ name, size = 15 }: { name: string; size?: number })
   );
 }
 
-export type MenuProject = { id: string; name: string; stage?: string; blocked?: string; unavailable?: string };
+export type MenuProject = { id: string; name: string; stage?: string; blocked?: string; unavailable?: string; missingFolder?: boolean };
 export type MenuAnchor = { rect: DOMRect; align: "left" | "right" } | { x: number; y: number };
 
 /**
@@ -106,6 +107,7 @@ export function ProjectMenu({
         items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
       }}
     >
+      {project.missingFolder ? extra : (<>
       {archived ? (
         <button role="menuitem" disabled={off} onClick={act(() => void send("projectAction", { type: "unarchive", id: project.id }))}>
           <ActionIcon name="unarchive" /><span>Unarchive</span>
@@ -130,6 +132,7 @@ export function ProjectMenu({
           <ActionIcon name="trash" /><span>Move to Trash…</span>
         </button>
       </span>
+      </>)}
     </div>,
     document.body,
   );

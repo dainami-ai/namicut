@@ -33,6 +33,7 @@ import { ExportDialog } from "./export-dialog";
 import { TrashDialog } from "./project-menu";
 import { Brand, PillIcon, TopbarName, WindowPill } from "./topbar";
 import { WorkspaceHome, type ProjectRow } from "./workspace-home";
+import { WorkspaceStep } from "./workspace-step";
 import "./delivery-home.css";
 import { ProjectOverview } from "./project-overview";
 import type { DeliveryManifest } from "../../../packages/project-core/delivery";
@@ -68,7 +69,7 @@ import { EngineCanvas } from "./engine/engine-canvas";
 import { EnginePlayer, engineUnsupported } from "./engine/engine-player";
 import { playbackBands, playbackModel } from "../../../packages/project-core/playback-model";
 import { cursorTrack } from "../../../packages/project-core/zooms";
-import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSummary, usePreviewVersion } from "./preview-source";
+import { previewURL, stillURL, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
@@ -448,7 +449,6 @@ function App() {
   });
   const [showExport, setShowExport] = useState(false);
   const [exportQueueOpen, setExportQueueOpen] = useState(false);
-  const [projectParent, setProjectParent] = useState("");
   const [leftWidth, setLeftWidth] = useState(
     Number(localStorage.getItem("leftWidth")) || 332,
   );
@@ -1253,8 +1253,9 @@ function App() {
     window.addEventListener("focus", read);
     return () => { off(); window.removeEventListener("focus", read); };
   }, [p?.id]);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    void send("state");
+    void send("state").then(() => setLoaded(true));
     return window.nami.subscribe((e) => {
       if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
@@ -1377,8 +1378,6 @@ function App() {
     setPreviewPlaying(previewRunning);
     void window.nami.call("previewPlaying", { playing: previewRunning }).catch(() => {});
   }, [previewRunning]);
-  const previewQuality = usePreviewQuality();
-  useEffect(() => { void window.nami.call("previewQuality", { quality: previewQuality }).catch(() => {}); }, [previewQuality]);
   useEffect(() => {
     (window as any).__namiPreviewOriginals = (on: boolean) => { setPreviewOriginals(on); return true; };
     return () => { delete (window as any).__namiPreviewOriginals; };
@@ -1765,20 +1764,16 @@ function App() {
   }, [home, state.workspace, p?.id, p?.name]);
   async function chooseWorkspace() {
     const v = await send("workspace");
-    if (v && v.workspace !== state.workspace) {
-      setProjects([]);
-      setProjectParent("");
-    }
+    if (v && v.workspace !== state.workspace) setProjects([]);
     return v;
   }
   async function beginNew(kind: string, folderId: string | null = null) {
     if (starting.current) return;
     starting.current = true;
     try {
-      if (!state.workspace && !(await chooseWorkspace())?.workspace) return;
-      const v = await send("create", { parent: projectParent || undefined });
+      if (!state.workspace) return;
+      const v = await send("create");
       if (!v?.project) return;
-      setProjectParent("");
       if (folderId) await send("organize", { type: "moveProject", id: v.project.id, parentId: folderId });
       showTab(kind === "page" ? "page" : "edit", v.project.id);
       setHome(false);
@@ -1840,6 +1835,7 @@ function App() {
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
+      {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {showSettings && (
         <SettingsDialog
           workspace={state.workspace}
@@ -2089,10 +2085,6 @@ function App() {
               workspace={state.workspace}
               projects={projects}
               busy={busy}
-              location={projectParent}
-              chooseLocation={async () => { const parent = await send("chooseProjectParent"); if (parent) setProjectParent(parent); }}
-              clearLocation={() => setProjectParent("")}
-              chooseWorkspace={chooseWorkspace}
               create={beginNew}
               open={async (id) => {
                 enterProject(await send("open", { id }));
@@ -2297,12 +2289,10 @@ function App() {
                     <p>A home for your recordings, edits and motion.</p>
                     <button
                       className="primary"
-                      onClick={state.workspace ? () => setHome(true) : chooseWorkspace}
+                      onClick={() => setHome(true)}
                     >
                       <Icon name="folder" />
-                      {state.workspace
-                        ? "Create or open a project"
-                        : "Choose a workspace"}
+                      Create or open a project
                     </button>
                     <small>Your files stay in a folder you choose.</small>
                   </div>

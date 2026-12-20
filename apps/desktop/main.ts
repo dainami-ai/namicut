@@ -198,6 +198,7 @@ import {
   takeSpeechAssets,
 } from "./transcription-queue";
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
+import { homeThumbnail } from "../../packages/project-core/home-thumbnail";
 import { speechMatch } from "../../packages/project-core/replace-media";
 import { makePreview, listPreviews, previewFile } from "./preview-service";
 // Development/review profiles can be isolated from the user's normal app.
@@ -946,6 +947,19 @@ async function addMotion(store: ProjectStore, a: any) {
     a.revision,
     {projectId,directory},
   );
+}
+/** A project's Home picture: its final (or latest) video export, else its first video or image, dark opening frames skipped. */
+async function homePicture(dir: string) {
+  const p = JSON.parse(await fs.readFile(await confined(dir, path.join(dir, "project.nami.json")), "utf8"));
+  validate(p);
+  const delivery = await readDelivery(dir);
+  const r = delivery.exports.find((v) => v.id === delivery.finalExportId) || [...delivery.exports].reverse().find((v) => !v.kind || v.kind === "video");
+  const asset = p.assets.find((a: any) => a.kind === "video" || a.kind === "image");
+  if (!r && !asset) return null;
+  const file = r ? await confined(dir, path.resolve(dir, r.path)) : await resolveAssetFile(dir, asset, await assetRoots(store.root));
+  const picked = (await readDraft(dir).catch(() => null))?.pack?.covers?.find((c: any) => c.picked);
+  const cover = picked ? await publishFile(dir, picked.path).catch(() => null) : null;
+  return homeThumbnail(dir, { file, kind: !r && asset.kind === "image" ? "image" : "video" }, cover);
 }
 /** One still from an export, saved as a cover in publish-files/. */
 async function coverFrame(directory: string, exportId: string, seconds: number) {
@@ -1814,16 +1828,6 @@ async function dispatch(
       if (left !== p.id) await dropEmptyDraft(left);
       return state(store);
     }
-    case "chooseProjectParent": {
-      if (agent) throw new Error("Choose a folder in the app");
-      ensureIdle(store, agent);
-      const r = await dialog.showOpenDialog(win, {
-        title: "Create NamiCut Project inside this folder",
-        defaultPath: store.root,
-        properties: ["openDirectory", "createDirectory"],
-      });
-      return r.canceled ? null : confined(store.root, r.filePaths[0]);
-    }
     case "chooseBrief": {
       if (agent || !store.project) throw new Error("Choose a brief in the app");
       ensureIdle(store, agent);
@@ -2209,12 +2213,6 @@ async function dispatch(
       previews.pause("playing", previewPlaying || !!seekTimer);
       indexer.pause(previewPlaying || !!seekTimer);
       return true;
-    case "previewQuality":
-      // Full cancels copy work (the running copy is stopped and thrown away); Fast starts or resumes it.
-      if (agent) throw new Error("Preview quality is set in the app");
-      previews.setEnabled(a.quality === "fast");
-      syncPreviews();
-      return true;
     case "updateState":
       return updates.state();
     case "updateCheck":
@@ -2230,17 +2228,11 @@ async function dispatch(
       if (agent) throw new Error("Change update settings in Settings");
       return updates.setAuto(a.auto !== false);
     case "previewRequire":
-      // The new player's decoder can't play this video: make its copy first, whatever the quality setting.
+      // The new player's decoder can't play this video: make its copy first.
       if (agent) throw new Error("Preview is controlled in the app");
       previews.require(String(a.assetId));
       syncPreviews();
       return true;
-    case "previewCopies":
-      return { bytes: await previews.bytes(), previews: previewRows(), paused: previews.isPaused, jobsStarted: previews.jobsStarted };
-    case "previewCopiesClear":
-      if (agent) throw new Error("Delete preview copies in Settings");
-      await previews.clear();
-      return { bytes: await previews.bytes(), previews: previewRows() };
     case "waveform": {
       const asset = store.project?.assets.find((v) => v.id === a.assetId);
       if (!asset?.hasAudio) return [];
@@ -2541,6 +2533,8 @@ async function dispatch(
       if (a.type === "archive" || a.type === "unarchive") {
         const draft = await readDraft(dir);
         await saveDraft(dir, a.type === "archive" ? archiveChanges(draft) : unarchiveChanges(draft), draft.version);
+        // Archived projects keep their files; only the disposable preview copies go.
+        if (a.type === "archive") await previews.remove(dir);
         store.onChange();
         return state(store);
       }
@@ -2584,22 +2578,39 @@ async function dispatch(
     }
     case "projects": {
       const rows = await store.list();
-      if (!agent && !store.project) void store.warmHomeCover(rows).catch(() => {});
       // Empty drafts stay out of every list until they hold something. `blocked` says why Trash is off.
       return rows
         .filter((row: any) => !row.draft)
         .map((row) => ({ ...row, blocked: trashBlocked(row.id) || undefined }));
     }
+    case "workspaceDefault":
+      return { path: path.join(app.getPath("documents"), "NamiCut"), home: app.getPath("home") };
+    case "workspacePick": {
+      // First launch: only picks a folder; Continue sets it.
+      if (agent) throw new Error("Choose a workspace in the app");
+      const result = await dialog.showOpenDialog(win, {
+        title: "Choose your workspace",
+        defaultPath: typeof a.path === "string" && a.path ? a.path : undefined,
+        properties: ["openDirectory", "createDirectory"],
+      });
+      return result.canceled ? null : result.filePaths[0];
+    }
     case "workspace": {
       if (agent) throw new Error("Choose a workspace in the app");
       ensureIdle(store, agent);
-      const result = await dialog.showOpenDialog(win, {
-        title: "Choose your content workspace",
-        properties: ["openDirectory", "createDirectory"],
-      });
-      if (result.canceled) return state(store);
+      let folder = typeof a.path === "string" && path.isAbsolute(a.path) ? a.path : "";
+      if (folder) await fs.mkdir(folder, { recursive: true });
+      else {
+        const result = await dialog.showOpenDialog(win, {
+          title: "Choose your workspace",
+          defaultPath: store.root || undefined,
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (result.canceled) return state(store);
+        folder = result.filePaths[0];
+      }
       const previousRoot = store.root;
-      await store.setWorkspace(result.filePaths[0], { deferListing: true });
+      await store.setWorkspace(folder, { deferListing: true });
       libraries = await readLibraries(store.root);
       if (store.root !== previousRoot && (await readAccess(accessFile))?.enabled) {
         await disableMcp();
@@ -2613,10 +2624,7 @@ async function dispatch(
     case "create": {
       ensureIdle(store, agent);
       const left = store.displayedId;
-      await store.create(
-        String(a.name || DEFAULT_PROJECT_NAME),
-        agent ? undefined : a.parent,
-      );
+      await store.create(String(a.name || DEFAULT_PROJECT_NAME));
       // Started from Home: a draft until the user adds something or renames it.
       if (!agent) await markDraft(store.directory);
       if (!agent) await dropEmptyDraft(left);
@@ -3952,30 +3960,8 @@ app.whenReady().then(async () => {
         return mediaResponse(await pageFile(store.directory, "page-files/" + decodeURIComponent(rest.join("/"))), request);
       }
       if (u.hostname === "thumbnail") {
-        const dir = await store.directoryFor(
-          decodeURIComponent(u.pathname.slice(1)),
-        );
-        const p = JSON.parse(
-          await fs.readFile(
-            await confined(dir, path.join(dir, "project.nami.json")),
-            "utf8",
-          ),
-        );
-        validate(p);
-        const delivery = await readDelivery(dir);
-        const r =
-          delivery.exports.find((v) => v.id === delivery.finalExportId) ||
-          [...delivery.exports]
-            .reverse()
-            .find((v) => !v.kind || v.kind === "video");
-        const asset = p.assets.find(
-          (a: any) => a.kind === "video" || a.kind === "image",
-        );
-        if (!r && !asset) return new Response("", { status: 404 });
-        return mediaResponse(
-          r ? await confined(dir,path.resolve(dir,r.path)) : await resolveAssetFile(dir,asset,await assetRoots(store.root)),
-          request,
-        );
+        const picture = await homePicture(await store.directoryFor(decodeURIComponent(u.pathname.slice(1))));
+        return picture ? mediaResponse(picture, request) : new Response("", { status: 404 });
       }
       if (u.hostname === "export")
         return mediaResponse(

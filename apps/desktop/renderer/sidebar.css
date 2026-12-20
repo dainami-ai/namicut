@@ -126,9 +126,8 @@
 #root .app .sb .sb-archived::before, #root .app .sb .sb-archived::after { content: ""; flex: 1; height: 1px; background: var(--white-a7); }
 #root .app .sb .sb-archived span { padding: 0 10px; }
 #root .app .sb .sb-archived:hover, #root .app .sb .sb-archived.on { color: var(--gray-28); }
-#root .app .sb-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex: none; padding-top: 8px; border-top: 1px solid var(--white-a5); }
-#root .app .sb .sb-prof { flex: 1; min-width: 0; width: auto; }
-#root .app .sb-foot > .sb-icon { margin-right: 5px; }
+#root .app .sb-foot { display: flex; align-items: center; flex: none; padding-top: 8px; border-top: 1px solid var(--white-a5); }
+#root .app .sb .sb-prof { flex: 1; min-width: 0; width: 100%; height: 44px; }
 #root .app .sb .sb-prof .nami-avatar-wrap { flex: none; display: inline-flex; }
 #root .app .sb .sb-prof .nami-avatar-wrap > :first-child { width: 24px; height: 24px; font-size: 11px; }
 

@@ -422,7 +422,7 @@ real preview documents, media preparation and both export capture paths with hos
 fixtures, plus local HTTPS download/corruption/cancellation tests. It requires a
 completed app build and the system OpenSSL for ephemeral test certificates.
 
-## Preview copies (Fast / Full) and graphics warm-up
+## Preview copies and graphics warm-up
 
 - Videos bigger than 1920×1080 get a light H.264 copy in `<project>/.cache/previews/<key>` (key: size + first and
   last MB + format version, so the same file anywhere has the same key). Copies fit inside 1920×1080, keep every
@@ -432,20 +432,31 @@ completed app build and the system OpenSSL for ephemeral test certificates.
   timeline, in the order they play; a library file gets a copy once it is placed.
 - The queue starts on project open and import, only when the set of heavy videos changes; edits never start it.
   It pauses (SIGSTOP) while an export runs and while the preview plays. Partial copies are deleted and redone.
-- Settings → Preview quality: Fast (default) plays a ready copy, Full always plays originals and cancels copy work
-  (the running copy is stopped and thrown away; Fast starts it again). Picture and sound use the same choice, and it
-  only changes while paused; a swap holds the last frame on a canvas until the new file shows the same time.
-- Sharp when paused (Fast): the original is loaded on top of the copy and shown only while paused, once it is on the
+- Preview always plays a ready copy (there is no setting; the Fast/Full choice was removed). The copy only takes
+  over while paused; a swap holds the last frame on a canvas until the new file shows the same time. Picture and
+  sound use the same file. Without a ready copy the original plays. There is no way to preview 4K from originals.
+- Sharp when paused: the original is loaded on top of the copy and shown only while paused, once it is on the
   exact frame; while it seeks (frame steps, dragging the playhead) the copy shows. Play hides it at once: the copy
-  underneath is already on that frame. This keeps a second (4K) decoder open per heavy video in Fast. Export, agent frames (export engine) and review captures (the
-  editor switches to originals for the capture) always read the originals. Settings shows the space used and can
-  delete the open project's copies; they are made again the next time the project opens or media is added.
+  underneath is already on that frame. This keeps a second (4K) decoder open per heavy video. Export, agent frames
+  (export engine) and review captures (the editor switches to originals for the capture) always read the originals.
+- Archiving a project deletes its copies (`.cache/previews`); they are made again if it is opened and played later.
 - Graphics about 2 s from entering play once hidden (drawn at near-zero opacity so pictures are rastered), then
   wait on their first frame.
 - Measured (06:15–07:05 of a 9-minute 4K edit): Fast had no freeze ≥150 ms (main: 2–4 per run, up to 433 ms) and
   half the clock slip. Limits: the test camera file is 60 fps with only 30 distinct pictures a second, so unique-frame
   counts cannot reach 60; a copy is not used until the next pause after it is ready; copies are per project (not shared
   across projects yet); the first entry of one graphic still held 83 ms in one cold run.
+
+## Home pictures and the workspace
+
+- Each Home card picture is a small JPEG in `<project>/.cache/home-thumbnail.jpg`, made on first view (two at a
+  time) and remade when its source file changes. Source: the final export, else the latest video export, else the
+  first video or image. The first 8 s are sampled 4 times a second; the first frame with mean luma above 28 (video
+  black is 16) is used. All dark: the picked Post cover, else the brightest sampled frame.
+- The frame is always 16:9; a picture of another shape is shown whole and centred. No picture: a line icon for the
+  project type (takes → record, media → import, otherwise page).
+- The workspace is chosen once on first launch (default `~/Documents/NamiCut`) and later only in Settings →
+  Workspace. New projects always go to `NamiCut Projects/`; projects already in other folders stay there and open.
 
 ## One paint loop (preview)
 

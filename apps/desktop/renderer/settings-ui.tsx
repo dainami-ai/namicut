@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./settings-ui.css";
 import { AgentLightSetting } from "./agent-light";
-import { setPreviewQuality, setPreviewRows, usePreviewQuality } from "./preview-source";
+import { tidyPath, useHomeDir } from "./workspace-step";
 const PROFILE_KEY = "namiProfileName";
 const PROFILE_EVENT = "nami-local-profile-changed";
 export function useLocalProfile() {
@@ -65,12 +65,13 @@ export function SettingsDialog({
   workspace: string;
   busy?: boolean;
   onClose: () => void;
-  onWorkspace: () => void;
+  onWorkspace: () => unknown;
   onModels: () => void;
   onAgents: () => void;
   onPublishing: () => void;
 }) {
   const name = useLocalProfile();
+  const home = useHomeDir();
   const [draft, setDraft] = useState(name),
     [saved, setSaved] = useState(false),
     [error, setError] = useState("");
@@ -198,19 +199,12 @@ export function SettingsDialog({
             </form>
           </section>
           <section className="nami-settings-section">
-            <div className="nami-settings-row">
-              <div>
-                <h3>Workspace</h3>
-                <p className="nami-settings-path" title={workspace}>
-                  {workspace || "No workspace selected"}
-                </p>
-              </div>
-              <button disabled={busy} onClick={() => go(onWorkspace)}>
-                Choose folder
-              </button>
+            <div className="nami-settings-row nami-settings-workspace">
+              <h3>Workspace</h3>
+              <span className="nami-settings-path" title={workspace}>{tidyPath(workspace, home)}</span>
+              <button disabled={busy} onClick={() => void onWorkspace()}>Change…</button>
             </div>
           </section>
-          <PlaybackSettings />
           <AgentLightSetting />
           <section className="nami-settings-section">
             <button
@@ -252,50 +246,6 @@ export function SettingsDialog({
       </div>
     </div>,
     document.body,
-  );
-}
-
-const megabytes = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(bytes ? 1 : 0, Math.round(bytes / 1e6))} MB`);
-/** Settings → Playback: Fast plays light copies of videos over 1080p once they are ready; Full always plays originals. */
-function PlaybackSettings() {
-  const quality = usePreviewQuality();
-  const [info, setInfo] = useState<{ bytes: number; count: number } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const read = (r: any) => setInfo({ bytes: r?.bytes || 0, count: (r?.previews || []).length });
-  useEffect(() => { void window.nami.call("previewCopies", {}).then(read).catch(() => setInfo(null)); }, []);
-  return (
-    <section className="nami-settings-section nami-settings-playback">
-      <div className="nami-settings-row">
-        <div>
-          <h3>Preview quality</h3>
-          <p>{quality === "fast" ? "Fast: plays light copies of 4K and large videos. Export always uses the originals." : "Full: always plays the original files. Can stutter on 4K."}</p>
-        </div>
-        <div className="nami-settings-segmented" role="radiogroup" aria-label="Preview quality">
-          {(["fast", "full"] as const).map((q) => (
-            <button key={q} role="radio" aria-checked={quality === q} className={quality === q ? "is-on" : ""} onClick={() => setPreviewQuality(q)}>
-              {q === "fast" ? "Fast" : "Full"}
-            </button>
-          ))}
-        </div>
-      </div>
-      {info && (
-        <div className="nami-settings-row">
-          <div>
-            <h3>Preview copies</h3>
-            <p>{info.bytes ? `${megabytes(info.bytes)} in this project · made again when needed` : info.count ? "None yet in this project" : "No large videos in this project"}</p>
-          </div>
-          <button
-            disabled={busy || !info.bytes}
-            onClick={async () => {
-              setBusy(true);
-              try { const r = await window.nami.call("previewCopiesClear", {}); read(r); setPreviewRows((r as any)?.previews); } finally { setBusy(false); }
-            }}
-          >
-            Delete preview copies
-          </button>
-        </div>
-      )}
-    </section>
   );
 }
 

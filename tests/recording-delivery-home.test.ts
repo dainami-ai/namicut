@@ -46,22 +46,25 @@ test("legacy and nested project folders reopen by stable ID without moving origi
   assert.equal((await store.list())[0].id, legacy.id);
   await store.open(legacy.id);
   assert.equal(store.directory, old);
+  // A project made by an older version inside a content subfolder (the removed "project location").
   const parent = path.join(root, "content", "my-video", "_assets", "edit");
   await fs.mkdir(parent, { recursive: true });
-  await store.create("My video", parent);
-  const id = store.project!.id,
-    dir = store.directory;
-  assert.equal(dir, path.join(parent, "NamiCut Project"));
+  const nested = createProject("My video");
+  const dir = path.join(parent, "NamiCut Project");
+  await fs.mkdir(dir);
+  await atomic(path.join(dir, "project.nami.json"), nested);
+  await registerLocation(root, nested.id, dir);
+  const id = nested.id;
+  await store.open(id);
+  assert.equal(store.directory, dir);
   await store.commit({ type: "rename", name: "New name" }, 0);
   await store.open(id);
   assert.equal(store.project!.name, "New name");
-  assert.equal(store.directory, dir);
-  await assert.rejects(
-    store.create("Nested incorrectly", dir),
-    /outside existing NamiCut projects/,
-  );
+  assert.equal(store.directory, dir, "it stays where it is");
+  await store.create("Fresh");
+  assert.equal(path.dirname(store.directory), path.join(root, "NamiCut Projects"), "new projects go to the workspace default");
   assert.ok((await store.list()).some((r) => r.id === legacy.id));
-  await assert.rejects(store.create("Collision", parent), /EEXIST/);
+  assert.ok((await store.list()).some((r) => r.id === id));
   const moved = path.join(root, "relocated");
   await fs.rename(dir, moved);
   assert.ok((await store.list()).find((r) => r.id === id)?.unavailable);
@@ -111,16 +114,10 @@ test("NamiCut discovers both default folder names without moving or rewriting ol
   await reopened.open(modernId);
   assert.equal(path.dirname(reopened.directory), path.join(root, "NamiCut Projects"));
 });
-test("folder registration and creation reject outside parents and symlinked workspace metadata", async (t) => {
-  const { root, store } = await fixture(t);
+test("a workspace with symlinked metadata is rejected", async (t) => {
+  const { root } = await fixture(t);
   const outside = await fs.mkdtemp(path.join(os.tmpdir(), "nami-outside-"));
   t.after(() => fs.rm(outside, { recursive: true, force: true }));
-  await assert.rejects(store.create("Escape", outside), /outside/);
-  await fs.symlink(outside, path.join(root, "escape"));
-  await assert.rejects(
-    store.create("Escape", path.join(root, "escape")),
-    /outside/,
-  );
   await fs.rm(path.join(root, ".nami-editor"), { recursive: true });
   await fs.symlink(outside, path.join(root, ".nami-editor"));
   await assert.rejects(new ProjectStore().setWorkspace(root), /outside/);
@@ -353,36 +350,38 @@ test("actual audio exports retain timeline gaps, speed and mute without renderin
   );
 });
 
-test("Home reads at most the visible first MP4 header without opening a project", async (t) => {
+test("Home pictures skip dark opening frames, fall back to the picked cover and never open the project", async (t) => {
+  const ffmpeg = binary("ffmpeg");
+  try { await run(ffmpeg, ["-version"]); } catch { return t.skip("ffmpeg not available"); }
   const { root, store } = await fixture(t);
-  const project = createProject("Video");
-  const dir = path.join(root, "NamiCut Projects", project.id);
-  await fs.mkdir(dir);
-  const file = path.join(dir, "clip.mp4");
-  const data = Buffer.alloc(100_000, 9);
-  await fs.writeFile(file, data);
-  const clip = { id: "clip", kind: "video" as const, name: "clip.mp4", path: "clip.mp4", hasAudio: false, duration: ticks(1) };
-  project.assets.push(clip);
-  const manifest = path.join(dir, "project.nami.json");
-  await atomic(manifest, project);
-  const rows = await store.list();
-  assert.equal(rows[0].hasPreview, true);
-  assert.equal(await store.warmHomeCover(rows), 64 * 1024);
+  const { homeThumbnail, DARK_LUMA, lumaSamples } = await import("../packages/project-core/home-thumbnail");
+  const luma = async (file: string) => lumaSamples(await run(ffmpeg, ["-v", "error", "-i", file, "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"]))[0].luma;
+  const dir = path.join(root, "NamiCut Projects", "pictures");
+  await fs.mkdir(dir, { recursive: true });
+  // 1.5 s of black, then a bright picture: the card shows the picture, not the black opening.
+  const fade = path.join(dir, "fade.mp4");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:d=1.5:r=30", "-f", "lavfi", "-i", "color=0xd0d0d0:s=320x180:d=1.5:r=30",
+    "-filter_complex", "[0][1]concat=n=2:v=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", fade]);
+  const jpg = await homeThumbnail(dir, { file: fade, kind: "video" });
+  assert.ok((await luma(jpg)) > DARK_LUMA, "a bright frame, not the black first frame");
   assert.equal(store.displayedId, "");
-  assert.deepEqual(await fs.readFile(file), data);
-  assert.equal(await store.warmHomeCover([{ ...rows[0], draft: true }]), 0);
-  assert.equal(await store.warmHomeCover([{ ...rows[0], stage: "Archived" as const }]), 0);
-  assert.equal(await store.warmHomeCover([{ ...rows[0], exportCount: 1 }, ...rows]), 0);
-  project.assets.unshift({ ...clip, id: "cover", kind: "image", path: "cover.png" });
-  await atomic(manifest, project);
-  assert.equal(await store.warmHomeCover(rows), 0);
-  project.assets.splice(0, 1);
-  project.assets[0] = { ...clip, linked: { rootId: "external", relative: "clip.mp4", realPath: file, size: data.length, mtimeMs: 1, hash: "0".repeat(64) } };
-  await atomic(manifest, project);
-  assert.equal(await store.warmHomeCover(rows), 0);
-  project.assets[0] = clip;
-  await atomic(manifest, project);
-  await fs.unlink(file);
-  await fs.symlink(path.join(root, ".nami-editor", "workspace.json"), file);
-  await assert.rejects(store.warmHomeCover(rows), /outside/);
+  // A 9:16 video keeps its shape (the card shows it whole).
+  const tall = path.join(dir, "tall.mp4");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=0xd0d0d0:s=360x640:d=1:r=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", tall]);
+  const tallDir = path.join(dir, "tall");
+  await fs.mkdir(tallDir);
+  const probe = await run(binary("ffprobe"), ["-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", await homeThumbnail(tallDir, { file: tall, kind: "video" })]);
+  const [w, h] = probe.trim().split(",").map(Number);
+  assert.ok(h > w, "portrait stays portrait");
+  // All dark: the picked Post cover is used.
+  const black = path.join(dir, "black.mp4"), cover = path.join(dir, "cover.png");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:d=2:r=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", black]);
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=white:s=320x180", "-frames:v", "1", cover]);
+  const darkDir = path.join(dir, "dark");
+  await fs.mkdir(darkDir);
+  assert.ok((await luma(await homeThumbnail(darkDir, { file: black, kind: "video" }, cover))) > 200, "the cover, not black");
+  // Made once: a second ask reuses the file.
+  const first = await fs.stat(jpg);
+  await homeThumbnail(dir, { file: fade, kind: "video" });
+  assert.equal((await fs.stat(jpg)).mtimeMs, first.mtimeMs);
 });

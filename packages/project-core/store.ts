@@ -843,6 +843,8 @@ export class ProjectStore {
           t.assetIds.map(id => [id, t.sceneId || t.id] as const)));
         return {
           hasPreview,
+          // What the card shows when it has no picture yet.
+          kind: (p.takes.length ? "record" : p.assets.length ? "import" : "page") as "record" | "import" | "page",
           exportCount: delivery.exports.length,
           hasFinal: !!delivery.finalExportId,
           id,
@@ -879,26 +881,6 @@ export class ProjectStore {
       }
     });
     return rows.filter(row => row !== undefined).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  }
-  /** Start the first Home card's video read while Home renders. Leave caching to the filesystem. */
-  async warmHomeCover(rows: Awaited<ReturnType<ProjectStore["list"]>>) {
-    const row = rows.find(r => !r.draft && r.stage !== "Archived");
-    if (!row?.hasPreview || row.exportCount || row.unavailable) return 0;
-    const dir = await confined(this.ws.root, row.directory);
-    const manifest = await confined(dir, path.join(dir, "project.nami.json"));
-    const project: Project = JSON.parse(await fs.readFile(manifest, "utf8"));
-    validate(project);
-    if (project.id !== row.id) return 0;
-    const asset = project.assets.find(a => a.kind === "video" || a.kind === "image");
-    if (asset?.kind !== "video" || asset.linked || !/\.mp4$/i.test(asset.path)) return 0;
-    const file = await resolveAssetFile(dir, asset);
-    if (!(await fs.stat(file)).isFile()) return 0;
-    const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      return (await handle.read(Buffer.alloc(64 * 1024))).bytesRead;
-    } finally {
-      await handle.close();
-    }
   }
   /** Only the list preference changes. Reading a healthy project always takes precedence. */
   async setUnavailableDismissed(root: string, id: string, relative: string, dismiss: boolean) {
@@ -937,7 +919,7 @@ export class ProjectStore {
     this.ws.trim(this.keep);
     this.ws.onChange();
   }
-  async create(name: string, parent?: string) {
+  async create(name: string) {
     const session = await this.ws.exclusive(async () => {
       const root = this.ws.root;
       if (!root) throw new Error("Choose a workspace folder first");
@@ -945,23 +927,6 @@ export class ProjectStore {
         recursive: true,
       });
       await confined(root, path.join(root, "NamiCut Projects"));
-      if (parent) {
-        const selected = await confined(root, parent);
-        if (
-          selected === path.join(root, ".nami-editor") ||
-          selected.startsWith(
-            path.join(root, ".nami-editor") + path.sep,
-          ) ||
-          (await this.list()).some(
-            (p) =>
-              selected === p.directory ||
-              selected.startsWith(p.directory + path.sep),
-          )
-        )
-          throw new Error(
-            "Choose a content folder outside existing NamiCut projects and workspace metadata",
-          );
-      }
       const p = createProject(name);
       // New projects use computed layouts (Screen + camera by default).
       p.layoutStyle = { auto: true };
@@ -971,13 +936,7 @@ export class ProjectStore {
           .replace(/[^a-zA-Z0-9_-]+/g, "-")
           .replace(/^-|-$/g, "")
           .slice(0, 60) || "video";
-      const base = parent
-        ? await confined(root, parent)
-        : path.join(root, "NamiCut Projects");
-      const d = path.join(
-        base,
-        parent ? "NamiCut Project" : `${slug}--${p.id.slice(0, 8)}`,
-      );
+      const d = path.join(root, "NamiCut Projects", `${slug}--${p.id.slice(0, 8)}`);
       await fs.mkdir(d); // Never merge into an existing folder.
       await confined(root, d);
       await fs.mkdir(path.join(d, "media"), { recursive: true });

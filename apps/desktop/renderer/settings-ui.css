@@ -210,11 +210,9 @@
     gap: 10px;
   }
 }
-/* Playback: Fast / Full preview quality and preview copy space. */
-.nami-settings-playback .nami-settings-row + .nami-settings-row { margin-top: 16px; }
-.nami-settings-segmented { flex: none; display: flex; padding: 2px; gap: 2px; border: 1px solid var(--white-a8); border-radius: 8px; background: var(--gray-4); }
-.nami-settings-dialog .nami-settings-segmented button { border: 0; background: transparent; padding: 6px 14px; border-radius: 6px; color: var(--gray-20); }
-.nami-settings-dialog .nami-settings-segmented button.is-on { background: var(--gray-11); color: var(--gray-27); }
+/* Workspace: name, path, Change… on one row. */
+.nami-settings-workspace h3 { flex: none; margin: 0; }
+.nami-settings-dialog .nami-settings-workspace .nami-settings-path { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, monospace; color: var(--gray-22); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 /* Version: current version, update check, download progress and restart. */
 .nami-settings-version > * + * { margin-top: 14px; }
 .nami-version-current { color: var(--gray-26); font-variant-numeric: tabular-nums; }

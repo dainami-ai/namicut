@@ -29,8 +29,6 @@ function NavIcon({ name, size = 16 }: { name: string; size?: number }) {
         <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></>
       ) : name === "close" ? (
         <path d="M6 6l12 12M18 6 6 18" />
-      ) : name === "gear" ? (
-        <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>
       ) : name === "record" ? (
         <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" /></>
       ) : name === "import" ? (
@@ -391,11 +389,10 @@ export function ProjectNavigation({
           <span>Archived{archivedCount ? ` · ${archivedCount}` : ""}</span>
         </button>
         <div className="sb-foot">
-          <button className="sb-item sb-prof" title="Profile and settings" onClick={onSettings}>
+          <button className="sb-item sb-prof" title="Settings" onClick={onSettings}>
             <span className="nami-avatar-wrap"><ProfileAvatar name={profileName} /><UpdateDot /></span>
             <span className="sb-text">{profileName || "Local profile"}</span>
           </button>
-          <button className="sb-icon" aria-label="Settings" title="Settings" onClick={onSettings}><NavIcon name="gear" /></button>
         </div>
       </aside>
       {!overlay && (
