@@ -1,6 +1,7 @@
 // Hosted Windows only. Never choose a user's desktop, camera or microphone.
 const assert = require("node:assert/strict");
-const { execFileSync, spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
+const run = require("node:util").promisify(execFile);
 const { setTimeout: delay } = require("node:timers/promises");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -74,12 +75,13 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
       const { project, projectDirectory } = await call("state");
       const capture = project.takes.at(-1).capture;
       assert.deepEqual(capture.sources.map(s => s.role).sort(), roles);
-      const lengths = capture.sources.map(s => {
+      const lengths = await Promise.all(capture.sources.map(async s => {
         const asset = project.assets.find(a => a.id === s.assetId);
         const file = path.join(projectDirectory, asset.path);
-        return Number(execFileSync(ffprobe, ["-v", "error", "-show_entries", "format=duration",
-          "-of", "default=nw=1:nk=1", file], { encoding: "utf8" }));
-      });
+        const probe = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration",
+          "-of", "default=nw=1:nk=1", file], { windowsHide: true });
+        return Number(probe.stdout);
+      }));
       assert.ok(lengths.every(n => n >= 2.5 && n < 3.4), "Pause timing: " + lengths);
       assert.ok(Math.max(...lengths) - Math.min(...lengths) < 0.06, "Track sync: " + lengths);
       const root = path.join(projectDirectory, "recordings");
@@ -87,17 +89,25 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
       if (roles.includes("screen")) {
         assert.match(capture.cursor.path, /^recordings\/[^/]+\/cursor\.json$/);
         assert.ok(!capture.cursor.lost);
-        const pixel = execFileSync(ffmpeg, ["-v", "error", "-ss", "0.5", "-i", path.join(take, "screen.mov"),
-          "-vf", "crop=8:8,scale=1:1", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]);
+        const { stdout: pixel } = await run(ffmpeg, ["-v", "error", "-ss", "0.5", "-i", path.join(take, "screen.mov"),
+          "-vf", "crop=8:8,scale=1:1", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+          { encoding: "buffer", windowsHide: true });
         assert.ok(pixel[0] < 60 && pixel[1] > 190 && pixel[2] < 60, "Expected generated green window");
       }
       const originals = fs.readdirSync(take).filter(name => name.endsWith(".webm"));
       const sizes = () => originals.map(name => fs.statSync(path.join(take, name)).size);
       const before = sizes();
-      const result = require("./recover-windows.cjs").recover(take, ffmpeg);
+      // Exercise the standalone CLI without blocking the editor during take import.
+      const recovery = await run(process.execPath, [require.resolve("./recover-windows.cjs"), take], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NAMI_FFMPEG: ffmpeg }, windowsHide: true,
+      });
+      const result = JSON.parse(recovery.stdout);
       assert.equal(result.recovered.length, 2 * roles.length);
       assert.deepEqual(result.failed, []);
       assert.deepEqual(sizes(), before);
+      const saved = await call("state");
+      assert.deepEqual(saved.project.takes.at(-1).capture, capture);
+      assert.equal(require("electron").BrowserWindow.getAllWindows().length, 1, "Recorder windows still open");
       console.log("Recording verified", roles.join(", "), lengths, "seconds excluding pause");
     };
     if (!windowOnly) {
@@ -126,7 +136,7 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
       const all = await require("electron").desktopCapturer.getSources({
         types: ["window"], thumbnailSize: { width: 0, height: 0 },
       });
-      const rows = execFileSync(path.resolve("dist/nami-geometry.exe"), [], { encoding: "utf8" });
+      const { stdout: rows } = await run(path.resolve("dist/nami-geometry.exe"), [], { windowsHide: true });
       console.log("Fixture exit code", child.exitCode, "handles owned by fixture",
         rows.split(/\r?\n/).filter(line => Number(line.split(" ")[1]) === pid),
         "Electron window count", all.length, "fixture listed",
