@@ -1,3 +1,4 @@
+import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
@@ -45,7 +46,7 @@ import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
-import { PendingHistory, readChanges, recordChange, savedTakeovers } from "../../packages/project-core/change-log";
+import { readChanges, savedTakeovers } from "../../packages/project-core/change-log";
 import { ChangedError, ago as changeAgo, type ChangeOwner } from "../../packages/project-core/change-touch";
 import { UndoBlocked, ownerAfter, type UndoActor } from "../../packages/project-core/selective-undo";
 import { UndoRefused } from "../../packages/project-core/store";
@@ -284,6 +285,7 @@ const store = new ProjectStore();
 setNewProjectSetup((directory, p) => addDefaultWallpaper(path.join(__dirname, "wallpapers"), directory, p));
 const agents = new AgentSessions();
 let previewPlaying = false;
+let seekTimer: NodeJS.Timeout | undefined;
 /** Recording index for Materials: frames, on-screen text (native helper) and speech, one file at a time. */
 const indexer = new SourceIndexer({
   ffmpeg: binary("ffmpeg"),
@@ -523,6 +525,29 @@ let capturing = false,
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 ? 2 : 1);
+const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
+
+async function prepareDrag(key: string, source: DragSource) {
+  if (!source || !["asset", "export", "job"].includes(source.kind) || typeof source.id !== "string")
+    throw new Error("Choose an original file or completed export");
+  const workspace = ui.root;
+  const progress = (message: string) => emit({ type: "dragProgress", key, message });
+  return drags.prepare(workspace, key, async (dir, signal) => {
+    if (source.kind === "job") {
+      const job = exportJobs.get(source.id, workspace);
+      if (!job.result || job.projectId !== source.projectId || job.stage !== "completed")
+        throw new Error("Finish exporting first");
+      const file = await confined(job.projectDirectory, job.result.file);
+      return stageFile(file, dir, signal, progress);
+    }
+    if (!ui.project || ui.displayedId !== source.projectId) throw new Error("Reopen this project");
+    const view = ui.view(source.projectId);
+    const projectDirectory = view.directory;
+    const name = source.kind === "asset" ? view.project?.assets.find(asset => asset.id === source.id)?.name : undefined;
+    const file = source.kind === "asset" ? await view.assetPath(source.id) : await resolveExportPath(projectDirectory, source.id);
+    return stageFile(file, dir, signal, progress, name);
+  });
+}
 let exportStatus: any = null;
 declare const __NAMI_UPDATE_FEED__: unknown; // package.json build.publish, set by scripts/build.mjs
 /** Settings → Version. Restart to update waits for recordings and exports. */
@@ -629,7 +654,10 @@ async function showBeside(sessionId: string) {
   return beside.show({ sessionId, client: session.client, video, connectorPid: session.pid, others: othersWorking(session.projectId) });
 }
 // Every change (user or agent) goes into that project's change list, in order.
-const historyWrites = new PendingHistory();
+const historyWrites = store.enableHistory(error => {
+  console.error("Change history pending", error);
+  dialog.showErrorBox("Video saved, history pending", "Check your storage connection and reopen NamiCut to recover the change list.");
+});
 store.onSessionChange = (session, change) => {
   if (!change) return;
   if (change.kind === "commit" && change.command !== "transcript" && change.meta?.author.kind !== "agent") {
@@ -640,9 +668,7 @@ store.onSessionChange = (session, change) => {
       if (added.length) void maybeAutoTranscribe(session.id,added);
     }
   }
-  void historyWrites.track(session.exclusive(() => recordChange(session.directory, change)))
-    .then(() => emit({ type: "changes", projectId: session.id }))
-    .catch((e) => console.error("Change list not updated", e));
+  emit({ type: "changes", projectId: session.id });
 };
 /** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
 function agentName(raw: string) {
@@ -845,6 +871,7 @@ function trashBlocked(projectId: string) {
  */
 async function dropEmptyDraft(projectId: string) {
   if (!projectId || trashBlocked(projectId)) return false;
+  indexer.cancel(projectId);
   const session = store.sessions.find((s) => s.id === projectId);
   if (!session) return false;
   try {
@@ -2147,11 +2174,25 @@ async function dispatch(
         },
       );
     }
+    case "previewSeeking":
+      if (agent) throw new Error("Preview is controlled in the app");
+      if (seekTimer) clearTimeout(seekTimer);
+      else {
+        previews.pause("playing", true);
+        indexer.pause(true);
+      }
+      seekTimer = setTimeout(() => {
+        seekTimer = undefined;
+        previews.pause("playing", previewPlaying);
+        indexer.pause(previewPlaying);
+      }, 450);
+      return true;
     case "previewPlaying":
       // Copy-making waits while the preview plays, so playback keeps the Mac's video engine to itself.
       if (agent) throw new Error("Preview is controlled in the app");
       previewPlaying = a.playing === true;
-      previews.pause("playing", previewPlaying);
+      previews.pause("playing", previewPlaying || !!seekTimer);
+      indexer.pause(previewPlaying || !!seekTimer);
       return true;
     case "previewQuality":
       // Full cancels copy work (the running copy is stopped and thrown away); Fast starts or resumes it.
@@ -2572,6 +2613,8 @@ async function dispatch(
     }
     case "leaveProject":
       if (agent) throw new Error("Only the app leaves a project");
+      if (a.id && a.id === store.displayedId && !trashBlocked(a.id))
+        previews.sync(null, "", id => store.assetPath(id));
       await dropEmptyDraft(String(a.id || ""));
       return state(store);
     case "edit": {
@@ -3822,12 +3865,14 @@ async function disableMcp() {
   await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
-app.on("will-quit", () => { frames.close(); previews.stop(); });
+app.on("will-quit", () => { drags.cancel(); frames.close(); indexer.stop(); previews.stop(); });
 // A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
-process.on("exit", () => previews.stop());
+process.on("exit", () => { indexer.stop(); previews.stop(); });
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
   await exportJobs.init();
+  void drags.sweep();
+  setInterval(() => void drags.sweep(), 3600000).unref();
   void frames.recover();
   configureMediaRuntime(await fs.readFile(path.join(__dirname,"motion-media.js"),"utf8"));
   motionRuntime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
@@ -4001,6 +4046,13 @@ app.whenReady().then(async () => {
       event.senderFrame !== win.webContents.mainFrame
     )
       throw new Error("Invalid sender");
+    if (method === "prepareDrag") return prepareDrag(args.key, args.source);
+    if (method === "discardDrag") return drags.discard(args.token);
+    if (method === "cancelDrag") return drags.cancel(String(args.key));
+    if (method === "startDrag") {
+      event.sender.startDrag({ file: drags.take(ui.root, args.token), icon: path.join(app.getAppPath(), "build/icon.png") });
+      return true;
+    }
     return dispatch(method, args);
   });
   const testIndex = process.argv.indexOf("--workspace");

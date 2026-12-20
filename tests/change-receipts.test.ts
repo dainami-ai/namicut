@@ -329,3 +329,49 @@ test("6 sessions x 50 random parallel edits: the project stays valid and no comm
     await rm(w.root, { recursive: true, force: true });
   }
 });
+
+test("interrupted redo recovers once, without acknowledging uncommitted or mismatched edits", async () => {
+  const fs = await import("node:fs/promises");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "redo-"));
+  try {
+    const store = new ProjectStore();
+    let warnings = 0;
+    store.enableHistory(() => warnings++);
+    await store.setWorkspace(root);
+    const first = (await store.create("First"))!;
+    const next = await store.commit({ type: "rename", name: "Second" }, first.revision);
+    const undone = await store.history("undo", next.revision);
+    const log = changeLogFile(store.directory);
+    const pending = path.join(path.dirname(log), "pending-change.json");
+    const manifest = path.join(store.directory, "project.nami.json");
+    // Fail after the manifest rename, before updating the history.
+    await fs.rename(log, log + ".old");
+    await fs.mkdir(log);
+    const redo = await store.history("redo", undone.revision);
+    assert.equal(warnings, 1);
+    await assert.rejects(store.history("undo", redo.revision), /pending history/);
+    await fs.rmdir(log);
+    await fs.rename(log + ".old", log);
+    const saved = await fs.readFile(pending);
+    const reopen = async () => {
+      const fresh = new ProjectStore();
+      fresh.enableHistory(e => { throw e; });
+      await fresh.setWorkspace(root);
+      await fresh.open(first.id);
+      return fresh;
+    };
+    await fs.writeFile(manifest, JSON.stringify(undone));
+    assert.equal((await reopen()).project!.name, "First");
+    assert.equal((await readChanges(store.directory))[0].undone, true);
+    await fs.writeFile(manifest, JSON.stringify({ ...redo, name: "Unrelated" }));
+    await assert.rejects(reopen(), /does not match/);
+    await fs.writeFile(manifest, JSON.stringify(redo));
+    assert.equal((await reopen()).project!.name, "Second");
+    await fs.writeFile(pending, saved);
+    await reopen();
+    const entries = await readChanges(store.directory);
+    assert.equal(entries.length, 3);
+    assert.equal(entries[0].undone, undefined);
+    assert.equal(entries.at(-1)?.kind, "redo");
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

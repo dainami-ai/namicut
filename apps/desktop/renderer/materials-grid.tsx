@@ -1,3 +1,4 @@
+import { FileDrag } from "./file-drag";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MaterialsView, MaterialView, Copy } from "../materials-service";
@@ -131,7 +132,8 @@ function CleanUp({ run, onClose }: { run: (m: string, a?: any) => Promise<any>; 
   );
 }
 
-function Card({ item, where, run, onAdd, onPreview, onDetails }: {
+function Card({ projectId, item, where, run, onAdd, onPreview, onDetails }: {
+  projectId: string;
   item: MaterialView; where: "page" | "edit";
   run: (m: string, a?: any) => Promise<any>;
   onAdd?: (item: MaterialView, both?: boolean) => void; onPreview: (item: MaterialView) => void; onDetails: (item: MaterialView) => void;
@@ -193,6 +195,7 @@ function Card({ item, where, run, onAdd, onPreview, onDetails }: {
           return tail ? <span title={item.name} className="mat-name-split"><span>{item.name.slice(0, tail.index)}</span><span>{tail[0]}</span></span>
             : <span title={item.name}>{item.name}</span>;
         })()}
+        {!item.missing && !renaming && <FileDrag className="mat-more" source={{ projectId, kind: "asset", id: item.assetId }} />}
         <button className="mat-more" aria-label={`More for ${item.name}`} aria-haspopup="menu" aria-expanded={!!menu}
           onClick={(e) => setMenu(menu ? null : e.currentTarget)}>⋯</button>
       </div>
@@ -232,7 +235,8 @@ function CopyCard({ copy, run }: { copy: Copy; run: (m: string, a?: any) => Prom
  * The one Materials list, in the Page's right column and in Edit → Media → Materials.
  * Search, type chips, cards you can drag, a ⋯ menu per card, Details and Clean up.
  */
-export function MaterialsGrid({ where, view, run, setError, usedIn, onAdd, onCapture, query, setQuery, notUsedChip }: {
+export function MaterialsGrid({ projectId, where, view, run, setError, usedIn, onAdd, onCapture, query, setQuery, notUsedChip }: {
+  projectId: string;
   where: "page" | "edit";
   view: MaterialsView | null;
   /** Calls an app method for this project (projectId is added by the caller). */
@@ -270,7 +274,7 @@ export function MaterialsGrid({ where, view, run, setError, usedIn, onAdd, onCap
   // The player steps through the cards in the order they are shown.
   const playable = units.flat().filter((i) => !i.missing);
   const previewIndex = preview ? playable.findIndex((i) => i.assetId === preview) : -1;
-  const card = (item: MaterialView) => <Card key={item.assetId} item={item} where={where} run={run} onAdd={onAdd} onPreview={(i) => setPreview(i.assetId)} onDetails={setDetails} />;
+  const card = (item: MaterialView) => <Card projectId={projectId} key={item.assetId} item={item} where={where} run={run} onAdd={onAdd} onPreview={(i) => setPreview(i.assetId)} onDetails={setDetails} />;
   return (
     <div className={"mat-panel" + (over ? " is-over" : "")}
       onDragOver={(e) => { if (!files(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; setOver(true); }}

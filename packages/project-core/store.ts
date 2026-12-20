@@ -7,13 +7,13 @@ import { approvedFile, assetRoots } from "./asset-roots";
 import { readMaterials } from "./materials";
 import { dedupeAssets, repointAssets } from "./dedupe-assets";
 import { readDelivery } from "./delivery";
-import { discoverLocations, readLocations, registerLocation } from "./project-locations";
+import { type LocationCache, discoverLocations, readLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
 import { isEmptyDraft, readTrashed } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
 import { publishState } from "./posts";
-import { markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
+import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
 import { constants, promises as fs } from "node:fs";
@@ -245,6 +245,28 @@ export class ProjectSession {
   changesFor(callId: string) {
     return this.receipts.filter((r) => r.callId === callId).map((r) => r.id);
   }
+  private unresolved = false;
+  private async save(next: Project, change: SessionChange) {
+    if (this.unresolved) throw new Error("Reopen NamiCut to recover pending history before editing.");
+    prepareReceipt(this.project, next, change);
+    const history = this.workspace.history;
+    if (!history) {
+      await this.persist(next);
+      return change;
+    }
+    await history.track((async () => {
+      await prepareChange(this.directory, next, change);
+      await this.persist(next);
+      try {
+        await finishChange(this.directory, change);
+      } catch (error) {
+        // The edit is committed. Publish it to memory, but keep the recovery record intact.
+        this.unresolved = true;
+        this.workspace.historyWarning(error);
+      }
+    })());
+    return change;
+  }
   async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta) {
     return this.exclusive(async () => {
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
@@ -254,7 +276,7 @@ export class ProjectSession {
       const next = apply(before, command, revision);
       // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
       if (next === before) return this.snapshot();
-      await this.persist(next);
+      const change = await this.save(next, { kind: "commit", command: command.type, revision: next.revision, meta });
       this.past.push(before);
       this.pastSteps.push(undoStep(command, before, next, meta));
       if (this.past.length > 100) { this.past.shift(); this.pastSteps.shift(); }
@@ -262,7 +284,7 @@ export class ProjectSession {
       this.redoTargets = [];
       this.futureSteps = [];
       this.project = next;
-      this.workspace.changed(this, { kind: "commit", command: command.type, revision: next.revision, meta });
+      this.workspace.changed(this, change);
       // Clean up moved files to the Trash: the plain history can't step back past it either (after its receipt).
       if (command.type === FINAL_COMMAND) { this.past = []; this.pastSteps = []; }
       return this.snapshot();
@@ -280,11 +302,12 @@ export class ProjectSession {
       p.revision = this.project.revision + 1;
       p.updatedAt = new Date().toISOString();
       validate(p);
-      await this.persist(p);
       // The plain history takes back the newest change (or puts back the last one it took back).
       const target = direction === "undo"
         ? this.receipts.find((r) => r.revision === this.project.revision)?.id
-        : this.redoTargets.pop();
+        : this.redoTargets.at(-1);
+      const change = await this.save(p, { kind: direction, revision: p.revision, meta, ...(target ? { action: direction, targets: [target] } : {}) });
+      if (direction === "redo") this.redoTargets.pop();
       if (direction === "undo" && target) this.redoTargets.push(target);
       from.pop();
       to.push(this.project);
@@ -292,7 +315,7 @@ export class ProjectSession {
       const step = stepsFrom.pop();
       if (step) stepsTo.push(step);
       this.project = p;
-      this.workspace.changed(this, { kind: direction, revision: p.revision, meta, ...(target ? { action: direction, targets: [target] } : {}) });
+      this.workspace.changed(this, change);
       return this.snapshot();
     });
   }
@@ -377,7 +400,10 @@ export class ProjectSession {
       const plan = await this.planUndo(list, action, actor, isMe);
       const before = this.project;
       const next = { ...plan.project, revision: before.revision + 1, updatedAt: new Date().toISOString() } as Project;
-      await this.persist(next);
+      const change = await this.save(next, {
+        kind: "commit", command: action === "undo" ? "undoChanges" : "redoChanges", revision: next.revision,
+        meta: { ...(meta ?? { author: { kind: "user" } }), summary: plan.summary }, action, targets: plan.targets,
+      });
       this.past.push(before);
       this.pastSteps.push({ label: shortStep(plan.summary), ...(actor.kind === "agent" ? { agent: actor.label || "Agent" } : {}) });
       if (this.past.length > 100) { this.past.shift(); this.pastSteps.shift(); }
@@ -385,10 +411,7 @@ export class ProjectSession {
       this.futureSteps = [];
       this.redoTargets = [];
       this.project = next;
-      this.workspace.changed(this, {
-        kind: "commit", command: action === "undo" ? "undoChanges" : "redoChanges", revision: next.revision,
-        meta: { ...(meta ?? { author: { kind: "user" } }), summary: plan.summary }, action, targets: plan.targets,
-      });
+      this.workspace.changed(this, change);
       return { project: this.snapshot(), changeId: this.receipts.at(-1)?.id, targets: plan.targets, summary: plan.summary };
     });
   }
@@ -594,10 +617,7 @@ export class ProjectSession {
 /** Clean up: files go to the Trash, so undo never steps back past it. */
 const FINAL_COMMAND = "forgetAssets";
 /** Records what a change touched, in memory at once (the stale-edit check needs it before the next write). */
-function receipt(session: ProjectSession, change: SessionChange) {
-  const after = session.project;
-  const before = change.kind === "undo" ? session.future.at(-1) : session.past.at(-1);
-  if (!before || after.revision !== change.revision) return;
+function prepareReceipt(before: Project, after: Project, change: SessionChange) {
   const t = touches(before, after);
   const a = change.meta?.author;
   change.receipt = {
@@ -617,6 +637,9 @@ function receipt(session: ProjectSession, change: SessionChange) {
     ...(change.command === FINAL_COMMAND ? { final: true as const } : {}),
   };
   change.values = { before: touchedValues(before, t), after: touchedValues(after, t) };
+}
+function receipt(session: ProjectSession, change: SessionChange) {
+  if (!change.receipt || !change.values) return;
   session.values.set(change.receipt.id, change.values);
   if (session.values.size > 100) session.values.delete(session.values.keys().next().value!);
   if (change.action && change.targets)
@@ -626,6 +649,9 @@ function receipt(session: ProjectSession, change: SessionChange) {
 }
 /** Workspace-wide state shared by the displayed store and every project-bound view. */
 class Workspace {
+  locations: LocationCache = new Map();
+  history?: PendingHistory;
+  historyWarning: (error: unknown) => void = console.error;
   root = "";
   sessions = new Map<string, ProjectSession>();
   displayedId = "";
@@ -671,6 +697,10 @@ export class ProjectStore {
     this.ws = workspace || new Workspace();
     this.pinned = pinned;
     this.meta = meta;
+  }
+  enableHistory(warning: (error: unknown) => void) {
+    this.ws.historyWarning = warning;
+    return this.ws.history ??= new PendingHistory();
   }
   get root() {
     return this.ws.root;
@@ -772,8 +802,9 @@ export class ProjectStore {
     if (!root) return [];
     const rows = [];
     const [trashed, dismissed] = await Promise.all([readTrashed(root), readLocations(root, "dismissed.json")]);
+    const listing = new Map<string, unknown>();
     for (const [id, relative] of Object.entries(
-      await discoverLocations(root),
+      await discoverLocations(root, this.ws.locations, listing),
     )) {
       // A project moved to the Trash stays hidden until its folder is put back.
       if (trashed[id] !== undefined) {
@@ -787,12 +818,9 @@ export class ProjectStore {
       try {
         const dir = await confined(root, path.join(root, relative));
         directoryFound = true;
-        const p = JSON.parse(
-          await fs.readFile(
-            await confined(dir, path.join(dir, "project.nami.json")),
-            "utf8",
-          ),
-        );
+        const file = await confined(dir, path.join(dir, "project.nami.json"));
+        const p = listing.get(file) ?? JSON.parse(await fs.readFile(file, "utf8"));
+        listing.delete(file);
         validate(p);
         if (p.id !== id)
           throw new Error("Project identity differs from its registry");
@@ -885,7 +913,7 @@ export class ProjectStore {
   }
   async directoryFor(id: string) {
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
-    const locations = await discoverLocations(this.ws.root);
+    const locations = await discoverLocations(this.ws.root, this.ws.locations);
     if (!locations[id]) throw new Error("Project not found");
     return confined(this.ws.root, path.join(this.ws.root, locations[id]));
   }
@@ -970,6 +998,7 @@ export class ProjectStore {
           "utf8",
         ),
       );
+      if (this.ws.history && p.id === id) await recoverChange(d, p);
       const upgraded = upgradeProject(p);
       // Once per open: style sounds older builds added again on every placement become one file record.
       const merged = dedupeAssets(upgraded);
@@ -980,10 +1009,16 @@ export class ProjectStore {
       validate(upgraded);
       if (upgraded.id !== id)
         throw new Error("Project identity differs from its registry");
-      for (const a of p.assets) {
-        if(a.linked)continue;
+      const root = await fs.realpath(d);
+      const check = async (file: string) => {
+        const actual = await fs.realpath(file);
+        if (actual !== root && !actual.startsWith(root + path.sep))
+          throw new Error("Path is outside the selected workspace");
+      };
+      const checkAsset = async (a: Asset) => {
+        if (a.linked) return;
         try {
-          await confined(d, path.resolve(d, a.path));
+          await check(path.resolve(d, a.path));
         } catch (e: any) {
           if (e.code !== "ENOENT") throw e;
           const candidate = path.resolve(d, a.path);
@@ -993,7 +1028,7 @@ export class ProjectStore {
           let parent = path.dirname(candidate);
           while (parent !== d) {
             try {
-              await confined(d, parent);
+              await check(parent);
               break;
             } catch (err: any) {
               if (err.code !== "ENOENT") throw err;
@@ -1001,7 +1036,10 @@ export class ProjectStore {
             }
           }
         }
-      }
+      };
+      // Bound concurrent metadata requests on mounted filesystems.
+      for (let i = 0; i < p.assets.length; i += 8)
+        await Promise.all(p.assets.slice(i, i + 8).map(checkAsset));
       const session = new ProjectSession(this.ws, d, upgraded);
       // Receipts survive closing and reopening: out-of-date writes can still be checked against them.
       const entries = await readChanges(d);

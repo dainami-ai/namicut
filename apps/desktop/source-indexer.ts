@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { backgroundProcess, pauseBackground } from "../../packages/project-core/background-process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
@@ -44,6 +44,21 @@ const THUMBS = /^[A-Za-z0-9_-]{1,64}\.[0-9a-f-]{36}$/;
  * rename, so a stopped run never leaves an index that looks complete.
  */
 export class SourceIndexer {
+  private stopped = false;
+  private paused = false;
+  private child?: ReturnType<typeof backgroundProcess>;
+  private generations = new Map<string, number>();
+  pause(on: boolean) {
+    this.paused = on;
+    pauseBackground(this.child, on);
+    if (!on) void this.pump();
+  }
+  stop() {
+    this.stopped = true;
+    this.queue = [];
+    this.running?.abort.abort();
+    this.states.clear();
+  }
   private queue: IndexJob[] = [];
   private running: { job: IndexJob; abort: AbortController } | null = null;
   private states = new Map<string, Map<string, IndexStatus>>();
@@ -81,6 +96,7 @@ export class SourceIndexer {
   }
   /** Ready if a fresh index is on disk; otherwise queued (rebuilt). */
   async ensure(job: IndexJob): Promise<IndexStatus> {
+    const generation = this.generations.get(job.projectId);
     const current = this.states.get(job.projectId)?.get(job.asset.id);
     if (current && current.state !== "ready" && current.state !== "failed") return current;
     if (current?.state === "failed") return current;
@@ -90,12 +106,15 @@ export class SourceIndexer {
       if (current?.state !== "ready") this.set(job.projectId, s);
       return s;
     }
+    if (this.stopped || generation !== this.generations.get(job.projectId))
+      return { assetId: job.asset.id, state: "failed", error: "Indexing stopped" };
     this.enqueue(job);
     return this.states.get(job.projectId)!.get(job.asset.id)!;
   }
   enqueue(job: IndexJob) {
+    if (this.stopped) return;
     const same = (j: IndexJob) => j.projectId === job.projectId && j.asset.id === job.asset.id;
-    if (this.queue.some(same) || (this.running && same(this.running.job))) return;
+    if (this.queue.some(same) || (this.running && !this.running.abort.signal.aborted && same(this.running.job))) return;
     this.queue.push(job);
     this.set(job.projectId, { assetId: job.asset.id, state: "queued" });
     void this.pump();
@@ -107,6 +126,7 @@ export class SourceIndexer {
   }
   /** Stops and forgets this project's work (queued and running). */
   cancel(projectId: string, assetId?: string) {
+    this.generations.set(projectId, (this.generations.get(projectId) ?? 0) + 1);
     const match = (j: IndexJob) => j.projectId === projectId && (!assetId || j.asset.id === assetId);
     this.queue = this.queue.filter((j) => !match(j));
     if (this.running && match(this.running.job)) this.running.abort.abort();
@@ -114,7 +134,7 @@ export class SourceIndexer {
     else this.states.delete(projectId);
   }
   private async pump() {
-    if (this.running) return;
+    if (this.running || this.stopped || this.paused) return;
     const job = this.queue.shift();
     if (!job) return;
     const abort = new AbortController();
@@ -127,6 +147,7 @@ export class SourceIndexer {
       if (!abort.signal.aborted)
         this.set(job.projectId, { assetId: job.asset.id, state: "failed", error: e instanceof Error ? e.message : String(e) });
     } finally {
+      this.child = undefined;
       this.running = null;
       void this.pump();
     }
@@ -135,9 +156,13 @@ export class SourceIndexer {
   /** Removes this asset's picture folders except `keep` (and the one the saved index uses), ignoring failures. */
   private async sweep(root: string, id: string, keep: string | null) {
     let current = keep;
-    if (!current) try { current = JSON.parse(await fs.readFile(path.join(root, id + ".json"), "utf8")).thumbs ?? null; } catch {}
+    if (!current) try {
+      current = JSON.parse(await fs.readFile(path.join(root, id + ".json"), "utf8")).thumbs ?? null;
+    } catch (e: any) {
+      if (e.code !== "ENOENT") return;
+    }
     for (const entry of await fs.readdir(root).catch(() => [] as string[])) {
-      const mine = entry === id || entry.startsWith(id + ".") && !entry.endsWith(".json");
+      const mine = entry === id || (entry.startsWith(id + ".") && THUMBS.test(entry));
       if (mine && entry !== current) await fs.rm(path.join(root, entry), { recursive: true, force: true }).catch(() => {});
       if (entry.startsWith(id + ".json.") && entry.endsWith(".tmp")) await fs.rm(path.join(root, entry), { force: true }).catch(() => {});
     }
@@ -151,8 +176,9 @@ export class SourceIndexer {
     // on Nami Cloud a local-only file can become unreadable (EIO), and that must never block a rebuild.
     await this.sweep(root, id, null);
     const name = `${id}.${uid()}`, build = path.join(root, name), work = path.join(build, "work"), thumbs = build;
-    await fs.mkdir(work, { recursive: true });
     const st = await fs.stat(job.file);
+    signal.throwIfAborted();
+    await fs.mkdir(work, { recursive: true });
     const duration = Math.max(1, job.asset.duration);
     const speechToo = !!(job.asset.hasAudio && this.deps.speech);
     const span = speechToo ? 80 : 100;
@@ -167,6 +193,7 @@ export class SourceIndexer {
     const stop = () => reader.kill();
     signal.addEventListener("abort", stop, { once: true });
     try {
+      signal.throwIfAborted();
       let lastSig: Buffer | null = null, lastRead = -1, extracted = 0, readUpTo = 0;
       const reads: Promise<void>[] = [];
       const done = new Set<number>();
@@ -207,7 +234,7 @@ export class SourceIndexer {
       if (job.asset.kind === "image") {
         await take(job.file, 0, true);
       } else if (job.asset.kind === "video") {
-        await extract(this.deps.ffmpeg, job.file, work, signal, async (file, t) => {
+        await extract(child => { this.child = child; pauseBackground(child, this.paused); }, this.deps.ffmpeg, job.file, work, signal, async (file, t) => {
           extracted = t;
           await take(file, t);
           advance();
@@ -268,12 +295,14 @@ function changedPixels(a: Buffer, b: Buffer) {
  * Runs ffmpeg once over the file: a frame on each scene change (at most one per 0.5 s) and at least one
  * every 2 s, as full-size JPEGs. `onFrame` gets each picture once it is completely written, in order.
  */
-function extract(ffmpeg: string, file: string, out: string, signal: AbortSignal, onFrame: (file: string, t: number) => Promise<void>) {
+function extract(owned: (child: ReturnType<typeof backgroundProcess>) => void, ffmpeg: string, file: string, out: string, signal: AbortSignal, onFrame: (file: string, t: number) => Promise<void>) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(ffmpeg, [
+    signal.throwIfAborted();
+    const child = backgroundProcess(ffmpeg, [
       "-nostdin", "-hide_banner", "-v", "info", "-hwaccel", "videotoolbox", "-i", file,
       "-map", "0:v:0", "-an", "-sn", "-vf", SELECT, "-fps_mode", "vfr", "-q:v", "2", path.join(out, "%06d.jpg"),
-    ], { stdio: ["ignore", "ignore", "pipe"] });
+    ], path.dirname(out));
+    owned(child);
     const times: number[] = [];
     const name = (n: number) => path.join(out, String(n + 1).padStart(6, "0") + ".jpg");
     let handed = 0, buffer = "", errors = "", closed = false, failure: unknown = null, chain = Promise.resolve();
@@ -288,7 +317,7 @@ function extract(ffmpeg: string, file: string, out: string, signal: AbortSignal,
           if (failure) return;
           await written(n);
           await onFrame(name(n), times[n]);
-        }).catch((e) => { failure ??= e; child.kill("SIGTERM"); });
+        }).catch((e) => { failure ??= e; child.stdin.end(); });
       }
     };
     child.stderr.on("data", (d) => {
@@ -303,7 +332,7 @@ function extract(ffmpeg: string, file: string, out: string, signal: AbortSignal,
         } else errors = (errors + line + "\n").slice(-3000);
       }
     });
-    const stop = () => child.kill("SIGTERM");
+    const stop = () => child.stdin.end();
     signal.addEventListener("abort", stop, { once: true });
     child.on("error", reject);
     child.on("close", (code) => {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { atomic } from "./store";
@@ -43,9 +44,11 @@ export const describe = (change: SessionChange) => changeSummary(change);
 export async function readChanges(directory: string): Promise<ChangeEntry[]> {
   try {
     const value = JSON.parse(await fs.readFile(changeLogFile(directory), "utf8"));
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
+    if (!Array.isArray(value)) throw new Error("Invalid change list");
+    return value;
+  } catch (e: any) {
+    if (e.code === "ENOENT") return [];
+    throw e;
   }
 }
 
@@ -102,6 +105,7 @@ const ownerLabel = (o: ChangeOwner) => (o.kind === "user" ? "You" : o.label || o
 export async function recordChange(directory: string, change: SessionChange, at = new Date()) {
   const entries = await readChanges(directory);
   const r = change.receipt;
+  if (r && entries.some(e => e.id === r.id && e.revision === r.revision)) return entries;
   const action = change.action ?? (change.kind === "commit" ? undefined : change.kind);
   const targets = change.targets;
   let dropped: ChangeEntry[] = [];
@@ -140,7 +144,7 @@ export async function recordChange(directory: string, change: SessionChange, at 
   entries.splice(0, entries.length, ...kept.slice(-LIMIT));
   if (r && change.values) await atomic(changeValuesFile(directory, r.id), { id: r.id, revision: r.revision, ...change.values });
   await atomic(changeLogFile(directory), entries);
-  for (const e of dropped) if (e.id && e.kind !== "takeover") await fs.rm(changeValuesFile(directory, e.id), { force: true }).catch(() => {});
+  for (const e of dropped) if (e.id && /^c_[a-f0-9]{6,32}$/.test(e.id) && e.kind !== "takeover") await fs.rm(changeValuesFile(directory, e.id), { force: true }).catch(() => {});
   return entries;
 }
 
@@ -158,4 +162,35 @@ export class PendingHistory {
   async drain() {
     while (this.pending) await Promise.allSettled(this.writes);
   }
+}
+
+// The manifest rename is the commit point. A process can die on either side
+// of it, or after changes.json was replaced but before the journal was removed.
+const journal = (dir: string) => path.join(dir, ".namicut", "pending-change.json");
+const fingerprint = (project: object) => createHash("sha256").update(JSON.stringify(project)).digest("hex");
+
+export async function prepareChange(dir: string, project: { id: string }, change: SessionChange) {
+  await atomic(journal(dir), { projectId: project.id, digest: fingerprint(project), change });
+}
+
+export async function finishChange(dir: string, change: SessionChange) {
+  await recordChange(dir, change);
+  await fs.unlink(journal(dir));
+}
+
+export async function recoverChange(dir: string, project: { id: string; revision: number }) {
+  const raw = await fs.readFile(journal(dir), "utf8").catch(e => {
+    if (e.code !== "ENOENT") throw e;
+    return null;
+  });
+  if (raw === null) return;
+  const { projectId, digest, change } = JSON.parse(raw);
+  const r = change?.receipt;
+  if (projectId !== project.id || !/^c_[a-f0-9]{6,32}$/.test(r?.id) ||
+      !Number.isInteger(r.revision) || change.revision !== r.revision || !change.values)
+    throw new Error("Invalid pending change. Check the project folder before reopening.");
+  if (r.revision === project.revision + 1) return; // Never committed. Next save replaces it.
+  if (r.revision !== project.revision || digest !== fingerprint(project))
+    throw new Error("Pending change does not match this video. Check that syncing has finished.");
+  await finishChange(dir, change);
 }

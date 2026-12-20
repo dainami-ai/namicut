@@ -277,6 +277,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
       {side === "materials" ? (
         <>
           <MaterialsGrid
+            projectId={project.id}
             where="page"
             view={materials.view}
             run={runMaterials}
