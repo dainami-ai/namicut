@@ -151,13 +151,14 @@ import {
   Menu,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
-import { promises as fs, rmSync } from "node:fs";
+import { DesktopAccount } from "./account";
+import { promises as fs, rmSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
-import { Updates, resolveFeed } from "./updates";
+import { Updates, resolveFeed, windowsFeed } from "./updates";
 import {
   Command,
   Motion,
@@ -553,12 +554,33 @@ async function prepareDrag(key: string, source: DragSource) {
 }
 let exportStatus: any = null;
 declare const __NAMI_UPDATE_FEED__: unknown; // package.json build.publish, set by scripts/build.mjs
+
+declare const __NAMI_SIGNED_WINDOWS__: boolean;
+declare const __NAMI_ACCOUNTS__: boolean;
+const previewAccounts = !app.isPackaged && process.env.NAMI_ACCOUNT_PREVIEW === "1";
+const account = new DesktopAccount({
+  origin: previewAccounts ? "http://127.0.0.1:48765" :
+    typeof __NAMI_ACCOUNTS__ !== "undefined" && __NAMI_ACCOUNTS__ ? "https://app.namicut.tech" : "",
+  file: path.join(app.getPath("userData"), previewAccounts ? "preview-account.bin" : "account.bin"),
+  vault: {
+    available: () => !previewAccounts && safeStorage.isEncryptionAvailable() && (process.platform !== "linux" ||
+      !["unknown", "basic_text"].includes(safeStorage.getSelectedStorageBackend())),
+    seal: value => safeStorage.encryptString(value),
+    open: bytes => safeStorage.decryptString(bytes),
+  },
+  open: url => shell.openExternal(url),
+  changed: view => emit({type: "account", view}),
+});
+
 /** Settings → Version. Restart to update waits for recordings and exports. */
+const signedWindows = app.isPackaged && typeof __NAMI_SIGNED_WINDOWS__ !== "undefined" && __NAMI_SIGNED_WINDOWS__;
 const updates = new Updates({
   version: app.getVersion(),
-  feed: resolveFeed(typeof __NAMI_UPDATE_FEED__ === "undefined" ? null : __NAMI_UPDATE_FEED__, process.env.NAMI_UPDATE_FEED),
+  feed: process.platform === "win32"
+    ? (signedWindows ? windowsFeed(() => readFileSync(path.join(process.resourcesPath, "app-update.yml"), "utf8")) : null)
+    : resolveFeed(typeof __NAMI_UPDATE_FEED__ === "undefined" ? null : __NAMI_UPDATE_FEED__, process.env.NAMI_UPDATE_FEED),
   settingsFile: path.join(app.getPath("userData"), "updates.json"),
-  supported: app.isPackaged && process.platform === "darwin",
+  supported: app.isPackaged && ["darwin", "win32"].includes(process.platform),
   // Loaded on first check, not at launch.
   loadUpdater: () => require("electron-updater").autoUpdater,
   blocked: () => capturing ? "Finish the recording first." : exportJobs.hasActive() ? "Wait for exports to finish." : "",
@@ -3883,7 +3905,7 @@ async function disableMcp() {
   for (const row of agents.rows()) agents.close(row.id);
   await fs.rm(mcpFile, { force: true });
 }
-app.on("before-quit", () => { stopPreview(); beside?.stop(); });
+app.on("before-quit", () => { account.cancel(); stopPreview(); beside?.stop(); });
 app.on("will-quit", () => { drags.cancel(); frames.close(); indexer.stop(); previews.stop(); });
 // A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
 process.on("exit", () => { indexer.stop(); previews.stop(); });
@@ -4067,6 +4089,12 @@ app.whenReady().then(async () => {
       event.senderFrame !== win.webContents.mainFrame
     )
       throw new Error("Invalid sender");
+    // Account operations are for the trusted top-level UI only, outside agent dispatch.
+    if (method === "accountState") return account.refresh();
+    if (method === "accountStart") return account.start();
+    if (method === "accountCancel") return account.cancel();
+    if (method === "accountManage") return account.manage();
+    if (method === "accountSignOut") return account.signOut();
     if (method === "prepareDrag") return prepareDrag(args.key, args.source);
     if (method === "discardDrag") return drags.discard(args.token);
     if (method === "cancelDrag") return drags.cancel(String(args.key));

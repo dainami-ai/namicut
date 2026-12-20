@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./settings-ui.css";
+import { AccountSettings } from "./account-settings";
 import { AgentLightSetting } from "./agent-light";
 import { setPreviewQuality, setPreviewRows, usePreviewQuality } from "./preview-source";
 const PROFILE_KEY = "namiProfileName";
@@ -152,7 +153,7 @@ export function SettingsDialog({
               <ProfileAvatar name={name} large />
               <div>
                 <h3>{name || "Local profile"}</h3>
-                <p>Stored on this Mac</p>
+                <p>Stored on this device</p>
               </div>
             </div>
             <form
@@ -192,11 +193,9 @@ export function SettingsDialog({
                   {error}
                 </p>
               )}
-              <p className="nami-settings-note">
-                This profile stays on your device. It is not a cloud account.
-              </p>
             </form>
           </section>
+          <AccountSettings />
           <section className="nami-settings-section">
             <div className="nami-settings-row">
               <div>

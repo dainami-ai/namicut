@@ -1,3 +1,5 @@
+import "./accounts.test";
+import "./desktop-candidates.test";
 // Also included by the full suite. Keep these tests independent of native helpers and media tools.
 import "./editor-layout.test";
 import "./timeline-view.test";

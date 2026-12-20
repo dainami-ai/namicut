@@ -49,6 +49,20 @@ export function resolveFeed(configured: unknown, testFeed?: string): UpdateFeed 
   return github ? { provider: "github", owner: github.owner, repo: github.repo, private: github.private === true } : null;
 }
 
+/** Only signed Windows packages opt in. The unsigned test installer has no update file. */
+export function windowsFeed(readConfig: () => string): UpdateFeed | null {
+  try {
+    const config = JSON.parse(readConfig());
+    if (config.provider === "generic" && typeof config.url === "string" &&
+        /^https:\/\/[a-z0-9.-]+\/[a-zA-Z0-9/_-]*\/$/.test(config.url) &&
+        Array.isArray(config.publisherName) && config.publisherName.length === 1 &&
+        typeof config.publisherName[0] === "string" && config.publisherName[0].trim()) {
+      return {provider: "generic", url: config.url};
+    }
+  } catch {}
+  return null;
+}
+
 /** Where gh usually lives. Apps opened from Finder have no Homebrew PATH. NAMI_GH names another gh (or a missing one, to test). */
 const ghPaths = () => (process.env.NAMI_GH ? [process.env.NAMI_GH] : ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]);
 /** The GitHub CLI token, or null when gh is missing or not signed in. */

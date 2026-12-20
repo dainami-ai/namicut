@@ -1,0 +1,180 @@
+import { request } from "node:http";
+import test, {type TestContext} from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { accountServer, random, hash } from "../apps/accounts/service";
+import { DesktopAccount, type AccountView } from "../apps/desktop/account";
+
+async function fixture(t: TestContext) {
+  const db = new DatabaseSync(":memory:");
+  const server = accountServer(db);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  assert(addr && typeof addr === "object");
+  const origin = "http://127.0.0.1:" + addr.port;
+  const dir = await mkdtemp(path.join(os.tmpdir(), "account-test-"));
+  t.after(async () => {
+    server.close();
+    db.close();
+    await rm(dir, {recursive: true, force: true});
+  });
+  function browser() {
+    let cookie = "";
+    return async (route: string, value?: string, from = origin) => {
+      const response = await fetch(new URL(route, origin), {redirect: "manual",
+        headers: value === undefined ? {cookie} : {cookie, origin: from},
+        ...(value === undefined ? {} : {method: "POST", body: new URLSearchParams({value})})});
+      cookie = response.headers.get("set-cookie")?.split(";")[0] || cookie;
+      return response;
+    };
+  }
+  return {origin, db, server, browser, file: path.join(dir, "account.bin")};
+}
+
+test("accounts: browser confirmation, one-time desktop handoff, resume, per-owner revoke and offline logout", async t => {
+  const {origin, browser, file, server} = await fixture(t);
+  const studio = browser(), guest = browser();
+  let current: AccountView = {enabled: false};
+  let stored = "";
+  const options = {
+    origin, file,
+    vault: {available: () => true, seal: (s: string) => {stored = s; return Buffer.from("sealed");}, open: () => stored},
+    changed: (v: AccountView) => { current = v; },
+  };
+  async function link() {
+    let ready!: (url: string) => void;
+    const opened = new Promise<string>(resolve => { ready = resolve; });
+    const desktop = new DesktopAccount({...options, open: async url => ready(url)});
+    t.after(() => { desktop.cancel(); });
+    const {pending} = desktop.start();
+    const url = new URL(await opened);
+    assert.equal(url.searchParams.get("challenge")!.slice(0, 6), pending);
+    await studio(url.href);
+    if (!stored) await studio("/preview", "studio");
+    const state = url.searchParams.get("state")!;
+    assert.equal((await studio("/allow", state, "https://other.example")).status, 403);
+    const allow = await studio("/allow", state);
+    const callback = new URL(allow.headers.get("location")!);
+    assert.equal((await studio("/allow", state)).status, 400);
+    const wrong = new URL(callback);
+    wrong.searchParams.set("state", "wrong");
+    assert.equal((await fetch(wrong)).status, 400);
+    assert.equal((await fetch(callback)).status, 200);
+    assert.equal(current.email, "studio@example.test");
+    assert(!JSON.stringify(current).includes(JSON.parse(stored).token));
+    assert.equal(await readFile(file, "utf8"), "sealed");
+    return desktop;
+  }
+  await link();
+  const resumed = new DesktopAccount({...options, open: async () => {}});
+  assert.equal((await resumed.refresh()).email, "studio@example.test");
+  const list = await (await studio("/")).text();
+  const device = list.match(/action="\/revoke"><button name="value" value="([\w-]+)"/)![1];
+  await guest("/preview", "guest");
+  assert(!(await (await guest("/")).text()).includes(device));
+  await guest("/revoke", device);
+  assert.equal((await resumed.refresh()).email, "studio@example.test");
+  await studio("/revoke", device);
+  assert.equal((await resumed.refresh()).email, undefined);
+  await assert.rejects(readFile(file), {code: "ENOENT"});
+  const offline = await link();
+  server.close();
+  server.closeAllConnections();
+  assert.equal((await offline.refresh()).offline, true);
+  assert.equal(offline.signOut().email, undefined);
+  await assert.rejects(readFile(file), {code: "ENOENT"});
+});
+
+test("accounts: wrong verifier, replay, expiry and logout", async t => {
+  const {origin, browser, db} = await fixture(t);
+  const visit = browser(), verifier = random(), state = random();
+  await visit("/preview", "studio");
+  async function grant() {
+    await visit(`/connect?state=${state}&challenge=${hash(verifier)}&platform=Windows&port=53218`);
+    const response = await visit("/allow", state);
+    return new URL(response.headers.get("location")!).searchParams.get("code")!;
+  }
+  const exchange = (code: string, key: string) => fetch(origin + "/v1/token", {
+    method: "POST", body: new URLSearchParams({code, verifier: key}),
+  });
+  const code = await grant();
+  assert.equal((await exchange(code, random())).status, 401);
+  const {token} = await (await exchange(code, verifier)).json();
+  assert.equal((await exchange(code, verifier)).status, 401);
+  const headers = {Authorization: "Bearer " + token};
+  assert.equal((await fetch(origin + "/v1/logout", {method: "POST", headers})).status, 200);
+  assert.equal((await fetch(origin + "/v1/me", {headers})).status, 401);
+  const expired = await grant();
+  db.exec("UPDATE sessions SET expiry=0 WHERE kind='code'");
+  assert.equal((await exchange(expired, verifier)).status, 401);
+  assert.equal((await visit("/connect?port=80")).status, 400);
+  assert.throws(() => accountServer(db, "https://account.example"));
+});
+
+test("accounts: cancellation and timeout allow a new attempt without persisting preview credentials", async t => {
+  const {origin, file} = await fixture(t);
+  const view = await new Promise<AccountView>(resolve => {
+    const desktop = new DesktopAccount({
+      origin, file, timeout: 150, open: async () => {},
+      vault: {available: () => false, open: () => "", seal: () => Buffer.alloc(0)},
+      changed: v => { if (v.message) resolve(v); },
+    });
+    const first = desktop.start().pending;
+    assert(first);
+    assert.equal(desktop.cancel().pending, undefined);
+    assert.notEqual(desktop.start().pending, first);
+  });
+  assert.match(view.message!, /expired/);
+  await assert.rejects(readFile(file), {code: "ENOENT"});
+});
+
+test("hosted accounts: test identities stay disabled and browser authorization is bound to one session", async t => {
+  const origin = "https://accounts.example.test";
+  const db = new DatabaseSync(":memory:");
+  let challenge = "";
+  const server = accountServer(db, origin, {
+    authorize(state, expected) {
+      challenge = expected;
+      return "https://issuer.example.test/?state=" + state;
+    },
+    async exchange(code, verifier) {
+      assert.equal(code, "confirmed");
+      assert.equal(hash(verifier), challenge);
+      return {id: "hosted-user", email: "verified@example.test"};
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {server.close(); db.close();});
+  const addr = server.address();
+  assert(addr && typeof addr === "object");
+  const port = addr.port;
+  const visit = (path: string, cookie = "", method = "GET") =>
+    new Promise<{status: number; cookie: string; location: string; text: string}>((resolve, reject) => {
+      const req = request({host: "127.0.0.1", port, path, method,
+        headers: {host: new URL(origin).host, origin, cookie}}, response => {
+        let text = "";
+        response.on("data", data => text += data);
+        response.on("end", () => resolve({
+          status: response.statusCode!, text, location: response.headers.location || "",
+          cookie: response.headers["set-cookie"]?.[0].split(";")[0] || "",
+        }));
+      });
+      req.on("error", reject);
+      req.end(method === "POST" ? "value=studio" : "");
+    });
+  assert.equal((await visit("/preview", "", "POST")).status, 400);
+  const login = await visit("/login", "", "POST");
+  const state = new URL(login.location).searchParams.get("state");
+  const route = "/callback?code=confirmed&state=" + state;
+  assert.equal((await visit(route)).status, 400);
+  assert.equal((await visit(route + "bad", login.cookie)).status, 400);
+  const session = await visit(route, login.cookie);
+  assert.match((await visit("/", session.cookie)).text, /verified@example.test/);
+  assert.equal((await visit(route, login.cookie)).status, 400);
+});

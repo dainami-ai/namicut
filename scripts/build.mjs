@@ -2,6 +2,8 @@ import { build } from "esbuild";
 import { mkdir, copyFile, cp, rm, readFile } from "node:fs/promises";
 const { version, build: packaging } = JSON.parse(await readFile("package.json", "utf8"));
 const define = {
+  "__NAMI_SIGNED_WINDOWS__": JSON.stringify(process.env.NAMI_SIGNED_WINDOWS === "1"),
+  "__NAMI_ACCOUNTS__": JSON.stringify(process.env.NAMI_ACCOUNTS === "1"),
   // The one place the app version comes from: package.json.
   "__NAMI_VERSION__": JSON.stringify(version),
   // The update feed: package.json build.publish is the one place it is configured.

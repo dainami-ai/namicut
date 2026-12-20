@@ -132,11 +132,6 @@
 .nami-profile-name-row button {
   flex: none;
 }
-.nami-settings-dialog .nami-settings-note {
-  font-size: 11px;
-  margin-top: 9px;
-  color: var(--gray-19);
-}
 .nami-settings-dialog .nami-settings-error {
   color: color-mix(in oklab, var(--accent) 55%, var(--gray-28));
   margin-top: 8px;
@@ -239,3 +234,8 @@
 .nami-avatar-wrap > .nami-update-dot { top: -1px; right: -1px; }
 .editor-rail .rail-settings { position: relative; }
 .editor-rail .rail-settings > .nami-update-dot { top: 7px; right: 7px; }
+
+.nami-account .nami-account-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.nami-account p { overflow-wrap: anywhere; }
+.nami-account strong { color: var(--color-text); letter-spacing: 1px; }
+.nami-account p[role="alert"] { color: var(--warning); margin-top: 6px; }

@@ -13,6 +13,9 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "accounts": "esbuild apps/accounts/serve.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/namicut-accounts.mjs && node node_modules/.cache/namicut-accounts.mjs",
+    "desktop:preview": "npm run build && npm run accounts -- --preview --desktop",
+    "accounts:preview": "npm run accounts -- --preview",
     "build:native": "node scripts/build-native.mjs",
     "start": "npm run build && electron .",
     "check": "tsc --noEmit && node scripts/check-ui.mjs",
@@ -27,6 +30,7 @@
     "build:export-browser": "node scripts/bundle-export-browser.mjs",
     "pack:signed": "npm run build:transcription && npm run build:export-browser && npm run build:icons && npm run build:native && npm run build && node scripts/pack-signed.cjs",
     "test:community": "node scripts/test-community.mjs",
+    "desktop:candidates": "node scripts/desktop-candidates.cjs",
     "release": "node scripts/release.cjs"
   },
   "dependencies": {
