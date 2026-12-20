@@ -597,7 +597,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 }
 .reader-tools svg {margin-left:auto;flex:none}
 .reader-cc {border:1px solid currentColor;line-height:10px;font-size:9px;border-radius:3px;padding:0 1px}
-.reader-tools button>span,.speech-heading>span,.reader-source>span,.reader-menu>button>span:first-of-type,.reader-footer>span {
+.reader-tools button>span,.speech-heading>span,.reader-source>span:first-of-type,.reader-menu>button>span:first-of-type,.reader-footer>span {
   white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0;
 }
 .editor-theme .transcript-library .reader-footer {
@@ -622,7 +622,20 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .transcript-expanded .reader-sources,.transcript-expanded .reader-menu.reader-captions {top:78px;max-height:calc(100% - 88px)}
 .transcript-expanded .reader-sources {left:13px;width:232px}
 .transcript-expanded .reader-menu.reader-captions {width:273px}
-.transcript-expanded .reader-details {top:auto;bottom:43px;width:303px}
+.transcript-expanded .reader-menu.reader-details {top:auto;bottom:43px;width:max-content;min-width:0}
+/* Details: title row, then one group per timeline lane (section-label headers), one-line 34 px rows
+   indented so each dot sits under its lane name. The menu hugs its content. */
+.reader-details-head {display:flex;align-items:center;gap:12px;min-height:34px;margin-bottom:4px;padding:3px 8px 4px 9px}
+.reader-menu .reader-details-head h3 {padding:0;flex:1}
+.reader-menu.reader-details summary {list-style:none;display:flex;align-items:center;gap:6px;height:24px;margin:0 0 2px;padding:0 8px 0 9px;box-sizing:border-box;
+  font-size:11px;line-height:24px;font-weight:650;letter-spacing:.7px;color:var(--gray-21);text-transform:uppercase;white-space:nowrap}
+.reader-menu.reader-details summary::-webkit-details-marker {display:none}
+.reader-menu.reader-details details:not([open]) summary svg {transform:rotate(-90deg)}
+.reader-menu.reader-details summary>span:first-of-type {flex:1}
+.reader-menu.reader-details details + details {margin-top:6px}
+.reader-menu.reader-details details + details::before {content:"";display:block;height:1px;margin:0 3px 6px;background:var(--editor-border)}
+.reader-state {flex:none;font-size:12px;font-weight:400;color:var(--gray-23);white-space:nowrap;line-height:26px}
+.reader-menu.reader-details summary .reader-state {font:inherit;letter-spacing:inherit;color:inherit;line-height:24px}
 .reader-menu:not(.reader-captions) button>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reader-menu h3,.reader-menu summary {padding:7px 9px 8px;font-size:12px;font-weight:600;margin:0;color:var(--gray-24)}
 .reader-menu hr {margin:5px 3px;border:0;border-top:1px solid var(--gray-13)}
@@ -636,15 +649,16 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .transcript-library .reader-footer:hover {background:var(--gray-12)}
 .reader-menu svg {flex:none}
 .reader-menu .reader-action-icon {width:16px;height:16px;color:var(--gray-27)}
-.reader-menu small,.reader-empty small,.reader-source small,.reader-confirm small,.speech-preferences small {
+.reader-menu small,.reader-empty small,.reader-confirm small,.speech-preferences small {
   color:var(--gray-23);display:block;font-size:12px;font-weight:400;line-height:1.45;
 }
 .reader-check {margin-left:auto;color:color-mix(in oklab, var(--accent) 80%, var(--white))}
-.reader-source {display:flex;align-items:center;gap:9px;min-height:49px;padding:7px 8px}
-.reader-source>span {flex:1}
-.reader-source small {white-space:normal;overflow-wrap:anywhere}
-.editor-theme .reader-source button {font-size:12px;height:26px;padding:0 8px}
-.reader-pending {max-height:36%;overflow:auto;padding:0 6px 5px}
+.reader-source {display:flex;align-items:center;gap:9px;min-height:34px;padding:4px 8px 4px 27px;box-sizing:border-box}
+.reader-source>span:first-of-type {flex:1;min-width:0}
+.editor-theme :is(.reader-source,.reader-details-head,.reader-problem) button {font-size:12px;height:26px;padding:0 8px;flex:none}
+/* Speech tools broken: one footer line with Retry, not a menu toggle. */
+.editor-theme .transcript-library .reader-footer.reader-problem {cursor:default}
+.editor-theme .transcript-library .reader-footer.reader-problem:hover {background:transparent}
 .reader-empty {padding:18px;flex:1;min-height:0;display:flex;align-items:center;justify-content:safe center;gap:10px;flex-direction:column;text-align:center;overflow:auto;overflow-wrap:anywhere}
 .reader-empty progress {width:65%;height:5px;accent-color:color-mix(in oklab, var(--info) 75%, var(--white))}
 .reader-empty strong {font-size:15px}

@@ -795,6 +795,14 @@ function App() {
     }
     void transcription.enqueue([assetId], { onlyMissing: false });
   }
+  function transcribeLane(assetIds: string[]) {
+    if (!transcription.modelReady) {
+      foldTranscript(false);
+      setSettingsPanel("models");
+      return;
+    }
+    void transcription.enqueue(assetIds, { onlyMissing: true });
+  }
   // Rail: 8 panels, ⌘1–⌘8 in this order. An item that can't act is greyed and still opens to say why.
   const RAIL: [string, string, string, string, string][] = [
     ["canvas", "Canvas", "canvas", "⌘1", "Video size, padding and background"],
@@ -1822,6 +1830,7 @@ function App() {
           onCloseGap={closeGap}
           transcription={transcription}
           onTranscribeAsset={transcribeSingleAsset}
+          onTranscribeLane={transcribeLane}
           close={() => setContext(null)}
           openClip={openClipSection}
         />
@@ -3132,9 +3141,6 @@ function App() {
                             clip={c}
                             timelineWords={soundClip && timelineWordsByClip.get(soundClip.id)}
                             soundClip={soundClip}
-                            speechProgress={soundClip?.assetId && transcription.queue.active?.assetId===soundClip.assetId
-                              ? transcription.queue.active.percent ?? "working"
-                              : transcription.queue.queued.some(job=>job.assetId===soundClip?.assetId) ? "queued" : undefined}
                             soundAsset={soundAsset}
                             displayName={asset?.takeId ? takeNames.get(asset.takeId) : undefined}
                             selectedWords={words}
@@ -3890,7 +3896,7 @@ function TimelineClipBody({
   clip,
   sourceDuration = Infinity,
   timelineWords = [], selectedWords = [], onWordsSelect,
-  asset, soundAsset, soundClip, displayName, speechProgress,
+  asset, soundAsset, soundClip, displayName,
   zoom,
   scrollLeft,
   viewportWidth,
@@ -3930,7 +3936,6 @@ function TimelineClipBody({
   asset?: Project["assets"][number];
   soundAsset?: Project["assets"][number];
   soundClip?: Clip;
-  speechProgress?: number | "queued" | "working";
   displayName?: string;
   zoom: number;
   scrollLeft?: number;
@@ -4125,10 +4130,6 @@ function TimelineClipBody({
         // The file name sits on its own strip above the waveform, never on it. Full name on hover.
         <div className="clip-namebar" aria-hidden="true">
           <span>{name}{(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}</span>
-          {speechProgress!==undefined && <>
-            <b>{speechProgress==="queued"?"Queued":"Transcribing"}{typeof speechProgress==="number" && " · "+speechProgress+"%"}</b>
-            <i className={speechProgress==="queued"?"queued":""} style={{width:typeof speechProgress==="number"?speechProgress+"%":"100%"}}/>
-          </>}
         </div>
       ) : (
         <div className="clip-label">

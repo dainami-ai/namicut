@@ -3,7 +3,10 @@ import type { Project, Command } from "../../../packages/project-core/index";
 import { TranscriptWords, type TranscriptRange } from "./transcript-panel";
 import type { useTranscriptionState } from "./transcription-ui";
 import {
+  footerState,
+  laneGroups,
   projectStatus,
+  rowState,
   sourceStatus,
   statusLabels,
   transcriptSources,
@@ -13,7 +16,7 @@ import { CaptionTools } from "./caption-tools";
 import { LiveTime, type PlaybackClock } from "./playback-clock";
 
 type Menu = "view" | "more" | "sources" | "captions" | "details";
-type Action = "timing" | "redo" | "import" | "skip";
+type Action = "timing" | "redo" | "import";
 
 const paths = {
   paragraph: "M3 5h18M3 12h18M3 19h10",
@@ -74,11 +77,6 @@ const actions = {
     "Import transcript",
     "Select a source for the word-timed JSON file. Import replaces its words. You can undo it.",
     "Choose JSON file…",
-  ],
-  skip: [
-    "Skip source?",
-    "Hide this source and skip automatic transcription. Keep its words and include it again from Details.",
-    "Skip source",
   ],
 };
 
@@ -162,22 +160,17 @@ export function TranscriptSidebar({
   const assetIds = visible.map((a) => a.id);
   const count = visible.reduce((n, a) => n + a.count, 0);
   const scope = choice?.name || "All sources";
-  const status = projectStatus(rows.map((a) => a.status));
-  const missing = rows.filter((a) => a.status === "missing");
+  const footer = footerState(rows, queue);
+  const toTranscribe = rows.filter((a) => a.status === "missing" || a.status === "failed").map((a) => a.id);
   const active = queue.active;
   const progress = active?.percent;
   const working = !!active || !!queue.queued.length || checking;
-  const statusText = checking
-    ? "Checking timing"
-    : status === "working" && progress != null
-      ? `Transcribing · ${progress}%`
-      : status === "missing"
-        ? missing.length + " to transcribe"
-        : status
-          ? statusLabels[status]
-          : "No timeline audio";
+  const statusText = checking ? "Checking timing" : footer.text;
+  const groups = menu === "details" && project ? laneGroups(project, rows) : [];
+  // Only UI state here: which lane groups are open. Starts from each group's default.
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
   const canSelect = (a: (typeof rows)[number], mode: Action) =>
-    mode === "skip" || (a.status !== "skipped" && a.start != null && (mode !== "timing" || a.count > 0));
+    a.status !== "skipped" && a.start != null && (mode !== "timing" || a.count > 0);
   function closeMenu(restore = false) {
     if (restore) root.current?.querySelector<HTMLButtonElement>(`[data-popup="${menu}"]`)?.focus();
     setMenu(null);
@@ -228,12 +221,6 @@ export function TranscriptSidebar({
     const mode = action;
     if (!mode || !checked.length || !project) return;
     setAction(null);
-    if (mode === "skip") {
-      toggleSource(checked[0]);
-      onSelect([]);
-      onRangeSelect(null);
-      return;
-    }
     if (mode === "import") {
       await send("transcriptImport", { assetId: checked[0], revision: project.revision });
       return;
@@ -284,13 +271,7 @@ export function TranscriptSidebar({
   }
   const mark = (v: boolean) => (v ? <span className="reader-check">✓</span> : null);
   const detail = (a: (typeof rows)[number]) =>
-    a.status === "ready"
-      ? a.count + " words"
-      : a.status === "failed"
-        ? queue.errors[a.id]
-        : a.status === "working"
-          ? statusText
-          : statusLabels[a.status];
+    a.status === "ready" ? a.count + " words" : rowState(a, queue).word ?? statusLabels[a.status];
   function option(a: (typeof rows)[number]) {
     return (
       <button key={a.id} title={a.name} onClick={() => choose(a.id)}>
@@ -308,41 +289,38 @@ export function TranscriptSidebar({
       </button>
     );
   }
-  function sourceButton(a: (typeof rows)[number]) {
-    const state = a.status;
-    if (state === "working" || state === "queued")
-      return <button onClick={() => void transcription.cancel(a.id)}>Cancel</button>;
-    if (state === "skipped") return <button onClick={() => toggleSource(a.id)}>Include</button>;
-    if (state === "setup") return <button onClick={settings}>Set up</button>;
-    if (state === "ready") return <button onClick={() => begin("skip", a.id)}>Skip</button>;
-    if (state === "removed" || state === "muted" || state === "empty") return null;
-    return (
-      <button disabled={busy} onClick={() => start([a.id], state === "missing")}>
-        {state === "failed" ? "Retry" : state === "silent" ? "Try anyway" : "Transcribe"}
-      </button>
-    );
-  }
   function row(a: (typeof rows)[number]) {
+    const { word, action } = rowState(a, queue);
     return (
       <div className="reader-source" key={a.id}>
         <i className={"reader-dot " + a.status} />
-        <span title={a.name}>
-          {a.name}
-          <small title={detail(a)}>{detail(a)}</small>
-        </span>
-        {sourceButton(a)}
+        <span title={a.name}>{a.name}</span>
+        {word && (
+          <span className="reader-state" title={a.status === "failed" ? queue.errors[a.id] : undefined}>
+            {word}
+          </span>
+        )}
+        {action === "cancel" ? (
+          <button onClick={() => void transcription.cancel(a.id)}>Cancel</button>
+        ) : action === "include" ? (
+          <button onClick={() => toggleSource(a.id)}>Include</button>
+        ) : (
+          action && (
+            <button disabled={busy} onClick={() => start([a.id], false)}>
+              {action === "retry" ? "Retry" : "Transcribe"}
+            </button>
+          )
+        )}
       </div>
     );
   }
-  const emptyState = projectStatus(visible.map((a) => a.status)) ?? choice?.status ?? status;
+  const emptyState = projectStatus(visible.map((a) => a.status)) ?? choice?.status ?? footer.dot;
   const showReader =
     count > 0 ||
     !!project?.removedMedia?.some(
       (m) => !m.parentId && m.clips.some((c) => c.assetId && assetIds.includes(c.assetId)),
     );
-  const pending = visible.filter(
-    (a) => !a.count && ["working", "queued", "failed", "missing", "setup"].includes(a.status),
-  );
+  const pending = visible.filter((a) => a.status === "working" || a.status === "queued");
   const visibleMissing = visible.filter((a) => a.status === "missing");
   const dot = (value?: SourceStatus) => <i className={"reader-dot " + (value || "")} />;
   return (
@@ -465,22 +443,7 @@ export function TranscriptSidebar({
             )}
           </LiveTime>
         )}
-        {queue.problem && (
-          <div className="reader-pending">
-            <div className="reader-source" role="alert">
-              <i className="reader-dot failed" />
-              <span>
-                <small>{queue.problem}</small>
-              </span>
-              <button disabled={busy} onClick={() => start(missing.map((a) => a.id))}>
-                Retry
-              </button>
-            </div>
-          </div>
-        )}
-        {showReader ? (
-          pending.length > 0 && <div className="reader-pending">{pending.map(row)}</div>
-        ) : (
+        {!showReader && (
           <div className="reader-empty">
             <strong>{emptyState ? statusLabels[emptyState] : "No timeline audio"}</strong>
             <small>
@@ -519,11 +482,21 @@ export function TranscriptSidebar({
             )}
           </div>
         )}
-        <button className="reader-footer" {...toggle("details")}>
-          {active && progress != null && <i className="reader-progress" style={{ width: progress + "%" }} />}
-          {dot(checking ? "working" : status)}
-          <span role="status">{statusText}</span>Details <Chevron up />
-        </button>
+        {footer.problem ? (
+          <div className="reader-footer reader-problem" title={queue.problem}>
+            {dot("failed")}
+            <span role="status">{footer.text}</span>
+            <button disabled={busy} onClick={() => start(toTranscribe)}>
+              Retry
+            </button>
+          </div>
+        ) : (
+          <button className="reader-footer" {...toggle("details")}>
+            {active && progress != null && <i className="reader-progress" style={{ width: progress + "%" }} />}
+            {dot(checking ? "working" : footer.dot)}
+            <span role="status">{statusText}</span>Details <Chevron up />
+          </button>
+        )}
         {menu && (
           <div className={"reader-menu reader-" + menu} role="group" aria-label={menu}>
             {menu === "view" &&
@@ -603,17 +576,32 @@ export function TranscriptSidebar({
             )}
             {menu === "details" && (
               <>
-                <h3>Transcription by source</h3>
-                {primary.map(row)}
-                {!!other.length && (
-                  <details>
-                    <summary>Other audio &amp; SFX ({other.length})</summary>
-                    {other.map(row)}
-                  </details>
-                )}
-                {!!missing.length && (
-                  <button onClick={() => start(missing.map((a) => a.id))}>Transcribe missing speech</button>
-                )}
+                <div className="reader-details-head">
+                  <h3>Transcription by source</h3>
+                  <button disabled={busy || !toTranscribe.length} onClick={() => start(toTranscribe)}>
+                    Transcribe all
+                  </button>
+                </div>
+                {groups.map((g) => {
+                  const open = unfolded[g.id] ?? !g.folded;
+                  return (
+                    <details
+                      key={g.id}
+                      open={open}
+                      onToggle={(e) => {
+                        const now = e.currentTarget.open;
+                        if (now !== open) setUnfolded((v) => ({ ...v, [g.id]: now }));
+                      }}
+                    >
+                      <summary>
+                        <Chevron />
+                        <span>{g.name}</span>
+                        {!open && <span className="reader-state">{g.rows.length}</span>}
+                      </summary>
+                      {g.rows.map(row)}
+                    </details>
+                  );
+                })}
               </>
             )}
             {(menu === "more" || menu === "details") && (
@@ -647,9 +635,7 @@ export function TranscriptSidebar({
           </header>
           <section>
             <p>{actions[action][1]}</p>
-            {action === "skip" ? (
-              <strong>{rows.find((a) => checked.includes(a.id))?.name}</strong>
-            ) : action === "import" ? (
+            {action === "import" ? (
               <select
                 aria-label="Import source"
                 value={checked[0] || ""}

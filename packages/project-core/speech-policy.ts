@@ -14,7 +14,7 @@ export function noSpeech(a: Asset) {
 }
 
 /** Lane names act as the lane's role until lanes carry a Voice / Music / SFX role. */
-const notSpeechLane = /^(music|sfx|sound effects?|background music)(?:\s+\d+)?$/i;
+export const notSpeechLane = /^(music|sfx|sound effects?|background music)(?:\s+\d+)?$/i;
 const voiceLane = /^(voice|voices|voice-?over|narration|microphone|mic|dialogue)(?:\s+\d+)?$/i;
 /** Words in a sound's own name that say it is music or an effect. */
 const notSpeechName = /\b(music|bgm|song|soundtrack|instrumental|sfx|sound effects?)\b/i;
