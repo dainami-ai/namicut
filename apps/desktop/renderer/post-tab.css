@@ -2,6 +2,8 @@
 
 /* ---------- Layout: a fixed 360 px video column and the pack, sharing their top edge ---------- */
 .flat-page > .post-tab { max-width: none; }
+/* The stuck send bar sits 16 px above the page's padding edge, so the page has no bottom padding here: the bar's own 16 px margin + its cover fill the gap. */
+.flat-page:has(> .post-tab) { padding-bottom: 0; }
 .post-tab { --post-surface: var(--gray-8); }
 .post-grid { display: grid; grid-template-columns: 360px minmax(380px, 670px); gap: 0 32px; width: max-content; max-width: 100%; margin: 0 auto; align-items: start; }
 .post-left { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; }
@@ -137,7 +139,7 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-start { display: flex; gap: 8px; }
 
 /* ---------- Send bar: across both columns, stuck to the bottom ---------- */
-.post-sendbar { position: sticky; bottom: 16px; z-index: 5; grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 56px; box-sizing: border-box; margin: 28px 0 0; padding: 0 12px 0 14px;
+.post-sendbar { position: sticky; bottom: 16px; z-index: 5; grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 56px; box-sizing: border-box; margin: 28px 0 16px; padding: 0 12px 0 14px;
   background: var(--gray-6); border: 1px solid var(--white-a8); border-radius: 12px; box-shadow: 0 12px 36px var(--black-a53); }
 /* Covers the 16 px under the stuck bar so scrolled content never peeks out below it. */
 .post-sendbar::after { content: ""; position: absolute; left: -1px; right: -1px; top: calc(100% + 1px); height: 16px; background: var(--gray-5); pointer-events: none; }
