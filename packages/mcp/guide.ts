@@ -107,7 +107,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Review stop: never add graphics, zooms, animations or music during first cut. Stop and wait for the user's review.
 
 ## 6. The Publishing pack
-- Each video has a Publishing pack (the Publish tab): the video to send, covers, titles A/B/C, one caption per app and More notes.
+- Each video has a Publishing pack (the Post tab): the video to send, covers, titles A/B/C, one caption per app and Notes (More blocks).
 - editor_publish_read returns the pack, its version and the project's exports. editor_publish_write edits it with that version.
 - Fill it in when the user asks you to "pack" a video: pick the Final export, write titles and one caption per app within each app's limit, add covers from a frame time or an image.
 - The pack never posts by itself. Posting always needs the user's approval in NamiCut.
@@ -119,7 +119,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. A "yes" in chat is not approval.
 - After posting with your own tools, call editor_post_record for every app: scheduled (scheduledAt), live (url), sent, or failed (error in plain words).
 - An app that already posted this video is skipped unless you pass again:true, which needs its own approval.
-- The user may have saved senders in Settings → Publishing (their own API, a webhook, Upload-Post or Blotato). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change senders.
+- The user may have saved senders in Settings → Posting (their own API, a webhook, Upload-Post or Blotato). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change senders.
 
 ## 8. Export
 - editor_export_submit starts a background export and returns a job ID; poll editor_export_status.

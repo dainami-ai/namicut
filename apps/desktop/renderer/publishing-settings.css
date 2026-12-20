@@ -1,29 +1,9 @@
-/* Settings → Publishing: same build as Agent connections (rows, tiles, a sheet over the panel). */
-.settings-tools-modal:has(.pub-settings) { width: 760px; }
-.pub-settings { position: relative; display: flex; flex-direction: column; gap: 12px; }
-.pub-label { font-size: 10px; letter-spacing: 0.12em; color: var(--ag-muted); margin-top: 4px; }
-.pub-rows { border: 1px solid var(--ag-border); border-radius: 11px; background: var(--ag-panel); }
-.pub-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; min-height: 52px; }
-.pub-row + .pub-row { border-top: 1px solid var(--white-a5); }
-.pub-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pub-row-text b { font-weight: 600; font-size: 12.5px; }
-.pub-row-text small { display: flex; align-items: center; gap: 6px; color: var(--ag-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pub-row button { min-height: 0; height: 28px; padding: 0 12px; font-size: 11.5px; }
-.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--gray-17); }
-.dot.on { background: color-mix(in oklab, var(--success) 80%, var(--gray-2)); }
+/* Settings → Posting: the Add and Edit connection sheets (a window over the app). Rows are in post-tab.css. */
 .pub-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 10px; font-weight: 800; color: var(--gray-2); flex: none; font-style: normal; }
-.pub-icon.agent { background: color-mix(in oklab, var(--accent) 75%, var(--gray-24)); color: var(--white); }
 .pub-icon.custom { background: color-mix(in oklab, var(--warning) 70%, var(--gray-24)); }
 .pub-icon.webhook { background: #f08a5d; }
-.pub-icon.hand { background: var(--gray-10); font-size: 11px; }
-.pub-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
-.pub-tile { white-space: normal; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 8px; padding: 12px; min-height: 108px; border-radius: 11px; background: var(--ag-field); border: 1px solid var(--ag-border); text-align: left; color: inherit; }
-button.pub-tile:hover { border-color: var(--white-a25); }
-.pub-tile b { font-weight: 600; font-size: 12.5px; }
-.pub-tile small { color: var(--ag-muted); font-size: 11px; line-height: 1.45; font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
-.pub-tile.soon { opacity: 0.55; }
 /* The sheet: its own window over the app (portal), header and footer fixed, the form scrolls. */
-.pub-sheet { z-index: 40; padding: 24px; }
+.pub-sheet { z-index: 11100; padding: 24px; }
 .pub-sheet-box { width: min(520px, 100%); max-height: calc(100vh - 48px); border-radius: 13px; background: var(--ag-panel); border: 1px solid var(--ag-border); box-shadow: 0 24px 60px var(--black-a80); display: flex; flex-direction: column; color: var(--ag-text); font-size: 12.5px; }
 .pub-sheet-box header { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 12px; }
 .pub-sheet-box h3 { margin: 0; font-size: 14px; font-weight: 600; }
@@ -53,9 +33,9 @@ button.pub-disclosure { display: inline-flex; align-items: center; gap: 8px; ali
 .pub-test.bad { color: color-mix(in oklab, var(--accent) 80%, var(--white)); }
 button.pub-delete { color: color-mix(in oklab, var(--accent) 80%, var(--white)); background: transparent; border-color: transparent; }
 .pub-test.warn { color: #f7b842; }
-/* Upload-Post / Blotato: a list like the rows above. Logo, app and account, an on/off switch; a Page or board under it when needed. */
+/* Upload-Post / Blotato: a list of accounts. Logo, app and account, an on/off switch; a Page or board under it when needed. */
 .pub-logo { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; object-fit: cover; background: var(--white); }
-.pub-tile .pub-logo { width: 22px; height: 22px; }
+
 h3.pub-title { display: flex; align-items: center; gap: 10px; }
 .pub-wait { line-height: 1.5; padding: 7px 0; white-space: pre-line; color: var(--ag-muted); }
 .pub-accts { border: 1px solid var(--ag-border); border-radius: 9px; background: var(--gray-4); overflow: hidden; }

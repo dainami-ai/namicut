@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import type { PageApp } from "../../../packages/project-core/page";
 import { APP_RULES, appName, LETTERS, type Pack } from "../../../packages/project-core/publish-pack";
-import { latestByApp, sentApps, type Post, type ReviewPayload } from "../../../packages/project-core/posts";
+import { type Post, type ReviewPayload } from "../../../packages/project-core/posts";
 import { AppIcon } from "./app-logos";
 
 /* What the main process tells the screen about a review (no file paths). */
@@ -36,132 +36,30 @@ export function usePublishing(projectId: string) {
 }
 
 export { AppIcon };
-export const whenText = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+/** "Tue 22 Dec · 9:00" */
+export const whenText = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "")} · ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
 const copy = (text: string) => void navigator.clipboard?.writeText(text);
 const openLink = (url: string) => void window.nami.call("pageOpenLink", { url }).catch(() => {});
 
 /** The badge an app row shows instead of its count once it has been sent for this video. */
 export function sentBadge(posts: Post[], exportId: string | null, app: PageApp): React.ReactNode {
-  const p = sentApps(posts, exportId).get(app);
+  // The newest record for this app and video, failed ones too, so a failed send shows.
+  const p = posts.filter((x) => x.exportId === exportId && x.app === app).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).at(-1);
   if (!p) return null;
-  if (p.status === "live") return <span className="pack-badge ok">Posted ✓</span>;
+  if (p.status === "live") return p.url
+    ? <button className="pack-badge ok" onClick={(e) => { e.stopPropagation(); openLink(p.url!); }}>Posted ↗</button>
+    : <span className="pack-badge ok">Posted</span>;
+  if (p.status === "failed") return <span className="pack-badge bad" title={p.error}>Failed</span>;
   if (p.status === "scheduled") return <span className="pack-badge warn">{p.scheduledAt ? whenText(p.scheduledAt) : "Scheduled"}</span>;
   return <span className="pack-badge">{p.status === "sending" ? "Sending…" : "Sent"}</span>;
-}
-
-/* ---------- Send card ---------- */
-
-export function SendCard({ pack, busy, waiting, onReview }: {
-  pack: Pack; busy: boolean; waiting: ReviewView | undefined;
-  onReview: (sender: string, when: string | null) => void;
-}) {
-  // Your agent, By hand, and every sender saved in Settings → Publishing.
-  const [saved, setSaved] = useState<{ id: string; name: string; kind: "custom" | "webhook" | "upload-post" | "blotato"; apps: PageApp[] }[]>([]);
-  useEffect(() => {
-    const load = () => void window.nami.call("publishingList").then(setSaved).catch(() => {});
-    load();
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
-  }, []);
-  const [pick, setSender] = useState<string>(() => localStorage.getItem("namicut.sendWith") || "agent");
-  const sender = pick === "agent" || pick === "manual" || saved.some((s) => s.id === pick) ? pick : "agent";
-  const chosen = saved.find((s) => s.id === sender);
-  const [mode, setMode] = useState<"now" | "later">("now");
-  const [at, setAt] = useState(() => {
-    const d = new Date(Date.now() + 60 * 60 * 1000);
-    d.setMinutes(0, 0, 0);
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  });
-  const later = mode === "later";
-  const badTime = later && !(Date.parse(at) > Date.now());
-  return (
-    <aside className="project-summary pack-send">
-      <h2>Send</h2>
-      <label className="pack-field">
-        <span>Send with</span>
-        <select value={sender} onChange={(e) => { setSender(e.target.value); localStorage.setItem("namicut.sendWith", e.target.value); }}>
-          <option value="agent">Your agent</option>
-          {saved.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          <option value="manual">By hand</option>
-        </select>
-        <small className="pack-hint">
-          {chosen ? `NamiCut sends it to ${chosen.name} after you approve.` : sender === "agent" ? "It posts with its own tools after you approve." : "You copy each part and post it yourself."}
-          {" "}<button className="pack-inline-link" onClick={() => window.dispatchEvent(new CustomEvent("namicut:open-settings", { detail: "publishing" }))}>Add a sender…</button>
-        </small>
-      </label>
-      <label className="pack-field">
-        <span>When</span>
-        <select value={mode} onChange={(e) => setMode(e.target.value as "now" | "later")}>
-          <option value="now">Now</option>
-          <option value="later">Pick a time…</option>
-        </select>
-      </label>
-      {later && (
-        <label className="pack-field">
-          <span>Goes public at</span>
-          <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
-          {badTime && <small className="warn">Pick a time in the future</small>}
-        </label>
-      )}
-      <button className="home-primary" disabled={busy || !pack.videoExportId || badTime} onClick={() => onReview(sender, later ? new Date(at).toISOString() : null)}>
-        Review and send…
-      </button>
-      <p className="home-muted">
-        {!pack.videoExportId ? "Pick the pack's video first." : waiting ? `${waiting.agent || "Your agent"} is waiting for your review.` : "You always see what goes out before it's sent."}
-      </p>
-    </aside>
-  );
 }
 
 /** Built-in senders post the first comment only on some apps (see providers.ts); there, and by hand, you post it. */
 const COMMENT_APPS: Record<string, PageApp[]> = { "upload-post": ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads"], blotato: ["instagram", "facebook"] };
 const commentByHand = (kind: string, app: PageApp) => kind === "manual" ? false : COMMENT_APPS[kind] ? !COMMENT_APPS[kind].includes(app) : false;
-
-/** "Sent by A and B", "Sent by A and by hand", or "Posted by hand". */
-const footer = (senders: string[]) => {
-  const named = senders.filter((x) => x !== "by hand");
-  if (!named.length) return "Posted by hand";
-  const parts = [...named, ...(named.length < senders.length ? ["by hand"] : [])];
-  return `Sent by ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}`;
-};
-
-/* ---------- Posted card ---------- */
-
-export function PostedCard({ posts, vertical, onRetry }: { posts: Post[]; vertical: boolean; onRetry: (app: PageApp) => void }) {
-  const rows = latestByApp(posts);
-  if (!rows.length) return null;
-  // Who sent what: from each app's latest record. Apps sent by different senders each say which one.
-  const who = (p: Post) => (p.senderKind === "manual" ? "by hand" : p.senderName || p.agent || "your agent");
-  const senders = [...new Set(rows.map(who))];
-  const last = [...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-  return (
-    <aside className="project-summary pack-posted">
-      <h2>Posted</h2>
-      <div className="pack-posted-list">
-        {rows.map((p) => (
-          <div className="pack-posted-row" key={p.id}>
-            <AppIcon app={p.app} />
-            <span className="pack-posted-text">
-              <b>{appName(p.app, vertical)}</b>
-              <small className={p.status === "failed" ? "bad" : ""}>
-                {p.status === "live" ? (p.senderKind === "manual" ? "Posted by hand" : "Posted") : p.status === "scheduled" ? (p.scheduledAt ? whenText(p.scheduledAt) : "Time not reported") : p.status === "failed" ? p.error || "Failed" : p.status === "sending" ? "Sending…" : "Sent · status unknown"}
-                {senders.length > 1 && p.status !== "failed" ? ` · ${p.senderKind === "manual" ? "by hand" : who(p)}` : ""}
-              </small>
-            </span>
-            {p.status === "live" && p.url ? <button className="pack-posted-act ok" onClick={() => openLink(p.url!)}>Open ↗</button>
-              : p.status === "failed" ? <button className="pack-posted-act" onClick={() => onRetry(p.app)}>Retry</button>
-              : p.status === "scheduled" ? <span className="pack-posted-state warn">Scheduled</span>
-              : p.status === "live" ? <span className="pack-posted-state ok">Live</span> : null}
-          </div>
-        ))}
-      </div>
-      <p className="home-muted pack-posted-foot">
-        {footer(senders)} · {whenText(last.updatedAt)}
-      </p>
-    </aside>
-  );
-}
 
 /* ---------- Review and send ---------- */
 
@@ -198,7 +96,6 @@ export function ReviewDialog({ review, pack, posts, vertical, onClose, onAgain, 
         <header>
           <div>
             <h2>{approved ? (review.senderKind === "manual" ? "Post by hand" : runs ? (review.delivery?.state === "sending" || !review.delivery ? "Sending…" : review.delivery.state === "done" ? "Sent" : p.posts.some((x) => recorded.get(x.app)?.status === "failed") ? "Send failed" : "Not sure it sent") : "Approved") : "Review and send"}</h2>
-            <p className="mono" title={p.video.file}>{p.video.file}</p>
             <p>
               {[coverIndex >= 0 ? `Cover ${LETTERS[coverIndex]}` : "No cover", who.replace(/^w/, "W").replace(/^b/, "B"),
                 review.requestedBy === "agent" && !approved ? `asked by ${review.agent || "your agent"}` : ""].filter(Boolean).join(" · ")}

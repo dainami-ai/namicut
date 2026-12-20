@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import "./settings-ui.css";
 import { AgentLightSetting } from "./agent-light";
 import { tidyPath, useHomeDir } from "./workspace-step";
+import { PostingSettings } from "./publishing-settings";
 const PROFILE_KEY = "namiProfileName";
 const PROFILE_EVENT = "nami-local-profile-changed";
 export function useLocalProfile() {
@@ -60,7 +61,6 @@ export function SettingsDialog({
   onWorkspace,
   onModels,
   onAgents,
-  onPublishing,
 }: {
   workspace: string;
   busy?: boolean;
@@ -68,7 +68,6 @@ export function SettingsDialog({
   onWorkspace: () => unknown;
   onModels: () => void;
   onAgents: () => void;
-  onPublishing: () => void;
 }) {
   const name = useLocalProfile();
   const home = useHomeDir();
@@ -206,6 +205,7 @@ export function SettingsDialog({
             </div>
           </section>
           <AgentLightSetting />
+          <PostingSettings />
           <section className="nami-settings-section">
             <button
               className="nami-settings-link"
@@ -226,17 +226,6 @@ export function SettingsDialog({
               <span>
                 <strong>Agent connections</strong>
                 <span>Connect your AI agent through MCP</span>
-              </span>
-              <span aria-hidden="true">›</span>
-            </button>
-            <button
-              className="nami-settings-link"
-              disabled={busy}
-              onClick={() => go(onPublishing)}
-            >
-              <span>
-                <strong>Publishing</strong>
-                <span>Where finished videos go: your API, a webhook, or your agent</span>
               </span>
               <span aria-hidden="true">›</span>
             </button>
