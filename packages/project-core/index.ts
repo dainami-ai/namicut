@@ -2518,12 +2518,18 @@ export function apply(
   validate(p);
   return p;
 }
+/**
+ * Where each lane sits in the picture, back (0) to front. Stored track order is back to front and never changes for
+ * this; hidden lanes keep their place. The one stacking rule: the preview, agent frames and export all sort by it.
+ */
+export function visualOrder(p: Project): Map<string, number> {
+  return new Map(p.tracks.map((t, i) => [t.id, i]));
+}
+/** Clips back to front: by lane (`visualOrder`), then by their place in the project (later is in front). */
+export function stackOrder(p: Project): (a: Clip, b: Clip) => number {
+  const lane = visualOrder(p), at = new Map(p.clips.map((c, i) => [c.id, i]));
+  return (a, b) => (lane.get(a.trackId) ?? -1) - (lane.get(b.trackId) ?? -1) || (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0);
+}
 export function activeClips(p: Project, t: number) {
-  return p.clips
-    .filter((c) => t >= c.start && t < c.start + c.duration)
-    .sort(
-      (a, b) =>
-        p.tracks.findIndex((t) => t.id === a.trackId) -
-        p.tracks.findIndex((t) => t.id === b.trackId),
-    );
+  return p.clips.filter((c) => t >= c.start && t < c.start + c.duration).sort(stackOrder(p));
 }

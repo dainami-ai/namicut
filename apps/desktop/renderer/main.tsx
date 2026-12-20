@@ -97,6 +97,8 @@ import {
   fullRect,
   LayoutSegment,
   freeSpot,
+  stackOrder,
+  visualOrder,
 } from "../../../packages/project-core/index";
 import { MATERIAL_DRAG, draggingMaterial } from "./materials-grid";
 import "./style.css";
@@ -3604,17 +3606,11 @@ function Preview({
   const baseClips = previewClips(project, time, experimentalMotionPlayer).filter(
     (c) => c.sourceStream !== "audio" && !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
   );
-  const trackOrder = new Map(project.tracks.map((t, i) => [t.id, i]));
-  const clipOrder = new Map(project.clips.map((c, i) => [c.id, i]));
+  const laneOrder = visualOrder(project), stack = stackOrder(project);
   const entries = baseClips.map((clip) => ({ clip, runKey: runKeys.get(clip.id) ?? clip.id }));
   // Media lanes above a graphics lane are drawn on a canvas of their own, above that lane.
   const bands = useMemo(() => (engine ? playbackBands(project) : []), [engine, project]);
-  // Lane, then the clip's place in the project.
-  entries.sort(
-    (a, b) =>
-      (trackOrder.get(a.clip.trackId) ?? 0) - (trackOrder.get(b.clip.trackId) ?? 0) ||
-      (clipOrder.get(a.clip.id) ?? 0) - (clipOrder.get(b.clip.id) ?? 0),
-  );
+  entries.sort((a, b) => stack(a.clip, b.clip));
 
   const layers = entries.map((entry) => {
         const original = entry.clip;
@@ -3689,8 +3685,8 @@ function Preview({
       });
   // Each band's canvas goes before the first layer of its lowest lane (after the graphics below it).
   for (let b = bands.length - 1; b >= 1; b--) {
-    const from = trackOrder.get(bands[b][0]) ?? 0;
-    let at = entries.findIndex((e) => (trackOrder.get(e.clip.trackId) ?? 0) >= from);
+    const from = laneOrder.get(bands[b][0]) ?? 0;
+    let at = entries.findIndex((e) => (laneOrder.get(e.clip.trackId) ?? 0) >= from);
     if (at < 0) at = layers.length;
     layers.splice(at, 0, <EngineCanvas key={`engine-band-${b}`} engine={engine!} band={b} canvas={project.canvas} />);
   }

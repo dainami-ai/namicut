@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createProject, fullRect, ticks, uid, type Clip, type Project } from "../packages/project-core/index";
+import { createProject, fullRect, ticks, uid, visualOrder, type Clip, type Project } from "../packages/project-core/index";
+import { previewClips } from "../packages/motion/preview-clips";
+import { exportClipOrder } from "../packages/motion/export";
 import { bandOfLane, playbackBands } from "../packages/project-core/playback-model";
 import { layerFrame, paintLayer } from "../apps/desktop/renderer/layer-paint";
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
@@ -157,4 +159,20 @@ test("bandOfLane maps a flat lane to its band and place in it", () => {
   assert.deepEqual(bandOfLane([["a"], ["b", "c"]], 0), { band: 0, index: 0 });
   assert.deepEqual(bandOfLane([["a"], ["b", "c"]], 2), { band: 1, index: 1 });
   assert.equal(bandOfLane([["a"]], 3), undefined);
+});
+
+test("visual order: preview clips and export sort the same way", () => {
+  // Back to front: background graphic, speaker, hidden lane, cut-out over the speaker, captions. Stored out of order.
+  const p = lanes(["gbg", "mspeaker", "hm-hidden", "mcutout", "gcaptions"]);
+  p.clips.reverse();
+  p.clips.push(clip({ assetId: "cam", trackId: "mspeaker", start: 0, in: 0, duration: 1 })); // later on the same lane: in front
+  const order = visualOrder(p);
+  assert.deepEqual([...order], [["gbg", 0], ["mspeaker", 1], ["hm-hidden", 2], ["mcutout", 3], ["gcaptions", 4]]);
+  const at = new Map(p.clips.map((c, i) => [c.id, i]));
+  const sorted = (clips: Clip[]) => clips.every((c, i) => !i || order.get(clips[i - 1].trackId)! < order.get(c.trackId)! ||
+    (clips[i - 1].trackId === c.trackId && at.get(clips[i - 1].id)! < at.get(c.id)!));
+  const preview = previewClips(p, 0, false), warm = previewClips(p, 0, true), exported = exportClipOrder(p);
+  assert.ok(sorted(preview) && sorted(warm) && sorted(exported));
+  assert.deepEqual(preview.map((c) => c.id), exported.filter((c) => preview.includes(c)).map((c) => c.id));
+  assert.deepEqual(preview.map((c) => c.trackId), ["gbg", "mspeaker", "mspeaker", "hm-hidden", "mcutout", "gcaptions"]);
 });
