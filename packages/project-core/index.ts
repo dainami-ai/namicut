@@ -331,6 +331,8 @@ export type Command =
       index?: number;
     }
   | { type: "removeTrack"; id: string }
+  /** Moves a lane `by` places among its kind (picture lanes or sound lanes): +1 = one forward (closer to the front). */
+  | { type: "moveTrack"; id: string; by: number }
   | { type: "wordText"; id: string; text: string }
   | { type: "overlayTrack"; name?: string }
   | {
@@ -1623,6 +1625,16 @@ export function apply(
       }
       break;
     }
+    case "moveTrack": {
+      const track = p.tracks.find((t) => t.id === command.id);
+      assert(track, "Track not found");
+      assert(Number.isInteger(command.by) && command.by !== 0, "Choose how far to move the lane");
+      const to = moveTarget(p, command.id, command.by);
+      assert(to >= 0, command.by > 0 ? "This lane is already in front" : "This lane is already at the back");
+      p.tracks = p.tracks.filter((t) => t !== track);
+      p.tracks.splice(to, 0, track);
+      break;
+    }
     case "removeTrack": {
       const track = p.tracks.find((t) => t.id === command.id);
       assert(track, "Track not found");
@@ -2524,6 +2536,22 @@ export function apply(
  */
 export function visualOrder(p: Project): Map<string, number> {
   return new Map(p.tracks.map((t, i) => [t.id, i]));
+}
+/** Lanes as the timeline lists them: front first (stored order is back to front). */
+export function lanesFrontToBack(p: Project) {
+  const order = visualOrder(p);
+  return [...p.tracks].sort((a, b) => order.get(b.id)! - order.get(a.id)!);
+}
+/**
+ * Where lane `id` goes when moved `by` places among lanes of its kind (picture or sound; hidden lanes count): the
+ * stored index of the lane it takes the place of, or -1 when it can't move that far.
+ */
+export function moveTarget(p: Project, id: string, by: number) {
+  const track = p.tracks.find((t) => t.id === id);
+  if (!track || !by) return -1;
+  const sound = track.kind === "audio", kin = p.tracks.filter((t) => (t.kind === "audio") === sound);
+  const other = kin[kin.indexOf(track) + by];
+  return other ? p.tracks.indexOf(other) : -1;
 }
 /** Clips back to front: by lane (`visualOrder`), then by their place in the project (later is in front). */
 export function stackOrder(p: Project): (a: Clip, b: Clip) => number {

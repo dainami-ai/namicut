@@ -99,6 +99,7 @@ import {
   freeSpot,
   stackOrder,
   visualOrder,
+  lanesFrontToBack,
 } from "../../../packages/project-core/index";
 import { MATERIAL_DRAG, draggingMaterial } from "./materials-grid";
 import "./style.css";
@@ -1045,7 +1046,7 @@ function App() {
   ).length : 0;
   // Screen/camera are placed by Layout; Clip opens on the first tab that does something for this clip.
   const layoutPlaced = !!clip && !motion && (clip.trackId === "video" || clip.trackId === "camera");
-  const clipLayers = clip && p ? layerChoices(clip, p.tracks, p.assets.find(a => a.id === clip.assetId)?.kind) : null;
+  const clipLayers = clip && p ? layerChoices(clip, lanesFrontToBack(p), p.assets.find(a => a.id === clip.assetId)?.kind) : null;
   const clipHasSound = !!clip && !!p && clipSettings(clip, p.assets, p.motions).sound;
   useEffect(() => { setClipPane(motion ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
   // Right-click › Speed… / Transition…: Clip opens on Timing, scrolled so the section is fully in view (8 px under the
@@ -2977,7 +2978,8 @@ function App() {
                   </TimelineGroup>
                 )}
                 {(["visual", "audio"] as const).map(group => {
-                  const tracks = (p?.tracks ?? []).filter(track => (track.kind === "audio") === (group === "audio")
+                  // Picture lanes front first (the top lane is the front layer); sound lanes in stored order.
+                  const tracks = (p ? (group === "visual" ? lanesFrontToBack(p) : p.tracks) : []).filter(track => (track.kind === "audio") === (group === "audio")
                     && (track.kind !== "audio" || dropGhost?.shownOn === track.id || p?.clips.some(c => c.trackId === track.id && !attachedAudio.folded.has(c.id))));
                   if (!tracks.length) return null;
                   const items = (p?.clips ?? []).filter(c => tracks.some(t => t.id === c.trackId) && !attachedAudio.folded.has(c.id))
@@ -3078,7 +3080,17 @@ function App() {
                         }
                       }}
                     >
-                      <div className="track-label">
+                      <div className="track-label"
+                        onPointerDown={(e) => {
+                          // Drag a lane name onto another lane of its kind to move it there (one moveTrack).
+                          if (e.button || busy || (e.target as HTMLElement).closest("button")) return;
+                          window.addEventListener("pointerup", (up) => {
+                            const onto = document.elementFromPoint(up.clientX, up.clientY)?.closest<HTMLElement>(".track[data-track-id]")?.dataset.trackId;
+                            const kin = (p?.tracks ?? []).filter(t => (t.kind === "audio") === (track.kind === "audio"));
+                            const from = kin.findIndex(t => t.id === track.id), to = kin.findIndex(t => t.id === onto);
+                            if (to >= 0 && to !== from) void edit({ type: "moveTrack", id: track.id, by: to - from }).catch((err) => setError(String(err)));
+                          }, { once: true });
+                        }}>
                         <Icon
                           name={
                             track.kind === "motion"

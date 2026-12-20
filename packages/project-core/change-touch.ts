@@ -237,7 +237,7 @@ export function changeSummary(change: { kind?: string; command?: string; meta?: 
   const type = change.command || "";
   if (USER_SUMMARIES[type]) return USER_SUMMARIES[type];
   if (type.startsWith("layout")) return "Changed the layout";
-  if (type.startsWith("track") || type === "overlayTrack" || type === "removeTrack") return "Changed a track";
+  if (type.startsWith("track") || type === "overlayTrack" || type === "removeTrack" || type === "moveTrack") return "Changed a track";
   return "Edited the video";
 }
 

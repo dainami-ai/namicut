@@ -838,7 +838,7 @@ function state(s: ProjectStore = store) {
       linkedEditing:
         "Recordings link sources by instance. Split, timing trims, moves, duplicate, speed and delete expand linked clips. link {ids,linked} groups or unlinks. wordText {id,text} corrects words without changing timing. cutWords accepts source word IDs or clipId-wordId occurrence keys.",
       trackControls:
-        "track {id,value:{name?,muted?,hidden?},index?}; removeTrack {id} removes an overlay lane and clips, preserving original sources.",
+        "track {id,value:{name?,muted?,hidden?},index?}; moveTrack {id,by} moves a lane by places among picture lanes (or sound lanes), +1 = forward (in front of more); stored track order is back to front and the timeline lists picture lanes front first; removeTrack {id} removes an overlay lane and clips, preserving original sources.",
       appearance:
         "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
       audioTracks:
