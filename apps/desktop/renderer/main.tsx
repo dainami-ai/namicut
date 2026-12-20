@@ -26,7 +26,7 @@ import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
 import { ProjectTitle } from "./project-title";
 import { RecordingStudio } from "./recording-studio";
-import { clipForWindow, onRecordMaterial, type RecordMaterialSession } from "./record-material";
+import { clipForWindow, onRecordMaterial, recordOnPage, type RecordMaterialSession } from "./record-material";
 import { ExportQueue } from "./export-queue";
 import { ExportDialog } from "./export-dialog";
 import { TrashDialog } from "./project-menu";
@@ -418,6 +418,11 @@ function App() {
     setReviewTake("");
     setRecord(true);
     setPlaying(false);
+  }
+  /** Top-bar Record: on the Page it records a Material onto the spot the user was last in; elsewhere the film. */
+  function recordHere() {
+    if (!home && projectTab === "page" && recordOnPage()) return;
+    openRecord();
   }
   // Record material (Page / Materials entries): the same Record window, aimed at Materials and a Page spot.
   const [recordMaterial, setRecordMaterial] = useState<RecordMaterialSession | null>(null);
@@ -1977,7 +1982,7 @@ function App() {
                 <span className="flip"><Icon name="undo" /></span>
               </button>
               <button className="topbar-record" disabled={busy} aria-label="Record" data-tip={tight ? "Record" : undefined}
-                title={tight ? undefined : "Record screen, camera, or both"} onClick={() => openRecord()}>
+                title={tight ? undefined : "Record screen, camera, or both"} onClick={recordHere}>
                 <i aria-hidden="true" /><span className="tb-label">Record</span>
               </button>
             </>

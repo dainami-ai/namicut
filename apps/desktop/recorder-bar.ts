@@ -1,6 +1,8 @@
 export type RecorderViews = {
   camera: boolean;
   prompt: boolean;
+  /** "Page" when only the Page goes to the prompter, else "Teleprompter". */
+  promptLabel?: string;
   microphone?: string;
   system?: string;
 };
@@ -13,7 +15,7 @@ export function barDocument(scene:string, views:RecorderViews) {
   const toggle = (id:string,label:string,extra="") =>
     `<div class="row"><span>${escape(label)}</span>${extra}<button class="sw" id="${id}" role="switch" aria-label="${escape(label)}"></button></div>`;
   const menu = (views.camera ? toggle("camera","Camera preview",'<div class="seg">'+["S","M","L"].map(s=>`<button aria-label="Camera size ${s}" data-size="${s}">${s}</button>`).join("")+'</div>') : "")
-    + (views.prompt ? toggle("prompt","Teleprompter") : "");
+    + (views.prompt ? toggle("prompt",views.promptLabel || "Teleprompter") : "");
   const levels = meter("microphone","Mic",views.microphone) + meter("system","System",views.system);
   return `<style>
 body{height:100vh;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}

@@ -3005,7 +3005,7 @@ async function dispatch(
       const countdown = Math.min(10, Math.max(0, Number(request.countdownSeconds) || 0));
       win.hide();
       const prompt = teleprompter && typeof teleprompter.text === "string" && !!(teleprompter.text.trim() || teleprompter.page?.blocks?.length);
-      showRecorderBar(control, label, {camera:!!cameraBox, prompt,
+      showRecorderBar(control, label, {camera:!!cameraBox, prompt, promptLabel: prompt && !teleprompter.text.trim() ? "Page" : "Teleprompter",
         microphone:request.microphone ? String(micName || "Microphone") : undefined,
         system:request.systemAudio ? String(systemName || "System sound") : undefined});
       if (request.kind === "display" || (request.kind === "window" && windowBounds)) {
@@ -3020,7 +3020,8 @@ async function dispatch(
           ack: (sequence) => { if (capture === child && child.stdin.writable) child.stdin.write(JSON.stringify({ action: "previewAck", channel: "box", sequence }) + "\n"); } });
       if (prompt) {
         const wpm = Math.min(240, Math.max(80, Math.round(Number(teleprompter.wpm) || 150)));
-        showTeleprompter(shown.workArea, teleprompter.text, wpm, teleprompter.page);
+        // Off in the Record window: ready but hidden, one click on the bar's Views shows it.
+        showTeleprompter(shown.workArea, teleprompter.text, wpm, teleprompter.page, teleprompter.on !== false);
       }
       let errors = "";
       child.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
