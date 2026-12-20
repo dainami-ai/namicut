@@ -14,3 +14,4 @@ import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
 import "./check-ui.test";
 import "./lane-order.test";
+import "./compositor-alpha.test";

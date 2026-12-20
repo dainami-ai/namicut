@@ -3084,12 +3084,20 @@ function App() {
                         onPointerDown={(e) => {
                           // Drag a lane name onto another lane of its kind to move it there (one moveTrack).
                           if (e.button || busy || (e.target as HTMLElement).closest("button")) return;
-                          window.addEventListener("pointerup", (up) => {
+                          // Only this pointer's release counts; a cancelled drag (or another pointer) moves nothing.
+                          const pointer = e.pointerId;
+                          const end = (up: PointerEvent) => {
+                            if (up.pointerId !== pointer) return;
+                            window.removeEventListener("pointerup", end);
+                            window.removeEventListener("pointercancel", end);
+                            if (up.type !== "pointerup") return;
                             const onto = document.elementFromPoint(up.clientX, up.clientY)?.closest<HTMLElement>(".track[data-track-id]")?.dataset.trackId;
                             const kin = (p?.tracks ?? []).filter(t => (t.kind === "audio") === (track.kind === "audio"));
                             const from = kin.findIndex(t => t.id === track.id), to = kin.findIndex(t => t.id === onto);
                             if (to >= 0 && to !== from) void edit({ type: "moveTrack", id: track.id, by: to - from }).catch((err) => setError(String(err)));
-                          }, { once: true });
+                          };
+                          window.addEventListener("pointerup", end);
+                          window.addEventListener("pointercancel", end);
                         }}>
                         <Icon
                           name={

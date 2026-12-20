@@ -215,8 +215,9 @@ function readProbe(lane: number) {
   return at ? compositors[at.band]?.readFrameNumber(at.index) : undefined;
 }
 
-/** Lanes showing a see-through file (set with the frames they draw). */
+/** Lanes showing a see-through file, and the clip (run) each lane's new frame belongs to (set with the frames they draw). */
 let seeThrough: boolean[] = [];
+let runIds: (string | undefined)[] = [];
 function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
   if (!model) return;
   let i = 0;
@@ -225,7 +226,7 @@ function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
     !seeThrough[k] || !f ? null : f instanceof VideoFrame ? alphaFrame(f) ?? "hold" : f === "hold" ? "hold" : null;
   model.bands.forEach((band, b) => {
     const c = compositors[b];
-    const layers: DrawLayer[] = band.map(() => ({ record: records, offset: (i++) * LAYER.STRIDE, picture: frames[i - 1], alpha: alphaOf(frames[i - 1], i - 1) }));
+    const layers: DrawLayer[] = band.map(() => ({ record: records, offset: (i++) * LAYER.STRIDE, picture: frames[i - 1], alpha: alphaOf(frames[i - 1], i - 1), run: runIds[i - 1] }));
     c?.draw(layers);
   });
 }
@@ -289,6 +290,7 @@ function present(now: number) {
   const layers = layersAt(time);
   sampleLayers(time, layers);
   seeThrough = layers.map((l) => !!l.reader?.hasAlpha);
+  runIds = layers.map((l) => l.run?.id);
   // Never blank: a layer whose next frame is not decoded yet keeps its last picture (a short hold, counted as dropped).
   const frames: (VideoFrame | ImageBitmap | null | "hold")[] = layers.map((l, i) => {
     const pic = records[i * LAYER.STRIDE + LAYER.picture];

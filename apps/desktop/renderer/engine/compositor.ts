@@ -112,9 +112,10 @@ void main() {
 type Picture = VideoFrame | ImageBitmap;
 /**
  * A layer to draw: its record (LAYER fields) and picture. "hold" = what this lane showed last. `alpha`: the picture's
- * alpha frame (see-through video); "hold" = the alpha this lane drew last; none = opaque.
+ * alpha frame (see-through video); "hold" = the alpha this lane drew last, used only when it was drawn for the same
+ * clip (`run`), else the layer is skipped this frame; none = opaque.
  */
-export type DrawLayer = { record: Float32Array; offset: number; picture: Picture | null | "hold"; alpha?: VideoFrame | "hold" | null };
+export type DrawLayer = { record: Float32Array; offset: number; picture: Picture | null | "hold"; alpha?: VideoFrame | "hold" | null; run?: string };
 
 export class Compositor {
   private gl: WebGL2RenderingContext;
@@ -127,6 +128,9 @@ export class Compositor {
   private sizes: { w: number; h: number }[] = [];
   private alphaUploaded: (VideoFrame | null)[] = [];
   private alphaSizes: { w: number; h: number }[] = [];
+  /** The clip (run) each picture and alpha texture was drawn for: a held alpha never masks another clip. */
+  private pictureRun: (string | undefined)[] = [];
+  private alphaRun: (string | undefined)[] = [];
   /** Project canvas size the records are in. */
   project = { width: 1920, height: 1080 };
   constructor(readonly canvas: OffscreenCanvas) {
@@ -204,20 +208,23 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(this.u.canvas, P.width, P.height);
     gl.uniform1f(this.u.px, P.width / W);
-    layers.forEach(({ record: r, offset: o, picture, alpha }, i) => {
+    layers.forEach(({ record: r, offset: o, picture, alpha, run: newRun }, i) => {
       if (!r[o + LAYER.key] || r[o + LAYER.opacity] <= 0.001) return;
       if (!picture || (picture === "hold" && !this.sizes[i])) return;
+      // The alpha drawn with a held picture is the one drawn last; one not decoded yet keeps the last one too, but
+      // only its own clip's: another clip's or lane's mask (or none) would show the wrong shape, so skip a frame.
+      const run = picture === "hold" ? this.pictureRun[i] : newRun;
+      if (alpha === "hold" && (!this.alphaSizes[i] || this.alphaRun[i] !== run)) return;
       gl.activeTexture(gl.TEXTURE0);
       const tex0 = this.texture(i);
-      if (picture !== "hold") this.upload(tex0, picture, this.uploaded, this.sizes, i);
+      if (picture !== "hold") { this.upload(tex0, picture, this.uploaded, this.sizes, i); this.pictureRun[i] = run; }
       else gl.bindTexture(gl.TEXTURE_2D, tex0);
-      // The alpha drawn with a held picture is the one drawn last; one not decoded yet keeps the last one too.
-      while (this.alphaTextures.length <= i) { this.alphaTextures.push(this.newTexture()); this.alphaUploaded.push(null); }
-      const see = !!alpha && (alpha !== "hold" || !!this.alphaSizes[i]);
+      // New textures bind on the active unit: make the alpha one only once unit 1 is active (unit 0 holds the picture).
       gl.activeTexture(gl.TEXTURE1);
-      if (alpha && alpha !== "hold") this.upload(this.alphaTextures[i], alpha, this.alphaUploaded, this.alphaSizes, i);
+      while (this.alphaTextures.length <= i) { this.alphaTextures.push(this.newTexture()); this.alphaUploaded.push(null); }
+      if (alpha && alpha !== "hold") { this.upload(this.alphaTextures[i], alpha, this.alphaUploaded, this.alphaSizes, i); this.alphaRun[i] = run; }
       else gl.bindTexture(gl.TEXTURE_2D, this.alphaTextures[i]);
-      gl.uniform1f(this.u.hasAlpha, see ? 1 : 0);
+      gl.uniform1f(this.u.hasAlpha, alpha ? 1 : 0);
       const v = (k: number) => r[o + k];
       // Source pixels per device pixel; above 1.25 the shader filters over that footprint.
       const tex = this.sizes[i], mx = (tex.w / Math.max(1e-3, v(LAYER.image + 2))) * (P.width / W), my = (tex.h / Math.max(1e-3, v(LAYER.image + 3))) * (P.width / W);
