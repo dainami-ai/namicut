@@ -208,12 +208,33 @@ export function transcribeLocal(file:string, id:string, cache:string, notify:(s:
   speechTail = next.then(()=>{},()=>{});
   return next;
 }
+// A bounded, separate interactive job. Neither the microphone data nor the
+// transcript cache survives a completed, cancelled or failed request.
+export async function reviewSpeech(bytes: Uint8Array, model: string, signal: AbortSignal) {
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 16_000_000)
+    throw Error("Record a voice note of up to five minutes.");
+  for (const file of [runtime(), speechRuntime(), speechModel()])
+    await fs.access(file).catch(() => { throw Error("Local voice tools unavailable. You can still type a note."); });
+  const dir = await fs.mkdtemp(path.join(app.getPath("temp"), "namicut-voice-"));
+  try {
+    signal.throwIfAborted();
+    const file = path.join(dir,"mic.webm");
+    await fs.writeFile(file,bytes,{mode:0o600});
+    const {words} = await recognize(file, model, dir, () => {}, {signal}, true);
+    if (!words.length) throw Error("No speech heard. Try again or type your feedback.");
+    return words.map(({text,start,end}) => ({text,start,end}));
+  } finally {
+    await fs.rm(dir,{recursive:true,force:true});
+  }
+}
+
 async function recognize(
   file: string,
   id: string,
   cache: string,
   notify: (s: string) => void,
   options: SpeechOptions,
+  interactive = false,
 ) {
   const m = catalog.find((m) => m.id === id);
   if (!m) throw new Error("Choose a local model");
@@ -228,11 +249,12 @@ async function recognize(
   const key = await identity();
   const saved = path.join(cache,"speech",key+".json");
   options.signal?.throwIfAborted();
-  if (task) throw new Error("Finish or cancel the current transcription task");
+  if (!interactive && task) throw new Error("Finish or cancel the current transcription task");
+  options.signal?.throwIfAborted();
   const controller = new AbortController();
   const cancel = () => controller.abort();
   options.signal?.addEventListener("abort",cancel,{once:true});
-  task = controller;
+  if (!interactive) task = controller;
   const dir = path.join(cache, "transcribe-" + crypto.randomUUID());
   try {
     await fs.mkdir(dir, { recursive: true });
@@ -317,7 +339,7 @@ async function recognize(
     return result;
   } finally {
     options.signal?.removeEventListener("abort",cancel);
-    task = null;
+    if (!interactive) task = null;
     await fs.rm(dir, { recursive: true, force: true });
   }
 }

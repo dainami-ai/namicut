@@ -74,13 +74,23 @@ export async function evidenceImage(
     throw new Error("Review image exceeds the size limit");
   return fs.readFile(file);
 }
-export async function saveReview(
-  store: ProjectStore,
-  note: ReviewNote,
-  revision: number,
-) {
-  const p = store.snapshot(),
-    root = store.directory;
+export async function saveReview(store: ProjectStore, note: ReviewNote, revision: number) {
+  const p = store.snapshot(), directory = store.directory;
+  if (!p) throw Error("Open a project first");
+  const saved = await prepareNote(p, directory, note, revision);
+  return store.commit({type:"reviewSave", note:saved}, revision, {projectId:p.id, directory});
+}
+
+export async function saveReviewBatch(store: ProjectStore, notes: ReviewNote[], revision: number) {
+  const p = store.snapshot(), directory = store.directory;
+  if (!p || p.revision !== revision) throw Error("Project changed. Review the timestamps again.");
+  if (!Array.isArray(notes) || !notes.length || notes.length > 100) throw Error("Choose up to 100 notes");
+  const saved: ReviewNote[] = [];
+  for (const n of notes) saved.push(await prepareNote(p, directory, n, revision));
+  return store.commit({type:"reviewBatch", notes:saved}, revision, {projectId:p.id, directory});
+}
+
+async function prepareNote(p: Project, root: string, note: ReviewNote, revision: number) {
   if (!p || p.revision !== revision)
     throw new Error(
       "Project changed. Keep this draft and capture the current frame again.",
@@ -141,11 +151,7 @@ export async function saveReview(
       .toFile(path.join(dir, "crop.png"));
   }
   await atomic(path.join(dir, "capture.json"), nextCapture);
-  return store.commit(
-    { type: "reviewSave", note: { ...note, evidence: nextCapture } },
-    revision,
-    { projectId: p.id, directory: root },
-  );
+  return { ...note, evidence: nextCapture };
 }
 export async function importReviewReference(root: string, input: string) {
   if ((await fs.stat(input)).size > 25_000_000)
@@ -198,7 +204,7 @@ export async function prepareReviewPacket(
     return n;
   });
   for (const note of notes) {
-    if (note.status === "accepted")
+    if (note.status === "accepted" || note.status === "resolved")
       throw new Error("A done note can't be sent again. Reopen it first.");
     if (note.current.issue === "target-missing")
       throw new Error("Remap missing targets before preparing feedback");

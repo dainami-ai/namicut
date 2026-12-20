@@ -23,7 +23,8 @@ import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project
 import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
-import { captureReviewFrame } from "./review-capture";
+import { reviewDone } from "../../packages/project-core/review";
+import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
 import { readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
@@ -54,7 +55,7 @@ import { UndoRefused } from "../../packages/project-core/store";
 const USER: UndoActor = { kind: "user" };
 const isUser = (o: ChangeOwner) => o.kind === "user";
 import { changedTargets, readingTargets, jumpFocus, type ActivityTarget } from "./agent-activity";
-import { saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
+import { saveReviewBatch, saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
   bundledWallpaperFile,
@@ -111,6 +112,7 @@ import {
 } from "../../packages/project-core/catalog";
 import { mediaResponse } from "../../packages/project-core/media-response";
 import {
+  reviewSpeech,
   modelStatus,
   downloadModel,
   cancelTranscription,
@@ -494,6 +496,12 @@ const frames = new FrameService(
  * Draws one frame of a project in the background with the export engine and saves it as
  * review evidence. Never reads or seeks the visible editor.
  */
+let reviewMic: { projectId:string; id:string; until:number; controller: AbortController; started:boolean } | undefined;
+function cancelReviewMic() {
+  reviewMic?.controller.abort();
+  reviewMic = undefined;
+}
+const reviewFrames = new ReviewFrames();
 async function backgroundFrame(target: ProjectStore, time: number, revision: number, owner = "") {
   const p = target.snapshot(), directory = target.directory;
   if (!p || p.revision !== revision) throw new Error("Project changed. Read the current revision first.");
@@ -1166,15 +1174,43 @@ async function dispatch(
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
   switch (method) {
+    case "reviewMic": {
+      if (agent || !store.project || store.project.id !== a.projectId || typeof a.id !== "string")
+        throw Error("Start voice feedback in the open editor.");
+      cancelReviewMic();
+      reviewMic = {projectId:a.projectId, id:a.id, until: Date.now()+10000, controller:new AbortController(), started:false};
+      return;
+    }
+    case "reviewMicCancel":
+      if (!agent && reviewMic?.id === a.id) cancelReviewMic();
+      return;
+    case "reviewSpeech": {
+      const job = reviewMic;
+      if (agent || !job || job.started || job.id !== a.id || job.projectId !== store.project?.id)
+        throw Error("Start a new voice note.");
+      job.started = true;
+      job.until = 0;
+      try {
+        return await reviewSpeech(a.audio,a.model,job.controller.signal);
+      } finally {
+        if (reviewMic === job) cancelReviewMic();
+      }
+    }
     case "reviewCapture": {
       if (agent) throw new Error("Use the review frame tool");
       ensureIdle(store, agent);
-      return captureReviewFrame(win, store, a.time, a.revision);
+      const p = store.project;
+      if (!p || a.projectId !== p.id || p.revision !== a.revision)
+        throw Error("Project changed. Choose the frame again.");
+      if (!Number.isSafeInteger(a.time) || a.time < 0 || a.time >= duration(p))
+        throw Error("Choose a frame inside the video.");
+      return reviewFrames.get(store.directory,p.id,p.revision,a.time, () => backgroundFrame(store,a.time,p.revision));
     }
     case "reviewSave": {
       if (agent) throw new Error("Save visual notes in the editor");
       ensureIdle(store, agent);
-      await saveReview(store, a.note, a.revision);
+      if (a.notes !== undefined) await saveReviewBatch(store, a.notes, a.revision);
+      else await saveReview(store, a.note, a.revision);
       return state(store);
     }
     case "reviewReference": {
@@ -1210,6 +1246,7 @@ async function dispatch(
       const p = store.snapshot(), directory = store.directory;
       const n = p?.reviews?.find(n=>n.id===a.noteId);
       if (!p || !store.session?.canRebase(a.revision) || !n) throw new Error("Read the current project and note before comparing");
+      if (reviewDone(n)) throw new Error("Reopen this note first");
       if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
       // Drawn in the background: works while NamiCut is covered, minimised or showing another video.
       const result = await backgroundFrame(store, n.current.time, p.revision, ctx.owner);
@@ -1229,13 +1266,17 @@ async function dispatch(
         throw new Error("Report each note once, up to 100 notes");
       if (a.packetId) {
         const packet = await readPacket(store.directory, String(a.packetId), p.id);
-        const inPacket = new Set(packet.notes.map((n) => n.id));
-        if (answers.some((n) => !inPacket.has(n.noteId))) throw new Error("A reported note is not in that packet");
+        for (const {noteId} of answers) {
+          const sent = packet.notes.find(n => n.id === noteId);
+          const current = p.reviews?.find(n => n.id === noteId);
+          if (!sent || !current || sent.evidence.id !== current.evidence.id || sent.version !== current.version)
+            throw new Error("Feedback changed or is not in that packet. Request the current notes.");
+        }
       }
       for (const n of answers) {
         const note = p.reviews?.find((r) => r.id === n.noteId);
         if (!note) throw new Error("Review note not found: " + n.noteId);
-        if (note.status === "accepted") throw new Error("A done note can't be reported on; the user has to reopen it.");
+        if (reviewDone(note)) throw new Error("A done note can't be reported on; the user has to reopen it.");
         if (!["addressed", "blocked", "open"].includes(n.outcome)) throw new Error("Outcome must be addressed, blocked or open");
         if (n.outcome === "blocked" && !String(n.reason || "").trim()) throw new Error("Say why the note is blocked");
         if (n.outcome === "addressed" && note.current.issue === "target-missing") throw new Error("Ask the user to remap this note before reporting it addressed");
@@ -1244,6 +1285,8 @@ async function dispatch(
       for (const n of answers) {
         const report = { outcome: n.outcome, ...(n.reason ? { reason: String(n.reason).slice(0, 500) } : {}), by: ctx.client || "Agent", at };
         const now = store.snapshot()!, note = now.reviews!.find((r) => r.id === n.noteId)!;
+        if (!note || now.id !== p.id || now.revision !== p.revision + answers.indexOf(n))
+          throw new Error("Project changed during the report. Read the remaining notes again.");
         if (n.outcome === "addressed") {
           const result = await backgroundFrame(store, note.current.time, now.revision, ctx.owner);
           await store.commit({ type: "reviewStatus", ids: [n.noteId], status: "needs-review", result, report }, now.revision, { projectId: now.id, directory });
@@ -2634,11 +2677,11 @@ async function dispatch(
       ensureIdle(store, agent);
       const context={projectId:store.project?.id || "",directory:store.directory};
       if(!store.session?.canRebase(a.revision)) throw new Error("Project changed. Read the current revision before editing.");
-      if (a.command?.type === "reviewSave")
+      if (["reviewSave", "reviewBatch"].includes(a.command?.type))
         throw new Error("Use Save note so evidence files are validated before saving");
-      if (agent && ["reviewStatus", "resolve"].includes(a.command?.type))
+      if (agent && ["reviewStatus", "reviewDelete", "resolve"].includes(a.command?.type))
         throw new Error("Only the user can accept or reopen feedback; use editor_review_frame to present a result");
-      if (a.command?.type === "reviewStatus" && !["open", "accepted"].includes(a.command.status))
+      if (a.command?.type === "reviewStatus" && !["open", "accepted", "resolved"].includes(a.command.status))
         throw new Error("Use Prepare for agent or Compare current result to verify the evidence first");
       if(a.command?.type === "guidanceSelect")throw new Error("Select a style through the library to pin its files");
       if (["assetRelink"].includes(a.command?.type)) throw new Error("Use Locate original to relink media");
@@ -2661,7 +2704,10 @@ async function dispatch(
       }
       if (a.command?.type === "zoomAuto" && store.project)
         a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
-      await store.commit(a.command as Command, a.revision,context);
+      const session = store.session!;
+      const saved = await store.commit(a.command as Command, a.revision,context);
+      if (a.command.type === "reviewDelete")
+        return { changeId: session.receipts.find(r => r.revision === saved.revision)?.id };
       return state(store);
     }
     case "history":
@@ -4045,11 +4091,19 @@ app.whenReady().then(async () => {
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.on("enter-full-screen", () => store.onChange());
   win.on("leave-full-screen", () => store.onChange());
-  // Only full screen (Publish/Library/Page videos' ⤢ and the editor's full screen video); everything else stays denied.
-  // No page opens a camera: the camera box shows the recorder's own frames.
-  win.webContents.session.setPermissionRequestHandler((_w, permission, cb) =>
-    cb(allowPagePermission(permission)),
-  );
+  // One short-lived microphone grant for the editor's main frame only.
+  win.webContents.on("render-process-gone", cancelReviewMic);
+  win.on("closed", cancelReviewMic);
+  win.webContents.session.setPermissionRequestHandler((sender, permission, cb, details) => {
+    if (permission === "media" && reviewMic && reviewMic.until > Date.now() &&
+        store.project?.id === reviewMic.projectId && sender === win.webContents && details.isMainFrame &&
+        details.requestingUrl === sender.getURL() && "mediaTypes" in details &&
+        details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio") {
+      reviewMic.until = 0;
+      return cb(true);
+    }
+    cb(allowPagePermission(permission));
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.name, () => {
     // A real menu click counts as a user gesture, so the page may go full screen.
     if (win && !win.isDestroyed()) void win.webContents.executeJavaScript('window.dispatchEvent(new Event("namicut:fullscreen-video"))', true);

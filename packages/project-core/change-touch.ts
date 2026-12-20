@@ -222,6 +222,8 @@ const USER_SUMMARIES: Record<string, string> = {
   transcript: "Updated the transcript",
   wordText: "Corrected a word",
   restoreMedia: "Restored a removed section",
+  reviewBatch: "Saved a review pass",
+  reviewDelete: "Deleted review notes",
   reviewSave: "Saved a review note",
   reviewStatus: "Updated a review note",
   placePart: "Placed a part",
