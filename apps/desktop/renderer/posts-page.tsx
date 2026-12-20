@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { APP_RULES } from "../../../packages/project-core/publish-pack";
 import { addDays, groupItems, itemDate, monthDays, sameDay, weekStart, type PostItem } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
@@ -175,7 +176,8 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove }:
   const p = review?.payload;
   const title = p?.posts.find((x) => x.title)?.title;
   const waiting = item.state === "waiting";
-  return (
+  // Drawn on the body like Settings, so the scrim covers the whole window (Home caps its children at 1200 px).
+  return createPortal(
     <div className="modal-backdrop posts-sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="posts-sheet" role="dialog" aria-modal="true" aria-label={item.projectName}>
         <header>
@@ -208,7 +210,8 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove }:
           {waiting && <button className="home-primary" disabled={busy || item.stale} onClick={onApprove}>Approve</button>}
         </footer>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
