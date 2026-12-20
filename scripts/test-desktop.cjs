@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 
+const testRecording = process.platform === "win32" && process.env.GITHUB_ACTIONS === "true" && process.env.NAMI_TEST_RECORDING === "1";
 const staged = process.platform === "win32" && path.resolve("native/windows-x64/media-tools");
 const ffmpeg = process.env.NAMI_FFMPEG || (staged && fs.existsSync(staged) ? path.join(staged, "ffmpeg.exe") : "ffmpeg");
 const ffprobe = process.env.NAMI_FFPROBE || (staged && fs.existsSync(staged) ? path.join(staged, "ffprobe.exe") : "ffprobe");
@@ -24,7 +25,7 @@ function run() {
     "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:v", "libx264", "-c:a", "aac", source,
   ]);
   const original = fs.readFileSync(source);
-  for (const phase of ["edit", "reopen"]) {
+  for (const phase of (testRecording ? ["edit", "reopen", "window"] : ["edit", "reopen"])) {
     const child = spawnSync(require("electron"), [__filename, "--workspace", workspace, "--user-data-dir=" + profile], {
       env: { ...process.env, NAMI_USER_DATA: profile, NAMI_AGENT_HOME: path.join(root, "agents"),
         TEST_CLIP: source, TEST_PHASE: phase, TEST_RUNTIME: full ? "1" : "" },
@@ -79,9 +80,14 @@ async function exercise(win) {
   };
   await waitFor('document.querySelector("#root button")');
   const phase = process.env.TEST_PHASE;
+  if (testRecording && phase === "window") {
+    await require("./test-windows-recording.cjs")(call, evaluate, ffprobe, ffmpeg, true);
+    fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, phase + ".ok"), "passed");
+    return;
+  }
   let { project } = await call("state");
   if (phase === "edit") {
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" && process.platform !== "win32") {
       const message = await evaluate('window.nami.call("sources", {}).then(() => "", e => e.message)');
       assert.match(message, /Recording currently requires macOS/);
     }
@@ -123,6 +129,7 @@ async function exercise(win) {
     assert.ok(samples.some(byte => byte !== 0), "Exported audio is silent");
     console.log("Export verified", video.width, video.height, probe.format.duration, "seconds with audio");
     if (process.env.TEST_RUNTIME) await verifyRuntime(call, project);
+    if (testRecording) await require("./test-windows-recording.cjs")(call, evaluate, ffprobe, ffmpeg, false);
   }
   fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, phase + ".ok"), "passed");
   console.log("Editor verified", phase);
@@ -131,6 +138,7 @@ async function exercise(win) {
 if (!process.versions.electron) run();
 else {
   const { app } = require("electron");
+  if (testRecording && process.env.TEST_PHASE === "reopen") app.commandLine.appendSwitch("use-fake-device-for-media-stream");
   const fail = error => { console.error(error); app.exit(1); };
   process.on("unhandledRejection", fail);
   app.once("browser-window-created", (_, win) => {

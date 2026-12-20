@@ -3,7 +3,7 @@ const { ipcRenderer, contextBridge } = require("electron");
 const send = (event, data = {}) => ipcRenderer.send("recorder:event", { event, ...data });
 const inputs = [], tracks = new Map(), recorders = [], pending = new Map();
 let segment = 0, started, stopped = false, busy = Promise.resolve(), sequence = 0;
-let options;
+let options, prepared = false;
 const clock = () => Math.round(performance.now() * 1000);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -107,29 +107,35 @@ async function prepare() {
     send("countdown", { remaining });
     await wait(1000);
   }
-  if (!stopped) begin();
+  if (!stopped) { prepared = true; begin(); }
 }
 
 function begin() {
-  if (recorders.length || stopped) return;
+  if (!prepared || recorders.length || stopped) return;
   for (const [role, stream] of tracks) {
     const audio = !stream.getVideoTracks().length;
     const writer = new MediaRecorder(stream, audio
       ? { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 192000 }
       : { mimeType: "video/webm;codecs=vp8", videoBitsPerSecond: 12000000 });
     const index = segment;
-    let writes = Promise.resolve(), failure;
+    let writes = Promise.resolve(), failure, queued = 0;
     writer.ondataavailable = ({ data }) => {
       if (!data.size || failure) return;
+      queued += data.size;
+      if (queued > 64 * 1024 ** 2) {
+        failure = Error("Disk cannot keep up with recording. Earlier segments were preserved.");
+        enqueue(stop);
+        return;
+      }
       writes = writes.then(async () => {
         if (!failure) await ipcRenderer.invoke("recorder:write", role, index, await data.arrayBuffer());
+        queued -= data.size;
       }).catch(error => { failure = error; enqueue(stop); });
     };
     writer.onerror = () => enqueue(async () => { throw Error("Recorder error on " + role); });
     const done = new Promise(resolve => { writer.onstop = resolve; });
     recorders.push({ writer, finish: async () => {
-      if (writer.state !== "inactive") writer.stop();
-      await done;
+      if (writer.state !== "inactive") { writer.stop(); await done; }
       await writes;
       if (failure) throw failure;
     } });
@@ -143,7 +149,7 @@ async function pause() {
   const duration = Math.max(1, clock() - started);
   send("paused");
   await Promise.all(recorders.splice(0).map(r => r.finish()));
-  await ipcRenderer.invoke("recorder:segment", segment++, duration, [...tracks.keys()]);
+  await ipcRenderer.invoke("recorder:segment", segment++, duration);
 }
 async function stop() {
   if (stopped) return;
@@ -168,6 +174,6 @@ contextBridge.exposeInMainWorld("recorder", {
   start: value => {
     if (options) return;
     options = value;
-    prepare().catch(error => enqueue(async () => { throw error; }));
+    prepare().catch(error => enqueue(async () => { if (!stopped) throw error; }));
   },
 });

@@ -1,0 +1,108 @@
+// Hosted Windows only. Never choose a user's desktop, camera or microphone.
+const assert = require("node:assert/strict");
+const { execFileSync, spawn } = require("node:child_process");
+const { setTimeout: delay } = require("node:timers/promises");
+const fs = require("node:fs");
+const path = require("node:path");
+
+if (require.main === module) {
+  const { app, BrowserWindow } = require("electron");
+  app.whenReady().then(async () => {
+    const source = new BrowserWindow({ width: 400, height: 300, frame: false, backgroundColor: "#00ff00" });
+    await source.loadURL("data:text/html," + encodeURIComponent(
+      '<title>' + process.env.TEST_TITLE + '</title><body style="background:lime"><h1>Window test</h1>'));
+    source.show();
+    process.stdin.on("end", () => app.quit());
+    process.stdin.resume();
+  });
+}
+
+module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, windowOnly) {
+  const title = "NamiCut generated source " + process.pid;
+  const child = windowOnly && spawn(process.execPath, [__filename, "--user-data-dir=" + path.join(process.env.NAMI_USER_DATA, "source")],
+    { env: { ...process.env, TEST_TITLE: title }, stdio: ["pipe", "ignore", "inherit"] });
+  const closed = child && new Promise(resolve => child.once("close", resolve));
+  try {
+    await call("transcriptionPrefs", { autoTranscribe: false, model: "tiny.en", language: "en" });
+    await evaluate(`window.recordingTest = []; window.nami.subscribe(e => {
+      if (["capture","preview","takeReady","error"].includes(e.type))
+        window.recordingTest.push({ type:e.type,event:e.event,channel:e.channel,message:e.message });
+    }); true`);
+    const wait = async (name, count = 1) => {
+      for (let i = 0; i < 450; i++) {
+        const events = await evaluate("window.recordingTest");
+        const failure = events.find(e => e.type === "error" || e.event === "error");
+        if (failure) throw Error(failure.message);
+        if (events.filter(e => (e.event || e.type) === name).length >= count) return;
+        await delay(100);
+      }
+      throw Error("Capture did not reach " + name);
+    };
+    const record = async (options, roles) => {
+      await evaluate("window.recordingTest.length = 0");
+      await call("create", { name: "Recording test" });
+      await call("preview", { ...options, sessionId: "test" });
+      await wait("preview-ready");
+      await wait("frame");
+      await call("previewStop", { sessionId: "test" });
+      await call("capture", { ...options, fps: 30, countdownSeconds: 0 });
+      await wait("recording");
+      await delay(1300);
+      await call("captureControl", { action: "pause" });
+      await wait("paused");
+      await delay(800);
+      await call("captureControl", { action: "resume" });
+      await wait("recording", 2);
+      await delay(1300);
+      await call("captureControl", { action: "stop" });
+      await wait("takeReady");
+      const { project, projectDirectory } = await call("state");
+      const capture = project.takes.at(-1).capture;
+      assert.deepEqual(capture.sources.map(s => s.role).sort(), roles);
+      const lengths = capture.sources.map(s => {
+        const asset = project.assets.find(a => a.id === s.assetId);
+        const file = path.join(projectDirectory, asset.path);
+        return Number(execFileSync(ffprobe, ["-v", "error", "-show_entries", "format=duration",
+          "-of", "default=nw=1:nk=1", file], { encoding: "utf8" }));
+      });
+      assert.ok(lengths.every(n => n >= 2.5 && n < 3.4), "Pause timing: " + lengths);
+      assert.ok(Math.max(...lengths) - Math.min(...lengths) < 0.06, "Track sync: " + lengths);
+      const root = path.join(projectDirectory, "recordings");
+      const take = path.join(root, fs.readdirSync(root)[0]);
+      if (roles.includes("screen")) {
+        assert.match(capture.cursor.path, /^recordings\/[^/]+\/cursor\.json$/);
+        assert.ok(!capture.cursor.lost);
+        const pixel = execFileSync(ffmpeg, ["-v", "error", "-ss", "0.5", "-i", path.join(take, "screen.mov"),
+          "-vf", "crop=8:8,scale=1:1", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]);
+        assert.ok(pixel[0] < 60 && pixel[1] > 190 && pixel[2] < 60, "Expected generated green window");
+      }
+      const originals = fs.readdirSync(take).filter(name => name.endsWith(".webm"));
+      const sizes = () => originals.map(name => fs.statSync(path.join(take, name)).size);
+      const before = sizes();
+      const result = require("./recover-windows.cjs").recover(take, ffmpeg);
+      assert.equal(result.recovered.length, 2 * roles.length);
+      assert.deepEqual(result.failed, []);
+      assert.deepEqual(sizes(), before);
+      console.log("Recording verified", roles.join(", "), lengths, "seconds excluding pause");
+    };
+    if (!windowOnly) {
+      const sources = await call("sources");
+      const camera = sources.cameras.find(d => /fake/i.test(d.name));
+      const mic = sources.microphones.find(d => /fake/i.test(d.name));
+      assert.ok(camera && mic, "Missing Chromium test devices");
+      return await record({ kind: "camera", cameraId: camera.id, microphone: true, microphoneId: mic.id },
+        ["camera", "microphone"]);
+    }
+    await delay(1300);
+    const source = (await call("sources")).windows.find(w => w.name === title && w.pid === child.pid);
+    assert.ok(source, "Generated window missing from picker");
+    await record({ kind: "window", sourceId: source.id }, ["screen"]);
+  } finally {
+    if (child) {
+      child.stdin.end();
+      const timer = setTimeout(() => child.kill(), 3000);
+      await closed;
+      clearTimeout(timer);
+    }
+  }
+};

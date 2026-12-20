@@ -551,4 +551,10 @@ Run `npm run test:desktop` after the JS build. It launches Electron twice with a
 
 The private `pack:windows` configuration targets an unsigned per-user x64 NSIS installer in `release/windows` with publishing disabled. Packaging requires separate authorization. CI exercises staged resources in development and produces no installer. Review third-party redistribution terms and notices, signing, installation on a clean PC and a separate update path before release. Speech recognition models remain on-demand downloads.
 
-Windows recording and the Mac updater are unavailable on Windows. A background decode already in progress can finish when paused. Hardware playback, cross-machine projects and upgrades need separate verification. Ubuntu CI covers the portable subset only.
+The Mac updater is unavailable on Windows. A background decode already in progress can finish when paused. Hardware playback and upgrades need separate verification. Ubuntu CI covers the portable subset only.
+
+### Windows recording preview
+
+Build on Windows x64 with the Windows .NET Framework 4.x C# compiler and stage the media tools first. Electron captures the selected screen, region or window and optional camera, microphone and all-system sound in a separate sandbox. Windows uses the cursor in the captured pixels. Movement and left clicks are sampled for cursor-based zoom on screen takes. Pointer appearance cannot be restyled. App-specific sound, physical device reliability, multi-monitor scaling, protected windows and long recording drift need separate verification. No keys are logged.
+
+Pause closes the current interval. Finish aligns each source to the active intervals and converts separate video and audio files for the editor. Allow disk space for both raw segments and converted outputs and time for conversion after stopping. For an interrupted recording, keep the project folder intact. From a prepared source checkout, run `npm run recover:windows -- "<recording folder>"` with the individual folder under the project’s recordings directory. It tries to convert each saved WebM segment into a fresh recovered folder. Import the recovered parts in order. A partial final segment may be unreadable. This does not rebuild the timeline automatically.

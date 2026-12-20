@@ -80,3 +80,20 @@ test("failed Windows tool replacement restores the previous tools and allows a r
     await rm(root, { recursive: true, force: true });
   }
 });
+
+import { segmentName, trackArgs } from "../apps/desktop/windows-tracks";
+test("Windows capture segments stay confined and use a shared pause-free timeline", () => {
+  assert.equal(segmentName("system", 1), "system-1.webm");
+  assert.throws(() => segmentName("../screen" as any, 0));
+  assert.throws(() => segmentName("camera", -1));
+  assert.throws(() => trackArgs("system", [0], 30));
+  const spans = [1250000, 800000];
+  for (const role of ["screen", "camera", "system", "microphone"] as const) {
+    const args = trackArgs(role, spans, 30);
+    assert.ok(args.includes("-n"));
+    const filter = args[args.indexOf("-filter_complex") + 1];
+    assert.match(filter, /trim=duration=1\.250000/);
+    assert.match(filter, /trim=duration=0\.800000/);
+    assert.match(filter, /concat=n=2/);
+  }
+});

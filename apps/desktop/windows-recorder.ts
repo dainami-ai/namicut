@@ -50,8 +50,12 @@ function recorderWindow() {
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   w.webContents.on("will-navigate", e => e.preventDefault());
   const owns = (wc: Electron.WebContents | null) => !!active && !active.isDestroyed() && wc === active.webContents;
-  ses.setPermissionCheckHandler((wc, permission) => permission === "media" && owns(wc));
-  ses.setPermissionRequestHandler((wc, permission, callback) => callback(permission === "media" && owns(wc)));
+  // The discovery window needs device labels and IDs but cannot request an input stream.
+  ses.setPermissionCheckHandler((wc, permission) =>
+    (permission === "media" && (owns(wc) || (!w.isDestroyed() && wc === w.webContents))) ||
+    (permission === "display-capture" && owns(wc) && !!selected));
+  ses.setPermissionRequestHandler((wc, permission, callback) => callback(owns(wc) &&
+    (permission === "media" || (permission === "display-capture" && !!selected))));
   ses.setDisplayMediaRequestHandler((request, callback) => {
     if (!active || active.isDestroyed() || request.frame !== active.webContents.mainFrame ||
         !selected || !request.videoRequested || request.audioRequested !== loopback) return callback(null);
@@ -70,8 +74,9 @@ export async function windowsSources() {
     const devices: Device[] = await w.webContents.executeJavaScript("window.recorder.devices()");
     const list = (kind: string, name: string) => devices.filter(d => d.kind === kind && d.id && d.id !== "communications")
       .map((d, i) => ({ id: d.id, name: d.name || name + " " + (i + 1) }));
-    const { displays, windows } = await desktop();
-    return { displays, windows, applications: [], cameras: list("videoinput", "Camera"),
+    const { displays, windows, desktopError } = await desktop().then(d => ({ ...d, desktopError: "" }),
+      error => ({ displays: [], windows: [], desktopError: String(error) }));
+    return { displays, windows, desktopError, applications: [], cameras: list("videoinput", "Camera"),
       microphones: list("audioinput", "Microphone") };
   } finally {
     if (own && !w.isDestroyed()) w.destroy();
@@ -150,6 +155,9 @@ export class WindowsRecorder extends EventEmitter {
     const w = this.window = active = recorderWindow();
     const wc = w.webContents;
     const { directory, fps, preview } = request;
+    // Discovery and acquisition must not leave the main editor hidden indefinitely.
+    const startup = setTimeout(() => this.fail("Recording source timed out"), 30000);
+    this.once("close", () => clearTimeout(startup));
     const durations: number[] = [];
     const roles = new Set<Track>();
     let area: Electron.Rectangle | undefined;
@@ -161,7 +169,11 @@ export class WindowsRecorder extends EventEmitter {
       const target = (targetWindow ? windows : displays).find(d => d.id === request.sourceId);
       selected = sources.find(s => targetWindow ? s.id.startsWith("window:" + request.sourceId + ":")
         : s.id.startsWith("screen:") && s.display_id === String(request.sourceId));
-      if (!target || !selected) throw Error("Selected display or window is unavailable");
+      if (!selected && !targetWindow && displays.length === 1) {
+        const monitors = sources.filter(s => s.id.startsWith("screen:"));
+        if (monitors.length === 1 && !monitors[0].display_id) selected = monitors[0];
+      }
+      if (!target || !selected) throw Error("Selected window or display is no longer available");
       const { logicalWidth: width, logicalHeight: height } = target;
       const r = request.region || { x: 0, y: 0, width, height };
       if (request.region && (targetWindow || !validRegion(r, width, height))) throw Error("Invalid capture area");
@@ -190,6 +202,7 @@ export class WindowsRecorder extends EventEmitter {
     });
     wc.ipc.on("recorder:event", (e, event) => {
       if (e.senderFrame !== wc.mainFrame || this.finishing || this.exitCode !== null) return;
+      if (["preview-ready", "recording", "finalize"].includes(event.event)) clearTimeout(startup);
       if (event.event === "fatal") return this.fail(event.message);
       if (event.event === "finalize") {
         this.finishing = true;
