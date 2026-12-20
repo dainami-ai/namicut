@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { renderToStaticMarkup } from "react-dom/server.browser";
+import { renderToStaticMarkup } from "react-dom/server.edge";
 import { apply, createProject, ticks, type Asset } from "../packages/project-core/index";
 import {
   clipTranscribeLabel,
