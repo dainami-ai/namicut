@@ -12,3 +12,4 @@ import "./transcript-editing.test";
 import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
+import "./check-ui.test";
