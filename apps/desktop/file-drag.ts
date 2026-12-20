@@ -3,10 +3,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { uid } from "../../packages/project-core";
 
-export type DragSource = { projectId: string } & (
-  { kind: "asset" | "export" | "job"; id: string } |
-  { kind: "range"; revision: number; range: { start: number; end: number } }
-);
+export type DragSource = { projectId: string; kind: "asset" | "export" | "job"; id: string };
 type Progress = (message: string) => void;
 const DAY = 24 * 60 * 60 * 1000;
 

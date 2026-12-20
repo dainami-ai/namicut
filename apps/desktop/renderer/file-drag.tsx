@@ -10,8 +10,7 @@ export function FileDrag({ source, className = "" }: { source: DragSource; class
   const [token, setToken] = useState("");
   const [failed, setFailed] = useState(false);
   const pending = useRef("");
-  const label = source.kind === "range" ? "Prepare selection to drag" :
-    source.kind === "asset" ? "Prepare original to drag" : "Prepare export to drag";
+  const label = source.kind === "asset" ? "Prepare original to drag" : "Prepare export to drag";
 
   function close() {
     if (pending.current) void window.nami.call("cancelDrag", { key: pending.current }).catch(() => {});
@@ -42,7 +41,7 @@ export function FileDrag({ source, className = "" }: { source: DragSource; class
     setToken("");
     setFailed(false);
     window.dispatchEvent(new Event("nami:another-drag"));
-    setStatus(source.kind === "range" ? "Rendering selection…" : "Preparing file…");
+    setStatus("Preparing file…");
     const key = pending.current = crypto.randomUUID();
     const off = window.nami.subscribe(e => {
       if (e.type === "dragProgress" && e.key === key && pending.current === key) setStatus(e.message);
@@ -72,7 +71,7 @@ export function FileDrag({ source, className = "" }: { source: DragSource; class
         e.preventDefault();
         e.stopPropagation();
         void window.nami.call("startDrag", { token }).then(close, e => { setToken(""); error(e); });
-      }}><span aria-hidden>⠿</span> Drag {source.kind === "range" ? "selection" : "file"} out</button> : <span>{status}</span>}
+      }}><span aria-hidden>⠿</span> Drag file out</button> : <span>{status}</span>}
       {failed && <button onClick={() => void prepare()}>Retry</button>}
       <button onClick={close}>{failed || token ? "Close" : "Cancel"}</button>
     </div>, document.body)}

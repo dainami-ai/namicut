@@ -24,7 +24,6 @@ export function desktopExportRunner(
   executable: string,
   workerPath: string,
   packaged: boolean,
-  temporaryRender = false,
 ): ExportRunner {
   return async (request, signal, report) => {
     const output = path.join(request.directory, "result.partial"),
@@ -217,11 +216,6 @@ export function desktopExportRunner(
           throw new Error("Rendered audio is missing");
       } else if (!probe.streams.some((s: any) => s.codec_type === "audio"))
         throw new Error("Rendered audio is missing");
-    }
-    // A drag range is verified by the same checks but has no delivery record.
-    if (temporaryRender) {
-      signal.throwIfAborted();
-      return { file: output, bytes: (await fs.stat(output)).size, delivery: null };
     }
     const folder = path.join(job.projectDirectory, "exports");
     await fs.mkdir(folder, { recursive: true });

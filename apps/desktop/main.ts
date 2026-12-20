@@ -526,9 +526,10 @@ let capturing = false,
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 ? 2 : 1);
 const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
-const renderDrag = desktopExportRunner(process.execPath, path.join(__dirname, "export-worker.cjs"), app.isPackaged, true);
 
 async function prepareDrag(key: string, source: DragSource) {
+  if (!source || !["asset", "export", "job"].includes(source.kind) || typeof source.id !== "string")
+    throw new Error("Choose an original file or completed export");
   const workspace = ui.root;
   const progress = (message: string) => emit({ type: "dragProgress", key, message });
   return drags.prepare(workspace, key, async (dir, signal) => {
@@ -542,39 +543,9 @@ async function prepareDrag(key: string, source: DragSource) {
     if (!ui.project || ui.displayedId !== source.projectId) throw new Error("Reopen this project");
     const view = ui.view(source.projectId);
     const projectDirectory = view.directory;
-    if (source.kind === "asset" || source.kind === "export") {
-      const name = source.kind === "asset" ? view.project?.assets.find(asset => asset.id === source.id)?.name : undefined;
-      const file = source.kind === "asset" ? await view.assetPath(source.id) : await resolveExportPath(projectDirectory, source.id);
-      return stageFile(file, dir, signal, progress, name);
-    }
-    if (source.kind !== "range" || !source.range) throw new Error("Select a range");
-    const p = view.snapshot();
-    if (!p || p.revision !== source.revision) throw new Error("The selection changed. Select it again.");
-    const range = exportRange(p, source.range);
-    const settings = resolveOutput(p, { kind: "video", size: "original", fps: p.canvas.fps, captions: true });
-    const snapshot = await planSnapshot(p, projectDirectory, await assetRoots(workspace), range);
-    signal.throwIfAborted();
-    const directory = path.join(dir, "render");
-    const filename = "Selection-" + key.slice(0, 8) + ".mp4";
-    const now = new Date().toISOString();
-    const request: import("../../packages/export/types").ExportRequest = {
-      ...snapshot, directory, filename,
-      sourceCache: path.join(projectDirectory, ".cache", "motion"),
-      cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
-      job: { id: key, projectId: p.id, projectName: p.name, revision: p.revision, workspace, projectDirectory,
-        settings, range, initiator: "user", stage: "preparing", message: "Rendering selection",
-        createdAt: now, updatedAt: now, fingerprint: renderIdentity(p) },
-    };
-    await atomic(path.join(directory, "request.json"), request);
-    previews.pause("drag", true);
-    try {
-      const result = await renderDrag(request, signal, step => progress(step.total && step.completed !== undefined
-        ? Math.floor(100 * step.completed / step.total) + "%" : step.message));
-      const file = path.join(dir, filename);
-      await fs.rename(result.file, file);
-      await fs.rm(directory, { recursive: true, force: true });
-      return file;
-    } finally { previews.pause("drag", false); }
+    const name = source.kind === "asset" ? view.project?.assets.find(asset => asset.id === source.id)?.name : undefined;
+    const file = source.kind === "asset" ? await view.assetPath(source.id) : await resolveExportPath(projectDirectory, source.id);
+    return stageFile(file, dir, signal, progress, name);
   });
 }
 let exportStatus: any = null;
