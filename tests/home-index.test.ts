@@ -64,3 +64,22 @@ test("startup defers listing and the live refresh picks up external changes acro
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("an immediate card click rechecks locations without reading each unchanged manifest twice", async (t) => {
+  const fs = (await import("node:fs")).promises;
+  const root = await mkdtemp(path.join(os.tmpdir(), "namicut-click-"));
+  try {
+    const writer = new ProjectStore();
+    await writer.setWorkspace(root);
+    const first = (await writer.create("First"))!;
+    await writer.create("Second");
+    const reader = new ProjectStore();
+    await reader.setWorkspace(root, { deferListing: true });
+    const reads = t.mock.method(fs, "readFile");
+    await Promise.all([reader.list(), reader.directoryFor(first.id)]);
+    const manifests = reads.mock.calls.filter(c => String(c.arguments[0]).endsWith("project.nami.json"));
+    assert.equal(manifests.length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

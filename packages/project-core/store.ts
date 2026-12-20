@@ -650,6 +650,7 @@ function receipt(session: ProjectSession, change: SessionChange) {
 /** Workspace-wide state shared by the displayed store and every project-bound view. */
 class Workspace {
   locations: LocationCache = new Map();
+  scanning?: { root: string; done: ReturnType<typeof discoverLocations> };
   history?: PendingHistory;
   historyWarning: (error: unknown) => void = console.error;
   root = "";
@@ -800,9 +801,14 @@ export class ProjectStore {
   async list() {
     const root = this.ws.root;
     if (!root) return [];
-    const [trashed, dismissed] = await Promise.all([readTrashed(root), readLocations(root, "dismissed.json")]);
     const listing = new Map<string, unknown>();
-    const entries = Object.entries(await discoverLocations(root, this.ws.locations, listing));
+    const scan = this.ws.scanning = { root, done: discoverLocations(root, this.ws.locations, listing) };
+    const [locations, trashed, dismissed] = await Promise.all([
+      scan.done.finally(() => { if (this.ws.scanning === scan) this.ws.scanning = undefined; }),
+      readTrashed(root),
+      readLocations(root, "dismissed.json"),
+    ]);
+    const entries = Object.entries(locations);
     const rows = await readProjectBatches(entries, async ([id, relative]) => {
       // A project moved to the Trash stays hidden until its folder is put back.
       if (trashed[id] !== undefined) {
@@ -911,9 +917,14 @@ export class ProjectStore {
   }
   async directoryFor(id: string) {
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
-    const locations = await discoverLocations(this.ws.root, this.ws.locations);
+    // A cached card can be clicked before Home has populated the identity cache.
+    // Wait only for discovery, then recheck the folders and stamps for moves and duplicates.
+    const { root, scanning } = this.ws;
+    if (scanning?.root === root) await scanning.done;
+    const locations = await discoverLocations(root, this.ws.locations);
+    if (root !== this.ws.root) throw new Error("The workspace has changed");
     if (!locations[id]) throw new Error("Project not found");
-    return confined(this.ws.root, path.join(this.ws.root, locations[id]));
+    return confined(root, path.join(root, locations[id]));
   }
   /** Shows a session on screen (the plain store only; bound views never move the screen). */
   private show(session: ProjectSession) {
