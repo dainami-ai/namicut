@@ -45,7 +45,7 @@ import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
-import { PendingHistory, readChanges, recordChange, savedTakeovers } from "../../packages/project-core/change-log";
+import { readChanges, savedTakeovers } from "../../packages/project-core/change-log";
 import { ChangedError, ago as changeAgo, type ChangeOwner } from "../../packages/project-core/change-touch";
 import { UndoBlocked, ownerAfter, type UndoActor } from "../../packages/project-core/selective-undo";
 import { UndoRefused } from "../../packages/project-core/store";
@@ -629,7 +629,10 @@ async function showBeside(sessionId: string) {
   return beside.show({ sessionId, client: session.client, video, connectorPid: session.pid, others: othersWorking(session.projectId) });
 }
 // Every change (user or agent) goes into that project's change list, in order.
-const historyWrites = new PendingHistory();
+const historyWrites = store.enableHistory(error => {
+  console.error("Change history pending", error);
+  dialog.showErrorBox("Video saved, history pending", "Check your storage connection and reopen NamiCut to recover the change list.");
+});
 store.onSessionChange = (session, change) => {
   if (!change) return;
   if (change.kind === "commit" && change.command !== "transcript" && change.meta?.author.kind !== "agent") {
@@ -640,9 +643,7 @@ store.onSessionChange = (session, change) => {
       if (added.length) void maybeAutoTranscribe(session.id,added);
     }
   }
-  void historyWrites.track(session.exclusive(() => recordChange(session.directory, change)))
-    .then(() => emit({ type: "changes", projectId: session.id }))
-    .catch((e) => console.error("Change list not updated", e));
+  emit({ type: "changes", projectId: session.id });
 };
 /** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
 function agentName(raw: string) {
