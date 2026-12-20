@@ -225,6 +225,7 @@ function spawnRecorder(): Recorder {
 }
 let preview: Recorder | null = null;
 const captureSetup = new CaptureSetup();
+let recorderShutdown: "open" | "closing" | "closed" = "open";
 let previewGeneration = 0;
 let previewRequest = 0;
 let previewSession = "";
@@ -1174,6 +1175,8 @@ async function dispatch(
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
+  if (recorderShutdown !== "open" && ["sources", "pickDesktop", "preview", "capture"].includes(method))
+    throw new Error("NamiCut is closing");
   if (process.platform !== "darwin" && process.platform !== "win32" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
     throw new Error("Recording currently requires macOS. You can import a video to edit it here.");
   switch (method) {
@@ -4151,6 +4154,12 @@ app.whenReady().then(async () => {
   win.on("blur", () => { if (hostCheck) clearInterval(hostCheck); hostCheck = null; });
   win.on("close", (e) => {
     if(exportJobs.hasActive()&&!exportQuitApproved){e.preventDefault();app.quit();return;}
+    // A hidden Windows preview can outlive the editor and prevent window-all-closed.
+    if (process.platform === "win32" && !capturing && recorderShutdown !== "closed") {
+      e.preventDefault();
+      if (recorderShutdown === "open") app.quit();
+      return;
+    }
     if (capturing) {
       e.preventDefault();
       emit({
@@ -4186,6 +4195,20 @@ app.on("before-quit", (event) => {
   }
   if(exportJobs.hasActive()&&!exportQuitApproved){event.preventDefault();if(exportQuitPrompt)return;exportQuitPrompt=true;void dialog.showMessageBox(win,{type:"question",message:"Exports are still running",detail:"Quitting stops local exports. You can retry interrupted jobs next time.",buttons:["Keep app open","Quit and stop exports"],defaultId:0,cancelId:0}).then(async answer=>{if(answer.response===1){await exportJobs.shutdown();exportQuitApproved=true;app.quit();}}).finally(()=>{exportQuitPrompt=false;});return;}
 
+  // Finish preview teardown before Electron closes all windows. Otherwise quitting
+  // during a live preview races the recorder's asynchronous device shutdown.
+  if (process.platform === "win32" && !capturing && recorderShutdown !== "closed") {
+    event.preventDefault();
+    if (recorderShutdown === "open") {
+      recorderShutdown = "closing";
+      previewRequest++;
+      void Promise.all([stopPreview(), captureSetup.idle()]).then(() => {
+        recorderShutdown = "closed";
+        app.quit();
+      });
+    }
+    return;
+  }
   if (!capturing) {
     // Remove the connection file before the process exits; the access preference stays.
     mcp?.close();

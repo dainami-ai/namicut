@@ -72,6 +72,14 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
       await delay(1300);
       await call("captureControl", { action: "stop" });
       await wait("takeReady");
+      // Saving a take returns to Record, which opens a live preview for the next take.
+      const close = `document.querySelector('button[aria-label="Close Record"]:not(:disabled)')`;
+      let closedStudio = false;
+      for (let i = 0; i < 100 && !closedStudio; i++) {
+        closedStudio = await evaluate(`(() => { const b = ${close}; if (!b) return false; b.click(); return true; })()`);
+        if (!closedStudio) await delay(50);
+      }
+      assert.ok(closedStudio, "Record did not reopen after saving the take");
       const { project, projectDirectory } = await call("state");
       const capture = project.takes.at(-1).capture;
       assert.deepEqual(capture.sources.map(s => s.role).sort(), roles);
@@ -115,8 +123,15 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
       const camera = sources.cameras.find(d => /fake/i.test(d.name));
       const mic = sources.microphones.find(d => /fake/i.test(d.name));
       assert.ok(camera && mic, "Missing Chromium test devices");
-      return await record({ kind: "camera", cameraId: camera.id, microphone: true, microphoneId: mic.id },
-        ["camera", "microphone"]);
+      const options = { kind: "camera", cameraId: camera.id, microphone: true, microphoneId: mic.id };
+      await record(options, ["camera", "microphone"]);
+      // Quit with a live preview as well as with a closed studio in the window phase.
+      await evaluate("window.recordingTest.length = 0");
+      await call("preview", { ...options, sessionId: "quit-check" });
+      await wait("preview-ready");
+      await wait("frame");
+      console.log("Quitting with live camera preview");
+      return;
     }
     // Window titles can be localized or suffixed. Select only the exact HWND
     // returned by the live fixture process, never a different listed window.
