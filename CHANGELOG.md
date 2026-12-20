@@ -4,6 +4,20 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.8.3 — 2026-12-20 — Recording, faster Home and smoother editing
+
+1. Record directly on the Page and show or hide the Page from the recorder bar.
+2. Record microphone or system sound with the camera and screen off.
+3. See recent projects sooner when returning to Home while the workspace refreshes.
+4. Give the footage you're viewing priority when preparing previews.
+5. Recover edit history more reliably after an interruption.
+6. Prepare original media and finished exports for dragging into other apps.
+7. Enjoy darker neutral backgrounds and coral highlights throughout the editor.
+
+Known limits — Large videos can take several seconds to open, and some timeline jumps may pause while frames load.
+
+[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.3)
+
 ## 0.8.2 — 2026-12-19 — Smoother playback after seeking
 
 1. Start playback at the frame you selected without jumping back while audio starts.
