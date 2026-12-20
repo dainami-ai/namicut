@@ -542,3 +542,13 @@ The desktop editor journals an edit before replacing the project and replays a m
 Home defers offscreen covers. The editor pauses speculative indexing and preview encoding while seeking and playing. First-frame time still depends on media, decoder and storage. Disposable FFmpeg workers observe an owner pipe. A hard interruption may leave cache fragments until the next rebuild.
 
 Use the outward arrow on a Material or completed export, then drag the prepared file from the tray. Use Export to render a time range. The receiving app gets a private file so a move cannot take the original. Cross-volume preparation can require the full file size locally. Unused files are discarded on close. Handed-off copies expire after a day, checked at launch and hourly. An external upload can outlive that window. Use a permanent export for long transfers.
+
+### Windows editor development
+
+Use Node 22.12 or newer in the 22.x line. Run `npm ci`, `npm run check`, `npm run test:portable` and `npm run build`. On Windows x64, use `npm run stage:windows` to fetch and verify the pinned FFmpeg, FFprobe, whisper.cpp and export browser archives. This replaces generated files in `native/windows-x64/`. Use `npm start` for development. Without staging, basic editing needs FFmpeg with libx264 and AAC and FFprobe on PATH or via `NAMI_FFMPEG` and `NAMI_FFPROBE`. The native Mac build stays separate.
+
+Run `npm run test:desktop` after the JS build. It launches Electron twice with a temporary profile and generated video, drives the preload bridge, checks the reopened timeline and probes an MP4 with audio. For the full Windows CI exercise, stage the tools, set `NAMI_TEST_SPEECH` to the absolute path of the verified whisper.cpp jfk.wav sample in `.github/workflows/portable.yml`, then run `npm run test:desktop -- --runtime`. It checks two colours at different times in an exported animation and recognizes timed words locally. The editor downloads and verifies the tiny.en model if missing. Set `NAMI_TEST_MODEL` to use another installed English model.
+
+The private `pack:windows` configuration targets an unsigned per-user x64 NSIS installer in `release/windows` with publishing disabled. Packaging requires separate authorization. CI exercises staged resources in development and produces no installer. Review third-party redistribution terms and notices, signing, installation on a clean PC and a separate update path before release. Speech recognition models remain on-demand downloads.
+
+Windows recording and the Mac updater are unavailable on Windows. A background decode already in progress can finish when paused. Hardware playback, cross-machine projects and upgrades need separate verification. Ubuntu CI covers the portable subset only.

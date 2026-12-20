@@ -6,12 +6,14 @@ import { setPriority } from "node:os";
 import path from "node:path";
 import { binary, run } from "./store";
 import { activeClips, uid, type Asset, type Project } from "./index";
+import { alphaDecoder } from "../motion/alpha-input";
 
 /**
  * Preview copies: a light H.264 copy of each video bigger than 1080p, made in the background, one at a time.
  * Preview may play the copy; export, stills and review frames always read the original. Copies keep the
  * original's timestamps (no frame-rate change, the same timescale) and its sound untouched, so a copy shows the
  * same frame at the same time. They live in `<project>/.cache/previews/<key>` and are keyed by content, not path.
+ * See-through sources (VP9 alpha, ProRes 4444…) get a see-through VP9 WebM copy instead.
  */
 export const PREVIEW_FORMAT = "v1";
 export const PREVIEW_BOX = { width: 1920, height: 1080 };
@@ -64,10 +66,36 @@ export async function previewKey(file: string): Promise<string> {
   }
 }
 
+type Stream = { codec_name?: string; pix_fmt?: string; tags?: Record<string, string> };
+/** A video stream with alpha: VP9 with alpha side data, or a pixel format with an alpha plane (ProRes 4444, PNG…). */
+export const streamAlpha = (s: Stream) => alphaDecoder(s).length > 0 || /^(yuva|rgba|argb|bgra|abgr|gbrap|ya\d)/.test(s.pix_fmt ?? "");
+/** For a see-through file: the input options that read its alpha (VP9 needs libvpx). Undefined for opaque files. */
+export async function sourceAlpha(file: string): Promise<string[] | undefined> {
+  try {
+    const p = JSON.parse(await run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", file]));
+    const s: Stream = p.streams?.[0] ?? {};
+    return streamAlpha(s) ? alphaDecoder(s) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A .mov stays .mov so any sound it carries can be copied as is. */
 export const previewExtension = (file: string) => (path.extname(file).toLowerCase() === ".mov" ? ".mov" : ".mp4");
 
-export function previewArgs(input: string, output: string, o: { width: number; height: number; timescale?: number; hardware: boolean }) {
+/** `alpha`: the source is see-through (its input options): the copy is a see-through VP9 WebM. */
+export function previewArgs(input: string, output: string, o: { width: number; height: number; timescale?: number; hardware: boolean; alpha?: string[] }) {
+  if (o.alpha) return [
+    "-v", "error", "-nostdin", "-y", "-progress", "pipe:1", ...o.alpha, "-i", input,
+    "-map", "0:v:0", "-map", "0:a:0?",
+    "-vf", `scale=${o.width}:${o.height}`,
+    "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "30", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
+    "-auto-alt-ref", "0",
+    "-force_key_frames", `expr:gte(t,n_forced*${PREVIEW_KEYFRAME_SECONDS})`,
+    "-fps_mode", "passthrough",
+    "-c:a", "libopus", "-b:a", "160k",
+    output,
+  ];
   return [
     "-v", "error", "-nostdin", "-y", "-progress", "pipe:1", "-i", input,
     "-map", "0:v:0", "-map", "0:a:0?",
@@ -86,7 +114,7 @@ export function previewArgs(input: string, output: string, o: { width: number; h
   ];
 }
 
-export type PreviewJob = { assetId: string; input: string; output: string; duration: number; width: number; height: number };
+export type PreviewJob = { assetId: string; input: string; output: string; duration: number; width: number; height: number; alpha?: string[] };
 /** Runs one copy job. Reports progress 0..1. Returns the child so the queue can pause or stop it. */
 export type PreviewEncoder = (job: PreviewJob, progress: (fraction: number) => void) => { done: Promise<void>; child?: ChildProcess; stop?: () => void };
 
@@ -109,7 +137,7 @@ export const ffmpegEncoder: PreviewEncoder = (job, progress) => {
   let child: ChildProcess | undefined;
   const attempt = (hw: boolean, scale?: number) =>
     new Promise<void>((resolve, reject) => {
-      child = backgroundProcess(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw }), job.output);
+      child = backgroundProcess(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw, alpha: job.alpha }), job.output);
       try { if (child.pid) setPriority(child.pid, 15); } catch {}
       let errors = "", out = "";
       child.stdout!.on("data", (d: Buffer) => {
@@ -171,7 +199,8 @@ export class PreviewCopies {
   private playhead = 0;
   private last?: { project: Project | null | undefined; directory: string; resolve: (assetId: string) => Promise<string> };
   onChange?: () => void;
-  constructor(private encode: PreviewEncoder = ffmpegEncoder, private key: (file: string) => Promise<string> = previewKey, private codecOf: (file: string) => Promise<string> = videoCodec) {}
+  constructor(private encode: PreviewEncoder = ffmpegEncoder, private key: (file: string) => Promise<string> = previewKey, private codecOf: (file: string) => Promise<string> = videoCodec,
+    private alphaOf: (file: string) => Promise<string[] | undefined> = sourceAlpha) {}
 
   /** Call on every project change. Cheap unless the project or its heavy videos changed. */
   sync(project: Project | null | undefined, directory: string, resolve: (assetId: string) => Promise<string>) {
@@ -327,7 +356,10 @@ export class PreviewCopies {
     if (!this.current) return;
     this.current.stopped = true;
     if (this.current.job.stop) return this.current.job.stop();
-    try { this.current.job.child?.kill("SIGCONT"); this.current.job.child?.kill("SIGTERM"); } catch {}
+    try {
+      if (process.platform !== "win32") this.current.job.child?.kill("SIGCONT");
+      this.current.job.child?.kill("SIGTERM");
+    } catch {}
   }
   private changed() {
     this.onChange?.();
@@ -357,7 +389,8 @@ export class PreviewCopies {
       const key = this.keys.get(memo) ?? (await this.key(input));
       this.keys.set(memo, key);
       const folder = path.join(directory, ".cache", "previews");
-      const output = path.join(folder, key + previewExtension(input));
+      const alpha = await this.alphaOf(input), extension = alpha ? ".webm" : previewExtension(input);
+      const output = path.join(folder, key + extension);
       if (await exists(output)) {
         if (this.directory === directory) this.ready.set(asset.id, output);
         return set({ state: "ready", progress: 1 });
@@ -366,13 +399,13 @@ export class PreviewCopies {
       if (generation !== this.generation) return;
       // A copy cut short (quit, crash) is thrown away and made again.
       for (const name of await fs.readdir(folder)) if (name.startsWith(key + ".") && name.includes(".part")) await fs.rm(path.join(folder, name), { force: true });
-      const part = path.join(folder, `${key}.${uid().slice(0, 8)}.part${previewExtension(input)}`);
+      const part = path.join(folder, `${key}.${uid().slice(0, 8)}.part${extension}`);
       if (generation !== this.generation) return;
       const size = previewSize(asset.width || PREVIEW_BOX.width, asset.height || PREVIEW_BOX.height);
       set({ state: "making", progress: 0 });
       this.jobsStarted++;
       let last = 0;
-      const job = this.encode({ assetId: asset.id, input, output: part, duration: asset.duration, ...size }, f => {
+      const job = this.encode({ assetId: asset.id, input, output: part, duration: asset.duration, ...size, ...(alpha ? { alpha } : {}) }, f => {
         if (f - last < 0.01) return;
         last = f;
         set({ state: "making", progress: f });

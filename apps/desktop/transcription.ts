@@ -1,4 +1,5 @@
 import { app } from "electron";
+import { resources } from "./resources";
 import { promises as fs, createReadStream } from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -48,18 +49,18 @@ let progress: { id: string; message: string; percent?: number } | null = null;
 function directory() {
   return path.join(app.getPath("userData"), "models", "whisper");
 }
-function runtime() {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, "transcription", "whisper-cli")
-    : path.join(app.getAppPath(), "native/transcription/bin/whisper-cli");
+function runtime(name = "whisper-cli") {
+  const folder = resources ? path.join(resources, "transcription")
+    : path.join(__dirname, "..", "native", "transcription", "bin");
+  return path.join(folder, process.platform === "win32" ? name + ".exe" : name);
 }
 function speechRuntime() {
-  return path.join(path.dirname(runtime()), "whisper-vad-speech-segments");
+  return runtime("whisper-vad-speech-segments");
 }
 function speechModel() {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, "transcription", "ggml-silero-v6.2.0.bin")
-    : path.join(app.getAppPath(), "native/transcription/models/ggml-silero-v6.2.0.bin");
+  const folder = resources ? path.join(resources, "transcription")
+    : path.join(__dirname, "..", "native", "transcription", "models");
+  return path.join(folder, "ggml-silero-v6.2.0.bin");
 }
 async function existing(m: (typeof catalog)[number]) {
   for (const root of [

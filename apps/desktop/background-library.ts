@@ -123,7 +123,7 @@ export async function addDefaultWallpaper(root: string, directory: string, p: Pr
     const source = await bundledWallpaperFile(root, design.id, format),
       variant = design.variants[format],
       id = uid(),
-      relative = path.join("media", id + path.extname(source).toLowerCase());
+      relative = path.posix.join("media", id + path.extname(source).toLowerCase());
     await fs.copyFile(source, path.join(directory, relative));
     assets.push({ id, name: `${design.name} (${format})${path.extname(source)}`, path: relative, kind: "image",
       duration: ticks(5), width: variant.width, height: variant.height, hasAudio: false, offset: 0 });

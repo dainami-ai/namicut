@@ -3,7 +3,7 @@ import type { AssetRoot } from "./asset-roots";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { atomic, confined } from "./store";
+import { atomic, confined, projectRelative } from "./store";
 import type { Project } from "./index";
 import { STAGES, emptyDraft, type PublishDraft } from "./home-types";
 import { validatePage, emptyPage, applyPageOps, alignRowIds, type Page, type PageOp, type PageApp, type Author } from "./page";
@@ -156,9 +156,9 @@ export async function projectFiles(dir: string, p: Project, roots:AssetRoot[]=[]
         if (e.isDirectory()) await walk(file, depth + 1);
         else if (e.isFile() && !e.name.includes(".partial"))
           rows.push({
-            id: path.relative(dir, file),
+            id: projectRelative(dir, file),
             name: e.name,
-            path: path.relative(dir, file),
+            path: projectRelative(dir, file),
             bytes: (await fs.stat(file)).size,
             group: group === "motion" ? "Motion" : "Exports",
             used: true,
