@@ -39,9 +39,6 @@
   "#fff": 2,
   "#527fa7": 1
  },
- "export-queue.css": {
-  "#bbbbbb": 1
- },
  "layout-panel.css": {
   "#ffb543": 1,
   "#99550e": 1,
@@ -66,8 +63,7 @@
   "rgba(0,0,0,0.09)": 1
  },
  "navigation-scenes.css": {
-  "#919191": 1,
-  "#6a6a6a5e": 1
+  "#919191": 1
  },
  "page.css": {
   "#f7b542": 3,
@@ -116,6 +112,7 @@
   "#f7b842": 1
  },
  "publishing-settings.css": {
+  "#f08a5d": 1,
   "#f7b842": 1,
   "#f7b84299": 1
  },

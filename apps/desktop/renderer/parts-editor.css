@@ -55,7 +55,7 @@
 
 .editor-theme .timeline .track-parts button.part-segment.active {
   background: color-mix(in oklab, var(--accent) 10%, var(--gray-2));
-  border-color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 80%, var(--gray-8));
   color: var(--gray-29);
 }
 
@@ -270,7 +270,7 @@
 
 .part-row-agent-note.needs-user {
   background: color-mix(in oklab, var(--accent) 10%, var(--gray-2));
-  border-color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--gray-8));
   color: color-mix(in oklab, var(--orange) 75%, var(--gray-28));
 }
 
@@ -343,7 +343,7 @@
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in oklab, var(--accent) 15%, var(--gray-2));
-  color: color-mix(in oklab, var(--accent) 60%, var(--white));
+  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
   font-size: 10px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;

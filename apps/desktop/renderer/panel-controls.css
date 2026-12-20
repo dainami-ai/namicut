@@ -64,7 +64,7 @@
 .editor-theme .inspector .pc-ptabs > button { box-sizing: border-box; height: 38px; min-height: 0 !important; padding: 3px 3px !important; gap: 2px; font-size: 11px; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: transparent; color: var(--editor-muted, var(--gray-23)); }
 .editor-theme .inspector .pc-ptabs > button svg { width: 15px; height: 15px; }
 .editor-theme .inspector .pc-ptabs > button[aria-pressed=true] { background: var(--gray-11); color: var(--gray-29); }
-.editor-theme .inspector .pc-ptabs > button[aria-pressed=true] svg { color: color-mix(in oklab, var(--accent) 50%, var(--gray-28)); }
+.editor-theme .inspector .pc-ptabs > button[aria-pressed=true] svg { color: color-mix(in oklab, var(--accent) 45%, var(--gray-28)); }
 .editor-theme .inspector .pc-ptabs > button.pc-tab-off { opacity: .4; }
 /* Existing content placed inside a panel body as one block (lists, pickers, editors). */
 .pc-block { margin-top: 8px; min-width: 0; }
@@ -637,7 +637,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .reader-menu small,.reader-empty small,.reader-source small,.reader-confirm small,.speech-preferences small {
   color:var(--gray-23);display:block;font-size:12px;font-weight:400;line-height:1.45;
 }
-.reader-check {margin-left:auto;color:color-mix(in oklab, var(--accent) 70%, var(--gray-28))}
+.reader-check {margin-left:auto;color:color-mix(in oklab, var(--accent) 80%, var(--white))}
 .reader-source {display:flex;align-items:center;gap:9px;min-height:49px;padding:7px 8px}
 .reader-source>span {flex:1}
 .reader-source small {white-space:normal;overflow-wrap:anywhere}

@@ -826,7 +826,7 @@ button.pack-add-app .pack-app-name {
 }
 .pack-badge.ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 33%, transparent); background: color-mix(in srgb, var(--success) 8%, transparent); }
 .pack-badge.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 33%, transparent); background: color-mix(in srgb, var(--warning) 7%, transparent); }
-.pack-badge.bad { color: color-mix(in oklab, var(--accent) 75%, var(--gray-28)); border-color: color-mix(in srgb, color-mix(in oklab, var(--accent) 75%, var(--gray-28)) 33%, transparent); background: color-mix(in srgb, color-mix(in oklab, var(--accent) 75%, var(--gray-28)) 7%, transparent); }
+.pack-badge.bad { color: color-mix(in oklab, var(--accent) 80%, var(--white)); border-color: color-mix(in srgb, color-mix(in oklab, var(--accent) 80%, var(--white)) 33%, transparent); background: color-mix(in srgb, color-mix(in oklab, var(--accent) 80%, var(--white)) 7%, transparent); }
 .pack-posted-list {
   display: flex;
   flex-direction: column;
@@ -854,7 +854,7 @@ button.pack-add-app .pack-app-name {
   line-height: 1.45;
 }
 .pack-posted-text small.bad {
-  color: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 80%, var(--white));
 }
 .pack-posted-state {
   font-size: 11px;
@@ -1103,6 +1103,6 @@ button.pack-inline-link {
   align-items: center;
 }
 .pack-review-text small.pack-review-why {
-  color: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 80%, var(--white));
 }
 .pack-review-text small em.pack-review-yours { font-style: normal; color: #f7b842; }

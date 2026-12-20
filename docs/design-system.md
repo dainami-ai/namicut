@@ -23,7 +23,7 @@ colour (`#hex`, `rgb()`, `hsl()`).
   | `--color-border-strong` | borders that must stand out |
   | `--color-text` / `--color-text-2` / `--color-text-3` / `--color-text-off` | main, secondary, tertiary and disabled text |
 
-- **Accent**: `--accent` (neon coral). Use it for the main action, selection and focus.
+- **Accent**: `--accent`, the coral from the NamiCut logo (`#ef6461`). Use it for the main action, selection and focus.
   Keep it rare so it still means "here".
 - **Status**: `--success`, `--warning`, `--orange`, `--info`, `--violet`.
 - **See-through**: `--white-aN` and `--black-aN` (N = opacity in %), for hovers, lines and shadows.

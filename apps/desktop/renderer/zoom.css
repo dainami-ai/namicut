@@ -97,7 +97,7 @@
   background: #40346d;
 }
 .zoom-panel .layout-group-actions .danger:not(:disabled) {
-  color: color-mix(in oklab, var(--accent) 75%, var(--gray-28)) !important;
+  color: color-mix(in oklab, var(--accent) 70%, var(--gray-28)) !important;
 }
 .zoom-panel .zoom-warning {
   display: flex;

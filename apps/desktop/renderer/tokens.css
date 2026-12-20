@@ -54,7 +54,7 @@
   --color-text: var(--gray-29);
 
   /* Accent and status colours. Tints are mixed from these, so changing one updates every tint. */
-  --accent: #fe5444;
+  --accent: #ef6461;  /* NamiCut logo coral (build/brand-mark.svg) */
   --orange: #feb572;
   --warning: #f5c716;
   --success: #3ddc86;

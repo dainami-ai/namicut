@@ -73,7 +73,7 @@
   border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--gray-2));
   border-radius: 8px;
   background: color-mix(in oklab, var(--accent) 15%, var(--gray-2));
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 40%, var(--gray-28));
   font-size: 12px;
   line-height: 1.7;
   display: flex;
@@ -184,7 +184,7 @@
 }
 .home-start-actions > button > span {
   font-size: 26px;
-  color: color-mix(in oklab, var(--accent) 95%, var(--gray-24));
+  color: color-mix(in oklab, var(--accent) 70%, var(--gray-24));
 }
 .home-start-actions strong {
   font-size: 13px;
@@ -567,7 +567,7 @@
   min-width: 0;
 }
 .project-export-list article.active {
-  border-color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 60%, var(--gray-20));
 }
 .project-export-list article > button {
   display: flex;
@@ -592,7 +592,7 @@
 }
 .export-kind {
   font-size: 9px;
-  color: color-mix(in oklab, var(--accent) 95%, var(--white));
+  color: color-mix(in oklab, var(--accent) 50%, var(--gray-24));
   letter-spacing: 1px;
 }
 .project-export-list .home-actions {
@@ -623,7 +623,7 @@
 }
 .project-audio-preview > span {
   font-size: 40px;
-  color: var(--accent);
+  color: color-mix(in oklab, var(--accent) 45%, var(--gray-20));
 }
 .project-audio-preview audio {
   width: 100%;
@@ -797,7 +797,7 @@
   border: 1px solid var(--gray-12);
 }
 .delivery-presets button.active {
-  border-color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 70%, var(--gray-20));
   background: var(--gray-8);
 }
 .delivery-presets strong {

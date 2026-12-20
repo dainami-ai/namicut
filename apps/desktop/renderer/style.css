@@ -107,7 +107,7 @@ button.export {
 }
 .primary:hover:not(:disabled),
 button.export:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
+  background: color-mix(in oklab, var(--accent) 85%, var(--white));
   color: var(--gray-3);
 }
 .app {
@@ -199,7 +199,7 @@ button.export:hover:not(:disabled) {
 .error {
   padding: 9px 18px;
   background: var(--gray-8);
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 30%, var(--white));
   display: flex;
   gap: 10px;
   align-items: center;
@@ -519,7 +519,7 @@ button.export:hover:not(:disabled) {
 }
 .eyebrow {
   font-size: 9px;
-  color: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 45%, var(--gray-24));
   letter-spacing: 0.16em;
 }
 .welcome h1 {
@@ -668,7 +668,7 @@ button.export:hover:not(:disabled) {
   margin: 20px 0;
 }
 .danger {
-  color: color-mix(in oklab, var(--accent) 80%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 55%, var(--gray-24));
   background: transparent;
   border-color: color-mix(in srgb, color-mix(in oklab, var(--accent) 45%, var(--gray-2)) 27%, transparent);
   font-size: 10px;
@@ -773,7 +773,7 @@ button.export:hover:not(:disabled) {
 .template-tag {
   font-size: 7px;
   letter-spacing: 0.08em;
-  color: color-mix(in oklab, var(--accent) 20%, var(--gray-20));
+  color: color-mix(in oklab, var(--accent) 25%, var(--gray-20));
 }
 .agent-panel {
   padding: 12px 17px;
@@ -787,7 +787,7 @@ button.export:hover:not(:disabled) {
   height: 58px;
   border-radius: 15px;
   background: color-mix(in srgb, var(--accent) 8%, transparent);
-  color: color-mix(in oklab, var(--accent) 80%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -843,7 +843,7 @@ button.export:hover:not(:disabled) {
   height: 9px;
   bottom: 2px;
   right: 2px;
-  background: color-mix(in oklab, var(--accent) 85%, var(--gray-28));
+  background: color-mix(in oklab, var(--accent) 50%, var(--gray-24));
   border-radius: 2px;
 }
 .layout-icon.side {
@@ -852,7 +852,7 @@ button.export:hover:not(:disabled) {
     var(--gray-16) 49%,
     var(--gray-6) 49%,
     var(--gray-6) 53%,
-    color-mix(in oklab, var(--accent) 85%, var(--gray-28)) 53%
+    color-mix(in oklab, var(--accent) 50%, var(--gray-24)) 53%
   );
 }
 .reviewing {
@@ -919,7 +919,7 @@ button.export:hover:not(:disabled) {
   padding: 0;
   background: transparent;
   border: 0;
-  color: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 65%, var(--gray-28));
   font-size: 9px;
 }
 .comments p {
@@ -966,7 +966,7 @@ button.export:hover:not(:disabled) {
 }
 .transcript > button.chosen {
   background: color-mix(in srgb, var(--accent) 27%, transparent);
-  color: color-mix(in oklab, var(--accent) 20%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 40%, var(--white));
 }
 .transcript > button.cut-word {
   text-decoration: line-through;
@@ -1119,7 +1119,7 @@ button.export:hover:not(:disabled) {
 .timeline-gap.selected {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border: 1px solid var(--accent);
-  outline: 2px solid color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  outline: 2px solid color-mix(in oklab, var(--accent) 40%, var(--gray-28));
   outline-offset: -1px;
   color: var(--gray-29);
 }
@@ -1825,7 +1825,7 @@ textarea {
   object-fit: fill !important;
 }
 .selected-object {
-  outline: 1px solid color-mix(in oklab, var(--accent) 90%, var(--white));
+  outline: 1px solid color-mix(in oklab, var(--accent) 85%, var(--gray-28));
 }
 .object-toolbar {
   position: absolute;
@@ -1919,7 +1919,7 @@ textarea {
   background: var(--gray-16);
 }
 .layout-mini .camera {
-  background: var(--accent);
+  background: color-mix(in oklab, var(--accent) 75%, var(--gray-24));
   border: 1px solid var(--gray-5);
 }
 .save-layout {
@@ -2181,7 +2181,7 @@ progress {
   padding: 10px;
 }
 .scene.selected {
-  border-color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--gray-20));
 }
 .scene-heading {
   display: flex;
@@ -2284,12 +2284,12 @@ progress {
   height: 100%;
 }
 .current-word {
-  background: var(--accent) !important;
+  background: color-mix(in oklab, var(--accent) 65%, var(--gray-14)) !important;
   color: var(--white) !important;
   box-shadow: 0 2px var(--orange);
 }
 .transcript button.chosen.current-word {
-  background: var(--accent) !important;
+  background: color-mix(in oklab, var(--accent) 80%, var(--gray-14)) !important;
 }
 .timeline-clip {
   background: #3e6074;
@@ -2452,7 +2452,7 @@ progress {
   padding: 5px;
 }
 .editor-context-menu .danger {
-  color: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 40%, var(--gray-24));
 }
 .track-label {
   flex-wrap: wrap;
@@ -2895,11 +2895,11 @@ button > svg {
   background: var(--white-a4);
 }
 .transcript.transcript-paragraph > button.chosen {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
-  color: color-mix(in oklab, var(--accent) 15%, var(--gray-28));
+  background: color-mix(in srgb, color-mix(in oklab, var(--accent) 65%, var(--gray-14)) 30%, transparent);
+  color: color-mix(in oklab, var(--accent) 35%, var(--white));
 }
 .transcript.transcript-paragraph > button.current-word {
-  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  color: color-mix(in oklab, var(--accent) 55%, var(--white));
   background: #bc6e381f;
 }
 .transcript-source {
@@ -2920,7 +2920,7 @@ button > svg {
 .transcript-pause > button.current-gap {
   color: var(--gray-29); background: color-mix(in oklab, var(--info) 40%, var(--gray-8)); border-color: color-mix(in oklab, var(--info) 55%, var(--gray-28));
 }
-.transcript-pause > button.chosen { outline: 2px solid color-mix(in oklab, var(--accent) 60%, var(--gray-28)); }
+.transcript-pause > button.chosen { outline: 2px solid color-mix(in oklab, var(--accent) 50%, var(--gray-28)); }
 .transcript button.uncertain-word { text-decoration: underline dotted color-mix(in oklab, var(--warning) 70%, var(--gray-24)); text-underline-offset: 4px; }
 .transcript > button.chosen:not(.current-word) { background: var(--gray-12); color: var(--gray-28); box-shadow: inset 0 -2px color-mix(in oklab, var(--info) 50%, var(--gray-20)); }
 .transcript-timing-note { font-size: 11px; line-height: 1.5; color: var(--gray-23); padding: 6px 12px; }

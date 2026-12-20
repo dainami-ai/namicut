@@ -37,7 +37,7 @@
   box-shadow: 0 1px 2px var(--black-a15);
 }
 .editor-theme :is(.primary, button.export):hover:not(:disabled):not(.modal-backdrop *) {
-  background: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
+  background: color-mix(in oklab, var(--accent) 80%, var(--white));
   color: color-mix(in oklab, var(--accent) 5%, var(--gray-2));
 }
 .editor-theme :is(.topbar, .statusbar) {
@@ -91,7 +91,7 @@
 .editor-theme .section-label { font-size: 10px; letter-spacing: .07em; }
 .editor-theme .divider { background: var(--editor-border); border-color: var(--editor-border); }
 .editor-theme .motion-controls { background: var(--gray-8); border: 1px solid var(--gray-13); padding: 12px; border-radius: 9px; margin: 14px 0; }
-.editor-theme .motion-controls .section-label { color: color-mix(in oklab, var(--accent) 60%, var(--white)); }
+.editor-theme .motion-controls .section-label { color: color-mix(in oklab, var(--accent) 50%, var(--gray-28)); }
 .editor-theme .motion-controls input { background: var(--editor-panel); }
 .editor-theme .motion-controls .form-label { margin-top: 10px; }
 .editor-theme .motion-controls button { margin-top: 10px; background: var(--editor-panel); }
@@ -144,7 +144,7 @@
 .editor-theme .editor-context-menu button { background: transparent; }
 .editor-theme .editor-context-menu button:hover:not(:disabled) { background: var(--editor-field); }
 .editor-theme :is(.editor-context-menu strong, .editor-context-menu kbd) { color: var(--editor-muted); }
-.editor-theme .danger { color: color-mix(in oklab, var(--accent) 65%, var(--gray-28)); }
+.editor-theme .danger { color: color-mix(in oklab, var(--accent) 60%, var(--gray-28)); }
 /* Dialogs keep their existing dark surface so unrelated recording/settings forms
    are not partially restyled by the editor palette. */
 .editor-theme .modal-backdrop { color-scheme: dark; color: var(--gray-28); --coral: var(--accent); --muted: var(--gray-22); --line: var(--white-a6); }
@@ -252,7 +252,7 @@
 .editor-theme .group-count { margin-left: auto; font-size: 10px; color: var(--gray-24); font-variant-numeric: tabular-nums; }
 .editor-theme .group-overview { position: absolute; inset: 0 0 0 144px; overflow: hidden; }
 .editor-theme button.group-mark { position: absolute; top: 11px; height: 12px; min-height: 0; min-width: 0; padding: 0; border: 0; border-radius: 3px; background: var(--mark-color, var(--timeline-video)); }
-.editor-theme button.group-mark.mark-motion { --mark-color: var(--accent); top: 20px; height: 6px; }
+.editor-theme button.group-mark.mark-motion { --mark-color: color-mix(in oklab, var(--accent) 80%, var(--gray-20)); top: 20px; height: 6px; }
 .editor-theme button.group-mark.mark-audio { --mark-color: color-mix(in oklab, var(--success) 50%, var(--gray-2)); }
 .editor-theme button.group-mark.mark-caption { --mark-color: #d19e31; }
 .editor-theme button.group-mark.mark-layout { --mark-color: var(--timeline-layout); }
@@ -397,7 +397,7 @@
 .editor-theme .clip-property-tabs { display:flex; gap:4px; padding:3px; border-radius:7px; background:var(--gray-4); }
 .editor-theme .clip-property-tabs > button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; flex:1; min-width:0; padding:6px 3px !important; min-height:44px; border:0; border-radius:5px; background:transparent; color:var(--editor-muted); font-size:11px; }
 .editor-theme .clip-property-tabs > button[aria-pressed=true] { background:var(--gray-11); color:var(--gray-29); }
-.editor-theme .clip-property-tabs > button[aria-pressed=true] svg { color:color-mix(in oklab, var(--accent) 50%, var(--gray-28)); }
+.editor-theme .clip-property-tabs > button[aria-pressed=true] svg { color:color-mix(in oklab, var(--accent) 45%, var(--gray-28)); }
 .editor-theme .clip-property-page { margin:0; padding:0; border:0; border-radius:0; background:transparent; }
 .editor-theme .clip-property-page[hidden] { display:none; }
 .editor-theme .inspector-section-body { display:flex; flex-direction:column; gap:10px; }
