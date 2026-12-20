@@ -30,7 +30,10 @@ export async function readLocations(root: string, registry: "projects.json" | "d
     throw e;
   }
 }
-export async function discoverLocations(root: string) {
+// Retain only identity between scans. Always enumerate both folders and check
+// file identity so external moves, replacements and duplicate IDs stay visible.
+export type LocationCache = Map<string, { stamp: string; id: string; until: number }>;
+export async function discoverLocations(root: string, cache?: LocationCache, listing?: Map<string, unknown>) {
   const locations = await readLocations(root);
   // Discover old projects in place; only create the new branded default folder.
   for (const folder of ["NamiCut Projects", "Nami Editor Projects"]) {
@@ -48,8 +51,17 @@ export async function discoverLocations(root: string) {
           root,
           path.join(base, entry.name, "project.nami.json"),
         );
-        const p = JSON.parse(await fs.readFile(file, "utf8"));
+        const st = cache && await fs.stat(file, { bigint: true });
+        const stamp = st ? [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":") : "";
+        const hit = cache?.get(file);
+        const p = !listing && hit && hit.stamp === stamp && hit.until > Date.now()
+          ? hit : JSON.parse(await fs.readFile(file, "utf8"));
         if (typeof p.id !== "string" || !/^[a-zA-Z0-9-]+$/.test(p.id)) continue;
+        if (p !== hit && cache) {
+          if (cache.size >= 1024) cache.delete(cache.keys().next().value!);
+          cache.set(file, { stamp, id: p.id, until: Date.now() + 60_000 });
+        }
+        listing?.set(file, p);
         const relative = path.relative(root, path.dirname(file));
         if (locations[p.id] && locations[p.id] !== relative)
           throw new Error(

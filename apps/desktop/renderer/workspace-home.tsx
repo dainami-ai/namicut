@@ -209,11 +209,7 @@ export function WorkspaceHome({
               onClick={() => open(p.id)}
             >
               {p.hasPreview ? (
-                <video
-                  muted
-                  preload="metadata"
-                  src={`nami-media://thumbnail/${p.id}#t=0.1`}
-                />
+                <HomeCover id={p.id} />
               ) : (
                 <span>▣</span>
               )}
@@ -334,4 +330,24 @@ export function WorkspaceHome({
       )}
     </main>
   );
+}
+
+
+function HomeCover({ id }: { id: string }) {
+  const video = useRef<HTMLVideoElement>(null);
+  React.useEffect(() => {
+    const el = video.current!;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      el.src = "nami-media://thumbnail/" + encodeURIComponent(id) + "#t=0.1";
+      observer.disconnect();
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      el.removeAttribute("src");
+      el.load();
+    };
+  }, [id]);
+  return <video ref={video} muted preload="metadata" />;
 }

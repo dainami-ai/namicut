@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { promises as fs, existsSync } from "node:fs";
@@ -161,7 +162,6 @@ test("media copy: progress is reported, and a failed copy leaves no half file", 
 
 test("paused background encoder stops on loss of the owner pipe", async () => {
   const { backgroundProcess, pauseBackground } = await import("../packages/project-core/background-process");
-  const { once } = await import("node:events");
   const child = backgroundProcess(process.execPath, ["-e", "console.log(process.pid);setInterval(()=>{},5000)"]);
   const closed = once(child, "close");
   const pid = Number((await once(child.stdout, "data"))[0]);

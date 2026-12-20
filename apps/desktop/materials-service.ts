@@ -194,7 +194,12 @@ export class MaterialsService {
           ? { pair: entry.pair, role: (entry.role ?? entry.sources?.find((x) => x.assetId === assetId)?.role ?? (/ · Camera$/.test(entry.name ?? "") ? "camera" : "screen")) === "camera" ? "camera" as const : "screen" as const } : {}),
       };
       if (!stat) { items.push({ ...base, missing: true }); continue; }
-      // A missing or outdated index (for example after .cache was deleted) is rebuilt.
+      // Listing a sparse, unused video must not fetch its entire contents for
+      // speculative indexing. Explicit search and retry can still request it.
+      if (!used.has(assetId) && stat.size > 0 && stat.blocks === 0 && !await this.d.indexer.fresh(view.directory, assetId, file!).catch(() => false)) {
+        items.push(base);
+        continue;
+      }
       items.push({ ...base, index: await this.d.indexer.ensure(this.job(view, asset, file!)) });
     }
     const suggestion = suggestedFilm(view.project!, m);

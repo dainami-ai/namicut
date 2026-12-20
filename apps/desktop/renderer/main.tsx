@@ -1346,7 +1346,16 @@ function App() {
     engine.setLayers(previewProject, now(), mediaURL);
   }, [engine, previewProject, previewVersion]);
   useEffect(() => { if (engine && !playing) engine.seek(now()); }, [engine, playing, p?.revision, previewVersion]);
-  useClockEffect(clock, (t) => { if (engine && !playingRef.current) engine.seek(t); });
+  const lastSeekNotice = useRef(-Infinity);
+  useClockEffect(clock, (t) => {
+    if (!engine || playingRef.current) return;
+    engine.seek(t);
+    const stamp = performance.now();
+    if (stamp - lastSeekNotice.current > 150) {
+      lastSeekNotice.current = stamp;
+      void window.nami.call("previewSeeking", {}).catch(() => {});
+    }
+  });
   // Copies switch in only while paused; copy-making waits while the preview plays.
   const previewRunning = playing && !home && !overview;
   useEffect(() => {

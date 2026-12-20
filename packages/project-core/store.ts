@@ -7,7 +7,7 @@ import { approvedFile, assetRoots } from "./asset-roots";
 import { readMaterials } from "./materials";
 import { dedupeAssets, repointAssets } from "./dedupe-assets";
 import { readDelivery } from "./delivery";
-import { discoverLocations, readLocations, registerLocation } from "./project-locations";
+import { type LocationCache, discoverLocations, readLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
 import { isEmptyDraft, readTrashed } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
@@ -649,6 +649,7 @@ function receipt(session: ProjectSession, change: SessionChange) {
 }
 /** Workspace-wide state shared by the displayed store and every project-bound view. */
 class Workspace {
+  locations: LocationCache = new Map();
   history?: PendingHistory;
   historyWarning: (error: unknown) => void = console.error;
   root = "";
@@ -801,8 +802,9 @@ export class ProjectStore {
     if (!root) return [];
     const rows = [];
     const [trashed, dismissed] = await Promise.all([readTrashed(root), readLocations(root, "dismissed.json")]);
+    const listing = new Map<string, unknown>();
     for (const [id, relative] of Object.entries(
-      await discoverLocations(root),
+      await discoverLocations(root, this.ws.locations, listing),
     )) {
       // A project moved to the Trash stays hidden until its folder is put back.
       if (trashed[id] !== undefined) {
@@ -816,12 +818,9 @@ export class ProjectStore {
       try {
         const dir = await confined(root, path.join(root, relative));
         directoryFound = true;
-        const p = JSON.parse(
-          await fs.readFile(
-            await confined(dir, path.join(dir, "project.nami.json")),
-            "utf8",
-          ),
-        );
+        const file = await confined(dir, path.join(dir, "project.nami.json"));
+        const p = listing.get(file) ?? JSON.parse(await fs.readFile(file, "utf8"));
+        listing.delete(file);
         validate(p);
         if (p.id !== id)
           throw new Error("Project identity differs from its registry");
@@ -914,7 +913,7 @@ export class ProjectStore {
   }
   async directoryFor(id: string) {
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
-    const locations = await discoverLocations(this.ws.root);
+    const locations = await discoverLocations(this.ws.root, this.ws.locations);
     if (!locations[id]) throw new Error("Project not found");
     return confined(this.ws.root, path.join(this.ws.root, locations[id]));
   }
@@ -1010,10 +1009,16 @@ export class ProjectStore {
       validate(upgraded);
       if (upgraded.id !== id)
         throw new Error("Project identity differs from its registry");
-      for (const a of p.assets) {
-        if(a.linked)continue;
+      const root = await fs.realpath(d);
+      const check = async (file: string) => {
+        const actual = await fs.realpath(file);
+        if (actual !== root && !actual.startsWith(root + path.sep))
+          throw new Error("Path is outside the selected workspace");
+      };
+      const checkAsset = async (a: Asset) => {
+        if (a.linked) return;
         try {
-          await confined(d, path.resolve(d, a.path));
+          await check(path.resolve(d, a.path));
         } catch (e: any) {
           if (e.code !== "ENOENT") throw e;
           const candidate = path.resolve(d, a.path);
@@ -1023,7 +1028,7 @@ export class ProjectStore {
           let parent = path.dirname(candidate);
           while (parent !== d) {
             try {
-              await confined(d, parent);
+              await check(parent);
               break;
             } catch (err: any) {
               if (err.code !== "ENOENT") throw err;
@@ -1031,7 +1036,10 @@ export class ProjectStore {
             }
           }
         }
-      }
+      };
+      // Bound concurrent metadata requests on mounted filesystems.
+      for (let i = 0; i < p.assets.length; i += 8)
+        await Promise.all(p.assets.slice(i, i + 8).map(checkAsset));
       const session = new ProjectSession(this.ws, d, upgraded);
       // Receipts survive closing and reopening: out-of-date writes can still be checked against them.
       const entries = await readChanges(d);

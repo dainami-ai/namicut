@@ -284,6 +284,7 @@ const store = new ProjectStore();
 setNewProjectSetup((directory, p) => addDefaultWallpaper(path.join(__dirname, "wallpapers"), directory, p));
 const agents = new AgentSessions();
 let previewPlaying = false;
+let seekTimer: NodeJS.Timeout | undefined;
 /** Recording index for Materials: frames, on-screen text (native helper) and speech, one file at a time. */
 const indexer = new SourceIndexer({
   ffmpeg: binary("ffmpeg"),
@@ -2149,12 +2150,25 @@ async function dispatch(
         },
       );
     }
+    case "previewSeeking":
+      if (agent) throw new Error("Preview is controlled in the app");
+      if (seekTimer) clearTimeout(seekTimer);
+      else {
+        previews.pause("playing", true);
+        indexer.pause(true);
+      }
+      seekTimer = setTimeout(() => {
+        seekTimer = undefined;
+        previews.pause("playing", previewPlaying);
+        indexer.pause(previewPlaying);
+      }, 450);
+      return true;
     case "previewPlaying":
       // Copy-making waits while the preview plays, so playback keeps the Mac's video engine to itself.
       if (agent) throw new Error("Preview is controlled in the app");
       previewPlaying = a.playing === true;
-      previews.pause("playing", previewPlaying);
-      indexer.pause(previewPlaying);
+      previews.pause("playing", previewPlaying || !!seekTimer);
+      indexer.pause(previewPlaying || !!seekTimer);
       return true;
     case "previewQuality":
       // Full cancels copy work (the running copy is stopped and thrown away); Fast starts or resumes it.

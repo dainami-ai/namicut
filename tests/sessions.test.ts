@@ -83,3 +83,22 @@ test("hidden idle sessions are released, but never the shown or kept ones", asyn
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a warm listing notices a replaced manifest and duplicate project IDs", async () => {
+  const { store, root } = await workspace();
+  const fs = await import("node:fs/promises");
+  try {
+    const project = (await store.create("First"))!;
+    await store.list();
+    const folder = path.join(root, "NamiCut Projects", "second");
+    await fs.mkdir(folder);
+    const extra = path.join(folder, "project.nami.json");
+    await fs.writeFile(extra, JSON.stringify({ ...project, id: "another" }));
+    await store.directoryFor("another");
+    await fs.writeFile(extra + ".new", JSON.stringify(project));
+    await fs.rename(extra + ".new", extra);
+    await assert.rejects(store.directoryFor(project.id), /Duplicate project ID/);
+    await fs.unlink(extra);
+    await assert.rejects(store.directoryFor("another"), /not found/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
