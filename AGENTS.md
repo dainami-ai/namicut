@@ -11,3 +11,4 @@ Keep motion editable; cache is disposable. Preview and export share timing/layou
 All renderer IPC is allowlisted and sender-validated. Motion HTML runs isolated with no native bridge.
 Use npm run check, npm test, npm run build:native and npm run build before delivery.
 Keep limitations honest in docs/development-notes.md (README.md stays short). Do not enable publishing, paid generation or agent configuration silently.
+Interface colours come only from apps/desktop/renderer/tokens.css; read docs/design-system.md before changing UI colours.

@@ -17,14 +17,14 @@
 .viewer-zoom-pill {
   position: absolute; left: 50%; bottom: 12px; z-index: 120; transform: translateX(-50%);
   display: flex; align-items: center; gap: 2px; height: 26px; padding: 0 3px 0 10px; box-sizing: border-box;
-  border-radius: 7px; background: #1b1b1bf0; border: 1px solid #ffffff1f; box-shadow: 0 4px 14px #0007;
-  color: #d8d8d8; font: 500 11.5px/1 Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-variant-numeric: tabular-nums;
+  border-radius: 7px; background: color-mix(in srgb, var(--gray-4) 94%, transparent); border: 1px solid var(--white-a12); box-shadow: 0 4px 14px var(--black-a47);
+  color: var(--gray-26); font: 500 11.5px/1 Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-variant-numeric: tabular-nums;
   user-select: none;
 }
 .viewer-zoom-pill span { min-width: 34px; text-align: center; padding-right: 6px; }
 .viewer-zoom-pill button {
   height: 20px; min-height: 0; padding: 0 9px; border: 0; border-radius: 5px;
-  background: #2c2c2c; color: #e6e6e6; font: inherit; cursor: pointer;
+  background: var(--gray-7); color: var(--gray-27); font: inherit; cursor: pointer;
 }
-.viewer-zoom-pill button:hover { background: #383838; }
+.viewer-zoom-pill button:hover { background: var(--gray-10); }
 .preview-well.review-open .viewer-zoom-pill { bottom: calc(var(--review-toolbar-space, 78px) - 6px); }

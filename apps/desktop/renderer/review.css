@@ -1,6 +1,6 @@
 /* Review uses opaque editor surfaces. Highlighter strokes alone are translucent. */
 .review-workspace {
-  color: #e9e7e5;
+  color: var(--gray-27);
   font-size: 12px;
   padding: 14px;
   display: flex;
@@ -34,7 +34,7 @@
 }
 .review-heading > span,
 .review-muted {
-  color: #aaa4a0;
+  color: var(--gray-22);
   font-size: 11px;
   line-height: 1.5;
 }
@@ -50,22 +50,22 @@
   max-width: 100%;
 }
 .review-workspace button:hover {
-  background: #35312f;
+  background: var(--gray-8);
 }
 .review-workspace button.primary {
-  background: #ed756b;
-  color: #211715;
-  border-color: #ed756b;
+  background: color-mix(in oklab, var(--accent) 90%, var(--gray-28));
+  color: var(--gray-4);
+  border-color: color-mix(in oklab, var(--accent) 90%, var(--gray-28));
   font-weight: 650;
 }
 .review-workspace button.primary:hover {
-  background: #fa887d;
+  background: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
 }
 .review-workspace label {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  color: #d8d3d0;
+  color: var(--gray-26);
   font-size: 11px;
   min-width: 0;
 }
@@ -74,10 +74,10 @@
 .review-workspace textarea {
   width: 100%;
   box-sizing: border-box;
-  background: #201f1e;
-  border: 1px solid #45403d;
+  background: var(--gray-5);
+  border: 1px solid var(--gray-12);
   border-radius: 7px;
-  color: #ece8e5;
+  color: var(--gray-27);
   padding: 9px 10px;
   min-width: 0;
   font: inherit;
@@ -91,7 +91,7 @@
   resize: vertical;
 }
 .review-workspace input[readonly] {
-  color: #aaa4a0;
+  color: var(--gray-22);
 }
 .review-wide {
   width: 100%;
@@ -103,14 +103,14 @@
   flex-direction: column;
   gap: 12px;
   padding-bottom: 14px;
-  border-bottom: 1px solid #36312f;
+  border-bottom: 1px solid var(--gray-9);
 }
 .review-segments {
   display: grid;
   grid-template-columns: 1fr 1fr;
   padding: 3px;
-  background: #171716;
-  border: 1px solid #36312f;
+  background: var(--gray-3);
+  border: 1px solid var(--gray-9);
   border-radius: 8px;
   gap: 3px;
 }
@@ -119,8 +119,8 @@
   background: transparent;
 }
 .review-segments button[aria-pressed="true"] {
-  background: #3b3431;
-  color: #fff;
+  background: var(--gray-9);
+  color: var(--white);
 }
 .review-time-fields {
   display: grid;
@@ -131,15 +131,15 @@
 .review-error {
   padding: 10px 11px;
   border-radius: 7px;
-  background: #302b25;
-  color: #e4cba7;
+  background: var(--gray-7);
+  color: color-mix(in oklab, var(--orange) 60%, var(--gray-28));
   font-size: 11px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .review-error {
-  background: #382522;
-  color: #ffb5ac;
+  background: color-mix(in oklab, var(--accent) 15%, var(--gray-2));
+  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
 }
 .review-instruction {
   white-space: pre-wrap;
@@ -148,7 +148,7 @@
 }
 .review-text-button {
   align-self: flex-start;
-  color: #e5b4ad !important;
+  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28)) !important;
   border: 0 !important;
   background: transparent !important;
   padding-left: 0 !important;
@@ -157,7 +157,7 @@
   width: 100%;
   height: 80px;
   object-fit: contain;
-  background: #171716;
+  background: var(--gray-3);
   border-radius: 6px;
 }
 .review-notes {
@@ -170,17 +170,17 @@
   align-items: flex-start;
   gap: 7px;
   padding: 8px;
-  background: #242221;
-  border: 1px solid #3b3532;
+  background: var(--gray-5);
+  border: 1px solid var(--gray-9);
   border-radius: 9px;
 }
 .review-card.active {
-  border-color: #c76e63;
+  border-color: var(--accent);
 }
 .review-card > input {
   flex: 0 0 14px;
   margin: 7px 0 0;
-  accent-color: #ed756b;
+  accent-color: color-mix(in oklab, var(--accent) 90%, var(--gray-28));
 }
 .review-card > button {
   display: flex !important;
@@ -196,7 +196,7 @@
   width: 60px;
   height: 42px;
   object-fit: contain;
-  background: #141413;
+  background: var(--gray-2);
   border-radius: 4px;
 }
 .review-card > button > span {
@@ -216,11 +216,11 @@
   overflow-wrap: anywhere;
 }
 .review-card small {
-  color: #b5aaa5;
+  color: var(--gray-23);
   font-size: 10px;
 }
 .review-status {
-  color: #efac9f;
+  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
   font-size: 11px;
 }
 .review-compare,
@@ -238,14 +238,14 @@
   flex-direction: column;
   padding: 5px !important;
   gap: 6px;
-  border: 1px solid #403935;
+  border: 1px solid var(--gray-10);
 }
 .review-compare img,
 .review-packet-images img {
   width: 100%;
   height: 70px;
   object-fit: contain;
-  background: #171615;
+  background: var(--gray-3);
 }
 .review-packet-images img {
   height: 45px;
@@ -256,13 +256,13 @@
 }
 .review-legacy article {
   padding: 10px 0;
-  border-bottom: 1px solid #39332f;
+  border-bottom: 1px solid var(--gray-9);
 }
 .review-legacy p {
   margin: 6px 0;
 }
 .review-legacy small {
-  color: #aaa4a0;
+  color: var(--gray-22);
 }
 .review-workspace summary {
   cursor: pointer;
@@ -276,7 +276,7 @@
   position: absolute;
   inset: 0;
   z-index: 90;
-  background: #171716;
+  background: var(--gray-3);
 }
 .review-frozen {
   position: absolute;
@@ -295,22 +295,22 @@
   outline: none;
 }
 .review-drawing:focus-visible {
-  outline: 2px solid #ed756b;
+  outline: 2px solid color-mix(in oklab, var(--accent) 90%, var(--gray-28));
   outline-offset: 4px;
 }
 .review-drawing.tool-select {
   cursor: default;
 }
 .review-drawing .selected-mark {
-  filter: drop-shadow(0 0 2px #fff);
+  filter: drop-shadow(0 0 2px var(--white));
 }
 /* Sits in the viewer's top bar, outside the picture, so it never covers or enters evidence. */
 .review-frame-label {
   margin-left: 10px;
   font-size: 10px;
-  background: #25211f;
-  color: #e6d4cb;
-  border: 1px solid #51413a;
+  background: var(--gray-5);
+  color: var(--gray-26);
+  border: 1px solid color-mix(in oklab, var(--accent) 15%, var(--gray-8));
   border-radius: 5px;
   padding: 4px 7px;
   pointer-events: none;
@@ -327,10 +327,10 @@
   width: max-content;
   max-width: calc(100% - 16px);
   padding: 6px;
-  background: #292625;
-  border: 1px solid #514641;
+  background: var(--gray-6);
+  border: 1px solid var(--gray-13);
   border-radius: 12px;
-  box-shadow: 0 6px 20px #0008;
+  box-shadow: 0 6px 20px var(--black-a53);
 }
 .review-draw-toolbar > button,
 .review-draw-toolbar > details > summary {
@@ -343,24 +343,24 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #d6cec9;
+  color: var(--gray-25);
   box-sizing: border-box;
   cursor: pointer;
 }
 .review-draw-toolbar > button:hover,
 .review-draw-toolbar > details > summary:hover {
-  background: #443b36;
+  background: var(--gray-11);
 }
 .review-draw-toolbar > button[aria-pressed="true"] {
-  background: #ed756b;
-  color: #251715;
+  background: color-mix(in oklab, var(--accent) 90%, var(--gray-28));
+  color: var(--gray-4);
 }
 .review-draw-toolbar > button:disabled {
   opacity: 0.35;
 }
 .review-draw-toolbar > button.review-drag {
   cursor: grab;
-  color: #a99b93;
+  color: var(--gray-22);
   touch-action: none;
 }
 .review-draw-toolbar > input[type="color"] {
@@ -375,9 +375,9 @@
   width: 40px;
   height: 30px;
   padding: 2px;
-  background: #201e1c;
-  color: #ddd2ca;
-  border: 1px solid #514641;
+  background: var(--gray-4);
+  color: var(--gray-26);
+  border: 1px solid var(--gray-13);
   border-radius: 5px;
   font-size: 10px;
 }
@@ -399,21 +399,21 @@
   gap: 4px;
   padding: 6px;
   border-radius: 8px;
-  background: #292625;
-  border: 1px solid #514641;
+  background: var(--gray-6);
+  border: 1px solid var(--gray-13);
   width: 175px;
-  box-shadow: 0 4px 12px #0007;
+  box-shadow: 0 4px 12px var(--black-a47);
 }
 .review-tool-menu button {
   padding: 8px !important;
   text-align: left;
   border: 0;
   font-size: 11px;
-  background: #292625;
+  background: var(--gray-6);
   white-space: normal;
 }
 .review-tool-menu button:hover {
-  background: #443b36;
+  background: var(--gray-11);
 }
 .stage.review-capturing [data-review-ui],
 .stage.review-capturing .resize-handle,
@@ -428,15 +428,15 @@
   z-index: 1000;
   display: grid;
   place-items: center;
-  background: #101010e8;
+  background: var(--black-a87);
 }
 .review-lightbox > div {
   max-width: 88vw;
   max-height: 90vh;
   padding: 16px;
   border-radius: 12px;
-  background: #252220;
-  border: 1px solid #514641;
+  background: var(--gray-5);
+  border: 1px solid var(--gray-13);
 }
 .review-lightbox img {
   display: block;
@@ -456,8 +456,8 @@
   height: 12px !important;
   min-height: 0 !important;
   padding: 0 !important;
-  background: #ed756b !important;
-  border: 2px solid #211d1b !important;
+  background: color-mix(in oklab, var(--accent) 90%, var(--gray-28)) !important;
+  border: 2px solid var(--gray-4) !important;
   border-radius: 50% !important;
   transform: translateX(-50%);
   cursor: pointer;
@@ -467,21 +467,21 @@
   padding-bottom: var(--review-toolbar-space, 78px);
 }
 .editor-theme .review-draw-toolbar > button[aria-pressed="true"] {
-  background: #ed756b;
-  color: #251715;
+  background: color-mix(in oklab, var(--accent) 90%, var(--gray-28));
+  color: var(--gray-4);
 }
 .editor-theme .review-draw-toolbar > select {
   width: 48px;
   padding: 2px;
-  background: #201e1c;
+  background: var(--gray-4);
 }
 .review-save-actions {
   position: sticky;
   bottom: 0;
-  background: #242424;
+  background: var(--gray-5);
   padding: 10px 0;
   z-index: 2;
-  border-top: 1px solid #3b3532;
+  border-top: 1px solid var(--gray-9);
 }
 
 fieldset.review-composer {
@@ -489,22 +489,22 @@ fieldset.review-composer {
   padding: 0 0 14px;
   min-width: 0;
   border: 0;
-  border-bottom: 1px solid #36312f;
+  border-bottom: 1px solid var(--gray-9);
 }
 
 /* To do / Working / Ready for you / Done */
 .review-board-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
 .review-board-tabs button { padding: 3px 8px !important; font-size: 11px; border-radius: 6px; }
-.review-board-tabs button.active { background: #3a3a3a !important; color: #fff; }
-.review-show-done { align-self: flex-start; padding: 0 !important; border: 0 !important; background: none !important; color: #aaa4a0; font-size: 11px; }
+.review-board-tabs button.active { background: var(--gray-10) !important; color: var(--white); }
+.review-show-done { align-self: flex-start; padding: 0 !important; border: 0 !important; background: none !important; color: var(--gray-22); font-size: 11px; }
 .review-list-heading button { flex: 1; font-size: 11.5px; }
 .review-card-spacer { flex: 0 0 14px; }
 .review-card-action { flex: none; align-self: center; padding: 3px 8px !important; font-size: 11px; }
-.review-board.working { color: #5ad18a; }
-.review-board.ready { color: #6fa8f0; }
-.review-board.done { color: #8f8f8f; }
-.board-todo .review-board { color: #b5aaa5; }
+.review-board.working { color: var(--success); }
+.review-board.ready { color: var(--info); }
+.review-board.done { color: var(--gray-20); }
+.board-todo .review-board { color: var(--gray-23); }
 .review-card small.review-board:has(+ .review-stale) { margin-bottom: 0; }
-.review-stale { color: #e8c24a !important; }
+.review-stale { color: var(--warning) !important; }
 .board-done { opacity: .8; }
-.review-board.blocked { color: #f3867d !important; }
+.review-board.blocked { color: color-mix(in oklab, var(--accent) 75%, var(--gray-28)) !important; }

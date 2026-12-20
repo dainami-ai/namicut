@@ -33,7 +33,7 @@
   gap: 6px;
   margin-top: 10px;
   font-size: 11px;
-  color: #c5c5ce;
+  color: var(--gray-25);
 }
 .zoom-panel .zoom-stack .choice-tabs.compact {
   display: grid;
@@ -67,7 +67,7 @@
   flex: 0 0 34px;
   text-align: right;
   font-size: 11px;
-  color: #c5c5ce;
+  color: var(--gray-25);
   font-variant-numeric: tabular-nums;
 }
 .zoom-panel .control-row input[type="checkbox"] {
@@ -89,24 +89,24 @@
   border-radius: 4px;
   font-size: 10px;
   font-weight: 500;
-  color: #c5c5ce;
-  background: #2c2c30;
+  color: var(--gray-25);
+  background: var(--gray-7);
 }
 .zoom-badge.auto {
-  color: #d6ccff;
-  background: #3a3160;
+  color: #d0c4ff;
+  background: #40346d;
 }
 .zoom-panel .layout-group-actions .danger:not(:disabled) {
-  color: #f08b7b !important;
+  color: color-mix(in oklab, var(--accent) 75%, var(--gray-28)) !important;
 }
 .zoom-panel .zoom-warning {
   display: flex;
   gap: 8px;
   font-size: 11px;
   line-height: 1.5;
-  color: #f3dcc0;
-  background: #3a2c1b;
-  border: 1px solid #6e5232;
+  color: color-mix(in oklab, var(--orange) 15%, var(--gray-28));
+  background: var(--gray-8);
+  border: 1px solid color-mix(in oklab, var(--orange) 45%, var(--gray-2));
   border-radius: 6px;
   padding: 8px 10px;
   margin: 0 0 4px;
@@ -131,10 +131,10 @@
 
 /* Zoom lane: the Layout lane's container and track, purple blocks. */
 .editor-theme .timeline-viewport .timeline-zoom-scroll {
-  border-top-color: #2f2a45;
+  border-top-color: color-mix(in oklab, var(--violet) 15%, var(--gray-2));
 }
 .editor-theme .timeline-zoom-scroll .track-label {
-  color: #c4b9ff;
+  color: #cac1fe;
 }
 .editor-theme .timeline-zoom-scroll .timeline-clip.zoom-clip {
   display: flex;
@@ -175,7 +175,7 @@
   bottom: 6px;
   width: 3px;
   border-radius: 2px;
-  background: #ffffffb0;
+  background: var(--white-a70);
 }
 .editor-theme .timeline-zoom-scroll .zoom-clip .trim.left::after {
   left: 3px;
@@ -193,8 +193,8 @@
   padding-left: 6px;
   overflow: hidden;
   white-space: nowrap;
-  background: repeating-linear-gradient(115deg, #ffffff26 0 4px, transparent 4px 9px);
-  border-left: 1px dashed #ffffffa0;
+  background: repeating-linear-gradient(115deg, var(--white-a14) 0 4px, transparent 4px 9px);
+  border-left: 1px dashed var(--white-a70);
   pointer-events: none;
 }
 .zoom-hold b {
@@ -210,10 +210,10 @@
   padding: 0 10px;
   font-size: 10px;
   white-space: nowrap;
-  color: #a99ee6;
-  border: 1px dashed #4b4277;
+  color: #b0a1f8;
+  border: 1px dashed #514586;
   border-radius: 7px;
-  background: #1c1a26;
+  background: var(--gray-4);
   pointer-events: none;
 }
 

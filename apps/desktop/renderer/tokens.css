@@ -1,0 +1,103 @@
+/* NamiCut colours. The whole app takes its colours from this file.
+   Change the look here: the grey ramp, the accent and the status colours.
+   Other CSS files use these names only; `npm run check` rejects raw colours elsewhere.
+   Timeline lane colours and platform logo colours stay in their own rules, unchanged. */
+:root {
+  /* Neutral greys, darkest to lightest. No warm or cool tint. */
+  --gray-0: #000000;
+  --gray-1: #0c0c0c;
+  --gray-2: #101010;
+  --gray-3: #121212;
+  --gray-4: #141414;
+  --gray-5: #171717;
+  --gray-6: #1a1a1a;
+  --gray-7: #1d1d1d;
+  --gray-8: #202020;
+  --gray-9: #222222;
+  --gray-10: #262626;
+  --gray-11: #292929;
+  --gray-12: #2d2d2d;
+  --gray-13: #333333;
+  --gray-14: #3a3a3a;
+  --gray-15: #444444;
+  --gray-16: #505050;
+  --gray-17: #666666;
+  --gray-18: #727272;
+  --gray-19: #7a7a7a;
+  --gray-20: #808080;
+  --gray-21: #8c8c8c;
+  --gray-22: #989898;
+  --gray-23: #a4a4a4;
+  --gray-24: #b0b0b0;
+  --gray-25: #bcbcbc;
+  --gray-26: #c8c8c8;
+  --gray-27: #d4d4d4;
+  --gray-28: #dedede;
+  --gray-29: #e4e4e4;
+  --gray-30: #eeeeee;
+  --gray-31: #f8f8f8;
+  --gray-32: #ffffff;
+  --white: #ffffff;
+
+  /* Roles. Prefer these names in new CSS. */
+  --color-bg: var(--gray-2);
+  --color-raised: var(--gray-4);
+  --color-panel: var(--gray-5);
+  --color-menu: var(--gray-7);
+  --color-field: var(--gray-9);
+  --color-hover: var(--gray-11);
+  --color-border: var(--gray-12);
+  --color-border-strong: var(--gray-13);
+  --color-text-off: var(--gray-17);
+  --color-text-3: var(--gray-20);
+  --color-text-2: var(--gray-24);
+  --color-text: var(--gray-29);
+
+  /* Accent and status colours. Tints are mixed from these, so changing one updates every tint. */
+  --accent: #fe5444;
+  --orange: #feb572;
+  --warning: #f5c716;
+  --success: #3ddc86;
+  --info: #6faefe;
+  --violet: #9383c3;
+
+  /* See-through white and black, for hovers, lines and shadows. */
+  --white-a2: rgb(255 255 255 / 2%);
+  --white-a3: rgb(255 255 255 / 3%);
+  --white-a4: rgb(255 255 255 / 4%);
+  --white-a5: rgb(255 255 255 / 5%);
+  --white-a6: rgb(255 255 255 / 6%);
+  --white-a7: rgb(255 255 255 / 7%);
+  --white-a8: rgb(255 255 255 / 8%);
+  --white-a9: rgb(255 255 255 / 9%);
+  --white-a10: rgb(255 255 255 / 10%);
+  --white-a12: rgb(255 255 255 / 12%);
+  --white-a14: rgb(255 255 255 / 14%);
+  --white-a16: rgb(255 255 255 / 16%);
+  --white-a20: rgb(255 255 255 / 20%);
+  --white-a25: rgb(255 255 255 / 25%);
+  --white-a33: rgb(255 255 255 / 33%);
+  --white-a40: rgb(255 255 255 / 40%);
+  --white-a55: rgb(255 255 255 / 55%);
+  --white-a70: rgb(255 255 255 / 70%);
+  --white-a90: rgb(255 255 255 / 90%);
+  --black-a8: rgb(0 0 0 / 8%);
+  --black-a15: rgb(0 0 0 / 15%);
+  --black-a20: rgb(0 0 0 / 20%);
+  --black-a25: rgb(0 0 0 / 25%);
+  --black-a33: rgb(0 0 0 / 33%);
+  --black-a40: rgb(0 0 0 / 40%);
+  --black-a47: rgb(0 0 0 / 47%);
+  --black-a53: rgb(0 0 0 / 53%);
+  --black-a60: rgb(0 0 0 / 60%);
+  --black-a67: rgb(0 0 0 / 67%);
+  --black-a73: rgb(0 0 0 / 73%);
+  --black-a80: rgb(0 0 0 / 80%);
+  --black-a87: rgb(0 0 0 / 87%);
+
+  /* See-through fills for hover and selected states. */
+  --fill-hover: var(--white-a6);
+  --fill-pressed: var(--white-a10);
+  --fill-selected: color-mix(in srgb, var(--accent) 14%, transparent);
+  --border-selected: color-mix(in srgb, var(--accent) 45%, transparent);
+}

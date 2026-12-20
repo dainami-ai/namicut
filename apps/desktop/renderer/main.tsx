@@ -1,3 +1,4 @@
+import "./tokens.css";
 import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
 import {motionSourceKey} from "../../../packages/project-core/index";

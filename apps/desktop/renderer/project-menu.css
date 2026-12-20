@@ -6,10 +6,10 @@
   flex-direction: column;
   width: max-content;
   padding: 4px;
-  background: #2a2a2a;
-  border: 1px solid #414141;
+  background: var(--gray-7);
+  border: 1px solid var(--gray-12);
   border-radius: 9px;
-  box-shadow: 0 14px 40px #0009;
+  box-shadow: 0 14px 40px var(--black-a60);
   -webkit-app-region: no-drag;
 }
 .project-menu button {
@@ -24,7 +24,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #ddd;
+  color: var(--gray-26);
   font: inherit;
   font-size: 12.5px;
   line-height: 1;
@@ -35,41 +35,41 @@
 }
 .project-menu button:hover:not(:disabled),
 .project-menu button:focus-visible {
-  background: #ffffff12;
+  background: var(--white-a7);
   outline: none;
 }
 .project-menu button:disabled { opacity: 0.45; }
-.project-menu .action-icon { flex: none; width: 16px; color: #a6a6a6; }
+.project-menu .action-icon { flex: none; width: 16px; color: var(--gray-22); }
 .project-menu .danger,
-.project-menu .danger .action-icon { color: #ff8a80; }
-.project-menu hr { border: 0; border-top: 1px solid #ffffff14; margin: 4px 6px; }
+.project-menu .danger .action-icon { color: color-mix(in oklab, var(--accent) 65%, var(--gray-28)); }
+.project-menu hr { border: 0; border-top: 1px solid var(--white-a8); margin: 4px 6px; }
 .project-menu-tip { display: block; }
-.project-menu-label { padding: 6px 14px 4px 8px; font-size: 11px; color: #8a8a8a; white-space: nowrap; }
+.project-menu-label { padding: 6px 14px 4px 8px; font-size: 11px; color: var(--gray-20); white-space: nowrap; }
 
 .trash-backdrop { z-index: 500; }
 .trash-dialog {
   width: 400px;
   max-width: calc(100vw - 32px);
   padding: 20px 22px;
-  background: #232323;
-  border: 1px solid #414141;
+  background: var(--gray-5);
+  border: 1px solid var(--gray-12);
   border-radius: 14px;
-  box-shadow: 0 28px 90px #0008;
-  color: #eee;
+  box-shadow: 0 28px 90px var(--black-a53);
+  color: var(--gray-28);
 }
 .trash-dialog h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.trash-dialog p { margin: 0 0 6px; font-size: 12px; line-height: 1.5; color: #aaa; }
+.trash-dialog p { margin: 0 0 6px; font-size: 12px; line-height: 1.5; color: var(--gray-23); }
 .trash-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .trash-actions button {
   height: 32px;
   margin: 0;
   padding: 0 14px;
-  border: 1px solid #414141;
+  border: 1px solid var(--gray-12);
   border-radius: 7px;
-  background: #2d2d2d;
-  color: #eee;
+  background: var(--gray-8);
+  color: var(--gray-28);
   font: inherit;
   font-size: 12px;
   width: auto; /* the app-wide .danger rule is full width */
 }
-.trash-actions button.danger { background: #c9524a; border-color: #c9524a; color: #fff; }
+.trash-actions button.danger { background: var(--accent); border-color: var(--accent); color: var(--white); }
