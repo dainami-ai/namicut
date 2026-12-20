@@ -255,3 +255,55 @@ test("required copies play in Full and never put the unplayable original on top"
   s.setPreviewQuality("fast");
   s.setPreviewRows([]);
 });
+
+test("seeking promotes visible work, required copies stay first and indexing can resume after drain", async () => {
+  for (const required of [false, true]) {
+    const { dir, p, files } = fixture();
+    const first = apply(p, { type: "insert", assetId: "screen", start: 0 }, p.revision);
+    const both = apply(first, { type: "insert", assetId: "camera", start: ticks(20) }, first.revision);
+    const { jobs, encode } = fakeEncoder();
+    const q = fast(new PreviewCopies(encode, async f => path.basename(f), async () => "h264"));
+    const holds: boolean[] = [];
+    q.onChange = () => holds.push(q.hasWork);
+    q.pause("export", true);
+    q.sync(both, dir, async id => files[id]);
+    if (required) q.require("screen");
+    q.prioritize(ticks(23));
+    assert.equal(holds.at(-1), true);
+    assert.equal(jobs.length, 0);
+    q.pause("export", false);
+    await settle(q);
+    assert.deepEqual(jobs.map(j => j.assetId), required ? ["screen", "camera"] : ["camera", "screen"]);
+    assert.equal(holds.at(-1), false);
+    assert.ok(holds.slice(0, -1).every(Boolean));
+  }
+});
+
+test("probe reads are bounded and late results cannot select a fallback in the next project", async () => {
+  const { dir, p, files } = fixture();
+  let project = p;
+  for (const [i, assetId] of ["screen", "camera", "render"].entries())
+    project = apply(project, { type: "insert", assetId, start: ticks(20 * i) }, project.revision);
+  const pending: ((value: string) => void)[] = [];
+  const seen: string[] = [];
+  const q = new PreviewCopies(fakeEncoder().encode, undefined, async f => {
+    seen.push(f);
+    return new Promise<string>(res => pending.push(res));
+  });
+  const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+  q.sync(project, dir, async id => files[id]);
+  q.sync(project, dir, async id => files[id]);
+  await tick();
+  assert.deepEqual(seen, [files.screen, files.camera]);
+  q.sync(project, dir + "-other", async id => "new-" + id);
+  pending.splice(0).forEach(done => done("prores"));
+  await tick();
+  assert.equal(q.mustCopy("screen"), false);
+  assert.deepEqual(seen.slice(2), ["new-screen", "new-camera"]);
+  pending.splice(0).forEach(done => done("h264"));
+  await tick();
+  pending.splice(0).forEach(done => done("h264"));
+  await tick();
+  assert.equal(seen[4], "new-render");
+  assert.equal(q.jobsStarted, 0);
+});

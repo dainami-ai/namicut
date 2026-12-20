@@ -187,3 +187,18 @@ test("stopping an indexer cancels its queue and blocks late work", async t => {
   ix.pause(false);
   assert.deepEqual(ix.status("p"), []);
 });
+
+test("source indexer waits for preview, playback and export to all release it", async (t) => {
+  const dir = await folder(t);
+  const ix = new SourceIndexer({ ffmpeg: binary("ffmpeg"), text: fakeText().make });
+  ix.pause(true, "preview");
+  ix.pause(true);
+  ix.pause(true, "export");
+  ix.enqueue({ projectId: "p", directory: dir, asset: asset("clip1"), file: path.join(dir, "missing.mp4") });
+  ix.pause(false, "preview");
+  ix.pause(false);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(ix.status("p")[0].state, "queued");
+  ix.pause(false, "export");
+  assert.equal((await waitFor(ix, "p", "clip1", ["failed"])).state, "failed");
+});

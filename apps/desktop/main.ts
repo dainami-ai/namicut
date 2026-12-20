@@ -587,6 +587,8 @@ function previewRows(s: ProjectStore = store) {
 }
 let previewEmit: ReturnType<typeof setTimeout> | undefined;
 previews.onChange = () => {
+  // Suspend scene extraction before the preview worker opens its input.
+  indexer.pause(previews.hasWork, "preview");
   // Progress comes often; the screen needs it a few times a second at most.
   if (previewEmit) return;
   previewEmit = setTimeout(() => { previewEmit = undefined; emit({ type: "previews", previews: previewRows(), paused: previews.isPaused }); }, 250);
@@ -763,7 +765,14 @@ function showExportActivity() {
   exportStages.clear();
   for (const j of jobs) exportStages.set(j.id, j.stage);
 }
-exportJobs.onChange = () => { updates.refresh(); previews.pause("export", exportJobs.hasActive()); emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
+exportJobs.onChange = () => {
+  updates.refresh();
+  const active = exportJobs.hasActive();
+  indexer.pause(active, "export");
+  previews.pause("export", active);
+  emit({ type: "exportJobs", jobs: exportJobs.list(store.root) });
+  showExportActivity();
+};
 function state(s: ProjectStore = store) {
   // Opening, showing or importing can change the shown project's heavy videos; this check is cheap otherwise.
   syncPreviews();
@@ -2176,6 +2185,7 @@ async function dispatch(
     }
     case "previewSeeking":
       if (agent) throw new Error("Preview is controlled in the app");
+      if (a.projectId === store.project?.id) previews.prioritize(a.time);
       if (seekTimer) clearTimeout(seekTimer);
       else {
         previews.pause("playing", true);

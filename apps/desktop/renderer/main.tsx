@@ -1368,7 +1368,7 @@ function App() {
     const stamp = performance.now();
     if (stamp - lastSeekNotice.current > 150) {
       lastSeekNotice.current = stamp;
-      void window.nami.call("previewSeeking", {}).catch(() => {});
+      void window.nami.call("previewSeeking", { projectId: p?.id, time: t }).catch(() => {});
     }
   });
   // Copies switch in only while paused; copy-making waits while the preview plays.

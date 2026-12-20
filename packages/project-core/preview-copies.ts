@@ -5,7 +5,7 @@ import { promises as fs } from "node:fs";
 import { setPriority } from "node:os";
 import path from "node:path";
 import { binary, run } from "./store";
-import { uid, type Asset, type Project } from "./index";
+import { activeClips, uid, type Asset, type Project } from "./index";
 
 /**
  * Preview copies: a light H.264 copy of each video bigger than 1080p, made in the background, one at a time.
@@ -166,23 +166,33 @@ export class PreviewCopies {
   /** Video codec per asset id, probed once in the background (decides copies for unplayable codecs). */
   codecs = new Map<string, string>();
   private probing = new Set<string>();
+  private pendingProbes: string[] = [];
+  private probeCount = 0;
+  private playhead = 0;
   private last?: { project: Project | null | undefined; directory: string; resolve: (assetId: string) => Promise<string> };
   onChange?: () => void;
   constructor(private encode: PreviewEncoder = ffmpegEncoder, private key: (file: string) => Promise<string> = previewKey, private codecOf: (file: string) => Promise<string> = videoCodec) {}
 
   /** Call on every project change. Cheap unless the project or its heavy videos changed. */
   sync(project: Project | null | undefined, directory: string, resolve: (assetId: string) => Promise<string>) {
-    this.last = { project, directory, resolve };
-    this.probe(project, resolve);
-    const heavy = this.wanted(project);
-    const signature = `${directory}\n${heavy.map(a => `${a.id}:${a.path}:${a.linked?.hash || ""}`).join("\n")}`;
-    if (signature === this.signature) return;
     if (directory !== this.directory) {
       this.stop();
       this.status.clear();
       this.ready.clear();
+      this.codecs.clear();
+      this.required.clear();
+      this.playhead = 0;
       this.directory = directory;
     }
+    this.last = { project, directory, resolve };
+    const placed = firstUses(project);
+    this.pendingProbes = (project?.assets ?? [])
+      .filter(a => a.kind === "video" && placed.has(a.id) && !this.codecs.has(a.id) && !this.probing.has(a.id))
+      .map(a => a.id).sort((a, b) => placed.get(a)! - placed.get(b)!);
+    this.probe();
+    const heavy = this.wanted(project);
+    const signature = `${directory}\n${heavy.map(a => `${a.id}:${a.path}:${a.linked?.hash || ""}`).join("\n")}`;
+    if (signature === this.signature) return;
     this.signature = signature;
     const ids = new Set(heavy.map(a => a.id));
     for (const id of [...this.status.keys()]) if (!ids.has(id)) { this.status.delete(id); this.ready.delete(id); }
@@ -191,6 +201,7 @@ export class PreviewCopies {
     const first = heavy.find(a => this.mustCopy(a.id) && this.status.get(a.id)?.state !== "ready");
     if (first && this.current && !this.current.stopped && this.current.assetId !== first.id && !this.mustCopy(this.current.assetId)) this.stopCurrent();
     this.queue = heavy.filter(a => this.status.get(a.id)?.state !== "ready" && (this.current?.assetId !== a.id || this.current.stopped)).map(a => ({ asset: a, resolve: () => resolve(a.id) }));
+    this.prioritize(this.playhead);
     for (const q of this.queue) if (!this.status.has(q.asset.id) || this.status.get(q.asset.id)!.state === "failed") this.status.set(q.asset.id, { state: "waiting", progress: 0 });
     this.changed();
     void this.pump();
@@ -214,20 +225,42 @@ export class PreviewCopies {
     this.signature = "";
     if (this.last) this.sync(this.last.project, this.last.directory, this.last.resolve);
   }
-  /** Learns the codec of each placed video once; a newly found unplayable one starts its copy. */
-  private probe(project: Project | null | undefined, resolve: (assetId: string) => Promise<string>) {
-    for (const a of project?.assets ?? []) {
-      if (a.kind !== "video" || this.codecs.has(a.id) || this.probing.has(a.id) || !project!.clips.some((c) => c.assetId === a.id)) continue;
-      this.probing.add(a.id);
-      void resolve(a.id).then((f) => this.codecOf(f), () => "").then((codec) => {
-        this.probing.delete(a.id);
-        this.codecs.set(a.id, codec);
-        if (codec && !PLAYABLE_CODECS.has(codec) && this.last) {
-          this.signature = "";
-          this.sync(this.last.project, this.last.directory, this.last.resolve);
+  /** Keep the current encode. Move visible footage ahead of other waiting work,
+   * without delaying a required decoder fallback behind an optional copy. */
+  prioritize(time: number) {
+    const project = this.last?.project;
+    if (!project || !Number.isFinite(time) || time < 0) return;
+    this.playhead = time;
+    if (this.queue.length < 2 && this.pendingProbes.length < 2) return;
+    const visible = new Set(activeClips(project, time).map(c => c.assetId));
+    const score = (id: string) => 2 * Number(this.mustCopy(id)) + Number(visible.has(id));
+    this.queue.sort((a, b) => score(b.asset.id) - score(a.asset.id));
+    this.pendingProbes.sort((a, b) => score(b) - score(a));
+  }
+  /** Bound simultaneous ffprobe reads, including across project switches. */
+  private probe() {
+    while (this.last && this.pendingProbes.length && this.probeCount < 2) {
+      const id = this.pendingProbes.shift()!;
+      const { resolve } = this.last;
+      const generation = this.generation;
+      this.probing.add(id);
+      this.probeCount++;
+      void resolve(id).then(f => this.codecOf(f)).catch(() => "").then(codec => {
+        this.probeCount--;
+        if (generation === this.generation) {
+          this.probing.delete(id);
+          this.codecs.set(id, codec);
+          if (codec && !PLAYABLE_CODECS.has(codec) && this.last) {
+            this.signature = "";
+            this.sync(this.last.project, this.last.directory, this.last.resolve);
+          }
         }
+        this.probe();
       });
     }
+  }
+  get hasWork() {
+    return this.running || this.queue.length > 0;
   }
   /** Fast on: copy work may run (call sync next). Off (Full): the running copy is stopped and thrown away. */
   setEnabled(on: boolean) {
@@ -284,6 +317,8 @@ export class PreviewCopies {
   private generation = 0;
   stop() {
     this.generation++;
+    this.pendingProbes = [];
+    this.probing.clear();
     this.queue = [];
     this.stopCurrent();
   }
@@ -298,7 +333,7 @@ export class PreviewCopies {
     this.onChange?.();
   }
   private async pump() {
-    if (this.running) return;
+    if (this.running || !this.queue.length) return;
     this.running = true;
     try {
       while (this.queue.length && !this.pausedFor(this.queue[0].asset.id)) {
@@ -308,6 +343,7 @@ export class PreviewCopies {
       }
     } finally {
       this.running = false;
+      this.changed();
     }
   }
   private async make(asset: Asset, resolve: () => Promise<string>, directory: string) {
@@ -367,8 +403,7 @@ export class PreviewCopies {
 
 /** Heavy videos used on the timeline, in the order they first play. Library files not placed get no copy. */
 export function heavyAssets(project: Project, codecs?: Map<string, string>, required?: Set<string>): Asset[] {
-  const first = new Map<string, number>();
-  for (const c of project.clips) if (c.assetId) first.set(c.assetId, Math.min(first.get(c.assetId) ?? Infinity, c.start));
+  const first = firstUses(project);
   return project.assets.filter(a => (needsPreviewCopy(a, codecs?.get(a.id)) || (a.kind === "video" && !!required?.has(a.id))) && first.has(a.id)).sort((a, b) => first.get(a.id)! - first.get(b.id)!);
 }
 
@@ -387,4 +422,10 @@ async function folderBytes(folder: string) {
   } catch {
     return 0;
   }
+}
+
+function firstUses(project?: Project | null) {
+  const first = new Map<string, number>();
+  for (const c of project?.clips ?? []) if (c.assetId) first.set(c.assetId, Math.min(first.get(c.assetId) ?? Infinity, c.start));
+  return first;
 }
