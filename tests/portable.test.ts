@@ -13,3 +13,4 @@ import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
 import "./check-ui.test";
+import "./lane-order.test";
