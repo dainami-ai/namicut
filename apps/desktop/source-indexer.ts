@@ -303,7 +303,7 @@ function extract(owned: (child: ReturnType<typeof backgroundProcess>) => void, f
   return new Promise<void>((resolve, reject) => {
     signal.throwIfAborted();
     const child = backgroundProcess(ffmpeg, [
-      "-nostdin", "-hide_banner", "-v", "info", "-hwaccel", "videotoolbox", "-i", file,
+      "-nostdin", "-hide_banner", "-v", "info", ...(process.platform === "darwin" ? ["-hwaccel", "videotoolbox"] : []), "-i", file,
       "-map", "0:v:0", "-an", "-sn", "-vf", SELECT, "-fps_mode", "vfr", "-q:v", "2", path.join(out, "%06d.jpg"),
     ], path.dirname(out));
     owned(child);

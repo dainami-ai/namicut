@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileHash } from "../project-core/linked-media";
 import { readDelivery, recordExport } from "../project-core/delivery";
-import { atomic } from "../project-core/store";
+import { atomic, projectRelative } from "../project-core/store";
 import { finishRetirement, retireCancelled } from "./retire";
 import { uid } from "../project-core";
 import {
@@ -74,7 +74,7 @@ export class ExportJobs {
             if (
               !delivery.exports.some(
                 (item) =>
-                  item.path === path.relative(j.projectDirectory, receipt.file),
+                  item.path === projectRelative(j.projectDirectory, receipt.file),
               )
             )
               delivery = await recordExport(j.projectDirectory, receipt.record);

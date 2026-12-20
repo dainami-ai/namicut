@@ -8,6 +8,7 @@ import { addStylePref, readStylePrefs, styleIdForPin } from "../../packages/moti
 import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
+import { configureMediaTools, resources } from "./resources";
 import { desktopExportRunner } from "../../packages/export/desktop-runner";
 import { planSnapshot } from "../../packages/export/snapshot";
 import { exportRange } from "../../packages/export/types";
@@ -171,6 +172,7 @@ import {
   atomic,
   binary,
   confined,
+  projectRelative,
   run,
   setNewProjectSetup,
 } from "../../packages/project-core/store";
@@ -204,6 +206,7 @@ app.setPath("userData", process.env.NAMI_USER_DATA
   ? path.resolve(process.env.NAMI_USER_DATA)
   : path.join(app.getPath("appData"), "Nami Editor"));
 app.setName("NamiCut");
+configureMediaTools();
 const instructionSavePlans = new Map<string, InstructionSavePlan>();
 const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
 const communityJobs = new Map<string, AbortController>();
@@ -487,7 +490,7 @@ const partsHelpers = new PartsHelpersService({
 const frames = new FrameService(
   process.execPath,
   path.join(__dirname, "frame-worker.cjs"),
-  app.isPackaged ? process.resourcesPath : "",
+  resources,
   path.join(app.getPath("userData"), "frames"),
 );
 /**
@@ -524,7 +527,7 @@ let capturing = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
-const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 ? 2 : 1);
+const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources),()=>totalmem()>=24*1024**3 ? 2 : 1);
 const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
 
 async function prepareDrag(key: string, source: DragSource) {
@@ -555,7 +558,7 @@ const updates = new Updates({
   version: app.getVersion(),
   feed: resolveFeed(typeof __NAMI_UPDATE_FEED__ === "undefined" ? null : __NAMI_UPDATE_FEED__, process.env.NAMI_UPDATE_FEED),
   settingsFile: path.join(app.getPath("userData"), "updates.json"),
-  supported: app.isPackaged,
+  supported: app.isPackaged && process.platform === "darwin",
   // Loaded on first check, not at launch.
   loadUpdater: () => require("electron-updater").autoUpdater,
   blocked: () => capturing ? "Finish the recording first." : exportJobs.hasActive() ? "Wait for exports to finish." : "",
@@ -888,7 +891,7 @@ async function dropEmptyDraft(projectId: string) {
     const folder = await trashableFolder(store.root, session.directory, projectId, await discoverLocations(store.root));
     store.forget(projectId);
     // Keep it out of the list (the registry still names it) unless the folder is put back.
-    await noteTrashed(store.root, projectId, path.relative(store.root, folder));
+    await noteTrashed(store.root, projectId, projectRelative(store.root, folder));
     await shell.trashItem(folder);
     store.onChange();
     return true;
@@ -1165,6 +1168,8 @@ async function dispatch(
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
+  if (process.platform !== "darwin" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
+    throw new Error("Recording currently requires macOS. You can import a video to edit it here.");
   switch (method) {
     case "reviewCapture": {
       if (agent) throw new Error("Use the review frame tool");
@@ -2108,7 +2113,7 @@ async function dispatch(
           const source = await store.assetPath(set.assets[format]);
           const destination = path.join(target, uid() + path.extname(source));
           await fs.copyFile(source, destination);
-          files[format] = path.relative(store.root, destination);
+          files[format] = projectRelative(store.root, destination);
         }
         if (
           store.project?.id !== projectId ||
@@ -2124,7 +2129,7 @@ async function dispatch(
         await confined(store.root, target);
         const destination = path.join(target, uid() + path.extname(source));
         await fs.copyFile(source, destination);
-        backgroundFile = path.relative(store.root, destination);
+        backgroundFile = projectRelative(store.root, destination);
       }
       try {
         rows = JSON.parse(await fs.readFile(file, "utf8"));
@@ -2545,7 +2550,7 @@ async function dispatch(
         const folder = await trashableFolder(store.root, dir, a.id, await discoverLocations(store.root));
         // The open project closes first (the app shows Home), then its folder goes to the Trash.
         store.forget(a.id);
-        await noteTrashed(store.root, a.id, path.relative(store.root, folder));
+        await noteTrashed(store.root, a.id, projectRelative(store.root, folder));
         await shell.trashItem(folder);
         store.onChange();
         return state(store);
@@ -3249,7 +3254,7 @@ async function dispatch(
         }
         const delivery = await readDelivery(j.projectDirectory),
           record = delivery.exports.find(
-            (r) => r.path === path.relative(j.projectDirectory, file),
+            (r) => r.path === projectRelative(j.projectDirectory, file),
           );
         if (record)
           await recordDeliveryCopy(j.projectDirectory, record.id, actual);
@@ -4023,9 +4028,11 @@ app.whenReady().then(async () => {
     minHeight: NORMAL_MINIMUM.h,
     title: "NamiCut",
     backgroundColor: "#202020",
-    titleBarStyle: "hiddenInset",
-    // Centred inside the top bar's window pill (renderer: .window-pill, 38 px tall, centred on 58 px).
-    trafficLightPosition: { x: 21, y: 22 },
+    // Other desktops need the native frame for minimize, maximize and close.
+    ...(process.platform === "darwin" ? {
+      titleBarStyle: "hiddenInset" as const,
+      trafficLightPosition: { x: 21, y: 22 },
+    } : {}),
     icon: path.join(app.getAppPath(), "build/icon.png"),
     webPreferences: {
       backgroundThrottling:false,
@@ -4129,6 +4136,7 @@ app.whenReady().then(async () => {
   // comes forward, and every few seconds while it is in front.
   let hostCheck: NodeJS.Timeout | null = null;
   win.on("focus", () => {
+    if (process.platform !== "darwin") return;
     void beside?.checkHost();
     if (!hostCheck) hostCheck = setInterval(() => { if (beside?.state) void beside.checkHost(); }, 4000);
   });

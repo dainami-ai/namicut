@@ -356,7 +356,10 @@ export class PreviewCopies {
     if (!this.current) return;
     this.current.stopped = true;
     if (this.current.job.stop) return this.current.job.stop();
-    try { this.current.job.child?.kill("SIGCONT"); this.current.job.child?.kill("SIGTERM"); } catch {}
+    try {
+      if (process.platform !== "win32") this.current.job.child?.kill("SIGCONT");
+      this.current.job.child?.kill("SIGTERM");
+    } catch {}
   }
   private changed() {
     this.onChange?.();
