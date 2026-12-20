@@ -185,7 +185,9 @@ export class WindowsRecorder extends EventEmitter {
     if (request.microphone) roles.add("microphone");
     if (request.systemAudio) roles.add("system");
     loopback = !!request.systemAudio;
-    this.stdin.once("finish", () => this.kill());
+    // Preview closes stdin with the stop command. Let the media window release
+    // its devices and meters before destroying it. stopPreview bounds this wait.
+    if (!preview) this.stdin.once("finish", () => this.kill());
     wc.once("render-process-gone", () => this.fail("Recorder closed unexpectedly"));
     wc.ipc.handle("recorder:write", async (e, role: Track, index: number, bytes: ArrayBuffer) => {
       if (preview || e.senderFrame !== wc.mainFrame || !roles.has(role) || index !== durations.length ||

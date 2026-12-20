@@ -1,7 +1,7 @@
 // Sandboxed preload for a dedicated local document. No editor or agent bridge.
 const { ipcRenderer, contextBridge } = require("electron");
 const send = (event, data = {}) => ipcRenderer.send("recorder:event", { event, ...data });
-const inputs = [], tracks = new Map(), recorders = [], pending = new Map();
+const inputs = [], meters = [], tracks = new Map(), recorders = [], pending = new Map();
 let segment = 0, started, stopped = false, busy = Promise.resolve(), sequence = 0;
 let options, prepared = false;
 const clock = () => Math.round(performance.now() * 1000);
@@ -57,6 +57,7 @@ function audioInput(role, stream) {
   const audio = new MediaStream([track]);
   tracks.set(role, audio);
   const ctx = new AudioContext();
+  meters.push(ctx);
   const meter = ctx.createAnalyser();
   ctx.createMediaStreamSource(audio).connect(meter);
   const values = new Float32Array(meter.fftSize);
@@ -156,6 +157,7 @@ async function stop() {
   stopped = true;
   await pause();
   for (const stream of inputs) for (const track of stream.getTracks()) track.stop();
+  await Promise.all(meters.map(ctx => ctx.close()));
   send("finalize");
 }
 

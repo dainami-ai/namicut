@@ -5,13 +5,15 @@ const { setTimeout: delay } = require("node:timers/promises");
 const fs = require("node:fs");
 const path = require("node:path");
 
-if (require.main === module) {
+let sourceWindow;
+if (process.env.TEST_TITLE && process.versions.electron) {
   const { app, BrowserWindow } = require("electron");
   app.whenReady().then(async () => {
-    const source = new BrowserWindow({ width: 400, height: 300, frame: false, backgroundColor: "#00ff00" });
-    await source.loadURL("data:text/html," + encodeURIComponent(
+    sourceWindow = new BrowserWindow({ width: 400, height: 300, frame: false, backgroundColor: "#00ff00" });
+    await sourceWindow.loadURL("data:text/html," + encodeURIComponent(
       '<title>' + process.env.TEST_TITLE + '</title><body style="background:lime"><h1>Window test</h1>'));
-    source.show();
+    sourceWindow.show();
+    console.log("Generated test window ready");
     process.stdin.on("end", () => app.quit());
     process.stdin.resume();
   });
@@ -20,7 +22,7 @@ if (require.main === module) {
 module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, windowOnly) {
   const title = "NamiCut generated source " + process.pid;
   const child = windowOnly && spawn(process.execPath, [__filename, "--user-data-dir=" + path.join(process.env.NAMI_USER_DATA, "source")],
-    { env: { ...process.env, TEST_TITLE: title }, stdio: ["pipe", "ignore", "inherit"] });
+    { env: { ...process.env, TEST_TITLE: title }, stdio: ["pipe", "inherit", "inherit"] });
   const closed = child && new Promise(resolve => child.once("close", resolve));
   try {
     await call("transcriptionPrefs", { autoTranscribe: false, model: "tiny.en", language: "en" });
@@ -41,10 +43,12 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
     const record = async (options, roles) => {
       await evaluate("window.recordingTest.length = 0");
       await call("create", { name: "Recording test" });
+      console.log("Starting preview", options.kind);
       await call("preview", { ...options, sessionId: "test" });
       await wait("preview-ready");
       await wait("frame");
       await call("previewStop", { sessionId: "test" });
+      console.log("Starting capture", options.kind);
       await call("capture", { ...options, fps: 30, countdownSeconds: 0 });
       await wait("recording");
       await delay(1300);
@@ -94,7 +98,9 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
         ["camera", "microphone"]);
     }
     await delay(1300);
-    const source = (await call("sources")).windows.find(w => w.name === title && w.pid === child.pid);
+    const { windows, desktopError } = await call("sources");
+    assert.ok(!desktopError, desktopError);
+    const source = windows.find(w => w.name === title && w.pid === child.pid);
     assert.ok(source, "Generated window missing from picker");
     await record({ kind: "window", sourceId: source.id }, ["screen"]);
   } finally {
