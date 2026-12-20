@@ -124,7 +124,7 @@
 .editor-theme .inspector input.pc-range { border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0; outline: none; min-height: 0 !important; padding: 0 !important; }
 /* Canvas › Video format: six compact tiles, 3 per row, 52 tall (keeps Padding above the fold at 1100×760). */
 .inspector .pc-body .canvas-format-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.editor-theme .inspector .pc-body .canvas-format-grid button { box-sizing: border-box; height: 52px; min-height: 0 !important; padding: 4px 2px !important; gap: 2px; font-size: 11px; }
+.editor-theme .inspector .pc-body .canvas-format-grid button { box-sizing: border-box; height: auto; min-height: 52px !important; padding: 4px 2px !important; gap: 2px; font-size: 11px; }
 .inspector .pc-body .canvas-format-grid button small { font-size: 10px; }
 /* Preview toolbar: the video size is a label that opens Canvas (its one home). */
 .editor-theme .viewer-toolbar .size-label { box-sizing: border-box; height: 32px; min-height: 0; padding: 0 10px; border-radius: 7px; background: transparent; border: 1px solid var(--white-a10); color: var(--gray-25); font-size: 12px; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
@@ -221,7 +221,9 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { border-width: 1px !important; padding: 4px 2px !important; box-shadow: inset 0 0 0 1px var(--gray-27); }
 /* Kind tiles: thumbnails line up at the top; a two-line name starts on the same line as one-line names. */
 .inspector .pc-body .kind-tiles .kind-tile { justify-content: flex-start; }
-/* Canvas tiles fit 52 px: 14 px icon box, 14 px name, 12 px size. */
+/* Canvas tiles: 52 px holds a 14 px icon box, 14 px name and 12 px size; a tile grows rather than spill text,
+   and a narrow panel uses two columns so names and sizes stay on one line. */
+@container (max-width: 259px) { .inspector .pc-body .canvas-format-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .editor-theme .inspector .pc-body .canvas-format-grid button, .editor-theme .inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { padding: 4px 2px 2px !important; gap: 2px; }
 .inspector .pc-body .canvas-format-grid .tile-icon { height: 14px; }
 .inspector .pc-body .canvas-format-grid .tile-icon i { transform: scale(.8); }
