@@ -8,6 +8,7 @@ import { addStylePref, readStylePrefs, styleIdForPin } from "../../packages/moti
 import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
+import { configureMediaTools, resources } from "./resources";
 import { desktopExportRunner } from "../../packages/export/desktop-runner";
 import { planSnapshot } from "../../packages/export/snapshot";
 import { exportRange } from "../../packages/export/types";
@@ -205,6 +206,7 @@ app.setPath("userData", process.env.NAMI_USER_DATA
   ? path.resolve(process.env.NAMI_USER_DATA)
   : path.join(app.getPath("appData"), "Nami Editor"));
 app.setName("NamiCut");
+configureMediaTools();
 const instructionSavePlans = new Map<string, InstructionSavePlan>();
 const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
 const communityJobs = new Map<string, AbortController>();
@@ -488,7 +490,7 @@ const partsHelpers = new PartsHelpersService({
 const frames = new FrameService(
   process.execPath,
   path.join(__dirname, "frame-worker.cjs"),
-  app.isPackaged ? process.resourcesPath : "",
+  resources,
   path.join(app.getPath("userData"), "frames"),
 );
 /**
@@ -525,7 +527,7 @@ let capturing = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
-const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 ? 2 : 1);
+const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources),()=>totalmem()>=24*1024**3 ? 2 : 1);
 const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
 
 async function prepareDrag(key: string, source: DragSource) {

@@ -11,3 +11,6 @@ native/transcription/bin/
 
 native/export-browser/
 native/clone-macos/bin/
+
+native/windows-x64/
+native/.windows-*/

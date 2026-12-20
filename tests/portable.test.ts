@@ -15,6 +15,7 @@ import "./viewer-zoom.test";
 import "./check-ui.test";
 
 import test from "node:test";
+import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
@@ -35,4 +36,18 @@ test("an absolute native export is recorded as a portable path and can be reopen
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("Windows private builds use staged resources and exclude the Mac update feed", () => {
+  const load = createRequire(path.resolve("package.json"));
+  const config = load("./scripts/windows-builder.cjs");
+  assert.equal(config.publish, null);
+  assert.equal(config.directories.output, "release/windows");
+  assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
+  assert.deepEqual(config.extraResources, [
+    ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),
+    { from: "dist/mcp.cjs", to: "mcp.cjs" },
+    { from: "dist/cli.cjs", to: "cli.cjs" },
+  ]);
+  assert.match(load("./package.json").scripts["pack:windows"], /--publish never$/);
 });
