@@ -534,3 +534,11 @@ Paused: only the runs at the playhead are decoded. On a preview copy, the exact 
 keyframe, one request at a time) shows at once; 120 ms after the last move the exact frame is decoded.
 Measured (hidden Electron, `_local/native-player/gate1-4k/`): paused exact frame ~20–30 ms on a 1080p copy,
 ~180 ms median / ~290 ms worst on a 4K60 original with 2 s keyframes; the sharp 4K still ~0.2 s after the copy frame.
+
+## Editing from a mounted workspace
+
+The desktop editor journals an edit before replacing the project and replays a matching pending change on open. Keep one writer per project. A completed save confirms local filesystem writes. Remote upload and conflict handling remain with the storage provider. The journal cannot reconstruct older missing history.
+
+Home defers offscreen covers. The editor pauses speculative indexing and preview encoding while seeking and playing. First-frame time still depends on media, decoder and storage. Disposable FFmpeg workers observe an owner pipe. A hard interruption may leave cache fragments until the next rebuild.
+
+Use the outward arrow on a Material, completed export or marked timeline range, then drag the prepared file from the tray. A range uses the current revision and original canvas size. It does not create a delivery entry. The receiving app gets a private file so a move cannot take the original. Cross-volume preparation can require the full file size locally. Unused files are discarded on close. Handed-off copies expire after a day, checked at launch and hourly. An external upload can outlive that window. Use a permanent export for long transfers.

@@ -156,9 +156,13 @@ export class SourceIndexer {
   /** Removes this asset's picture folders except `keep` (and the one the saved index uses), ignoring failures. */
   private async sweep(root: string, id: string, keep: string | null) {
     let current = keep;
-    if (!current) try { current = JSON.parse(await fs.readFile(path.join(root, id + ".json"), "utf8")).thumbs ?? null; } catch {}
+    if (!current) try {
+      current = JSON.parse(await fs.readFile(path.join(root, id + ".json"), "utf8")).thumbs ?? null;
+    } catch (e: any) {
+      if (e.code !== "ENOENT") return;
+    }
     for (const entry of await fs.readdir(root).catch(() => [] as string[])) {
-      const mine = entry === id || entry.startsWith(id + ".") && !entry.endsWith(".json");
+      const mine = entry === id || (entry.startsWith(id + ".") && THUMBS.test(entry));
       if (mine && entry !== current) await fs.rm(path.join(root, entry), { recursive: true, force: true }).catch(() => {});
       if (entry.startsWith(id + ".json.") && entry.endsWith(".tmp")) await fs.rm(path.join(root, entry), { force: true }).catch(() => {});
     }
@@ -297,7 +301,7 @@ function extract(owned: (child: ReturnType<typeof backgroundProcess>) => void, f
     const child = backgroundProcess(ffmpeg, [
       "-nostdin", "-hide_banner", "-v", "info", "-hwaccel", "videotoolbox", "-i", file,
       "-map", "0:v:0", "-an", "-sn", "-vf", SELECT, "-fps_mode", "vfr", "-q:v", "2", path.join(out, "%06d.jpg"),
-    ]);
+    ], path.dirname(out));
     owned(child);
     const times: number[] = [];
     const name = (n: number) => path.join(out, String(n + 1).padStart(6, "0") + ".jpg");
@@ -313,7 +317,7 @@ function extract(owned: (child: ReturnType<typeof backgroundProcess>) => void, f
           if (failure) return;
           await written(n);
           await onFrame(name(n), times[n]);
-        }).catch((e) => { failure ??= e; child.kill("SIGTERM"); });
+        }).catch((e) => { failure ??= e; child.stdin.end(); });
       }
     };
     child.stderr.on("data", (d) => {
@@ -328,7 +332,7 @@ function extract(owned: (child: ReturnType<typeof backgroundProcess>) => void, f
         } else errors = (errors + line + "\n").slice(-3000);
       }
     });
-    const stop = () => child.kill("SIGTERM");
+    const stop = () => child.stdin.end();
     signal.addEventListener("abort", stop, { once: true });
     child.on("error", reject);
     child.on("close", (code) => {

@@ -2642,6 +2642,8 @@ async function dispatch(
     }
     case "leaveProject":
       if (agent) throw new Error("Only the app leaves a project");
+      if (a.id && a.id === store.displayedId && !trashBlocked(a.id))
+        previews.sync(null, "", id => store.assetPath(id));
       await dropEmptyDraft(String(a.id || ""));
       return state(store);
     case "edit": {

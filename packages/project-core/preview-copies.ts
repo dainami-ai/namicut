@@ -109,7 +109,7 @@ export const ffmpegEncoder: PreviewEncoder = (job, progress) => {
   let child: ChildProcess | undefined;
   const attempt = (hw: boolean, scale?: number) =>
     new Promise<void>((resolve, reject) => {
-      child = backgroundProcess(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw }));
+      child = backgroundProcess(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw }), job.output);
       try { if (child.pid) setPriority(child.pid, 15); } catch {}
       let errors = "", out = "";
       child.stdout!.on("data", (d: Buffer) => {
@@ -127,7 +127,7 @@ export const ffmpegEncoder: PreviewEncoder = (job, progress) => {
     child: undefined as ChildProcess | undefined,
     stop() {
       stopped = true;
-      try { child?.kill("SIGCONT"); child?.kill("SIGTERM"); } catch {}
+      child?.stdin?.end();
     },
     done: (async () => {
       const [hw, scale] = await Promise.all([hasHardware(), timescale(job.input)]);

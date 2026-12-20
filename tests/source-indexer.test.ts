@@ -160,15 +160,18 @@ test("media copy: progress is reported, and a failed copy leaves no half file", 
   assert.deepEqual(await fs.readdir(path.dirname(to)), ["big.bin"]);
 });
 
-test("paused background encoder stops on loss of the owner pipe", async () => {
+test("paused background encoder stops on loss of the owner pipe", async t => {
+  const partial = path.join(await folder(t), "output.part.mp4");
+  await fs.writeFile(partial, "unfinished");
   const { backgroundProcess, pauseBackground } = await import("../packages/project-core/background-process");
-  const child = backgroundProcess(process.execPath, ["-e", "console.log(process.pid);setInterval(()=>{},5000)"]);
+  const child = backgroundProcess(process.execPath, ["-e", "console.log(process.pid);setInterval(()=>{},5000)"], partial);
   const closed = once(child, "close");
   const pid = Number((await once(child.stdout, "data"))[0]);
   pauseBackground(child, true);
   child.stdin.end();
   await closed;
   assert.ok(pid > 0);
+  assert.equal(existsSync(partial), false);
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
 
