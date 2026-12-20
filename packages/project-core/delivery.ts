@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { atomic, confined } from "./store";
+import { atomic, confined, projectRelative } from "./store";
 import { uid } from "./index";
 
 /** Project-independent delivery state. Durations use the editor's microseconds. */
@@ -160,7 +160,7 @@ export async function recordExport(
 ): Promise<DeliveryManifest> {
   return serialize(projectDirectory, async (dir) => {
     const relative = path.isAbsolute(record.path)
-      ? path.relative(dir, await confined(dir, record.path))
+      ? projectRelative(dir, await confined(dir, record.path))
       : record.path;
     await existingExport(dir, relative);
     const manifest = await readDelivery(dir);

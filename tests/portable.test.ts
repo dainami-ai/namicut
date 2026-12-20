@@ -13,3 +13,26 @@ import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
 import "./check-ui.test";
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, realpath, rm } from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { recordExport, resolveExportPath } from "../packages/project-core/delivery";
+
+test("an absolute native export is recorded as a portable path and can be reopened", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "Portable delivery "));
+  try {
+    const file = path.join(dir, "exports", "sample.mp4");
+    await mkdir(path.dirname(file));
+    await writeFile(file, "video");
+    const record = { path: file, revision: 1, duration: 1_500_000, width: 320, height: 180, fps: 30 };
+    const { exports: [saved] } = await recordExport(dir, record);
+    assert.equal(saved.path, "exports/sample.mp4");
+    assert.equal(await resolveExportPath(dir, saved.id), await realpath(file));
+    await assert.rejects(recordExport(dir, { ...record, path: "exports/../sample.mp4" }), /inside/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

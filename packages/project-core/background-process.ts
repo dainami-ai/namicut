@@ -11,13 +11,13 @@ const supervisor = `
   function stop() {
     if (stopping) return;
     stopping = true;
-    child.kill("SIGCONT");
+    if (process.platform !== "win32") child.kill("SIGCONT");
     child.kill("SIGTERM");
     setTimeout(() => child.kill("SIGKILL"), 1500).unref();
   }
   process.on("SIGTERM", stop);
   process.stdin.on("end", stop).on("error", stop).on("data", chunk => {
-    if (!stopping) child.kill(chunk.at(-1) === 1 ? "SIGSTOP" : "SIGCONT");
+    if (!stopping && process.platform !== "win32") child.kill(chunk.at(-1) === 1 ? "SIGSTOP" : "SIGCONT");
   });
   child.on("error", e => { console.error(e.message); process.exit(1); });
   child.on("close", code => {
@@ -38,6 +38,8 @@ export function backgroundProcess(binary: string, args: string[], partial = "") 
 }
 
 export function pauseBackground(child: ChildProcess | undefined, paused: boolean) {
+  // Windows has no POSIX process suspension. Let the active job finish.
+  if (process.platform === "win32") return;
   if (child?.stdin?.writable) child.stdin.write(Buffer.from([paused ? 1 : 0]));
   else if (child && !child.stdin) child.kill(paused ? "SIGSTOP" : "SIGCONT");
 }

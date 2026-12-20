@@ -555,7 +555,7 @@ const updates = new Updates({
   version: app.getVersion(),
   feed: resolveFeed(typeof __NAMI_UPDATE_FEED__ === "undefined" ? null : __NAMI_UPDATE_FEED__, process.env.NAMI_UPDATE_FEED),
   settingsFile: path.join(app.getPath("userData"), "updates.json"),
-  supported: app.isPackaged,
+  supported: app.isPackaged && process.platform === "darwin",
   // Loaded on first check, not at launch.
   loadUpdater: () => require("electron-updater").autoUpdater,
   blocked: () => capturing ? "Finish the recording first." : exportJobs.hasActive() ? "Wait for exports to finish." : "",
@@ -1165,6 +1165,8 @@ async function dispatch(
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
+  if (process.platform !== "darwin" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
+    throw new Error("Recording currently requires macOS. You can import a video to edit it here.");
   switch (method) {
     case "reviewCapture": {
       if (agent) throw new Error("Use the review frame tool");
@@ -4023,9 +4025,11 @@ app.whenReady().then(async () => {
     minHeight: NORMAL_MINIMUM.h,
     title: "NamiCut",
     backgroundColor: "#202020",
-    titleBarStyle: "hiddenInset",
-    // Centred inside the top bar's window pill (renderer: .window-pill, 38 px tall, centred on 58 px).
-    trafficLightPosition: { x: 21, y: 22 },
+    // Other desktops need the native frame for minimize, maximize and close.
+    ...(process.platform === "darwin" ? {
+      titleBarStyle: "hiddenInset" as const,
+      trafficLightPosition: { x: 21, y: 22 },
+    } : {}),
     icon: path.join(app.getAppPath(), "build/icon.png"),
     webPreferences: {
       backgroundThrottling:false,
@@ -4129,6 +4133,7 @@ app.whenReady().then(async () => {
   // comes forward, and every few seconds while it is in front.
   let hostCheck: NodeJS.Timeout | null = null;
   win.on("focus", () => {
+    if (process.platform !== "darwin") return;
     void beside?.checkHost();
     if (!hostCheck) hostCheck = setInterval(() => { if (beside?.state) void beside.checkHost(); }, 4000);
   });

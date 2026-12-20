@@ -47,7 +47,8 @@ jobs:
           {
             echo "Advisory on $RUNNER_OS $RUNNER_ARCH at $(git rev-parse HEAD)"
             echo "Comparison $GITHUB_WORKFLOW_REF · ${{ github.event.pull_request.base.sha || github.event.before }}..${{ github.event.pull_request.head.sha || github.sha }}"
-            echo "Excluded — full Mac suite, native helpers, desktop launch, recording, media tools, installer and updates."
+            echo "Windows also exercises the Electron editor and MP4 export. Ubuntu runs portable checks only."
+            echo "Excluded — full Mac suite, recording, installer and updates."
           } >> "$GITHUB_STEP_SUMMARY"
       - run: npm ci --no-audit --no-fund
         id: install
@@ -56,3 +57,23 @@ jobs:
         if: "!cancelled() && steps.install.outcome == 'success'"
       - run: npm run build
         if: "!cancelled() && steps.install.outcome == 'success'"
+      - name: Prepare Windows media tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd') {
+            throw 'Unexpected FFmpeg archive digest'
+          }
+          $dest = Join-Path $env:RUNNER_TEMP 'media tools'
+          Expand-Archive $zip -DestinationPath $dest
+          $bin = Join-Path $dest 'ffmpeg-9.1-essentials_build/bin'
+          "NAMI_FFMPEG=$bin/ffmpeg.exe" >> $env:GITHUB_ENV
+          "NAMI_FFPROBE=$bin/ffprobe.exe" >> $env:GITHUB_ENV
+      - name: Exercise Windows editor and MP4 export
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD
+          npm run test:desktop

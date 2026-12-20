@@ -542,3 +542,11 @@ The desktop editor journals an edit before replacing the project and replays a m
 Home defers offscreen covers. The editor pauses speculative indexing and preview encoding while seeking and playing. First-frame time still depends on media, decoder and storage. Disposable FFmpeg workers observe an owner pipe. A hard interruption may leave cache fragments until the next rebuild.
 
 Use the outward arrow on a Material or completed export, then drag the prepared file from the tray. Use Export to render a time range. The receiving app gets a private file so a move cannot take the original. Cross-volume preparation can require the full file size locally. Unused files are discarded on close. Handed-off copies expire after a day, checked at launch and hourly. An external upload can outlive that window. Use a permanent export for long transfers.
+
+### Windows editor development
+
+Use Node 22.12 or newer in the 22.x line. Run `npm ci`, `npm run check`, `npm run test:portable` and `npm run build`. For Windows x64, put FFmpeg with libx264 and AAC and FFprobe on PATH, or set `NAMI_FFMPEG` and `NAMI_FFPROBE` to the executables. Use `npm start` for development. The Mac native build is separate.
+
+Run `npm run test:desktop` after the JS build. The exercise uses a temporary profile and generated video. It launches Electron twice, drives the real preload bridge, checks the reopened timeline and probes an MP4 with audio. Windows CI downloads a checksum-pinned build of the media tools into runner storage for this test only. It does not distribute them.
+
+Windows recording and Mac updates are unavailable on this build. Windows can finish a background decode already in progress when paused. Hardware playback, transcription, motion export, packaging, signing and upgrades need separate verification. Ubuntu CI covers the portable subset only.

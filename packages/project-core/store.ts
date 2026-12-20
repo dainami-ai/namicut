@@ -43,6 +43,10 @@ export async function atomic(file: string, data: unknown) {
   }
   await fs.rename(tmp, file);
 }
+/** Persist native relative paths with slash separators so a copied project opens on either OS. */
+export function projectRelative(root: string, file: string) {
+  return path.relative(root, file).split(path.sep).join("/");
+}
 export async function confined(root: string, file: string) {
   const [r, f] = await Promise.all([fs.realpath(root), fs.realpath(file)]);
   if (f !== r && !f.startsWith(r + path.sep))
@@ -584,9 +588,9 @@ export class ProjectSession {
     const name = path.basename(file);
     const real = await fs.realpath(file);
     const link=options.mode==="linked" ? await linkedReference(real,await assetRoots(root)) : undefined;
-    const relative = link ? path.join("linked",assetId+path.extname(file)) : real.startsWith(d + path.sep)
-      ? path.relative(d, real)
-      : path.join("media", assetId + path.extname(file).toLowerCase());
+    const relative = link ? path.posix.join("linked",assetId+path.extname(file)) : real.startsWith(d + path.sep)
+      ? projectRelative(d, real)
+      : path.posix.join("media", assetId + path.extname(file).toLowerCase());
     if (copy && !link && !real.startsWith(d + path.sep))
       await copyInto(file, path.join(d, relative), stat.size, options.onCopy);
     return {
