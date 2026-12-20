@@ -171,6 +171,7 @@ import {
   atomic,
   binary,
   confined,
+  projectRelative,
   run,
   setNewProjectSetup,
 } from "../../packages/project-core/store";
@@ -888,7 +889,7 @@ async function dropEmptyDraft(projectId: string) {
     const folder = await trashableFolder(store.root, session.directory, projectId, await discoverLocations(store.root));
     store.forget(projectId);
     // Keep it out of the list (the registry still names it) unless the folder is put back.
-    await noteTrashed(store.root, projectId, path.relative(store.root, folder));
+    await noteTrashed(store.root, projectId, projectRelative(store.root, folder));
     await shell.trashItem(folder);
     store.onChange();
     return true;
@@ -2110,7 +2111,7 @@ async function dispatch(
           const source = await store.assetPath(set.assets[format]);
           const destination = path.join(target, uid() + path.extname(source));
           await fs.copyFile(source, destination);
-          files[format] = path.relative(store.root, destination);
+          files[format] = projectRelative(store.root, destination);
         }
         if (
           store.project?.id !== projectId ||
@@ -2126,7 +2127,7 @@ async function dispatch(
         await confined(store.root, target);
         const destination = path.join(target, uid() + path.extname(source));
         await fs.copyFile(source, destination);
-        backgroundFile = path.relative(store.root, destination);
+        backgroundFile = projectRelative(store.root, destination);
       }
       try {
         rows = JSON.parse(await fs.readFile(file, "utf8"));
@@ -2547,7 +2548,7 @@ async function dispatch(
         const folder = await trashableFolder(store.root, dir, a.id, await discoverLocations(store.root));
         // The open project closes first (the app shows Home), then its folder goes to the Trash.
         store.forget(a.id);
-        await noteTrashed(store.root, a.id, path.relative(store.root, folder));
+        await noteTrashed(store.root, a.id, projectRelative(store.root, folder));
         await shell.trashItem(folder);
         store.onChange();
         return state(store);
@@ -3251,7 +3252,7 @@ async function dispatch(
         }
         const delivery = await readDelivery(j.projectDirectory),
           record = delivery.exports.find(
-            (r) => r.path === path.relative(j.projectDirectory, file),
+            (r) => r.path === projectRelative(j.projectDirectory, file),
           );
         if (record)
           await recordDeliveryCopy(j.projectDirectory, record.id, actual);

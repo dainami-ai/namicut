@@ -53,7 +53,6 @@ async function exercise(win) {
     }
     ({ project } = await call("create", { name: "Portable edit" }));
     ({ project } = await call("import", { revision: project.revision, files: [process.env.TEST_CLIP], mode: "copy" }));
-    assert.match(project.assets[0].path, /^media\//);
     const edit = async command => (await call("edit", { revision: project.revision, command })).project;
     project = await edit({ type: "canvas", value: { width: 320, height: 180 } });
     project = await edit({ type: "cutRange", start: 500000, end: 1000000, ripple: true });
@@ -62,6 +61,9 @@ async function exercise(win) {
     ({ project } = await call("history", { direction: "redo" }));
   }
   assert.equal(project.name, "Portable edit");
+  assert.ok(project.assets.some(asset => asset.kind === "video" && asset.hasAudio));
+  assert.ok(project.assets.some(asset => asset.kind === "image"), "Missing default wallpaper");
+  for (const asset of project.assets) assert.match(asset.path, /^media\/[^/\\]+$/);
   assert.equal(project.clips.length, 2);
   assert.equal(Math.max(...project.clips.map(c => c.start + c.duration)), 1500000);
   if (phase === "reopen") {
