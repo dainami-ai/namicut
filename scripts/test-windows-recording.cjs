@@ -16,18 +16,24 @@ if (process.env.TEST_TITLE && process.versions.electron) {
       '<title>' + process.env.TEST_TITLE + '</title><body style="background:lime"><h1>Window test</h1>'));
     sourceWindow.show();
     sourceWindow.setTitle(process.env.TEST_TITLE);
-    const id = Number(sourceWindow.getMediaSourceId().split(":")[1]);
+    const id = sourceWindow.getNativeWindowHandle().readUInt32LE(0);
+    console.log("Fixture media ID", sourceWindow.getMediaSourceId(), "visible", sourceWindow.isVisible());
     fs.writeFileSync(marker(), JSON.stringify({ id, pid: process.pid }), { flag: "wx" });
     console.log("Generated test window ready", id);
-    process.stdin.on("end", () => app.quit());
-    process.stdin.resume();
+    // Electron on Windows may see EOF on stdin before the parent closes it.
+    // Retain the fixture until its owner removes the marker or its watchdog expires.
+    const check = setInterval(() => {
+      if (!fs.existsSync(marker())) { clearInterval(check); app.quit(); }
+    }, 200);
+    setTimeout(() => app.quit(), 85000).unref();
+    app.on("quit", () => console.log("Generated test window closed"));
   });
 }
 
 module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, windowOnly) {
   const title = "NamiCut generated source " + process.pid;
   const child = windowOnly && spawn(process.execPath, [__filename, "--user-data-dir=" + path.join(process.env.NAMI_USER_DATA, "source")],
-    { env: { ...process.env, TEST_TITLE: title }, stdio: ["pipe", "inherit", "inherit"] });
+    { env: { ...process.env, TEST_TITLE: title }, stdio: ["ignore", "inherit", "inherit"] });
   const closed = child && new Promise(resolve => child.once("close", resolve));
   try {
     await call("transcriptionPrefs", { autoTranscribe: false, model: "tiny.en", language: "en" });
@@ -110,6 +116,7 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
     assert.ok(Number.isSafeInteger(id) && id > 0);
     let source;
     for (let i = 0; i < 15 && !source; i++) {
+      if (child.exitCode !== null) break;
       await delay(300);
       const { windows, desktopError } = await call("sources");
       assert.ok(!desktopError, desktopError);
@@ -120,7 +127,9 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
         types: ["window"], thumbnailSize: { width: 0, height: 0 },
       });
       const rows = execFileSync(path.resolve("dist/nami-geometry.exe"), [], { encoding: "utf8" });
-      console.log("Electron window count", all.length, "fixture listed",
+      console.log("Fixture exit code", child.exitCode, "handles owned by fixture",
+        rows.split(/\r?\n/).filter(line => Number(line.split(" ")[1]) === pid),
+        "Electron window count", all.length, "fixture listed",
         all.some(w => Number(w.id.split(":")[1]) === id), "Win32 fixture",
         rows.split(/\r?\n/).find(line => line.startsWith(id + " " + pid + " ")) || "missing");
     }
@@ -128,7 +137,7 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
     await record({ kind: "window", sourceId: source.id }, ["screen"]);
   } finally {
     if (child) {
-      child.stdin.end();
+      fs.rmSync(marker(), { force: true });
       const timer = setTimeout(() => child.kill(), 3000);
       await closed;
       clearTimeout(timer);
