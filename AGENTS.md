@@ -12,3 +12,5 @@ All renderer IPC is allowlisted and sender-validated. Motion HTML runs isolated 
 Use npm run check, npm test, npm run build:native and npm run build before delivery.
 Keep limitations honest in docs/development-notes.md (README.md stays short). Do not enable publishing, paid generation or agent configuration silently.
 Interface colours come only from apps/desktop/renderer/tokens.css; read docs/design-system.md before changing UI colours.
+
+For shared logic, include portable regressions in `tests/portable.test.ts`. Run `npm run test:portable` from the repository root. The full Mac suite includes these tests. Windows x64 and Ubuntu x64 checks cover dependency installation, type and colour checks, portable tests and JS bundling only. Record missing checks and failures on the same change. Desktop support, native recording, packaging and upgrades require separate verification.

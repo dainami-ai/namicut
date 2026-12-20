@@ -1,0 +1,58 @@
+name: Portable checks
+run-name: Portable ${{ github.event.pull_request.base.sha || github.event.before }}..${{ github.event.pull_request.head.sha || github.sha }}
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portable-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    # Match the trusted owner and same-repository policy used for desktop review.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.id == github.event.repository.id &&
+       github.event.pull_request.user.id == 167511299 &&
+       github.actor_id == '167511299')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    name: Portable (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Record coverage
+        shell: bash
+        run: |
+          {
+            echo "Advisory on $RUNNER_OS $RUNNER_ARCH at $(git rev-parse HEAD)"
+            echo "Comparison $GITHUB_WORKFLOW_REF · ${{ github.event.pull_request.base.sha || github.event.before }}..${{ github.event.pull_request.head.sha || github.sha }}"
+            echo "Excluded — full Mac suite, native helpers, desktop launch, recording, media tools, installer and updates."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - run: npm ci --no-audit --no-fund
+        id: install
+      - run: npm run check
+      - run: npm run test:portable
+        if: "!cancelled() && steps.install.outcome == 'success'"
+      - run: npm run build
+        if: "!cancelled() && steps.install.outcome == 'success'"
