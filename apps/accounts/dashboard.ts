@@ -35,5 +35,16 @@ strong{overflow-wrap:anywhere}p{margin:5px 0;color:var(--color-text-2);font-size
 .actions{margin-top:22px}button,a{color:var(--color-text);font:inherit;font-size:14px}
 button{background:var(--color-field);border:1px solid var(--color-border-strong);border-radius:8px;padding:8px 14px;cursor:pointer}
 button:hover{background:var(--color-hover)}button.primary{background:var(--accent);color:var(--gray-0);font-weight:600}
+.email{display:grid;gap:12px;margin:20px 0;padding-top:18px;border-top:1px solid var(--color-border)}
+input{display:block;background:var(--color-field);color:var(--color-text);border:1px solid var(--color-border-strong);padding:10px 12px;font:inherit;border-radius:8px;width:100%;margin-top:6px}
 button:focus-visible{outline:2px solid var(--color-text)}code{display:block;letter-spacing:5px;font-size:28px;margin:18px 0}
 `;
+
+export function emailForm(verify: boolean) {
+  const field = verify
+    ? '<label>8-digit code<input name="value" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required></label>'
+    : '<label>Email address<input name="value" type="email" autocomplete="email" maxlength="254" required></label>';
+  return '<form class="email" method="post" action="' + (verify ? '/verify' : '/email') + '">' + field +
+    '<button>' + (verify ? 'Verify email' : 'Send sign-in code') + '</button></form>' +
+    (verify ? form("/logout", "Use another email") : "");
+}

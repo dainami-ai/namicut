@@ -1,3 +1,5 @@
+import { routes } from "../apps/accounts/routes";
+import { hostedLogin, mailSender } from "../apps/accounts/provider";
 import { request } from "node:http";
 import test, {type TestContext} from "node:test";
 import assert from "node:assert/strict";
@@ -177,4 +179,76 @@ test("hosted accounts: test identities stay disabled and browser authorization i
   const session = await visit(route, login.cookie);
   assert.match((await visit("/", session.cookie)).text, /verified@example.test/);
   assert.equal((await visit(route, login.cookie)).status, 400);
+});
+
+test("Google login: exact web callback, PKCE and verified identity without forwarding provider credentials", async () => {
+  const origin = "https://app.namicut.tech";
+  const issuer = "https://accounts.google.com";
+  const verifier = random();
+  let verified = false;
+  const provider = hostedLogin({origin, issuer, client_id:"fixture", client_secret:"example"}, async (url, init) => {
+    assert.equal(init?.redirect, "error");
+    if (url === "https://oauth2.googleapis.com/token") {
+      const form = init!.body as URLSearchParams;
+      assert.equal(form.get("redirect_uri"), origin + "/callback");
+      assert.equal(form.get("code_verifier"), verifier);
+      return Response.json({access_token:"fake"});
+    }
+    assert.equal(url, "https://openidconnect.googleapis.com/v1/userinfo");
+    assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer fake");
+    return Response.json({email:"owner@example.test", email_verified:verified, sub:"subject"});
+  });
+  const url = new URL(provider.authorize("first", hash(verifier)));
+  assert.equal(url.origin + url.pathname, issuer + "/o/oauth2/v2/auth");
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(url.searchParams.get("code_challenge"), hash(verifier));
+  assert.equal(url.searchParams.get("scope"), "openid email");
+  assert(!url.searchParams.has("client_secret"));
+  await assert.rejects(provider.exchange("code", verifier));
+  verified = true;
+  assert.deepEqual(await provider.exchange("code", verifier), {id:issuer + "/subject", email:"owner@example.test"});
+});
+
+test("email codes: browser-bound, rate-limited, short-lived, single use and absent from storage", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const origin = "https://app.namicut.tech";
+  let otp = "";
+  const sendCode = mailSender("test-only", async (url, opts) => {
+    assert.equal(url, "https://api.resend.com/emails");
+    const payload = JSON.parse(String(opts?.body));
+    assert.deepEqual(payload.to, ["mail@example.test"]);
+    otp = payload.text.match(/[0-9]{8}/)[0];
+    return new Response(null, {status: 200});
+  });
+  const handle = routes((query, ...params) => db.prepare(query).all(...params), {origin, sendCode, mark:"", styles:""});
+  let cookie = "";
+  async function visit(path: string, value?: string, sid = cookie) {
+    const reply = await handle(new Request(origin + path, value === undefined ? {headers:{cookie:sid}} :
+      {method:"POST", headers:{cookie:sid,origin}, body:new URLSearchParams({value})}), "test");
+    cookie = reply.headers.get("Set-Cookie")?.split(";")[0] || cookie;
+    return reply;
+  }
+  const email = "mail@example.test";
+  assert.equal((await visit("/preview", "studio")).status, 400);
+  assert.equal((await visit("/email", "a\nb@example.test")).status, 400);
+  assert.equal((await visit("/email", email)).status, 303);
+  assert.equal(otp.length, 8);
+  const original = cookie;
+  assert(!JSON.stringify(db.prepare("SELECT data FROM sessions").all()).includes(otp));
+  assert.equal((await visit("/verify", otp, "")).status, 400);
+  assert.equal((await visit("/verify", "wrong")).status, 400);
+  assert.equal((await visit("/verify", otp, original)).status, 400);
+  const retry = cookie;
+  assert.equal((await visit("/verify", otp)).status, 303);
+  assert.equal((await visit("/verify", otp, retry)).status, 400);
+  assert.match(await (await visit("/")).text(), /mail@example.test/);
+  await visit("/logout", "");
+  await visit("/email", email);
+  db.exec("UPDATE sessions SET expiry=0 WHERE kind='browser'");
+  assert.equal((await visit("/verify", otp)).status, 400);
+  await visit("/email", email);
+  for (let i=0; i<5; i++) assert.equal((await visit("/verify", "wrong")).status, 400);
+  assert.equal((await visit("/verify", otp)).status, 400);
+  assert.equal((await visit("/email", email)).status, 429);
 });
