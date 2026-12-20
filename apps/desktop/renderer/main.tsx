@@ -1,4 +1,5 @@
 import "./tokens.css";
+import { previousHome, rememberHome } from "./home-index";
 import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
 import {motionSourceKey} from "../../../packages/project-core/index";
@@ -1088,9 +1089,10 @@ function App() {
   }
   const projectListRequest = useRef(0);
   async function send(method: string, args: any = {}) {
+    const listRoot = stateRef.current.workspace;
+    const listRequest = method === "projects" ? ++projectListRequest.current : 0;
     try {
       setError("");
-      const listRequest = method === "projects" ? ++projectListRequest.current : 0;
       const value = await window.nami.call(method, args);
       if (value?.state?.project !== undefined) {
         stateRef.current = value.state;
@@ -1100,11 +1102,19 @@ function App() {
         stateRef.current = value;
         setState(value);
       }
-      if (listRequest && listRequest === projectListRequest.current) setProjects(value || []);
+      if (listRequest && listRequest === projectListRequest.current && listRoot === stateRef.current.workspace) {
+        setProjects(value || []);
+        if (listRoot && value) rememberHome(listRoot, value);
+      }
       if (method === "projectAction")
         await send("projects");
       return value;
     } catch (e) {
+      if (listRequest) {
+        if (listRequest !== projectListRequest.current || listRoot !== stateRef.current.workspace) return null;
+        setProjects([]);
+        if (listRoot) rememberHome(listRoot, []);
+      }
       if (
         /AbortError|operation was aborted|Transcription cancelled/i.test(
           String(e),
@@ -1745,6 +1755,7 @@ function App() {
   }, [home]);
   useEffect(() => {
     if (!state.workspace) return;
+    if (!projectListRequest.current && home) setProjects(previousHome(state.workspace));
     const refresh = () => { void send("projects"); };
     refresh();
     if (home) {
@@ -1754,7 +1765,10 @@ function App() {
   }, [home, state.workspace, p?.id, p?.name]);
   async function chooseWorkspace() {
     const v = await send("workspace");
-    if (v?.workspace !== state.workspace) setProjectParent("");
+    if (v && v.workspace !== state.workspace) {
+      setProjects([]);
+      setProjectParent("");
+    }
     return v;
   }
   async function beginNew(kind: string, folderId: string | null = null) {

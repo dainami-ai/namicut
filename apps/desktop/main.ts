@@ -2567,11 +2567,14 @@ async function dispatch(
       store.onChange();
       return state(store);
     }
-    case "projects":
+    case "projects": {
+      const rows = await store.list();
+      if (!agent && !store.project) void store.warmHomeCover(rows).catch(() => {});
       // Empty drafts stay out of every list until they hold something. `blocked` says why Trash is off.
-      return (await store.list())
+      return rows
         .filter((row: any) => !row.draft)
         .map((row) => ({ ...row, blocked: trashBlocked(row.id) || undefined }));
+    }
     case "workspace": {
       if (agent) throw new Error("Choose a workspace in the app");
       ensureIdle(store, agent);
@@ -2581,7 +2584,7 @@ async function dispatch(
       });
       if (result.canceled) return state(store);
       const previousRoot = store.root;
-      await store.setWorkspace(result.filePaths[0]);
+      await store.setWorkspace(result.filePaths[0], { deferListing: true });
       libraries = await readLibraries(store.root);
       if (store.root !== previousRoot && (await readAccess(accessFile))?.enabled) {
         await disableMcp();
@@ -4058,8 +4061,7 @@ app.whenReady().then(async () => {
   });
   const testIndex = process.argv.indexOf("--workspace");
   if (testIndex >= 0) {
-    await store.setWorkspace(process.argv[testIndex + 1]);
-    const rows = await store.list();
+    const rows = await store.setWorkspace(process.argv[testIndex + 1]);
     if (rows.length) await store.open(rows[0].id);
   } else {
     try {
@@ -4069,9 +4071,8 @@ app.whenReady().then(async () => {
           "utf8",
         ),
       );
-      const rows = await store.setWorkspace(cfg.path);
-      // A missing cover or offline drive must never hold up Home.
-      void store.warmHomeCover(rows).catch(() => {});
+      // Let Home paint its local summaries while its projects request refreshes them.
+      await store.setWorkspace(cfg.path, { deferListing: true });
     } catch {
       /* First launch asks for a folder. */
     }

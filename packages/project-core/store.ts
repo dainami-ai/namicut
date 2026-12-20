@@ -7,7 +7,7 @@ import { approvedFile, assetRoots } from "./asset-roots";
 import { readMaterials } from "./materials";
 import { dedupeAssets, repointAssets } from "./dedupe-assets";
 import { readDelivery } from "./delivery";
-import { type LocationCache, discoverLocations, readLocations, registerLocation } from "./project-locations";
+import { type LocationCache, readProjectBatches, discoverLocations, readLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
 import { isEmptyDraft, readTrashed } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
@@ -775,7 +775,7 @@ export class ProjectStore {
   snapshot() {
     return this.session?.snapshot() ?? null;
   }
-  async setWorkspace(root: string) {
+  async setWorkspace(root: string, options: { deferListing?: boolean } = {}) {
     return this.ws.exclusive(async () => {
       const real = await fs.realpath(root);
       if (real !== this.ws.root) this.ws.sessions.clear();
@@ -794,24 +794,22 @@ export class ProjectStore {
         });
       }
       this.ws.onChange();
-      return this.list();
+      return options.deferListing ? [] : this.list();
     });
   }
   async list() {
     const root = this.ws.root;
     if (!root) return [];
-    const rows = [];
     const [trashed, dismissed] = await Promise.all([readTrashed(root), readLocations(root, "dismissed.json")]);
     const listing = new Map<string, unknown>();
-    for (const [id, relative] of Object.entries(
-      await discoverLocations(root, this.ws.locations, listing),
-    )) {
+    const entries = Object.entries(await discoverLocations(root, this.ws.locations, listing));
+    const rows = await readProjectBatches(entries, async ([id, relative]) => {
       // A project moved to the Trash stays hidden until its folder is put back.
       if (trashed[id] !== undefined) {
         try {
           await fs.access(path.join(root, relative, "project.nami.json"));
         } catch {
-          continue;
+          return;
         }
       }
       let directoryFound = false;
@@ -833,7 +831,7 @@ export class ProjectStore {
           p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
         const recordingByAsset = new Map((p as Project).takes.flatMap(t =>
           t.assetIds.map(id => [id, t.sceneId || t.id] as const)));
-        rows.push({
+        return {
           hasPreview,
           exportCount: delivery.exports.length,
           hasFinal: !!delivery.finalExportId,
@@ -854,11 +852,11 @@ export class ProjectStore {
           publish,
           // A user draft that is still empty: kept out of Home, the sidebar and search.
           draft: await isEmptyDraft(dir, p),
-        });
+        };
       } catch (e) {
-        if (dismissed[id] === relative) continue;
+        if (dismissed[id] === relative) return;
         const missingFolder = !directoryFound && (e as NodeJS.ErrnoException).code === "ENOENT";
-        rows.push({
+        return {
           id,
           name: path.basename(relative),
           updatedAt: "",
@@ -866,13 +864,13 @@ export class ProjectStore {
           relative,
           unavailable: String(e),
           missingFolder,
-          stage: "Planning",
-        });
+          stage: "Planning" as const,
+        };
       }
-    }
-    return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    });
+    return rows.filter(row => row !== undefined).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
-  /** Start the first Home card's video read while the window loads. Leave caching to the filesystem. */
+  /** Start the first Home card's video read while Home renders. Leave caching to the filesystem. */
   async warmHomeCover(rows: Awaited<ReturnType<ProjectStore["list"]>>) {
     const row = rows.find(r => !r.draft && r.stage !== "Archived");
     if (!row?.hasPreview || row.exportCount || row.unavailable) return 0;

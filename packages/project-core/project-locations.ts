@@ -30,6 +30,15 @@ export async function readLocations(root: string, registry: "projects.json" | "d
     throw e;
   }
 }
+// Keep mounted directory reads bounded. Preserve directory order even when
+// a remote file takes longer than the next one.
+export async function readProjectBatches<T, R>(items: T[], read: (item: T) => Promise<R>) {
+  const rows: R[] = [];
+  for (let i = 0; i < items.length; i += 4)
+    rows.push(...await Promise.all(items.slice(i, i + 4).map(read)));
+  return rows;
+}
+
 // Retain only identity between scans. Always enumerate both folders and check
 // file identity so external moves, replacements and duplicate IDs stay visible.
 export type LocationCache = Map<string, { stamp: string; id: string; until: number }>;
@@ -44,8 +53,9 @@ export async function discoverLocations(root: string, cache?: LocationCache, lis
       catch (e: any) { if (e.code === "ENOENT") continue; throw e; }
     }
     await confined(root, base);
-    for (const entry of await fs.readdir(base, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
+    const entries = await fs.readdir(base, { withFileTypes: true });
+    const found = await readProjectBatches(entries, async entry => {
+      if (!entry.isDirectory()) return;
       try {
         const file = await confined(
           root,
@@ -56,21 +66,21 @@ export async function discoverLocations(root: string, cache?: LocationCache, lis
         const hit = cache?.get(file);
         const p = !listing && hit && hit.stamp === stamp && hit.until > Date.now()
           ? hit : JSON.parse(await fs.readFile(file, "utf8"));
-        if (typeof p.id !== "string" || !/^[a-zA-Z0-9-]+$/.test(p.id)) continue;
+        if (typeof p.id !== "string" || !/^[a-zA-Z0-9-]+$/.test(p.id)) return;
         if (p !== hit && cache) {
           if (cache.size >= 1024) cache.delete(cache.keys().next().value!);
           cache.set(file, { stamp, id: p.id, until: Date.now() + 60_000 });
         }
         listing?.set(file, p);
-        const relative = path.relative(root, path.dirname(file));
-        if (locations[p.id] && locations[p.id] !== relative)
-          throw new Error(
-            `Duplicate project ID: ${p.id}. Import a duplicate explicitly.`,
-          );
-        locations[p.id] = relative;
-      } catch (e: any) {
-        if (e.message?.startsWith("Duplicate project ID")) throw e;
-      }
+        return { id: p.id as string, relative: path.relative(root, path.dirname(file)) };
+      } catch { return; }
+    });
+    for (const item of found) {
+      if (!item) continue;
+      const { id, relative } = item;
+      if (locations[id] && locations[id] !== relative)
+        throw new Error(`Duplicate project ID: ${id}. Import a duplicate explicitly.`);
+      locations[id] = relative;
     }
   }
   return locations;

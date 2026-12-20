@@ -1024,3 +1024,4 @@ import "./undo-steps.test";
 import "./player-engine.test";
 import "./player-layers.test";
 import "./time-stretch.test";
+import "./home-index.test";
