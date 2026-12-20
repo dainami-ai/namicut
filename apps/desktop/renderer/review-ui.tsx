@@ -1,4 +1,11 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useClockEffect, type PlaybackClock } from "./playback-clock";
 import {
@@ -17,29 +24,11 @@ import {
 } from "../../../packages/project-core/review";
 import type { ReviewPacket } from "../../../packages/project-core/review-files";
 import { useDialogFocus } from "./dialog-focus";
+import { reviewRows } from "./review-state";
+import { Menu } from "./materials-grid";
 import type { AgentRow } from "./agents-ui";
 
-const imageURL = (p: string, id: string, kind = "clean") =>
-  `nami-media://review/${p}/${id}/${kind}`;
-const stamp = (t: number) =>
-  `${Math.floor(t / 60e6)
-    .toString()
-    .padStart(2, "0")}:${((t / 1e6) % 60).toFixed(2).padStart(5, "0")}`;
-const labels = {
-  open: "To do",
-  prepared: "To do",
-  "needs-review": "Ready for you",
-  accepted: "Done",
-};
-/** What the user sees for a note. Working comes from a live agent session, never from the file. */
-type Board = "todo" | "working" | "ready" | "done";
-function boardOf(n: ReviewNote, agents: AgentRow[]): Board {
-  if (n.status === "accepted") return "done";
-  if (n.status === "needs-review") return "ready";
-  return workerOf(n, agents) ? "working" : "todo";
-}
-const workerOf = (n: ReviewNote, agents: AgentRow[]) =>
-  agents.find((a) => !a.stopped && !a.closed && a.task?.noteIds.includes(n.id));
+import { ReviewCards, imageURL, stamp, type ReviewMenu } from "./review-list";
 type Draft = {
   id: string;
   version: number;
@@ -130,16 +119,14 @@ export function ReviewWorkspace({
   const [past, setPast] = useState<ReviewMark[][]>([]),
     [redo, setRedo] = useState<ReviewMark[][]>([]),
     [selectedMark, setSelectedMark] = useState("");
-  const [board, setBoard] = useState<"all" | Board>("all"),
-    [showDone, setShowDone] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]),
-    [view, setView] = useState<ReviewNote | null>(null);
-  // Ticked notes are part of what the user points an agent at ("fix this").
-  useEffect(() => onSelectNotes?.(selected), [selected.join(",")]);
-  const [packet, setPacket] = useState<{
-      packet: ReviewPacket;
-      brief: string;
-    } | null>(null),
+  const [done, setDone] = useState(false);
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const [viewId, setViewId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<ReviewMenu>(null);
+  const [after, setAfter] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const listScroll = useRef(0);
+  const [packet, setPacket] = useState<ReviewPacket | null>(null),
     [request, setRequest] = useState("");
   const [stage, setStage] = useState<HTMLElement | null>(null),
     [well, setWell] = useState<HTMLElement | null>(null);
@@ -178,9 +165,58 @@ export function ReviewWorkspace({
     if (playing) setShowFrozen(false);
   }, [playing]);
   useClockEffect(clock, () => setShowFrozen(false));
-  const currentView = view
-    ? p.reviews?.find((n) => n.id === view.id) || view
-    : null;
+  const rows = useMemo(
+    () => reviewRows(p.reviews ?? [], agents),
+    [p.reviews, agents],
+  );
+  const current = rows.find((r) => r.note.id === viewId);
+  const currentView = current?.note;
+  const listing = !current && !packet && !draft;
+  const shown = useMemo(
+    () => rows.filter((r) => r.done === done),
+    [rows, done],
+  );
+  const earlier = p.comments.filter((c) => !!c.resolved === done);
+  const activeCount =
+    rows.filter((r) => !r.done).length +
+    p.comments.filter((c) => !c.resolved).length;
+  const doneCount = rows.length + p.comments.length - activeCount;
+
+  const chosen = shown.filter(
+    (r) => r.selection && selection?.includes(r.selection),
+  );
+  const selectedIds = chosen.map((r) => r.note.id);
+  const page = draft
+    ? "draft"
+    : packet
+      ? "packet"
+      : current
+        ? "detail"
+        : "list";
+  useEffect(() => {
+    if (selection && selection.length !== chosen.length)
+      setSelection(chosen.map((r) => r.selection!));
+  }, [selection, chosen.length]);
+  useEffect(() => onSelectNotes?.(selectedIds), [selectedIds.join(",")]);
+  useEffect(() => {
+    if (!enabled) {
+      setFullImage(null);
+      setMenu(null);
+      setSelection(null);
+    }
+  }, [enabled]);
+  useEffect(() => {
+    if (viewId && !currentView) {
+      setViewId(null);
+      setFullImage(null);
+    }
+  }, [viewId, currentView]);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const body = panel.current?.querySelector(".review-body");
+    if (body) body.scrollTop = listing ? listScroll.current : 0;
+    setMenu(null);
+  }, [page, done, enabled]);
   useLayoutEffect(() => {
     setStage(document.querySelector(".stage"));
     setWell(document.querySelector(".preview-well"));
@@ -261,7 +297,7 @@ export function ReviewWorkspace({
       });
       setRedo([]);
       setPast([]);
-      setView(null);
+      setViewId(null);
       setPacket(null);
       setShowFrozen(true);
     });
@@ -322,17 +358,19 @@ export function ReviewWorkspace({
             },
         history: [],
       };
-      const result = await window.nami.call("reviewSave", {
+      await window.nami.call("reviewSave", {
         note,
         revision: fresh.project.revision,
       });
-      setView(result.project.reviews.find((n: ReviewNote) => n.id === note.id));
+      setDone(false);
       setDraft(null);
-      setSelected((v) => [...new Set([...v, note.id])]);
-      setMessage("Feedback saved.");
+      setViewId(null);
+      setMessage("Note saved.");
     });
   }
   function editNote(n: ReviewNote) {
+    setError("");
+    setMessage("");
     setDraft({
       id: n.id,
       version: n.version + 1,
@@ -347,11 +385,11 @@ export function ReviewWorkspace({
       marks: n.marks,
       reference: n.reference,
     });
-    setView(null);
+    setViewId(null);
     setPacket(null);
     setRedo([]);
     setPast([]);
-    setShowFrozen(true);
+    setShowFrozen(n.current.issue !== "target-missing");
   }
   function recordMarks(marks: ReviewMark[]) {
     if (!draftRef.current || busy) return;
@@ -400,115 +438,35 @@ export function ReviewWorkspace({
     activeStroke.current = null;
     setStroke(null);
   }
-  const order: Record<Board, number> = { ready: 0, working: 1, todo: 2, done: 3 };
-  const counts = (p.reviews || []).reduce(
-    (c, n) => ({ ...c, [boardOf(n, agents)]: c[boardOf(n, agents)] + 1 }),
-    { todo: 0, working: 0, ready: 0, done: 0 } as Record<Board, number>,
-  );
-  const shown = (p.reviews || [])
-    .filter((n) => {
-      const b = boardOf(n, agents);
-      if (board !== "all") return b === board;
-      return b !== "done" || showDone;
-    })
-    .sort((a, b) => order[boardOf(a, agents)] - order[boardOf(b, agents)]);
-  /** Done notes can't be sent again, and Working notes are with an agent already. */
-  const selectable = (n: ReviewNote) => ["todo", "ready"].includes(boardOf(n, agents)) && !(n.status === "needs-review" && n.stale);
-  const toSend = selected.filter((id) => { const n = p.reviews?.find((r) => r.id === id); return n && boardOf(n, agents) === "todo"; });
-  const toApprove = selected.filter((id) => { const n = p.reviews?.find((r) => r.id === id); return n && boardOf(n, agents) === "ready" && !n.stale && !n.current.issue; });
-  const noteCards=useMemo(()=>shown.map((n) => {
-                const b = boardOf(n, agents), worker = workerOf(n, agents);
-                return (
-                <article
-                  key={n.id}
-                  className={`review-card board-${b} ${view?.id === n.id ? "active" : ""}`}
-                >
-                  {selectable(n) ? (
-                    <input
-                      type="checkbox"
-                      aria-label={`Select feedback ${stamp(n.time)}`}
-                      checked={selected.includes(n.id)}
-                      onChange={(e) =>
-                        setSelected((v) =>
-                          e.target.checked
-                            ? [...v, n.id]
-                            : v.filter((id) => id !== n.id),
-                        )
-                      }
-                    />
-                  ) : (
-                    <span className="review-card-spacer" />
-                  )}
-                  <button
-                    onClick={() => {
-                      if (draft) {
-                        setMessage(
-                          "Save or cancel your draft before opening another note.",
-                        );
-                        return;
-                      }
-                      setView(n);
-                      setShowFrozen(true);
-                      setPacket(null);
-                    }}
-                  >
-                    <img
-                      loading="lazy"
-                      alt="Marked feedback thumbnail"
-                      src={imageURL(p.id, n.evidence.id, "marked")}
-                    />
-                    <span>
-                      <strong>{stamp(n.time)}</strong>
-                      <span>{n.text}</span>
-                      <small className={`review-board ${b} ${n.report?.outcome === "blocked" && b === "todo" ? "blocked" : ""}`}>
-                        {b === "working" && worker
-                          ? `${worker.client} is working on this`
-                          : n.report?.outcome === "blocked" && b === "todo"
-                            ? `Blocked · ${n.report.by || "Agent"}: “${n.report.reason}”`
-                            : n.report?.outcome === "open" && b === "todo"
-                              ? `To do · ${n.report.by || "Agent"} did not get to it`
-                              : b === "ready" && n.report?.by
-                                ? `Ready for you · ${n.report.by} fixed it`
-                                : labels[n.status]}
-                        {n.current.issue === "target-missing"
-                          ? " · Target needs review"
-                          : ""}
-                      </small>
-                      {n.stale && (
-                        <small className="review-stale">
-                          ⚠ {b === "done" ? "Video changed since you approved this" : "Video changed since this result"}
-                        </small>
-                      )}
-                    </span>
-                  </button>
-                  {b === "ready" && n.stale && n.current.issue !== "target-missing" && (
-                    <button
-                      className="review-card-action"
-                      disabled={!!busy}
-                      onClick={() =>
-                        void perform("Redrawing result…", () =>
-                          window.nami.call("reviewResult", { noteId: n.id, revision: p.revision }),
-                        )
-                      }
-                    >
-                      Redraw
-                    </button>
-                  )}
-                  {b === "done" && (
-                    <button
-                      className="review-card-action"
-                      disabled={!!busy}
-                      onClick={() => void status(n, "open")}
-                    >
-                      Reopen
-                    </button>
-                  )}
-                </article>
-              );}),[p.id,p.reviews,view?.id,selected,draft,agents,board,showDone,busy]);
+  const openNote = useCallback((n: ReviewNote) => {
+    setViewId(n.id);
+    setError("");
+    setMessage("");
+    setRequest("");
+    setRequesting(false);
+    setShowMarks(true);
+    setAfter(!!n.result && !n.current.issue && !n.stale);
+    setShowFrozen(true);
+  }, []);
   if (!enabled) return null;
-  const frozen =
-    enabled && showFrozen && (draft?.capture || currentView?.evidence);
-  const markList = draft?.marks || (showMarks ? currentView?.marks : []) || [];
+  function closeNote() {
+    setViewId(null);
+    setError("");
+    setMessage("");
+  }
+  const needsLocation =
+    draft &&
+    p.reviews?.some(
+      (n) =>
+        n.id === draft.id &&
+        n.current.issue === "target-missing" &&
+        n.evidence.id === draft.capture.id,
+    );
+  const result = after && currentView?.result;
+  const comparison = result || currentView?.evidence;
+  const frozen = showFrozen && (draft?.capture || comparison);
+  const markList =
+    draft?.marks || (!result && showMarks && currentView?.marks) || [];
   const overlay =
     stage && frozen
       ? createPortal(
@@ -609,7 +567,9 @@ export function ReviewWorkspace({
           stage,
         )
       : null;
-  const chrome = stage?.closest(".viewer")?.querySelector(".viewer-toolbar > div");
+  const chrome = stage
+    ?.closest(".viewer")
+    ?.querySelector(".viewer-toolbar > div");
   const frameLabel =
     frozen && chrome
       ? createPortal(
@@ -619,20 +579,140 @@ export function ReviewWorkspace({
           chrome,
         )
       : null;
-  async function status(
-    n: ReviewNote,
+  function updateStatus(
+    ids: string[],
     status: "open" | "accepted",
     text?: string,
   ) {
-    await perform("Updating note…", async () => {
-      const fresh = await window.nami.call("state");
+    return perform("Updating feedback…", async () => {
       await window.nami.call("edit", {
-        revision: fresh.project.revision,
-        command: { type: "reviewStatus", ids: [n.id], status, text },
+        revision: p.revision,
+        command: { type: "reviewStatus", ids, status, text },
       });
-      setRequest("");
+      setSelection(null);
+      closeNote();
+      setMessage(
+        status === "accepted"
+          ? ids.length === 1
+            ? "Note approved."
+            : `Approved ${ids.length} notes.`
+          : "Note reopened.",
+      );
     });
   }
+  function prepare(ids: string[]) {
+    return perform("Preparing brief…", async () => {
+      const prepared = await window.nami.call("reviewPrepare", {
+        ids,
+        revision: p.revision,
+      });
+      setSelection(null);
+      setViewId(null);
+      setPacket(prepared.packet);
+    });
+  }
+  function compare(n: ReviewNote) {
+    return perform("Refreshing result…", async () => {
+      await window.nami.call("reviewResult", {
+        noteId: n.id,
+        revision: p.revision,
+      });
+      setAfter(true);
+      setShowFrozen(true);
+    });
+  }
+  const approvals = chosen
+    .filter((r) => r.action === "approve")
+    .map((r) => r.note.id);
+  const briefs = chosen
+    .filter((r) => r.action === "prepare")
+    .map((r) => r.note.id);
+  const menuRow = menu && shown.find((r) => r.note.id === menu.id);
+  const missing = currentView?.current.issue === "target-missing";
+  function detailActions(row: (typeof rows)[number]) {
+    const ids = [row.note.id];
+    if (row.done)
+      return (
+        <button
+          disabled={!!busy}
+          onClick={() => void updateStatus(ids, "open")}
+        >
+          Reopen note
+        </button>
+      );
+    if (row.note.current.issue === "target-missing")
+      return (
+        <button
+          className="primary"
+          disabled={!!busy}
+          onClick={() => editNote(row.note)}
+        >
+          Relink note
+        </button>
+      );
+    if (row.action === "prepare")
+      return (
+        <button disabled={!!busy} onClick={() => void prepare(ids)}>
+          Prepare brief
+        </button>
+      );
+    if (row.action !== "approve")
+      return (
+        <button
+          className="primary"
+          disabled={!!busy}
+          onClick={() => void compare(row.note)}
+        >
+          {error ? "Retry" : "Refresh result"}
+        </button>
+      );
+    if (requesting)
+      return (
+        <>
+          <textarea
+            rows={2}
+            autoFocus
+            aria-label="Request another change"
+            value={request}
+            onChange={(e) => setRequest(e.target.value)}
+            placeholder="What still needs adjusting?"
+          />
+          <div className="review-row">
+            <button disabled={!!busy} onClick={() => setRequesting(false)}>
+              Cancel
+            </button>
+            <button
+              className="primary"
+              disabled={!!busy || !request.trim()}
+              onClick={() => void updateStatus(ids, "open", request.trim())}
+            >
+              Reopen
+            </button>
+          </div>
+        </>
+      );
+    return (
+      <>
+        <button
+          className="primary"
+          disabled={!!busy}
+          onClick={() => void updateStatus(ids, "accepted")}
+        >
+          Approve
+        </button>
+        <button disabled={!!busy} onClick={() => setRequesting(true)}>
+          Request changes
+        </button>
+      </>
+    );
+  }
+  const imageKind =
+    !result && showMarks && currentView?.marks.length ? "marked" : "clean";
+  const imageLabel = result
+    ? "After"
+    : showMarks && currentView?.marks.length
+      ? "Before with drawing"
+      : "Before";
   return (
     <>
       <div
@@ -642,548 +722,621 @@ export function ReviewWorkspace({
         data-review-ui="true"
       >
         <div className="review-heading">
-          <h3>Review</h3>
-          <span>
-            {p.reviews?.length || 0}{" "}
-            {(p.reviews?.length || 0) === 1 ? "note" : "notes"}
-          </span>
+          {current ? (
+            <button
+              className="review-back"
+              disabled={!!busy}
+              onClick={closeNote}
+            >
+              ‹ All notes
+            </button>
+          ) : (
+            <h3>
+              {draft
+                ? draft.version === 1
+                  ? "New feedback"
+                  : "Edit feedback"
+                : packet
+                  ? "Agent brief"
+                  : "Review"}
+            </h3>
+          )}
         </div>
-        {busy && (
-          <p className="review-notice" role="status">
-            {busy}
-          </p>
-        )}
-        {error && (
-          <p className="review-error" role="alert">
-            {error}
-          </p>
-        )}
-        {message && (
-          <p className="review-notice" role="status">
-            {message}
-          </p>
-        )}
-        {!draft && (
-          <button
-            className="primary review-wide"
-            disabled={!!busy || !p.clips.length}
-            onClick={() => void capture()}
-          >
-            ＋ New feedback
-          </button>
-        )}
-        {draft && (
-          <fieldset className="review-composer" disabled={!!busy}>
-            <div className="review-row">
-              <strong>{stamp(draft.capture.time)}</strong>
-              <button
-                title="Show captured frame"
-                onClick={() => setShowFrozen((v) => !v)}
-              >
-                {showFrozen ? "Live view" : "Show drawing"}
-              </button>
-            </div>
-            <label>
-              Target
-              <select
-                aria-label="Feedback target"
-                value={draft.target}
-                onChange={(e) => change({ target: e.target.value })}
-              >
-                <option value="frame">Whole frame</option>
-                {draft.target !== "frame" &&
-                  !p.clips.some((c) => c.id === draft.target) && (
-                    <option value={draft.target}>
-                      Target unavailable — capture to remap
-                    </option>
-                  )}
-                {p.clips
-                  .filter(
-                    (c) =>
-                      (c.id === draft.target ||
-                        (draft.capture.time >= c.start &&
-                          draft.capture.time < c.start + c.duration)) &&
-                      p.tracks.find((t) => t.id === c.trackId)?.kind !==
-                        "audio",
-                  )
-                  .map((c) => (
-                    <option value={c.id} key={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <div className="review-segments">
-              <button
-                aria-pressed={!draft.range}
-                onClick={() => change({ range: false })}
-              >
-                This frame
-              </button>
-              <button
-                aria-pressed={draft.range}
-                onClick={() => change({ range: true })}
-              >
-                Time range
-              </button>
-            </div>
-            {draft.range && (
-              <div className="review-time-fields">
-                <label>
-                  Start (seconds)
-                  <input
-                    value={(draft.capture.time / 1e6).toFixed(2)}
-                    readOnly
-                  />
-                </label>
-                <label>
-                  End (seconds)
-                  <input
-                    aria-label="Feedback range end"
-                    type="number"
-                    step="0.01"
-                    min={draft.capture.time / 1e6 + 0.01}
-                    value={Number.isFinite(draft.end) ? draft.end / 1e6 : ""}
-                    onChange={(e) =>
-                      change({ end: Math.round(e.target.valueAsNumber * 1e6) })
-                    }
-                  />
-                </label>
-              </div>
-            )}
-            <label>
-              What should change?
-              <textarea
-                autoComplete="off"
-                aria-label="Feedback details"
-                rows={4}
-                maxLength={10000}
-                value={draft.text}
-                placeholder="Make the phone metallic gold. Keep the logo as it is."
-                onChange={(e) => change({ text: e.target.value })}
-              />
-            </label>
-            <div className="review-row">
-              <button
-                disabled={!!busy}
-                onClick={() =>
-                  void perform("Adding reference…", async () => {
-                    const id = await window.nami.call("reviewReference");
-                    if (id) change({ reference: id });
-                  })
-                }
-              >
-                {draft.reference ? "Replace reference" : "＋ Add reference"}
-              </button>
-              {draft.reference && (
-                <button onClick={() => change({ reference: undefined })}>
-                  Remove
-                </button>
-              )}
-            </div>
-            {draft.reference && (
-              <img
-                className="review-reference"
-                alt="Attached reference"
-                src={imageURL(p.id, draft.reference, "reference")}
-              />
-            )}
-            <p className="review-muted">Clean frame and drawing included.</p>
-            <div className="review-row review-save-actions">
-              <button
-                className="primary"
-                disabled={
-                  !!busy ||
-                  !draft.text.trim() ||
-                  (draft.range &&
-                    (!Number.isSafeInteger(draft.end) ||
-                      draft.end <= draft.capture.time))
-                }
-                onClick={() => void save()}
-              >
-                Save note
-              </button>
+        {listing && activeCount + doneCount > 0 && (
+          <div className="review-filters">
+            <select
+              aria-label="Filter notes"
+              disabled={!!busy}
+              value={done ? "done" : "active"}
+              onChange={(e) => {
+                listScroll.current = 0;
+                setSelection(null);
+                setMessage("");
+                setError("");
+                setDone(e.target.value === "done");
+              }}
+            >
+              <option value="active">Active ({activeCount})</option>
+              <option value="done">Done ({doneCount})</option>
+            </select>
+            {(selection || shown.some((r) => r.action)) && (
               <button
                 disabled={!!busy}
                 onClick={() => {
-                  setDraft(null);
-                  setView(null);
-                  setRedo([]);
+                  setSelection(selection ? null : []);
+                  setMessage("");
+                  setError("");
                 }}
               >
-                Cancel
+                {selection ? "Cancel" : "Select"}
               </button>
-            </div>
-            <button
-              className="review-text-button"
-              disabled={!!busy}
-              onClick={() => void capture(true)}
-            >
-              Use current playhead frame
-            </button>
-          </fieldset>
-        )}
-        {currentView && !draft && (
-          <div className="review-detail">
-            <div className="review-row">
-              <strong>
-                {stamp(currentView.time)}
-                {currentView.end ? `–${stamp(currentView.end)}` : ""}
-              </strong>
-              <button onClick={() => setView(null)} aria-label="Close note">
-                ×
-              </button>
-            </div>
-            <p className="review-instruction">{currentView.text}</p>
-            <span className="review-status">{labels[currentView.status]}</span>
-            {currentView.current.issue && (
-              <p className="review-notice">
-                {currentView.current.issue === "target-missing"
-                  ? "Target needs review. Use Edit note, seek the intended moment and choose Use current playhead frame."
-                  : "Content changed since this note was captured."}
-              </p>
             )}
-            <div
-              className="review-segments"
-              aria-label="Original evidence display"
-            >
+          </div>
+        )}
+        {(error || busy || message) && (
+          <p
+            className={error ? "review-error" : "review-notice"}
+            role={error ? "alert" : "status"}
+          >
+            {error || busy || message}
+          </p>
+        )}
+        <div
+          className="review-body"
+          key={page}
+          onScroll={(e) => {
+            if (listing) listScroll.current = e.currentTarget.scrollTop;
+            if (menu) setMenu(null);
+          }}
+        >
+          {draft && (
+            <fieldset className="review-composer" disabled={!!busy}>
+              <div className="review-row">
+                <strong>{stamp(draft.capture.time)}</strong>
+                <button
+                  title="Show captured frame"
+                  onClick={() => setShowFrozen((v) => !v)}
+                >
+                  {showFrozen ? "Live view" : "Show drawing"}
+                </button>
+              </div>
+              <label>
+                Target
+                <select
+                  aria-label="Feedback target"
+                  value={draft.target}
+                  onChange={(e) => change({ target: e.target.value })}
+                >
+                  <option value="frame">Whole frame</option>
+                  {draft.target !== "frame" &&
+                    !p.clips.some((c) => c.id === draft.target) && (
+                      <option value={draft.target}>
+                        Target unavailable — capture to remap
+                      </option>
+                    )}
+                  {p.clips
+                    .filter(
+                      (c) =>
+                        (c.id === draft.target ||
+                          (draft.capture.time >= c.start &&
+                            draft.capture.time < c.start + c.duration)) &&
+                        p.tracks.find((t) => t.id === c.trackId)?.kind !==
+                          "audio",
+                    )
+                    .map((c) => (
+                      <option value={c.id} key={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <div className="review-segments">
+                <button
+                  aria-pressed={!draft.range}
+                  onClick={() => change({ range: false })}
+                >
+                  This frame
+                </button>
+                <button
+                  aria-pressed={draft.range}
+                  onClick={() => change({ range: true })}
+                >
+                  Time range
+                </button>
+              </div>
+              {draft.range && (
+                <div className="review-time-fields">
+                  <label>
+                    Start (seconds)
+                    <input
+                      value={(draft.capture.time / 1e6).toFixed(2)}
+                      readOnly
+                    />
+                  </label>
+                  <label>
+                    End (seconds)
+                    <input
+                      aria-label="Feedback range end"
+                      type="number"
+                      step="0.01"
+                      min={draft.capture.time / 1e6 + 0.01}
+                      value={Number.isFinite(draft.end) ? draft.end / 1e6 : ""}
+                      onChange={(e) =>
+                        change({
+                          end: Math.round(e.target.valueAsNumber * 1e6),
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+              )}
+              <label>
+                What should change?
+                <textarea
+                  autoComplete="off"
+                  aria-label="Feedback details"
+                  rows={4}
+                  maxLength={10000}
+                  value={draft.text}
+                  placeholder="Make the phone metallic gold. Keep the logo as it is."
+                  onChange={(e) => change({ text: e.target.value })}
+                />
+              </label>
+              <div className="review-row">
+                <button
+                  disabled={!!busy}
+                  onClick={() =>
+                    void perform("Adding reference…", async () => {
+                      const id = await window.nami.call("reviewReference");
+                      if (id) change({ reference: id });
+                    })
+                  }
+                >
+                  {draft.reference ? "Replace reference" : "＋ Add reference"}
+                </button>
+                {draft.reference && (
+                  <button onClick={() => change({ reference: undefined })}>
+                    Remove
+                  </button>
+                )}
+              </div>
+              {draft.reference && (
+                <img
+                  className="review-reference"
+                  alt="Attached reference"
+                  src={imageURL(p.id, draft.reference, "reference")}
+                />
+              )}
               <button
-                aria-pressed={showMarks}
-                onClick={() => setShowMarks(true)}
+                className={needsLocation ? "primary" : "review-text-button"}
+                disabled={!!busy || !p.clips.length}
+                onClick={() => void capture(true)}
               >
-                With drawing
+                Use current playhead frame
               </button>
+              <div className="review-row review-save-actions">
+                <button
+                  className="primary"
+                  disabled={
+                    !!busy ||
+                    !!needsLocation ||
+                    !draft.text.trim() ||
+                    (draft.range &&
+                      (!Number.isSafeInteger(draft.end) ||
+                        draft.end <= draft.capture.time))
+                  }
+                  onClick={() => void save()}
+                >
+                  Save note
+                </button>
+                <button
+                  disabled={!!busy}
+                  onClick={() => {
+                    setDraft(null);
+                    closeNote();
+                    setRedo([]);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </fieldset>
+          )}
+          {current && currentView && comparison && !draft && (
+            <div className="review-detail">
+              <div className="review-row">
+                <strong>
+                  {stamp(currentView.current.time)}
+                  {currentView.end !== undefined
+                    ? "–" +
+                      stamp(
+                        currentView.current.time +
+                          currentView.end -
+                          currentView.time,
+                      )
+                    : ""}
+                </strong>
+                <span className="review-status">{current.label}</span>
+              </div>
+              <p className="review-instruction">{currentView.text}</p>
+              {currentView.report?.reason && (
+                <p className="review-notice">{currentView.report.reason}</p>
+              )}
+              {missing && (
+                <p className="review-notice">
+                  Choose the intended frame on the timeline, then relink this
+                  note.
+                </p>
+              )}
+              {!missing && (currentView.current.issue || currentView.stale) && (
+                <p className="review-notice">
+                  The video has changed since this{" "}
+                  {currentView.result ? "result" : "note"}.
+                </p>
+              )}
+              {currentView.result && (
+                <div className="review-segments" aria-label="Compare frames">
+                  {[false, true].map((v) => (
+                    <button
+                      key={String(v)}
+                      aria-pressed={after === v}
+                      onClick={() => {
+                        setAfter(v);
+                        setShowFrozen(true);
+                      }}
+                    >
+                      {v ? "After" : "Before"}
+                    </button>
+                  ))}
+                </div>
+              )}
               <button
-                aria-pressed={!showMarks}
-                onClick={() => setShowMarks(false)}
-              >
-                Clean frame
-              </button>
-            </div>
-            <div className="review-compare">
-              <button
+                className="review-image"
                 onClick={() =>
                   setFullImage({
-                    url: imageURL(
-                      p.id,
-                      currentView.evidence.id,
-                      showMarks ? "marked" : "clean",
-                    ),
-                    label: showMarks
-                      ? "Original with drawing"
-                      : "Original clean frame",
+                    url: imageURL(p.id, comparison.id, imageKind),
+                    label: imageLabel,
                   })
                 }
               >
                 <img
-                  alt="Original with drawing"
-                  src={imageURL(
-                    p.id,
-                    currentView.evidence.id,
-                    showMarks ? "marked" : "clean",
-                  )}
+                  src={imageURL(p.id, comparison.id, imageKind)}
+                  alt={imageLabel}
                 />
-                <span>Original · r{currentView.evidence.revision}</span>
               </button>
-              {currentView.result && (
+              {!result && !!currentView.marks.length && (
                 <button
+                  aria-pressed={showMarks}
+                  onClick={() => {
+                    setShowMarks(!showMarks);
+                    setShowFrozen(true);
+                  }}
+                >
+                  {showMarks ? "Hide drawing" : "Show drawing"}
+                </button>
+              )}
+              {currentView.reference && (
+                <button
+                  className="review-image"
                   onClick={() =>
                     setFullImage({
-                      url: imageURL(p.id, currentView.result!.id),
-                      label: "Current result",
+                      url: imageURL(p.id, currentView.reference!),
+                      label: "Reference",
                     })
                   }
                 >
                   <img
-                    alt="Current result"
-                    src={imageURL(p.id, currentView.result.id)}
+                    src={imageURL(p.id, currentView.reference)}
+                    alt="Reference"
                   />
-                  <span>
-                    Result · r{currentView.result.revision}
-                    {currentView.current.issue ? " · outdated" : ""}
-                  </span>
                 </button>
               )}
-            </div>
-            <div className="review-row">
-              <button disabled={!!busy} onClick={() => editNote(currentView)}>
-                Edit note
-              </button>
-              <button
-                onClick={() => {
-                  setShowFrozen(false);
-                  seek(currentView.current.time);
-                }}
-              >
-                Go to current
-              </button>
-            </div>
-            {currentView.end !== undefined && (
-              <button
-                disabled={!!busy}
-                onClick={() => {
-                  setShowFrozen(false);
-                  playRange(currentView.time, currentView.end!);
-                }}
-              >
-                Play original range · {stamp(currentView.time)}–
-                {stamp(currentView.end)}
-              </button>
-            )}
-            <button
-              className="review-wide"
-              disabled={
-                !!busy || currentView.current.issue === "target-missing"
-              }
-              onClick={() => {
-                setShowFrozen(false);
-                void perform("Capturing current result…", () =>
-                  window.nami.call("reviewResult", {
-                    noteId: currentView.id,
-                    revision: p.revision,
-                  }),
-                );
-              }}
-            >
-              Compare current result
-            </button>
-            {currentView.status === "needs-review" && (
-              <>
-                <label>
-                  Another change
-                  <textarea
-                    aria-label="Request another change"
-                    rows={2}
-                    value={request}
-                    onChange={(e) => setRequest(e.target.value)}
-                    placeholder="What still needs adjusting?"
-                  />
-                </label>
-                <div className="review-row">
+              <div className="review-row">
+                {!missing && (
                   <button
-                    className="primary"
+                    onClick={() => {
+                      setShowFrozen(false);
+                      seek(currentView.current.time);
+                    }}
+                  >
+                    Go to current
+                  </button>
+                )}
+                {!missing && !current.worker && !current.done && (
+                  <button
                     disabled={!!busy}
-                    onClick={() => void status(currentView, "accepted")}
+                    onClick={() => editNote(currentView)}
                   >
-                    Accept
+                    Edit note
                   </button>
-                  <button
-                    disabled={!!busy || !request.trim()}
-                    onClick={() =>
-                      void status(currentView, "open", request.trim())
-                    }
-                  >
-                    Request change
-                  </button>
-                </div>
-              </>
-            )}
-            {currentView.status === "accepted" && (
-              <button onClick={() => void status(currentView, "open")}>
-                Reopen note
-              </button>
-            )}
-            {!!currentView.versions?.length && (
-              <details>
-                <summary>
-                  Earlier versions ({currentView.versions.length})
-                </summary>
-                {currentView.versions.map((v) => (
-                  <button
-                    className="review-wide"
-                    key={v.version}
-                    onClick={() =>
-                      setFullImage({
-                        url: imageURL(p.id, v.evidence.id, "marked"),
-                        label: `Version ${v.version} · ${stamp(v.time)} · ${v.text}`,
-                      })
-                    }
-                  >
-                    Version {v.version} · {stamp(v.time)} · r
-                    {v.evidence.revision}
-                  </button>
-                ))}
-              </details>
-            )}
-            {!!currentView.history.filter((h) => h.text).length && (
-              <details>
-                <summary>Follow-up details</summary>
-                {currentView.history
-                  .filter((h) => h.text)
-                  .map((h, i) => (
-                    <p key={i}>{h.text}</p>
-                  ))}
-              </details>
-            )}
-          </div>
-        )}
-        {!!p.reviews?.length && (
-          <>
-            <div className="review-board-tabs" role="tablist" aria-label="Filter notes">
-              {([["all", "All"], ["todo", `To do ${counts.todo}`], ["working", `Working ${counts.working}`], ["ready", `Ready ${counts.ready}`], ["done", `Done ${counts.done}`]] as const).map(([k, label]) => (
-                <button key={k} role="tab" aria-selected={board === k} className={board === k ? "active" : ""} onClick={() => setBoard(k)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            {board === "all" && counts.done > 0 && (
-              <button className="review-show-done" onClick={() => setShowDone(!showDone)}>
-                {showDone ? "Hide done" : `Show done (${counts.done})`}
-              </button>
-            )}
-            <div className="review-list-heading">
-              <button
-                className={toApprove.length ? "primary" : ""}
-                disabled={!!busy || !toApprove.length}
-                onClick={() =>
-                  void perform("Approving…", async () => {
-                    await window.nami.call("edit", {
-                      revision: p.revision,
-                      command: { type: "reviewStatus", ids: toApprove, status: "accepted" },
-                    });
-                    setSelected([]);
-                    setMessage(`${toApprove.length} approved. Done notes stay done.`);
-                  })
-                }
-              >
-                Approve {toApprove.length} selected
-              </button>
-              <button
-                disabled={!!busy || !toSend.length}
-                onClick={() =>
-                  void perform("Preparing packet…", async () => {
-                    const result = await window.nami.call("reviewPrepare", {
-                      ids: toSend,
-                      revision: p.revision,
-                    });
-                    setPacket(result);
-                    setSelected([]);
-                    setMessage("Packet prepared. Send it to your agent; notes turn Working when the agent picks them up.");
-                  })
-                }
-              >
-                Send {toSend.length} to agent…
-              </button>
-            </div>
-            <div className="review-notes">
-              {noteCards}
-            </div>
-          </>
-        )}
-        {!!p.comments.length && (
-          <details className="review-legacy">
-            <summary>Earlier text notes ({p.comments.length})</summary>
-            {p.comments.map((c) => (
-              <article key={c.id}>
+                )}
+              </div>
+              {currentView.end !== undefined && (
                 <button
+                  disabled={!!busy}
                   onClick={() => {
                     setShowFrozen(false);
-                    seek(c.time);
+                    playRange(currentView.time, currentView.end!);
                   }}
                 >
-                  {stamp(c.time)}
+                  Play original range · {stamp(currentView.time)}–
+                  {stamp(currentView.end)}
                 </button>
-                <p>{c.text}</p>
-                <small>
-                  {c.resolved ? "Resolved" : "Open"} · No saved image
-                </small>
+              )}
+              {current.action === "prepare" && (
+                <button
+                  disabled={!!busy}
+                  onClick={() => void compare(currentView)}
+                >
+                  Compare current result
+                </button>
+              )}
+              {!!currentView.versions?.length && (
+                <details>
+                  <summary>
+                    Earlier versions ({currentView.versions.length})
+                  </summary>
+                  {currentView.versions.map((v) => (
+                    <button
+                      className="review-wide"
+                      key={v.version}
+                      onClick={() =>
+                        setFullImage({
+                          url: imageURL(p.id, v.evidence.id, "marked"),
+                          label: `Version ${v.version} · ${stamp(v.time)} · ${v.text}`,
+                        })
+                      }
+                    >
+                      Version {v.version} · {stamp(v.time)} · r
+                      {v.evidence.revision}
+                    </button>
+                  ))}
+                </details>
+              )}
+              {!!currentView.history.filter((h) => h.text).length && (
+                <details>
+                  <summary>Follow-up details</summary>
+                  {currentView.history
+                    .filter((h) => h.text)
+                    .map((h, i) => (
+                      <p key={i}>{h.text}</p>
+                    ))}
+                </details>
+              )}
+            </div>
+          )}
+          {listing && (
+            <>
+              {!shown.length && !earlier.length && (
+                <p className="review-empty">
+                  {done
+                    ? "No completed notes"
+                    : rows.length
+                      ? "No active notes"
+                      : "No feedback yet"}
+                </p>
+              )}
+              <ReviewCards
+                rows={shown}
+                busy={!!busy}
+                selection={selection}
+                setSelection={setSelection}
+                menu={menu}
+                setMenu={setMenu}
+                openNote={openNote}
+              />
+              {menu && menuRow && (
+                <Menu
+                  key={menu.id}
+                  anchor={menu.anchor}
+                  onClose={() => setMenu(null)}
+                >
+                  <button
+                    autoFocus
+                    role="menuitem"
+                    onClick={() => openNote(menuRow.note)}
+                  >
+                    View note
+                  </button>
+                  {menuRow.note.current.issue !== "target-missing" && (
+                    <button
+                      role="menuitem"
+                      onClick={() => seek(menuRow.note.current.time)}
+                    >
+                      Go to current
+                    </button>
+                  )}
+                  {menuRow.done ? (
+                    <button
+                      role="menuitem"
+                      onClick={() => void updateStatus([menu.id], "open")}
+                    >
+                      Reopen
+                    </button>
+                  ) : (
+                    !menuRow.worker && (
+                      <button
+                        role="menuitem"
+                        onClick={() => editNote(menuRow.note)}
+                      >
+                        Edit note
+                      </button>
+                    )
+                  )}
+                  {menuRow.action === "prepare" && (
+                    <button
+                      role="menuitem"
+                      onClick={() => void prepare([menu.id])}
+                    >
+                      Prepare brief
+                    </button>
+                  )}
+                </Menu>
+              )}
+            </>
+          )}
+          {listing && !!earlier.length && (
+            <details className="review-legacy">
+              <summary>Earlier text notes ({earlier.length})</summary>
+              {earlier.map((c) => (
+                <article key={c.id}>
+                  <button
+                    onClick={() => {
+                      setShowFrozen(false);
+                      seek(c.time);
+                    }}
+                  >
+                    {stamp(c.time)}
+                  </button>
+                  <p>{c.text}</p>
+                  <small>
+                    {c.resolved ? "Resolved" : "Open"} · No saved image
+                  </small>
+                  <button
+                    onClick={() =>
+                      void perform("Updating note…", () =>
+                        window.nami.call("edit", {
+                          revision: p.revision,
+                          command: { type: "resolve", id: c.id },
+                        }),
+                      )
+                    }
+                  >
+                    {c.resolved ? "Reopen" : "Resolve"}
+                  </button>
+                </article>
+              ))}
+            </details>
+          )}
+          {packet && (
+            <div className="review-packet">
+              <div className="review-row">
+                <h4>Prepared · Not sent</h4>
+                <button
+                  onClick={() => {
+                    setPacket(null);
+                    setMessage("");
+                    setError("");
+                  }}
+                  aria-label="Close packet"
+                >
+                  ×
+                </button>
+              </div>
+
+              <p>
+                {packet.notes.length}{" "}
+                {packet.notes.length === 1 ? "note" : "notes"} · instructions,
+                timestamps and images
+              </p>
+              {packet.notes.map((n) => (
+                <div key={n.id} className="review-packet-images">
+                  {[
+                    "clean",
+                    "marked",
+                    ...(n.marks.length ? ["crop"] : []),
+                    ...(n.reference ? ["reference"] : []),
+                  ].map((kind) => (
+                    <button
+                      key={kind}
+                      onClick={() =>
+                        setFullImage({
+                          url: imageURL(
+                            p.id,
+                            kind === "reference" ? n.reference! : n.evidence.id,
+                            kind,
+                          ),
+                          label: kind,
+                        })
+                      }
+                    >
+                      <img
+                        alt={kind}
+                        src={imageURL(
+                          p.id,
+                          kind === "reference" ? n.reference! : n.evidence.id,
+                          kind,
+                        )}
+                      />
+                      <span>{kind}</span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+              <p className="review-muted">
+                {agentEnabled
+                  ? "Your connected agent can retrieve these images using the packet ID in the brief."
+                  : "Copy the brief and attach the images from the packet folder to your agent."}
+              </p>
+              <div className="review-row">
+                <button
+                  className="primary"
+                  onClick={() =>
+                    void perform("Copying…", async () => {
+                      await window.nami.call("reviewCopy", {
+                        packetId: packet.id,
+                      });
+                      setMessage(
+                        "Brief copied. Attach the images or ask your connected agent to retrieve them.",
+                      );
+                    })
+                  }
+                >
+                  Copy brief
+                </button>
                 <button
                   onClick={() =>
-                    void perform("Updating note…", () =>
-                      window.nami.call("edit", {
-                        revision: p.revision,
-                        command: { type: "resolve", id: c.id },
+                    void perform("Opening packet…", () =>
+                      window.nami.call("reviewReveal", {
+                        packetId: packet.id,
                       }),
                     )
                   }
                 >
-                  {c.resolved ? "Reopen" : "Resolve"}
+                  Open folder
                 </button>
-              </article>
-            ))}
-          </details>
-        )}
-        {packet && (
-          <div className="review-packet">
-            <div className="review-row">
-              <h4>Agent packet</h4>
-              <button onClick={() => setPacket(null)} aria-label="Close packet">
-                ×
-              </button>
-            </div>
-            <p className="review-notice">Prepared · Not sent</p>
-            <p>
-              {packet.packet.notes.length} notes · instructions, timestamps and
-              images
-            </p>
-            {packet.packet.notes.map((n) => (
-              <div key={n.id} className="review-packet-images">
-                {[
-                  "clean",
-                  "marked",
-                  ...(n.marks.length ? ["crop"] : []),
-                  ...(n.reference ? ["reference"] : []),
-                ].map((kind) => (
-                  <button
-                    key={kind}
-                    onClick={() =>
-                      setFullImage({
-                        url: imageURL(
-                          p.id,
-                          kind === "reference" ? n.reference! : n.evidence.id,
-                          kind,
-                        ),
-                        label: kind,
-                      })
-                    }
-                  >
-                    <img
-                      alt={kind}
-                      src={imageURL(
-                        p.id,
-                        kind === "reference" ? n.reference! : n.evidence.id,
-                        kind,
-                      )}
-                    />
-                    <span>{kind}</span>
-                  </button>
-                ))}
               </div>
-            ))}
-            <p className="review-muted">
-              {agentEnabled
-                ? "Your connected agent can retrieve these images using the packet ID in the brief."
-                : "Copy the brief and attach the images from the packet folder to your agent."}
-            </p>
-            <div className="review-row">
+            </div>
+          )}
+        </div>
+        {listing && (
+          <div className="review-footer">
+            {selection ? (
+              <>
+                {approvals.length > 0 && (
+                  <button
+                    className="primary"
+                    disabled={!!busy}
+                    onClick={() => void updateStatus(approvals, "accepted")}
+                  >
+                    Approve {approvals.length}
+                  </button>
+                )}
+                {briefs.length > 0 && (
+                  <button
+                    disabled={!!busy}
+                    onClick={() => void prepare(briefs)}
+                  >
+                    Prepare brief ({briefs.length})
+                  </button>
+                )}
+                {!chosen.length && (
+                  <span className="review-muted">Select notes</span>
+                )}
+              </>
+            ) : (
               <button
                 className="primary"
-                onClick={() =>
-                  void perform("Copying…", async () => {
-                    await window.nami.call("reviewCopy", {
-                      packetId: packet.packet.id,
-                    });
-                    setMessage(
-                      "Brief copied. Attach the images or ask your connected agent to retrieve them.",
-                    );
-                  })
-                }
+                disabled={!!busy || !p.clips.length}
+                onClick={() => void capture()}
               >
-                Copy brief
+                ＋ New feedback
               </button>
-              <button
-                onClick={() =>
-                  void perform("Opening packet…", () =>
-                    window.nami.call("reviewReveal", {
-                      packetId: packet.packet.id,
-                    }),
-                  )
-                }
-              >
-                Open folder
-              </button>
-            </div>
+            )}
           </div>
+        )}
+        {current && !draft && (current.done || !current.worker) && (
+          <div className="review-footer">{detailActions(current)}</div>
         )}
       </div>
       {overlay}
