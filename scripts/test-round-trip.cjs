@@ -92,8 +92,20 @@ function verifyExport(file) {
   console.log("Verified 1.5 s MP4, sound, cut at 0.5 s and animated overlay");
 }
 
-async function run() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "NamiCut exchange "));
+// Copy a known set of files, including across the Windows runner's checkout and temp drives.
+function copyProject(from, to, proof) {
+  const saved = json(path.join(from, "project.nami.json"));
+  verifyMedia(from, saved, proof);
+  fs.mkdirSync(path.join(to, "media"), { recursive: true });
+  for (const asset of saved.assets) {
+    delete asset.originalPath;
+    fs.copyFileSync(path.join(from, asset.path), path.join(to, asset.path));
+  }
+  fs.writeFileSync(path.join(to, "project.nami.json"), JSON.stringify(saved));
+  return json(path.join(to, "project.nami.json"));
+}
+
+async function run(root) {
   const workspace = path.join(root, "Fresh workspace"), profile = path.join(root, "Profile");
   fs.mkdirSync(workspace);
   fs.mkdirSync(profile);
@@ -101,8 +113,7 @@ async function run() {
   let proof;
   if (phase !== "create") {
     proof = json(path.join(first, "proof.json"));
-    fs.cpSync(path.join(first, "project"), input, { recursive: true });
-    const saved = json(path.join(input, "project.nami.json"));
+    const saved = copyProject(path.resolve(first, "project"), input, proof);
     const file = path.join(input, verifyMedia(input, saved, proof));
     fs.renameSync(file, file + ".offline");
     assert.throws(() => verifyMedia(input, saved, proof), { code: "ENOENT" });
@@ -156,14 +167,7 @@ async function run() {
       const out = phase === "create" ? first : second;
       const target = path.join(out, "project");
       fs.mkdirSync(out);
-      fs.mkdirSync(target);
-      const saved = json(path.join(projectDirectory, "project.nami.json"));
-      // Copied media is self-contained. Omit the generated clip's machine-local import path.
-      for (const asset of saved.assets) delete asset.originalPath;
-      fs.writeFileSync(path.join(target, "project.nami.json"), JSON.stringify(saved));
-      fs.mkdirSync(path.join(target, "media"));
-      for (const { path: relative } of project.assets)
-        fs.copyFileSync(path.join(projectDirectory, relative), path.join(target, relative));
+      copyProject(projectDirectory, target, proof);
       fs.writeFileSync(path.join(out, "proof.json"), JSON.stringify(proof));
     }
     console.log("Passed", phase, proof.origin, "on", process.platform, installed ? "installed app" : "source", proof.sha256);
@@ -171,7 +175,8 @@ async function run() {
     session?.socket.close();
     if (child.exitCode === null) child.kill();
     await exited;
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-run().catch(error => { console.error(error); process.exitCode = 1; });
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "NamiCut exchange "));
+run(root).finally(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
+  .catch(error => { console.error(error); process.exitCode = 1; });
