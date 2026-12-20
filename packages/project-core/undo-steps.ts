@@ -6,7 +6,7 @@ export type UndoStep = { label: string; agent?: string };
 const NAMES: Record<string, string> = {
   split: "Split clip", join: "Join clips", remove: "Delete clip", insert: "Add clip", duplicate: "Duplicate clip",
   speed: "Change speed", rename: "Rename project", canvas: "Change canvas", link: "Link clips",
-  separateAudio: "Separate audio", removeTrack: "Remove track", overlayTrack: "Add overlay track",
+  separateAudio: "Separate audio", removeTrack: "Remove track", moveTrack: "Move track", overlayTrack: "Add overlay track",
   zoomAdd: "Add zoom", zoomUpdate: "Change zoom", zoomRemove: "Remove zoom", zoomSplit: "Split zoom",
   zoomApplyAll: "Apply zoom to all", zoomAuto: "Auto zoom", zoomStyle: "Change zoom style", cursorStyle: "Change cursor",
   layoutAdd: "Add layout", layoutUpdate: "Change layout", layoutSplit: "Split layout", layoutDuplicate: "Duplicate layout",

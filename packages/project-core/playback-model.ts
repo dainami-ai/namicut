@@ -154,8 +154,10 @@ export function playbackAudioRuns(project: Project): AudioRunModel[] {
 }
 
 /**
- * Lanes the compositor draws (videos and images), grouped bottom to top so HTML graphics keep their place: a lane
- * with graphics below a media lane starts a new band (a canvas of its own above that graphics lane). Usually one band.
+ * Lanes the compositor draws (videos and images), grouped bottom to top so HTML graphics keep their place. Band 0's
+ * canvas sits under everything; every other band sits just above the graphics lane under its first lane. A graphics
+ * lane starts a new band when the band below it has media, or when it is under every media lane (band 0 stays empty
+ * then, so the speaker is drawn over a background graphic). Usually one band.
  */
 export function playbackBands(project: Project): string[][] {
   const kinds = new Map(project.assets.map((a) => [a.id, a.kind]));
@@ -166,10 +168,18 @@ export function playbackBands(project: Project): string[][] {
     const media = clips.some((c) => !c.motionId && c.assetId && c.sourceStream !== "audio" && (kinds.get(c.assetId) === "video" || kinds.get(c.assetId) === "image"));
     const graphics = clips.some((c) => c.motionId);
     if (media) bands.at(-1)!.push(track.id);
-    if (graphics && bands.at(-1)!.length) bands.push([]);
+    if (graphics && (bands.at(-1)!.length || bands.length === 1)) bands.push([]);
   }
   if (!bands.at(-1)!.length && bands.length > 1) bands.pop();
   return bands;
+}
+
+/** The band and the place in it of lane `lane`, counted in `bands.flat()` (as the engine numbers its layers). */
+export function bandOfLane(bands: string[][], lane: number): { band: number; index: number } | undefined {
+  if (lane < 0) return undefined;
+  for (let band = 0, first = 0; band < bands.length; first += bands[band].length, band++)
+    if (lane < first + bands[band].length) return { band, index: lane - first };
+  return undefined;
 }
 
 /**
