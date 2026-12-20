@@ -14,6 +14,7 @@ export function ActionIcon({ name, size = 15 }: { name: string; size?: number })
     more: <><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none" /></>,
     chevron: <path d="m7 10 5 5 5-5" />,
     close: <path d="M6 6l12 12M18 6 6 18" />,
+    stage: <><circle cx="12" cy="12" r="3.5" /><circle cx="12" cy="12" r="8.5" /></>,
     "move-folder": <><path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /><path d="M10 13.5h5M13 11l2.5 2.5L13 16" /></>,
   };
   return (

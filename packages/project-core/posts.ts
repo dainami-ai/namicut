@@ -59,14 +59,6 @@ export function latestByApp(posts: Post[]): Post[] {
   for (const p of [...posts].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) m.set(p.app, p);
   return PAGE_APPS.flatMap((a) => (m.has(a) ? [m.get(a)!] : []));
 }
-/** For the projects home: Scheduled beats Posted; app icons with a live dot. Derived, never stored. */
-export function publishState(posts: Post[], now = Date.now()): { state: "Scheduled" | "Posted" | null; apps: { app: PageApp; live: boolean }[] } {
-  const latest = latestByApp(posts).filter((p) => p.status !== "failed");
-  const scheduled = latest.some((p) => p.status === "scheduled" && (!p.scheduledAt || Date.parse(p.scheduledAt) > now));
-  const posted = latest.some((p) => ["live", "sent", "unknown"].includes(p.status) || (p.status === "scheduled" && p.scheduledAt && Date.parse(p.scheduledAt) <= now));
-  return { state: scheduled ? "Scheduled" : posted ? "Posted" : null, apps: latest.map((p) => ({ app: p.app, live: p.status === "live" })) };
-}
-
 /** Builds what goes out, from the pack as it is right now. Apps that are off or already sent are left out. */
 export function buildPayload(pack: Pack, opts: {
   reviewId: string; project: string; when: string | null; apps: PageApp[]; videoFile: string; test?: boolean;

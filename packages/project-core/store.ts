@@ -12,7 +12,8 @@ import { readDraft } from "./project-home";
 import { isEmptyDraft, readTrashed } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
-import { publishState } from "./posts";
+import { deriveStage, shownStage } from "./home-types";
+import { hasMedia, postFacts, readTimelineEdited } from "./project-stage";
 import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
@@ -834,8 +835,14 @@ export class ProjectStore {
           throw new Error("Project identity differs from its registry");
         const draft = await readDraft(dir);
         const delivery = await readDelivery(dir);
-        // Scheduled/Posted come from post records; a broken posts file never hides the project.
-        const publish = await readPosts(dir).then((f) => publishState(f.posts)).catch(() => ({ state: null, apps: [] }));
+        // Post records move the stage to Posted; a broken posts file never hides the project.
+        const posts = await readPosts(dir).then((f) => postFacts(f.posts)).catch(() => ({ posted: false, scheduledAt: undefined }));
+        // The stage moves on its own unless someone picked one (stageOverride). An export means it was edited too
+        // (projects from before the change list have no edits to read).
+        const autoStage = deriveStage({
+          media: hasMedia(p), edited: delivery.exports.length > 0 || await readTimelineEdited(dir), final: !!delivery.finalExportId,
+          scheduled: !!posts.scheduledAt, posted: posts.posted,
+        });
         const hasPreview =
           delivery.exports.some((r) => !r.kind || r.kind === "video") ||
           p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
@@ -859,9 +866,11 @@ export class ProjectStore {
           scenes: p.scenes?.length || 0,
           takes: p.takes.length,
           sources: p.assets.length,
-          stage: draft.stage,
+          stage: shownStage(draft, autoStage),
+          autoStage,
+          stageSetBy: draft.stageOverride ? draft.stageSetBy ?? "user" : undefined,
+          scheduledAt: posts.scheduledAt,
           archivedFrom: draft.archivedFrom,
-          publish,
           // A user draft that is still empty: kept out of Home, the sidebar and search.
           draft: await isEmptyDraft(dir, p),
         };

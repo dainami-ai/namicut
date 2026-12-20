@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { StageDot } from "./home-stage";
 
 const Chevron = () => (
   <svg className="home-pick-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
@@ -9,7 +10,8 @@ const Chevron = () => (
 export function HomePick<T extends string>({ label, value, options, onPick, shown }: {
   label: string;
   value: T;
-  options: { value: T; label: string; divider?: boolean }[];
+  /** dot: a stage dot before the label. */
+  options: { value: T; label: string; divider?: boolean; dot?: string }[];
   onPick: (value: T) => void;
   /** What the button says; defaults to the picked option's label. */
   shown?: React.ReactNode;
@@ -39,9 +41,11 @@ export function HomePick<T extends string>({ label, value, options, onPick, show
     return () => { window.removeEventListener("mousedown", outside, true); window.removeEventListener("keydown", key, true); };
   }, [open]);
   const picked = options.find((o) => o.value === value);
+  const dotted = options.some((o) => o.dot);
   return (
     <>
       <button ref={button} className="home-pick" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {picked?.dot && <StageDot stage={picked.dot} />}
         {shown ?? picked?.label}
         <Chevron />
       </button>
@@ -58,6 +62,7 @@ export function HomePick<T extends string>({ label, value, options, onPick, show
             <React.Fragment key={o.value}>
               {o.divider && <hr />}
               <button role="menuitemradio" aria-checked={o.value === value} onClick={() => { setOpen(false); onPick(o.value); }}>
+                {dotted && <span className="home-pick-dot">{o.dot && <StageDot stage={o.dot} />}</span>}
                 <span>{o.label}</span>
                 {o.value === value && <svg className="home-pick-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>}
               </button>
@@ -74,6 +79,7 @@ export function HomePick<T extends string>({ label, value, options, onPick, show
 export const HOME_VIEWS = [
   { id: "grid", label: "Grid", icon: <><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" /></> },
   { id: "list", label: "List", icon: <path d="M2.5 4h11M2.5 8h11M2.5 12h11" /> },
+  { id: "board", label: "Board", icon: <><rect x="2" y="2.5" width="3.4" height="11" rx="1" /><rect x="6.3" y="2.5" width="3.4" height="7.5" rx="1" /><rect x="10.6" y="2.5" width="3.4" height="9" rx="1" /></> },
 ] as const;
 export type HomeView = (typeof HOME_VIEWS)[number]["id"];
 const VIEW_KEY = "homeView";

@@ -1282,6 +1282,8 @@ function App() {
         setState(e.state);
         setPreviewRows(e.state.previews);
       }
+      // Stages, posts and waiting sends change Home's cards (stage dots, the Board's Approve).
+      if (e.type === "stage" || e.type === "posts" || e.type === "review") void send("projects");
       if (e.type === "review" && e.projectId === stateRef.current.project?.id && e.review.requestedBy === "agent" && e.review.status === "waiting") {
         setHome(false); showTab("publish");
       }
@@ -2101,6 +2103,7 @@ function App() {
           {!home && overview && p && (
             <ProjectOverview
               project={p}
+              stage={projects.find((row) => row.id === p.id)?.stage}
               tab={projectTab === "publish" ? "publish" : "page"}
               beside={besideBox}
               send={send}

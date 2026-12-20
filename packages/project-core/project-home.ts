@@ -4,12 +4,23 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { atomic, confined, projectRelative } from "./store";
-import type { Project } from "./index";
-import { STAGES, emptyDraft, type PublishDraft } from "./home-types";
+import { uid, type Project } from "./index";
+import { STORED_STAGES, WORK_STAGES, emptyDraft, stageChanges, type PublishDraft, type WorkStage } from "./home-types";
+import { readDelivery } from "./delivery";
 import { validatePage, emptyPage, applyPageOps, alignRowIds, type Page, type PageOp, type PageApp, type Author } from "./page";
 import { validatePack, packFromDraft, applyPackOps, type Pack, type PackOp } from "./publish-pack";
 import { validPost, sentApps, POST_STATUSES, type Post, type PostsFile, type RecordInput, type ReviewRef } from "./posts";
 export { STAGES, emptyDraft, type PublishDraft } from "./home-types";
+/**
+ * A stage this build does not know (a newer build's) reads as Planning instead of failing the project.
+ * A broken picked stage is dropped (Auto).
+ */
+function readableStages(v: any) {
+  if (!STORED_STAGES.includes(v.stage)) v.stage = "Planning";
+  if (v.stageOverride !== undefined && !WORK_STAGES.includes(v.stageOverride)) delete v.stageOverride;
+  if (v.stageSetBy !== undefined && (!v.stageOverride || !["user", "agent"].includes(v.stageSetBy))) delete v.stageSetBy;
+  return v;
+}
 export async function readDraft(dir: string): Promise<PublishDraft> {
   try {
     const v = JSON.parse(
@@ -21,7 +32,7 @@ export async function readDraft(dir: string): Promise<PublishDraft> {
     if (
       !Number.isSafeInteger(v.version) ||
       v.version < 0 ||
-      !STAGES.includes(v.stage) ||
+      typeof v.stage !== "string" ||
       [
         "title",
         "description",
@@ -35,7 +46,7 @@ export async function readDraft(dir: string): Promise<PublishDraft> {
       v.checklist.some((s: unknown) => typeof s !== "string")
     )
       throw new Error("Invalid publishing draft");
-    return v;
+    return readableStages(v);
   } catch (e: any) {
     if (e.code === "ENOENT") return emptyDraft();
     throw e;
@@ -63,7 +74,9 @@ async function writeDraft(
     updatedAt: new Date().toISOString(),
   };
   if (
-    !STAGES.includes(next.stage) ||
+    !STORED_STAGES.includes(next.stage) ||
+    (next.stageOverride !== undefined && !WORK_STAGES.includes(next.stageOverride)) ||
+    (next.stageSetBy !== undefined && !["user", "agent"].includes(next.stageSetBy)) ||
     [
       next.title,
       next.description,
@@ -361,5 +374,32 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
     }
     await atomic(path.join(dir, "posts.nami.json"), file);
     return post;
+  });
+}
+/**
+ * Mark posted: the user posted this video by hand. One live post per app that hasn't gone out yet (the pack's
+ * switched-on apps, else the apps the video is made for, else YouTube), in the same records agents and senders write.
+ * A picked stage is cleared so the project moves to Posted.
+ */
+export async function recordPostedByHand(dir: string, madeFor: PageApp[]): Promise<Post[]> {
+  const { pack } = await readPack(dir, madeFor);
+  const delivery = await readDelivery(dir);
+  const exportId = pack.videoExportId ?? delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id ?? "by-hand";
+  const on = pack.apps.filter((a) => a.on).map((a) => a.app);
+  const apps: PageApp[] = on.length ? on : madeFor.length ? madeFor : ["youtube"];
+  const sent = sentApps((await readPosts(dir)).posts, exportId);
+  const todo = apps.filter((a) => !sent.has(a));
+  const ref: ReviewRef = { id: "hand-" + uid(), packVersion: pack.version, exportId, apps: todo, again: false, senderKind: "manual", by: "user" };
+  const posts: Post[] = [];
+  for (const app of todo) posts.push(await recordPost(dir, ref, { app, status: "live" }));
+  await setStage(dir, "Auto", "user");
+  return posts;
+}
+/** Picks a stage (or "Auto") without the draft's version: stage picks never clash with other draft edits. */
+export function setStage(dir: string, pick: WorkStage | "Auto", by: "user" | "agent") {
+  return serial(dir + "#publish", async () => {
+    const draft = await readDraft(dir);
+    if (pick === "Auto" && !draft.stageOverride) return draft;
+    return writeDraft(dir, stageChanges(draft, pick, by), draft.version);
   });
 }

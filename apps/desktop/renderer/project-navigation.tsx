@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { Splitter } from "./workspace-ui";
 import { ProfileAvatar, useLocalProfile, UpdateDot } from "./settings-ui";
 import type { Catalog } from "../../../packages/project-core/catalog";
+import { StageDot } from "./home-stage";
 import { ActionIcon, ProjectMenu, type MenuProject } from "./project-menu";
 import { PillIcon, WindowPill } from "./topbar";
 import "./navigation-scenes.css";
@@ -144,7 +145,7 @@ export function ProjectNavigation({
   useEffect(() => {
     if (!folderId) return;
     const f = catalog.folders.find((f) => f.id === folderId);
-    onFolder(f ? { id: f.id, name: f.name, projectIds: projects.filter((p) => catalog.projects[p.id] === f.id).map((p) => p.id) } : null);
+    onFolder(f ? { id: f.id, name: f.name, projectIds: folderProjects(f.id).map((p) => p.id) } : null);
   }, [catalog, projectIds]);
   useEffect(() => {
     if (!menu?.move) return;
@@ -249,15 +250,24 @@ export function ProjectNavigation({
     return projects.some((p) => catalog.projects[p.id] === id && matches(p)) ||
       catalog.folders.some((f) => f.parentId === id && folderHasMatch(f.id, depth + 1));
   }
+  /** A folder's projects, its subfolders' included. */
+  function folderProjects(id: string) {
+    const ids = new Set([id]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const f of catalog.folders) if (f.parentId && ids.has(f.parentId) && !ids.has(f.id)) { ids.add(f.id); grew = true; }
+    }
+    return projects.filter((p) => ids.has(catalog.projects[p.id] ?? ""));
+  }
   function folderCount(id: string) {
-    return projects.filter((p) => catalog.projects[p.id] === id).length;
+    return folderProjects(id).length;
   }
   function chooseFolder(id: string) {
     if (folderId === id) return onFolder(null);
     const f = catalog.folders.find((f) => f.id === id);
     if (!f) return;
     setOpenFolders((v) => ({ ...v, [id]: true }));
-    onFolder({ id, name: f.name, projectIds: projects.filter((p) => catalog.projects[p.id] === id).map((p) => p.id) });
+    onFolder({ id, name: f.name, projectIds: folderProjects(id).map((p) => p.id) });
   }
   function tree(folder: string | null, depth = 0): React.ReactNode {
     if (depth > 12) return null;
@@ -302,7 +312,7 @@ export function ProjectNavigation({
                   onClick={() => { if (overlay) onToggle(); onOpen(p.id); }}
                   onDoubleClick={() => setRename({ ...item, value: item.name })}>
                   <span className={`sb-proj-icon ${agent ? `agent ${agent.state}` : ""}`} title={agent ? `${agent.client} is on this video` : undefined}>
-                    <NavIcon name="video" />
+                    <StageDot stage={p.stage} />
                   </span>
                   <span className="sb-text">{p.name}</span>
                 </button>

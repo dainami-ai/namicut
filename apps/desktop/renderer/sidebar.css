@@ -96,7 +96,7 @@
 #root .app .sb-row:hover .sb-more, #root .app .sb-row .sb-more:focus-visible, #root .app .sb-row.menu-open .sb-more { opacity: 1; }
 #root .app .sb-row .sb-more:hover { background: var(--white-a8); color: var(--gray-28); }
 #root .app .sb-row:hover .sb-proj .sb-text, #root .app .sb-row.menu-open .sb-proj .sb-text { padding-right: 22px; }
-#root .app .sb-proj-icon { display: inline-flex; flex: none; width: 16px; height: 16px; color: var(--gray-22); position: relative; }
+#root .app .sb-proj-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--gray-22); position: relative; }
 #root .app .sb-proj-icon.agent::after { content: ""; position: absolute; right: -2px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
 #root .app .sb-folder .count-pill { margin-left: 0; }
 #root .app .sb-row.nav-folder .sb-folder { padding-right: 19px; }

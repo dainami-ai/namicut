@@ -14,6 +14,7 @@ import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
 import "./check-ui.test";
 import "./home-calm.test";
+import "./stages-board.test";
 
 import test from "node:test";
 import { createRequire } from "node:module";

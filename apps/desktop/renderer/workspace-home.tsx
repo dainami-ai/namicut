@@ -1,9 +1,11 @@
 import React, { useRef, useState } from "react";
-import { STAGES } from "../../../packages/project-core/home-types";
+import { WORK_STAGES, type WorkStage } from "../../../packages/project-core/home-types";
 import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
 import { ActionIcon, ProjectMenu, type MenuAnchor } from "./project-menu";
 import { HomePicture, type ProjectKind } from "./home-picture";
 import { HomePick, ViewSwitch, useHomeView } from "./home-toolbar";
+import { HomeBoard } from "./home-board";
+import { ChangeStageItem, StageChip, shortDate } from "./home-stage";
 export type ProjectRow = {
   id: string;
   name: string;
@@ -18,8 +20,12 @@ export type ProjectRow = {
   missingFolder?: boolean;
   hasPreview?: boolean;
   kind?: ProjectKind;
-  /** Derived from post records: Scheduled beats Posted. The stage itself never changes. */
-  publish?: { state: "Scheduled" | "Posted" | null; apps: { app: string; live: boolean }[] };
+  /** Set when someone picked the stage (it stays until Auto); absent = the stage moves on its own. */
+  stageSetBy?: "user" | "agent";
+  /** The soonest post still to go out (Ready cards on the Board). */
+  scheduledAt?: string;
+  /** An agent's send waits for the user's approval. */
+  waiting?: boolean;
   /** Why Move to Trash is off right now (recording, exporting or an agent editing). */
   blocked?: string;
 };
@@ -62,6 +68,16 @@ export function WorkspaceHome({
     [name, setName] = useState("");
   const [removed, setRemoved] = useState<ProjectRow[]>([]);
   const lastRemoved = removed[removed.length - 1];
+  /** A stage picked in a menu or by a Board drag; "Auto" hands it back. The list reloads with the result. */
+  async function setProjectStage(id: string, next: WorkStage | "Auto") {
+    await send("projectStage", { id, stage: next });
+    await send("projects");
+  }
+  /** Mark posted: a by-hand post record, so the project moves to Posted with no connection set up. */
+  async function markPosted(id: string) {
+    await send("markPosted", { id });
+    await send("projects");
+  }
   const pending = useRef(new Set<string>());
   // A single click on a title opens the project; a double-click renames it instead.
   const opening = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -85,12 +101,15 @@ export function WorkspaceHome({
       pending.current.delete(project.id);
     }
   }
+  // Archived shows as a list; the Board is for the stages.
+  const board = view === "board" && stage !== "Archived";
+  const shownView = view === "board" && !board ? "grid" : view;
   const rows = projects
     .filter(
       (p) =>
         (!folder || stage === "Archived" || folder.projectIds.includes(p.id)) &&
-        // Archived projects only show under the Archived filter.
-        (stage === "All stages" ? p.stage !== "Archived" : stage === "Scheduled" || stage === "Posted" ? p.publish?.state === stage && p.stage !== "Archived" : p.stage === stage),
+        // Archived projects only show under the Archived filter. The Board shows every stage.
+        (stage === "Archived" ? p.stage === "Archived" : p.stage !== "Archived" && (board || stage === "All stages" || p.stage === stage)),
     )
     .sort((a, b) =>
       sort === "name"
@@ -126,26 +145,24 @@ export function WorkspaceHome({
           ) : stage === "Archived" ? "Archived" : "Projects"}
           <span className="count-pill">{rows.length}</span>
         </h2>
-        <HomePick
+        {!board && <HomePick
           label="Filter stage"
           value={stage}
           onPick={setStage}
           shown={stage === "All stages" ? "Stage" : stage}
           options={[
             { value: "All stages", label: "All stages" },
-            ...STAGES.filter((s) => s !== "Archived").map((s, i) => ({ value: s as string, label: s as string, divider: i === 0 })),
-            { value: "Scheduled", label: "Scheduled" },
-            { value: "Posted", label: "Posted" },
+            ...WORK_STAGES.map((s, i) => ({ value: s as string, label: s as string, dot: s, divider: i === 0 })),
             { value: "Archived", label: "Archived", divider: true },
           ]}
-        />
+        />}
         <HomePick
           label="Sort projects"
           value={sort}
           onPick={setSort}
           options={[{ value: "recent", label: "Recently edited" }, { value: "name", label: "Name" }]}
         />
-        <ViewSwitch value={view} onPick={setView} />
+        <ViewSwitch value={shownView} onPick={(v) => { setView(v); if (v === "board" && stage !== "All stages") setStage("All stages"); }} />
       </div>
       {lastRemoved && (
         <div className="home-dismiss-notice" role="status">
@@ -153,7 +170,13 @@ export function WorkspaceHome({
           <button disabled={busy} onClick={() => void changeDismissal(lastRemoved, true)}>Undo</button>
         </div>
       )}
-      <div className={`home-projects ${view}`}>
+      {board ? (
+        <HomeBoard rows={rows} busy={busy} menuId={menu?.project.id}
+          open={open} approve={open}
+          setStage={setProjectStage} markPosted={markPosted}
+          onMenu={(project, anchor) => setMenu(menu?.project.id === project.id ? null : { project, anchor })} />
+      ) : (
+      <div className={`home-projects ${shownView}`}>
         {rows.map((p) => (
           <article className="home-project-card" key={p.id}
             onContextMenu={(e) => {
@@ -168,9 +191,7 @@ export function WorkspaceHome({
               onClick={() => open(p.id)}
             >
               <HomePicture id={p.id} has={p.hasPreview && !p.unavailable} kind={p.kind} version={p.updatedAt} />
-              <span className={`home-stage-badge ${p.publish?.state ? "pub-" + p.publish.state.toLowerCase() : ""}`}>
-                {p.unavailable ? "Unavailable" : p.publish?.state || p.stage || "Planning"}
-              </span>
+              <StageChip stage={p.stage} unavailable={!!p.unavailable} />
               {(() => {
                 const a = agentOn(agents, p.id);
                 return a ? (
@@ -229,14 +250,13 @@ export function WorkspaceHome({
                   <ActionIcon name="more" size={16} />
                 </button>
               </div>
-              <span className={`home-stage-badge home-list-stage ${p.publish?.state ? "pub-" + p.publish.state.toLowerCase() : ""}`}>
-                {p.unavailable ? "Unavailable" : p.publish?.state || p.stage || "Planning"}
-              </span>
+              <StageChip className="home-list-stage" stage={p.stage} unavailable={!!p.unavailable} />
               <small>{p.updatedAt ? shortDate(p.updatedAt) : ""}</small>
             </div>
           </article>
         ))}
       </div>
+      )}
       {menu && (
         <ProjectMenu
           project={menu.project}
@@ -255,10 +275,13 @@ export function WorkspaceHome({
                 <ActionIcon name="close" /><span>Remove from list</span>
               </button>
             </>
+          ) : menu.project.stage !== "Archived" ? (
+            <ChangeStageItem picked={menu.project.stageSetBy ? menu.project.stage : undefined} disabled={busy}
+              onPick={(next) => { const row = menu.project; setMenu(null); void setProjectStage(row.id, next); }} />
           ) : undefined}
         />
       )}
-      {!rows.length && (
+      {!rows.length && (!board || !projects.length) && (
         <div className="home-empty-state">
           <span>▣</span>
           <h2>
@@ -277,9 +300,3 @@ export function WorkspaceHome({
   );
 }
 
-
-/** "18 Dec" (the year only when it is not this year). */
-function shortDate(iso: string) {
-  const d = new Date(iso);
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
-}

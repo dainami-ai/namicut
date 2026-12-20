@@ -41,7 +41,7 @@ import { addCover, isEmptyPack, APP_RULES, type Pack } from "../../packages/proj
 import { SenderStore, deliver, checkStatus, isProvider, type Sender, type SendResult } from "./publishing";
 import { deliverProvider, pollProvider, nextCheck, previewRequest as providerPreview } from "./providers";
 import { buildPayload, sentApps, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
-import { readPosts, recordPost } from "../../packages/project-core/project-home";
+import { readPosts, recordPost, recordPostedByHand, setStage } from "../../packages/project-core/project-home";
 import type { PageApp } from "../../packages/project-core/page";
 import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
@@ -75,7 +75,7 @@ import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/proj
 import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
 import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, noteTrashed, trashableFolder } from "../../packages/project-core/project-trash";
 import { isExportTerminal } from "../../packages/export/types";
-import { archiveChanges, unarchiveChanges } from "../../packages/project-core/home-types";
+import { archiveChanges, stagePick, unarchiveChanges } from "../../packages/project-core/home-types";
 import {
   resolveOutput,
   outputName,
@@ -1617,8 +1617,12 @@ async function dispatch(
     case "publishWrite": {
       if (!agent) throw new Error("Save the pack in the app");
       if (!store.project) throw new Error("Open a project first");
-      if (!Array.isArray(a.ops)) throw new Error("ops must be a list of pack edits");
       const projectId = store.project.id, directory = store.directory;
+      // stage picks the project's Home stage; alone (no ops) it needs no pack version.
+      const staged = a.stage === undefined ? undefined : stagePick(a.stage);
+      const pickStage = async () => { await setStage(directory, staged!, "agent"); emit({ type: "stage", projectId }); };
+      if (staged && a.ops === undefined) return await pickStage(), { projectId, stage: staged };
+      if (!Array.isArray(a.ops)) throw new Error("ops must be a list of pack edits");
       const madeFor = (await readPage(directory)).madeFor;
       const delivery = await readDelivery(directory);
       const roots = await assetRoots(store.root);
@@ -1644,7 +1648,8 @@ async function dispatch(
         });
       emit({ type: "pack", projectId, version: pack.version });
       staleReviews(projectId, pack.version);
-      return { projectId, version: pack.version, covers: pack.covers.length, titles: pack.titles.length, apps: pack.apps.map((x) => x.app) };
+      if (staged) await pickStage();
+      return { projectId, version: pack.version, covers: pack.covers.length, titles: pack.titles.length, apps: pack.apps.map((x) => x.app), ...(staged ? { stage: staged } : {}) };
     }
     case "publishingList":
       if (agent) throw new Error("Only the user manages senders, in Settings → Publishing");
@@ -1789,7 +1794,6 @@ async function dispatch(
         throw new Error("Project changed");
       const changes: any = {};
       for (const k of [
-        "stage",
         "title",
         "description",
         "caption",
@@ -2578,10 +2582,25 @@ async function dispatch(
     }
     case "projects": {
       const rows = await store.list();
-      // Empty drafts stay out of every list until they hold something. `blocked` says why Trash is off.
+      // Empty drafts stay out of every list until they hold something. `blocked` says why Trash is off;
+      // `waiting`: an agent's send waits for the user's approval (the Board's Approve).
       return rows
         .filter((row: any) => !row.draft)
-        .map((row) => ({ ...row, blocked: trashBlocked(row.id) || undefined }));
+        .map((row) => ({ ...row, blocked: trashBlocked(row.id) || undefined,
+          waiting: [...reviews.values()].some((r) => r.projectId === row.id && r.requestedBy === "agent" && r.status === "waiting") || undefined }));
+    }
+    case "projectStage": {
+      if (agent) throw new Error("Agents set a stage with editor_publish_write");
+      const draft = await setStage(await store.directoryFor(String(a.id || "")), stagePick(a.stage), "user");
+      emit({ type: "stage", projectId: a.id });
+      return draft;
+    }
+    case "markPosted": {
+      if (agent) throw new Error("Agents record posts with editor_post_record");
+      const dir = await store.directoryFor(String(a.id || ""));
+      const posts = await recordPostedByHand(dir, (await readPage(dir)).madeFor);
+      emit({ type: "posts", projectId: a.id });
+      return posts.length;
     }
     case "workspaceDefault":
       return { path: path.join(app.getPath("documents"), "NamiCut"), home: app.getPath("home") };

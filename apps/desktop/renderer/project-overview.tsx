@@ -27,7 +27,10 @@ export function ProjectOverview({
   onSeek,
   send,
   beside,
+  stage,
 }: {
+  /** The stage Home shows for this project. */
+  stage?: string;
   project: Project;
   tab: "page" | "publish";
   delivery: DeliveryManifest;
@@ -94,15 +97,10 @@ export function ProjectOverview({
       return null;
     }
   }
-  /** Stage is shared by Overview and the Page's Details card. */
+  /** The Page's Details card picks a stage (or Auto); Home's list says which stage that shows. */
   async function setStage(stage: string) {
     await act(async () => {
-      const v = await window.nami.call("saveDraft", {
-        projectId: project.id,
-        version: draft.version,
-        changes: { stage },
-      });
-      setDraft(v);
+      setDraft(await window.nami.call("projectStage", { id: project.id, stage }));
       void send("projects");
     });
   }
@@ -175,6 +173,7 @@ export function ProjectOverview({
           project={project}
           doc={doc}
           draft={draft}
+          stage={stage}
           stageDisabled={!info || busy || saving}
           onStage={(stage) => void setStage(stage)}
           busy={busy}

@@ -199,7 +199,7 @@
 }
 .home-pick-menu button { justify-content: space-between; gap: 16px; }
 .home-pick-check { flex: none; color: var(--gray-26); }
-/* Grid | List (| Board later): one segmented control. */
+/* Grid | List | Board: one segmented control. */
 .home-view-switch {
   display: inline-flex;
   align-items: center;

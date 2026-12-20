@@ -111,6 +111,8 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - editor_publish_read returns the pack, its version and the project's exports. editor_publish_write edits it with that version.
 - Fill it in when the user asks you to "pack" a video: pick the Final export, write titles and one caption per app within each app's limit, add covers from a frame time or an image.
 - The pack never posts by itself. Posting always needs the user's approval in NamiCut.
+- Stages move on their own: a take or import → Recording, a timeline edit → Editing, a Final export → Ready, a recorded post → Posted.
+  Set one (editor_publish_write {stage}) only when the user asks, or when the files can't show it (e.g. the user says it was posted elsewhere). stage:"Auto" hands it back.
 
 ## 7. Sending
 - To post, call editor_publish_send. NamiCut shows Review and send on the user's screen and returns a reviewId.

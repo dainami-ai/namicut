@@ -4,7 +4,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { applyPackOps, packText, startPack } from "../packages/project-core/publish-pack";
-import { buildPayload, sentApps, publishState, latestByApp, type ReviewRef } from "../packages/project-core/posts";
+import { buildPayload, sentApps, latestByApp, type ReviewRef } from "../packages/project-core/posts";
+import { postFacts } from "../packages/project-core/project-stage";
 import { recordPost, readPosts } from "../packages/project-core/project-home";
 import { TOOLS, TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
 import { AGENT_GUIDE } from "../packages/mcp/guide";
@@ -68,16 +69,17 @@ test("post records: one post per app and video, failures free the app, a second 
   assert.equal((await readPosts(dir)).posts.length, 6);
 });
 
-test("projects home state comes from post records: Scheduled beats Posted; failures don't count", () => {
+test("stage facts come from post records: posted once any app went out; the soonest schedule waits; failures don't count", () => {
   const base = { reviewId: "r", packVersion: 1, exportId: "e", senderKind: "agent" as const, by: "agent" as const, createdAt: "", updatedAt: "2026-01-01" };
   const now = Date.parse("2026-06-01T00:00:00Z");
-  assert.deepEqual(publishState([], now), { state: null, apps: [] });
-  assert.equal(publishState([{ ...base, id: "a", app: "youtube", status: "failed", error: "x" }], now).state, null);
+  assert.deepEqual(postFacts([], now), { posted: false });
+  assert.deepEqual(postFacts([{ ...base, id: "a", app: "youtube", status: "failed", error: "x" }], now), { posted: false });
   const later = { ...base, id: "b", app: "tiktok" as const, status: "scheduled" as const, scheduledAt: "2026-07-01T00:00:00Z" };
-  const s = publishState([{ ...base, id: "a", app: "youtube", status: "live" }, later], now);
-  assert.equal(s.state, "Scheduled");
-  assert.deepEqual(s.apps, [{ app: "youtube", live: true }, { app: "tiktok", live: false }]);
-  assert.equal(publishState([later], Date.parse("2026-08-01T00:00:00Z")).state, "Posted", "a schedule in the past counts as posted");
+  const sooner = { ...base, id: "c", app: "x" as const, status: "scheduled" as const, scheduledAt: "2026-06-02T09:00:00Z" };
+  assert.deepEqual(postFacts([later, sooner], now), { posted: false, scheduledAt: "2026-06-02T09:00:00Z" });
+  assert.deepEqual(postFacts([{ ...base, id: "a", app: "youtube", status: "live" }, later], now), { posted: true, scheduledAt: "2026-07-01T00:00:00Z" });
+  assert.equal(postFacts([later], Date.parse("2026-08-01T00:00:00Z")).posted, true, "a schedule in the past counts as posted");
+  assert.equal(postFacts([{ ...base, id: "s", app: "youtube", status: "sending" }], now).posted, false, "still sending is not posted");
 });
 
 test("send tools: agents ask, poll and record; the guide says chat yeses don't count", () => {
