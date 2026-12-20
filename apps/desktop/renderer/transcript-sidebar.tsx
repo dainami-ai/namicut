@@ -154,8 +154,7 @@ export function TranscriptSidebar({
   const sources = useMemo(() => (project ? transcriptSources(project) : []), [project]);
   const rows = sources.map((a) => ({ ...a, status: sourceStatus(a, queue, excluded, modelReady) }));
   const primary = rows.filter(
-    (a) =>
-      a.eligible || a.transcribed || a.status === "working" || a.status === "queued" || a.status === "failed",
+    (a) => a.eligible || a.transcribed || a.status === "working" || a.status === "queued",
   );
   const other = rows.filter((a) => !primary.includes(a));
   const choice = rows.find((a) => a.id === filter);
@@ -465,6 +464,19 @@ export function TranscriptSidebar({
               />
             )}
           </LiveTime>
+        )}
+        {queue.problem && (
+          <div className="reader-pending">
+            <div className="reader-source" role="alert">
+              <i className="reader-dot failed" />
+              <span>
+                <small>{queue.problem}</small>
+              </span>
+              <button disabled={busy} onClick={() => start(missing.map((a) => a.id))}>
+                Retry
+              </button>
+            </div>
+          </div>
         )}
         {showReader ? (
           pending.length > 0 && <div className="reader-pending">{pending.map(row)}</div>
