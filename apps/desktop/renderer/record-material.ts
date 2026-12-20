@@ -17,6 +17,34 @@ export function onRecordMaterial(l: (o: RecordMaterial) => void) {
 }
 
 /**
+ * The open Page registers how to record "here": the top-bar Record on the Page records a Material onto the spot
+ * the user was last in. Returns false when no Page is open (the caller records the film instead).
+ */
+let pageRecord: (() => void) | null = null;
+export function onPageRecord(record: () => void) {
+  pageRecord = record;
+  return () => { if (pageRecord === record) pageRecord = null; };
+}
+export function recordOnPage() {
+  if (!pageRecord) return false;
+  pageRecord();
+  return true;
+}
+
+/**
+ * The Page spot a click or focus landed in: a table cell (`td[data-cell="r,c"]` inside a block) or the block's line.
+ * Null outside any block.
+ */
+export function spotFromElement(el: Element | null): MaterialTarget | null {
+  const block = el?.closest?.("[data-block-id]");
+  const blockId = block?.getAttribute("data-block-id");
+  if (!blockId) return null;
+  const cell = el!.closest("td[data-cell]");
+  const m = cell && block!.contains(cell) ? /^(\d+),(\d+)$/.exec(cell.getAttribute("data-cell") || "") : null;
+  return m ? { kind: "cell", blockId, r: Number(m[1]), c: Number(m[2]) } : { kind: "line", blockId };
+}
+
+/**
  * A `materialRecorded` event for the open Record material window, or null. A clip from an earlier window (or from
  * before a film Record was opened) is still saved and placed by the app; only this window must not list it or move
  * its spot.

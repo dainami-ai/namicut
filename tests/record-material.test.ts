@@ -164,3 +164,24 @@ test("a cell that is gone falls back to a block after its table, and later clips
   assert.deepEqual(chip.map((o) => o.op), ["update"]);
   assert.deepEqual(nextTarget(cell, chip), cell);
 });
+
+test("top-bar Record on the Page: the spot is the cell or line last clicked, and the Page's registration wins", async () => {
+  const { parseHTML } = await import("linkedom");
+  const { spotFromElement, onPageRecord, recordOnPage } = await import("../apps/desktop/renderer/record-material");
+  const { document } = parseHTML(`<html><body><section>
+    <div data-block-id="h1"><h2 id="head">Hook</h2></div>
+    <div data-block-id="t1"><table><tr><td data-cell="2,1"><span id="cell">Say hi</span></td></tr></table></div>
+  </section><p id="outside">x</p></body></html>`);
+  assert.deepEqual(spotFromElement(document.getElementById("head")), { kind: "line", blockId: "h1" });
+  assert.deepEqual(spotFromElement(document.getElementById("cell")), { kind: "cell", blockId: "t1", r: 2, c: 1 });
+  assert.equal(spotFromElement(document.getElementById("outside")), null);
+  assert.equal(spotFromElement(null), null);
+  // No Page open: the caller records the film.
+  assert.equal(recordOnPage(), false);
+  let calls = 0;
+  const off = onPageRecord(() => { calls++; });
+  assert.equal(recordOnPage(), true);
+  assert.equal(calls, 1);
+  off();
+  assert.equal(recordOnPage(), false);
+});

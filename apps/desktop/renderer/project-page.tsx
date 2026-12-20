@@ -9,8 +9,8 @@ import { PageSources, useParts, useMaterials } from "./page-materials";
 import { buildPartOverlays, usePartsView } from "./page-parts";
 import { MaterialsGrid } from "./materials-grid";
 import { PageMaterialsContext } from "./material-picker";
-import { openRecordMaterial } from "./record-material";
-import { spotName } from "../../../packages/project-core/material-place";
+import { onPageRecord, openRecordMaterial, spotFromElement } from "./record-material";
+import { spotName, type MaterialTarget } from "../../../packages/project-core/material-place";
 
 /** Where the Page uses a file: media blocks ("Page") and table cells ("Scene board · row 3", named by the heading above). */
 function pageUses(blocks: Block[] | undefined, assetId: string) {
@@ -126,6 +126,27 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
   const docRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const partsDoc = useParts(project.id, project.revision);
+  // The spot the user was last in: the top-bar Record on the Page records a Material onto it.
+  const lastSpot = useRef<MaterialTarget | null>(null);
+  const recordAt = (place: MaterialTarget | undefined) => { void doc.flush?.(); openRecordMaterial({ place, spot: spotName(page, place) }); };
+  const recordRef = useRef(recordAt);
+  recordRef.current = recordAt;
+  useEffect(() => { lastSpot.current = null; }, [project.id]);
+  useEffect(() => onPageRecord(() => {
+    const blocks = page?.blocks;
+    const spot = lastSpot.current && blocks?.some((b) => b.id === lastSpot.current!.blockId) ? lastSpot.current : null;
+    // Never clicked (or that block is gone): after the last line, so the clip is still on the Page.
+    const last = blocks?.at(-1);
+    recordRef.current(spot ?? (last ? { kind: "line", blockId: last.id } : undefined));
+  }), [page]);
+  useEffect(() => {
+    const el = docRef.current;
+    if (!el) return;
+    const note = (e: Event) => { const spot = spotFromElement(e.target as Element); if (spot) lastSpot.current = spot; };
+    el.addEventListener("focusin", note);
+    el.addEventListener("mousedown", note, true);
+    return () => { el.removeEventListener("focusin", note); el.removeEventListener("mousedown", note, true); };
+  }, []);
   useEffect(() => { setScriptMode("draft"); setDrawerOpen(false); setApps(false); setMaterialQuery(""); }, [project.id]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
 
@@ -391,7 +412,7 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
           edit={parts}
           onOpenEditor={onEdit}
         />
-        <PageMaterialsContext.Provider value={{ view: materials.view, assets: project.assets, record: (place) => { void doc.flush?.(); openRecordMaterial({ place, spot: spotName(page, place) }); } }}>
+        <PageMaterialsContext.Provider value={{ view: materials.view, assets: project.assets, record: recordAt }}>
           <PageEditor
             doc={doc}
             extraMenu={extraMenu}
