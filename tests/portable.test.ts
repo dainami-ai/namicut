@@ -17,7 +17,7 @@ import "./check-ui.test";
 import test from "node:test";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, writeFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { recordExport, resolveExportPath } from "../packages/project-core/delivery";
@@ -50,4 +50,31 @@ test("Windows private builds use staged resources and exclude the Mac update fee
     { from: "dist/cli.cjs", to: "cli.cjs" },
   ]);
   assert.match(load("./package.json").scripts["pack:windows"], /--publish never$/);
+});
+
+test("failed Windows tool replacement restores the previous tools and allows a retry", async () => {
+  const load = createRequire(path.resolve("package.json"));
+  const { replaceWindowsTools } = load("./scripts/replace-windows-tools.cjs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "Windows tools "));
+  const target = path.join(root, "windows-x64");
+  const incoming = path.join(root, "incoming");
+  const tool = path.join(target, "ffmpeg.exe");
+  try {
+    await mkdir(incoming);
+    await writeFile(path.join(incoming, "ffmpeg.exe"), "working");
+    await replaceWindowsTools(incoming, target);
+
+    // The incoming folder is gone. The second rename must fail after saving the first set.
+    await assert.rejects(replaceWindowsTools(incoming, target), { code: "ENOENT" });
+    assert.equal(await readFile(tool, "utf8"), "working");
+    assert.deepEqual(await readdir(root), ["windows-x64"]);
+
+    await mkdir(incoming);
+    await writeFile(path.join(incoming, "ffmpeg.exe"), "updated");
+    await replaceWindowsTools(incoming, target);
+    assert.equal(await readFile(tool, "utf8"), "updated");
+    assert.deepEqual(await readdir(root), ["windows-x64"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -2,10 +2,11 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { replaceWindowsTools } from "./replace-windows-tools.cjs";
 
 if (process.platform !== "win32" || process.arch !== "x64")
   throw Error("Run Windows resource preparation on Windows x64.");
@@ -65,8 +66,7 @@ try {
   for (const tool of ["ffmpeg", "ffprobe"])
     execFileSync(path.join(tools, tool + ".exe"), ["-version"]);
   execFileSync(path.join(browser, executable), ["--version"], { timeout: 20000 });
-  await rm(target, { recursive: true, force: true });
-  await rename(output, target);
+  await replaceWindowsTools(output, target);
   console.log("Verified Windows media, speech and export resources");
 } finally {
   await rm(temp, { recursive: true, force: true });
