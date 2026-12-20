@@ -846,6 +846,7 @@ function trashBlocked(projectId: string) {
  */
 async function dropEmptyDraft(projectId: string) {
   if (!projectId || trashBlocked(projectId)) return false;
+  indexer.cancel(projectId);
   const session = store.sessions.find((s) => s.id === projectId);
   if (!session) return false;
   try {
@@ -2153,6 +2154,7 @@ async function dispatch(
       if (agent) throw new Error("Preview is controlled in the app");
       previewPlaying = a.playing === true;
       previews.pause("playing", previewPlaying);
+      indexer.pause(previewPlaying);
       return true;
     case "previewQuality":
       // Full cancels copy work (the running copy is stopped and thrown away); Fast starts or resumes it.
@@ -3823,9 +3825,9 @@ async function disableMcp() {
   await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
-app.on("will-quit", () => { frames.close(); previews.stop(); });
+app.on("will-quit", () => { frames.close(); indexer.stop(); previews.stop(); });
 // A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
-process.on("exit", () => previews.stop());
+process.on("exit", () => { indexer.stop(); previews.stop(); });
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
   await exportJobs.init();

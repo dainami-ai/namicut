@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { backgroundProcess, pauseBackground } from "./background-process";
+import { type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { setPriority } from "node:os";
@@ -108,7 +109,7 @@ export const ffmpegEncoder: PreviewEncoder = (job, progress) => {
   let child: ChildProcess | undefined;
   const attempt = (hw: boolean, scale?: number) =>
     new Promise<void>((resolve, reject) => {
-      child = spawn(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw }), { stdio: ["ignore", "pipe", "pipe"] });
+      child = backgroundProcess(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw }));
       try { if (child.pid) setPriority(child.pid, 15); } catch {}
       let errors = "", out = "";
       child.stdout!.on("data", (d: Buffer) => {
@@ -253,7 +254,7 @@ export class PreviewCopies {
     const before = this.pausedFor(id);
     on ? this.paused.add(reason) : this.paused.delete(reason);
     const now = this.pausedFor(id);
-    if (before !== now) try { this.current?.job.child?.kill(now ? "SIGSTOP" : "SIGCONT"); } catch {}
+    if (before !== now) try { pauseBackground(this.current?.job.child, now); } catch {}
     if (!now) void this.pump();
   }
   /** Playback does not hold a copy the preview can't play without (it has nothing else to show). */
@@ -280,7 +281,9 @@ export class PreviewCopies {
     // The signature is kept, so nothing is remade until the project is opened again or its heavy videos change.
     this.changed();
   }
+  private generation = 0;
   stop() {
+    this.generation++;
     this.queue = [];
     this.stopCurrent();
   }
@@ -309,6 +312,7 @@ export class PreviewCopies {
   }
   private async make(asset: Asset, resolve: () => Promise<string>, directory: string) {
     const set = (s: PreviewStatus) => { if (this.directory === directory) { this.status.set(asset.id, s); this.changed(); } };
+    const generation = this.generation;
     let input: string;
     try {
       input = await resolve();
@@ -323,9 +327,11 @@ export class PreviewCopies {
         return set({ state: "ready", progress: 1 });
       }
       await fs.mkdir(folder, { recursive: true });
+      if (generation !== this.generation) return;
       // A copy cut short (quit, crash) is thrown away and made again.
       for (const name of await fs.readdir(folder)) if (name.startsWith(key + ".") && name.includes(".part")) await fs.rm(path.join(folder, name), { force: true });
       const part = path.join(folder, `${key}.${uid().slice(0, 8)}.part${previewExtension(input)}`);
+      if (generation !== this.generation) return;
       const size = previewSize(asset.width || PREVIEW_BOX.width, asset.height || PREVIEW_BOX.height);
       set({ state: "making", progress: 0 });
       this.jobsStarted++;
@@ -338,7 +344,7 @@ export class PreviewCopies {
       const current = (this.current = { assetId: asset.id, job, stopped: false });
       // The encoder starts its process a moment later; a pause asked for meanwhile still applies.
       let seen: ChildProcess | undefined;
-      const watch = setInterval(() => { if (job.child && job.child !== seen) { seen = job.child; if (this.pausedFor(asset.id)) try { seen.kill("SIGSTOP"); } catch {} } }, 100);
+      const watch = setInterval(() => { if (job.child && job.child !== seen) { seen = job.child; if (this.pausedFor(asset.id)) try { pauseBackground(seen, true); } catch {} } }, 100);
       try {
         await job.done;
       } catch (e) {

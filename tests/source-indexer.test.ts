@@ -158,3 +158,29 @@ test("media copy: progress is reported, and a failed copy leaves no half file", 
   await assert.rejects(copyInto(path.join(dir, "missing.bin"), path.join(dir, "out", "x.bin"), 1));
   assert.deepEqual(await fs.readdir(path.dirname(to)), ["big.bin"]);
 });
+
+test("paused background encoder stops on loss of the owner pipe", async () => {
+  const { backgroundProcess, pauseBackground } = await import("../packages/project-core/background-process");
+  const { once } = await import("node:events");
+  const child = backgroundProcess(process.execPath, ["-e", "console.log(process.pid);setInterval(()=>{},5000)"]);
+  const closed = once(child, "close");
+  const pid = Number((await once(child.stdout, "data"))[0]);
+  pauseBackground(child, true);
+  child.stdin.end();
+  await closed;
+  assert.ok(pid > 0);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("stopping an indexer cancels its queue and blocks late work", async t => {
+  const dir = await folder(t);
+  const ix = new SourceIndexer({ ffmpeg: binary("ffmpeg"), text: fakeText().make });
+  const job = { projectId: "p", directory: dir, asset: asset("clip1"), file: path.join(dir, "clip.mp4") };
+  ix.pause(true);
+  ix.enqueue(job);
+  assert.equal(ix.status("p")[0].state, "queued");
+  ix.stop();
+  ix.enqueue(job);
+  ix.pause(false);
+  assert.deepEqual(ix.status("p"), []);
+});
