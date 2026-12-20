@@ -160,7 +160,7 @@ test("a copy that is cut short is thrown away and redone; export pause holds the
   assert.equal(fs.existsSync(path.join(dir, ".cache", "previews")), false);
 });
 
-test("Full stops and throws away the running copy; Fast starts it again", async () => {
+test("Full stops and throws away the running copy; Fast starts it again", async t => {
   const { dir, p, files } = fixture();
   const project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
   const signals: string[] = [];
@@ -171,25 +171,32 @@ test("Full stops and throws away the running copy; Fast starts it again", async 
     const done = new Promise<void>((res, rej) => { finish = () => { fs.writeFileSync(job.output, "copy"); res(); }; fail = rej; });
     return { done, child: { kill: (s: string) => { signals.push(s); if (s === "SIGTERM") fail!(new Error("Stopped")); return true; } } as any };
   };
-  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  // The fixture has no real video stream. Keep platform probes out of this lifecycle test.
+  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"), async () => "h264", async () => undefined);
+  t.after(() => q.stop());
+  async function waitForJob(done: () => boolean) {
+    const deadline = Date.now() + 5000;
+    while (!done() && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+    assert.ok(done(), "preview job did not reach its expected state");
+  }
   q.sync(project, dir, async id => files[id]);
-  await new Promise(r => setTimeout(r, 30));
+  assert.equal(q.hasWork, false);
   assert.equal(runs, 0, "nothing runs before the editor says Fast");
   q.setEnabled(true);
   q.sync(project, dir, async id => files[id]);
-  await new Promise(r => setTimeout(r, 30));
+  await waitForJob(() => runs > 0);
   assert.equal(runs, 1);
   q.setEnabled(false);
-  await new Promise(r => setTimeout(r, 30));
+  await waitForJob(() => !q.hasWork);
   assert.ok(signals.includes("SIGTERM"), "the running copy is stopped");
   assert.equal(q.status.get("camera")?.state, "waiting");
   assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")), [], "its partial file is gone");
   q.sync(project, dir, async id => files[id]);
-  await new Promise(r => setTimeout(r, 30));
+  assert.equal(q.hasWork, false);
   assert.equal(runs, 1, "Full makes nothing");
   q.setEnabled(true);
   q.sync(project, dir, async id => files[id]);
-  await new Promise(r => setTimeout(r, 30));
+  await waitForJob(() => runs > 1);
   assert.equal(runs, 2, "Fast starts it again");
   finish!();
   await settle(q);
