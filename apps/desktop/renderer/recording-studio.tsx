@@ -387,7 +387,9 @@ export function RecordingStudio({
     if (!config || !canRecord) return;
     savePrompt();
     if (!await savingPrompt.current) return;
-    const teleprompter = setting?.on && (prompt.trim() || hasPage) ? {text:prompt, wpm, page:hasPage ? page : null} : null;
+    // The Page always goes to the recorder (shown or hidden from its bar); the script only when the teleprompter is on.
+    const script = setting?.on ? prompt : "";
+    const teleprompter = script.trim() || hasPage ? {text:script, wpm, page:hasPage ? page : null, on:!!setting?.on} : null;
     if (material) {
       start({ ...config, destination: "materials", materialSession: material.session, ...(material.place ? { place: material.place } : {}), countdownSeconds: 3, teleprompter });
       return;

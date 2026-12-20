@@ -83,7 +83,7 @@ function visible(w: BrowserWindow | null, show: boolean) {
   tellBar();
 }
 
-export function showTeleprompter(area: Electron.Rectangle, text: string, wpm: number, doc?: Page) {
+export function showTeleprompter(area: Electron.Rectangle, text: string, wpm: number, doc?: Page, shown = true) {
   const width = Math.min(584, area.width);
   const w = new BrowserWindow({ ...options(), width, height: doc ? 266 : 194, resizable:true, minWidth:380, minHeight:148,
     x: Math.round(area.x + (area.width - width) / 2), y: area.y + 32, show:false, title:"Teleprompter" });
@@ -96,7 +96,7 @@ export function showTeleprompter(area: Electron.Rectangle, text: string, wpm: nu
   w.webContents.once("did-finish-load", () => {
     if (w.isDestroyed()) return;
     w.webContents.send("capture:status", {event:"prompt", text, wpm, html, running:promptRunning});
-    visible(w,true);
+    visible(w,shown);
   });
   void w.loadURL(page(promptBody,promptScript));
 }

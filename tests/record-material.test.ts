@@ -185,3 +185,10 @@ test("top-bar Record on the Page: the spot is the cell or line last clicked, and
   off();
   assert.equal(recordOnPage(), false);
 });
+
+test("recorder bar: a Page-only prompter gets a Page switch; no prompter, no switch", async () => {
+  const { barDocument } = await import("../apps/desktop/recorder-bar");
+  assert.match(barDocument("Hook", { camera: false, prompt: true, promptLabel: "Page" }), /aria-label="Page"/);
+  assert.match(barDocument("Hook", { camera: false, prompt: true }), /aria-label="Teleprompter"/);
+  assert.doesNotMatch(barDocument("Hook", { camera: false, prompt: false }), /id="prompt"/);
+});
