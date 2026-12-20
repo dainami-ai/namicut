@@ -141,7 +141,9 @@ export function RecordingStudio({
       (s: any) => s.id === selection.sourceId,
     );
   const dimensions = captureDimensions(source, selection?.region);
-  const visual = screenOn ? selection : cameraId ? { kind: "camera" } : null;
+  // Screen and camera off: sound only (microphone and/or system sound).
+  const audioOnly = !screenOn && !cameraId && (microphone || systemAudio);
+  const visual = screenOn ? selection : cameraId ? { kind: "camera" } : audioOnly ? { kind: "audio" } : null;
   const config = visual
     ? {
         ...visual,
@@ -296,8 +298,8 @@ export function RecordingStudio({
       if ((!first || !initialized) && Date.now() - openingSince > 12000) fail("Timeout");
       else if (initialized && !cameraFirst && Date.now() - openingSince > 10000)
         fail("The camera is not ready. Choose another camera or turn it off.");
-      // Idle ScreenCaptureKit buffers still emit heartbeats on a static display.
-      else if (initialized && first && Date.now() - last > 10000) fail("Stream stopped");
+      // Idle ScreenCaptureKit buffers still emit heartbeats on a static display. Sound only has no frames to watch.
+      else if (initialized && first && (screenOn || cameraId) && Date.now() - last > 10000) fail("Stream stopped");
     }, 1000);
     void window.nami.call("preview", { ...previewConfig, sessionId })
       .catch(e => fail(String(e)));

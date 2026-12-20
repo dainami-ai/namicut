@@ -532,6 +532,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     var cameraClock: CMClock?
     var pauses: [(start: Double, end: Double)] = []
     var camera: AVCaptureSession?
+    /// The microphone's own session for an audio-only recording (no screen stream, no camera).
+    var micSession: AVCaptureSession?
     var sinks: [String: Sink] = [:]
     var directory = URL(fileURLWithPath: "/tmp")
     var pausedAt: Double?
@@ -577,7 +579,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     }
     func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
     func start(_ c: [String: Any]) async throws {
-        guard stream == nil && camera == nil else { throw CaptureError(message: "Already recording") }
+        guard stream == nil && camera == nil && micSession == nil else { throw CaptureError(message: "Already recording") }
         guard let out = c["directory"] as? String else { throw CaptureError(message: "Missing capture directory") }
         startupHost = now(); stage("Opening selected source")
         previewing = c["preview"] as? Bool ?? false
@@ -592,8 +594,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         directory = URL(fileURLWithPath: out)
         if !previewing { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         let kind = c["kind"] as? String ?? "display"
-        screenEnabled = kind != "camera"
+        // "audio": microphone and/or system sound only, no picture.
+        let audioOnly = kind == "audio"
+        screenEnabled = kind != "camera" && !audioOnly
         let systemAudio = c["systemAudio"] as? Bool ?? false
+        if audioOnly && !(c["microphone"] as? Bool ?? false) && !systemAudio { throw CaptureError(message: "Turn on the microphone or system sound") }
         var content: SCShareableContent?
         if screenEnabled || systemAudio {
             do { content = try await desktopSources(within: screenEnabled ? 10 : 3) }
@@ -627,7 +632,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
                 origin = display.frame
                 w = Int(origin.width * scale); h = Int(origin.height * scale)
             }
-        } else if (c["cameraId"] as? String ?? "").isEmpty {
+        } else if !audioOnly && (c["cameraId"] as? String ?? "").isEmpty {
             throw CaptureError(message: "Choose a camera")
         }
         let config = SCStreamConfiguration()
@@ -678,7 +683,24 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
             if systemAudio { sinks["system-audio.m4a"] = try Sink(url: directory.appendingPathComponent("system-audio.m4a"), video: false) }
             if config.captureMicrophone { sinks["microphone.m4a"] = try Sink(url: directory.appendingPathComponent("microphone.m4a"), video: false) }
         }
-        if let cameraId = c["cameraId"] as? String, !cameraId.isEmpty {
+        if audioOnly && microphoneOn, let mic = selectedMic {
+            // No screen stream to carry the microphone: it gets its own session (as with a camera-only take).
+            stage("Opening microphone")
+            let session = AVCaptureSession(); session.beginConfiguration()
+            let input = try AVCaptureDeviceInput(device: mic)
+            let audio = AVCaptureAudioDataOutput()
+            audio.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16,
+                                   AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false]
+            guard session.canAddInput(input) else { throw CaptureError(message: "Cannot open microphone") }
+            session.addInput(input)
+            guard session.canAddOutput(audio) else { throw CaptureError(message: "Cannot configure microphone") }
+            audio.setSampleBufferDelegate(self, queue: queue)
+            session.addOutput(audio)
+            session.commitConfiguration()
+            micSession = session; cameraClock = session.synchronizationClock
+            session.startRunning(); cameraClock = session.synchronizationClock; stage("Microphone ready")
+        }
+        if let cameraId = c["cameraId"] as? String, !cameraId.isEmpty, !audioOnly {
             stage("Opening camera")
             guard await AVCaptureDevice.requestAccess(for: .video) else { throw CaptureError(message: "Camera permission was denied") }
             guard let device = AVCaptureDevice(uniqueID: cameraId) else { throw CaptureError(message: "Camera unavailable") }
@@ -951,7 +973,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
     }
     func stop() async throws {
         let shouldStop = queue.sync { () -> Bool in
-            guard !stopRequested, stream != nil || camera != nil || audioStream != nil || !sinks.isEmpty else { return false }
+            guard !stopRequested, stream != nil || camera != nil || micSession != nil || audioStream != nil || !sinks.isEmpty else { return false }
             stopRequested = true; stopBoundary = pausedAt ?? now(); watchdog?.cancel(); watchdog = nil
             return true
         }
@@ -991,7 +1013,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
                 DispatchQueue.global(qos: .userInitiated).async { camera.stopRunning(); done() }
             }
         }
-        if previewing { stream = nil; audioStream = nil; emit(["event":"preview-stopped", "reason":reason, "cleanup":cleanup]); return }
+        if let micSession {
+            cleanup["microphone"] = await cleanupWithinTwoSeconds { done in
+                DispatchQueue.global(qos: .userInitiated).async { micSession.stopRunning(); done() }
+            }
+        }
+        if previewing { stream = nil; audioStream = nil; micSession = nil; emit(["event":"preview-stopped", "reason":reason, "cleanup":cleanup]); return }
         for o in observers { NotificationCenter.default.removeObserver(o) }; observers = []
         var cursorFile: String?, cursorError: String?
         // Cursor data is optional: a failure here must never lose the recorded media.
@@ -1001,7 +1028,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         let warnings = queue.sync { warningLog }
         let manifest: [String: Any] = ["stopReason": reason, "screenFPS": screenFPS, "startedHost": startedHost, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorSampleRateHz": cursorRecorder?.rate ?? 0, "cursorError": cursorError ?? NSNull(), "systemAudioError": systemAudioError ?? NSNull(), "warnings": warnings, "files": files, "width": origin.width, "height": origin.height, "cursorTimeOffset": startedHost - first, "clock": "host", "pauseCount": pauses.count + (pausedAt == nil ? 0 : 1), "pausedSeconds": pausedTotal, "startup": startupMarks, "cameraMirrored": camera?.outputs.first?.connection(with: .video)?.isVideoMirrored ?? false, "cleanup":cleanup, "finalizationMs":Int((now() - stopHost) * 1000), "timelineDuration":Int((end - first) * 1_000_000)]
         try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted).write(to: directory.appendingPathComponent("capture.json"), options: .atomic)
-        emit(["event": "stopped", "reason":reason, "files": files, "directory": directory.path, "cleanup":cleanup, "screenFPS": screenFPS, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorError": cursorError ?? NSNull(), "warnings": warnings]); stream = nil; audioStream = nil
+        emit(["event": "stopped", "reason":reason, "files": files, "directory": directory.path, "cleanup":cleanup, "screenFPS": screenFPS, "cursor": cursorFile ?? NSNull(), "cursorBaked": cursorBaked, "cursorError": cursorError ?? NSNull(), "warnings": warnings]); stream = nil; audioStream = nil; micSession = nil
     }
 }
 

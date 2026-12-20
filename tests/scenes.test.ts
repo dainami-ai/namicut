@@ -455,3 +455,22 @@ test("a linked voice can share the screen clip while the camera keeps its origin
   assert.equal(recordingAudio(p).folded.has(voice), false);
   assert.deepEqual(audioRuns(p),before);
 });
+
+test("a sound-only take (mic and system sound, no picture) appends, keeps the canvas, and a second take follows it", () => {
+  let p = createProject("Voice");
+  const canvas = { ...p.canvas };
+  const sound = (id: string, seconds: number): Asset[] => [
+    { id: `${id}-mic`, takeId: id, name: "microphone.m4a", path: `recordings/${id}/microphone.m4a`, kind: "audio", duration: ticks(seconds), hasAudio: true, offset: 0 },
+    { id: `${id}-sys`, takeId: id, name: "system-audio.m4a", path: `recordings/${id}/system-audio.m4a`, kind: "audio", duration: ticks(seconds), hasAudio: true, offset: 0 },
+  ];
+  const capture = (id: string) => ({ clock: "host" as const, sources: [{ assetId: `${id}-mic`, role: "microphone" as const, startOffset: 0 }, { assetId: `${id}-sys`, role: "systemAudio" as const, startOffset: 0 }] });
+  p = edit(p, { type: "import", chunkAction: "append", sceneId: "s1", takeId: "a", assets: sound("a", 4), capture: capture("a") } as Command);
+  assert.deepEqual(p.canvas, canvas);
+  assert.equal(startOf(p, "a-mic"), 0);
+  assert.equal(startOf(p, "a-sys"), 0);
+  assert.equal(duration(p), ticks(4));
+  p = edit(p, { type: "import", chunkAction: "append", sceneId: "s2", takeId: "b", assets: sound("b", 3), capture: capture("b") } as Command);
+  assert.equal(startOf(p, "b-mic"), ticks(4));
+  assert.equal(duration(p), ticks(7));
+  validate(p);
+});
