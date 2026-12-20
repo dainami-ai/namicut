@@ -1,3 +1,4 @@
+import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
@@ -524,6 +525,58 @@ let capturing = false,
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),app.isPackaged),()=>totalmem()>=24*1024**3 ? 2 : 1);
+const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
+const renderDrag = desktopExportRunner(process.execPath, path.join(__dirname, "export-worker.cjs"), app.isPackaged, true);
+
+async function prepareDrag(key: string, source: DragSource) {
+  const workspace = ui.root;
+  const progress = (message: string) => emit({ type: "dragProgress", key, message });
+  return drags.prepare(workspace, key, async (dir, signal) => {
+    if (source.kind === "job") {
+      const job = exportJobs.get(source.id, workspace);
+      if (!job.result || job.projectId !== source.projectId || job.stage !== "completed")
+        throw new Error("Finish exporting first");
+      const file = await confined(job.projectDirectory, job.result.file);
+      return stageFile(file, dir, signal, progress);
+    }
+    if (!ui.project || ui.displayedId !== source.projectId) throw new Error("Reopen this project");
+    const view = ui.view(source.projectId);
+    const projectDirectory = view.directory;
+    if (source.kind === "asset" || source.kind === "export") {
+      const name = source.kind === "asset" ? view.project?.assets.find(asset => asset.id === source.id)?.name : undefined;
+      const file = source.kind === "asset" ? await view.assetPath(source.id) : await resolveExportPath(projectDirectory, source.id);
+      return stageFile(file, dir, signal, progress, name);
+    }
+    if (source.kind !== "range" || !source.range) throw new Error("Select a range");
+    const p = view.snapshot();
+    if (!p || p.revision !== source.revision) throw new Error("The selection changed. Select it again.");
+    const range = exportRange(p, source.range);
+    const settings = resolveOutput(p, { kind: "video", size: "original", fps: p.canvas.fps, captions: true });
+    const snapshot = await planSnapshot(p, projectDirectory, await assetRoots(workspace), range);
+    signal.throwIfAborted();
+    const directory = path.join(dir, "render");
+    const filename = "Selection-" + key.slice(0, 8) + ".mp4";
+    const now = new Date().toISOString();
+    const request: import("../../packages/export/types").ExportRequest = {
+      ...snapshot, directory, filename,
+      sourceCache: path.join(projectDirectory, ".cache", "motion"),
+      cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
+      job: { id: key, projectId: p.id, projectName: p.name, revision: p.revision, workspace, projectDirectory,
+        settings, range, initiator: "user", stage: "preparing", message: "Rendering selection",
+        createdAt: now, updatedAt: now, fingerprint: renderIdentity(p) },
+    };
+    await atomic(path.join(directory, "request.json"), request);
+    previews.pause("drag", true);
+    try {
+      const result = await renderDrag(request, signal, step => progress(step.total && step.completed !== undefined
+        ? Math.floor(100 * step.completed / step.total) + "%" : step.message));
+      const file = path.join(dir, filename);
+      await fs.rename(result.file, file);
+      await fs.rm(directory, { recursive: true, force: true });
+      return file;
+    } finally { previews.pause("drag", false); }
+  });
+}
 let exportStatus: any = null;
 declare const __NAMI_UPDATE_FEED__: unknown; // package.json build.publish, set by scripts/build.mjs
 /** Settings → Version. Restart to update waits for recordings and exports. */
@@ -3839,12 +3892,14 @@ async function disableMcp() {
   await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
-app.on("will-quit", () => { frames.close(); indexer.stop(); previews.stop(); });
+app.on("will-quit", () => { drags.cancel(); frames.close(); indexer.stop(); previews.stop(); });
 // A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
 process.on("exit", () => { indexer.stop(); previews.stop(); });
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
   await exportJobs.init();
+  void drags.sweep();
+  setInterval(() => void drags.sweep(), 3600000).unref();
   void frames.recover();
   configureMediaRuntime(await fs.readFile(path.join(__dirname,"motion-media.js"),"utf8"));
   motionRuntime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
@@ -4018,6 +4073,13 @@ app.whenReady().then(async () => {
       event.senderFrame !== win.webContents.mainFrame
     )
       throw new Error("Invalid sender");
+    if (method === "prepareDrag") return prepareDrag(args.key, args.source);
+    if (method === "discardDrag") return drags.discard(args.token);
+    if (method === "cancelDrag") return drags.cancel(String(args.key));
+    if (method === "startDrag") {
+      event.sender.startDrag({ file: drags.take(ui.root, args.token), icon: path.join(app.getAppPath(), "build/icon.png") });
+      return true;
+    }
     return dispatch(method, args);
   });
   const testIndex = process.argv.indexOf("--workspace");

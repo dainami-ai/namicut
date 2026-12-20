@@ -1,3 +1,4 @@
+import { FileDrag } from "./file-drag";
 import React, { useState, useEffect, useRef } from "react";
 import {
   isExportTerminal,
@@ -174,6 +175,7 @@ export function ExportQueue({
             <div className="export-job-actions">
               {j.result ? (
                 <>
+                  <FileDrag source={{ projectId: j.projectId, kind: "job", id: j.id }} />
                   <button
                     onClick={() =>
                       void call("exportFile", { jobId: j.id, action: "open" })

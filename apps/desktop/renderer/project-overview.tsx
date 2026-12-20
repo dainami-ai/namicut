@@ -1,3 +1,4 @@
+import { FileDrag } from "./file-drag";
 import { ProjectPublish, usePack } from "./project-publish";
 import { ProjectPage } from "./project-page";
 import { usePage } from "./page-blocks";
@@ -252,6 +253,7 @@ export function ProjectOverview({
                       </small>
                     </button>
                     <div className="home-actions">
+                      <FileDrag source={{ projectId: project.id, kind: "export", id: r.id }} />
                       <button disabled={busy} onClick={() => onReveal(r)}>
                         Show file
                       </button>

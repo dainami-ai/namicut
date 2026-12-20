@@ -1,3 +1,4 @@
+import { FileDrag } from "./file-drag";
 import "./tokens.css";
 import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
@@ -2826,6 +2827,9 @@ function App() {
                   >
                     <Icon name="trash" size={16} />
                   </button>
+                  {p && markRange && markRange.end > markRange.start && (
+                    <FileDrag className="tb-btn tb-icon" source={{ projectId: p.id, kind: "range", revision: p.revision, range: markRange }} />
+                  )}
                   {rangeIn !== null && (
                     <button className="tb-btn tb-icon" aria-label="Clear range" data-tip="Clear range" data-keys="X" onClick={clearRange}>
                       <Icon name="close" size={14} />

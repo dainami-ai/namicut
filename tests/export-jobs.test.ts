@@ -583,3 +583,41 @@ for (const scenario of ["unchanged", "changed", "offline", "unknown"] as const) 
     } else assert.equal(await readFile(copy, "utf8"), "original");
   });
 }
+
+test("drag copies preserve originals, isolate names and reject stale tokens", async () => {
+  const { FileDrags, stageFile } = await import("../apps/desktop/file-drag");
+  const { randomUUID } = await import("node:crypto");
+  const root = await mkdtemp(path.join(os.tmpdir(), "file-drag-"));
+  try {
+    const source = path.join(root, "original.mp4");
+    await writeFile(source, "media");
+    const queue = new FileDrags(path.join(root, "cache"));
+    const build = (name: string) => queue.prepare("workspace", randomUUID(), (dir, signal) =>
+      stageFile(source, dir, signal, () => {}, name));
+    const token = await build("Test movie.mp4");
+    assert.throws(() => queue.take("other", token));
+    const file = queue.take("workspace", token);
+    assert.equal(path.basename(file), "Test movie.mp4");
+    assert.throws(() => queue.take("workspace", token));
+    const second = queue.take("workspace", await build("Test movie.mp4"));
+    assert.notEqual(file, second);
+    const unsafe = queue.take("workspace", await build("../hidden.mp4"));
+    assert.equal(path.basename(unsafe), "original.mp4");
+    await writeFile(file, "changed");
+    assert.equal(await readFile(source, "utf8"), "media");
+    assert.equal(await readFile(second, "utf8"), "media");
+    const discarded = await build("test.mp4");
+    await queue.discard(discarded);
+    assert.throws(() => queue.take("workspace", discarded));
+    const key = randomUUID();
+    await assert.rejects(queue.prepare("workspace", key, async (dir, signal) => {
+      queue.cancel(key);
+      return stageFile(source, dir, signal, () => {});
+    }), /abort/i);
+    await assert.rejects(stat(path.join(root, "cache", "drag-" + key)));
+    await utimes(path.dirname(file), new Date(0), new Date(0));
+    await queue.sweep();
+    await assert.rejects(stat(file));
+    assert.equal(await readFile(source, "utf8"), "media");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

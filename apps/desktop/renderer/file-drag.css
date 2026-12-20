@@ -1,0 +1,54 @@
+button.file-drag {
+  display: inline-grid;
+  place-items: center;
+  cursor: grab;
+  vertical-align: middle;
+}
+button.file-drag svg { pointer-events: none; }
+.drag-tray {
+  position: fixed;
+  z-index: 10001;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  max-width: 80vw;
+  font-size: 13px;
+  background: var(--color-menu);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 12px;
+  box-shadow: 0 4px 18px var(--black-a40);
+}
+.drag-tray span { overflow-wrap: anywhere; }
+.drag-tray button {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 7px;
+  white-space: nowrap;
+  background: var(--color-field);
+  color: var(--color-text);
+}
+.drag-tray button:hover { background: var(--color-hover); }
+.drag-tray button.drag-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--fill-selected);
+  border: 1px solid var(--border-selected);
+  cursor: grab;
+  -webkit-user-drag: element;
+}
+.mat-panel.mat-panel .mat-card button.mat-more.file-drag {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: var(--color-menu);
+  color: var(--color-text);
+}
+.mat-panel.mat-panel .mat-card button.mat-more.file-drag:hover {
+  background: var(--color-hover);
+}

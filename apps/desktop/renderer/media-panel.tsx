@@ -140,6 +140,7 @@ export function MediaPanel({
         </div>
         {tab === "Materials" && (
           <MaterialsGrid
+            projectId={project.id}
             where="edit"
             view={view}
             run={run}
