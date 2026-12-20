@@ -591,3 +591,27 @@ fieldset.review-composer {
 .review-pass-note .review-retime { display: flex; flex-direction: row; align-items: center; gap: 4px; min-width: 0; flex: 1; }
 .review-pass-note .review-retime input { width: 75px; min-width: 0; }
 .review-pass-note .review-row { gap: 4px; }
+
+/* Fill the editor with a readable column and a larger comparison frame. */
+.expand-panel .review-workspace {
+  width: 100%;
+  max-width: 880px;
+  align-self: center;
+}
+@container (width >= 600px) {
+  .review-image img { max-height: clamp(180px, 42cqh, 420px); }
+  .review-card img { width: 100px; height: 58px; }
+  .review-filters select { max-width: 230px; }
+  .review-filters { justify-content: space-between; }
+  .review-footer:not(:has(textarea, .review-voice)) {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .review-footer:not(:has(textarea, .review-voice)) button { width: auto; min-width: 100px; }
+  .review-footer .review-voice-actions { margin-right: auto; }
+  .review-footer .review-voice-actions button:last-child { min-width: 32px; }
+  .review-save-actions { justify-content: flex-end; }
+  .review-save-actions button.primary { flex: 0 0 130px; }
+}

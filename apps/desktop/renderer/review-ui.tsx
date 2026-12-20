@@ -51,6 +51,7 @@ type Props = {
   project: Project;
   clock: PlaybackClock;
   playing: boolean;
+  showViewer: () => void;
   enabled: boolean;
   seek: (time: number) => void;
   agentEnabled: boolean;
@@ -93,6 +94,7 @@ export function ReviewWorkspace({
   project: p,
   clock,
   playing,
+  showViewer,
   enabled,
   seek,
   agentEnabled,
@@ -209,6 +211,7 @@ export function ReviewWorkspace({
     begin: (live) => {
       setMessage("");
       if (live) {
+        showViewer();
         if (!playing)
           playRange(
             clock.shown() >= duration(p) ? 0 : clock.shown(),
@@ -364,6 +367,7 @@ export function ReviewWorkspace({
     setDraft((d) => (d ? { ...d, ...value } : d));
   }
   function capture(replace = false, at = clock.shown()) {
+    showViewer();
     const time = Math.max(0, Math.min(Math.round(at), duration(p) - 1));
     const previous = replace ? draftRef.current : null;
     seek(time);
@@ -514,6 +518,7 @@ export function ReviewWorkspace({
     });
   }
   function editNote(n: ReviewNote) {
+    showViewer();
     setError("");
     setMessage("");
     if (stored) {
@@ -1391,6 +1396,7 @@ export function ReviewWorkspace({
                   disabled={!!busy}
                   onClick={() => {
                     setShowFrozen(false);
+                    showViewer();
                     playRange(currentView.time, currentView.end!);
                   }}
                 >
@@ -1800,7 +1806,11 @@ export function ReviewWorkspace({
               <button
                 className="primary"
                 disabled={!!busy || !p.clips.length}
-                onClick={() => (stored ? setParked(false) : capture())}
+                onClick={() => {
+                  if (!stored) return capture();
+                  showViewer();
+                  setParked(false);
+                }}
               >
                 {stored ? "Resume draft" : "＋ New feedback"}
               </button>

@@ -2771,7 +2771,7 @@ function App() {
                 </div></Panel>
               )}
               </PanelExpand.Provider>
-              {p && <ReviewWorkspace key={p.id} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} clock={clock} playing={playing} enabled={review} jump={reviewJump} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+              {p && <ReviewWorkspace key={p.id} showViewer={() => setExpanded("")} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} clock={clock} playing={playing} enabled={review} jump={reviewJump} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>
           </div>
