@@ -40,7 +40,10 @@ npm run pack   # unsigned local app in release/mac-arm64/
 ```
 
 Feature details, limits and history: [docs/development-notes.md](docs/development-notes.md).
+Interface colours: [docs/design-system.md](docs/design-system.md).
 
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party assets and models keep their own licences.
+
+"NamiCut" and its logo are trademarks of Dainami AI. See [TRADEMARK.md](TRADEMARK.md).
