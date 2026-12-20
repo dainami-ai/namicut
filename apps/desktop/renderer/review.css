@@ -563,6 +563,10 @@ fieldset.review-composer {
 .review-pass-note .review-row, .review-detail .review-row { flex-wrap: wrap; }
 .review-voice-actions { display: grid; grid-template-columns: 1fr 1fr 32px; gap: 4px; }
 .review-voice-actions button { padding: 4px; }
+.review-voice-actions button:last-child {
+  padding-inline: 0 !important;
+  white-space: nowrap;
+}
 .review-voice { display: grid; gap: 8px; padding: 8px 0; min-width: 0; }
 .review-workspace > .review-voice { margin: 0 12px; }
 .review-voice :is(select, meter) { width: 100%; min-width: 0; }
