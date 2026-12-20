@@ -4,6 +4,8 @@ import {
   Command,
   type BatchableCommand,
   linkedClips,
+  lanesFrontToBack,
+  moveTarget,
 } from "../../../packages/project-core/index";
 import { deleteClipCommand, type TimelineGap } from "../../../packages/project-core/timeline-gaps";
 import { cutsAtSeam, joinPairs, type Seam } from "../../../packages/project-core/seams";
@@ -71,7 +73,7 @@ export function TimelineMenu({
   const processing = audioAssetId && (transcription?.queue.active?.assetId===audioAssetId ||
     transcription?.queue.queued.some(q=>q.assetId===audioAssetId));
   const settings = clip ? clipSettings(clip, project.assets, project.motions) : { speed: false, transitions: false, sound: false };
-  const layers = clip ? layerChoices(clip, project.tracks, project.assets.find((a) => a.id === clip.assetId)?.kind) : null;
+  const layers = clip ? layerChoices(clip, lanesFrontToBack(project), project.assets.find((a) => a.id === clip.assetId)?.kind) : null;
   const run = (c: Command) => {
     close();
     void edit(c);
@@ -261,32 +263,12 @@ export function TimelineMenu({
               {track.hidden ? "Show" : "Hide"} track
             </button>
           )}
-          <button
-            disabled={project.tracks[0].id === track.id}
-            onClick={() =>
-              run({
-                type: "track",
-                id: track.id,
-                value: {},
-                index: project.tracks.indexOf(track) - 1,
-              })
-            }
-          >
-            Move track up
-          </button>
-          <button
-            disabled={project.tracks.at(-1)!.id === track.id}
-            onClick={() =>
-              run({
-                type: "track",
-                id: track.id,
-                value: {},
-                index: project.tracks.indexOf(track) + 1,
-              })
-            }
-          >
-            Move track down
-          </button>
+          {/* Picture lanes are listed front first: forward = up. Sound lanes keep their listed order: down = +1. */}
+          {(track.kind === "audio" ? [-1, 1] : [1, -1]).map((by) => (
+            <button key={by} disabled={moveTarget(project, track.id, by) < 0} onClick={() => run({ type: "moveTrack", id: track.id, by })}>
+              {track.kind === "audio" ? (by < 0 ? "Move track up" : "Move track down") : by > 0 ? "Move forward" : "Move back"}
+            </button>
+          ))}
           <button onClick={() => run({ type: "overlayTrack" })}>
             Add overlay layer
           </button>

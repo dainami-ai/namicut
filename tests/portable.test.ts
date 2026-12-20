@@ -17,6 +17,8 @@ import "./home-calm.test";
 import "./stages-board.test";
 import "./posting.test";
 import "./post-queue.test";
+import "./lane-order.test";
+import "./compositor-alpha.test";
 
 import test from "node:test";
 import { createRequire } from "node:module";

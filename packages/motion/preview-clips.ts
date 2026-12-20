@@ -1,4 +1,4 @@
-import { activeClips, type Clip, type Project } from "../project-core/index";
+import { activeClips, stackOrder, type Clip, type Project } from "../project-core/index";
 
 /** Retain the next two graphics plus any starting within 2.5 s (at most four ahead) and the last one. Active layers are never dropped. */
 export function previewClips(project: Project, time: number, warm: boolean): Clip[] {
@@ -12,8 +12,7 @@ export function previewClips(project: Project, time: number, warm: boolean): Cli
   const previous = candidates.filter(c => c.start + c.duration <= time)
     .sort((a, b) => b.start + b.duration - a.start - a.duration).slice(0, 1);
   const retained = new Set([...active, ...upcoming, ...previous].map(c => c.id));
-  return project.clips.filter(c => retained.has(c.id)).sort((a, b) =>
-    project.tracks.findIndex(t => t.id === a.trackId) - project.tracks.findIndex(t => t.id === b.trackId));
+  return project.clips.filter(c => retained.has(c.id)).sort(stackOrder(project));
 }
 
 export function motionPreviewTime(clip: Clip, time: number): number {
