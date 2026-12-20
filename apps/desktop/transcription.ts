@@ -1,3 +1,4 @@
+import { startReviewWorker, reviewTiming } from "./review-worker";
 import { app } from "electron";
 import { resources } from "./resources";
 import { promises as fs, createReadStream } from "node:fs";
@@ -209,23 +210,61 @@ export function transcribeLocal(file:string, id:string, cache:string, notify:(s:
   speechTail = next.then(()=>{},()=>{});
   return next;
 }
-// A bounded, separate interactive job. Neither the microphone data nor the
-// transcript cache survives a completed, cancelled or failed request.
+let worker: ReturnType<typeof startReviewWorker> | undefined;
+export async function prepareReviewSpeech(id: string, signal: AbortSignal) {
+  const m = catalog.find(m => m.id === id);
+  const model = m && await existing(m);
+  if (!m || !model || (await hash(model)) !== m.sha) throw Error("Verify your local speech model.");
+  const exe = runtime("review-speech");
+  if (process.platform !== "darwin" || !(await fs.access(exe).then(() => true, () => false))) return;
+  signal.throwIfAborted();
+  if (worker?.model !== model || worker.closed) {
+    worker?.close();
+    worker = startReviewWorker(exe, model, speechModel(), id.endsWith(".en") ? "en" : "auto");
+  }
+  return worker;
+}
+
+// The CLI fallback uses the same 16 kHz samples without a second FFmpeg decode.
+function wave(pcm: Uint8Array) {
+  const file = Buffer.alloc(44 + pcm.byteLength);
+  file.write("RIFF");
+  file.writeUInt32LE(file.length - 8, 4);
+  file.write("WAVEfmt ", 8);
+  file.writeUInt32LE(16, 16);
+  file.writeUInt16LE(1, 20);
+  file.writeUInt16LE(1, 22);
+  file.writeUInt32LE(16000, 24);
+  file.writeUInt32LE(32000, 28);
+  file.writeUInt16LE(2, 32);
+  file.writeUInt16LE(16, 34);
+  file.write("data", 36);
+  file.writeUInt32LE(pcm.byteLength, 40);
+  file.set(pcm, 44);
+  return file;
+}
+
 export async function reviewSpeech(bytes: Uint8Array, model: string, signal: AbortSignal) {
-  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 16_000_000)
-    throw Error("Record a voice note of up to five minutes.");
-  for (const file of [runtime(), speechRuntime(), speechModel()])
-    await fs.access(file).catch(() => { throw Error("Local voice tools unavailable. You can still type a note."); });
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length % 2 || bytes.length > 16 * 32000)
+    throw Error("Invalid voice fragment.");
+  const session = await prepareReviewSpeech(model, signal);
+  if (session) {
+    const result = await session.run(bytes, signal).catch(() => null);
+    signal.throwIfAborted();
+    if (result) {
+      const { words } = timedResult(result.raw, result.analysis);
+      if (words.length || !result.analysis.activity.length) return words;
+    }
+  }
   const dir = await fs.mkdtemp(path.join(app.getPath("temp"), "namicut-voice-"));
   try {
     signal.throwIfAborted();
-    const file = path.join(dir,"mic.webm");
-    await fs.writeFile(file,bytes,{mode:0o600});
-    const {words} = await recognize(file, model, dir, () => {}, {signal}, true);
-    if (!words.length) throw Error("No speech heard. Try again or type your feedback.");
-    return words.map(({text,start,end}) => ({text,start,end}));
+    const file = path.join(dir, "mic.wav");
+    await fs.writeFile(file, wave(bytes), { mode: 0o600 });
+    const { words } = await recognize(file, model, dir, () => {}, { signal }, bytes.length);
+    return words.map(({ text, start, end }) => ({ text, start, end }));
   } finally {
-    await fs.rm(dir,{recursive:true,force:true});
+    await fs.rm(dir, { recursive: true, force: true });
   }
 }
 
@@ -235,7 +274,7 @@ async function recognize(
   cache: string,
   notify: (s: string) => void,
   options: SpeechOptions,
-  interactive = false,
+  interactiveBytes = 0,
 ) {
   const m = catalog.find((m) => m.id === id);
   if (!m) throw new Error("Choose a local model");
@@ -250,12 +289,12 @@ async function recognize(
   const key = await identity();
   const saved = path.join(cache,"speech",key+".json");
   options.signal?.throwIfAborted();
-  if (!interactive && task) throw new Error("Finish or cancel the current transcription task");
+  if (!interactiveBytes && task) throw new Error("Finish or cancel the current transcription task");
   options.signal?.throwIfAborted();
   const controller = new AbortController();
   const cancel = () => controller.abort();
   options.signal?.addEventListener("abort",cancel,{once:true});
-  if (!interactive) task = controller;
+  if (!interactiveBytes) task = controller;
   const dir = path.join(cache, "transcribe-" + crypto.randomUUID());
   try {
     await fs.mkdir(dir, { recursive: true });
@@ -263,15 +302,15 @@ async function recognize(
     if ((await hash(model)) !== m.sha)
       throw new Error("Model verification failed");
     controller.signal.throwIfAborted();
-    if (!options.force) {
+    if (!interactiveBytes && !options.force) {
       const hit = await fs.readFile(saved,"utf8").then(s=>JSON.parse(s)).catch(()=>null);
       if (hit?.key === key && Array.isArray(hit.raw) && hit.analysis?.method === "silero-vad")
         return timedResult(hit.raw,hit.analysis);
     }
-    const wav = path.join(dir, "audio.wav"),
+    const wav = interactiveBytes ? file : path.join(dir, "audio.wav"),
       out = path.join(dir, "transcript");
     notify("Preparing audio…");
-    await processRun(
+    if (!interactiveBytes) await processRun(
       binary("ffmpeg"),
       [
         "-v",
@@ -293,9 +332,12 @@ async function recognize(
       notify,
     );
     notify("Detecting speech…");
-    const analysis = await detectSpeech(wav, binary("ffmpeg"), speechRuntime(), speechModel(), controller.signal);
+    const analysis = await detectSpeech(
+      wav, binary("ffmpeg"), speechRuntime(), speechModel(), controller.signal,
+      interactiveBytes ? Math.round(interactiveBytes * 1e6 / 32000) : undefined,
+    );
     if (!analysis.activity.length && !options.force) {
-      await atomic(saved,{key,analysis,raw:[]});
+      if (!interactiveBytes) await atomic(saved,{key,analysis,raw:[]});
       return { words: [], analysis };
     }
     notify("Aligning words to speech…");
@@ -316,11 +358,12 @@ async function recognize(
         "-sow",
         "-pp",
         ...(cpu ? ["-ng"] : []),
-        "--vad",
-        "-vm", speechModel(),
-        "--vad-min-speech-duration-ms", "80",
-        "--vad-min-silence-duration-ms", "200",
-        "--vad-speech-pad-ms", "30",
+        ...(interactiveBytes ? [] : [
+          "--vad", "-vm", speechModel(),
+          "--vad-min-speech-duration-ms", "80",
+          "--vad-min-silence-duration-ms", "200",
+          "--vad-speech-pad-ms", "30",
+        ]),
       ],
       controller.signal,
       notify,
@@ -332,15 +375,16 @@ async function recognize(
       notify("Retrying on CPU…");
       await recognizeWith(true);
     }
-    const raw = parseWhisperWords(JSON.parse(await fs.readFile(out + ".json", "utf8")));
+    const json = JSON.parse(await fs.readFile(out + ".json", "utf8"));
+    const raw = interactiveBytes ? reviewTiming(json.transcription, analysis) : parseWhisperWords(json);
     if (await identity() !== key) throw Error("The audio changed during transcription. Retry.");
     const result = timedResult(raw,analysis);
     if (!result.words.length && analysis.activity.length) throw Error("Speech detected but no words recognized. Check the language and retry.");
-    await atomic(saved,{key,analysis,raw});
+    if (!interactiveBytes) await atomic(saved,{key,analysis,raw});
     return result;
   } finally {
     options.signal?.removeEventListener("abort",cancel);
-    if (!interactive) task = null;
+    if (!interactiveBytes) task = null;
     await fs.rm(dir, { recursive: true, force: true });
   }
 }

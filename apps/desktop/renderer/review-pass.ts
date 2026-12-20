@@ -25,12 +25,28 @@ export function passNotes(
     pin = 0;
   const groups: (PassNote & { words: SpeechWord[] })[] = [];
   for (const [i, word] of words.entries()) {
-    while (samples[sample + 1]?.seconds <= word.start) sample++;
+    let jumped = false;
+    while (samples[sample + 1]?.seconds <= word.start) {
+      const here = samples[sample],
+        next = samples[++sample];
+      const delta = next.time - here.time;
+      if (
+        delta < -50000 ||
+        delta > 250000 + 4000000 * (next.seconds - here.seconds)
+      )
+        jumped = true;
+    }
     const previous = words[i - 1];
     const boundary =
       previous &&
-      /[.!?。！？]$/u.test(previous.text) &&
-      word.start - previous.end >= 0.35;
+      (jumped ||
+        (word.start - previous.end >= 0.35 &&
+          /[.!?。！？]$/u.test(previous.text)) ||
+        (word.start - previous.end >= 0.75 &&
+          (/[，,]$/u.test(previous.text) ||
+            (pins[pin] &&
+              pins[pin].seconds > previous.end &&
+              pins[pin].seconds <= word.end))));
     // A click during a spoken instruction belongs to that phrase. Further
     // clicks begin new notes, even if the speaker didn't pause.
     const group = groups.at(-1);

@@ -1,3 +1,6 @@
+import { ReviewPhrases } from "../apps/desktop/renderer/review-phrases";
+import { reviewTiming } from "../apps/desktop/review-worker";
+import type { SpeechAnalysis } from "../packages/project-core/speech";
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ReviewNote } from "../packages/project-core/review";
@@ -156,10 +159,36 @@ test("a pass uses explicit points, or the last displayed frame through pauses, s
   words[0].text = "Title";
   assert.equal(
     passNotes(words, samples, []).length,
-    1,
-    "silence alone cannot split",
+    2,
+    "a rewind starts another instruction without punctuation",
   );
   assert.equal(passNotes(words, samples, pins).length, 2);
+});
+
+test("a late pin after a pause belongs to the second instruction", () => {
+  const words = [
+    { start: 0.5, end: 1, text: "Title" },
+    { start: 2, end: 3, text: "Sun" },
+  ];
+  const samples = [
+    { seconds: 0, time: 100 },
+    { seconds: 1.8, time: 1800100 },
+  ];
+  const pin = { seconds: 1.9, time: 2000000, point: { x: 0.5, y: 0.5 } };
+  assert.equal(
+    passNotes(words, samples, []).length,
+    1,
+    "a hesitation alone isn't a seek",
+  );
+  assert.deepEqual(
+    passNotes(words, samples, [pin]).map((n) => [n.time, n.text]),
+    [
+      [100, "Title"],
+      [pin.time, "Sun"],
+    ],
+  );
+  words[0].text += ",";
+  assert.equal(passNotes(words, samples, []).length, 2);
 });
 
 test("only matching captures share in-flight work and a failed capture is retryable", async () => {
@@ -216,4 +245,43 @@ test("resolve is distinct from approval, stale or duplicate deletes fail, late r
     }),
   );
   assert.equal(p.reviews?.length, 0);
+});
+
+test("voice batches are contiguous, preserve quiet samples and flush only once", () => {
+  const queue = new ReviewPhrases();
+  const tone = new Int16Array(640).fill(200);
+  const quiet = new Int16Array(640);
+  assert.equal(queue.push(tone), undefined);
+  for (let i = 0; i < 16; i++) assert.equal(queue.push(quiet), undefined);
+  const first = queue.push(quiet)!;
+  assert.equal(first.start, 0);
+  assert.equal(first.end, 0.72);
+  assert.equal(first.audio.length, 18 * 1280);
+  queue.push(tone);
+  const second = queue.flush()!;
+  assert.equal(second.start, first.end);
+  assert.deepEqual(new Int16Array(second.audio.buffer), tone);
+  assert.equal(queue.flush(), undefined);
+  for (let i = 0; i < 374; i++) assert.equal(queue.push(tone), undefined);
+  assert.equal(queue.push(tone)!.audio.length, 15 * 32000);
+});
+
+test("speech onset and the last word survive Whisper padding", () => {
+  const raw = [
+    { offsets: { from: 0, to: 400 }, text: "Make" },
+    { offsets: { from: 400, to: 1500 }, text: "it" },
+    { offsets: { from: 1500, to: 1500 }, text: "much" },
+    { offsets: { from: 1500, to: 3000 }, text: "smaller." },
+  ];
+  const speech: SpeechAnalysis = {
+    version: 1,
+    method: "silero-vad",
+    duration: 1400000,
+    quiet: [],
+    activity: [{ start: 450000, end: 1300000 }],
+  };
+  const result = reviewTiming(raw, speech);
+  assert.equal(result[0].start, 450000);
+  assert.equal(result.map((w) => w.text).join(" "), "Make it much smaller.");
+  assert.deepEqual(reviewTiming(raw, { ...speech, activity: [] }), []);
 });

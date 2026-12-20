@@ -7,7 +7,7 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
-  container-type: inline-size;
+  container-type: size;
 }
 .review-heading { min-height: 46px; padding-left: 14px; }
 .review-filters, .review-footer {
@@ -222,8 +222,11 @@
   background: var(--gray-2);
 }
 /* The inspector has a one-pixel border on each side. */
-@container (width < 298px) {
+@container (width < 348px) {
   .review-card img { display: none; }
+}
+@container (width < 376px) {
+  .review-select img { display: none; }
 }
 .review-copy {
   flex: 1;
@@ -504,13 +507,25 @@
   background: var(--gray-4);
 }
 .review-save-actions {
-  position: sticky;
-  bottom: 0;
-  background: var(--gray-5);
-  padding: 10px 0;
-  z-index: 2;
-  border-top: 1px solid var(--gray-9);
+  padding: 9px 12px;
+  border-top: 1px solid var(--color-border);
 }
+.review-save-actions button.primary { flex: 1; }
+.review-save-actions span[aria-hidden] { display: none; }
+@container (width < 280px) {
+  .review-save-actions { gap: 4px; }
+  .review-save-actions button { padding: 4px 6px; }
+  .review-save-actions span:first-child { display: none; }
+  .review-save-actions span[aria-hidden] { display: inline; }
+  .review-save-actions button:last-child { min-width: 44px; }
+}
+@container (height < 375px) {
+  .review-footer, .review-filters, .review-save-actions { padding-block: 5px; gap: 4px; }
+  .review-footer { max-height: 45%; overflow: auto; }
+}
+.review-body > textarea { width: 100%; }
+.review-body:has(> textarea) { padding-block: 6px; }
+.review-voice-actions:has(> :nth-child(2):last-child) { grid-template-columns: 1fr 32px; }
 
 fieldset.review-composer {
   margin: 0;
@@ -545,7 +560,7 @@ fieldset.review-composer {
 .review-open-note:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 
 .review-overlay.is-preview { background: transparent; }
-.review-save-actions, .review-pass-note .review-row, .review-detail .review-row { flex-wrap: wrap; }
+.review-pass-note .review-row, .review-detail .review-row { flex-wrap: wrap; }
 .review-voice-actions { display: grid; grid-template-columns: 1fr 1fr 32px; gap: 4px; }
 .review-voice-actions button { padding: 4px; }
 .review-voice { display: grid; gap: 8px; padding: 8px 0; min-width: 0; }

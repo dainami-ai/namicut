@@ -12,8 +12,13 @@ import {
   type SpeechWord,
 } from "./review-pass";
 import { stamp } from "./review-list";
+import { ReviewPhrases, type Phrase } from "./review-phrases";
 
 type Session = {
+  retry: () => void;
+  totalPins: number;
+  revision: number;
+  stopped: boolean;
   id: string;
   live: boolean;
   start: number;
@@ -43,7 +48,7 @@ export function useReviewVoice(options: Options) {
   );
   const [settings, setSettings] = useState(false);
   const [phase, setPhase] = useState<
-    "idle" | "starting" | "recording" | "writing" | "download"
+    "idle" | "starting" | "recording" | "writing" | "download" | "failed"
   >("idle");
   const [elapsed, setElapsed] = useState(0);
   const [pins, setPins] = useState<ReviewPin[]>([]);
@@ -55,13 +60,19 @@ export function useReviewVoice(options: Options) {
   const busy = phase !== "idle";
   const chosen = models.find((m) => m.id === model);
 
-  function cancel() {
+  function cancel(keepPins = false) {
     const job = active.current;
     if (job) {
+      if (keepPins && job.live && job.pins.length)
+        latest.current.finish(
+          job.pins.map(({ time, point }) => ({ time, point, text: "" })),
+          job.revision,
+        );
       active.current = null;
       job.release();
       void window.nami.call("reviewMicCancel", { id: job.id }).catch(() => {});
-      if (job.live && latest.current.enabled) latest.current.pause();
+      if (job.live && !job.stopped && latest.current.enabled)
+        latest.current.pause();
     }
     setPhase("idle");
     setPins([]);
@@ -87,14 +98,26 @@ export function useReviewVoice(options: Options) {
         );
       })
       .catch(() => {});
-    window.addEventListener("pagehide", cancel);
+
     return () => {
       alive = false;
-      window.removeEventListener("pagehide", cancel);
-      cancel();
       setSettings(false);
     };
   }, [enabled, projectId]);
+
+  useEffect(() => {
+    const leave = () => cancel();
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [projectId]);
+  useEffect(() => {
+    if (enabled || !active.current) return;
+    if (phase === "starting") cancel();
+    else if (phase === "recording") active.current.stop();
+  }, [enabled, phase]);
 
   async function start(live: boolean) {
     if (busy || active.current) return;
@@ -106,6 +129,10 @@ export function useReviewVoice(options: Options) {
     const job: Session = {
       id: uid(),
       live,
+      revision: options.revision,
+      retry() {},
+      stopped: false,
+      totalPins: 0,
       start: 0,
       pins: [],
       samples: [],
@@ -119,7 +146,7 @@ export function useReviewVoice(options: Options) {
     setPhase("starting");
     const fail = (e: unknown) => {
       if (!current()) return;
-      cancel();
+      cancel(true);
       error(
         e instanceof DOMException
           ? "Microphone unavailable. Check microphone access or type your note."
@@ -129,7 +156,7 @@ export function useReviewVoice(options: Options) {
     };
     try {
       if (!live) options.begin(false);
-      await window.nami.call("reviewMic", { id: job.id, projectId });
+      await window.nami.call("reviewMic", { id: job.id, projectId, model });
       if (!current()) return;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
@@ -141,53 +168,73 @@ export function useReviewVoice(options: Options) {
         return;
       }
       job.release = close;
-      const recorder = new MediaRecorder(stream, {
-        mimeType: "audio/webm;codecs=opus",
-        audioBitsPerSecond: 64000,
-      });
-      const context = new AudioContext();
+      const context = new AudioContext({ sampleRate: 16000 });
       job.release = () => {
         close();
         void context.close();
       };
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 1024;
-      context.createMediaStreamSource(stream).connect(analyser);
-      const wave = new Uint8Array(analyser.fftSize);
-      const chunks: Blob[] = [];
-      recorder.ondataavailable = (e) => {
-        if (current() && e.data.size) chunks.push(e.data);
-      };
-      recorder.onerror = () => fail(Error("Microphone stopped unexpectedly."));
-      recorder.onstop = async () => {
-        if (!current()) return;
-        job.release();
-        setPhase("writing");
-        if (live) latest.current.pause();
+      await context.audioWorklet.addModule("review-mic.js");
+      if (!current()) return;
+      await context.resume();
+      if (!current()) return;
+      const mic = new AudioWorkletNode(context, "review-mic", {
+        channelCount: 1,
+        channelCountMode: "explicit",
+        numberOfOutputs: 0,
+      });
+      const phrases = new ReviewPhrases();
+      const queue: Phrase[] = [];
+      let processing = false;
+      let recognized = false;
+      const drain = async () => {
+        if (processing || !current()) return;
+        processing = true;
         try {
-          const audio = new Uint8Array(await new Blob(chunks).arrayBuffer());
-          if (!current()) return;
-          const words: SpeechWord[] = await window.nami.call("reviewSpeech", {
-            id: job.id,
-            audio,
-            model,
-          });
-          if (!current()) return;
-          if (live)
-            options.finish(
-              passNotes(words, job.samples, job.pins),
-              options.revision,
+          while (queue.length) {
+            const { audio, start, end } = queue[0];
+            const result: SpeechWord[] = await window.nami.call(
+              "reviewSpeech",
+              { id: job.id, audio },
             );
-          else options.dictated(wording(words));
-          active.current = null;
-          setPhase("idle");
-          setPins([]);
-        } catch (e) {
-          fail(e);
+            if (!current()) return;
+            queue.shift();
+            if (!result.length) continue;
+            recognized = true;
+            const words = result.map((w) => ({
+              ...w,
+              start: start + w.start,
+              end: start + w.end,
+            }));
+            if (live) {
+              // A pin made in the gap before the next instruction stays pending.
+              const through = Math.min(end, words.at(-1)!.end + 0.25);
+              const due = job.pins.filter((pin) => pin.seconds <= through);
+              job.pins.splice(0, due.length);
+              setPins([...job.pins]);
+              latest.current.finish(
+                passNotes(words, job.samples, due),
+                job.revision,
+              );
+            } else latest.current.dictated(wording(words));
+          }
+          if (job.stopped) {
+            if (!recognized)
+              error("No speech heard. Type a note or try again.");
+            cancel(true);
+          }
+        } catch {
+          if (!current()) return;
+          job.stop();
+          setPhase("failed");
+          error("Couldn’t transcribe this phrase. Retry or keep your draft.");
+        } finally {
+          processing = false;
         }
       };
-      job.stop = () => {
-        if (recorder.state === "recording") recorder.stop();
+      job.retry = () => {
+        error("");
+        setPhase("writing");
+        void drain();
       };
       const seconds = () => (performance.now() - job.start) / 1000;
       const sample = () =>
@@ -195,29 +242,43 @@ export function useReviewVoice(options: Options) {
       const paint = live ? clock.onPaint(sample) : () => {};
       const seek = live ? clock.subscribe(sample) : () => {};
       const timer = window.setInterval(() => {
-        const elapsed = seconds();
-        if (elapsed >= 300) {
-          job.stop();
-          return;
-        }
-        setElapsed(Math.floor(elapsed));
-        analyser.getByteTimeDomainData(wave);
-        if (meter.current)
-          meter.current.value = Math.min(1, Math.max(...wave) / 32 - 4);
+        if (seconds() >= 300) job.stop();
+        else setElapsed(Math.floor(seconds()));
       }, 100);
       job.release = () => {
         paint();
         seek();
         clearInterval(timer);
-        recorder.onstop = null;
-        job.stop();
+        mic.port.close();
         close();
         void context.close();
         job.release = () => {};
       };
+      job.stop = () => {
+        if (!current() || job.stopped) return;
+        job.stopped = true;
+        job.release();
+        if (live && latest.current.enabled) latest.current.pause();
+        setPhase("writing");
+        const tail = phrases.flush();
+        if (tail) queue.push(tail);
+        void drain();
+      };
+      stream.getAudioTracks()[0]?.addEventListener("ended", job.stop);
+      mic.onprocessorerror = job.stop;
+      mic.port.onmessage = ({ data }: MessageEvent<Int16Array>) => {
+        if (!current() || job.stopped) return;
+        if (meter.current)
+          meter.current.value = Math.min(1, Math.max(...data) / 8192);
+        const phrase = phrases.push(data);
+        if (phrase) {
+          queue.push(phrase);
+          void drain();
+        }
+      };
       job.start = performance.now();
       sample();
-      recorder.start(1000);
+      context.createMediaStreamSource(stream).connect(mic);
       setPhase("recording");
       if (live) latest.current.begin(true);
     } catch (e) {
@@ -233,6 +294,8 @@ export function useReviewVoice(options: Options) {
             <meter ref={meter} min={0} max={1} aria-label="Microphone level" />
             {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
           </>
+        ) : phase === "failed" ? (
+          "Voice paused"
         ) : phase === "writing" ? (
           "Transcribing locally…"
         ) : phase === "download" ? (
@@ -242,7 +305,9 @@ export function useReviewVoice(options: Options) {
         )}
       </div>
       {recording && active.current?.live && (
-        <small>Click the picture to pin a note · {pins.length} pinned</small>
+        <small>
+          Click the picture to pin a note · {active.current.totalPins} pinned
+        </small>
       )}
       {phase !== "download" && (
         <div className="review-row">
@@ -251,22 +316,22 @@ export function useReviewVoice(options: Options) {
               Stop
             </button>
           )}
-          <button onClick={cancel}>Cancel voice</button>
+          {phase === "failed" ? (
+            <>
+              <button onClick={() => active.current?.retry()}>Retry</button>
+              <button
+                onClick={() => {
+                  error("");
+                  cancel(true);
+                }}
+              >
+                Keep draft
+              </button>
+            </>
+          ) : (
+            <button onClick={() => cancel()}>Cancel voice</button>
+          )}
         </div>
-      )}
-      {recording && active.current?.live && (
-        <>
-          <small>Use headphones to keep playback out of the mic.</small>
-          {pins
-            .slice(-5)
-            .reverse()
-            .map((pin, i) => (
-              <div className="review-pin-row" key={pin.seconds}>
-                <span>Pin {pins.length - i}</span>
-                <time>{stamp(pin.time)}</time>
-              </div>
-            ))}
-        </>
       )}
     </div>
   ) : null;
@@ -353,11 +418,12 @@ export function useReviewVoice(options: Options) {
           if (!job || e.button !== 0) return;
           e.preventDefault();
           e.stopPropagation();
-          if (job.pins.length >= 100) {
+          if (job.totalPins >= 100) {
             error("Stop this pass to review your 100 pins.");
             return;
           }
           const rect = e.currentTarget.getBoundingClientRect();
+          job.totalPins++;
           job.pins.push({
             seconds: (performance.now() - job.start) / 1000,
             time: clock.shown(),
@@ -377,13 +443,20 @@ export function useReviewVoice(options: Options) {
               top: pin.point.y * 100 + "%",
             }}
           >
-            {pins.length}
+            {active.current?.totalPins}
           </span>
         ))}
       </button>,
       stage,
     );
-  return { busy, controls, buttons, pinLayer };
+  return {
+    busy,
+    controls,
+    buttons,
+    pinLayer,
+    pins,
+    revision: active.current?.revision,
+  };
 }
 
 export function PassEditor({
@@ -397,30 +470,45 @@ export function PassEditor({
   seek: (time: number) => void;
   max: number;
 }) {
+  const [retime, setRetime] = useState<number | null>(null);
   return notes.map((n, i) => {
     const patch = (next: Partial<PassNote>) =>
       change(notes.map((row, j) => (j === i ? { ...row, ...next } : row)));
     return (
       <article key={i} className="review-pass-note">
         <div className="review-row">
-          <button onClick={() => seek(n.time)}>
-            {stamp(n.time)}
-            {n.point ? " · Pin" : ""}
-          </button>
-          <label className="review-retime">
-            <input
-              type="number"
-              min={0}
-              step="any"
-              max={max / 1e6}
-              aria-label="Note time in seconds"
-              value={Math.round(n.time / 1000) / 1000}
-              onChange={(e) =>
-                patch({ time: Math.round(e.target.valueAsNumber * 1e6) || 0 })
-              }
-            />{" "}
-            s
-          </label>
+          {retime !== i ? (
+            <>
+              <button onClick={() => seek(n.time)}>
+                {stamp(n.time)}
+                {n.point ? " · Pin" : ""}
+              </button>
+              <button onClick={() => setRetime(i)}>Retime</button>
+            </>
+          ) : (
+            <>
+              <label className="review-retime">
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  max={max / 1e6}
+                  aria-label="Note time in seconds"
+                  autoFocus
+                  defaultValue={n.time / 1e6}
+                  onChange={(e) => {
+                    if (e.target.validity.valid && e.target.value !== "")
+                      patch({ time: Math.round(e.target.valueAsNumber * 1e6) });
+                  }}
+                  onBlur={(e) => {
+                    e.currentTarget.value = String(n.time / 1e6);
+                  }}
+                />{" "}
+                s
+              </label>
+              <button onClick={() => setRetime(null)}>Done</button>
+            </>
+          )}
         </div>
         <textarea
           aria-label={"Pass note " + (i + 1)}

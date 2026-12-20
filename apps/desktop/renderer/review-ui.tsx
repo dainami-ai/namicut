@@ -198,16 +198,6 @@ export function ReviewWorkspace({
       return null;
     }
   });
-  useEffect(() => {
-    try {
-      if (pass) localStorage.setItem(passKey, JSON.stringify(pass));
-      else localStorage.removeItem(passKey);
-    } catch {
-      setError(
-        "Cannot back up this pass. Keep the editor open until you save.",
-      );
-    }
-  }, [pass, passKey]);
   const voice = useReviewVoice({
     projectId: p.id,
     revision: p.revision,
@@ -231,8 +221,40 @@ export function ReviewWorkspace({
       setDraft((d) =>
         d ? { ...d, text: [d.text.trim(), text].filter(Boolean).join(" ") } : d,
       ),
-    finish: (notes, revision) => setPass({ notes, revision }),
+    finish: (notes, revision) =>
+      setPass((previous) => ({
+        notes: [...(previous?.notes ?? []), ...notes],
+        revision,
+      })),
   });
+  // Persist editable phrases and pending points, never raw microphone data.
+  useEffect(() => {
+    try {
+      const notes = [
+        ...(pass?.notes ?? []),
+        ...voice.pins.map(({ time, point }) => ({ time, point, text: "" })),
+      ];
+      if (notes.length)
+        localStorage.setItem(
+          passKey,
+          JSON.stringify({ notes, revision: pass?.revision ?? voice.revision }),
+        );
+      else localStorage.removeItem(passKey);
+    } catch {
+      setError(
+        "Cannot back up this pass. Keep the editor open until you save.",
+      );
+    }
+  }, [pass, passKey, voice.pins, voice.revision]);
+  useLayoutEffect(() => {
+    if (!voice.busy || !pass || !enabled) return;
+    const body = panel.current?.querySelector(".review-body");
+    if (body && !body.contains(document.activeElement)) {
+      body
+        .querySelector(".review-pass-note:last-child")
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [pass?.notes.length, enabled, voice.busy]);
   const listing = !current && !packet && !draft && !pass && !voice.busy;
   const shown = useMemo(
     () => rows.filter((r) => r.done === done),
@@ -579,7 +601,7 @@ export function ReviewWorkspace({
     jump.current = (id) => {
       const n = p.reviews?.find((n) => n.id === id);
       if (!enabled || !n || operation.current) return;
-      if (draft || requesting || voice.busy || pass) {
+      if (draft || (requesting && current) || voice.busy || pass) {
         setError("Finish this draft before switching notes.");
         return;
       }
@@ -631,6 +653,8 @@ export function ReviewWorkspace({
   }
   if (!enabled) return null;
   function closeNote() {
+    setRequesting(false);
+    setRequest("");
     setViewId(null);
     setError("");
     setMessage("");
@@ -916,7 +940,14 @@ export function ReviewWorkspace({
             placeholder="What still needs adjusting?"
           />
           <div className="review-row">
-            <button disabled={!!busy} onClick={() => setRequesting(false)}>
+            <button
+              disabled={!!busy}
+              onClick={() => {
+                setRequesting(false);
+                setRequest("");
+                setError("");
+              }}
+            >
               Cancel
             </button>
             <button
@@ -964,7 +995,13 @@ export function ReviewWorkspace({
             <button
               className="review-back"
               disabled={!!busy}
-              onClick={closeNote}
+              onClick={() => {
+                if (requesting && request.trim()) {
+                  setError("Reopen the note or cancel your changes first.");
+                  return;
+                }
+                closeNote();
+              }}
             >
               ‹ All notes
             </button>
@@ -1070,11 +1107,18 @@ export function ReviewWorkspace({
               />
             </fieldset>
           )}
-          {draft && (
-            <fieldset
-              className="review-composer"
-              disabled={!!busy || voice.busy}
-            >
+          {draft && voice.busy && (
+            <textarea
+              aria-label="Feedback details"
+              rows={5}
+              maxLength={10000}
+              value={draft.text}
+              placeholder="Listening…"
+              onChange={(e) => change({ text: e.target.value })}
+            />
+          )}
+          {draft && !voice.busy && (
+            <fieldset className="review-composer" disabled={!!busy}>
               <div className="review-row">
                 <strong>{stamp(draft.capture.time)}</strong>
                 <button
@@ -1215,43 +1259,6 @@ export function ReviewWorkspace({
               >
                 Use current playhead frame
               </button>
-              <div className="review-row review-save-actions">
-                <button
-                  className="primary"
-                  disabled={
-                    !!busy ||
-                    !!draft.failure ||
-                    !!draft.queued ||
-                    !!needsLocation ||
-                    !draft.text.trim() ||
-                    (draft.range &&
-                      (!Number.isSafeInteger(draft.end) ||
-                        draft.end <= draft.capture.time))
-                  }
-                  onClick={() => void save()}
-                >
-                  {draft.queued ? "Saving…" : "Save note"}
-                </button>
-                <button
-                  disabled={!!busy}
-                  onClick={() => {
-                    setDraft(null);
-                    closeNote();
-                    setRedo([]);
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => {
-                    change({ queued: false });
-                    setParked(true);
-                    closeNote();
-                  }}
-                >
-                  Keep draft
-                </button>
-              </div>
             </fieldset>
           )}
           {current && currentView && comparison && !draft && (
@@ -1659,7 +1666,50 @@ export function ReviewWorkspace({
             </div>
           )}
         </div>
-        {pass && (
+        {draft && !voice.busy && (
+          <div className="review-row review-save-actions">
+            <button
+              className="primary"
+              disabled={
+                !!busy ||
+                !!draft.failure ||
+                !!draft.queued ||
+                !!needsLocation ||
+                !draft.text.trim() ||
+                (draft.range &&
+                  (!Number.isSafeInteger(draft.end) ||
+                    draft.end <= draft.capture.time))
+              }
+              onClick={() => void save()}
+            >
+              {draft.queued ? "Saving…" : "Save note"}
+            </button>
+            <button
+              disabled={!!busy}
+              onClick={() => {
+                setDraft(null);
+                closeNote();
+                setRedo([]);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              title="Keep draft"
+              aria-label="Keep draft"
+              disabled={!!busy}
+              onClick={() => {
+                change({ queued: false });
+                setParked(true);
+                closeNote();
+              }}
+            >
+              <span>Keep draft</span>
+              <span aria-hidden="true">Keep</span>
+            </button>
+          </div>
+        )}
+        {pass && !voice.busy && (
           <div className="review-footer">
             <button
               className="primary"
@@ -1719,11 +1769,21 @@ export function ReviewWorkspace({
                     Prepare brief ({briefs.length})
                   </button>
                 )}
-                {!sameMoment && approvals.length === chosen.length && (
-                  <span className="review-muted">
-                    Check different moments one at a time.
-                  </span>
-                )}
+                {!!chosen.length &&
+                  briefs.length !== chosen.length &&
+                  (!sameMoment || approvals.length !== chosen.length) && (
+                    <button
+                      disabled={!!busy}
+                      onClick={() => {
+                        setSelection(null);
+                        const note = chosen[0].note;
+                        seek(note.current.time);
+                        openNote(note);
+                      }}
+                    >
+                      Review individually
+                    </button>
+                  )}
                 {!!chosen.length && (
                   <button
                     disabled={!!busy}

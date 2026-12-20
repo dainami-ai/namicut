@@ -114,6 +114,7 @@ import {
 import { mediaResponse } from "../../packages/project-core/media-response";
 import {
   reviewSpeech,
+  prepareReviewSpeech,
   modelStatus,
   downloadModel,
   cancelTranscription,
@@ -499,7 +500,16 @@ const frames = new FrameService(
  * Draws one frame of a project in the background with the export engine and saves it as
  * review evidence. Never reads or seeks the visible editor.
  */
-let reviewMic: { projectId:string; id:string; until:number; controller: AbortController; started:boolean } | undefined;
+let reviewMic: {
+  projectId: string;
+  id: string;
+  until: number;
+  controller: AbortController;
+  started: boolean;
+  model: string;
+  bytes: number;
+  warm: Promise<unknown>;
+} | undefined;
 function cancelReviewMic() {
   reviewMic?.controller.abort();
   reviewMic = undefined;
@@ -1183,7 +1193,12 @@ async function dispatch(
       if (agent || !store.project || store.project.id !== a.projectId || typeof a.id !== "string")
         throw Error("Start voice feedback in the open editor.");
       cancelReviewMic();
-      reviewMic = {projectId:a.projectId, id:a.id, until: Date.now()+10000, controller:new AbortController(), started:false};
+      const controller = new AbortController();
+      const warm = prepareReviewSpeech(a.model, controller.signal).catch(() => undefined);
+      reviewMic = {
+        projectId: a.projectId, id: a.id, until: Date.now() + 10000,
+        controller, started: false, model: a.model, bytes: 0, warm,
+      };
       return;
     }
     case "reviewMicCancel":
@@ -1193,12 +1208,18 @@ async function dispatch(
       const job = reviewMic;
       if (agent || !job || job.started || job.id !== a.id || job.projectId !== store.project?.id)
         throw Error("Start a new voice note.");
+      if (!(a.audio instanceof Uint8Array) || job.bytes + a.audio.byteLength > 301 * 32000)
+        throw Error("Voice pass limit reached.");
       job.started = true;
       job.until = 0;
       try {
-        return await reviewSpeech(a.audio,a.model,job.controller.signal);
+        await job.warm;
+        job.controller.signal.throwIfAborted();
+        const words = await reviewSpeech(a.audio, job.model, job.controller.signal);
+        job.bytes += a.audio.byteLength;
+        return words;
       } finally {
-        if (reviewMic === job) cancelReviewMic();
+        job.started = false;
       }
     }
     case "reviewCapture": {
