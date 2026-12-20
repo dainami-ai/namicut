@@ -17,8 +17,8 @@
   margin: -6px 0 16px;
   padding: 9px 12px;
   border-radius: 8px;
-  background: #ffffff08;
-  color: #a8a8a8;
+  background: var(--white-a3);
+  color: var(--gray-22);
   font-size: 11px;
   line-height: 1.6;
 }
@@ -30,7 +30,7 @@
   gap: 6px;
 }
 .pack-copy-all span {
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 10px;
 }
 .pack-copy-menu {
@@ -57,7 +57,7 @@
   font-weight: 600;
 }
 .pack-sec-h small {
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 11px;
 }
 
@@ -69,20 +69,20 @@ button.pack-video {
   gap: 12px;
   width: 100%;
   padding: 8px 12px 8px 8px;
-  background: #242424;
-  border: 1px solid #ffffff17;
+  background: var(--gray-5);
+  border: 1px solid var(--white-a9);
   border-radius: 8px;
   text-align: left;
 }
 button.pack-video:hover:not(:disabled) {
-  border-color: #ffffff2a;
+  border-color: var(--white-a16);
 }
 .pack-thumb {
   width: 34px;
   height: 48px;
   object-fit: cover;
   border-radius: 4px;
-  background: #111;
+  background: var(--gray-2);
   flex: none;
   pointer-events: none;
 }
@@ -102,15 +102,15 @@ button.pack-video:hover:not(:disabled) {
   text-overflow: ellipsis;
 }
 .pack-video-text small {
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 11px;
 }
 .pack-caret {
   width: 7px;
   height: 7px;
   margin: 0 4px 4px auto;
-  border-right: 1.5px solid #9a9a9a;
-  border-bottom: 1.5px solid #9a9a9a;
+  border-right: 1.5px solid var(--gray-21);
+  border-bottom: 1.5px solid var(--gray-21);
   transform: rotate(45deg);
   flex: none;
 }
@@ -150,7 +150,7 @@ button.pack-cover-pick {
   position: relative;
 }
 .pack-cover.on button.pack-cover-pick {
-  border-color: #ef6461;
+  border-color: var(--accent);
 }
 .pack-cover img {
   display: block;
@@ -158,7 +158,7 @@ button.pack-cover-pick {
   aspect-ratio: 9 / 16;
   object-fit: cover;
   border-radius: 6px;
-  background: #111;
+  background: var(--gray-2);
 }
 .pack-covers.wide .pack-cover img {
   aspect-ratio: 16 / 9;
@@ -169,7 +169,7 @@ button.pack-cover-pick {
   top: 6px;
   padding: 0 5px;
   border-radius: 3px;
-  background: #000b;
+  background: var(--black-a73);
   font-size: 10px;
   font-weight: 700;
   line-height: 16px;
@@ -183,9 +183,9 @@ button.pack-cover-pick {
   min-height: 0;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid #ffffff1f;
-  background: #2c2c2c;
-  color: #bbb;
+  border: 1px solid var(--white-a12);
+  background: var(--gray-7);
+  color: var(--gray-24);
   font-size: 13px;
   line-height: 1;
   opacity: 0;
@@ -196,8 +196,8 @@ button.pack-cover-pick {
   opacity: 1;
 }
 .pack-x:hover {
-  color: #fff;
-  background: #3a3a3a;
+  color: var(--white);
+  background: var(--gray-10);
 }
 button.pack-cover-add {
   display: flex;
@@ -208,10 +208,10 @@ button.pack-cover-add {
   width: 80px;
   aspect-ratio: 9 / 16;
   padding: 8px;
-  border: 1.5px dashed #ffffff26;
+  border: 1.5px dashed var(--white-a14);
   border-radius: 9px;
   background: transparent;
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 11px;
   line-height: 1.35;
   text-align: center;
@@ -225,8 +225,8 @@ button.pack-cover-add span {
   line-height: 1;
 }
 button.pack-cover-add:hover {
-  color: #ddd;
-  border-color: #ffffff40;
+  color: var(--gray-26);
+  border-color: var(--white-a25);
 }
 .pack-add-menu {
   top: calc(100% + 4px);
@@ -252,10 +252,10 @@ button.pack-cover-add:hover {
   max-height: calc(100vh - 48px);
   display: flex;
   flex-direction: column;
-  background: #232323;
-  border: 1px solid #ffffff1f;
+  background: var(--gray-5);
+  border: 1px solid var(--white-a12);
   border-radius: 14px;
-  box-shadow: 0 24px 80px #0008;
+  box-shadow: 0 24px 80px var(--black-a53);
   overflow: hidden;
 }
 .pack-frame-dialog header {
@@ -263,7 +263,7 @@ button.pack-cover-add:hover {
   align-items: baseline;
   gap: 10px;
   padding: 18px 22px 14px;
-  border-bottom: 1px solid #ffffff0d;
+  border-bottom: 1px solid var(--white-a5);
 }
 .pack-frame-dialog header h2 {
   margin: 0;
@@ -271,7 +271,7 @@ button.pack-cover-add:hover {
   font-weight: 600;
 }
 .pack-frame-dialog header small {
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
 }
@@ -279,14 +279,14 @@ button.pack-cover-add:hover {
   display: block;
   width: 100%;
   max-height: min(60vh, 520px);
-  background: #000;
+  background: var(--gray-0);
 }
 .pack-frame-dialog footer {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 14px 22px;
-  border-top: 1px solid #ffffff0d;
+  border-top: 1px solid var(--white-a5);
 }
 .pack-frame-dialog footer .home-muted {
   margin-right: auto;
@@ -301,16 +301,16 @@ button.pack-cover-add:hover {
   gap: 10px;
   height: 38px;
   padding: 0 12px;
-  background: #242424;
-  border: 1px solid #ffffff17;
+  background: var(--gray-5);
+  border: 1px solid var(--white-a9);
   border-radius: 7px;
 }
 .pack-title:focus-within {
-  border-color: #ef646199;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 .pack-title b {
   width: 10px;
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 11px;
 }
 .pack-title input {
@@ -326,7 +326,7 @@ button.pack-cover-add:hover {
   outline: none;
 }
 .pack-title small {
-  color: #777;
+  color: var(--gray-18);
   font-size: 10.5px;
 }
 .pack-title .pack-x {
@@ -335,7 +335,7 @@ button.pack-cover-add:hover {
   height: 18px;
   border: 0;
   background: transparent;
-  color: #888;
+  color: var(--gray-20);
 }
 .pack-title:hover .pack-x,
 .pack-title:focus-within .pack-x {
@@ -347,21 +347,21 @@ button.pack-add-line {
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 12px;
 }
 button.pack-add-line:hover {
-  color: #ddd;
+  color: var(--gray-26);
 }
 
 /* Apps: one row each, one open at a time */
 .pack-apps {
-  border: 1px solid #ffffff10;
+  border: 1px solid var(--white-a6);
   border-radius: 10px;
-  background: #212121;
+  background: var(--gray-5);
 }
 .pack-app + .pack-app {
-  border-top: 1px solid #ffffff0d;
+  border-top: 1px solid var(--white-a5);
 }
 .pack-app-row {
   display: grid;
@@ -373,10 +373,10 @@ button.pack-add-line:hover {
   border-radius: 10px;
 }
 .pack-app-row:hover {
-  background: #ffffff05;
+  background: var(--white-a2);
 }
 .pack-app-row:focus-visible {
-  outline: 2px solid #ef6461;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .pack-pic {
@@ -385,7 +385,7 @@ button.pack-add-line:hover {
   border-radius: 6px;
   display: grid;
   place-items: center;
-  color: #fff;
+  color: var(--white);
   font-size: 10px;
   font-weight: 800;
   flex: none;
@@ -408,23 +408,23 @@ button.pack-add-line:hover {
   text-overflow: ellipsis;
 }
 .pack-app-preview {
-  color: #9a9a9a;
+  color: var(--gray-21);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .pack-app-preview i {
-  color: #666;
+  color: var(--gray-17);
   font-style: normal;
 }
 .pack-app-count {
-  color: #777;
+  color: var(--gray-18);
   font-size: 10.5px;
   white-space: nowrap;
 }
 .pack-app.off .pack-app-name,
 .pack-app.off .pack-app-preview {
-  color: #666;
+  color: var(--gray-17);
 }
 button.pack-switch {
   width: 30px;
@@ -433,7 +433,7 @@ button.pack-switch {
   padding: 0;
   border: 0;
   border-radius: 9px;
-  background: #555;
+  background: var(--gray-15);
   position: relative;
 }
 button.pack-switch::after {
@@ -444,11 +444,11 @@ button.pack-switch::after {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--white);
   transition: left 0.12s;
 }
 button.pack-switch.on {
-  background: #3ca96a;
+  background: color-mix(in oklab, var(--success) 80%, var(--gray-2));
 }
 button.pack-switch.on::after {
   left: 14px;
@@ -471,16 +471,16 @@ button.pack-switch.on::after {
   flex-direction: column;
   gap: 6px;
   font-size: 11px;
-  color: #a8a8a8;
+  color: var(--gray-22);
 }
 .pack-field :is(input, select, textarea) {
   width: 100%;
   padding: 8px 10px;
   font-size: 12px;
   border-radius: 7px;
-  background: #1c1c1c;
-  border: 1px solid #ffffff17;
-  color: #e8e8e8;
+  background: var(--gray-4);
+  border: 1px solid var(--white-a9);
+  color: var(--gray-27);
 }
 .pack-field textarea {
   resize: none;
@@ -491,11 +491,11 @@ button.pack-switch.on::after {
 }
 .pack-field small {
   align-self: flex-end;
-  color: #777;
+  color: var(--gray-18);
   font-size: 10.5px;
 }
 .pack-field small.warn {
-  color: #e8c24a;
+  color: var(--warning);
 }
 .pack-check {
   font-size: 12px;
@@ -507,14 +507,14 @@ button.pack-remove-app {
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 11px;
 }
 button.pack-remove-app:hover {
-  color: #f08a87;
+  color: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
 }
 .pack-add-app-wrap {
-  border-top: 1px solid #ffffff0d;
+  border-top: 1px solid var(--white-a5);
 }
 button.pack-add-app {
   display: flex;
@@ -527,25 +527,25 @@ button.pack-add-app {
   border: 0;
   border-radius: 0 0 10px 10px;
   background: transparent;
-  color: #9a9a9a;
+  color: var(--gray-21);
   text-align: left;
 }
 button.pack-add-app small {
-  color: #666;
+  color: var(--gray-17);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 button.pack-add-app:hover {
-  background: #ffffff05;
-  color: #ddd;
+  background: var(--white-a2);
+  color: var(--gray-26);
 }
 
 /* More: a strip above a tagged block says which apps it goes with */
 .pack-more-box {
-  border: 1px solid #ffffff10;
+  border: 1px solid var(--white-a6);
   border-radius: 10px;
-  background: #212121;
+  background: var(--gray-5);
   padding: 10px 16px 12px 56px;
 }
 .pack-more-box .page-agent-hint {
@@ -564,8 +564,8 @@ button.pack-add-app:hover {
   margin-bottom: 4px;
   padding: 2px 4px 2px 8px;
   border-radius: 5px;
-  background: #ffffff0a;
-  color: #a8a8a8;
+  background: var(--white-a4);
+  color: var(--gray-22);
   font-size: 10.5px;
 }
 
@@ -576,7 +576,7 @@ button.pack-add-app:hover {
   align-items: center;
   gap: 12px;
   padding: 44px 20px;
-  border: 1px dashed #ffffff1c;
+  border: 1px dashed var(--white-a10);
   border-radius: 10px;
   text-align: center;
 }
@@ -584,7 +584,7 @@ button.pack-add-app:hover {
   margin: 0;
   font-size: 16px;
   font-weight: 500;
-  color: #c5c5c5;
+  color: var(--gray-25);
 }
 .pack-empty p {
   margin: 0;
@@ -594,7 +594,7 @@ button.pack-add-app:hover {
   width: 30px;
   height: 30px;
   fill: none;
-  stroke: #888;
+  stroke: var(--gray-20);
   stroke-width: 1.5;
   stroke-linejoin: round;
 }
@@ -675,11 +675,11 @@ button.pack-cover-add {
   top: 8px;
   right: 8px;
   border-color: transparent;
-  background: #000a;
-  color: #eee;
+  background: var(--black-a67);
+  color: var(--gray-28);
 }
 .pack-cover .pack-x:hover {
-  background: #000d;
+  background: var(--black-a87);
 }
 .pack-menu-two {
   display: flex;
@@ -687,7 +687,7 @@ button.pack-cover-add {
   gap: 1px;
 }
 .pack-menu-two small {
-  color: #8c8c8c;
+  color: var(--gray-20);
   font-size: 10.5px;
 }
 .pack-add-menu {
@@ -749,7 +749,7 @@ button.pack-add-app {
   height: 22px;
   display: grid;
   place-items: center;
-  border: 1px dashed #ffffff30;
+  border: 1px dashed var(--white-a20);
   border-radius: 6px;
   font-size: 14px;
   line-height: 1;
@@ -818,15 +818,15 @@ button.pack-add-app .pack-app-name {
   height: 20px;
   padding: 0 7px;
   border-radius: 5px;
-  border: 1px solid #ffffff1c;
-  background: #ffffff08;
-  color: #bdbdbd;
+  border: 1px solid var(--white-a10);
+  background: var(--white-a3);
+  color: var(--gray-24);
   font-size: 10.5px;
   white-space: nowrap;
 }
-.pack-badge.ok { color: #5ad18a; border-color: #5ad18a55; background: #5ad18a14; }
-.pack-badge.warn { color: #e8c24a; border-color: #e8c24a55; background: #e8c24a12; }
-.pack-badge.bad { color: #f3867d; border-color: #f3867d55; background: #f3867d12; }
+.pack-badge.ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 33%, transparent); background: color-mix(in srgb, var(--success) 8%, transparent); }
+.pack-badge.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 33%, transparent); background: color-mix(in srgb, var(--warning) 7%, transparent); }
+.pack-badge.bad { color: color-mix(in oklab, var(--accent) 75%, var(--gray-28)); border-color: color-mix(in srgb, color-mix(in oklab, var(--accent) 75%, var(--gray-28)) 33%, transparent); background: color-mix(in srgb, color-mix(in oklab, var(--accent) 75%, var(--gray-28)) 7%, transparent); }
 .pack-posted-list {
   display: flex;
   flex-direction: column;
@@ -849,19 +849,19 @@ button.pack-add-app .pack-app-name {
   font-size: 12px;
 }
 .pack-posted-text small {
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 10.5px;
   line-height: 1.45;
 }
 .pack-posted-text small.bad {
-  color: #f3867d;
+  color: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
 }
 .pack-posted-state {
   font-size: 11px;
 }
 .pack-posted-state.ok,
-button.pack-posted-act.ok { color: #5ad18a; }
-.pack-posted-state.warn { color: #e8c24a; }
+button.pack-posted-act.ok { color: var(--success); }
+.pack-posted-state.warn { color: var(--warning); }
 button.pack-posted-act {
   min-height: 0;
   height: 26px;
@@ -875,7 +875,7 @@ button.pack-posted-act.ok {
 }
 .pack-posted-foot {
   padding-top: 12px;
-  border-top: 1px solid #ffffff10;
+  border-top: 1px solid var(--white-a6);
 }
 /* Review and send: same build as the Export dialog */
 .pack-review-backdrop {
@@ -886,10 +886,10 @@ button.pack-posted-act.ok {
   max-height: calc(100vh - 48px);
   display: flex;
   flex-direction: column;
-  background: #232323;
-  border: 1px solid #ffffff1f;
+  background: var(--gray-5);
+  border: 1px solid var(--white-a12);
   border-radius: 14px;
-  box-shadow: 0 24px 80px #0008;
+  box-shadow: 0 24px 80px var(--black-a53);
   overflow: hidden;
 }
 .pack-review header {
@@ -898,7 +898,7 @@ button.pack-posted-act.ok {
   align-items: flex-start;
   gap: 16px;
   padding: 20px 22px 16px;
-  border-bottom: 1px solid #ffffff0d;
+  border-bottom: 1px solid var(--white-a5);
 }
 .pack-review header h2 {
   margin: 0 0 5px;
@@ -907,7 +907,7 @@ button.pack-posted-act.ok {
 }
 .pack-review header p {
   margin: 0;
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 11px;
 }
 .pack-review header .mono {
@@ -920,11 +920,11 @@ button.pack-review-x {
   padding: 0;
   border: 0;
   background: transparent;
-  color: #9a9a9a;
+  color: var(--gray-21);
   font-size: 18px;
 }
 button.pack-review-x:hover {
-  color: #fff;
+  color: var(--white);
 }
 .pack-review-body {
   overflow: auto;
@@ -936,14 +936,14 @@ button.pack-review-x:hover {
   gap: 12px;
   align-items: start;
   padding: 13px 0;
-  border-bottom: 1px solid #ffffff0b;
+  border-bottom: 1px solid var(--white-a4);
 }
 .pack-review-row > .pack-pic {
   margin-top: 1px;
 }
 .pack-review-row.off .pack-review-app b,
 .pack-review-row.off .pack-review-text {
-  color: #707070;
+  color: var(--gray-18);
 }
 .pack-review-app,
 .pack-review-text {
@@ -959,7 +959,7 @@ button.pack-review-x:hover {
 }
 .pack-review-app small,
 .pack-review-text small {
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 10.5px;
 }
 .pack-review-text span {
@@ -969,7 +969,7 @@ button.pack-review-x:hover {
   overflow: hidden;
   font-size: 12px;
   line-height: 1.5;
-  color: #d8d8d8;
+  color: var(--gray-26);
   white-space: pre-line;
 }
 .pack-review-text small {
@@ -997,35 +997,35 @@ button.pack-mark {
   margin: 14px 0 0;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid #ffffff14;
-  background: #ffffff06;
-  color: #bdbdbd;
+  border: 1px solid var(--white-a8);
+  background: var(--white-a2);
+  color: var(--gray-24);
   font-size: 11.5px;
   line-height: 1.55;
 }
 .pack-review-note.warn {
-  border-color: #e8c24a55;
-  background: #e8c24a12;
-  color: #f0d77d;
+  border-color: color-mix(in srgb, var(--warning) 33%, transparent);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+  color: color-mix(in oklab, var(--warning) 80%, var(--gray-28));
 }
 .pack-review footer {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 14px 22px;
-  border-top: 1px solid #ffffff0d;
+  border-top: 1px solid var(--white-a5);
 }
 .pack-review footer .home-muted {
   margin-right: auto;
   font-size: 11.5px;
 }
 .pack-review footer b {
-  color: #e8e8e8;
+  color: var(--gray-27);
   font-weight: 600;
 }
 /* Projects home: Scheduled/Posted badges and the apps a video went to */
-.home-stage-badge.pub-posted { color: #5ad18a; border-color: #5ad18a55; }
-.home-stage-badge.pub-scheduled { color: #e8c24a; border-color: #e8c24a55; }
+.home-stage-badge.pub-posted { color: var(--success); border-color: color-mix(in srgb, var(--success) 33%, transparent); }
+.home-stage-badge.pub-scheduled { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 33%, transparent); }
 .home-pub-apps {
   display: flex;
   gap: 5px;
@@ -1078,7 +1078,7 @@ button.pack-mark {
 }
 .pack-field small.pack-hint {
   align-self: flex-start;
-  color: #8a8a8a;
+  color: var(--gray-20);
   font-size: 10.5px;
   line-height: 1.5;
 }
@@ -1091,7 +1091,7 @@ button.pack-inline-link {
   padding: 0;
   border: 0;
   background: transparent;
-  color: #f08a87;
+  color: color-mix(in oklab, var(--accent) 70%, var(--gray-28));
   font-size: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -1103,6 +1103,6 @@ button.pack-inline-link {
   align-items: center;
 }
 .pack-review-text small.pack-review-why {
-  color: #f3867d;
+  color: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
 }
-.pack-review-text small em.pack-review-yours { font-style: normal; color: #e8b45a; }
+.pack-review-text small em.pack-review-yours { font-style: normal; color: #f7b842; }

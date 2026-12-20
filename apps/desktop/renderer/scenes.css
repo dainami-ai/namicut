@@ -1,6 +1,6 @@
 /* Editor Scenes panel: the real .layout-panel padding (14 top, 12 sides) and heading.
    Controls 30 px (= the Layout panel's buttons); take actions 28; panel cards radius 7; thumbs 40×23. */
-.sp { --coral: #ef6461; --muted: #a8a8a8; gap: 12px; font-size: 12px; color: #eee; overflow-y: auto; overflow-x: hidden; }
+.sp { --coral: var(--accent); --muted: var(--gray-22); gap: 12px; font-size: 12px; color: var(--gray-28); overflow-y: auto; overflow-x: hidden; }
 .sp * { box-sizing: border-box; }
 .sp > .layout-panel-heading { margin-bottom: 0; }
 .sp .ico { display: block; flex: none; }
@@ -8,59 +8,59 @@
 .sp .muted { color: var(--muted); font-size: 12px; }
 .sp-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sp-pair button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-.sp .dot { width: 8px; height: 8px; border-radius: 50%; background: #21191b; flex: none; }
+.sp .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gray-4); flex: none; }
 .sp-sub { height: 30px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
-.sp .sp-sub button { background: transparent; border: 0; color: #cfcfcf; padding: 0 4px; display: inline-flex; align-items: center; gap: 4px; }
-.sp .sp-sub button:hover { color: #fff; }
+.sp .sp-sub button { background: transparent; border: 0; color: var(--gray-25); padding: 0 4px; display: inline-flex; align-items: center; gap: 4px; }
+.sp .sp-sub button:hover { color: var(--white); }
 .sp-list { display: flex; flex-direction: column; gap: 8px; }
-.sp-scene { border: 1px solid #ffffff12; border-radius: 7px; background: #212121; }
-.sp-scene.sel { border-color: #ef646170; }
-.sp-scene.lift { position: relative; z-index: 2; box-shadow: 0 12px 28px #000b; border-color: #ef6461aa; background: #2a2a2a; }
+.sp-scene { border: 1px solid var(--white-a7); border-radius: 7px; background: var(--gray-5); }
+.sp-scene.sel { border-color: color-mix(in srgb, var(--accent) 44%, transparent); }
+.sp-scene.lift { position: relative; z-index: 2; box-shadow: 0 12px 28px var(--black-a73); border-color: color-mix(in srgb, var(--accent) 67%, transparent); background: var(--gray-7); }
 .sp-drop { height: 2px; background: var(--coral); border-radius: 1px; margin: -5px 0 -1px; position: relative; }
 .sp-drop::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--coral); }
 .sp-row { height: 44px; display: grid; grid-template-columns: 12px 20px minmax(0, 1fr) 16px; align-items: center; column-gap: 8px; padding: 0 8px; cursor: default; }
-.sp-row .g { color: #666; display: flex; justify-content: center; cursor: grab; touch-action: none; }
-.sp-row .n { width: 20px; height: 20px; border-radius: 5px; background: #2e2e2e; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; color: #ddd; }
-.sp-scene.sel .n { background: var(--coral); color: #21191b; }
-.sp .sp-row button.c { width: 16px; height: 16px; padding: 0; border: 0; background: transparent; color: #999; display: flex; align-items: center; justify-content: center; }
+.sp-row .g { color: var(--gray-17); display: flex; justify-content: center; cursor: grab; touch-action: none; }
+.sp-row .n { width: 20px; height: 20px; border-radius: 5px; background: var(--gray-8); font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; color: var(--gray-26); }
+.sp-scene.sel .n { background: var(--coral); color: var(--gray-4); }
+.sp .sp-row button.c { width: 16px; height: 16px; padding: 0; border: 0; background: transparent; color: var(--gray-21); display: flex; align-items: center; justify-content: center; }
 .sp-name, .sp-take .t { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sp-name-row { display: flex; align-items: center; gap: 4px; min-width: 0; height: 16px; }
 .sp-name-row strong { font-size: 12px; font-weight: 600; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .sp-name > span:last-child, .sp-take .t > span:not(.sp-name-row) { font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp .pen, .sp .more { width: 16px; height: 16px; flex: none; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #aaa; display: none; align-items: center; justify-content: center; }
+.sp .pen, .sp .more { width: 16px; height: 16px; flex: none; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--gray-23); display: none; align-items: center; justify-content: center; }
 .sp .sp-name-row:hover .pen, .sp .sp-take:hover .more, .sp .pen:focus-visible, .sp .more:focus-visible, .sp .more[aria-expanded="true"] { display: flex; }
-.sp .pen:hover, .sp .more:hover { color: #fff; background: #ffffff14; }
-.sp input.inline-name { height: 20px; width: 100%; min-width: 0; font-size: 12px; font-weight: 600; border-radius: 5px; background: #141414; border: 1px solid var(--coral); box-shadow: 0 0 0 3px #ef646133; color: #fff; padding: 0 6px; outline: 0; margin: -2px 0; }
-.sp-takes { border-top: 1px solid #ffffff0b; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.sp .pen:hover, .sp .more:hover { color: var(--white); background: var(--white-a8); }
+.sp input.inline-name { height: 20px; width: 100%; min-width: 0; font-size: 12px; font-weight: 600; border-radius: 5px; background: var(--gray-2); border: 1px solid var(--coral); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); color: var(--white); padding: 0 6px; outline: 0; margin: -2px 0; }
+.sp-takes { border-top: 1px solid var(--white-a4); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
 .sp-take { height: 40px; display: grid; grid-template-columns: 40px minmax(0, 1fr) 56px; align-items: center; column-gap: 8px; }
 .sp-take.archived { opacity: .6; }
-.sp-th { position: relative; width: 40px; height: 22.5px; border-radius: 4px; overflow: hidden; background: #111; }
+.sp-th { position: relative; width: 40px; height: 22.5px; border-radius: 4px; overflow: hidden; background: var(--gray-2); }
 .sp-th .s { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sp-th .s.audio { font-size: 9px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .sp-th .c { position: absolute; right: 1px; bottom: 1px; width: 10px; height: 10px; border-radius: 50%; object-fit: cover; }
 .sp-take .t { position: relative; }
 .sp .sp-take > button, .sp-inuse { width: 56px; height: 28px; padding: 0; font-size: 12px; border-radius: 7px; display: flex; align-items: center; justify-content: center; }
-.sp-inuse { background: #ef646122; color: #ff9a97; font-weight: 600; }
+.sp-inuse { background: color-mix(in srgb, var(--accent) 13%, transparent); color: color-mix(in oklab, var(--accent) 55%, var(--gray-28)); font-weight: 600; }
 .sp .sp-arch { height: 28px; width: 100%; justify-content: flex-start; background: transparent; border: 0; color: var(--muted); padding: 0 0 0 48px; display: flex; align-items: center; }
-.sp .sp-arch:hover { color: #fff; }
-.sp-menu { position: absolute; top: 100%; left: 0; z-index: 20; margin-top: 4px; min-width: 180px; padding: 4px; border-radius: 7px; background: #0f0f0f; border: 1px solid #ffffff22; box-shadow: 0 12px 28px #000b; display: flex; flex-direction: column; }
-.sp .sp-menu button { height: 28px; text-align: left; background: transparent; border: 0; color: #ddd; padding: 0 8px; justify-content: flex-start; display: flex; align-items: center; }
-.sp .sp-menu button:hover { background: #ffffff12; }
+.sp .sp-arch:hover { color: var(--white); }
+.sp-menu { position: absolute; top: 100%; left: 0; z-index: 20; margin-top: 4px; min-width: 180px; padding: 4px; border-radius: 7px; background: var(--gray-1); border: 1px solid var(--white-a12); box-shadow: 0 12px 28px var(--black-a73); display: flex; flex-direction: column; }
+.sp .sp-menu button { height: 28px; text-align: left; background: transparent; border: 0; color: var(--gray-26); padding: 0 8px; justify-content: flex-start; display: flex; align-items: center; }
+.sp .sp-menu button:hover { background: var(--white-a7); }
 .sp-menu-note { padding: 6px 8px; color: var(--muted); white-space: normal; line-height: 16px; }
-.sp-files { border-top: 1px solid #ffffff0d; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-.sp .sp-files > button.h { height: 30px; width: 100%; display: grid; grid-template-columns: 16px auto minmax(0, 1fr); column-gap: 8px; align-items: center; background: transparent; border: 0; padding: 0; text-align: left; color: #ddd; }
+.sp-files { border-top: 1px solid var(--white-a5); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.sp .sp-files > button.h { height: 30px; width: 100%; display: grid; grid-template-columns: 16px auto minmax(0, 1fr); column-gap: 8px; align-items: center; background: transparent; border: 0; padding: 0; text-align: left; color: var(--gray-26); }
 .sp-files .h > span:first-child { display: flex; justify-content: center; align-items: center; }
 .sp-files .h strong { font-size: 12px; font-weight: 600; }
 .sp-files-actions { display: flex; justify-content: flex-end; }
 .sp .asset-list { max-height: none; overflow: visible; }
 /* Scene names over each scene's span on the timeline's Visuals band. */
 .editor-theme .group-scenes { position: absolute; inset: 0 0 0 144px; overflow: hidden; pointer-events: none; }
-.editor-theme button.scene-label { position: absolute; top: 6px; height: 24px; min-height: 0; min-width: 0; padding: 0 4px; border-radius: 6px; background: #2b2f3a; border: 1px solid #3f4656; color: #d7dbe6; font-size: 12px; display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; pointer-events: auto; text-align: left; }
-.editor-theme button.scene-label b { flex: none; width: 16px; height: 16px; border-radius: 4px; background: #3f4656; font-size: 11px; display: flex; align-items: center; justify-content: center; }
+.editor-theme button.scene-label { position: absolute; top: 6px; height: 24px; min-height: 0; min-width: 0; padding: 0 4px; border-radius: 6px; background: var(--gray-8); border: 1px solid var(--gray-13); color: var(--gray-26); font-size: 12px; display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; pointer-events: auto; text-align: left; }
+.editor-theme button.scene-label b { flex: none; width: 16px; height: 16px; border-radius: 4px; background: var(--gray-13); font-size: 11px; display: flex; align-items: center; justify-content: center; }
 .editor-theme button.scene-label span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.editor-theme button.scene-label.sel { background: #3a2a2a; border-color: #ef646188; }
-.editor-theme button.scene-label.sel b { background: #ef6461; color: #21191b; }
+.editor-theme button.scene-label.sel { background: var(--gray-8); border-color: color-mix(in srgb, var(--accent) 53%, transparent); }
+.editor-theme button.scene-label.sel b { background: var(--accent); color: var(--gray-4); }
 /* Link-style panel buttons stay plain over the editor's generic button fill. */
 .editor-theme .sp :is(.sp-sub button, .sp-row button.c, .pen, .more, .sp-arch, .sp-menu button, .sp-files > button.h) { background-color: transparent; border-color: transparent; }
-.editor-theme .sp :is(.sp-sub button, .sp-arch, .sp-files > button.h):hover:not(:disabled) { background-color: transparent; color: #fff; }
-.editor-theme .sp :is(.pen, .more, .sp-menu button):hover:not(:disabled) { background-color: #ffffff14; }
+.editor-theme .sp :is(.sp-sub button, .sp-arch, .sp-files > button.h):hover:not(:disabled) { background-color: transparent; color: var(--white); }
+.editor-theme .sp :is(.pen, .more, .sp-menu button):hover:not(:disabled) { background-color: var(--white-a8); }

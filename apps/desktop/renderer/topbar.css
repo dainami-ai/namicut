@@ -28,13 +28,13 @@
   height: 38px;
   padding: 0 3px 0 0;
   border-radius: 19px;
-  background: #262626;
-  border: 1px solid #ffffff12;
+  background: var(--gray-6);
+  border: 1px solid var(--white-a7);
   -webkit-app-region: no-drag;
 }
 #root .app .window-pill.full-screen { padding: 0 3px; }
 #root .app .window-lights { display: block; width: 80px; height: 100%; flex: none; }
-#root .app .window-pill-divider { width: 1px; height: 18px; margin-right: 3px; background: #ffffff1f; flex: none; }
+#root .app .window-pill-divider { width: 1px; height: 18px; margin-right: 3px; background: var(--white-a12); flex: none; }
 #root .app .window-pill .pill-button {
   display: inline-flex;
   align-items: center;
@@ -47,9 +47,9 @@
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: #b4b4b4;
+  color: var(--gray-23);
 }
-#root .app .window-pill .pill-button:hover:not(:disabled) { background: #ffffff14; color: #eee; }
+#root .app .window-pill .pill-button:hover:not(:disabled) { background: var(--white-a8); color: var(--gray-28); }
 
 /* Project name: one button (name + ⌄), no box. A long name ends in "…". */
 #root .app .topbar .tb-name {
@@ -64,14 +64,14 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #ededeb;
+  color: var(--gray-28);
   font-size: 13px;
   font-weight: 550;
   line-height: 1;
 }
 #root .app .topbar .tb-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#root .app .topbar .tb-name .action-icon { flex: none; color: #9b9b9b; }
-#root .app .topbar .tb-name:hover, #root .app .topbar .tb-name.on { background: #ffffff0f; }
+#root .app .topbar .tb-name .action-icon { flex: none; color: var(--gray-21); }
+#root .app .topbar .tb-name:hover, #root .app .topbar .tb-name.on { background: var(--white-a6); }
 #root .app .topbar .tb-name-input {
   box-sizing: border-box;
   min-width: 60px;
@@ -109,8 +109,8 @@
   padding: 0 5px;
   box-sizing: border-box;
   border-radius: 9px;
-  background: #ffffff12;
-  color: #bdbdbd;
+  background: var(--white-a7);
+  color: var(--gray-24);
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -126,12 +126,12 @@
   height: 34px;
   min-height: 0;
   padding: 0;
-  border: 1px solid #414141;
+  border: 1px solid var(--gray-12);
   border-radius: 8px;
-  background: #333;
+  background: var(--gray-9);
 }
 /* Undo / Redo: framed 34 px tiles like Panels and Record beside them. */
-#root .app .topbar .tb-right .tb-icon:hover:not(:disabled) { background: #414141; }
+#root .app .topbar .tb-right .tb-icon:hover:not(:disabled) { background: var(--gray-12); }
 #root .app .topbar .panels-menu > .home-button {
   box-sizing: border-box;
   height: 34px;

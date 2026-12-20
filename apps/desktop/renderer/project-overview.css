@@ -4,27 +4,27 @@
   min-width: 0;
   overflow: auto;
   padding: 34px clamp(20px, 4vw, 62px);
-  background: #202020;
-  color: #ddd8d2;
+  background: var(--gray-5);
+  color: var(--gray-26);
 }
 .nami-project-overview button {
-  background: #30302e;
-  border: 1px solid #ffffff15;
-  color: #d9d2ca;
+  background: var(--gray-8);
+  border: 1px solid var(--white-a8);
+  color: var(--gray-26);
   border-radius: 7px;
   padding: 9px 12px;
   font-size: 12px;
 }
 .nami-project-overview button:hover:not(:disabled) {
-  background: #3c3833;
+  background: var(--gray-10);
 }
 .nami-project-overview .overview-primary {
-  color: #231c19;
-  background: #d6a18f;
+  color: var(--gray-4);
+  background: color-mix(in oklab, var(--accent) 65%, var(--gray-28));
   border-color: transparent;
 }
 .nami-project-overview .overview-primary:hover:not(:disabled) {
-  background: #e2b4a3;
+  background: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
 }
 .nami-project-overview button:disabled {
   opacity: 0.4;
@@ -39,7 +39,7 @@
 }
 .overview-eyebrow {
   font-size: 11px;
-  color: #938b80;
+  color: var(--gray-20);
 }
 .nami-project-overview h1 {
   font-size: 26px;
@@ -50,7 +50,7 @@
 }
 .nami-project-overview p {
   font-size: 12px;
-  color: #958e85;
+  color: var(--gray-20);
   margin: 0;
   line-height: 1.5;
 }
@@ -84,21 +84,21 @@
   margin: 0;
 }
 .overview-section-heading > span {
-  color: #827b73;
+  color: var(--gray-19);
   font-size: 11px;
 }
 .nami-project-overview .overview-final-link {
   padding: 4px 8px;
   border: 0;
   background: transparent;
-  color: #c6a995;
+  color: color-mix(in oklab, var(--accent) 30%, var(--gray-24));
   font-size: 10px;
 }
 .overview-video-frame {
-  background: #111;
+  background: var(--gray-2);
   border-radius: 10px;
   overflow: hidden;
-  border: 1px solid #ffffff0c;
+  border: 1px solid var(--white-a5);
   height: clamp(230px, 44vh, 540px);
   display: flex;
   align-items: center;
@@ -119,7 +119,7 @@
 }
 .overview-preview-details > span {
   font-size: 11px;
-  color: #938c83;
+  color: var(--gray-20);
   margin-right: auto;
 }
 .overview-preview-details button {
@@ -133,14 +133,14 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: #242423;
-  border: 1px dashed #ffffff1c;
+  background: var(--gray-5);
+  border: 1px dashed var(--white-a10);
   border-radius: 10px;
   text-align: center;
   padding: 28px;
 }
 .overview-empty-preview svg {
-  color: #867568;
+  color: #6e6e6e;
 }
 .nami-project-overview .overview-empty-preview h3 {
   font-size: 15px;
@@ -158,8 +158,8 @@
   align-items: flex-start;
   gap: 10px;
   margin-top: 20px;
-  border: 1px solid #9c7c502b;
-  background: #40372a40;
+  border: 1px solid color-mix(in srgb, color-mix(in oklab, var(--orange) 70%, var(--gray-2)) 17%, transparent);
+  background: color-mix(in srgb, var(--gray-10) 25%, transparent);
   padding: 13px;
   border-radius: 8px;
 }
@@ -167,14 +167,14 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #c3a579;
+  background: color-mix(in oklab, var(--orange) 70%, var(--gray-20));
   margin-top: 5px;
   flex: none;
 }
 .overview-status strong {
   font-size: 11px;
   font-weight: 550;
-  color: #c9b393;
+  color: color-mix(in oklab, var(--orange) 50%, var(--gray-24));
 }
 .overview-status p {
   font-size: 11px;
@@ -190,13 +190,13 @@
   gap: 8px;
 }
 .overview-export-row {
-  background: #242423;
-  border: 1px solid #ffffff0c;
+  background: var(--gray-5);
+  border: 1px solid var(--white-a5);
   border-radius: 8px;
   overflow: hidden;
 }
 .overview-export-row.is-previewed {
-  border-color: #b396796b;
+  border-color: color-mix(in srgb, color-mix(in oklab, var(--orange) 50%, var(--gray-20)) 42%, transparent);
 }
 .nami-project-overview .overview-export-select {
   display: flex;
@@ -220,17 +220,17 @@
 .overview-final-badge {
   font-size: 9px;
   padding: 2px 6px;
-  background: #75634b3d;
-  color: #ceb89a;
+  background: color-mix(in srgb, var(--gray-17) 24%, transparent);
+  color: color-mix(in oklab, var(--orange) 5%, var(--gray-24));
   border-radius: 4px;
 }
 .overview-export-date,
 .overview-export-meta {
   font-size: 10px;
-  color: #8c857c;
+  color: var(--gray-20);
 }
 .overview-export-meta {
-  color: #767168;
+  color: var(--gray-18);
 }
 .overview-export-actions {
   display: flex;
@@ -245,14 +245,14 @@
   border: 0;
 }
 .overview-history-empty {
-  border: 1px dashed #ffffff12;
+  border: 1px dashed var(--white-a7);
   border-radius: 8px;
   padding: 24px 14px;
 }
 .overview-history-empty > span {
   display: block;
   margin-top: 6px;
-  color: #756f67;
+  color: var(--gray-18);
   font-size: 11px;
 }
 .overview-error {
@@ -262,8 +262,8 @@
   gap: 10px;
   margin-top: 16px;
   padding: 12px;
-  border: 1px solid #b1746340;
-  color: #dbad9f;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  color: color-mix(in oklab, var(--accent) 65%, var(--white));
   font-size: 12px;
   border-radius: 7px;
 }

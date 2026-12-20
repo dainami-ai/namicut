@@ -1,6 +1,6 @@
 /* Scoped workspace tree and recording scene surfaces. */
 .project-navigation.clean-navigation {
-  background: #191919;
+  background: var(--gray-4);
   padding: 10px 8px;
   gap: 3px;
 }
@@ -12,14 +12,14 @@
 .clean-navigation .nav-workspace-name {
   font-size: 12px;
   font-weight: 600;
-  color: #d7d5d2;
+  color: var(--gray-26);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .clean-navigation button {
   font-size: 12px;
-  color: #c4c2bf;
+  color: var(--gray-24);
   border-radius: 7px;
   min-height: 0;
 }
@@ -52,7 +52,7 @@
   align-items: center;
   justify-content: space-between;
   font-size: 11px;
-  color: #858380;
+  color: var(--gray-19);
   padding: 17px 6px 6px 8px;
 }
 .clean-navigation .project-tree {
@@ -67,13 +67,13 @@
   gap: 2px;
 }
 .clean-navigation .nav-tree-row:hover {
-  background: #242424;
+  background: var(--gray-5);
 }
 .clean-navigation .nav-tree-row.is-current {
-  background: #30302f;
+  background: var(--gray-8);
 }
 .clean-navigation .nav-tree-row.is-selected .nav-item-label {
-  color: #ede9e4;
+  color: var(--gray-28);
 }
 .clean-navigation .nav-tree-row button:hover {
   background: transparent;
@@ -90,7 +90,7 @@
 }
 .clean-navigation .nav-item-label svg {
   flex: none;
-  color: #8e8b86;
+  color: var(--gray-20);
 }
 .clean-navigation .nav-item-label > span:last-child {
   white-space: nowrap;
@@ -102,12 +102,12 @@
   width: 5px;
   flex: none;
   margin: 0 3px;
-  border: 1px solid #88857f;
+  border: 1px solid var(--gray-20);
   border-radius: 50%;
 }
 .clean-navigation .is-current .nav-project-dot {
-  border-color: #e6b7ab;
-  background: #e6b7ab;
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
+  background: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
 }
 .clean-navigation .nav-chevron {
   display: flex;
@@ -131,15 +131,15 @@
   opacity: 1;
 }
 .clean-navigation .nav-row-more:hover {
-  background: #393938 !important;
+  background: var(--gray-10) !important;
 }
 .clean-navigation .nav-rename-input {
   width: 0;
   min-width: 0;
   flex: 1;
-  border: 1px solid #77716b;
+  border: 1px solid var(--gray-18);
   border-radius: 5px;
-  background: #252525;
+  background: var(--gray-5);
   padding: 5px;
   font-size: 12px;
 }
@@ -161,16 +161,16 @@
 .clean-navigation .nav-empty-folder {
   font-size: 11px;
   padding: 6px 5px;
-  color: #8e8b86;
+  color: var(--gray-20);
 }
 .clean-navigation .nav-empty {
   font-size: 12px;
-  color: #77746f;
+  color: var(--gray-18);
   padding: 8px;
 }
 .clean-navigation .drop-target {
-  box-shadow: inset 0 0 0 1px #b89285;
-  background: #40332e !important;
+  box-shadow: inset 0 0 0 1px #919191;
+  background: var(--gray-9) !important;
 }
 .clean-navigation .workspace-switch {
   display: flex;
@@ -180,7 +180,7 @@
   margin-top: auto;
   padding: 12px 8px 5px;
   font-size: 11px;
-  border-color: #ffffff0b;
+  border-color: var(--white-a4);
 }
 .nami-nav-menu {
   position: fixed;
@@ -189,10 +189,10 @@
   max-height: min(420px, 80vh);
   overflow: auto;
   padding: 5px;
-  background: #292929;
-  border: 1px solid #ffffff20;
+  background: var(--gray-7);
+  border: 1px solid var(--white-a12);
   border-radius: 10px;
-  box-shadow: 0 12px 40px #0008;
+  box-shadow: 0 12px 40px var(--black-a53);
 }
 .nami-nav-menu button {
   display: block;
@@ -203,14 +203,14 @@
   border: 0;
   border-radius: 5px;
   font-size: 12px;
-  color: #ddd9d4;
+  color: var(--gray-26);
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
 .nami-nav-menu button:hover,
 .nami-nav-menu button:focus-visible {
-  background: #40403e;
+  background: var(--gray-12);
   outline: 0;
 }
 .nami-nav-menu button:disabled {
@@ -218,11 +218,11 @@
 }
 .nami-nav-menu hr {
   border: 0;
-  border-top: 1px solid #ffffff12;
+  border-top: 1px solid var(--white-a7);
   margin: 5px;
 }
 .nami-nav-menu .nav-menu-label {
-  color: #938f89;
+  color: var(--gray-20);
   font-size: 10px;
   font-weight: 500;
   padding: 6px 10px;
@@ -240,7 +240,7 @@
   max-height: 43%;
   flex: 0 1 auto;
   margin: 0 8px;
-  border-bottom: 1px solid #ffffff0b;
+  border-bottom: 1px solid var(--white-a4);
 }
 .nami-scenes-panel.is-compact.is-collapsed {
   min-height: 35px;
@@ -257,7 +257,7 @@
   background: transparent;
   border: 0;
   padding: 6px;
-  color: #bbb6af;
+  color: var(--gray-24);
   font-size: 11px;
 }
 .nami-scenes-toggle {
@@ -270,7 +270,7 @@
   transform: rotate(90deg);
 }
 .nami-scenes-panel .scene-count {
-  color: #77736e;
+  color: var(--gray-18);
   font-size: 10px;
   font-weight: 400;
 }
@@ -289,8 +289,8 @@
   flex-direction: column;
 }
 .nami-scene-card {
-  background: #202020;
-  border: 1px solid #ffffff0c;
+  background: var(--gray-5);
+  border: 1px solid var(--white-a5);
   border-radius: 8px;
   padding: 6px;
   min-width: 245px;
@@ -298,7 +298,7 @@
   max-width: 470px;
 }
 .nami-scene-card.is-selected {
-  border-color: #8c6d625e;
+  border-color: #6a6a6a5e;
 }
 .is-compact .nami-scene-card {
   min-width: 0;
@@ -319,7 +319,7 @@
   flex: none;
 }
 .nami-scene-header .scene-disclosure {
-  color: #89847e;
+  color: var(--gray-19);
   padding: 4px 1px;
 }
 .nami-scene-header input {
@@ -334,24 +334,24 @@
   font-weight: 550;
 }
 .nami-scene-header input:focus {
-  border-color: #69635c;
-  background: #292929;
+  border-color: var(--gray-17);
+  background: var(--gray-7);
 }
 .nami-scene-header .nami-scene-record {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 5px 7px;
-  color: #d1cbc4;
+  color: var(--gray-25);
 }
 .nami-scene-header .nami-scene-record:hover {
-  background: #32302e;
+  background: var(--gray-8);
 }
 .scene-record-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #d18d7f;
+  background: color-mix(in oklab, var(--accent) 90%, var(--white));
 }
 .nami-takes {
   display: flex;
@@ -363,19 +363,19 @@
 .nami-take {
   width: 152px;
   flex: none;
-  border: 1px solid #ffffff0b;
+  border: 1px solid var(--white-a4);
   border-radius: 6px;
-  background: #262626;
+  background: var(--gray-6);
   overflow: hidden;
 }
 .nami-take-preview {
   height: 70px;
-  background: #141414;
+  background: var(--gray-2);
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #777;
+  color: var(--gray-18);
   font-size: 11px;
 }
 .nami-take-preview video {
@@ -387,11 +387,11 @@
   position: absolute;
   bottom: 3px;
   right: 4px;
-  background: #000a;
+  background: var(--black-a67);
   padding: 2px 4px;
   border-radius: 3px;
   font-size: 9px;
-  color: #ddd;
+  color: var(--gray-26);
   font-variant-numeric: tabular-nums;
 }
 .nami-take-title {
@@ -408,7 +408,7 @@
   text-overflow: ellipsis;
 }
 .nami-take-title .take-on-timeline {
-  color: #c4b5a6;
+  color: var(--gray-24);
   font-size: 10px;
 }
 .nami-take-actions {
@@ -426,10 +426,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #b9b3ab;
+  color: var(--gray-23);
 }
 .nami-take-actions button:hover {
-  background: #3c3935;
+  background: var(--gray-10);
 }
 .nami-take-actions button:disabled {
   opacity: 0.3;
@@ -442,10 +442,10 @@
   width: 100%;
   padding: 16px 10px;
   background: transparent;
-  border: 1px dashed #ffffff1d;
+  border: 1px dashed var(--white-a10);
   border-radius: 5px;
   font-size: 11px;
-  color: #98918a;
+  color: var(--gray-21);
 }
 .is-studio .nami-scene-collection {
   max-height: 235px;
@@ -465,13 +465,13 @@
   margin-top: auto;
   padding: 12px 7px 6px;
   border: 0;
-  border-top: 1px solid #ffffff0e;
+  border-top: 1px solid var(--white-a5);
   border-radius: 0;
   text-align: left;
   background: transparent;
 }
 .project-navigation.clean-navigation button.nav-profile-footer:hover {
-  background: #252423;
+  background: var(--gray-5);
   border-radius: 7px;
 }
 .project-navigation.clean-navigation .nav-profile-copy {
@@ -484,18 +484,18 @@
 .project-navigation.clean-navigation .nav-profile-copy strong {
   font-size: 12px;
   font-weight: 500;
-  color: #d0c9c1;
+  color: var(--gray-25);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .project-navigation.clean-navigation .nav-profile-copy > span {
   font-size: 10px;
-  color: #827a71;
+  color: var(--gray-19);
 }
 .project-navigation.clean-navigation .nav-profile-footer > svg {
   flex: none;
-  color: #898177;
+  color: var(--gray-19);
 }
 .project-navigation.clean-navigation.collapsed button.nav-profile-footer {
   justify-content: center;

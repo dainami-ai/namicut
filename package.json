@@ -15,7 +15,7 @@
     "build": "node scripts/build.mjs",
     "build:native": "node scripts/build-native.mjs",
     "start": "npm run build && electron .",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && node scripts/check-ui.mjs",
     "test": "node scripts/test.mjs",
     "pack": "npm run build:transcription && npm run build:export-browser && npm run build:icons && npm run build:native && npm run build && electron-builder --dir --mac --arm64 --publish never",
     "build:icons": "node scripts/build-icons.mjs",

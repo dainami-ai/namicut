@@ -11,8 +11,8 @@
 }
 .export-queue-trigger > .export-queue-badge {
   font-size: 11px;
-  background: #302522;
-  color: #fff;
+  background: var(--gray-6);
+  color: var(--white);
   border-radius: 8px;
   padding: 0 5px;
 }
@@ -22,11 +22,11 @@
   top: 44px;
   width: min(430px, calc(100vw - 32px));
   z-index: 200;
-  background: #242424;
-  border: 1px solid #444;
+  background: var(--gray-5);
+  border: 1px solid var(--gray-12);
   border-radius: 12px;
-  box-shadow: 0 14px 48px #0008;
-  color: #eee;
+  box-shadow: 0 14px 48px var(--black-a53);
+  color: var(--gray-28);
   text-align: left;
 }
 .export-queue header {
@@ -34,7 +34,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid #383838;
+  border-bottom: 1px solid var(--gray-10);
 }
 .export-queue header strong {
   font-size: 14px;
@@ -57,7 +57,7 @@
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #b0b0b0;
+  color: var(--gray-23);
   margin: 8px 4px;
 }
 .export-queue-section {
@@ -68,13 +68,13 @@
 .export-queue-section > button {
   background: none;
   border: 0;
-  color: #bbb;
+  color: var(--gray-24);
   font-size: 11px;
   padding: 5px 8px;
 }
 .export-job {
-  background: #2c2c2c;
-  border: 1px solid #414141;
+  background: var(--gray-7);
+  border: 1px solid var(--gray-12);
   border-radius: 8px;
   margin-bottom: 8px;
   overflow: hidden;
@@ -91,12 +91,12 @@
   border-radius: 0 !important;
 }
 .export-job-summary:hover {
-  background: #353535 !important;
+  background: var(--gray-9) !important;
 }
 .export-job-chevron {
   width: 12px;
   flex-shrink: 0;
-  color: #b8b8b8;
+  color: var(--gray-24);
 }
 .export-job-title {
   min-width: 0;
@@ -114,40 +114,40 @@
 }
 .export-job-title > span {
   font-size: 11px;
-  color: #aaa;
+  color: var(--gray-23);
 }
 .export-job-status {
   font-size: 11px;
   white-space: nowrap;
-  color: #d8c3b9;
+  color: #bbbbbb;
 }
 .export-job-completed .export-job-status {
-  color: #acc6ab;
+  color: color-mix(in oklab, var(--success) 5%, var(--gray-24));
 }
 .export-job-failed .export-job-status,
 .export-job-interrupted .export-job-status {
-  color: #f3b2a3;
+  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28));
 }
 .export-job progress {
   display: block;
   width: 100%;
   height: 3px;
-  accent-color: #ed8b78;
+  accent-color: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
   border: 0;
 }
 .export-job progress::-webkit-progress-bar {
-  background: #45403e;
+  background: var(--gray-12);
 }
 .export-job progress::-webkit-progress-value {
-  background: #ed8b78;
+  background: color-mix(in oklab, var(--accent) 75%, var(--gray-28));
 }
 .export-job-detail {
-  border-top: 1px solid #404040;
+  border-top: 1px solid var(--gray-12);
   padding: 10px 12px;
 }
 .export-job-detail p {
   font-size: 11px;
-  color: #bbb;
+  color: var(--gray-24);
   margin: 0 0 7px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -160,16 +160,16 @@
 }
 .export-job-actions button {
   padding: 5px 9px !important;
-  background: #353535;
-  border: 1px solid #505050;
+  background: var(--gray-9);
+  border: 1px solid var(--gray-14);
   font-size: 11px;
 }
 .export-job-path {
-  color: #ddd !important;
+  color: var(--gray-26) !important;
   user-select: text;
 }
 .export-job-error {
-  color: #f4ab9a !important;
+  color: color-mix(in oklab, var(--accent) 50%, var(--gray-28)) !important;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -177,7 +177,7 @@
   display: flex;
   gap: 12px;
   align-items: center;
-  border-top: 1px solid #383838;
+  border-top: 1px solid var(--gray-10);
   padding: 10px 12px;
 }
 .export-queue footer button {
@@ -186,12 +186,12 @@
 }
 .export-queue footer span {
   font-size: 10px;
-  color: #999;
+  color: var(--gray-21);
 }
 .export-queue-empty {
   font-size: 12px;
   line-height: 1.6;
-  color: #aaa;
+  color: var(--gray-23);
   padding: 10px;
 }
 .export-range-fields {
@@ -222,10 +222,10 @@
   gap: 10px;
   align-items: center;
   padding: 12px 14px;
-  border: 1px solid #555;
+  border: 1px solid var(--gray-15);
   border-radius: 9px;
-  background: #292929;
-  box-shadow: 0 8px 32px #0005;
+  background: var(--gray-7);
+  box-shadow: 0 8px 32px var(--black-a33);
   -webkit-app-region: no-drag;
   font-size: 12px;
 }
@@ -252,13 +252,13 @@
   width: 100%;
   min-height: 38px;
   padding: 9px 12px;
-  background: #39312f;
-  border: 1px solid #72564e;
-  color: #f0cec3;
+  background: var(--gray-9);
+  border: 1px solid color-mix(in oklab, var(--accent) 25%, var(--gray-14));
+  color: color-mix(in oklab, var(--accent) 30%, var(--gray-28));
   text-align: left;
 }
 .export-queue-new button:hover:not(:disabled) {
-  background: #493a35;
+  background: var(--gray-11);
 }
 .export-queue-new button:disabled {
   opacity: 0.5;

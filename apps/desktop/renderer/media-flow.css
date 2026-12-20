@@ -54,7 +54,7 @@
 .clip-filmstrip img {
   width: 90px;
   object-fit: cover;
-  border-right: 1px solid #0003;
+  border-right: 1px solid var(--black-a20);
 }
 .clip-preview-error {
   font-size: 11px;
@@ -79,7 +79,7 @@
   min-height: 0;
   padding: 0 5px;
   border: 0;
-  border-left: 2px solid #777;
+  border-left: 2px solid var(--gray-18);
   background: none;
   border-radius: 0;
   color: inherit;
@@ -91,7 +91,7 @@
   .timeline
   .timeline-group-header
   .part-segment:is(.selected, .active) {
-  border-left-color: #ef6461;
+  border-left-color: var(--accent);
 }
 .timeline-group-header:has(.track-parts) .group-overview {
   top: auto;
@@ -115,7 +115,7 @@
 }
 .editor-theme .media-pool .pool-tabs {
   margin-bottom: 10px;
-  border-bottom: 1px solid #414141;
+  border-bottom: 1px solid var(--gray-12);
 }
 .editor-theme .pc-fields .media-pool .pool-tabs button {
   flex: 1;
@@ -126,11 +126,11 @@
   box-shadow: none;
   white-space: nowrap;
   padding-inline: 3px;
-  color: #bbb;
+  color: var(--gray-24);
 }
 .editor-theme .pc-fields .media-pool .pool-tabs button[aria-pressed="true"] {
-  color: #fff;
-  border-bottom: 2px solid #d2b85a;
+  color: var(--white);
+  border-bottom: 2px solid color-mix(in oklab, var(--warning) 85%, var(--gray-20));
 }
 .media-pool .pool-tools {
   margin-bottom: 8px;
@@ -174,12 +174,12 @@
   aspect-ratio: 16/9;
   padding: 0;
   overflow: hidden;
-  border: 1px solid #484848;
+  border: 1px solid var(--gray-13);
   border-radius: 6px;
-  background: #272727;
+  background: var(--gray-6);
 }
 .media-pool .pool-thumb[aria-pressed="true"] {
-  outline: 2px solid #ddbd71;
+  outline: 2px solid color-mix(in oklab, var(--warning) 75%, var(--gray-24));
   outline-offset: -2px;
 }
 .pool-thumb :is(img, video) {
@@ -200,7 +200,7 @@
   right: 4px;
   bottom: 3px;
   font-size: 10px;
-  background: #171717df;
+  background: color-mix(in srgb, var(--gray-3) 87%, transparent);
   color: white;
   border-radius: 3px;
   padding: 1px 3px;
@@ -210,7 +210,7 @@
   font-size: 12px;
 }
 .pool-offline {
-  color: #ffcfb3;
+  color: color-mix(in oklab, var(--orange) 65%, var(--gray-28));
 }
 .pool-caption {
   margin-top: 2px;
@@ -254,7 +254,7 @@
 .pool-details small {
   display: block;
   overflow-wrap: anywhere;
-  color: #bbb;
+  color: var(--gray-24);
 }
 .pool-details details > div {
   padding: 7px 0;
