@@ -1335,6 +1335,7 @@ export function apply(
       }
       if (command.instructions !== undefined) p.library.instructions = copy(command.instructions);
       break;
+    case "reviewDeleteComment":
     case "reviewBatch":
     case "reviewDelete":
     case "reviewSave":

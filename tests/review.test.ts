@@ -385,3 +385,55 @@ test("atomic persistence failure never publishes a review change", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("an edit outside a result's range preserves approval eligibility", () => {
+  let p = fixture();
+  const clip = p.clips[0];
+  p = apply(p, {type:"split",id:clip.id,at:7_000_000},p.revision);
+  p = apply(p, {type:"reviewSave",note:note(p)},p.revision);
+  const ids = ["note-1"];
+  p = apply(p, {type:"reviewStatus",ids,status:"needs-review",
+    result:{...note(p).evidence,id:"after"}},p.revision);
+  const later = p.clips.find(c=>c.start===7_000_000)!;
+  p = apply(p,{type:"patch",id:later.id,value:{start:8_000_000}},p.revision);
+  assert.equal(p.reviews![0].stale,undefined);
+  assert.equal(p.reviews![0].current.issue,undefined);
+  p = apply(p,{type:"reviewStatus",ids,status:"accepted"},p.revision);
+  assert.equal(p.reviews![0].status,"accepted");
+});
+
+test("a pass saves atomically, deletion undo preserves later work and immutable packet images",async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),"namicut-pass-"));
+  try {
+    const store=new ProjectStore();
+    await store.setWorkspace(root);
+    const p=(await store.create("Pass"))!;
+    const png=await sharp({create:{width:640,height:360,channels:3,background:"#334455"}}).png().toBuffer();
+    const capture=await writeCapture(store.directory,p,4_000_000,png,"composed");
+    const notes=["a","b"].map(id=>({...note(p),id,evidence:capture}));
+    const {saveReviewBatch}=await import("../packages/project-core/review-files");
+    await assert.rejects(saveReviewBatch(store,[notes[0],{...notes[1],text:""}],p.revision));
+    assert.equal(store.project!.revision,p.revision);
+    await saveReviewBatch(store,notes,p.revision);
+    assert.equal(store.project!.revision,p.revision+1);
+    const {packet}=await prepareReviewPacket(store,["a","b"],store.project!.revision);
+    const command={type:"reviewDelete" as const,notes:notes.map(({id,version})=>({id,version}))};
+    await store.commit(command,store.project!.revision);
+    const session=store.session!, change=session.receipts.at(-1)!.id;
+    assert.equal(store.project!.reviews!.length,0);
+    await store.commit({type:"comment",comment:{time:0,text:"Keep me"}},store.project!.revision);
+    await session.undoChanges([change],"undo",{kind:"user"});
+    assert.equal(store.project!.comments[0].text,"Keep me");
+    assert.equal(store.project!.reviews!.length,2);
+    await session.undoChanges([change],"redo",{kind:"user"});
+    assert.equal(store.project!.reviews!.length,0);
+    assert.deepEqual(await evidenceImage(store.directory,packet.notes[0].evidence.id,"clean"),png);
+    const reopened=new ProjectStore();
+    await reopened.setWorkspace(root);
+    await reopened.open(p.id);
+    assert.equal(reopened.project!.reviews!.length,0);
+    assert.equal((await readPacket(store.directory,packet.id,p.id)).notes.length,2);
+  } finally {
+    await rm(root,{recursive:true,force:true});
+  }
+});

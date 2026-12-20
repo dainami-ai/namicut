@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ReviewNote } from "../packages/project-core/review";
-import { reviewRow, reviewRows } from "../apps/desktop/renderer/review-state";
+import {
+  markerGroups,
+  reviewRow,
+  reviewRows,
+} from "../apps/desktop/renderer/review-state";
+import { passNotes } from "../apps/desktop/renderer/review-pass";
+import { ReviewFrames } from "../apps/desktop/review-capture";
+import { applyReview } from "../packages/project-core/review";
+import { createProject } from "../packages/project-core/index";
 
 function note(overrides: Partial<ReviewNote> = {}): ReviewNote {
   return {
@@ -103,62 +111,109 @@ test("blocked notes remain actionable, done notes never become selectable when s
   assert.equal(done.selection, null);
 });
 
-import { markerGroups } from "../apps/desktop/renderer/review-state";
-import { passNotes } from "../apps/desktop/renderer/review-pass";
-import { ReviewFrames } from "../apps/desktop/review-capture";
-import { applyReview } from "../packages/project-core/review";
-import { createProject } from "../packages/project-core/index";
-
 test("review markers cluster by visible pixels, omit done and detached notes", () => {
   const notes = [
-    note({id:"b",current:{time:301000}}),note(),
-    note({status:"accepted"}),note({status:"resolved"}),
-    note({current:{time:1000,issue:"target-missing"}}),
+    note({ id: "b", current: { time: 301000 } }),
+    note(),
+    note({ status: "accepted" }),
+    note({ status: "resolved" }),
+    note({ current: { time: 1000, issue: "target-missing" } }),
   ];
-  assert.deepEqual(markerGroups(notes,50).map(g=>g.notes.map(n=>n.id)),[["a","b"]]);
-  assert.equal(markerGroups(notes,100).length,2);
+  assert.deepEqual(
+    markerGroups(notes, 50).map((g) => g.notes.map((n) => n.id)),
+    [["a", "b"]],
+  );
+  assert.equal(markerGroups(notes, 100).length, 2);
 });
 
-test("a pass uses explicit points, or the last displayed frame through pauses, speed changes and rewinds",()=>{
-  const samples = [{seconds:0,time:2000000},{seconds:1,time:3500000},{seconds:3,time:100000}];
-  const words = [{start:1.4,end:1.8,text:"Title."},{start:3.1,end:3.4,text:"Sun."}];
-  assert.deepEqual(passNotes(words,samples,[]).map(n=>n.time),[3500000,100000]);
-  const pins = [{seconds:1,time:4450000,point:{x:.2,y:.9}},{seconds:2.9,time:7850000,point:{x:.7,y:.1}}];
-  const pinned = passNotes(words,samples,pins);
-  assert.deepEqual(pinned.map(n=>n.time),[4450000,7850000]);
-  assert.deepEqual(pinned.map(n=>n.point),pins.map(p=>p.point));
-  words[0].text="Title";
-  assert.equal(passNotes(words,samples,[]).length,1,"silence alone cannot split");
-  assert.equal(passNotes(words,samples,pins).length,2);
+test("a pass uses explicit points, or the last displayed frame through pauses, speed changes and rewinds", () => {
+  const samples = [
+    { seconds: 0, time: 2000000 },
+    { seconds: 1, time: 3500000 },
+    { seconds: 3, time: 100000 },
+  ];
+  const words = [
+    { start: 1.4, end: 1.8, text: "Title." },
+    { start: 3.1, end: 3.4, text: "Sun." },
+  ];
+  assert.deepEqual(
+    passNotes(words, samples, []).map((n) => n.time),
+    [3500000, 100000],
+  );
+  const pins = [
+    { seconds: 1, time: 4450000, point: { x: 0.2, y: 0.9 } },
+    { seconds: 2.9, time: 7850000, point: { x: 0.7, y: 0.1 } },
+  ];
+  const pinned = passNotes(words, samples, pins);
+  assert.deepEqual(
+    pinned.map((n) => n.time),
+    [4450000, 7850000],
+  );
+  assert.deepEqual(
+    pinned.map((n) => n.point),
+    pins.map((p) => p.point),
+  );
+  words[0].text = "Title";
+  assert.equal(
+    passNotes(words, samples, []).length,
+    1,
+    "silence alone cannot split",
+  );
+  assert.equal(passNotes(words, samples, pins).length, 2);
 });
 
-test("only matching captures share in-flight work and a failed capture is retryable",async()=>{
+test("only matching captures share in-flight work and a failed capture is retryable", async () => {
   const cache = new ReviewFrames();
-  let calls=0;
-  const draw = async()=>({...note().evidence,id:String(++calls)});
-  const frame = cache.get("A","p",1,0,draw);
-  assert.equal(frame,cache.get("A","p",1,0,draw));
-  assert.notEqual(frame,cache.get("A","p",2,0,draw));
-  assert.notEqual(frame,cache.get("B","p",1,0,draw));
-  assert.notEqual(frame,cache.get("A","p",1,1,draw));
-  await assert.rejects(cache.get("A","p",1,2,async()=>{throw Error("missing")}));
-  await cache.get("A","p",1,2,draw);
-  assert.equal(calls,5);
+  let calls = 0;
+  const draw = async () => ({ ...note().evidence, id: String(++calls) });
+  const frame = cache.get("A", "p", 1, 0, draw);
+  assert.equal(frame, cache.get("A", "p", 1, 0, draw));
+  assert.notEqual(frame, cache.get("A", "p", 2, 0, draw));
+  assert.notEqual(frame, cache.get("B", "p", 1, 0, draw));
+  assert.notEqual(frame, cache.get("A", "p", 1, 1, draw));
+  await assert.rejects(
+    cache.get("A", "p", 1, 2, async () => {
+      throw Error("missing");
+    }),
+  );
+  await cache.get("A", "p", 1, 2, draw);
+  assert.equal(calls, 5);
 });
 
-test("resolve is distinct from approval, stale or duplicate deletes fail, late results cannot revive a note",()=>{
-  const p=createProject("Reviews");
-  const notes=["a","b"].map(id=>({...note(),id,evidence:{...note().evidence,projectId:p.id,revision:p.revision}}));
-  applyReview(p,{type:"reviewBatch",notes});
-  applyReview(p,{type:"reviewStatus",ids:["a"],status:"resolved"});
-  assert.equal(reviewRow(p.reviews![0],[]).done,true);
-  assert.throws(()=>applyReview(p,{type:"reviewStatus",ids:["a"],status:"needs-review",result:notes[0].evidence}),/Reopen/);
-  applyReview(p,{type:"reviewStatus",ids:["a"],status:"open"});
-  const del=(ids:{id:string;version:number}[])=>applyReview(p,{type:"reviewDelete",notes:ids});
-  assert.throws(()=>del([notes[0],notes[0]]));
-  assert.throws(()=>del([notes[0],{id:"b",version:2}]));
-  assert.equal(p.reviews?.length,2);
+test("resolve is distinct from approval, stale or duplicate deletes fail, late results cannot revive a note", () => {
+  const p = createProject("Reviews");
+  const notes = ["a", "b"].map((id) => ({
+    ...note(),
+    id,
+    evidence: { ...note().evidence, projectId: p.id, revision: p.revision },
+  }));
+  applyReview(p, { type: "reviewBatch", notes });
+  applyReview(p, { type: "reviewStatus", ids: ["a"], status: "resolved" });
+  assert.equal(reviewRow(p.reviews![0], []).done, true);
+  assert.throws(
+    () =>
+      applyReview(p, {
+        type: "reviewStatus",
+        ids: ["a"],
+        status: "needs-review",
+        result: notes[0].evidence,
+      }),
+    /Reopen/,
+  );
+  applyReview(p, { type: "reviewStatus", ids: ["a"], status: "open" });
+  const del = (ids: { id: string; version: number }[]) =>
+    applyReview(p, { type: "reviewDelete", notes: ids });
+  assert.throws(() => del([notes[0], notes[0]]));
+  assert.throws(() => del([notes[0], { id: "b", version: 2 }]));
+  assert.equal(p.reviews?.length, 2);
   del(notes);
-  assert.throws(()=>applyReview(p,{type:"reviewStatus",ids:["a"],status:"needs-review",result:notes[0].evidence}));
-  assert.equal(p.reviews?.length,0);
+  assert.throws(() =>
+    applyReview(p, {
+      type: "reviewStatus",
+      ids: ["a"],
+      status: "needs-review",
+      result: notes[0].evidence,
+    }),
+  );
+  assert.equal(p.reviews?.length, 0);
 });

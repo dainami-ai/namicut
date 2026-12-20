@@ -6,29 +6,52 @@ export type ReviewPin = ClockSample & { point: ReviewPoint };
 export type PassNote = { time: number; text: string; point?: ReviewPoint };
 
 export function wording(words: SpeechWord[]) {
-  return words.map(w => w.text.trim()).join(" ").replace(/\s+([.,!?。，！？])/gu, "$1").trim();
+  return words
+    .map((w) => w.text.trim())
+    .join(" ")
+    .replace(/\s+([.,!?。，！？])/gu, "$1")
+    .trim();
 }
 
 // Use the most recent *displayed* frame. Never interpolate across a seek,
 // assume a rate or advance the timeline while playback is stalled.
-export function passNotes(words: SpeechWord[], samples: ClockSample[], pins: ReviewPin[]): PassNote[] {
+export function passNotes(
+  words: SpeechWord[],
+  samples: ClockSample[],
+  pins: ReviewPin[],
+): PassNote[] {
   if (!samples.length || !words.length) return [];
-  let sample = 0, pin = 0;
+  let sample = 0,
+    pin = 0;
   const groups: (PassNote & { words: SpeechWord[] })[] = [];
   for (const [i, word] of words.entries()) {
-    while (samples[sample+1]?.seconds <= word.start) sample++;
-    const previous = words[i-1];
-    const boundary = previous && /[.!?。！？]$/u.test(previous.text) && word.start - previous.end >= 0.35;
+    while (samples[sample + 1]?.seconds <= word.start) sample++;
+    const previous = words[i - 1];
+    const boundary =
+      previous &&
+      /[.!?。！？]$/u.test(previous.text) &&
+      word.start - previous.end >= 0.35;
     // A click during a spoken instruction belongs to that phrase. Further
     // clicks begin new notes, even if the speaker didn't pause.
     const group = groups.at(-1);
     const next = pins[pin];
-    const take = next && (next.seconds <= word.start || (next.seconds <= word.end && !group?.point));
+    const take =
+      next &&
+      (next.seconds <= word.start ||
+        (next.seconds <= word.end && !group?.point));
     const anchor = take ? pins[pin++] : undefined;
     if (!group || (anchor && group.point) || boundary) {
-      groups.push({time: anchor?.time ?? samples[sample].time, point: anchor?.point, text:"", words:[word]});
+      groups.push({
+        time: anchor?.time ?? samples[sample].time,
+        point: anchor?.point,
+        text: "",
+        words: [word],
+      });
     } else {
-      if (anchor) {group.time = anchor.time; group.point = anchor.point;}
+      if (anchor) {
+        group.time = anchor.time;
+        group.point = anchor.point;
+      }
       group.words.push(word);
     }
   }
@@ -39,7 +62,11 @@ export function passNotes(words: SpeechWord[], samples: ClockSample[], pins: Rev
     last.point = pins[pin++].point;
   }
   return [
-    ...groups.map(({time, point, words}) => ({time, point, text:wording(words)})),
-    ...pins.slice(pin).map(({time,point}) => ({time,point,text:""})),
+    ...groups.map(({ time, point, words }) => ({
+      time,
+      point,
+      text: wording(words),
+    })),
+    ...pins.slice(pin).map(({ time, point }) => ({ time, point, text: "" })),
   ];
 }

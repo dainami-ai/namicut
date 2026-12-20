@@ -182,32 +182,56 @@ export function ReviewWorkspace({
   );
   const current = rows.find((r) => r.note.id === viewId);
   const currentView = current?.note;
-  type Pass = { revision:number; notes:PassNote[] };
-  const passKey = key+"-pass";
-  const [pass,setPass] = useState<Pass|null>(() => {
+  type Pass = { revision: number; notes: PassNote[] };
+  const passKey = key + "-pass";
+  const [pass, setPass] = useState<Pass | null>(() => {
     try {
       const value = JSON.parse(localStorage.getItem(passKey) || "null");
-      return value?.notes?.length && value.notes.every((n:PassNote) =>
-        Number.isSafeInteger(n.time) && typeof n.text === "string") ? value : null;
-    } catch { return null; }
+      return value?.notes?.length &&
+        value.notes.every(
+          (n: PassNote) =>
+            Number.isSafeInteger(n.time) && typeof n.text === "string",
+        )
+        ? value
+        : null;
+    } catch {
+      return null;
+    }
   });
-  useEffect(()=>{
+  useEffect(() => {
     try {
-      if(pass) localStorage.setItem(passKey,JSON.stringify(pass));
+      if (pass) localStorage.setItem(passKey, JSON.stringify(pass));
       else localStorage.removeItem(passKey);
-    } catch {setError("Cannot back up this pass. Keep the editor open until you save.");}
-  },[pass,passKey]);
+    } catch {
+      setError(
+        "Cannot back up this pass. Keep the editor open until you save.",
+      );
+    }
+  }, [pass, passKey]);
   const voice = useReviewVoice({
-    projectId:p.id, revision:p.revision, clock, stage, enabled, error:setError,
-    pause:()=>seek(clock.shown()),
-    begin:live=>{
+    projectId: p.id,
+    revision: p.revision,
+    clock,
+    stage,
+    enabled,
+    error: setError,
+    pause: () => seek(clock.shown()),
+    begin: (live) => {
       setMessage("");
-      if(live) { if(!playing) playRange(clock.shown() >= duration(p) ? 0 : clock.shown(), duration(p)); }
-      else if(!draft) capture();
+      if (live) {
+        if (!playing)
+          playRange(
+            clock.shown() >= duration(p) ? 0 : clock.shown(),
+            duration(p),
+          );
+      } else if (!draft) capture();
       else seek(clock.shown());
     },
-    dictated:text=>setDraft(d=>d ? {...d, text:[d.text.trim(),text].filter(Boolean).join(" ")} : d),
-    finish:(notes,revision)=>setPass({notes,revision}),
+    dictated: (text) =>
+      setDraft((d) =>
+        d ? { ...d, text: [d.text.trim(), text].filter(Boolean).join(" ") } : d,
+      ),
+    finish: (notes, revision) => setPass({ notes, revision }),
   });
   const listing = !current && !packet && !draft && !pass && !voice.busy;
   const shown = useMemo(
@@ -220,21 +244,23 @@ export function ReviewWorkspace({
     p.comments.filter((c) => !c.resolved).length;
   const doneCount = rows.length + p.comments.length - activeCount;
 
-  const chosen = shown.filter(
-    (r) => selection?.includes(r.batchKey),
-  );
-  const page = pass ? "pass" : draft
-    ? "draft"
-    : packet
-      ? "packet"
-      : current
-        ? "detail"
-        : "list";
+  const chosen = shown.filter((r) => selection?.includes(r.batchKey));
+  const page = pass
+    ? "pass"
+    : draft
+      ? "draft"
+      : packet
+        ? "packet"
+        : current
+          ? "detail"
+          : "list";
   useEffect(() => {
     if (selection && selection.length !== chosen.length)
       setSelection(chosen.map((r) => r.batchKey));
   }, [selection, chosen.length]);
-  const agentIds = chosen.filter(r => r.action === "prepare").map(r => r.note.id);
+  const agentIds = chosen
+    .filter((r) => r.action === "prepare")
+    .map((r) => r.note.id);
   useEffect(() => onSelectNotes?.(agentIds), [agentIds.join(",")]);
   useEffect(() => {
     if (!enabled) {
@@ -254,9 +280,11 @@ export function ReviewWorkspace({
     const body = panel.current?.querySelector(".review-body");
     if (body) body.scrollTop = listing ? listScroll.current : 0;
     if (listing && returnTo.current) {
-      const button = body?.querySelector<HTMLButtonElement>(`[data-note-id="${CSS.escape(returnTo.current)}"] .review-open-note`);
-      button?.scrollIntoView({block: "nearest"});
-      button?.focus({preventScroll: true});
+      const button = body?.querySelector<HTMLButtonElement>(
+        `[data-note-id="${CSS.escape(returnTo.current)}"] .review-open-note`,
+      );
+      button?.scrollIntoView({ block: "nearest" });
+      button?.focus({ preventScroll: true });
       returnTo.current = "";
     }
     setMenu(null);
@@ -325,15 +353,34 @@ export function ReviewWorkspace({
     setPacket(null);
     setShowFrozen(true);
     setDraft({
-      id: previous?.id ?? uid(), version: previous?.version ?? 1,
-      capture: { id: uid(), projectId: p.id, revision: p.revision, time,
-        width: p.canvas.width, height: p.canvas.height, quality:"preview", createdAt:new Date().toISOString() },
-      pending: true, text: previous?.text ?? "", target: previous && previous.capture.time === time ? previous.target : "frame",
+      id: previous?.id ?? uid(),
+      version: previous?.version ?? 1,
+      capture: {
+        id: uid(),
+        projectId: p.id,
+        revision: p.revision,
+        time,
+        width: p.canvas.width,
+        height: p.canvas.height,
+        quality: "preview",
+        createdAt: new Date().toISOString(),
+      },
+      pending: true,
+      text: previous?.text ?? "",
+      target:
+        previous && previous.capture.time === time ? previous.target : "frame",
       range: previous?.range ?? false,
-      end: Math.min(duration(p), time + (previous?.range ? previous.end - previous.capture.time : 1e6)),
-      marks: previous?.marks ?? [], reference: previous?.reference,
+      end: Math.min(
+        duration(p),
+        time + (previous?.range ? previous.end - previous.capture.time : 1e6),
+      ),
+      marks: previous?.marks ?? [],
+      reference: previous?.reference,
     });
-    if (!replace) { setRedo([]); setPast([]); }
+    if (!replace) {
+      setRedo([]);
+      setPast([]);
+    }
   }
   // The placeholder describes the displayed frame and may be drawn on. Only
   // its matching completed capture can be saved. A late result can't revive a draft.
@@ -342,16 +389,31 @@ export function ReviewWorkspace({
     if (!pending) return;
     let alive = true;
     const finishCapture = (patch: Partial<Draft>) => {
-      if (alive) setDraft(d => d?.capture.id === pending.id ? {...d, pending:false, ...patch} : d);
+      if (alive)
+        setDraft((d) =>
+          d?.capture.id === pending.id ? { ...d, pending: false, ...patch } : d,
+        );
     };
-    window.nami.call("reviewCapture", {projectId:p.id, time:pending.time, revision:pending.revision})
-      .then((capture: ReviewCapture) => finishCapture({capture}))
-      .catch((e: Error) => finishCapture({failure:e.message.split("Error: ").at(-1), queued:false}));
-    return () => { alive = false; };
+    window.nami
+      .call("reviewCapture", {
+        projectId: p.id,
+        time: pending.time,
+        revision: pending.revision,
+      })
+      .then((capture: ReviewCapture) => finishCapture({ capture }))
+      .catch((e: Error) =>
+        finishCapture({
+          failure: e.message.split("Error: ").at(-1),
+          queued: false,
+        }),
+      );
+    return () => {
+      alive = false;
+    };
   }, [pending, p.id]);
   useEffect(() => {
     if (!draft?.queued || draft.pending || busy || !enabled) return;
-    change({queued:false});
+    change({ queued: false });
     void save();
   }, [draft?.queued, draft?.pending, busy, enabled]);
   async function save() {
@@ -359,9 +421,11 @@ export function ReviewWorkspace({
     if (draft.failure) return;
     if (draft.pending) {
       try {
-        localStorage.setItem(key, JSON.stringify({...draft, queued:true}));
-        change({queued:true});
-      } catch { setError("Cannot save a pending draft locally. Wait for the frame."); }
+        localStorage.setItem(key, JSON.stringify({ ...draft, queued: true }));
+        change({ queued: true });
+      } catch {
+        setError("Cannot save a pending draft locally. Wait for the frame.");
+      }
       return;
     }
     await perform("Saving feedback…", async () => {
@@ -430,7 +494,10 @@ export function ReviewWorkspace({
   function editNote(n: ReviewNote) {
     setError("");
     setMessage("");
-    if (stored) {setError("Resume or discard your saved draft before editing."); return;}
+    if (stored) {
+      setError("Resume or discard your saved draft before editing.");
+      return;
+    }
     setDraft({
       id: n.id,
       version: n.version + 1,
@@ -458,13 +525,13 @@ export function ReviewWorkspace({
     change({ marks });
   }
   function undo() {
-    if (!draft || !past.length || busy) return;
+    if (!draft || !past.length || busy || voice.busy) return;
     setRedo((r) => [...r, draft.marks]);
     change({ marks: past.at(-1)! });
     setPast((r) => r.slice(0, -1));
   }
   function redoMark() {
-    if (!draft || !redo.length || busy) return;
+    if (!draft || !redo.length || busy || voice.busy) return;
     setPast((r) => [...r, draft.marks]);
     change({ marks: redo.at(-1)! });
     setRedo((r) => r.slice(0, -1));
@@ -509,8 +576,8 @@ export function ReviewWorkspace({
     setShowFrozen(true);
   }, []);
   useLayoutEffect(() => {
-    jump.current = id => {
-      const n = p.reviews?.find(n => n.id === id);
+    jump.current = (id) => {
+      const n = p.reviews?.find((n) => n.id === id);
       if (!enabled || !n || operation.current) return;
       if (draft || requesting || voice.busy || pass) {
         setError("Finish this draft before switching notes.");
@@ -524,21 +591,42 @@ export function ReviewWorkspace({
       seek(n.current.time);
       openNote(n);
     };
-    return () => { jump.current = null; };
+    return () => {
+      jump.current = null;
+    };
   });
-  async function savePass(group:Pass) {
-    await perform("Preparing frames…",async()=>{
-      if (p.revision !== group.revision) throw Error("Project changed. Check the note times first.");
-      const notes:ReviewNote[]=[];
-      for (const [i,n] of group.notes.entries()) {
-        setBusy("Preparing frame "+(i+1)+" of "+group.notes.length+"…");
-        const evidence:ReviewCapture=await window.nami.call("reviewCapture",{projectId:p.id,revision:group.revision,time:n.time});
-        notes.push({id:uid(),version:1,time:n.time,text:n.text.trim(),evidence,
-          target:{kind:"frame"},current:{time:n.time},status:"open",history:[],
-          marks:n.point ? [{id:uid(),tool:"pin",points:[n.point],colour,width:4}] : []});
+  async function savePass(group: Pass) {
+    await perform("Preparing frames…", async () => {
+      if (p.revision !== group.revision)
+        throw Error("Project changed. Check the note times first.");
+      const notes: ReviewNote[] = [];
+      for (const [i, n] of group.notes.entries()) {
+        setBusy(
+          "Preparing frame " + (i + 1) + " of " + group.notes.length + "…",
+        );
+        const evidence: ReviewCapture = await window.nami.call(
+          "reviewCapture",
+          { projectId: p.id, revision: group.revision, time: n.time },
+        );
+        notes.push({
+          id: uid(),
+          version: 1,
+          time: n.time,
+          text: n.text.trim(),
+          evidence,
+          target: { kind: "frame" },
+          current: { time: n.time },
+          status: "open",
+          history: [],
+          marks: n.point
+            ? [{ id: uid(), tool: "pin", points: [n.point], colour, width: 4 }]
+            : [],
+        });
       }
-      await window.nami.call("reviewSave",{notes,revision:group.revision});
-      setPass(null);setDone(false);setMessage("Saved "+notes.length+" notes.");
+      await window.nami.call("reviewSave", { notes, revision: group.revision });
+      setPass(null);
+      setDone(false);
+      setMessage("Saved " + notes.length + " notes.");
     });
   }
   if (!enabled) return null;
@@ -558,14 +646,21 @@ export function ReviewWorkspace({
   const result = after && currentView?.result;
   const comparison = result || currentView?.evidence;
   const preview = draft && (draft.pending || draft.failure);
-  const frozen = showFrozen &&
-    (!preview || (draft.capture.time === clock.shown() && draft.capture.revision === p.revision)) && (draft?.capture || comparison);
+  const frozen =
+    showFrozen &&
+    (!preview ||
+      (draft.capture.time === clock.shown() &&
+        draft.capture.revision === p.revision)) &&
+    (draft?.capture || comparison);
   const markList =
     draft?.marks || (!result && showMarks && currentView?.marks) || [];
   const overlay =
     stage && frozen
       ? createPortal(
-          <div className={preview ? "review-overlay is-preview" : "review-overlay"} data-review-ui="true">
+          <div
+            className={preview ? "review-overlay is-preview" : "review-overlay"}
+            data-review-ui="true"
+          >
             <svg
               className={`review-drawing tool-${tool}`}
               viewBox={`0 0 ${frozen.width} ${frozen.height}`}
@@ -584,7 +679,7 @@ export function ReviewWorkspace({
                 }
               }}
               onPointerDown={(e) => {
-                if (!draft || busy || e.button !== 0) return;
+                if (!draft || busy || voice.busy || e.button !== 0) return;
                 const at = point(e, false);
                 if (at.x < 0 || at.x > 1 || at.y < 0 || at.y > 1) return;
                 e.currentTarget.focus();
@@ -620,19 +715,21 @@ export function ReviewWorkspace({
                 setStroke(null);
               }}
             >
-              {!preview && <image
-                href={imageURL(p.id, frozen.id)}
-                x={0}
-                y={0}
-                width={frozen.width}
-                height={frozen.height}
-                aria-label="Captured review frame"
-                onError={() =>
-                  setError(
-                    "Saved frame is unavailable. Capture new evidence to continue.",
-                  )
-                }
-              />}
+              {!preview && (
+                <image
+                  href={imageURL(p.id, frozen.id)}
+                  x={0}
+                  y={0}
+                  width={frozen.width}
+                  height={frozen.height}
+                  aria-label="Captured review frame"
+                  onError={() =>
+                    setError(
+                      "Saved frame is unavailable. Capture new evidence to continue.",
+                    )
+                  }
+                />
+              )}
               {markList.map((m) => (
                 <g
                   key={m.id}
@@ -669,7 +766,8 @@ export function ReviewWorkspace({
     frozen && chrome
       ? createPortal(
           <span className="review-frame-label">
-            {preview ? "Preview" : "Review frame"} · {stamp(frozen.time)} · r{frozen.revision}
+            {preview ? "Preview" : "Review frame"} · {stamp(frozen.time)} · r
+            {frozen.revision}
           </span>,
           chrome,
         )
@@ -691,21 +789,37 @@ export function ReviewWorkspace({
           ? ids.length === 1
             ? "Note approved."
             : `Approved ${ids.length} notes.`
-          : status === "resolved" ? "Note resolved." : text ? "Changes requested." : "Note reopened.",
+          : status === "resolved"
+            ? "Note resolved."
+            : text
+              ? "Changes requested."
+              : "Note reopened.",
       );
     });
   }
-  function deleteNotes(notes: ReviewNote[]) {
+  function deleteNotes(notes: ReviewNote[], commentId?: string) {
     return perform("Deleting…", async () => {
-      const {changeId} = await window.nami.call("edit", {
+      const { changeId } = await window.nami.call("edit", {
         revision: p.revision,
-        command: {type: "reviewDelete", notes: notes.map(({id,version}) => ({id,version}))},
+        command: commentId
+          ? { type: "reviewDeleteComment", id: commentId }
+          : {
+              type: "reviewDelete",
+              notes: notes.map(({ id, version }) => ({ id, version })),
+            },
       });
-      if (stored && notes.some(n => n.id === stored.id)) { setDraft(null); setParked(false); }
+      if (stored && notes.some((n) => n.id === stored.id)) {
+        setDraft(null);
+        setParked(false);
+      }
       setSelection(null);
       closeNote();
       setDeletion(changeId || "");
-      setMessage(notes.length === 1 ? "Note deleted." : notes.length + " notes deleted.");
+      setMessage(
+        commentId || notes.length === 1
+          ? "Note deleted."
+          : notes.length + " notes deleted.",
+      );
     });
   }
   function prepare(ids: string[]) {
@@ -729,12 +843,24 @@ export function ReviewWorkspace({
       setShowFrozen(true);
     });
   }
+  const sameMoment = chosen.every(
+    (r) => r.note.current.time === chosen[0].note.current.time,
+  );
   const approvals = chosen
     .filter((r) => r.action === "approve")
     .map((r) => r.note.id);
   const briefs = chosen
     .filter((r) => r.action === "prepare")
     .map((r) => r.note.id);
+  const reader =
+    packet &&
+    agents.find(
+      (a) =>
+        !a.closed &&
+        !a.stopped &&
+        a.task?.packetId === packet.id &&
+        a.task.projectId === p.id,
+    );
   const menuRow = menu && shown.find((r) => r.note.id === menu.id);
   const missing = currentView?.current.issue === "target-missing";
   function detailActions(row: (typeof rows)[number]) {
@@ -758,9 +884,16 @@ export function ReviewWorkspace({
           Relink note
         </button>
       );
-    if (row.action === "prepare") return (
-      <button className="primary" disabled={!!busy} onClick={() => void updateStatus(ids, "resolved")}>Resolve note</button>
-    );
+    if (row.action === "prepare")
+      return (
+        <button
+          className="primary"
+          disabled={!!busy}
+          onClick={() => void updateStatus(ids, "resolved")}
+        >
+          Resolve note
+        </button>
+      );
     if (row.action !== "approve")
       return (
         <button
@@ -837,13 +970,15 @@ export function ReviewWorkspace({
             </button>
           ) : (
             <h3>
-              {pass ? "Review pass" : draft
-                ? draft.version === 1
-                  ? "New feedback"
-                  : "Edit feedback"
-                : packet
-                  ? "Agent brief"
-                  : "Review"}
+              {pass
+                ? "Review pass"
+                : draft
+                  ? draft.version === 1
+                    ? "New feedback"
+                    : "Edit feedback"
+                  : packet
+                    ? "Agent brief"
+                    : "Review"}
             </h3>
           )}
         </div>
@@ -886,12 +1021,25 @@ export function ReviewWorkspace({
             role={error ? "alert" : "status"}
           >
             {error || busy || message}
-            {deletion && message.endsWith("deleted.") && <button disabled={!!busy} onClick={() => void perform("Restoring…",async () => {
-              const result = await window.nami.call("changeUndo", {projectId:p.id, changeId:deletion, action:"undo"});
-              if (!result.ok) throw Error(result.reason);
-              setDeletion("");
-              setMessage("Restored.");
-            })}>Undo</button>}
+            {deletion && message.endsWith("deleted.") && (
+              <button
+                disabled={!!busy}
+                onClick={() =>
+                  void perform("Restoring…", async () => {
+                    const result = await window.nami.call("changeUndo", {
+                      projectId: p.id,
+                      changeId: deletion,
+                      action: "undo",
+                    });
+                    if (!result.ok) throw Error(result.reason);
+                    setDeletion("");
+                    setMessage("Restored.");
+                  })
+                }
+              >
+                Undo
+              </button>
+            )}
           </p>
         )}
         <div
@@ -902,13 +1050,31 @@ export function ReviewWorkspace({
             if (menu) setMenu(null);
           }}
         >
-          {pass && <fieldset className="review-composer" disabled={!!busy}>
-            {pass.revision!==p.revision && <p className="review-notice">The video changed. Check the times before saving.
-              <button onClick={()=>setPass({...pass,revision:p.revision})}>Use these times on this edit</button></p>}
-            <PassEditor notes={pass.notes} change={notes=>setPass({...pass,notes})} max={duration(p)-1} seek={seek}/>
-          </fieldset>}
+          {pass && (
+            <fieldset className="review-composer" disabled={!!busy}>
+              {pass.revision !== p.revision && (
+                <p className="review-notice">
+                  The video changed. Check the times before saving.
+                  <button
+                    onClick={() => setPass({ ...pass, revision: p.revision })}
+                  >
+                    Use these times on this edit
+                  </button>
+                </p>
+              )}
+              <PassEditor
+                notes={pass.notes}
+                change={(notes) => setPass({ ...pass, notes })}
+                max={duration(p) - 1}
+                seek={seek}
+              />
+            </fieldset>
+          )}
           {draft && (
-            <fieldset className="review-composer" disabled={!!busy || voice.busy}>
+            <fieldset
+              className="review-composer"
+              disabled={!!busy || voice.busy}
+            >
               <div className="review-row">
                 <strong>{stamp(draft.capture.time)}</strong>
                 <button
@@ -918,8 +1084,21 @@ export function ReviewWorkspace({
                   {showFrozen ? "Live view" : "Show drawing"}
                 </button>
               </div>
-              {draft.pending && <p className="review-muted" role="status">{draft.queued ? "Draft saved here. Finishing frame…" : "Preparing frame…"}</p>}
-              {draft.failure && <p role="alert" className="review-error">{draft.failure} <button onClick={() => capture(true, draft.capture.time)}>Retry at {stamp(draft.capture.time)}</button></p>}
+              {draft.pending && (
+                <p className="review-muted" role="status">
+                  {draft.queued
+                    ? "Draft saved here. Finishing frame…"
+                    : "Preparing frame…"}
+                </p>
+              )}
+              {draft.failure && (
+                <p role="alert" className="review-error">
+                  {draft.failure}{" "}
+                  <button onClick={() => capture(true, draft.capture.time)}>
+                    Retry at {stamp(draft.capture.time)}
+                  </button>
+                </p>
+              )}
               <label>
                 Target
                 <select
@@ -1041,7 +1220,9 @@ export function ReviewWorkspace({
                   className="primary"
                   disabled={
                     !!busy ||
-                    !!draft.failure || !!draft.queued || !!needsLocation ||
+                    !!draft.failure ||
+                    !!draft.queued ||
+                    !!needsLocation ||
                     !draft.text.trim() ||
                     (draft.range &&
                       (!Number.isSafeInteger(draft.end) ||
@@ -1061,7 +1242,15 @@ export function ReviewWorkspace({
                 >
                   Cancel
                 </button>
-                <button onClick={() => { change({queued:false}); setParked(true); closeNote(); }}>Keep draft</button>
+                <button
+                  onClick={() => {
+                    change({ queued: false });
+                    setParked(true);
+                    closeNote();
+                  }}
+                >
+                  Keep draft
+                </button>
               </div>
             </fieldset>
           )}
@@ -1175,8 +1364,20 @@ export function ReviewWorkspace({
                 )}
               </div>
               <div className="review-row">
-                {current.action === "prepare" && <button disabled={!!busy} onClick={() => void prepare([currentView.id])}>Prepare brief</button>}
-                <button disabled={!!busy} onClick={() => void deleteNotes([currentView])}>Delete</button>
+                {current.action === "prepare" && (
+                  <button
+                    disabled={!!busy}
+                    onClick={() => void prepare([currentView.id])}
+                  >
+                    Prepare brief
+                  </button>
+                )}
+                <button
+                  disabled={!!busy}
+                  onClick={() => void deleteNotes([currentView])}
+                >
+                  Delete
+                </button>
               </div>
               {currentView.end !== undefined && (
                 <button
@@ -1298,8 +1499,20 @@ export function ReviewWorkspace({
                       Prepare brief
                     </button>
                   )}
-                  {menuRow.action === "prepare" && <button role="menuitem" onClick={() => void updateStatus([menu.id], "resolved")}>Resolve</button>}
-                  <button role="menuitem" onClick={() => void deleteNotes([menuRow.note])}>Delete</button>
+                  {menuRow.action === "prepare" && (
+                    <button
+                      role="menuitem"
+                      onClick={() => void updateStatus([menu.id], "resolved")}
+                    >
+                      Resolve
+                    </button>
+                  )}
+                  <button
+                    role="menuitem"
+                    onClick={() => void deleteNotes([menuRow.note])}
+                  >
+                    Delete
+                  </button>
                 </Menu>
               )}
             </>
@@ -1322,6 +1535,7 @@ export function ReviewWorkspace({
                     {c.resolved ? "Resolved" : "Open"} · No saved image
                   </small>
                   <button
+                    disabled={!!busy}
                     onClick={() =>
                       void perform("Updating note…", () =>
                         window.nami.call("edit", {
@@ -1333,6 +1547,12 @@ export function ReviewWorkspace({
                   >
                     {c.resolved ? "Reopen" : "Resolve"}
                   </button>
+                  <button
+                    disabled={!!busy}
+                    onClick={() => void deleteNotes([], c.id)}
+                  >
+                    Delete
+                  </button>
                 </article>
               ))}
             </details>
@@ -1340,7 +1560,11 @@ export function ReviewWorkspace({
           {packet && (
             <div className="review-packet">
               <div className="review-row">
-                <h4>Prepared · Not sent</h4>
+                <h4>
+                  {reader
+                    ? reader.client + " opened this brief"
+                    : "Prepared · Not sent"}
+                </h4>
                 <button
                   onClick={() => {
                     setPacket(null);
@@ -1359,37 +1583,44 @@ export function ReviewWorkspace({
                 timestamps and images
               </p>
               {packet.notes.map((n) => (
-                <div key={n.id} className="review-packet-images">
-                  {[
-                    "clean",
-                    "marked",
-                    ...(n.marks.length ? ["crop"] : []),
-                    ...(n.reference ? ["reference"] : []),
-                  ].map((kind) => (
-                    <button
-                      key={kind}
-                      onClick={() =>
-                        setFullImage({
-                          url: imageURL(
+                <div key={n.id}>
+                  <p>
+                    {stamp(n.current.time)} · {n.text}
+                  </p>
+                  <div className="review-packet-images">
+                    {[
+                      "clean",
+                      "marked",
+                      ...(n.marks.length ? ["crop"] : []),
+                      ...(n.reference ? ["reference"] : []),
+                    ].map((kind) => (
+                      <button
+                        key={kind}
+                        onClick={() =>
+                          setFullImage({
+                            url: imageURL(
+                              p.id,
+                              kind === "reference"
+                                ? n.reference!
+                                : n.evidence.id,
+                              kind,
+                            ),
+                            label: kind,
+                          })
+                        }
+                      >
+                        <img
+                          alt={kind}
+                          src={imageURL(
                             p.id,
                             kind === "reference" ? n.reference! : n.evidence.id,
                             kind,
-                          ),
-                          label: kind,
-                        })
-                      }
-                    >
-                      <img
-                        alt={kind}
-                        src={imageURL(
-                          p.id,
-                          kind === "reference" ? n.reference! : n.evidence.id,
-                          kind,
-                        )}
-                      />
-                      <span>{kind}</span>
-                    </button>
-                  ))}
+                          )}
+                        />
+                        <span>{kind}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ))}
               <p className="review-muted">
@@ -1428,26 +1659,58 @@ export function ReviewWorkspace({
             </div>
           )}
         </div>
-        {pass && <div className="review-footer">
-          <button className="primary" disabled={!!busy || pass.revision!==p.revision || pass.notes.length>100 ||
-            pass.notes.some(n=>n.time<0 || n.time>=duration(p) || !n.text.trim() || n.text.length>10000)}
-            onClick={()=>void savePass(pass)}>Save {pass.notes.length} {pass.notes.length===1?"note":"notes"}</button>
-          <button disabled={!!busy} onClick={()=>{setPass(null);setError("");}}>Discard pass</button>
-        </div>}
+        {pass && (
+          <div className="review-footer">
+            <button
+              className="primary"
+              disabled={
+                !!busy ||
+                pass.revision !== p.revision ||
+                pass.notes.length > 100 ||
+                pass.notes.some(
+                  (n) =>
+                    n.time < 0 ||
+                    n.time >= duration(p) ||
+                    !n.text.trim() ||
+                    n.text.length > 10000,
+                )
+              }
+              onClick={() => void savePass(pass)}
+            >
+              Save {pass.notes.length}{" "}
+              {pass.notes.length === 1 ? "note" : "notes"}
+            </button>
+            <button
+              disabled={!!busy}
+              onClick={() => {
+                setPass(null);
+                setError("");
+              }}
+            >
+              Discard pass
+            </button>
+          </div>
+        )}
         {listing && (
           <div className="review-footer">
-            {!selection && !stored && !busy && !!p.clips.length && voice.buttons(false)}
+            {!selection &&
+              !stored &&
+              !busy &&
+              !!p.clips.length &&
+              voice.buttons(false)}
             {selection ? (
               <>
-                {approvals.length > 0 && approvals.length === chosen.length && (
-                  <button
-                    className="primary"
-                    disabled={!!busy}
-                    onClick={() => void updateStatus(approvals, "accepted")}
-                  >
-                    Approve {approvals.length}
-                  </button>
-                )}
+                {sameMoment &&
+                  approvals.length > 0 &&
+                  approvals.length === chosen.length && (
+                    <button
+                      className="primary"
+                      disabled={!!busy}
+                      onClick={() => void updateStatus(approvals, "accepted")}
+                    >
+                      Approve {approvals.length}
+                    </button>
+                  )}
                 {briefs.length > 0 && briefs.length === chosen.length && (
                   <button
                     disabled={!!busy}
@@ -1456,7 +1719,19 @@ export function ReviewWorkspace({
                     Prepare brief ({briefs.length})
                   </button>
                 )}
-                {!!chosen.length && <button disabled={!!busy} onClick={() => void deleteNotes(chosen.map(r=>r.note))}>Delete {chosen.length}</button>}
+                {!sameMoment && approvals.length === chosen.length && (
+                  <span className="review-muted">
+                    Check different moments one at a time.
+                  </span>
+                )}
+                {!!chosen.length && (
+                  <button
+                    disabled={!!busy}
+                    onClick={() => void deleteNotes(chosen.map((r) => r.note))}
+                  >
+                    Delete {chosen.length}
+                  </button>
+                )}
                 {!chosen.length && (
                   <span className="review-muted">Select notes</span>
                 )}
@@ -1465,7 +1740,7 @@ export function ReviewWorkspace({
               <button
                 className="primary"
                 disabled={!!busy || !p.clips.length}
-                onClick={() => stored ? setParked(false) : capture()}
+                onClick={() => (stored ? setParked(false) : capture())}
               >
                 {stored ? "Resume draft" : "＋ New feedback"}
               </button>

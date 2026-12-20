@@ -277,7 +277,7 @@ export function packetBrief(p: ReviewPacket) {
     )
     .join(
       "\n\n",
-    )}\n\nMake editable changes through revision-checked NamiCut commands. Report the note IDs addressed. Request editor_review_frame to capture the result when the editor is available. The user accepts the result. Never mark feedback accepted yourself.\n`;
+    )}\n\nMake editable changes through revision-checked NamiCut commands. Read the latest revision and use editor_review_report with packetId ${p.id} and one outcome per note (addressed, blocked with a reason, or open). Addressed notes get a result frame automatically. Only the user may approve.\n`;
 }
 export async function readPacket(
   root: string,

@@ -1,4 +1,7 @@
-import { reviewDone, type ReviewNote } from "../../../packages/project-core/review";
+import {
+  reviewDone,
+  type ReviewNote,
+} from "../../../packages/project-core/review";
 import type { AgentRow } from "./agents-ui";
 
 type Worker = Pick<AgentRow, "task" | "closed" | "stopped" | "client">;
@@ -15,7 +18,12 @@ export function reviewRow(note: ReviewNote, agents: Worker[]) {
   const done = reviewDone(note);
   const missing = note.current.issue === "target-missing";
   const ready = note.status === "needs-review";
-  const stale = ready && (note.stale || note.current.issue || !note.result || note.result.time !== note.current.time);
+  const stale =
+    ready &&
+    (note.stale ||
+      note.current.issue ||
+      !note.result ||
+      note.result.time !== note.current.time);
   const action =
     done || missing || worker || stale ? null : ready ? "approve" : "prepare";
   const label = done
@@ -30,14 +38,22 @@ export function reviewRow(note: ReviewNote, agents: Worker[]) {
             ? "Ready"
             : note.report?.outcome === "blocked"
               ? "Blocked"
-              : "Open";
+              : note.status === "prepared"
+                ? "Prepared"
+                : "Open";
   return {
     note,
     done,
     label,
     worker,
     action,
-    batchKey: JSON.stringify([note.id, note.version, note.status, label, note.result?.id]),
+    batchKey: JSON.stringify([
+      note.id,
+      note.version,
+      note.status,
+      label,
+      note.result?.id,
+    ]),
     selection: action
       ? JSON.stringify([note.id, note.version, action, note.result?.id])
       : null,
@@ -52,9 +68,11 @@ export function reviewRows(notes: ReviewNote[], agents: Worker[]) {
 
 export function markerGroups(notes: ReviewNote[], zoom: number) {
   const groups: { left: number; notes: ReviewNote[] }[] = [];
-  const active = notes.filter(n => !reviewDone(n) && n.current.issue !== "target-missing");
-  for (const note of active.sort((a,b) => a.current.time - b.current.time)) {
-    const left = note.current.time * zoom / 1e6;
+  const active = notes.filter(
+    (n) => !reviewDone(n) && n.current.issue !== "target-missing",
+  );
+  for (const note of active.sort((a, b) => a.current.time - b.current.time)) {
+    const left = (note.current.time * zoom) / 1e6;
     const last = groups.at(-1);
     if (last && left - last.left < 26) last.notes.push(note);
     else groups.push({ left, notes: [note] });

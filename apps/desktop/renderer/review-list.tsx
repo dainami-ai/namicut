@@ -110,26 +110,63 @@ export const ReviewCards = memo(function ReviewCards({
   });
 });
 
-export const ReviewMarkers = memo(function ReviewMarkers({ notes, zoom, onJump }: {
+export const ReviewMarkers = memo(function ReviewMarkers({
+  notes,
+  zoom,
+  onJump,
+}: {
   notes: ReviewNote[];
   zoom: number;
   onJump: React.RefObject<((id: string) => void) | null>;
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   return markerGroups(notes, zoom).map(({ left, notes }) => {
-    const first = notes[0], count = notes.length;
-    const label = count > 1 ? count + " review notes" : "Feedback: " + first.text;
+    const first = notes[0],
+      count = notes.length;
+    const label =
+      count > 1 ? count + " review notes" : "Feedback: " + first.text;
     const open = anchor?.dataset.noteId === first.id && count > 1;
-    return <span key={first.id} data-review-ui="true" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-      <button className="review-marker" style={{left: 144 + left}} data-note-id={first.id}
-        title={label} aria-label={label} aria-haspopup={count > 1 ? "menu" : undefined}
-        onClick={e => count === 1 ? onJump.current?.(first.id) : setAnchor(open ? null : e.currentTarget)}>
-        {count > 1 && (count > 99 ? "99+" : count)}
-      </button>
-      {open && anchor && <Menu anchor={anchor} onClose={() => setAnchor(null)}>
-        {notes.map((note,i) => <button key={note.id} role="menuitem" autoFocus={!i} className="review-jump"
-          onClick={() => { setAnchor(null); onJump.current?.(note.id); }}>{stamp(note.current.time)} · {note.text}</button>)}
-      </Menu>}
-    </span>;
+    return (
+      <span
+        key={first.id}
+        data-review-ui="true"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          className="review-marker"
+          style={{ left: 144 + left }}
+          data-note-id={first.id}
+          title={label}
+          aria-label={label}
+          aria-haspopup={count > 1 ? "menu" : undefined}
+          onClick={(e) =>
+            count === 1
+              ? onJump.current?.(first.id)
+              : setAnchor(open ? null : e.currentTarget)
+          }
+        >
+          {count > 1 && (count > 99 ? "99+" : count)}
+        </button>
+        {open && anchor && (
+          <Menu anchor={anchor} onClose={() => setAnchor(null)}>
+            {notes.map((note, i) => (
+              <button
+                key={note.id}
+                role="menuitem"
+                autoFocus={!i}
+                className="review-jump"
+                onClick={() => {
+                  setAnchor(null);
+                  onJump.current?.(note.id);
+                }}
+              >
+                {stamp(note.current.time)} · {note.text}
+              </button>
+            ))}
+          </Menu>
+        )}
+      </span>
+    );
   });
 });

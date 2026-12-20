@@ -569,6 +569,6 @@ fieldset.review-composer {
 
 .review-pin-row { display: flex; justify-content: space-between; border-top: 1px solid var(--color-border); padding-top: 8px; }
 .review-workspace > .review-voice { overflow: auto; }
-.review-pass-note .review-retime { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
+.review-pass-note .review-retime { display: flex; flex-direction: row; align-items: center; gap: 4px; min-width: 0; flex: 1; }
 .review-pass-note .review-retime input { width: 75px; min-width: 0; }
 .review-pass-note .review-row { gap: 4px; }

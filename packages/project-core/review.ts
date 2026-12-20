@@ -61,6 +61,7 @@ export type ReviewReport = {
   revision: number;
 };
 export type ReviewCommand =
+  | { type: "reviewDeleteComment"; id:string }
   | { type: "reviewBatch"; notes: ReviewNote[] }
   | { type: "reviewDelete"; notes: { id: string; version: number }[] }
   | { type: "reviewSave"; note: ReviewNote }
@@ -242,6 +243,11 @@ export function validateReview(note: ReviewNote, p: Project) {
 }
 export function applyReview(p: Project, command: ReviewCommand) {
   p.reviews ??= [];
+  if (command.type === "reviewDeleteComment") {
+    check(p.comments.some(c => c.id === command.id), "Earlier note not found");
+    p.comments = p.comments.filter(c => c.id !== command.id);
+    return;
+  }
   if (command.type === "reviewBatch") {
     const { notes } = command;
     check(Array.isArray(notes) && notes.length > 0 && notes.length <= 100 &&
@@ -379,14 +385,16 @@ export function applyReview(p: Project, command: ReviewCommand) {
 // timing curves with influence outside a single clip are conservative.
 const globalLook = (p: Project) => JSON.stringify([
   p.canvas, p.layoutStyle, p.zoomStyle, p.zooms, p.cursorStyle, p.captionsEnabled,
-  p.transcript, p.scenes, p.takes, p.layouts, p.assets, p.motions,
+  p.transcript, p.scenes, p.takes, p.layouts, p.assets,
 ]);
 function localLook(p: Project, start: number, end: number) {
   const overlaps = (item: {start:number;duration:number}) =>
     item.start < end && item.start + item.duration > start;
   const clips = p.clips.filter(overlaps);
   const tracks = new Set(clips.map(c => c.trackId));
-  return JSON.stringify([clips, p.tracks.filter(t => tracks.has(t.id)), p.captions?.filter(overlaps)]);
+  const motions = new Set(clips.map(c => c.motionId));
+  return JSON.stringify([clips, p.tracks.filter(t => tracks.has(t.id)), p.captions?.filter(overlaps),
+    p.motions.filter(m=>motions.has(m.id)).map(m=>[m.id,m.revision,m.duration,m.parameters])]);
 }
 export function remapReviews(
   before: Project,
@@ -397,13 +405,18 @@ export function remapReviews(
   // No review work on ordinary projects; never stringify embedded HTML for every edit.
   if (
     !after.reviews?.length ||
+    command === "reviewDeleteComment" ||
     command === "reviewBatch" ||
     command === "reviewDelete" ||
     command === "reviewSave" ||
     command === "reviewStatus"
   )
     return;
-  const globalChange = globalLook(before) !== globalLook(after);
+  const globalChange = globalLook(before) !== globalLook(after) ||
+    before.motions.some(m => {
+      const next = after.motions.find(n => n.id === m.id);
+      return next && next.revision === m.revision && m.source !== next.source;
+    });
   for (const note of after.reviews ?? []) {
     const start = note.current.time;
     const end = start + (note.end === undefined ? 1 : note.end - note.time);

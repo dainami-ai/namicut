@@ -2684,7 +2684,7 @@ async function dispatch(
       if(!store.session?.canRebase(a.revision)) throw new Error("Project changed. Read the current revision before editing.");
       if (["reviewSave", "reviewBatch"].includes(a.command?.type))
         throw new Error("Use Save note so evidence files are validated before saving");
-      if (agent && ["reviewStatus", "reviewDelete", "resolve"].includes(a.command?.type))
+      if (agent && ["reviewStatus", "reviewDelete", "reviewDeleteComment", "resolve"].includes(a.command?.type))
         throw new Error("Only the user can accept or reopen feedback; use editor_review_frame to present a result");
       if (a.command?.type === "reviewStatus" && !["open", "accepted", "resolved"].includes(a.command.status))
         throw new Error("Use Prepare for agent or Compare current result to verify the evidence first");
@@ -2711,7 +2711,15 @@ async function dispatch(
         a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
       const session = store.session!;
       const saved = await store.commit(a.command as Command, a.revision,context);
-      if (a.command.type === "reviewDelete")
+      if (a.command.type === "reviewDelete") {
+        const removed = a.command.notes.map((n: {id:string}) => n.id);
+        for (const row of agents.rows()) {
+          const worker = agents.get(row.id);
+          if (worker?.task?.projectId === saved.id && worker.task.noteIds.some(id => removed.includes(id)))
+            agents.answer(worker,removed,0);
+        }
+      }
+      if (["reviewDelete","reviewDeleteComment"].includes(a.command.type))
         return { changeId: session.receipts.find(r => r.revision === saved.revision)?.id };
       return state(store);
     }
@@ -3731,8 +3739,11 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
       }
     }
     // Review progress: reading a packet starts Working; answering notes finishes it.
-    if (method === "reviewPacket" && result?.notes)
-      agents.takeTask(session, projectId, String(rest.packetId), result.notes.map((n: { id: string }) => n.id));
+    if (method === "reviewPacket" && result?.notes) {
+      const active = result.notes.filter((sent: {id:string; evidence:{id:string}}) =>
+        view.project?.reviews?.some(n => n.id===sent.id && n.evidence.id === sent.evidence.id && n.status === "prepared"));
+      if (active.length) agents.takeTask(session, projectId, String(rest.packetId), active.map((n: { id: string }) => n.id));
+    }
     if (method === "reviewResult") agents.answer(session, [String(rest.noteId)], 1);
     if (method === "reviewReport")
       agents.answer(
