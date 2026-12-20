@@ -3,7 +3,8 @@ import { LAYER } from "./contract";
 /**
  * WebGL2 compositor on one of the worker's OffscreenCanvases (one per band). Each layer is a VideoFrame or an
  * ImageBitmap drawn where the layer table puts it: crop and fit as the image box, round corners / circle / top
- * corners and wipes as masks by signed distance, the layout's soft shadow and thin stroke, and opacity.
+ * corners and wipes as masks by signed distance, the layout's soft shadow and thin stroke, and opacity. A see-through
+ * video brings its alpha as a second frame (full-range luma), sampled the same way and multiplied in.
  * Coordinates are project canvas pixels (y down); the canvas may be any size with the project's aspect.
  */
 const VS = `#version 300 es
@@ -19,6 +20,8 @@ const FS = `#version 300 es
 precision highp float;
 in vec2 pos;
 uniform sampler2D tex;
+uniform sampler2D alphaTex;
+uniform float hasAlpha;
 uniform vec4 box, content, image, clipr;
 uniform vec4 shape; // radius, top corners only, circle, opacity
 uniform vec4 fx;    // elevation, plain shadow, margin, chrome by the page
@@ -81,6 +84,10 @@ void main() {
       pic = (tap.x > 0.0
         ? 0.25 * (texture(tex, c + vec2(-tap.x, -tap.y)) + texture(tex, c + vec2(tap.x, -tap.y)) + texture(tex, c + vec2(-tap.x, tap.y)) + texture(tex, c + tap))
         : texture(tex, c)) * m;
+      // Premultiplied: colour and coverage both scale by the alpha.
+      if (hasAlpha > 0.5) pic *= tap.x > 0.0
+        ? 0.25 * (texture(alphaTex, c + vec2(-tap.x, -tap.y)).r + texture(alphaTex, c + vec2(tap.x, -tap.y)).r + texture(alphaTex, c + vec2(-tap.x, tap.y)).r + texture(alphaTex, c + tap).r)
+        : texture(alphaTex, c).r;
     }
   }
   vec4 outv = pic;
@@ -103,17 +110,23 @@ void main() {
 }`;
 
 type Picture = VideoFrame | ImageBitmap;
-/** A layer to draw: its record (LAYER fields) and picture. "hold" = what this lane showed last. */
-export type DrawLayer = { record: Float32Array; offset: number; picture: Picture | null | "hold" };
+/**
+ * A layer to draw: its record (LAYER fields) and picture. "hold" = what this lane showed last. `alpha`: the picture's
+ * alpha frame (see-through video); "hold" = the alpha this lane drew last; none = opaque.
+ */
+export type DrawLayer = { record: Float32Array; offset: number; picture: Picture | null | "hold"; alpha?: VideoFrame | "hold" | null };
 
 export class Compositor {
   private gl: WebGL2RenderingContext;
   private u: Record<string, WebGLUniformLocation>;
   private textures: WebGLTexture[] = [];
+  private alphaTextures: WebGLTexture[] = [];
   /** Which picture each texture holds, to skip re-uploads. */
   private uploaded: (Picture | null)[] = [];
   /** Picture size held by each texture, so a layer can be drawn again from it ("hold"). */
   private sizes: { w: number; h: number }[] = [];
+  private alphaUploaded: (VideoFrame | null)[] = [];
+  private alphaSizes: { w: number; h: number }[] = [];
   /** Project canvas size the records are in. */
   project = { width: 1920, height: 1080 };
   constructor(readonly canvas: OffscreenCanvas) {
@@ -139,9 +152,10 @@ export class Compositor {
     const loc = gl.getAttribLocation(prog, "p");
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    this.u = Object.fromEntries(["quad", "canvas", "box", "content", "image", "clipr", "shape", "fx", "px", "hasPicture", "tex", "tap"]
+    this.u = Object.fromEntries(["quad", "canvas", "box", "content", "image", "clipr", "shape", "fx", "px", "hasPicture", "tex", "tap", "alphaTex", "hasAlpha"]
       .map((n) => [n, gl.getUniformLocation(prog, n)!]));
     gl.uniform1i(this.u.tex, 0);
+    gl.uniform1i(this.u.alphaTex, 1);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
@@ -150,16 +164,29 @@ export class Compositor {
   resize(width: number, height: number) {
     this.pending = { width, height };
   }
-  private texture(i: number) {
+  private newTexture() {
+    const gl = this.gl, t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  /** Uploads `picture` into `texture` unless it holds it already; same size: written in place (no new storage). */
+  private upload(texture: WebGLTexture, picture: Picture, held: (Picture | null)[], sizes: { w: number; h: number }[], i: number) {
     const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    if (held[i] === picture) return;
+    const size = "displayWidth" in picture ? { w: picture.displayWidth, h: picture.displayHeight } : { w: picture.width, h: picture.height };
+    if (sizes[i]?.w === size.w && sizes[i]?.h === size.h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    held[i] = picture;
+    sizes[i] = size;
+  }
+  private texture(i: number) {
     while (this.textures.length <= i) {
-      const t = gl.createTexture()!;
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      this.textures.push(t);
+      this.textures.push(this.newTexture());
       this.uploaded.push(null);
     }
     return this.textures[i];
@@ -177,19 +204,20 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(this.u.canvas, P.width, P.height);
     gl.uniform1f(this.u.px, P.width / W);
-    layers.forEach(({ record: r, offset: o, picture }, i) => {
+    layers.forEach(({ record: r, offset: o, picture, alpha }, i) => {
       if (!r[o + LAYER.key] || r[o + LAYER.opacity] <= 0.001) return;
       if (!picture || (picture === "hold" && !this.sizes[i])) return;
       gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.texture(i));
-      if (picture !== "hold" && this.uploaded[i] !== picture) {
-        const size = "displayWidth" in picture ? { w: picture.displayWidth, h: picture.displayHeight } : { w: picture.width, h: picture.height };
-        // Same size as the texture holds: write into it (no new storage per frame, no mipmaps).
-        if (this.sizes[i]?.w === size.w && this.sizes[i]?.h === size.h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture);
-        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
-        this.uploaded[i] = picture;
-        this.sizes[i] = size;
-      }
+      const tex0 = this.texture(i);
+      if (picture !== "hold") this.upload(tex0, picture, this.uploaded, this.sizes, i);
+      else gl.bindTexture(gl.TEXTURE_2D, tex0);
+      // The alpha drawn with a held picture is the one drawn last; one not decoded yet keeps the last one too.
+      while (this.alphaTextures.length <= i) { this.alphaTextures.push(this.newTexture()); this.alphaUploaded.push(null); }
+      const see = !!alpha && (alpha !== "hold" || !!this.alphaSizes[i]);
+      gl.activeTexture(gl.TEXTURE1);
+      if (alpha && alpha !== "hold") this.upload(this.alphaTextures[i], alpha, this.alphaUploaded, this.alphaSizes, i);
+      else gl.bindTexture(gl.TEXTURE_2D, this.alphaTextures[i]);
+      gl.uniform1f(this.u.hasAlpha, see ? 1 : 0);
       const v = (k: number) => r[o + k];
       // Source pixels per device pixel; above 1.25 the shader filters over that footprint.
       const tex = this.sizes[i], mx = (tex.w / Math.max(1e-3, v(LAYER.image + 2))) * (P.width / W), my = (tex.h / Math.max(1e-3, v(LAYER.image + 3))) * (P.width / W);
