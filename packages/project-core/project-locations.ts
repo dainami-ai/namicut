@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { atomic, confined } from "./store";
+import { atomic, confined, projectRelative } from "./store";
 export type Locations = Record<string, string>;
 export async function readLocations(root: string, registry: "projects.json" | "dismissed.json" = "projects.json"): Promise<Locations> {
   const file = path.join(root, ".nami-editor", registry);
@@ -23,6 +23,7 @@ export async function readLocations(root: string, registry: "projects.json" | "d
         relative.split(/[\\/]/).some((p) => !p || p === "." || p === "..")
       )
         throw new Error("Invalid project location");
+      value.projects[id] = relative.split(path.sep).join("/");
     }
     return value.projects;
   } catch (e: any) {
@@ -72,7 +73,7 @@ export async function discoverLocations(root: string, cache?: LocationCache, lis
           cache.set(file, { stamp, id: p.id, until: Date.now() + 60_000 });
         }
         listing?.set(file, p);
-        return { id: p.id as string, relative: path.relative(root, path.dirname(file)) };
+        return { id: p.id as string, relative: projectRelative(root, path.dirname(file)) };
       } catch { return; }
     });
     for (const item of found) {
@@ -93,7 +94,7 @@ export async function registerLocation(
 ) {
   const dir = await confined(root, directory);
   const locations = await discoverLocations(root);
-  const relative = path.relative(root, dir);
+  const relative = projectRelative(root, dir);
   if (locations[id] && locations[id] !== relative) {
     if (!relocateMissing)
       throw new Error("Project ID is already registered at another location");

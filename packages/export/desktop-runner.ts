@@ -23,7 +23,7 @@ export async function publishExclusive(from: string, to: string) {
 export function desktopExportRunner(
   executable: string,
   workerPath: string,
-  packaged: boolean,
+  resources: string,
 ): ExportRunner {
   return async (request, signal, report) => {
     const output = path.join(request.directory, "result.partial"),
@@ -33,7 +33,7 @@ export function desktopExportRunner(
       const env: NodeJS.ProcessEnv = {
         ...process.env,
         ELECTRON_RUN_AS_NODE: "1",
-        NAMI_EXPORT_RESOURCES: packaged ? process.resourcesPath : "",
+        NAMI_EXPORT_RESOURCES: resources,
       };
       const child = spawn(
         executable,
