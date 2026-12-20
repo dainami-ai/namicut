@@ -45,11 +45,15 @@ const THUMBS = /^[A-Za-z0-9_-]{1,64}\.[0-9a-f-]{36}$/;
  */
 export class SourceIndexer {
   private stopped = false;
-  private paused = false;
+  private pauses = new Set<string>();
+  private get paused() { return this.pauses.size > 0; }
   private child?: ReturnType<typeof backgroundProcess>;
   private generations = new Map<string, number>();
-  pause(on: boolean) {
-    this.paused = on;
+  pause(on: boolean, reason: "playing" | "preview" | "export" = "playing") {
+    const before = this.paused;
+    if (on) this.pauses.add(reason);
+    else this.pauses.delete(reason);
+    if (before === this.paused) return;
     pauseBackground(this.child, on);
     if (!on) void this.pump();
   }

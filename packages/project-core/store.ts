@@ -7,7 +7,7 @@ import { approvedFile, assetRoots } from "./asset-roots";
 import { readMaterials } from "./materials";
 import { dedupeAssets, repointAssets } from "./dedupe-assets";
 import { readDelivery } from "./delivery";
-import { type LocationCache, discoverLocations, readLocations, registerLocation } from "./project-locations";
+import { type LocationCache, readProjectBatches, discoverLocations, readLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
 import { isEmptyDraft, readTrashed } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
@@ -650,6 +650,7 @@ function receipt(session: ProjectSession, change: SessionChange) {
 /** Workspace-wide state shared by the displayed store and every project-bound view. */
 class Workspace {
   locations: LocationCache = new Map();
+  scanning?: { root: string; done: ReturnType<typeof discoverLocations> };
   history?: PendingHistory;
   historyWarning: (error: unknown) => void = console.error;
   root = "";
@@ -775,7 +776,7 @@ export class ProjectStore {
   snapshot() {
     return this.session?.snapshot() ?? null;
   }
-  async setWorkspace(root: string) {
+  async setWorkspace(root: string, options: { deferListing?: boolean } = {}) {
     return this.ws.exclusive(async () => {
       const real = await fs.realpath(root);
       if (real !== this.ws.root) this.ws.sessions.clear();
@@ -794,24 +795,27 @@ export class ProjectStore {
         });
       }
       this.ws.onChange();
-      return this.list();
+      return options.deferListing ? [] : this.list();
     });
   }
   async list() {
     const root = this.ws.root;
     if (!root) return [];
-    const rows = [];
-    const [trashed, dismissed] = await Promise.all([readTrashed(root), readLocations(root, "dismissed.json")]);
     const listing = new Map<string, unknown>();
-    for (const [id, relative] of Object.entries(
-      await discoverLocations(root, this.ws.locations, listing),
-    )) {
+    const scan = this.ws.scanning = { root, done: discoverLocations(root, this.ws.locations, listing) };
+    const [locations, trashed, dismissed] = await Promise.all([
+      scan.done.finally(() => { if (this.ws.scanning === scan) this.ws.scanning = undefined; }),
+      readTrashed(root),
+      readLocations(root, "dismissed.json"),
+    ]);
+    const entries = Object.entries(locations);
+    const rows = await readProjectBatches(entries, async ([id, relative]) => {
       // A project moved to the Trash stays hidden until its folder is put back.
       if (trashed[id] !== undefined) {
         try {
           await fs.access(path.join(root, relative, "project.nami.json"));
         } catch {
-          continue;
+          return;
         }
       }
       let directoryFound = false;
@@ -833,7 +837,7 @@ export class ProjectStore {
           p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
         const recordingByAsset = new Map((p as Project).takes.flatMap(t =>
           t.assetIds.map(id => [id, t.sceneId || t.id] as const)));
-        rows.push({
+        return {
           hasPreview,
           exportCount: delivery.exports.length,
           hasFinal: !!delivery.finalExportId,
@@ -854,11 +858,11 @@ export class ProjectStore {
           publish,
           // A user draft that is still empty: kept out of Home, the sidebar and search.
           draft: await isEmptyDraft(dir, p),
-        });
+        };
       } catch (e) {
-        if (dismissed[id] === relative) continue;
+        if (dismissed[id] === relative) return;
         const missingFolder = !directoryFound && (e as NodeJS.ErrnoException).code === "ENOENT";
-        rows.push({
+        return {
           id,
           name: path.basename(relative),
           updatedAt: "",
@@ -866,13 +870,13 @@ export class ProjectStore {
           relative,
           unavailable: String(e),
           missingFolder,
-          stage: "Planning",
-        });
+          stage: "Planning" as const,
+        };
       }
-    }
-    return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    });
+    return rows.filter(row => row !== undefined).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
-  /** Start the first Home card's video read while the window loads. Leave caching to the filesystem. */
+  /** Start the first Home card's video read while Home renders. Leave caching to the filesystem. */
   async warmHomeCover(rows: Awaited<ReturnType<ProjectStore["list"]>>) {
     const row = rows.find(r => !r.draft && r.stage !== "Archived");
     if (!row?.hasPreview || row.exportCount || row.unavailable) return 0;
@@ -913,9 +917,14 @@ export class ProjectStore {
   }
   async directoryFor(id: string) {
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid project ID");
-    const locations = await discoverLocations(this.ws.root, this.ws.locations);
+    // A cached card can be clicked before Home has populated the identity cache.
+    // Wait only for discovery, then recheck the folders and stamps for moves and duplicates.
+    const { root, scanning } = this.ws;
+    if (scanning?.root === root) await scanning.done;
+    const locations = await discoverLocations(root, this.ws.locations);
+    if (root !== this.ws.root) throw new Error("The workspace has changed");
     if (!locations[id]) throw new Error("Project not found");
-    return confined(this.ws.root, path.join(this.ws.root, locations[id]));
+    return confined(root, path.join(root, locations[id]));
   }
   /** Shows a session on screen (the plain store only; bound views never move the screen). */
   private show(session: ProjectSession) {

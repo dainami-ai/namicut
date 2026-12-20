@@ -587,6 +587,8 @@ function previewRows(s: ProjectStore = store) {
 }
 let previewEmit: ReturnType<typeof setTimeout> | undefined;
 previews.onChange = () => {
+  // Suspend scene extraction before the preview worker opens its input.
+  indexer.pause(previews.hasWork, "preview");
   // Progress comes often; the screen needs it a few times a second at most.
   if (previewEmit) return;
   previewEmit = setTimeout(() => { previewEmit = undefined; emit({ type: "previews", previews: previewRows(), paused: previews.isPaused }); }, 250);
@@ -763,7 +765,14 @@ function showExportActivity() {
   exportStages.clear();
   for (const j of jobs) exportStages.set(j.id, j.stage);
 }
-exportJobs.onChange = () => { updates.refresh(); previews.pause("export", exportJobs.hasActive()); emit({type:"exportJobs",jobs:exportJobs.list(store.root)}); showExportActivity(); };
+exportJobs.onChange = () => {
+  updates.refresh();
+  const active = exportJobs.hasActive();
+  indexer.pause(active, "export");
+  previews.pause("export", active);
+  emit({ type: "exportJobs", jobs: exportJobs.list(store.root) });
+  showExportActivity();
+};
 function state(s: ProjectStore = store) {
   // Opening, showing or importing can change the shown project's heavy videos; this check is cheap otherwise.
   syncPreviews();
@@ -2176,6 +2185,7 @@ async function dispatch(
     }
     case "previewSeeking":
       if (agent) throw new Error("Preview is controlled in the app");
+      if (a.projectId === store.project?.id) previews.prioritize(a.time);
       if (seekTimer) clearTimeout(seekTimer);
       else {
         previews.pause("playing", true);
@@ -2567,11 +2577,14 @@ async function dispatch(
       store.onChange();
       return state(store);
     }
-    case "projects":
+    case "projects": {
+      const rows = await store.list();
+      if (!agent && !store.project) void store.warmHomeCover(rows).catch(() => {});
       // Empty drafts stay out of every list until they hold something. `blocked` says why Trash is off.
-      return (await store.list())
+      return rows
         .filter((row: any) => !row.draft)
         .map((row) => ({ ...row, blocked: trashBlocked(row.id) || undefined }));
+    }
     case "workspace": {
       if (agent) throw new Error("Choose a workspace in the app");
       ensureIdle(store, agent);
@@ -2581,7 +2594,7 @@ async function dispatch(
       });
       if (result.canceled) return state(store);
       const previousRoot = store.root;
-      await store.setWorkspace(result.filePaths[0]);
+      await store.setWorkspace(result.filePaths[0], { deferListing: true });
       libraries = await readLibraries(store.root);
       if (store.root !== previousRoot && (await readAccess(accessFile))?.enabled) {
         await disableMcp();
@@ -4058,8 +4071,7 @@ app.whenReady().then(async () => {
   });
   const testIndex = process.argv.indexOf("--workspace");
   if (testIndex >= 0) {
-    await store.setWorkspace(process.argv[testIndex + 1]);
-    const rows = await store.list();
+    const rows = await store.setWorkspace(process.argv[testIndex + 1]);
     if (rows.length) await store.open(rows[0].id);
   } else {
     try {
@@ -4069,9 +4081,8 @@ app.whenReady().then(async () => {
           "utf8",
         ),
       );
-      const rows = await store.setWorkspace(cfg.path);
-      // A missing cover or offline drive must never hold up Home.
-      void store.warmHomeCover(rows).catch(() => {});
+      // Let Home paint its local summaries while its projects request refreshes them.
+      await store.setWorkspace(cfg.path, { deferListing: true });
     } catch {
       /* First launch asks for a folder. */
     }
