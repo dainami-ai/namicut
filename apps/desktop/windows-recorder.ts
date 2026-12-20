@@ -19,11 +19,12 @@ async function desktop() {
     desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 } }),
     run(geometry(), []),
   ]);
-  const byId = new Map(sources.map(source => [Number(source.id.split(":")[1]), source]));
+  const byId = new Map(sources.filter(s => s.id.startsWith("window:"))
+    .map(source => [Number(source.id.split(":")[1]), source]));
   const windows = rows.trim().split(/\r?\n/).flatMap(line => {
     const [id, pid, x, y, width, height] = line.split(" ").map(Number);
     const source = byId.get(id);
-    if (!source?.id.startsWith("window:") || pid === process.pid || width < 50 || height < 50) return [];
+    if (!source || pid === process.pid || width < 50 || height < 50) return [];
     const bounds = screen.screenToDipRect(null, { x, y, width, height });
     return [{ id, pid, name: source.name, x: bounds.x, y: bounds.y, width, height,
       logicalWidth: bounds.width, logicalHeight: bounds.height, pixelScale: width / bounds.width }];

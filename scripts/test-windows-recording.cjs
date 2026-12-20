@@ -5,15 +5,20 @@ const { setTimeout: delay } = require("node:timers/promises");
 const fs = require("node:fs");
 const path = require("node:path");
 
+const marker = () => path.join(process.env.NAMI_USER_DATA, "source-window.json");
 let sourceWindow;
 if (process.env.TEST_TITLE && process.versions.electron) {
   const { app, BrowserWindow } = require("electron");
   app.whenReady().then(async () => {
-    sourceWindow = new BrowserWindow({ width: 400, height: 300, frame: false, backgroundColor: "#00ff00" });
+    sourceWindow = new BrowserWindow({ title: process.env.TEST_TITLE, width: 400, height: 300,
+      alwaysOnTop: true, backgroundColor: "#00ff00" });
     await sourceWindow.loadURL("data:text/html," + encodeURIComponent(
       '<title>' + process.env.TEST_TITLE + '</title><body style="background:lime"><h1>Window test</h1>'));
     sourceWindow.show();
-    console.log("Generated test window ready");
+    sourceWindow.setTitle(process.env.TEST_TITLE);
+    const id = Number(sourceWindow.getMediaSourceId().split(":")[1]);
+    fs.writeFileSync(marker(), JSON.stringify({ id, pid: process.pid }), { flag: "wx" });
+    console.log("Generated test window ready", id);
     process.stdin.on("end", () => app.quit());
     process.stdin.resume();
   });
@@ -97,11 +102,29 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
       return await record({ kind: "camera", cameraId: camera.id, microphone: true, microphoneId: mic.id },
         ["camera", "microphone"]);
     }
-    await delay(1300);
-    const { windows, desktopError } = await call("sources");
-    assert.ok(!desktopError, desktopError);
-    const source = windows.find(w => w.name === title && w.pid === child.pid);
-    assert.ok(source, "Generated window missing from picker");
+    // Window titles can be localized or suffixed. Select only the exact HWND
+    // returned by the live fixture process, never a different listed window.
+    for (let i = 0; i < 100 && !fs.existsSync(marker()); i++) await delay(100);
+    const { id, pid } = JSON.parse(fs.readFileSync(marker(), "utf8"));
+    assert.equal(pid, child.pid);
+    assert.ok(Number.isSafeInteger(id) && id > 0);
+    let source;
+    for (let i = 0; i < 15 && !source; i++) {
+      await delay(300);
+      const { windows, desktopError } = await call("sources");
+      assert.ok(!desktopError, desktopError);
+      source = windows.find(w => w.id === id && w.pid === pid);
+    }
+    if (!source) {
+      const all = await require("electron").desktopCapturer.getSources({
+        types: ["window"], thumbnailSize: { width: 0, height: 0 },
+      });
+      const rows = execFileSync(path.resolve("dist/nami-geometry.exe"), [], { encoding: "utf8" });
+      console.log("Electron window count", all.length, "fixture listed",
+        all.some(w => Number(w.id.split(":")[1]) === id), "Win32 fixture",
+        rows.split(/\r?\n/).find(line => line.startsWith(id + " " + pid + " ")) || "missing");
+    }
+    assert.ok(source && child.exitCode === null, "Generated window missing from picker");
     await record({ kind: "window", sourceId: source.id }, ["screen"]);
   } finally {
     if (child) {

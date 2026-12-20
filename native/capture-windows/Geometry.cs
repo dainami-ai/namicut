@@ -16,7 +16,9 @@ class Geometry {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out Rect rect, int size);
     static bool Bounds(IntPtr hwnd, out Rect rect) {
-        return DwmGetWindowAttribute(hwnd, 9, out rect, Marshal.SizeOf(typeof(Rect))) == 0 || GetWindowRect(hwnd, out rect);
+        if (DwmGetWindowAttribute(hwnd, 9, out rect, Marshal.SizeOf(typeof(Rect))) == 0 &&
+            rect.right > rect.left && rect.bottom > rect.top) return true;
+        return GetWindowRect(hwnd, out rect);
     }
     static void Main(string[] args) {
         SetThreadDpiAwarenessContext(new IntPtr(-4));
