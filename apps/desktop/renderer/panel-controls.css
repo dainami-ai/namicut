@@ -622,7 +622,8 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .transcript-expanded .reader-sources,.transcript-expanded .reader-menu.reader-captions {top:78px;max-height:calc(100% - 88px)}
 .transcript-expanded .reader-sources {left:13px;width:232px}
 .transcript-expanded .reader-menu.reader-captions {width:273px}
-.transcript-expanded .reader-menu.reader-details {top:auto;bottom:43px;width:max-content;min-width:0}
+/* It hugs its rows; in a narrow panel it grows left over the video rather than wrapping or cutting names. */
+.transcript-expanded .reader-menu.reader-details {top:auto;bottom:43px;width:max-content;min-width:0;max-width:calc(100vw - 24px)}
 /* Details: title row, then one group per timeline lane (section-label headers), one-line 34 px rows
    indented so each dot sits under its lane name. The menu hugs its content. */
 .reader-details-head {display:flex;align-items:center;gap:12px;min-height:34px;margin-bottom:4px;padding:3px 8px 4px 9px}
