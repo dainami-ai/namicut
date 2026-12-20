@@ -123,7 +123,6 @@ import { useViewerZoom } from "./viewer-zoom";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
-import { PublishingSettings } from "./publishing-settings";
 import { AgentGroupBar, AgentLightPicture, AgentLightRuler, AgentLightTimeline, agentsOnVideo } from "./agent-light";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -343,14 +342,8 @@ function App() {
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [settingsPanel, setSettingsPanel] = useState<
-    "models" | "agents" | "publishing" | null
+    "models" | "agents" | null
   >(null);
-  // "Add a sender…" on the Send card opens Settings → Publishing.
-  useEffect(() => {
-    const open = (e: Event) => setSettingsPanel((e as CustomEvent).detail);
-    window.addEventListener("namicut:open-settings", open);
-    return () => window.removeEventListener("namicut:open-settings", open);
-  }, []);
   // Per project: folded by default when the project has a screen recording (set once the project is known, below).
   const [transcriptCollapsed,setTranscriptCollapsed]=useState(false);
   const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
@@ -1848,7 +1841,6 @@ function App() {
           onWorkspace={chooseWorkspace}
           onModels={() => setSettingsPanel("models")}
           onAgents={() => setSettingsPanel("agents")}
-          onPublishing={() => setSettingsPanel("publishing")}
         />
       )}
       {settingsPanel && (
@@ -1865,7 +1857,7 @@ function App() {
             aria-label={
               settingsPanel === "models"
                 ? "Transcription"
-                : settingsPanel === "publishing" ? "Publishing" : "Connect your agents"
+                : "Connect your agents"
             }
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -1882,7 +1874,7 @@ function App() {
               <h2>
                 {settingsPanel === "models"
                   ? "Transcription"
-                  : settingsPanel === "publishing" ? "Publishing" : "Connect your agents"}
+                  : "Connect your agents"}
               </h2>
               <button
                 aria-label="Close settings"
@@ -1893,8 +1885,6 @@ function App() {
             </div>
             {settingsPanel === "models" ? (
               <TranscriptionTools busy={busy} send={send} state={transcription} />
-            ) : settingsPanel === "publishing" ? (
-              <PublishingSettings />
             ) : (
               <ConnectAgents
                 enabled={state.mcpEnabled}
@@ -1941,7 +1931,7 @@ function App() {
           {home ? <Brand /> : p && (
             <div className="project-view-tabs">
               {(["page", "edit", "publish"] as const).map(t => <button key={t} className={projectTab === t ? "active" : ""} aria-pressed={projectTab === t} onClick={() => showTab(t)}>
-                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}{t === "publish" && delivery.exports.length > 0 && <small>{delivery.exports.length}</small>}
+                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Post"}
               </button>)}
             </div>
           )}
@@ -2129,7 +2119,6 @@ function App() {
                 setPlaying(true);
               }}
               onExport={exportVideo}
-              onReveal={(r) => void send("revealExport", { id: r.id })}
               onMarkFinal={async (id) => {
                 const v = await send("setFinalExport", { projectId: p.id, id });
                 if (v) {

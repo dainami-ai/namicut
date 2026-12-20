@@ -1,16 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { PublishDraft } from "../../../packages/project-core/home-types";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { PAGE_APPS, blockText, type Block, type Page, type PageApp, type PageOp } from "../../../packages/project-core/page";
 import {
-  APP_RULES, COMMENT_MAX, LETTERS, addCover, appName, applyPackOps, isEmptyPack, mergePack, packText, shapeFrom, startPack,
+  APP_RULES, COMMENT_MAX, LETTERS, addCover, applyPackOps, isEmptyPack, mergePack, packText, shapeFrom, startPack,
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
+import { sentApps, type Post } from "../../../packages/project-core/posts";
+import { coverTile, dayText, defaultPostTime, exportChoices, lengthText, senderFor, sizeText, stageBox, type Channel, type ExportChoice } from "../../../packages/project-core/posting";
 import { PageEditor, PageNotices, usePopup, useSaved, type DocKind, type MenuItem } from "./page-blocks";
-import { usePublishing, SendCard, PostedCard, ReviewDialog, sentBadge, type ReviewView } from "./publish-review";
-import type { Post } from "../../../packages/project-core/posts";
-import "./publish-pack.css";
+import { usePublishing, ReviewDialog, sentBadge, whenText, type ReviewView } from "./publish-review";
 import { AppIcon } from "./app-logos";
+import "./publish-pack.css";
+import "./post-tab.css";
 
 /* ---------- The pack document ---------- */
 
@@ -29,19 +30,32 @@ export function usePack(projectId: string) {
   return { ...d, pack: d.doc };
 }
 
+/** Channels from Settings → Posting, reloaded when the window comes back into focus. */
+function useChannels() {
+  const [channels, setChannels] = useState<Channel[]>([]);
+  useEffect(() => {
+    const load = () => void window.nami.call("postingRead").then((r: { channels: Channel[] }) => setChannels(r.channels)).catch(() => {});
+    load();
+    window.addEventListener("focus", load);
+    window.addEventListener("namicut:posting", load);
+    return () => { window.removeEventListener("focus", load); window.removeEventListener("namicut:posting", load); };
+  }, []);
+  return channels;
+}
+
 /* ---------- Small pieces ---------- */
 
-const time = (us: number) => `${Math.floor(us / 6e7)}:${String(Math.floor(us / 1e6) % 60).padStart(2, "0")}`;
-const size = (n = 0) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.ceil(n / 1000)} KB`);
-const fileName = (r: ExportRecord) => r.path.split("/").at(-1) || r.path;
-const isVideo = (r: ExportRecord) => !r.kind || r.kind === "video";
 const coverURL = (projectId: string, path: string) => `nami-media://publish/${projectId}/${encodeURIComponent(path.slice("publish-files/".length))}`;
+const Chev = ({ className = "post-chev" }: { className?: string }) => (
+  <svg className={className} width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
+);
+const Plus = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>;
+const More = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>;
+const Star = () => <svg className="post-star" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" /></svg>;
+const Cross = () => <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>;
 
 function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }) {
-  return (
-    <button role="switch" aria-checked={on} aria-label={label} className={`pack-switch ${on ? "on" : ""}`}
-      onClick={(e) => { e.stopPropagation(); onChange(!on); }} />
-  );
+  return <button role="switch" aria-checked={on} aria-label={label} className={`post-switch ${on ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); onChange(!on); }} />;
 }
 
 /** A textarea that grows with its text. */
@@ -51,112 +65,154 @@ function Area({ value, minRows = 1, ...rest }: React.TextareaHTMLAttributes<HTML
     const el = ref.current;
     if (!el) return;
     el.style.height = "0";
-    el.style.height = Math.max(el.scrollHeight + 2, minRows * 20 + 16) + "px";
+    el.style.height = Math.max(el.scrollHeight + 2, minRows * 19 + 20) + "px";
   }, [value]);
   return <textarea ref={ref} rows={minRows} value={value} {...rest} />;
 }
 
-/** The app's main text, with a footer row: an action on the left, the character count on the right. */
-function Text({ value, max, label, rows = 3, onChange, footer }: { value: string; max: number; label: string; rows?: number; onChange: (v: string) => void; footer?: React.ReactNode }) {
+/** A menu under (or above) its button, as wide as its longest row. */
+function useMenu() {
+  const [open, setOpen] = useState(false);
+  const ref = usePopup(open, () => setOpen(false));
+  return { open, setOpen, ref, toggle: () => setOpen(!open), close: () => setOpen(false) };
+}
+
+/* ---------- Left column: the video, the export select, the covers ---------- */
+
+function Stage({ src, width, height }: { src: string | null; width: number; height: number }) {
+  const box = stageBox(width, height);
+  const ref = useRef<HTMLVideoElement>(null);
+  const bar = useRef<HTMLSpanElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  const [length, setLength] = useState(0);
+  useEffect(() => { setPlaying(false); setTime(0); setLength(0); }, [src]);
+  const seek = (e: React.PointerEvent) => {
+    const v = ref.current, b = bar.current;
+    if (!v || !b || !length) return;
+    const at = (x: number) => { const r = b.getBoundingClientRect(); v.currentTime = Math.max(0, Math.min(1, (x - r.left) / r.width)) * length; };
+    at(e.clientX);
+    const move = (m: PointerEvent) => at(m.clientX);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const clock = (s: number) => lengthText(s * 1e6);
+  const share = length ? (time / length) * 100 : 0;
   return (
-    <div className="pack-field">
-      <label className="pack-field-label">
-        <span>{label}</span>
-        <Area value={value} maxLength={max} minRows={rows} onChange={(e) => onChange(e.target.value)} />
-      </label>
-      <div className="pack-field-foot">
-        {footer}
-        <small className={value.length > max * 0.95 ? "warn" : ""}>{value.length} / {max}</small>
-      </div>
+    <div className="post-stage" style={{ width: box.width, height: box.height }}>
+      {src ? (
+        <>
+          <video ref={ref} src={src} style={{ width: box.videoWidth, height: box.videoHeight }} preload="metadata" playsInline
+            onLoadedMetadata={(e) => setLength(e.currentTarget.duration || 0)} onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+            onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={() => (playing ? ref.current?.pause() : void ref.current?.play())} />
+          <div className="post-player">
+            <button aria-label={playing ? "Pause" : "Play"} onClick={() => (playing ? ref.current?.pause() : void ref.current?.play())}>
+              {playing
+                ? <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1" /><rect x="14" y="4.5" width="4" height="15" rx="1" /></svg>
+                : <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>}
+            </button>
+            <span className="post-tc">{clock(time)} / {clock(length)}</span>
+            <span className="post-bar" ref={bar} onPointerDown={seek}><i style={{ width: `${share}%` }} /><b style={{ left: `${share}%` }} /></span>
+          </div>
+        </>
+      ) : (
+        <svg className="post-stage-empty" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M4 15v4h16v-4" /></svg>
+      )}
     </div>
   );
 }
 
-/* ---------- Sections ---------- */
+const choiceText = (c: ExportChoice) => c.video ? `${c.name} · ${lengthText(c.record.duration)} · ${dayText(c.record.createdAt)}` : c.name;
 
-function VideoPicker({ pack, delivery, edit, previewURL }: { pack: Pack; delivery: DeliveryManifest; edit: (ops: PackOp[]) => void; previewURL: (r: ExportRecord) => string }) {
-  const [open, setOpen] = useState(false);
-  const ref = usePopup(open, () => setOpen(false));
-  const videos = delivery.exports.filter(isVideo);
-  const sorted = [...videos].sort((a, b) => (a.id === delivery.finalExportId ? -1 : b.id === delivery.finalExportId ? 1 : b.createdAt.localeCompare(a.createdAt)));
-  const chosen = videos.find((r) => r.id === pack.videoExportId);
-  const row = (r: ExportRecord) => (
-    <>
-      <video className={`pack-thumb ${r.width >= r.height ? "wide" : ""}`} src={previewURL(r) + "#t=0.5"} preload="metadata" muted />
-      <span className="pack-video-text">
-        <b>{fileName(r)}</b>
-        <small>{r.id === delivery.finalExportId ? "Final · " : ""}{r.width} × {r.height} · {time(r.duration)}{r.bytes ? ` · ${size(r.bytes)}` : ""}</small>
-      </span>
-    </>
+function ExportRow({ choices, chosen, busy, canExport, onPick, onExport, onMarkFinal, act }: {
+  choices: ExportChoice[]; chosen: ExportChoice | undefined; busy: boolean; canExport: boolean;
+  onPick: (id: string) => void; onExport: () => void; onMarkFinal: (id: string) => Promise<void>; act: (fn: () => Promise<unknown>) => Promise<void>;
+}) {
+  const list = useMenu();
+  const more = useMenu();
+  const reveal = (r: ExportRecord) => void act(() => window.nami.call("revealExport", { id: r.id }));
+  const videos = choices.filter((c) => c.video), others = choices.filter((c) => !c.video);
+  const row = (c: ExportChoice) => (
+    <button key={c.record.id} role="option" aria-selected={c === chosen} className="post-export-option"
+      onClick={() => { list.close(); c.video ? onPick(c.record.id) : reveal(c.record); }}>
+      <span className="post-export-star">{c.final && <Star />}</span>
+      <span>{c.name}</span>
+      <span className="post-muted">{sizeText(c.record.bytes)}</span>
+      <span className="post-muted">{lengthText(c.record.duration)}</span>
+      <span className="post-muted">{dayText(c.record.createdAt)}</span>
+    </button>
   );
   return (
-    <section className="pack-sec">
-      <div className="pack-sec-h"><h3>Video</h3><small>from Exports</small></div>
-      <div className="pack-menu-wrap" ref={ref}>
-        <button className="pack-video" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)} disabled={!videos.length}>
-          {chosen ? row(chosen) : <span className="pack-video-text"><b className="placeholder">{videos.length ? "Choose a video" : "No video exports yet"}</b><small>{videos.length ? `${videos.length} in Exports` : "Export the video first, then pick it here."}</small></span>}
-          <span className="pack-caret" aria-hidden="true" />
+    <div className="post-export-row">
+      <div className="post-menu-wrap" ref={list.ref}>
+        <button className="post-select" aria-haspopup="listbox" aria-expanded={list.open} disabled={!choices.length} onClick={list.toggle}>
+          {chosen?.final && <Star />}{chosen ? choiceText(chosen) : "No exports"}<Chev />
         </button>
-        {open && (
-          <div className="page-popup pack-video-menu" role="listbox">
-            {sorted.map((r) => (
-              <button key={r.id} role="option" aria-selected={r.id === pack.videoExportId} className="pack-video-option" onClick={() => { edit([{ op: "video", exportId: r.id }]); setOpen(false); }}>
-                {row(r)}{r.id === pack.videoExportId && <span className="page-menu-key">✓</span>}
-              </button>
-            ))}
-            {pack.videoExportId && <><hr /><button onClick={() => { edit([{ op: "video", exportId: null }]); setOpen(false); }}><span>No video</span></button></>}
+        {list.open && (
+          <div className="post-menu post-export-menu" role="listbox">
+            {videos.map(row)}
+            {others.length > 0 && videos.length > 0 && <hr />}
+            {others.map(row)}
           </div>
         )}
       </div>
-    </section>
+      <div className="post-menu-wrap" ref={more.ref}>
+        <button className="post-icon-button" aria-label="Export actions" aria-haspopup="menu" aria-expanded={more.open} disabled={!chosen} onClick={more.toggle}><More /></button>
+        {more.open && chosen && (
+          <div className="post-menu" role="menu">
+            <button role="menuitem" onClick={() => { more.close(); reveal(chosen.record); }}>Show file</button>
+            <button role="menuitem" onClick={() => { more.close(); void act(() => window.nami.call("fileAction", { action: "copy", path: chosen.record.path })); }}>Copy path</button>
+            <button role="menuitem" onClick={() => { more.close(); void act(() => window.nami.call("copyExport", { id: chosen.record.id, final: chosen.final })); }}>Save copy…</button>
+            {!chosen.final && <button role="menuitem" disabled={busy} onClick={() => { more.close(); void act(() => onMarkFinal(chosen.record.id)); }}>Set final</button>}
+          </div>
+        )}
+      </div>
+      <button className="post-button" disabled={busy || !canExport} onClick={onExport}>New export</button>
+    </div>
   );
 }
 
-function Covers({ pack, projectId, video, vertical, edit, replace, setError, previewURL }: {
-  pack: Pack; projectId: string; video: ExportRecord | undefined; vertical: boolean;
-  edit: (ops: PackOp[]) => void; replace: (p: Pack) => void; setError: (s: string) => void; previewURL: (r: ExportRecord) => string;
+function Covers({ pack, projectId, tile, video, videoSrc, edit, replace, setError }: {
+  pack: Pack; projectId: string; tile: { width: number; height: number }; video: ExportRecord | undefined; videoSrc: string | null;
+  edit: (ops: PackOp[]) => void; replace: (p: Pack) => void; setError: (s: string) => void;
 }) {
-  const [menu, setMenu] = useState(false);
+  const menu = useMenu();
   const [frame, setFrame] = useState(false);
-  const ref = usePopup(menu, () => setMenu(false));
   const add = (path: string) => { try { replace(addCover(pack, path)); } catch (e) { setError(String(e).replace(/^Error: /, "")); } };
+  const size = { width: tile.width, height: tile.height };
   return (
-    <section className="pack-sec">
-      <div className="pack-sec-h"><h3>Cover</h3><small>Pick one. YouTube can test all three.</small></div>
-      <div className={`pack-covers ${vertical ? "tall" : "wide"}`}>
+    <section className="post-sec">
+      <h3>Cover</h3>
+      <div className="post-covers">
         {pack.covers.map((c, i) => (
-          <div key={c.id} className={`pack-cover ${c.picked ? "on" : ""}`}>
-            <button className="pack-cover-pick" aria-label={`Use cover ${LETTERS[i]}`} aria-pressed={c.picked} onClick={() => edit([{ op: "cover.pick", id: c.id }])}>
-              <img src={coverURL(projectId, c.path)} alt={`Cover ${LETTERS[i]}`} />
-              <span className="pack-cover-k">{LETTERS[i]}</span>
+          <div key={c.id} className={`post-cover ${c.picked ? "on" : ""}`} style={size}>
+            <button className="post-cover-pick" aria-label={`Use cover ${LETTERS[i]}`} aria-pressed={c.picked} onClick={() => edit([{ op: "cover.pick", id: c.id }])}>
+              <img src={coverURL(projectId, c.path)} alt="" draggable={false} />
             </button>
-            <button className="pack-x" aria-label={`Remove cover ${LETTERS[i]}`} title="Remove" onClick={() => edit([{ op: "cover.remove", id: c.id }])}>×</button>
+            <span className="post-letter">{LETTERS[i]}</span>
+            <button className="post-cover-x" aria-label={`Remove cover ${LETTERS[i]}`} onClick={() => edit([{ op: "cover.remove", id: c.id }])}><Cross /></button>
           </div>
         ))}
         {pack.covers.length < 3 && (
-          <div className="pack-menu-wrap" ref={ref}>
-            <button className="pack-cover-add" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-              <span aria-hidden="true">+</span>Add a cover
-            </button>
-            {menu && (
-              <div className="page-popup pack-add-menu" role="menu">
-                <button role="menuitem" disabled={!video} onClick={() => { setMenu(false); setFrame(true); }}><span>Frame from the video…</span></button>
+          <div className="post-menu-wrap" ref={menu.ref}>
+            <button className="post-cover-add" style={size} aria-label="Add a cover" aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle}><Plus /></button>
+            {menu.open && (
+              <div className="post-menu" role="menu">
+                <button role="menuitem" disabled={!video} onClick={() => { menu.close(); setFrame(true); }}>Frame from the video…</button>
                 <button role="menuitem" onClick={async () => {
-                  setMenu(false);
+                  menu.close();
                   const f = await window.nami.call("packCoverFile", { projectId }).catch((e: unknown) => { setError(String(e)); return null; });
                   if (f) add(f.path);
-                }}><span>Choose an image…</span></button>
-                <button role="menuitem" onClick={() => {
-                  setMenu(false);
-                  void navigator.clipboard?.writeText("Make 3 cover options for this video and add them to the NamiCut Publishing pack.");
-                }}><span className="pack-menu-two"><span>Ask your agent</span><small>Copies a prompt to paste in your chat</small></span></button>
+                }}>Choose an image…</button>
+                <button role="menuitem" onClick={() => { menu.close(); void navigator.clipboard?.writeText("Make 3 cover options for this video and add them to the NamiCut Publishing pack."); }}>Copy a prompt for your agent</button>
               </div>
             )}
           </div>
         )}
       </div>
-      {frame && video && (
-        <FrameDialog video={video} src={previewURL(video)} onClose={() => setFrame(false)} onPick={async (t) => {
+      {frame && video && videoSrc && (
+        <FrameDialog video={video} src={videoSrc} onClose={() => setFrame(false)} onPick={async (t) => {
           const f = await window.nami.call("packCoverFrame", { projectId, exportId: video.id, time: t }).catch((e: unknown) => { setError(String(e)); return null; });
           if (f) add(f.path);
           setFrame(false);
@@ -177,10 +233,9 @@ function FrameDialog({ video, src, onClose, onPick }: { video: ExportRecord; src
   return (
     <div className="modal-backdrop pack-frame-backdrop" onClick={onClose}>
       <div className="pack-frame-dialog" role="dialog" aria-label="Pick a frame for the cover" onClick={(e) => e.stopPropagation()}>
-        <header><h2>Pick a frame</h2><small>{fileName(video)}</small></header>
+        <header><h2>Pick a frame</h2></header>
         <video ref={ref} src={src} controls preload="auto" className={video.height > video.width ? "tall" : ""} />
         <footer>
-          <span className="home-muted">Pause on the frame you want.</span>
           <button onClick={onClose}>Cancel</button>
           <button className="home-primary" disabled={busy} onClick={async () => { setBusy(true); await onPick(ref.current?.currentTime ?? 0); }}>{busy ? "Saving…" : "Use this frame"}</button>
         </footer>
@@ -189,20 +244,23 @@ function FrameDialog({ video, src, onClose, onPick }: { video: ExportRecord; src
   );
 }
 
+/* ---------- Right column: titles, posts, notes ---------- */
+
 function Titles({ pack, edit }: { pack: Pack; edit: (ops: PackOp[]) => void }) {
   return (
-    <section className="pack-sec">
-      <div className="pack-sec-h"><h3>Titles</h3><small>Up to 3</small></div>
+    <section className="post-sec">
+      <h3>Title</h3>
       {pack.titles.map((t, i) => (
-        <div className="pack-title" key={t.id}>
-          <b>{LETTERS[i]}</b>
-          <input value={t.text} maxLength={100} placeholder={i ? "Another title to test" : "Title"} aria-label={`Title ${LETTERS[i]}`}
-            onChange={(e) => edit([{ op: "title.set", id: t.id, text: e.target.value }])} />
-          <small>{t.text.length} / 100</small>
-          <button className="pack-x" aria-label={`Remove title ${LETTERS[i]}`} title="Remove" onClick={() => edit([{ op: "title.remove", id: t.id }])}>×</button>
+        <div className="post-title" key={t.id}>
+          <span className="post-letter">{LETTERS[i]}</span>
+          <span className="post-title-field">
+            <input className="post-field" value={t.text} maxLength={100} aria-label={`Title ${LETTERS[i]}`}
+              onChange={(e) => edit([{ op: "title.set", id: t.id, text: e.target.value }])} />
+            <button className="post-title-x" aria-label={`Remove title ${LETTERS[i]}`} onClick={() => edit([{ op: "title.remove", id: t.id }])}><Cross /></button>
+          </span>
         </div>
       ))}
-      {pack.titles.length < 3 && <button className="pack-add-line" onClick={() => edit([{ op: "title.set", text: "" }])}>+ Add title</button>}
+      {pack.titles.length < 3 && <button className="post-text-button post-add-title" onClick={() => edit([{ op: "title.set", text: "" }])}><Plus />Add title</button>}
     </section>
   );
 }
@@ -210,112 +268,115 @@ function Titles({ pack, edit }: { pack: Pack; edit: (ops: PackOp[]) => void }) {
 function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: (ops: PackOp[]) => void }) {
   const rules = APP_RULES[a.app];
   const set = (v: Partial<PackApp>) => edit([{ op: "app.set", app: a.app, ...v } as PackOp]);
-  const side = !!rules.privacy || a.app === "youtube" || a.app === "pinterest" || a.app === "tiktok";
+  const near = a.text.length > rules.text * 0.9;
   return (
-    <div className={`pack-app-body ${side ? "" : "single"}`}>
-      <div className="pack-app-main">
-        {rules.title && (
-          <label className="pack-field">
-            <span>Title</span>
-            <select value={a.titleId ?? ""} onChange={(e) => set({ titleId: e.target.value || (null as any) })}>
-              <option value="">No title</option>
-              {pack.titles.map((t, i) => <option key={t.id} value={t.id}>{LETTERS[i]} · {t.text || "(empty)"}</option>)}
-            </select>
-          </label>
-        )}
-        <Text label={rules.field} max={rules.text} rows={a.app === "youtube" ? 5 : 3} value={a.text} onChange={(text) => set({ text })}
-          footer={<button className="pack-remove-app" onClick={() => edit([{ op: "app.remove", app: a.app }])}>Remove {rules.label}</button>} />
-      </div>
-      {side && (
-        <div className="pack-app-side">
-          {rules.privacy && (
-            <label className="pack-field">
-              <span>Privacy</span>
-              <select value={a.privacy ?? rules.privacy[0]} onChange={(e) => set({ privacy: e.target.value })}>
-                {rules.privacy.map((p) => <option key={p}>{p}</option>)}
-              </select>
-            </label>
-          )}
-          {a.app === "youtube" && (
-            <label className="pack-field">
-              <span>Tags</span>
-              <Area value={a.extra?.tags ?? ""} maxLength={500} placeholder="claude, email marketing" onChange={(e) => set({ extra: { ...a.extra, tags: e.target.value.replace(/\n/g, " ") } })} />
-            </label>
-          )}
-          {a.app === "pinterest" && (
-            <label className="pack-field">
-              <span>Link</span>
-              <input value={a.extra?.link ?? ""} maxLength={2000} placeholder="https://…" onChange={(e) => set({ extra: { ...a.extra, link: e.target.value } })} />
-            </label>
-          )}
-          {COMMENT_MAX[a.app] && (
-            <label className="pack-field">
-              <span>First comment</span>
-              <Area value={a.extra?.comment ?? ""} maxLength={COMMENT_MAX[a.app]} placeholder={a.app === "youtube" ? "Comment LIST and I'll send you the guide" : "Posted under it once it's live"} onChange={(e) => set({ extra: { ...a.extra, comment: e.target.value } })} />
-            </label>
-          )}
-          {(a.app === "youtube" || a.app === "tiktok") && (
-            <label className="home-check pack-check">
-              <input type="checkbox" checked={!!a.aiLabel} onChange={(e) => set({ aiLabel: e.target.checked })} /> Made with AI
-            </label>
-          )}
-        </div>
+    <div className="post-acc-body">
+      {rules.title && (
+        <>
+          <span className="post-acc-label">Title</span>
+          <div className="post-seg" role="radiogroup" aria-label="Title">
+            {pack.titles.map((t, i) => (
+              <button key={t.id} role="radio" aria-checked={a.titleId === t.id} className={a.titleId === t.id ? "on" : ""} onClick={() => set({ titleId: t.id })}>{LETTERS[i]}</button>
+            ))}
+            <button role="radio" aria-checked={!a.titleId} className={!a.titleId ? "on" : ""} onClick={() => set({ titleId: null as any })}>None</button>
+          </div>
+        </>
       )}
+      <span className="post-acc-label">{rules.field}</span>
+      <div className="post-acc-text">
+        <Area className="post-field" value={a.text} maxLength={rules.text} minRows={3} aria-label={rules.field} onChange={(e) => set({ text: e.target.value })} />
+        {near && <small className="post-count">{a.text.length} / {rules.text}</small>}
+      </div>
+      {a.app === "youtube" && (
+        <>
+          <span className="post-acc-label">Tags</span>
+          <input className="post-field" value={a.extra?.tags ?? ""} maxLength={500} aria-label="Tags" onChange={(e) => set({ extra: { ...a.extra, tags: e.target.value } })} />
+        </>
+      )}
+      {a.app === "pinterest" && (
+        <>
+          <span className="post-acc-label">Link</span>
+          <input className="post-field" value={a.extra?.link ?? ""} maxLength={2000} aria-label="Link" onChange={(e) => set({ extra: { ...a.extra, link: e.target.value } })} />
+        </>
+      )}
+      {COMMENT_MAX[a.app] && (
+        <>
+          <span className="post-acc-label">First comment</span>
+          <input className="post-field" value={a.extra?.comment ?? ""} maxLength={COMMENT_MAX[a.app]} aria-label="First comment" onChange={(e) => set({ extra: { ...a.extra, comment: e.target.value } })} />
+        </>
+      )}
+      {rules.privacy && (
+        <>
+          <span className="post-acc-label">Privacy</span>
+          <div><select className="post-select-native" value={a.privacy ?? rules.privacy[0]} aria-label="Privacy" onChange={(e) => set({ privacy: e.target.value })}>
+            {rules.privacy.map((p) => <option key={p}>{p}</option>)}
+          </select></div>
+        </>
+      )}
+      {(a.app === "youtube" || a.app === "tiktok") && (
+        <>
+          <span className="post-acc-label">Made with AI</span>
+          <div><Switch on={!!a.aiLabel} label="Made with AI" onChange={(aiLabel) => set({ aiLabel })} /></div>
+        </>
+      )}
+      <span />
+      <div><button className="post-text-button post-remove-app" onClick={() => edit([{ op: "app.remove", app: a.app }])}>Remove {rules.label}</button></div>
     </div>
   );
 }
 
-function Apps({ pack, vertical, edit, posts }: { pack: Pack; vertical: boolean; edit: (ops: PackOp[]) => void; posts: Post[] }) {
-  const [open, setOpen] = useState<PageApp | null>(pack.apps[0]?.app ?? null);
-  const [adding, setAdding] = useState(false);
-  const ref = usePopup(adding, () => setAdding(false));
+function Posts({ pack, channels, posts, edit }: { pack: Pack; channels: Channel[]; posts: Post[]; edit: (ops: PackOp[]) => void }) {
+  const [open, setOpen] = useState<PageApp | null>(null);
+  const add = useMenu();
   const rest = PAGE_APPS.filter((x) => !pack.apps.some((a) => a.app === x));
   return (
-    <section className="pack-sec">
-      <div className="pack-sec-h"><h3>Apps</h3><small>One caption each. Click a row to edit.</small></div>
-      <div className="pack-apps">
-        {pack.apps.map((a) => {
-          const title = pack.titles.find((t) => t.id === a.titleId);
-          const preview = [title && `Title ${LETTERS[pack.titles.indexOf(title)]}`, a.text.split("\n").find((l) => l.trim())].filter(Boolean).join(" · ");
-          const isOpen = open === a.app;
-          return (
-            <div key={a.app} className={`pack-app ${a.on ? "" : "off"} ${isOpen ? "open" : ""}`}>
-              <div className="pack-app-row" role="button" tabIndex={0} aria-expanded={isOpen}
-                onClick={() => setOpen(isOpen ? null : a.app)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setOpen(isOpen ? null : a.app))}>
-                <AppIcon app={a.app} />
-                <span className="pack-app-name">{appName(a.app, vertical)}</span>
-                <span className="pack-app-preview">{preview || <i>Nothing written yet</i>}</span>
-                <span className="pack-app-count">{sentBadge(posts, pack.videoExportId, a.app) ?? (a.on ? `${a.text.length} / ${APP_RULES[a.app].text}` : "Off")}</span>
-                <Switch on={a.on} label={`Post to ${appName(a.app, vertical)}`} onChange={(on) => edit([{ op: "app.set", app: a.app, on }])} />
+    <section className="post-sec">
+      <h3>Posts</h3>
+      {pack.apps.length > 0 && (
+        <div className="post-acc">
+          {pack.apps.map((a) => {
+            const isOpen = open === a.app;
+            const ch = senderFor(a.app, channels);
+            const title = pack.titles.find((t) => t.id === a.titleId)?.text;
+            const preview = a.text.split("\n").find((l) => l.trim()) || title || "";
+            const toggle = () => setOpen(isOpen ? null : a.app);
+            return (
+              <div key={a.app} className={`post-acc-row ${a.on ? "" : "off"} ${isOpen ? "open" : ""}`}>
+                <div className="post-acc-head" role="button" tabIndex={0} aria-expanded={isOpen} onClick={toggle}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle())}>
+                  <Switch on={a.on} label={`Post to ${APP_RULES[a.app].label}`} onChange={(on) => edit([{ op: "app.set", app: a.app, on }])} />
+                  <AppIcon app={a.app} />
+                  <span className="post-acc-name">{APP_RULES[a.app].label}{ch?.handle ? ` · ${ch.handle}` : ""}</span>
+                  {!ch && <span className="post-tag">By hand</span>}
+                  <span className="post-acc-preview">{preview}</span>
+                  {sentBadge(posts, pack.videoExportId, a.app)}
+                  <Chev className="post-acc-chev" />
+                </div>
+                {isOpen && <AppBody a={a} pack={pack} edit={edit} />}
               </div>
-              {isOpen && <AppBody a={a} pack={pack} edit={edit} />}
+            );
+          })}
+        </div>
+      )}
+      {rest.length > 0 && (
+        <div className="post-menu-wrap post-add-app" ref={add.ref}>
+          <button className="post-button" aria-haspopup="menu" aria-expanded={add.open} onClick={add.toggle}><Plus />Add app</button>
+          {add.open && (
+            <div className="post-menu" role="menu">
+              {rest.map((x) => (
+                <button key={x} role="menuitem" onClick={() => { edit([{ op: "app.set", app: x, on: true, text: "" }]); setOpen(x); add.close(); }}>
+                  <AppIcon app={x} />{APP_RULES[x].label}
+                </button>
+              ))}
             </div>
-          );
-        })}
-        {rest.length > 0 && (
-          <div className="pack-menu-wrap pack-add-app-wrap" ref={ref}>
-            <button className="pack-add-app" aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-              <span className="pack-add-plus" aria-hidden="true">+</span>
-              <span className="pack-app-name">Add app</span>
-              <small>{rest.map((x) => APP_RULES[x].label).join(" · ")}</small>
-            </button>
-            {adding && (
-              <div className="page-popup pack-add-menu up" role="menu">
-                {rest.map((x) => (
-                  <button key={x} role="menuitem" onClick={() => { edit([{ op: "app.set", app: x, on: true, text: "" }]); setOpen(x); setAdding(false); }}>
-                    <span className="pack-menu-app"><AppIcon app={x} />{appName(x, vertical)}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
-function More({ doc, pack }: { doc: PackDoc; pack: Pack }) {
+function Notes({ doc, pack }: { doc: PackDoc; pack: Pack }) {
   const blocksDoc = {
     page: { schemaVersion: 1 as const, version: 0, updatedAt: "", madeFor: [], blocks: pack.blocks },
     // Block edits work the same in the pack; a change worked out from the latest blocks reads them from the latest pack.
@@ -340,37 +401,139 @@ function More({ doc, pack }: { doc: PackDoc; pack: Pack }) {
       </span>
     ) : null;
   return (
-    <section className="pack-sec">
-      <div className="pack-sec-h"><h3>More</h3><small>Any blocks. Only sent with the apps you tag it to.</small></div>
-      <div className="pack-more-box">
-        <PageEditor doc={blocksDoc} starters={false} extraMenu={menu} badge={badge}
-          emptyHint={<p className="home-muted page-agent-hint">A pinned comment, hashtags to reuse, notes for your agent…</p>} />
+    <section className="post-sec">
+      <h3>Notes</h3>
+      <div className="post-notes">
+        <PageEditor doc={blocksDoc} starters={false} extraMenu={menu} badge={badge} />
       </div>
     </section>
   );
 }
 
+/* ---------- Send bar: the apps that go, when, and Post ---------- */
+
+const pad = (n: number) => String(n).padStart(2, "0");
+function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Date) => void; onClose: () => void }) {
+  const [month, setMonth] = useState(new Date(start.getFullYear(), start.getMonth(), 1));
+  const [day, setDay] = useState(new Date(start.getFullYear(), start.getMonth(), start.getDate()));
+  const [time, setTime] = useState(`${pad(start.getHours())}:${pad(start.getMinutes())}`);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const lead = (month.getDay() + 6) % 7;
+  const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const [h, m] = time.split(":").map(Number);
+  const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h || 0, m || 0);
+  const ok = Number.isFinite(at.getTime()) && at.getTime() > Date.now() + 60_000;
+  return (
+    <div className="post-pop" role="dialog" aria-label="Schedule">
+      <div className="post-pop-head">
+        <button className="post-pop-nav" aria-label="Previous month" disabled={month <= new Date(today.getFullYear(), today.getMonth(), 1)} onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg>
+        </button>
+        <span>{month.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</span>
+        <button className="post-pop-nav" aria-label="Next month" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg>
+        </button>
+      </div>
+      <div className="post-cal">
+        {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <span key={i}>{d}</span>)}
+        {Array.from({ length: lead }, (_, i) => <i key={`e${i}`} />)}
+        {Array.from({ length: days }, (_, i) => {
+          const d = new Date(month.getFullYear(), month.getMonth(), i + 1);
+          const on = d.getTime() === day.getTime();
+          return <button key={i} className={on ? "on" : ""} disabled={d < today} aria-pressed={on} onClick={() => setDay(d)}>{i + 1}</button>;
+        })}
+      </div>
+      <div className="post-pop-foot">
+        <input className="post-field post-time" type="time" value={time} aria-label="Time" onChange={(e) => setTime(e.target.value)} />
+        <button className="post-button home-primary" disabled={!ok} onClick={() => { onSet(at); onClose(); }}>Set</button>
+      </div>
+    </div>
+  );
+}
+
+function SendBar({ pack, project, posts, busy, waiting, onShow, onCopy, setError }: {
+  pack: Pack; project: { id: string; name?: string }; posts: Post[]; busy: boolean; waiting: ReviewView | undefined;
+  onShow: (id: string) => void; onCopy: (how: "copy" | "save") => void; setError: (s: string) => void;
+}) {
+  const [when, setWhen] = useState<Date | null>(null);
+  const [sending, setSending] = useState(false);
+  const whenMenu = useMenu();
+  const [scheduling, setScheduling] = useState(false);
+  const popRef = usePopup(scheduling, () => setScheduling(false));
+  const copy = useMenu();
+  const on = pack.apps.filter((a) => a.on);
+  const sent = sentApps(posts, pack.videoExportId);
+  const again = on.length > 0 && on.every((a) => sent.has(a.app));
+  const late = !!when && when.getTime() < Date.now() + 60_000;
+  const post = async () => {
+    if (waiting?.requestedBy === "agent") return onShow(waiting.id);
+    setSending(true);
+    try {
+      const out: ReviewView[] = await window.nami.call("postSend", { projectId: project.id, when: when?.toISOString() ?? null, again });
+      const byHand = out.find((r) => r.senderKind === "manual");
+      if (byHand) onShow(byHand.id);
+      setWhen(null);
+    } catch (e) {
+      setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, ""));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div className="post-sendbar">
+      <span className="post-send-apps">{on.map((a) => <AppIcon key={a.app} app={a.app} title={APP_RULES[a.app].label} />)}</span>
+      <div className="post-menu-wrap" ref={copy.ref}>
+        <button className="post-icon-button" aria-label="Copy the text" aria-haspopup="menu" aria-expanded={copy.open} onClick={copy.toggle}><More /></button>
+        {copy.open && (
+          <div className="post-menu up right" role="menu">
+            <button role="menuitem" onClick={() => { copy.close(); onCopy("copy"); }}>Copy all text</button>
+            <button role="menuitem" onClick={() => { copy.close(); onCopy("save"); }}>Save text file…</button>
+          </div>
+        )}
+      </div>
+      <div className="post-menu-wrap" ref={(el) => { (whenMenu.ref as React.MutableRefObject<HTMLDivElement | null>).current = el; (popRef as React.MutableRefObject<HTMLDivElement | null>).current = el; }}>
+        <button className={`post-select ${late ? "warn" : ""}`} aria-haspopup="menu" aria-expanded={whenMenu.open} onClick={() => { setScheduling(false); whenMenu.toggle(); }}>
+          {when ? whenText(when.toISOString()) : "Now"}<Chev />
+        </button>
+        {whenMenu.open && (
+          <div className="post-menu up right" role="menu">
+            <button role="menuitemradio" aria-checked={!when} onClick={() => { setWhen(null); whenMenu.close(); }}><span className="post-check">{!when && "✓"}</span>Now</button>
+            <button role="menuitemradio" aria-checked={!!when} onClick={() => { whenMenu.close(); setScheduling(true); }}><span className="post-check">{when && "✓"}</span>Schedule…</button>
+          </div>
+        )}
+        {scheduling && <SchedulePopover start={when ?? defaultPostTime()} onSet={setWhen} onClose={() => setScheduling(false)} />}
+      </div>
+      <button className="post-button home-primary post-go" disabled={busy || sending || !pack.videoExportId || !on.length || late} onClick={() => void post()}>
+        {sending ? "Posting…" : again ? "Post again" : "Post"}
+      </button>
+    </div>
+  );
+}
+
 /* ---------- The tab ---------- */
 
-export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, onChecklist, previewURL }: {
+export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewURL, onExport, onMarkFinal }: {
   doc: PackDoc;
-  project: { id: string; canvas: { width: number; height: number } };
+  project: { id: string; name?: string; canvas: { width: number; height: number }; clips: unknown[] };
   delivery: DeliveryManifest;
-  draft: PublishDraft;
   madeFor: PageApp[];
   busy: boolean;
-  onChecklist: (list: string[]) => void;
   previewURL: (r: ExportRecord) => string;
+  onExport: () => void;
+  onMarkFinal: (id: string) => Promise<void>;
 }) {
   const pack = doc.pack;
-  const [copyMenu, setCopyMenu] = useState(false);
-  const copyRef = usePopup(copyMenu, () => setCopyMenu(false));
-  const video = delivery.exports.find((r) => r.id === pack?.videoExportId && isVideo(r));
-  const vertical = video ? video.height > video.width : project.canvas.height > project.canvas.width;
-  const final = delivery.finalExportId && delivery.exports.some((r) => r.id === delivery.finalExportId) ? delivery.finalExportId : delivery.exports.filter(isVideo).at(-1)?.id ?? null;
-  const text = () => (pack ? packText(pack, { video: video && fileName(video), vertical }) : "");
-  const act = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { doc.setError(String(e).replace(/^Error: /, "")); } };
+  const choices = exportChoices(delivery);
+  const final = choices.find((c) => c.final && c.video) ?? choices.find((c) => c.video);
+  const act = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { doc.setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, "")); } };
   const empty = !pack || isEmptyPack(pack);
+  // The video on the left: the pack's video, or (before the pack starts) the Final one.
+  const [looking, setLooking] = useState<string | null>(null);
+  useEffect(() => setLooking(null), [project.id]);
+  const chosen = choices.find((c) => c.video && c.record.id === (empty ? looking : pack?.videoExportId)) ?? (empty ? final : undefined);
+  const video = chosen?.record;
+  const shape = video ? { width: video.width, height: video.height } : project.canvas;
+  const channels = useChannels();
   // Sending: posts and reviews for this video. A review an agent asks for opens by itself.
   const publishing = usePublishing(project.id);
   const [showing, setShowing] = useState<string | null>(null);
@@ -381,86 +544,53 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
   }, [publishing.reviews]);
   const shown = publishing.reviews.find((r) => r.id === showing);
   const waiting = publishing.reviews.find((r) => r.status === "waiting");
-  const startReview = (sender: string, when: string | null, extra: { apps?: PageApp[]; again?: boolean } = {}) => act(async () => {
-    const r: ReviewView = await window.nami.call("reviewOpen", { projectId: project.id, sender, when, ...extra });
-    seen.current.add(r.id);
-    setShowing(r.id);
+  const vertical = shape.height > shape.width;
+  const again = (extra: { apps?: PageApp[]; again?: boolean }, r: ReviewView) => act(async () => {
+    const next: ReviewView = await window.nami.call("reviewOpen", { projectId: project.id, sender: r.senderId ?? r.senderKind, when: r.when, ...extra });
+    seen.current.add(next.id);
+    setShowing(next.id);
   });
+  const copyText = (how: "copy" | "save") => {
+    if (!pack) return;
+    const text = packText(pack, { vertical });
+    void act(() => window.nami.call(how === "copy" ? "copyPublish" : "exportPublish", { text }));
+  };
   return (
-    <section className="project-publish">
-      <div className="home-section-heading">
-        <div>
-          <h2>Publishing pack</h2>
-          {!empty && <p className="home-muted">Your agent can fill this. Edit anything before it's sent.</p>}
-        </div>
-        {!empty && (
-          <div className="pack-menu-wrap" ref={copyRef}>
-            <button className="pack-copy-all" aria-haspopup="menu" aria-expanded={copyMenu} onClick={() => setCopyMenu(!copyMenu)}>Copy all <span className="pack-caret small" aria-hidden="true" /></button>
-            {copyMenu && (
-              <div className="page-popup pack-copy-menu" role="menu">
-                <button role="menuitem" onClick={() => { setCopyMenu(false); void act(() => window.nami.call("copyPublish", { text: text() })); }}><span>Copy publishing text</span></button>
-                <button role="menuitem" onClick={() => { setCopyMenu(false); void act(() => window.nami.call("exportPublish", { text: text() })); }}><span>Save text file…</span></button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+    <section className="post-tab">
       <PageNotices doc={doc} />
-      {pack && pack.version === 0 && !empty && (
-        <p className="pack-note">Your old title, description and caption are shown here as a pack. They're saved as a pack when you change something. The old text stays as it was.</p>
-      )}
-      <div className="publish-grid">
-        <div className="pack-main">
-          {!pack ? (
-            <div className="page-loading">Loading the pack…</div>
-          ) : empty ? (
-            <div className="pack-empty">
-              <span className="pack-empty-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z" /></svg>
-              </span>
-              <h2>Nothing to send yet</h2>
-              <p className="home-muted">Pick a video, then add a cover, titles and a caption for each app. Or ask your agent: “pack it for Shorts, TikTok and Instagram”.</p>
-              <div className="pack-empty-actions">
-                <button className="home-primary" disabled={busy} onClick={() => doc.replace(startPack(final, madeFor))}>Start the pack</button>
-                <button disabled={busy} onClick={() => void act(async () => {
-                  const last: Pack | null = await window.nami.call("lastPack");
-                  if (!last) throw new Error("No other video has a pack yet. Start this one instead.");
-                  doc.replace(shapeFrom(last, final));
-                })}>Copy from last video</button>
-              </div>
+      <div className="post-grid">
+        <div className="post-left">
+          <Stage src={video ? previewURL(video) : null} width={shape.width} height={shape.height} />
+          <ExportRow choices={choices} chosen={chosen} busy={busy} canExport={project.clips.length > 0}
+            onPick={(id) => (empty ? setLooking(id) : doc.edit([{ op: "video", exportId: id }]))}
+            onExport={onExport} onMarkFinal={onMarkFinal} act={act} />
+          {pack && !empty && (
+            <Covers pack={pack} projectId={project.id} tile={coverTile(shape.width, shape.height)} video={video} videoSrc={video ? previewURL(video) : null}
+              edit={doc.edit} replace={doc.replace} setError={doc.setError} />
+          )}
+        </div>
+        <div className="post-right">
+          {!pack ? null : empty ? (
+            <div className="post-start">
+              <button className="post-button home-primary" disabled={busy} onClick={() => doc.replace(startPack(chosen?.record.id ?? null, madeFor))}>Start the pack</button>
+              <button className="post-button" disabled={busy} onClick={() => void act(async () => {
+                const last: Pack | null = await window.nami.call("lastPack");
+                if (!last) throw new Error("No other video has a pack yet. Start this one instead.");
+                doc.replace(shapeFrom(last, chosen?.record.id ?? null));
+              })}>Copy from last video</button>
             </div>
           ) : (
             <>
-              <VideoPicker pack={pack} delivery={delivery} edit={doc.edit} previewURL={previewURL} />
-              <Covers pack={pack} projectId={project.id} video={video} vertical={vertical} edit={doc.edit} replace={doc.replace} setError={doc.setError} previewURL={previewURL} />
               <Titles pack={pack} edit={doc.edit} />
-              <Apps key={project.id} pack={pack} vertical={vertical} edit={doc.edit} posts={publishing.posts} />
-              <More doc={doc} pack={pack} />
+              <Posts key={project.id} pack={pack} channels={channels} posts={publishing.posts} edit={doc.edit} />
+              <Notes doc={doc} pack={pack} />
             </>
           )}
         </div>
-        <div className="pack-side">
-          {pack && !empty && (
-            <>
-              <PostedCard posts={publishing.posts.filter((x) => x.exportId === pack.videoExportId)} vertical={vertical}
-                onRetry={(app) => {
-                  const last = [...publishing.posts].reverse().find((x) => x.app === app);
-                  void startReview(last?.senderId ?? (last?.senderKind === "manual" ? "manual" : "agent"), null, { apps: [app] });
-                }} />
-              <SendCard pack={pack} busy={busy} waiting={waiting} onReview={(sender, when) => (waiting && waiting.requestedBy === "agent" ? setShowing(waiting.id) : void startReview(sender, when))} />
-            </>
-          )}
-          <aside className="project-summary">
-            <h2>Delivery checklist</h2>
-            {["Final video reviewed", "Subtitles checked", "Thumbnail ready", "Description ready"].map((t) => (
-              <label className="home-check" key={t}>
-                <input type="checkbox" disabled={busy} checked={draft.checklist.includes(t)}
-                  onChange={(e) => onChecklist(e.target.checked ? [...draft.checklist, t] : draft.checklist.filter((s) => s !== t))} />
-                {t}
-              </label>
-            ))}
-          </aside>
-        </div>
+        {pack && !empty && (
+          <SendBar pack={pack} project={project} posts={publishing.posts} busy={busy} waiting={waiting}
+            onShow={(id) => { seen.current.add(id); setShowing(id); }} onCopy={copyText} setError={doc.setError} />
+        )}
       </div>
       {shown && pack && (
         <ReviewDialog review={shown} pack={pack} posts={publishing.posts} vertical={vertical} setError={doc.setError}
@@ -468,7 +598,7 @@ export function ProjectPublish({ doc, project, delivery, draft, madeFor, busy, o
           onAgain={() => {
             const r = shown;
             const already = r.skipped.filter((x) => x.reason.startsWith("Already")).map((x) => x.app);
-            void startReview(r.senderId ?? r.senderKind, r.when, r.status === "stale" ? { again: r.again } : { apps: [...r.apps, ...already], again: true });
+            void again(r.status === "stale" ? { again: r.again } : { apps: [...r.apps, ...already], again: true }, r);
           }} />
       )}
     </section>

@@ -386,7 +386,7 @@ export const TOOLS = [
     name: "editor_publish_send",
     description:
       "Ask to send the Publishing pack. NamiCut opens Review and send on the user's screen and returns a reviewId; nothing is approved yet. sender picks who posts: you (\"agent\") or a saved sender by name (Your own API, Webhook, Upload-Post or Blotato; NamiCut posts after approval). apps (optional) limits which apps; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval.",
-    inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { type: "string", description: "\"agent\" (default: you post with your own tools) or the name of a sender the user saved in Settings → Publishing (NamiCut posts it after approval). editor_publish_read lists them." } }),
+    inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { type: "string", description: "\"agent\" (default: you post with your own tools) or the name of a sender the user saved in Settings → Posting (NamiCut posts it after approval). editor_publish_read lists them." } }),
   },
   {
     name: "editor_publish_review_status",

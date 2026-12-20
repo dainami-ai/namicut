@@ -250,7 +250,7 @@ test("Blotato: a stale account id, a missing Page, a refused field and a dropped
   }));
   const r = await deliverProvider({ ...bl, targets: { ...bl.targets, facebook: { account: "1003", label: "fb" } } }, "good-key", payload(null), f, { base: m.base });
   const by = Object.fromEntries(r.posts.map((p) => [p.app, p]));
-  assert.match(by.facebook.error!, /Facebook needs a Page\. Pick one in Settings → Publishing → Blotato\. Nothing was posted/);
+  assert.match(by.facebook.error!, /Facebook needs a Page\. Pick one in Settings → Posting → Blotato\. Nothing was posted/);
   assert.match(by.tiktok.error!, /doesn't know that TikTok account any more/);
   assert.equal(by.youtube.status, "unknown");
   assert.match(by.youtube.error!, /may have posted: check Blotato → Posts/);

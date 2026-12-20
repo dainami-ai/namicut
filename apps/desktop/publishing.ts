@@ -95,7 +95,7 @@ const fingerprint = (s: Sender, key: string) => createHash("sha256").update(JSON
 
 function authHeaders(s: Sender, key: string): Record<string, string> {
   if (s.authKind === "none") return {};
-  if (!key) throw new Error("This sender needs a key. Add it in Settings → Publishing.");
+  if (!key) throw new Error("This sender needs a key. Add it in Settings → Posting.");
   return s.authKind === "bearer" ? { authorization: `Bearer ${key}` } : { [s.headerName!.toLowerCase()]: key };
 }
 /** Reads a reply in the contract shape: { posts: [{ app, status, id?, url?, error? }], statusUrl? }. */
@@ -117,7 +117,7 @@ export function readReply(body: unknown, apps: PageApp[]): { posts: AppResult[];
   return { posts, ...(statusUrl ? { statusUrl } : {}) };
 }
 const plain = (status: number, text: string) =>
-  status === 401 || status === 403 ? "The sender refused the key (sign-in failed). Check the key in Settings → Publishing."
+  status === 401 || status === 403 ? "The sender refused the key (sign-in failed). Check the key in Settings → Posting."
   : status === 404 ? "Nothing answers at that address (404). Check Send to."
   : status === 413 ? "The video is too big for that sender (413)."
   : status === 429 ? "The sender says too many requests (429). Try again in a minute."
@@ -226,7 +226,7 @@ export class SenderStore {
   async get(idOrName: string): Promise<Sender> {
     const all = await this.readAll();
     const s = all.find((x) => x.id === idOrName) ?? all.find((x) => x.name.toLowerCase() === String(idOrName).toLowerCase());
-    if (!s) throw new Error(`No sender called "${idOrName}". Add it in Settings → Publishing.`);
+    if (!s) throw new Error(`No sender called "${idOrName}". Add it in Settings → Posting.`);
     return s;
   }
   /** The key, for sending only. Never returned to the screen or agents. */
@@ -276,7 +276,8 @@ export class SenderStore {
     if (s.authKind === "none") delete secrets[s.id];
     const next = { ...s, ...(pass ? { lastTest: { ok: true, status: pass.status, ms: pass.ms, at: new Date(pass.at).toISOString() } } : before?.lastTest ? { lastTest: before.lastTest } : {}) };
     await this.write(this.secretsFile(), secrets);
-    await this.write(this.file(), { schemaVersion: 1, senders: [...all.filter((x) => x.id !== s.id), next] });
+    // An edited sender keeps its place: the first connection for an app is the one that posts it.
+    await this.write(this.file(), { schemaVersion: 1, senders: before ? all.map((x) => (x.id === s.id ? next : x)) : [...all, next] });
     return { ...next, hasKey: !!secrets[s.id] };
   }
   async remove(id: string) {

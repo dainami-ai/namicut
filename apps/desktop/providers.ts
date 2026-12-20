@@ -75,7 +75,7 @@ export function plainError(kind: ProviderKind, app: PageApp | null, raw: string,
   if (code === "account_reauth_required" || code === "account_permission_denied" || /invalid_grant|reconnect|re-?auth|expired|revoked|unauthori[sz]ed|not authorized|access token|session has expired/i.test(raw))
     return `${who}'s connection in ${p} has expired or was removed. Reconnect it in ${RECONNECT[kind]}, then press Retry.`;
   if (/account \S+ not found/i.test(raw))
-    return `${p} doesn't know that ${who} account any more (its id changes when it's reconnected). Pick it again in Settings → Publishing → ${p}.`;
+    return `${p} doesn't know that ${who} account any more (its id changes when it's reconnected). Pick it again in Settings → Posting → ${p}.`;
   if (code === "monthly_limit_reached" || /monthly limit/i.test(raw)) return `${p} says you've used this month's uploads. Nothing was posted to ${who}.`;
   if (code === "daily_cap_reached" || code === "instagram_publishing_limit_reached" || /daily limit/i.test(raw)) return `${p} says ${who} hit its daily posting limit. Try again tomorrow or schedule it.`;
   return `${p}: ${raw || "it failed but gave no reason"}`;
@@ -83,9 +83,9 @@ export function plainError(kind: ProviderKind, app: PageApp | null, raw: string,
 function httpError(kind: ProviderKind, status: number, body: any, text: string): string {
   const p = PROVIDER_NAME[kind];
   const msg = said(body, text);
-  if (status === 401) return `${p} refused the key. Check it in Settings → Publishing.`;
+  if (status === 401) return `${p} refused the key. Check it in Settings → Posting.`;
   if (status === 403) return `${p} said no (403)${msg ? `: ${msg}` : ""}. API access needs a paid ${p} plan.`;
-  if (status === 404 && body?.error_code === "profile_not_found") return `${p} has no profile with that name any more. Pick one again in Settings → Publishing.`;
+  if (status === 404 && body?.error_code === "profile_not_found") return `${p} has no profile with that name any more. Pick one again in Settings → Posting.`;
   if (status === 429) return msg && /limit/i.test(msg) && !/rate/i.test(msg) ? plainError(kind, null, msg, body?.error_code) : `${p} says too many requests. Try again in a minute.`;
   if (status >= 500) return /not found/i.test(msg) ? plainError(kind, null, msg) : `${p} had an error (${status})${msg ? `: ${msg}` : ""}.`;
   return `${p} refused it (${status})${msg ? `: ${msg}` : ""}.`;
@@ -160,7 +160,7 @@ export const postsComment = (kind: ProviderKind, app: PageApp) => COMMENTS[kind]
 /** Checks each app has what its provider requires. Returns the reason an app can't be sent, or null. */
 export function missing(s: ProviderSender, p: PayloadPost): string | null {
   const t = s.targets[p.app];
-  const where = `Settings → Publishing → ${s.name}`;
+  const where = `Settings → Posting → ${s.name}`;
   if (!t) return `${APP_NAMES[p.app]} isn't set up in ${s.name}. Add it in ${where}.`;
   if (NEEDS_PAGE[p.app]?.required && !t.page) return `${APP_NAMES[p.app]} needs a ${NEEDS_PAGE[p.app]!.what}. Pick one in ${where}.`;
   if (p.app === "youtube" && !p.title?.trim()) return "YouTube needs a title.";
@@ -262,7 +262,7 @@ async function under(file: string | null | undefined, max: number) {
  * Returns one result per app: scheduled, sending (NamiCut keeps asking), live, failed (nothing posted) or unknown (it may have posted).
  */
 export async function deliverProvider(s: ProviderSender, key: string, payload: ReviewPayload, files: { video?: string; cover?: string | null }, opts: Opts = {}): Promise<ProviderSend> {
-  if (!key) throw new Error(`${s.name} has no key. Add it in Settings → Publishing.`);
+  if (!key) throw new Error(`${s.name} has no key. Add it in Settings → Posting.`);
   if (!files.video) throw new Error("The video file is missing");
   const base = opts.base ?? providerBase(s.kind);
   const started = Date.now();
@@ -288,7 +288,7 @@ async function sendUploadPost(s: ProviderSender, key: string, payload: ReviewPay
   try {
     const pr = await call(`${base}/uploadposts/users/${encodeURIComponent(s.profile!)}`, { headers: h }, 15_000);
     if (pr.res.status === 401 || pr.res.status === 404) {
-      const error = (pr.res.status === 401 ? httpError(s.kind, 401, pr.body, pr.text) : `Upload-Post has no profile called "${s.profile}" any more. Pick one again in Settings → Publishing → ${s.name}.`) + " Nothing was posted.";
+      const error = (pr.res.status === 401 ? httpError(s.kind, 401, pr.body, pr.text) : `Upload-Post has no profile called "${s.profile}" any more. Pick one again in Settings → Posting → ${s.name}.`) + " Nothing was posted.";
       for (const p of ready) out.set(p.app, { app: p.app, status: "failed", error });
       return done(pr.res.status, error);
     }
@@ -444,7 +444,7 @@ export async function pollProvider(kind: ProviderKind, key: string, items: { app
 }
 /**
  * When to ask next, from the open records: soon while sending (Blotato asks for ≥10 s), just after a scheduled time,
- * and not at all once every app is live or failed. Gives up after a day; reopening the Publish tab asks again.
+ * and not at all once every app is live or failed. Gives up after a day; reopening the Post tab asks again.
  */
 export function nextCheck(open: { status: PostStatus; scheduledAt?: string }[], age: number, now = Date.now()): number | null {
   if (!open.length || age > 24 * 3600e3) return null;

@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
+import type { Channel } from "../../../packages/project-core/posting";
 import { AppIcon, ServiceLogo } from "./app-logos";
+import { usePopup } from "./page-blocks";
 import "./publishing-settings.css";
+import "./post-tab.css";
 
 type Kind = "custom" | "webhook" | "upload-post" | "blotato";
 type Provider = "upload-post" | "blotato";
@@ -46,64 +49,86 @@ const NEEDS_PAGE: Partial<Record<PageApp, { what: string; required: boolean }>> 
 const ms = (n: number) => (n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(1)} s`);
 const host = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 
-/** Settings → Publishing: how a finished video leaves NamiCut. */
-export function PublishingSettings() {
+/** Settings → Posting: ask before posting, your channels (one app through one connection) and the connections. */
+export function PostingSettings() {
   const [list, setList] = useState<SenderView[]>([]);
+  const [posting, setPosting] = useState<{ askBeforePosting: boolean; channels: Channel[] } | null>(null);
   const [editing, setEditing] = useState<Partial<SenderView> | null>(null);
+  const [adding, setAdding] = useState(false);
+  const addRef = usePopup(adding, () => setAdding(false));
   const [error, setError] = useState("");
-  const load = () => window.nami.call("publishingList").then(setList).catch((e: unknown) => setError(String(e)));
+  const fail = (e: unknown) => setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, ""));
+  const load = () => Promise.all([window.nami.call("publishingList"), window.nami.call("postingRead")])
+    .then(([l, p]) => { setList(l); setPosting(p); window.dispatchEvent(new Event("namicut:posting")); }).catch(fail);
   useEffect(() => { void load(); }, []);
+  const set = (change: { askBeforePosting?: boolean; channel?: string; on?: boolean }) =>
+    void window.nami.call("postingSet", change).then((p) => { setPosting(p); window.dispatchEvent(new Event("namicut:posting")); }).catch(fail);
+  const channels = posting?.channels ?? [];
+  const start = (k: Kind) => {
+    setAdding(false);
+    setEditing(isProvider(k) ? { kind: k, authKind: "header", apps: [], name: KIND[k].title, url: "", targets: {} } : { kind: k, authKind: k === "custom" ? "bearer" : "none", apps: ["youtube", "tiktok", "instagram"], name: "", url: "" });
+  };
   return (
-    <div className="pub-settings">
-      <p className="connect-lead">Senders are how a finished video leaves NamiCut. Every sender gets the same pack, and you approve each send.</p>
-      <span className="pub-label">READY TO USE</span>
-      <div className="pub-rows">
-        <div className="pub-row">
-          <span className="pub-icon agent">✦</span>
-          <span className="pub-row-text"><b>Your agent</b><small><i className="dot on" />Posts with its own tools, after you approve</small></span>
-        </div>
-        {list.map((s) => (
-          <div className="pub-row" key={s.id}>
-            {isProvider(s.kind) ? <ServiceLogo kind={s.kind} /> : <span className={`pub-icon ${s.kind}`}>{KIND[s.kind].icon}</span>}
-            <span className="pub-row-text">
-              <b>{s.name}</b>
-              <small>
-                <i className={`dot ${s.lastTest?.ok ? "on" : ""}`} />
-                {[KIND[s.kind].title, isProvider(s.kind) ? s.profile : host(s.url), s.apps.map((a) => APP_NAMES[a]).join(", ")].filter(Boolean).join(" · ")}
-                {s.lastTest && !isProvider(s.kind) ? ` · last test ${s.lastTest.status} OK` : ""}
-              </small>
-            </span>
-            <button onClick={() => setEditing(s)}>Edit</button>
+    <section className="nami-settings-section post-settings">
+      <h3>Posting</h3>
+      <div className="post-settings-row">
+        <span>Ask before posting</span>
+        <button className={`nami-settings-switch ${posting?.askBeforePosting !== false ? "on" : ""}`} role="switch" aria-checked={posting?.askBeforePosting !== false}
+          aria-label="Ask before posting" disabled={!posting} onClick={() => set({ askBeforePosting: !posting!.askBeforePosting })} />
+      </div>
+      {channels.length > 0 && (
+        <>
+          <span className="post-settings-label">Channels</span>
+          <div className="post-settings-rows">
+            {channels.map((c) => (
+              <div className="post-settings-r" key={c.key}>
+                <AppIcon app={c.app} />
+                <span className="post-settings-name">{APP_NAMES[c.app]}{c.handle ? ` · ${c.handle}` : ""}</span>
+                <span className="post-settings-conn">{c.connectionName}</span>
+                <button className={`nami-settings-switch ${c.on ? "on" : ""}`} role="switch" aria-checked={c.on} aria-label={`${APP_NAMES[c.app]} through ${c.connectionName}`}
+                  onClick={() => set({ channel: c.key, on: !c.on })} />
+              </div>
+            ))}
           </div>
-        ))}
-        <div className="pub-row">
-          <span className="pub-icon hand">✋</span>
-          <span className="pub-row-text"><b>By hand</b><small>Always on · copy each part and post it yourself</small></span>
-        </div>
+        </>
+      )}
+      {list.length > 0 && (
+        <>
+          <span className="post-settings-label">Connections</span>
+          <div className="post-settings-rows">
+            {list.map((s) => {
+              const n = channels.filter((c) => c.connectionId === s.id).length;
+              return (
+                <div className="post-settings-r" key={s.id}>
+                  {isProvider(s.kind) ? <ServiceLogo kind={s.kind} /> : <span className={`pub-icon ${s.kind}`}>{KIND[s.kind].icon}</span>}
+                  <span className="post-settings-name">{s.name}</span>
+                  <span className="post-settings-conn">{n} channel{n === 1 ? "" : "s"}</span>
+                  <button className="post-settings-edit" onClick={() => setEditing(s)}>Edit</button>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+      <div className="post-settings-add" ref={addRef}>
+        <button aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          Add connection
+          <svg className="post-settings-chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
+        </button>
+        {adding && (
+          <div className="post-menu" role="menu">
+            {(["blotato", "upload-post"] as const).map((k) => <button key={k} role="menuitem" onClick={() => start(k)}><ServiceLogo kind={k} />{KIND[k].title}</button>)}
+            <hr />
+            {(["webhook", "custom"] as const).map((k) => <button key={k} role="menuitem" onClick={() => start(k)}><span className={`pub-icon ${k}`}>{KIND[k].icon}</span>{KIND[k].title}</button>)}
+          </div>
+        )}
       </div>
-      <span className="pub-label">ADD A SENDER</span>
-      <div className="pub-tiles">
-        {(["custom", "webhook"] as const).map((k) => (
-          <button className="pub-tile" key={k} onClick={() => setEditing({ kind: k, authKind: k === "custom" ? "bearer" : "none", apps: ["youtube", "tiktok", "instagram"], name: "", url: "" })}>
-            <span className={`pub-icon ${k}`}>{KIND[k].icon}</span>
-            <b>{KIND[k].title}</b>
-            <small>{KIND[k].blurb}</small>
-          </button>
-        ))}
-        {(["upload-post", "blotato"] as const).map((k) => (
-          <button className="pub-tile" key={k} onClick={() => setEditing({ kind: k, authKind: "header", apps: [], name: KIND[k].title, url: "", targets: {} })}>
-            <ServiceLogo kind={k} />
-            <b>{KIND[k].title}</b>
-            <small>{KIND[k].blurb}</small>
-          </button>
-        ))}
-      </div>
-      {error && <p className="connect-error" role="alert">{error}</p>}
-      <p className="connect-foot">Keys stay in this Mac's keychain. They never go in the project folder, and agents never see them.</p>
+      {error && <p className="nami-settings-error" role="alert">{error}</p>}
       {editing && (isProvider(editing.kind)
         ? <ProviderSheet key={editing.id ?? editing.kind} start={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />
         : <SenderSheet key={editing.id ?? editing.kind} start={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />)}
-    </div>
+    </section>
   );
 }
 
