@@ -29,7 +29,7 @@ export function HomeBoard({ rows, busy, menuId, open, approve, setStage, markPos
   /** The project whose ⋯ menu is open. */
   menuId?: string;
   open: (id: string) => void;
-  /** Opens the waiting review (today's review flow in the project). */
+  /** Approves the project's waiting posts (the Posts queue). */
   approve: (id: string) => void;
   setStage: (id: string, stage: WorkStage) => Promise<unknown>;
   markPosted: (id: string) => Promise<unknown>;

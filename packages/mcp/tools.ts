@@ -385,13 +385,13 @@ export const TOOLS = [
   {
     name: "editor_publish_send",
     description:
-      "Ask to send the Publishing pack. NamiCut opens Review and send on the user's screen and returns a reviewId; nothing is approved yet. sender picks who posts: you (\"agent\") or a saved sender by name (Your own API, Webhook, Upload-Post or Blotato; NamiCut posts after approval). apps (optional) limits which apps; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval.",
-    inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { type: "string", description: "\"agent\" (default: you post with your own tools) or the name of a sender the user saved in Settings → Posting (NamiCut posts it after approval). editor_publish_read lists them." } }),
+      "Ask to post the Publishing pack. Returns a reviewId. With Settings → Posting \"Ask before posting\" on (the default), the post joins the user's Posts queue and a notification asks them; several posts can wait at once, and a new send for the same apps of this video replaces your earlier waiting one. With it off, it is approved at once (status approved) and goes out or is scheduled straight away. sender picks who posts: you (\"agent\") or a connection the user saved by name (Your own API, Webhook, Upload-Post or Blotato; NamiCut posts after approval). apps (optional) limits which apps; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval, and you can't approve.",
+    inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { type: "string", description: "\"agent\" (default: you post with your own tools) or the name of a connection the user saved in Settings → Posting (NamiCut posts it after approval). editor_publish_read lists them." } }),
   },
   {
     name: "editor_publish_review_status",
     description:
-      "Status of a review: waiting (user hasn't decided), approved, cancelled or stale (the pack changed; send again). When approved it returns the exact payload (per app: title, text, privacy, tags, comment, notes; when) and absolute file paths for the video and cover. Post exactly that with your own tools (e.g. Blotato), post `comment` as the first comment where your tools can, then call editor_post_record for each app.",
+      "Status of a post you sent: waiting (in the user's Posts queue; pack edits show up in it until it is approved), approved, skipped (the user skipped it; nothing was posted) or stale (its video or apps changed so it can't go out; send again). When approved it returns the exact payload (per app: title, text, privacy, tags, comment, notes; when) and absolute file paths for the video and cover. Post exactly that with your own tools (e.g. Blotato), post `comment` as the first comment where your tools can, then call editor_post_record for each app.",
     inputSchema: schema({ projectId, reviewId: string }, ["reviewId"]),
   },
   {
@@ -405,7 +405,7 @@ export const TOOLS = [
   },
   {
     name: "editor_posts",
-    description: "List this video's post records (what was sent where and how it went) and any reviews that are waiting or approved for you to post.",
+    description: "List this video's post records (what was sent where and how it went) and any posts that are waiting in the queue or approved for you to post.",
     inputSchema: schema({ projectId }),
   },
   {

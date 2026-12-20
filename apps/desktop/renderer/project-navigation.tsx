@@ -28,6 +28,8 @@ function NavIcon({ name, size = 16 }: { name: string; size?: number }) {
         <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />
       ) : name === "search" ? (
         <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></>
+      ) : name === "posts" ? (
+        <path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z" />
       ) : name === "close" ? (
         <path d="M6 6l12 12M18 6 6 18" />
       ) : name === "record" ? (
@@ -91,7 +93,7 @@ export function NewVideoMenu({ anchor, onPick, onClose }: {
 export function ProjectNavigation({
   workspace, projects, agents = [], current, busy, send, onOpen, onNew, onSettings,
   open: shown, overlay, onToggle, withPill, fullScreen, folderId, onFolder, archivedCount, archived, onArchived, onTrash,
-  newMenu, setNewMenu, searching, setSearching,
+  newMenu, setNewMenu, searching, setSearching, postsOn, postsWaiting, onPosts,
 }: {
   workspace: string;
   projects: NavProject[];
@@ -120,6 +122,11 @@ export function ProjectNavigation({
   setNewMenu: (v: boolean) => void;
   searching: boolean;
   setSearching: (v: boolean) => void;
+  /** The Posts page is showing. */
+  postsOn: boolean;
+  /** Posts waiting for approval (the count on the Posts item). */
+  postsWaiting: number;
+  onPosts: () => void;
 }) {
   const profileName = useLocalProfile();
   const [width, setWidth] = useState(Math.max(220, Number(localStorage.getItem("projectsWidth")) || 248));
@@ -364,6 +371,10 @@ export function ProjectNavigation({
               <NavIcon name="search" /><span className="sb-text">Search projects</span><kbd>⌘K</kbd>
             </button>
           )}
+          <button className={`sb-item sb-posts ${postsOn ? "on" : ""}`} aria-current={postsOn ? "page" : undefined} onClick={onPosts} disabled={!workspace}>
+            <NavIcon name="posts" /><span className="sb-text">Posts</span>
+            {postsWaiting > 0 && <span className="count-pill" aria-label={`${postsWaiting} waiting`}>{postsWaiting}</span>}
+          </button>
         </div>
         <div className="sb-list">
           <div className={`sb-sec ${dropTarget === null ? "drop-target" : ""}`} {...dropProps(null)}>

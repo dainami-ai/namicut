@@ -1,4 +1,4 @@
-/* The pack's shared parts: the frame picker, app logos, Notes tags, status badges and Review and send. The Post tab layout is in post-tab.css. */
+/* The pack's shared parts: the frame picker, app logos, Notes tags, status badges and the after-Post sheet. The Post tab layout is in post-tab.css. */
 /* Frame picker */
 .pack-frame-backdrop {
   z-index: 60;
@@ -136,7 +136,7 @@ button.pack-switch.on::after {
   align-items: center;
 }
 
-/* ---------- Sending: status badges and Review and send ---------- */
+/* ---------- Sending: status badges and the after-Post sheet ---------- */
 .pack-badge {
   display: inline-flex;
   align-items: center;
@@ -153,7 +153,7 @@ button.pack-switch.on::after {
 .pack-badge.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 33%, transparent); background: color-mix(in srgb, var(--warning) 7%, transparent); }
 .pack-badge.bad { color: color-mix(in oklab, var(--accent) 80%, var(--white)); border-color: color-mix(in srgb, color-mix(in oklab, var(--accent) 80%, var(--white)) 33%, transparent); background: color-mix(in srgb, color-mix(in oklab, var(--accent) 80%, var(--white)) 7%, transparent); }
 
-/* Review and send: same build as the Export dialog */
+/* After Post (by hand, or each app's result): same build as the Export dialog */
 .pack-review-backdrop {
   z-index: 60;
 }

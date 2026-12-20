@@ -24,8 +24,8 @@ export type ProjectRow = {
   stageSetBy?: "user" | "agent";
   /** The soonest post still to go out (Ready cards on the Board). */
   scheduledAt?: string;
-  /** An agent's send waits for the user's approval. */
-  waiting?: boolean;
+  /** Agents' posts waiting for the user's approval (review ids, comma-separated). */
+  waiting?: string;
   /** Why Move to Trash is off right now (recording, exporting or an agent editing). */
   blocked?: string;
 };
@@ -76,6 +76,12 @@ export function WorkspaceHome({
   /** Mark posted: a by-hand post record, so the project moves to Posted with no connection set up. */
   async function markPosted(id: string) {
     await send("markPosted", { id });
+    await send("projects");
+  }
+  /** The Board's Approve: approves this project's waiting posts in the Posts queue. */
+  async function approveWaiting(id: string) {
+    const ids = projects.find((p) => p.id === id)?.waiting?.split(",").filter(Boolean) ?? [];
+    await send("reviewApprove", { items: ids.map((reviewId) => ({ reviewId })) });
     await send("projects");
   }
   const pending = useRef(new Set<string>());
@@ -172,7 +178,7 @@ export function WorkspaceHome({
       )}
       {board ? (
         <HomeBoard rows={rows} busy={busy} menuId={menu?.project.id}
-          open={open} approve={open}
+          open={open} approve={(id) => void approveWaiting(id)}
           setStage={setProjectStage} markPosted={markPosted}
           onMenu={(project, anchor) => setMenu(menu?.project.id === project.id ? null : { project, anchor })} />
       ) : (

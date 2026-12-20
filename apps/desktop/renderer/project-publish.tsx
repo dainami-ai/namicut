@@ -8,7 +8,7 @@ import {
 import { sentApps, type Post } from "../../../packages/project-core/posts";
 import { coverTile, dayText, defaultPostTime, exportChoices, lengthText, senderFor, sizeText, stageBox, type Channel, type ExportChoice } from "../../../packages/project-core/posting";
 import { PageEditor, PageNotices, usePopup, useSaved, type DocKind, type MenuItem } from "./page-blocks";
-import { usePublishing, ReviewDialog, sentBadge, whenText, type ReviewView } from "./publish-review";
+import { usePublishing, PostResultDialog, sentBadge, whenText, type ReviewView } from "./publish-review";
 import { AppIcon } from "./app-logos";
 import "./publish-pack.css";
 import "./post-tab.css";
@@ -451,8 +451,8 @@ function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Da
   );
 }
 
-function SendBar({ pack, project, posts, busy, waiting, onShow, onCopy, setError }: {
-  pack: Pack; project: { id: string; name?: string }; posts: Post[]; busy: boolean; waiting: ReviewView | undefined;
+function SendBar({ pack, project, posts, busy, onShow, onCopy, setError }: {
+  pack: Pack; project: { id: string; name?: string }; posts: Post[]; busy: boolean;
   onShow: (id: string) => void; onCopy: (how: "copy" | "save") => void; setError: (s: string) => void;
 }) {
   const [when, setWhen] = useState<Date | null>(null);
@@ -466,7 +466,6 @@ function SendBar({ pack, project, posts, busy, waiting, onShow, onCopy, setError
   const again = on.length > 0 && on.every((a) => sent.has(a.app));
   const late = !!when && when.getTime() < Date.now() + 60_000;
   const post = async () => {
-    if (waiting?.requestedBy === "agent") return onShow(waiting.id);
     setSending(true);
     try {
       const out: ReviewView[] = await window.nami.call("postSend", { projectId: project.id, when: when?.toISOString() ?? null, again });
@@ -534,22 +533,11 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const video = chosen?.record;
   const shape = video ? { width: video.width, height: video.height } : project.canvas;
   const channels = useChannels();
-  // Sending: posts and reviews for this video. A review an agent asks for opens by itself.
+  // Sending: posts and sends for this video. After Post, a by-hand send opens its steps; an agent's waits on the Posts page.
   const publishing = usePublishing(project.id);
   const [showing, setShowing] = useState<string | null>(null);
-  const seen = useRef(new Set<string>());
-  useEffect(() => {
-    for (const r of publishing.reviews)
-      if (r.requestedBy === "agent" && r.status === "waiting" && !seen.current.has(r.id)) { seen.current.add(r.id); setShowing(r.id); }
-  }, [publishing.reviews]);
-  const shown = publishing.reviews.find((r) => r.id === showing);
-  const waiting = publishing.reviews.find((r) => r.status === "waiting");
+  const shown = publishing.reviews.find((r) => r.id === showing && r.requestedBy === "user");
   const vertical = shape.height > shape.width;
-  const again = (extra: { apps?: PageApp[]; again?: boolean }, r: ReviewView) => act(async () => {
-    const next: ReviewView = await window.nami.call("reviewOpen", { projectId: project.id, sender: r.senderId ?? r.senderKind, when: r.when, ...extra });
-    seen.current.add(next.id);
-    setShowing(next.id);
-  });
   const copyText = (how: "copy" | "save") => {
     if (!pack) return;
     const text = packText(pack, { vertical });
@@ -588,19 +576,11 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           )}
         </div>
         {pack && !empty && (
-          <SendBar pack={pack} project={project} posts={publishing.posts} busy={busy} waiting={waiting}
-            onShow={(id) => { seen.current.add(id); setShowing(id); }} onCopy={copyText} setError={doc.setError} />
+          <SendBar pack={pack} project={project} posts={publishing.posts} busy={busy}
+            onShow={setShowing} onCopy={copyText} setError={doc.setError} />
         )}
       </div>
-      {shown && pack && (
-        <ReviewDialog review={shown} pack={pack} posts={publishing.posts} vertical={vertical} setError={doc.setError}
-          onClose={() => setShowing(null)}
-          onAgain={() => {
-            const r = shown;
-            const already = r.skipped.filter((x) => x.reason.startsWith("Already")).map((x) => x.app);
-            void again(r.status === "stale" ? { again: r.again } : { apps: [...r.apps, ...already], again: true }, r);
-          }} />
-      )}
+      {shown && <PostResultDialog review={shown} posts={publishing.posts} vertical={vertical} setError={doc.setError} onClose={() => setShowing(null)} />}
     </section>
   );
 }

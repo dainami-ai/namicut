@@ -53,6 +53,7 @@ const SEAM_HIT_PX = 8;
 /** The needs-sync badge hides on graphics too narrow to show it beside their name. */
 const SYNC_BADGE_MIN_PX = 64;
 import { ProjectNavigation } from "./project-navigation";
+import { PostsPage, usePostsWaiting } from "./posts-page";
 import { MediaPanel } from "./media-panel";
 
 import { sceneSpans, showTimelineSceneLabel } from "../../../packages/project-core/scenes";
@@ -387,6 +388,9 @@ function App() {
   );
   const [layoutCursor, setLayoutCursor] = useState(0);
   const [home, setHome] = useState(true);
+  // Home shows the Posts page instead of the projects (sidebar Posts); postShown = a post to open in its review sheet.
+  const [postsPage, setPostsPage] = useState(false), [postShown, setPostShown] = useState<string | null>(null);
+  const postsWaiting = usePostsWaiting();
   type ProjectTab = "edit" | "page" | "publish";
   const [projectTab, setProjectTab] = useState<ProjectTab>("edit");
   const tabMemory = useRef(new Map<string, ProjectTab>());
@@ -403,7 +407,7 @@ function App() {
   function enterProject(v: any) {
     if (!v?.project) return;
     const project = v.project;
-    showTab(v.waitingPublishReview ? "publish" : tabMemory.current.get(project.id) ?? (project.clips.length ? "edit" : "page"), project.id);
+    showTab(tabMemory.current.get(project.id) ?? (project.clips.length ? "edit" : "page"), project.id);
     setHome(false);
   }
   function openRecord(target = "") {
@@ -1277,9 +1281,8 @@ function App() {
       }
       // Stages, posts and waiting sends change Home's cards (stage dots, the Board's Approve).
       if (e.type === "stage" || e.type === "posts" || e.type === "review") void send("projects");
-      if (e.type === "review" && e.projectId === stateRef.current.project?.id && e.review.requestedBy === "agent" && e.review.status === "waiting") {
-        setHome(false); showTab("publish");
-      }
+      // The notification's Review (or an Approve that couldn't go): the post opens on the Posts page.
+      if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
       // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
       const mine = clipForWindow(recordMaterialRef.current, stateRef.current.project?.id, e);
@@ -2013,10 +2016,13 @@ function App() {
             withPill={home}
             fullScreen={!!state.fullScreen}
             folderId={homeFolder?.id ?? null}
-            onFolder={(folder) => { setHomeFolder(folder); if (folder && homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
+            postsOn={home && postsPage}
+            postsWaiting={postsWaiting}
+            onPosts={() => { setPostsPage(true); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
+            onFolder={(folder) => { setPostsPage(false); setHomeFolder(folder); if (folder && homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
             archivedCount={projects.filter((row) => row.stage === "Archived").length}
             archived={home && homeStage === "Archived"}
-            onArchived={() => { setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
+            onArchived={() => { setPostsPage(false); setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
             onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
             newMenu={newMenu}
             setNewMenu={setNewMenu}
@@ -2063,7 +2069,11 @@ function App() {
               </button>
             </div>
           )}
-          {home && (
+          {home && postsPage && (
+            <PostsPage key={state.workspace} busy={busy} shown={postShown} setShown={setPostShown}
+              edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
+          )}
+          {home && !postsPage && (
             <WorkspaceHome
               key={state.workspace}
               agents={state.agents || []}

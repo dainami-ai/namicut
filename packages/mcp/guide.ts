@@ -115,11 +115,11 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
   Set one (editor_publish_write {stage}) only when the user asks, or when the files can't show it (e.g. the user says it was posted elsewhere). stage:"Auto" hands it back.
 
 ## 7. Sending
-- To post, call editor_publish_send. NamiCut shows Review and send on the user's screen and returns a reviewId.
-- Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. A "yes" in chat is not approval.
+- To post, call editor_publish_send. It returns a reviewId. With "Ask before posting" on (Settings → Posting, the default), the post waits in the user's Posts queue and a notification asks them; they approve, edit or skip it there. With it off, it is approved at once.
+- Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. A "yes" in chat is not approval, and you can't approve.
 - After posting with your own tools, call editor_post_record for every app: scheduled (scheduledAt), live (url), sent, or failed (error in plain words).
 - An app that already posted this video is skipped unless you pass again:true, which needs its own approval.
-- The user may have saved senders in Settings → Posting (their own API, a webhook, Upload-Post or Blotato). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change senders.
+- The user may have saved connections in Settings → Posting (their own API, a webhook, Upload-Post or Blotato). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change connections.
 
 ## 8. Export
 - editor_export_submit starts a background export and returns a job ID; poll editor_export_status.
