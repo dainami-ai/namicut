@@ -3,8 +3,9 @@
 // scripts/ui-colors-baseline.json. Run with --update to rewrite that list after an intended change.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.join(root, "apps/desktop/renderer");
 const baselineFile = path.join(root, "scripts/ui-colors-baseline.json");
 const COLOUR = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b(?![\w-])|\b(?:rgba?|hsla?)\([^()]*\)/g;
