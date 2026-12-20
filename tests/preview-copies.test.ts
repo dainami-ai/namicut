@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { apply, createProject, ticks, type Project } from "../packages/project-core/index";
-import { heavyAssets, isHeavyVideo, previewArgs, previewKey, previewSize, PreviewCopies, type PreviewEncoder, type PreviewJob } from "../packages/project-core/preview-copies";
+import { heavyAssets, isHeavyVideo, previewArgs, streamAlpha, previewKey, previewSize, PreviewCopies, type PreviewEncoder, type PreviewJob } from "../packages/project-core/preview-copies";
 
 test("preview copies: only videos over 1080p, fitted inside 1920×1080 with the aspect kept", () => {
   assert.equal(isHeavyVideo({ kind: "video", width: 3840, height: 2160 }), true);
@@ -27,6 +27,18 @@ test("preview copies keep every frame's time and the sound as is", () => {
   assert.match(args, /force_key_frames expr:gte\(t,n_forced\*0.5\)/);
   assert.doesNotMatch(args, /-r |fps=/);
   assert.match(previewArgs("a.mp4", "b.mp4", { width: 2, height: 2, hardware: false }).join(" "), /libx264/);
+});
+
+test("preview copy of an alpha source keeps alpha", () => {
+  const vp9 = previewArgs("cut.webm", "out.webm", { width: 1080, height: 1920, hardware: true, alpha: ["-c:v", "libvpx-vp9"] }).join(" ");
+  assert.match(vp9, /-c:v libvpx-vp9 -i cut\.webm/, "VP9 alpha is read with libvpx (the built-in decoder drops it)");
+  assert.match(vp9, /-c:v libvpx-vp9 .*-pix_fmt yuva420p/);
+  assert.doesNotMatch(vp9, /h264|movflags|video_track_timescale|-c:a copy/);
+  assert.match(vp9, /-fps_mode passthrough/);
+  const prores = previewArgs("logo.mov", "out.webm", { width: 1920, height: 1080, hardware: true, alpha: [] }).join(" ");
+  assert.match(prores, /-i logo\.mov .*-c:v libvpx-vp9 .*-pix_fmt yuva420p/);
+  assert.ok(streamAlpha({ codec_name: "vp9", tags: { alpha_mode: "1" } }) && streamAlpha({ codec_name: "prores", pix_fmt: "yuva444p12le" }));
+  assert.ok(!streamAlpha({ codec_name: "h264", pix_fmt: "yuv420p" }) && !streamAlpha({ codec_name: "vp9", pix_fmt: "yuv420p" }));
 });
 
 test("preview key follows the content, not the path", async () => {

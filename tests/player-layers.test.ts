@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createProject, fullRect, ticks, uid, type Clip, type Project } from "../packages/project-core/index";
-import { playbackBands } from "../packages/project-core/playback-model";
+import { createProject, fullRect, ticks, uid, visualOrder, type Clip, type Project } from "../packages/project-core/index";
+import { previewClips } from "../packages/motion/preview-clips";
+import { exportClipOrder } from "../packages/motion/export";
+import { bandOfLane, playbackBands } from "../packages/project-core/playback-model";
 import { layerFrame, paintLayer } from "../apps/desktop/renderer/layer-paint";
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
 import { LayerStore } from "../apps/desktop/renderer/engine/layer-store";
@@ -114,4 +116,63 @@ test("bands: images are drawn by the player; a graphics lane under a media lane 
   assert.deepEqual(playbackBands(p), [["video"], ["camera"]]);
   p.clips = p.clips.filter((c) => !c.motionId);
   assert.deepEqual(playbackBands(p), [["video", "camera"]]);
+});
+
+/** Lanes back to front: "m…" lanes hold a video, "g…" lanes a graphic, "h…" lanes are hidden. */
+function lanes(spec: string[]): Project {
+  const p = project();
+  p.tracks = spec.map((id) => ({ id, name: id, kind: id.startsWith("g") ? "motion" as const : "video" as const, ...(id.startsWith("h") ? { hidden: true } : {}) }));
+  p.clips = spec.map((id) => id.includes("g")
+    ? { ...clip({ assetId: "x", trackId: id, start: 0, in: 0, duration: 1 }), assetId: undefined, motionId: `m-${id}` }
+    : clip({ assetId: "cam", trackId: id, start: 0, in: 0, duration: 1 }));
+  return p;
+}
+
+test("bands: graphics under the speaker (Omnisend v4) put the speaker above them", () => {
+  assert.deepEqual(playbackBands(lanes(["gbg", "gstage", "mspeaker", "mcutout", "gcaptions"])), [[], ["mspeaker", "mcutout"]]);
+});
+
+test("bands: graphics, media, graphics, media", () => {
+  assert.deepEqual(playbackBands(lanes(["g1", "m1", "g2", "m2"])), [[], ["m1"], ["m2"]]);
+});
+
+test("bands: graphics only", () => {
+  assert.deepEqual(playbackBands(lanes(["g1", "g2"])), [[]]);
+});
+
+test("bands: WorkBuddy layout unchanged (hidden bottom graphics, media, hidden lanes, captions, head on top)", () => {
+  // Same lanes as WorkBuddy Night Shift (rev 259); the value is the one main gave before Timeline 2.0.
+  const p = lanes(["hg-noir", "mwalk", "mscreen", "mcamera", "hg-proof", "hm-browser", "hg-stage", "hm-mascot", "gcaptions", "mhead"]);
+  p.clips = p.clips.filter((c) => c.trackId !== "mscreen");
+  assert.deepEqual(playbackBands(p), [["mwalk", "mcamera"], ["mhead"]]);
+});
+
+test("bands: hiding the bottom graphics lane moves the speaker back to band 0", () => {
+  const p = lanes(["gbg", "mspeaker", "gcaptions"]);
+  assert.deepEqual(playbackBands(p), [[], ["mspeaker"]]);
+  p.tracks[0].hidden = true;
+  assert.deepEqual(playbackBands(p), [["mspeaker"]]);
+});
+
+test("bandOfLane maps a flat lane to its band and place in it", () => {
+  assert.deepEqual(bandOfLane([[], ["a", "b"]], 1), { band: 1, index: 1 });
+  assert.deepEqual(bandOfLane([["a"], ["b", "c"]], 0), { band: 0, index: 0 });
+  assert.deepEqual(bandOfLane([["a"], ["b", "c"]], 2), { band: 1, index: 1 });
+  assert.equal(bandOfLane([["a"]], 3), undefined);
+});
+
+test("visual order: preview clips and export sort the same way", () => {
+  // Back to front: background graphic, speaker, hidden lane, cut-out over the speaker, captions. Stored out of order.
+  const p = lanes(["gbg", "mspeaker", "hm-hidden", "mcutout", "gcaptions"]);
+  p.clips.reverse();
+  p.clips.push(clip({ assetId: "cam", trackId: "mspeaker", start: 0, in: 0, duration: 1 })); // later on the same lane: in front
+  const order = visualOrder(p);
+  assert.deepEqual([...order], [["gbg", 0], ["mspeaker", 1], ["hm-hidden", 2], ["mcutout", 3], ["gcaptions", 4]]);
+  const at = new Map(p.clips.map((c, i) => [c.id, i]));
+  const sorted = (clips: Clip[]) => clips.every((c, i) => !i || order.get(clips[i - 1].trackId)! < order.get(c.trackId)! ||
+    (clips[i - 1].trackId === c.trackId && at.get(clips[i - 1].id)! < at.get(c.id)!));
+  const preview = previewClips(p, 0, false), warm = previewClips(p, 0, true), exported = exportClipOrder(p);
+  assert.ok(sorted(preview) && sorted(warm) && sorted(exported));
+  assert.deepEqual(preview.map((c) => c.id), exported.filter((c) => preview.includes(c)).map((c) => c.id));
+  assert.deepEqual(preview.map((c) => c.trackId), ["gbg", "mspeaker", "mspeaker", "hm-hidden", "mcutout", "gcaptions"]);
 });

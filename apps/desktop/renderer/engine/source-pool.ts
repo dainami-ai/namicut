@@ -11,7 +11,32 @@ const IN_FLIGHT = 4;
 /** Decoded-frame counters shared by all sources (stats). */
 export const frameCount = { held: 0, max: 0, decodeMs: 0, decodeMax: 0, decoded: 0, resets: 0 };
 const track = (d: number) => { frameCount.held += d; frameCount.max = Math.max(frameCount.max, frameCount.held); };
-const close = (f: VideoFrame) => { f.close(); track(-1); };
+/** The alpha frame decoded with a colour frame (see-through video). Closed together with it. */
+const alphaOf = new WeakMap<VideoFrame, VideoFrame>();
+export const alphaFrame = (f: VideoFrame) => alphaOf.get(f);
+const close = (f: VideoFrame) => {
+  f.close(); track(-1);
+  const a = alphaOf.get(f);
+  if (a) { a.close(); track(-1); alphaOf.delete(f); }
+};
+
+/**
+ * Pairs a decoder's colour frames with its alpha frames (both in presentation order) by timestamp. A colour frame
+ * whose alpha never comes (a later alpha frame is out, or nothing more is coming) pairs with none: the compositor
+ * then keeps the last alpha it drew. Alpha frames older than every waiting colour frame are `unused` (close them).
+ */
+export function pairAlpha<C extends { timestamp: number }, A extends { timestamp: number }>(colour: C[], alpha: A[], nothingComing: boolean) {
+  const pairs: { colour: C; alpha?: A }[] = [], unused: A[] = [];
+  let i = 0, j = 0;
+  for (; i < colour.length; i++) {
+    const c = colour[i];
+    while (j < alpha.length && alpha[j].timestamp < c.timestamp) unused.push(alpha[j++]);
+    if (j < alpha.length && alpha[j].timestamp === c.timestamp) pairs.push({ colour: c, alpha: alpha[j++] });
+    else if (j < alpha.length || nothingComing) pairs.push({ colour: c });
+    else break;
+  }
+  return { pairs, colour: colour.slice(i), alpha: alpha.slice(j), unused };
+}
 
 type Plan = Segment & {
   lead?: VideoFrame;
@@ -35,6 +60,12 @@ type Lane = {
   running: boolean;
   flushing: boolean;
   wake?: () => void;
+  /** See-through sources: the decoder of the alpha side data, frames waiting for their pair, alpha chunks in it. */
+  alpha?: VideoDecoder;
+  alphaKey: boolean;
+  alphaPending: number;
+  colourWait: VideoFrame[];
+  alphaWait: VideoFrame[];
 };
 
 /** The reason a source cannot play (codec not supported by the decoder). */
@@ -56,7 +87,8 @@ export class VideoSourceReader {
   readonly ready: Promise<void>;
   private frames: Held[] = [];
   private plan: Plan[] = [];
-  private lanes: Lane[] = [0, 1].map((index) => ({ index, tags: new Map(), fedAt: new Map(), running: false, flushing: false }));
+  private lanes: Lane[] = [0, 1].map((index) => ({ index, tags: new Map(), fedAt: new Map(), running: false, flushing: false,
+    alphaKey: false, alphaPending: 0, colourWait: [], alphaWait: [] }));
   private assigning?: Promise<void>;
   private disposed = false;
   private epoch = 0;
@@ -67,6 +99,8 @@ export class VideoSourceReader {
   unsupported = false;
   width = 0;
   height = 0;
+  /** The file may hold see-through frames (VP9 alpha side data): each decoder gets an alpha decoder too. */
+  hasAlpha = false;
   /** NAL length size of AVC/HEVC packets (0: other codecs, nothing is skipped). */
   private nalSize = 0;
   private hevc = false;
@@ -90,6 +124,7 @@ export class VideoSourceReader {
     this.width = video.displayWidth;
     this.height = video.displayHeight;
     this.cap = frameCap(this.width, this.height);
+    this.hasAlpha = await video.canBeTransparent();
     this.video = video;
     this.keys = new EncodedPacketSink(video);
     this.config = config;
@@ -126,6 +161,51 @@ export class VideoSourceReader {
     });
     lane.decoder.configure(this.config!);
     this.decoders++;
+    this.closeAlpha(lane);
+    if (this.hasAlpha) {
+      lane.alpha = new VideoDecoder({
+        output: (frame) => { track(1); lane.alphaPending--; lane.alphaWait.push(frame); this.pairUp(lane); },
+        // No alpha from here on: the picture shows opaque rather than stopping.
+        error: () => { lane.alpha = undefined; lane.alphaPending = 0; this.pairUp(lane); },
+      });
+      this.configureAlpha(lane);
+    }
+  }
+  /** Alpha is full range whatever the colour track says; the override counts only with every field set. */
+  private configureAlpha(lane: Lane) {
+    lane.alpha!.configure({ ...this.config!, colorSpace: { fullRange: true, matrix: "bt709", primaries: "bt709", transfer: "bt709" } });
+    lane.alphaKey = false;
+    lane.alphaPending = 0;
+  }
+  /** Colour frames that have their alpha (or never will) go on as decoded frames. */
+  private pairUp(lane: Lane, flushed = false) {
+    const r = pairAlpha(lane.colourWait, lane.alphaWait, flushed || !lane.alpha || lane.alphaPending <= 0);
+    lane.colourWait = r.colour;
+    lane.alphaWait = r.alpha;
+    for (const a of r.unused) { a.close(); track(-1); }
+    for (const p of r.pairs) {
+      if (p.alpha) alphaOf.set(p.colour, p.alpha);
+      this.place(lane, p.colour);
+    }
+  }
+  /** The alpha side data of a chunk just sent to the colour decoder, to the alpha decoder (from its first keyframe). */
+  private feedAlpha(lane: Lane, packet: EncodedPacket) {
+    const alpha = lane.alpha;
+    if (!alpha || alpha.state !== "configured" || !packet.sideData.alpha?.length) return;
+    if (!lane.alphaKey && packet.type !== "key") return;
+    lane.alphaKey = true;
+    alpha.decode(packet.alphaToEncodedVideoChunk(packet.type));
+    lane.alphaPending++;
+  }
+  private closeAlpha(lane: Lane) {
+    try { if (lane.alpha?.state !== "closed") lane.alpha?.close(); } catch {}
+    lane.alpha = undefined;
+  }
+  /** Frames waiting for their pair are thrown away with the decoder's work (a seek or reset). */
+  private dropWaiting(lane: Lane) {
+    for (const f of [...lane.colourWait, ...lane.alphaWait]) { f.close(); track(-1); }
+    lane.colourWait = [];
+    lane.alphaWait = [];
   }
   /** Replace the plan. Segments for the same run keep their frames, decoder and progress. */
   setPlan(segments: Segment[]) {
@@ -159,6 +239,9 @@ export class VideoSourceReader {
         lane.decoder.reset();
         lane.decoder.configure(this.config!);
       } else lane.decoder = undefined;
+      if (lane.decoder && lane.alpha?.state === "configured") { lane.alpha.reset(); this.configureAlpha(lane); }
+      else this.closeAlpha(lane);
+      this.dropWaiting(lane);
     }
     this.kick();
   }
@@ -296,9 +379,9 @@ export class VideoSourceReader {
           if (!next) {
             // Nothing else to decode for now: let the last frames out of the decoder.
             lane.flushing = true;
-            await dec.flush().catch(() => {});
+            await Promise.all([dec.flush().catch(() => {}), lane.alpha?.flush().catch(() => {})]);
             lane.flushing = false;
-            if (epoch === this.epoch) this.flushLeads(lane.index);
+            if (epoch === this.epoch) { this.pairUp(lane, true); this.flushLeads(lane.index); }
           }
           continue;
         }
@@ -317,6 +400,7 @@ export class VideoSourceReader {
         lane.tags.set(chunk.timestamp, list);
         lane.fedAt.set(chunk.timestamp, performance.now());
         dec.decode(chunk);
+        this.feedAlpha(lane, packet);
         cursor.count++;
         if (seg.keyOnly) continue;
         const next = await lane.sink!.getNextPacket(packet);
@@ -347,6 +431,12 @@ export class VideoSourceReader {
   }
   private output(lane: Lane, frame: VideoFrame) {
     track(1);
+    if (!lane.alpha) return this.place(lane, frame);
+    lane.colourWait.push(frame);
+    this.pairUp(lane);
+  }
+  /** A decoded frame (with its alpha, if any) joins the segment it belongs to, or is closed. */
+  private place(lane: Lane, frame: VideoFrame) {
     const ts = frame.timestamp;
     const list = lane.tags.get(ts);
     const segs = list?.shift();
@@ -391,7 +481,7 @@ export class VideoSourceReader {
     for (const h of this.frames) close(h.frame);
     for (const p of this.plan) this.drop(p);
     this.frames = [];
-    for (const lane of this.lanes) { try { lane.decoder?.close(); } catch {} lane.wake?.(); }
+    for (const lane of this.lanes) { try { lane.decoder?.close(); lane.alpha?.close(); } catch {} this.dropWaiting(lane); lane.wake?.(); }
     this.input.dispose?.();
   }
 }

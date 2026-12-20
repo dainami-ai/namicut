@@ -32,7 +32,7 @@ import { renderCaptions } from "./caption-export";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
-import { Project, Clip, duration, seconds, uid } from "../project-core/index";
+import { Project, Clip, duration, seconds, stackOrder, uid } from "../project-core/index";
 import { binary, confined, confinedMedia, run } from "../project-core/store";
 import { frameDocument } from "./index";
 import { exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../project-core/frames";
@@ -207,6 +207,11 @@ export async function renderMotion(
   finally {await fs.rm(temporary,{force:true});}
   return cached;
 }
+/** The order export draws clips in, back to front: the shared stacking rule (`stackOrder`). */
+export function exportClipOrder(p: Project): Clip[] {
+  return [...p.clips].sort(stackOrder(p));
+}
+
 export async function exportProject(
   p: Project,
   root: string,
@@ -357,12 +362,7 @@ export async function exportProject(
       );
       overlay(`bg${v}`, start, end);
     }
-    const clips = [...p.clips].sort(
-      (a, b) =>
-        p.tracks.findIndex((t) => t.id === a.trackId) -
-        p.tracks.findIndex((t) => t.id === b.trackId),
-    );
-    for (const original of clips) {
+    for (const original of exportClipOrder(p)) {
       if(original.start>=rangeEnd||original.start+original.duration<=rangeStart)continue;
       if (options.signal?.aborted) throw new Error("Export canceled");
       const asset = p.assets.find((a) => a.id === original.assetId),
