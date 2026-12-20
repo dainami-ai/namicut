@@ -77,3 +77,13 @@ export function frameCap(width = 1920, height = 1080) {
 
 /** Decoded frames the next-cut decoder keeps ready for a run that is not showing yet (the first frames after the cut). */
 export const SPARE_FRAMES = 3;
+
+/** Every run in `next` that was in `before` still shows the same source frames at the same times (lanes may differ). */
+export function sameRuns(before: { videoRuns: VideoRun[] } | null | undefined, next: { videoRuns: VideoRun[] }) {
+  if (!before) return false;
+  const old = new Map(before.videoRuns.map((r) => [r.id, r]));
+  return next.videoRuns.every((r) => {
+    const o = old.get(r.id);
+    return !o || (o.sourceId === r.sourceId && o.start === r.start && o.in === r.in && o.speed === r.speed);
+  });
+}

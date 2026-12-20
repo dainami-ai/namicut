@@ -5,7 +5,8 @@ import { playbackModel, playbackAudioRuns, playbackBands, laneSegments, laneLaye
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
 import { CLOCK, LAYER, playbackAnchor, playbackTime } from "../apps/desktop/renderer/engine/contract";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
-import { pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX } from "../apps/desktop/renderer/engine/scheduler";
+import { pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX, sameRuns } from "../apps/desktop/renderer/engine/scheduler";
+import { pairAlpha } from "../apps/desktop/renderer/engine/source-pool";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
 import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
 
@@ -257,4 +258,39 @@ test("starting and correcting the clock cannot request a released frame, but a n
   clock[CLOCK.position] = 30_000;
   assert.equal(playbackTime(clock, anchor, 138), 90_000);
   assert.equal(playbackTime(clock, playbackAnchor(0), 138), 30_000);
+});
+
+test("frame pairing: colour and alpha frames pair by timestamp; a missing alpha frame holds the last one", () => {
+  const f = (timestamp: number) => ({ timestamp });
+  // Alpha for 0 and 40 is out; 80's is still in the decoder: 80 waits.
+  let r = pairAlpha([f(0), f(40), f(80)], [f(0), f(40)], false);
+  assert.deepEqual(r.pairs.map((p) => [p.colour.timestamp, p.alpha?.timestamp]), [[0, 0], [40, 40]]);
+  assert.deepEqual(r.colour.map((c) => c.timestamp), [80]);
+  // 120 has no alpha (a later one is out): it pairs with none, so the compositor keeps the last alpha.
+  r = pairAlpha([f(80), f(120), f(160)], [f(80), f(160)], false);
+  assert.deepEqual(r.pairs.map((p) => [p.colour.timestamp, p.alpha?.timestamp]), [[80, 80], [120, undefined], [160, 160]]);
+  assert.equal(r.colour.length + r.alpha.length + r.unused.length, 0);
+  // Alpha frames whose colour frame is gone (dropped before the in-point) are handed back to be closed.
+  r = pairAlpha([f(200)], [f(120), f(160), f(200)], false);
+  assert.deepEqual(r.unused.map((a) => a.timestamp), [120, 160]);
+  // Nothing more coming (flushed, or no alpha in these packets): waiting frames go on without alpha.
+  r = pairAlpha([f(240), f(280)], [], true);
+  assert.deepEqual(r.pairs.map((p) => p.alpha), [undefined, undefined]);
+  assert.equal(pairAlpha([f(240)], [], false).pairs.length, 0);
+});
+
+test("lanes shown or hidden while playing keep decoded frames; a moved run does not", () => {
+  const p = project();
+  p.tracks.unshift({ id: "bg", name: "G", kind: "motion" });
+  p.clips = [clip({ assetId: "talk", start: 0, in: 0, duration: ticks(2) }), clip({ assetId: "cam", trackId: "camera", start: 0, in: 0, duration: ticks(2) }),
+    { ...clip({ assetId: "x", trackId: "bg", start: 0, in: 0, duration: ticks(2) }), assetId: undefined, motionId: "m" }];
+  const before = playbackModel(p, url);
+  p.tracks.find((t) => t.id === "bg")!.hidden = true;
+  p.tracks.find((t) => t.id === "video")!.hidden = true;
+  const after = playbackModel(p, url);
+  assert.notDeepEqual(after.bands, before.bands);
+  assert.ok(sameRuns(before, after));
+  p.clips[1].in = ticks(1);
+  assert.ok(!sameRuns(before, playbackModel(p, url)));
+  assert.ok(!sameRuns(null, after));
 });

@@ -15,6 +15,8 @@ import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
 import "./check-ui.test";
+import "./lane-order.test";
+import "./compositor-alpha.test";
 
 import test from "node:test";
 import { createRequire } from "node:module";
