@@ -9,7 +9,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mrdainami/namicut.git"
+    "url": "git+https://github.com/dainami-ai/namicut.git"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -99,7 +99,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "mrdainami",
+        "owner": "dainami-ai",
         "repo": "namicut",
         "private": true,
         "releaseType": "release"

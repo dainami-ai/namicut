@@ -16,7 +16,7 @@ paths, keys, customer or test project names, and no internal file or function na
 
 Known limits — Large videos can take several seconds to open, and some timeline jumps may pause while frames load.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.3)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.8.3)
 
 ## 0.8.2 — 2026-12-19 — Smoother playback after seeking
 
@@ -24,7 +24,7 @@ Known limits — Large videos can take several seconds to open, and some timelin
 2. Keep your latest edit history when quitting immediately after an edit, undo or redo.
 3. Open the first video on Home faster when its cover uses an MP4 stored in the project.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.2)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.8.2)
 
 ## 0.8.1 — 2026-12-19 — Smaller temporary files for previews and exports
 
@@ -34,7 +34,7 @@ Known limits — Large videos can take several seconds to open, and some timelin
 
 Known limits: Retrying a cancelled export may require the original media if it has changed or moved.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.1)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.8.1)
 
 ## 0.8.0 — 2026-12-15 — Recording, waveform and transcript improvements
 
@@ -48,7 +48,7 @@ Known limits: Retrying a cancelled export may require the original media if it h
 
 Known limits include Apple Silicon support only and occasional uncertain word timings. Private updates require a signed-in GitHub CLI.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.8.0)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.8.0)
 
 ## 0.7.0 — 2026-12-14 — Smoother playback and simpler recording
 
@@ -63,7 +63,7 @@ Known limits include Apple Silicon support only and occasional uncertain word ti
 
 Known limits include Apple Silicon support only and occasional skipped frames at 1.5× on a 60 Hz display. Private updates require a signed-in GitHub CLI.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.7.0)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.7.0)
 
 ## 0.6.0 — 2026-12-13 — Film and Materials
 
@@ -79,7 +79,7 @@ Known limits include Apple Silicon support only and occasional skipped frames at
 
 Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI. With two displays, the recorder bar and the camera box can start on different screens.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.6.0)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.6.0)
 
 ## 0.5.0 — 2026-12-11 — Multi-agent editing
 
@@ -92,7 +92,7 @@ Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI
 
 Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.5.0)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.5.0)
 
 ## 0.4.0 — 2026-12-11 — From recording to editing
 
@@ -108,7 +108,7 @@ Known limits: Apple Silicon only. Private updates require a signed-in GitHub CLI
 
 Known limits: Apple Silicon only. While NamiCut is in private testing, updates need the GitHub CLI signed in.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.4.0)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.4.0)
 
 ## 0.3.1 — 2026-12-10 — Updates inside the app
 
@@ -120,7 +120,7 @@ Known limits: Apple Silicon only. While NamiCut is in private testing, updates n
 
 Known limits: Apple Silicon only. While NamiCut is in private testing, updates need the GitHub CLI signed in.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.3.1)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.3.1)
 
 ## 0.3.0 — 2026-12-10 — Smooth preview
 
@@ -133,4 +133,4 @@ Known limits: Apple Silicon only. While NamiCut is in private testing, updates n
 
 Known limits: Apple Silicon only. Uses Homebrew ffmpeg.
 
-[Full release on GitHub](https://github.com/mrdainami/namicut/releases/tag/v0.3.0)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.3.0)
