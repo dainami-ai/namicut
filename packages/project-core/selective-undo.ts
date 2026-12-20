@@ -1,6 +1,6 @@
 import type { Project } from "./index";
 import { validate } from "./index";
-import { NOUNS, ago, clock, ownerName, type ChangeOwner, type Receipt, type TouchedObject } from "./change-touch";
+import { NOUNS, ago, clock, idsOf, ownerName, sharedOrder, type ChangeOwner, type Receipt, type TouchedObject } from "./change-touch";
 
 /**
  * Undo by receipt: take back one exact change even when newer changes sit on top, as long as nothing
@@ -62,18 +62,36 @@ export function undoRight(actor: UndoActor, owner: ChangeOwner): string | null {
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** Two stored orders match when the items both still have sit in the same order (added or removed items don't count). */
+const sameOrder = (a: unknown, b: unknown) => {
+  const x = Array.isArray(a) ? a : [], y = Array.isArray(b) ? b : [];
+  return same(sharedOrder(x, y), sharedOrder(y, x));
+};
 const key = (o: TouchedObject) => `${o.kind}:${o.id}`;
 
 function valueOf(p: any, o: TouchedObject): any {
   if (o.kind === "setting") return p[o.id] ?? null;
   if (o.kind === "spacing") return p.transcriptSpacing?.[o.id] ?? null;
+  if (o.kind === "order") return idsOf(p[o.id]);
   return (p[FIELD[o.kind]] as any[] | undefined)?.find((x) => x?.id === o.id) ?? null;
 }
 
-function setValue(p: any, o: TouchedObject, v: any) {
+function setValue(p: any, o: TouchedObject, v: any, order?: string[]) {
   if (o.kind === "setting") {
     if (v === null || v === undefined) delete p[o.id];
     else p[o.id] = structuredClone(v);
+    return;
+  }
+  if (o.kind === "order") {
+    // Put the items `v` names back in its order, in the slots they hold now; items it does not name stay where they are.
+    const list: any[] = Array.isArray(p[o.id]) ? [...p[o.id]] : [];
+    const want: string[] = Array.isArray(v) ? v : [];
+    const named = new Set(want);
+    const slots = list.flatMap((x, i) => (named.has(x?.id) ? [i] : []));
+    const byId = new Map(list.map((x) => [x?.id, x]));
+    const ordered = want.filter((id) => byId.has(id)).map((id) => byId.get(id));
+    slots.forEach((slot, i) => (list[slot] = ordered[i]));
+    p[o.id] = list;
     return;
   }
   if (o.kind === "spacing") {
@@ -88,7 +106,15 @@ function setValue(p: any, o: TouchedObject, v: any) {
   if (v === null || v === undefined) {
     if (i >= 0) list.splice(i, 1);
   } else if (i >= 0) list[i] = structuredClone(v);
-  else list.push(structuredClone(v));
+  else {
+    // Back after the item it used to follow (a lane keeps its place in the stack), else at the end.
+    const at = order ? order.indexOf(o.id) : -1;
+    if (at < 0) list.push(structuredClone(v));
+    else {
+      const prev = order!.slice(0, at).findLast((id) => list.some((x) => x?.id === id));
+      list.splice(prev === undefined ? 0 : list.findIndex((x) => x?.id === prev) + 1, 0, structuredClone(v));
+    }
+  }
   p[field] = list;
 }
 
@@ -128,7 +154,7 @@ export function takeBack(
     const want = values.after[o.kind]?.[o.id] ?? null;
     const now_ = valueOf(project, o);
     let back = values.before[o.kind]?.[o.id] ?? null;
-    if (!same(now_, want)) {
+    if (o.kind === "order" ? !sameOrder(now_, want) : !same(now_, want)) {
       // A later cut or insert only slid it: restore it at its new place.
       if (!ripple && back && onlySlid(o.kind, want, now_)) {
         const f = TIMED[o.kind];
@@ -161,7 +187,7 @@ export function takeBack(
       blockers.filter((b) => b.r).map(({ r }) => ({ changeId: r.id, who: who(r.owner), summary: r.summary, ago: ago(r.at, now) })),
     );
   }
-  for (const { o, v } of restore) setValue(p, o, v);
+  for (const { o, v } of restore) setValue(p, o, v, values.before.order?.[FIELD[o.kind]] as string[] | undefined);
   if (ripple) {
     // Items the change slid (not touched by it) slide back.
     const mine = new Set(target.touches.objects.map(key));

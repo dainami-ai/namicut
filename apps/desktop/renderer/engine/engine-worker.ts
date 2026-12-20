@@ -2,9 +2,10 @@
 import { CLOCK, LAYER, playbackAnchor, playbackTime, type EngineCommand, type EngineEvent, type EngineStats, type PlaybackModel, type ProbeRow, type VideoRun } from "./contract";
 import { Compositor, type DrawLayer } from "./compositor";
 import { LayerStore } from "./layer-store";
-import { frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
-import { lookahead, runSourceTime, type Segment } from "./scheduler";
+import { alphaFrame, frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
+import { lookahead, runSourceTime, sameRuns, type Segment } from "./scheduler";
 import { AudioFeeder } from "./audio-feeder";
+import { bandOfLane } from "../../../../packages/project-core/playback-model";
 
 /**
  * The engine worker: one player for the whole timeline. Reads and decodes every video source (one decoder per
@@ -86,6 +87,7 @@ function clockTime(now: number, lead = 0) {
 }
 
 function setModel(next: PlaybackModel) {
+  const before = model;
   model = next;
   const ids = new Set(next.videoRuns.map((r) => r.sourceId));
   for (const [id, r] of readers) {
@@ -105,11 +107,15 @@ function setModel(next: PlaybackModel) {
     readers.set(id, r);
   }
   const order = next.bands.flat();
+  // Held pictures and records are per place in the lane list: after a lane is shown, hidden or moved, a place may
+  // belong to another lane, so nothing is held over (kept frames draw at once; others when decoded).
+  if (lanes.map((l) => l.id).join("\n") !== order.join("\n")) { lastDrawn = []; lastRecords = new Float32Array(0); }
   lanes = order.map((id) => ({ id, runs: next.videoRuns.filter((r) => r.laneId === id).sort((a, b) => a.start - b.start) }));
   for (const r of next.videoRuns) if (!order.includes(r.laneId) && !lanes.some((l) => l.id === r.laneId)) lanes.push({ id: r.laneId, runs: next.videoRuns.filter((x) => x.laneId === r.laneId) });
   const urls = new Map(next.sources.map((x) => [x.id, x.url]));
   feeder?.setModel(next.key, next.audioRuns, urls);
-  if (playing || preparing) return replan(playing ? clockTime(performance.now()) : target, true);
+  // Playing: a lane shown, hidden or moved to another band keeps the frames of every run that did not move.
+  if (playing || preparing) return replan(playing ? clockTime(performance.now()) : target, !sameRuns(before, next));
   // Paused: the frames already decoded are still the file's frames; when every layer at the playhead has its exact
   // one, keep the decoders (a trim elsewhere, a move, a layout change), else decode from the keyframe.
   editSince = performance.now();
@@ -203,12 +209,24 @@ function sampleLayers(time: number, layers: ReturnType<typeof layersAt>) {
   });
 }
 
+/** QA probe: the frame number drawn by layer `lane` (counted over all bands), read from its band's canvas. */
+function readProbe(lane: number) {
+  const at = model && bandOfLane(model.bands, lane);
+  return at ? compositors[at.band]?.readFrameNumber(at.index) : undefined;
+}
+
+/** Lanes showing a see-through file, and the clip (run) each lane's new frame belongs to (set with the frames they draw). */
+let seeThrough: boolean[] = [];
+let runIds: (string | undefined)[] = [];
 function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
   if (!model) return;
   let i = 0;
+  // A see-through frame draws with its alpha frame; a held one, or one whose alpha is late, keeps the last alpha.
+  const alphaOf = (f: (typeof frames)[number], k: number) =>
+    !seeThrough[k] || !f ? null : f instanceof VideoFrame ? alphaFrame(f) ?? "hold" : f === "hold" ? "hold" : null;
   model.bands.forEach((band, b) => {
     const c = compositors[b];
-    const layers: DrawLayer[] = band.map(() => ({ record: records, offset: (i++) * LAYER.STRIDE, picture: frames[i - 1] }));
+    const layers: DrawLayer[] = band.map(() => ({ record: records, offset: (i++) * LAYER.STRIDE, picture: frames[i - 1], alpha: alphaOf(frames[i - 1], i - 1), run: runIds[i - 1] }));
     c?.draw(layers);
   });
 }
@@ -271,6 +289,8 @@ function present(now: number) {
   if (playing || preparing) feeder?.service(clock ? Math.max(target, clock[CLOCK.position]) : time);
   const layers = layersAt(time);
   sampleLayers(time, layers);
+  seeThrough = layers.map((l) => !!l.reader?.hasAlpha);
+  runIds = layers.map((l) => l.run?.id);
   // Never blank: a layer whose next frame is not decoded yet keeps its last picture (a short hold, counted as dropped).
   const frames: (VideoFrame | ImageBitmap | null | "hold")[] = layers.map((l, i) => {
     const pic = records[i * LAYER.STRIDE + LAYER.picture];
@@ -305,11 +325,11 @@ function present(now: number) {
       }
       if (probe) {
         const lane = frames.findIndex((f) => f);
-        const r = lane >= 0 && lane < (model.bands[0]?.length ?? 0) ? compositors[0]!.readFrameNumber(lane) : { n: -1, flash: false };
+        const r = readProbe(lane) ?? { n: -1, flash: false };
         probeRows.push({ t: Math.round(time), n: r.n, flash: r.flash, wall: performance.timeOrigin + now + PRESENT_LEAD / 1000, playing, late: performance.now() - now });
       }
     } else {
-      const read = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))) : undefined, n = read?.n;
+      const read = probe ? readProbe(Math.max(0, frames.findIndex((f) => f))) : undefined, n = read?.n;
       if (read) probeRows.push({ t: target, n: read.n, flash: read.flash, wall: performance.timeOrigin + now, playing: false });
       if (scrubbing) post({ type: "presented", time: target, key: model.key, playing: false, kind: "scrub", n });
       if (layers.some((l) => l.still) && stillPosted !== seekId) {
@@ -327,7 +347,7 @@ function present(now: number) {
   // Paused: the exact frame of every layer is on the stage (just drawn, or already there after a drag).
   if (!playing && !preparing && !scrubbing && landed !== seekId && complete && frames.every((f, i) => f === lastDrawn[i])) {
     landed = seekId;
-    const n = probe && compositors[0] ? compositors[0].readFrameNumber(Math.max(0, frames.findIndex((f) => f))).n : undefined;
+    const n = probe ? readProbe(Math.max(0, frames.findIndex((f) => f)))?.n : undefined;
     post({ type: "presented", time: target, key: model.key, playing: false, kind: "exact", n });
   }
   if (playing) {

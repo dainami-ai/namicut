@@ -98,6 +98,9 @@ import {
   fullRect,
   LayoutSegment,
   freeSpot,
+  stackOrder,
+  visualOrder,
+  lanesFrontToBack,
 } from "../../../packages/project-core/index";
 import { MATERIAL_DRAG, draggingMaterial } from "./materials-grid";
 import "./style.css";
@@ -1044,7 +1047,7 @@ function App() {
   ).length : 0;
   // Screen/camera are placed by Layout; Clip opens on the first tab that does something for this clip.
   const layoutPlaced = !!clip && !motion && (clip.trackId === "video" || clip.trackId === "camera");
-  const clipLayers = clip && p ? layerChoices(clip, p.tracks, p.assets.find(a => a.id === clip.assetId)?.kind) : null;
+  const clipLayers = clip && p ? layerChoices(clip, lanesFrontToBack(p), p.assets.find(a => a.id === clip.assetId)?.kind) : null;
   const clipHasSound = !!clip && !!p && clipSettings(clip, p.assets, p.motions).sound;
   useEffect(() => { setClipPane(motion ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
   // Right-click › Speed… / Transition…: Clip opens on Timing, scrolled so the section is fully in view (8 px under the
@@ -2974,7 +2977,8 @@ function App() {
                   </TimelineGroup>
                 )}
                 {(["visual", "audio"] as const).map(group => {
-                  const tracks = (p?.tracks ?? []).filter(track => (track.kind === "audio") === (group === "audio")
+                  // Picture lanes front first (the top lane is the front layer); sound lanes in stored order.
+                  const tracks = (p ? (group === "visual" ? lanesFrontToBack(p) : p.tracks) : []).filter(track => (track.kind === "audio") === (group === "audio")
                     && (track.kind !== "audio" || dropGhost?.shownOn === track.id || p?.clips.some(c => c.trackId === track.id && !attachedAudio.folded.has(c.id))));
                   if (!tracks.length) return null;
                   const items = (p?.clips ?? []).filter(c => tracks.some(t => t.id === c.trackId) && !attachedAudio.folded.has(c.id))
@@ -3075,7 +3079,25 @@ function App() {
                         }
                       }}
                     >
-                      <div className="track-label">
+                      <div className="track-label"
+                        onPointerDown={(e) => {
+                          // Drag a lane name onto another lane of its kind to move it there (one moveTrack).
+                          if (e.button || busy || (e.target as HTMLElement).closest("button")) return;
+                          // Only this pointer's release counts; a cancelled drag (or another pointer) moves nothing.
+                          const pointer = e.pointerId;
+                          const end = (up: PointerEvent) => {
+                            if (up.pointerId !== pointer) return;
+                            window.removeEventListener("pointerup", end);
+                            window.removeEventListener("pointercancel", end);
+                            if (up.type !== "pointerup") return;
+                            const onto = document.elementFromPoint(up.clientX, up.clientY)?.closest<HTMLElement>(".track[data-track-id]")?.dataset.trackId;
+                            const kin = (p?.tracks ?? []).filter(t => (t.kind === "audio") === (track.kind === "audio"));
+                            const from = kin.findIndex(t => t.id === track.id), to = kin.findIndex(t => t.id === onto);
+                            if (to >= 0 && to !== from) void edit({ type: "moveTrack", id: track.id, by: to - from }).catch((err) => setError(String(err)));
+                          };
+                          window.addEventListener("pointerup", end);
+                          window.addEventListener("pointercancel", end);
+                        }}>
                         <Icon
                           name={
                             track.kind === "motion"
@@ -3603,17 +3625,11 @@ function Preview({
   const baseClips = previewClips(project, time, experimentalMotionPlayer).filter(
     (c) => c.sourceStream !== "audio" && !project.assets.some((a) => a.id === c.assetId && a.kind === "audio"),
   );
-  const trackOrder = new Map(project.tracks.map((t, i) => [t.id, i]));
-  const clipOrder = new Map(project.clips.map((c, i) => [c.id, i]));
+  const laneOrder = visualOrder(project), stack = stackOrder(project);
   const entries = baseClips.map((clip) => ({ clip, runKey: runKeys.get(clip.id) ?? clip.id }));
   // Media lanes above a graphics lane are drawn on a canvas of their own, above that lane.
   const bands = useMemo(() => (engine ? playbackBands(project) : []), [engine, project]);
-  // Lane, then the clip's place in the project.
-  entries.sort(
-    (a, b) =>
-      (trackOrder.get(a.clip.trackId) ?? 0) - (trackOrder.get(b.clip.trackId) ?? 0) ||
-      (clipOrder.get(a.clip.id) ?? 0) - (clipOrder.get(b.clip.id) ?? 0),
-  );
+  entries.sort((a, b) => stack(a.clip, b.clip));
 
   const layers = entries.map((entry) => {
         const original = entry.clip;
@@ -3688,8 +3704,8 @@ function Preview({
       });
   // Each band's canvas goes before the first layer of its lowest lane (after the graphics below it).
   for (let b = bands.length - 1; b >= 1; b--) {
-    const from = trackOrder.get(bands[b][0]) ?? 0;
-    let at = entries.findIndex((e) => (trackOrder.get(e.clip.trackId) ?? 0) >= from);
+    const from = laneOrder.get(bands[b][0]) ?? 0;
+    let at = entries.findIndex((e) => (laneOrder.get(e.clip.trackId) ?? 0) >= from);
     if (at < 0) at = layers.length;
     layers.splice(at, 0, <EngineCanvas key={`engine-band-${b}`} engine={engine!} band={b} canvas={project.canvas} />);
   }

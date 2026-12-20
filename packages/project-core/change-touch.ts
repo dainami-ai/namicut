@@ -8,7 +8,7 @@ import { apply } from "./index";
  */
 export type TouchKind =
   | "clip" | "layout" | "zoom" | "motion" | "caption" | "word" | "comment" | "review" | "removedMedia"
-  | "track" | "asset" | "scene" | "take" | "spacing" | "setting";
+  | "track" | "asset" | "scene" | "take" | "spacing" | "setting" | "order";
 export type TouchedObject = { kind: TouchKind; id: string };
 export type Touches = {
   objects: TouchedObject[];
@@ -61,6 +61,17 @@ function onlySlid(kind: string, a: Item, b: Item) {
   return JSON.stringify({ ...unlinked(kind, a), [field]: 0 }) === JSON.stringify({ ...unlinked(kind, b), [field]: 0 });
 }
 
+/** Ids of a list in stored order. */
+export const idsOf = (list: unknown): string[] =>
+  Array.isArray(list) ? list.filter((x) => x && typeof x.id === "string").map((x) => x.id) : [];
+/** The ids of `a` that are also in `b`, in `a`'s order: compares order without counting added or removed items. */
+export const sharedOrder = (a: string[], b: string[]) => {
+  const keep = new Set(b);
+  return a.filter((id) => keep.has(id));
+};
+/** Collections whose stored order means something (the lane stack), touched as `order:<field>`. */
+export const ORDERED = new Set(["tracks"]);
+
 function byId(list: unknown): Map<string, Item> {
   const m = new Map<string, Item>();
   if (Array.isArray(list)) for (const x of list) if (x && typeof x === "object" && typeof (x as Item).id === "string") m.set((x as Item).id, x as Item);
@@ -89,6 +100,10 @@ export function touches(before: Project, after: Project): Touches {
       continue;
     }
     if (b[key] === f[key]) continue;
+    if (ORDERED.has(key)) {
+      const ia = idsOf(b[key]), ib = idsOf(f[key]);
+      if (JSON.stringify(sharedOrder(ia, ib)) !== JSON.stringify(sharedOrder(ib, ia))) objects.push({ kind: "order", id: key });
+    }
     const x = byId(b[key]), y = byId(f[key]);
     for (const [id, a] of x) {
       const n = y.get(id);
@@ -158,8 +173,12 @@ export function touchedValues(project: Project, t: Touches) {
     const bucket = (out[o.kind] ??= {});
     if (o.kind === "setting") bucket[o.id] = p[o.id] ?? null;
     else if (o.kind === "spacing") bucket[o.id] = p.transcriptSpacing?.[o.id] ?? null;
+    else if (o.kind === "order") bucket[o.id] = idsOf(p[o.id]);
     else bucket[o.id] = (p[field[o.kind]] as Item[] | undefined)?.find((x) => x.id === o.id) ?? null;
   }
+  // A lane that comes back (undo of a delete, redo of an add) needs its old place: keep the lane order with it.
+  for (const f of ORDERED)
+    if (t.objects.some((o) => field[o.kind] === f)) (out.order ??= {})[f] ??= idsOf(p[f]);
   return out;
 }
 
@@ -240,14 +259,14 @@ export function changeSummary(change: { kind?: string; command?: string; meta?: 
   const type = change.command || "";
   if (USER_SUMMARIES[type]) return USER_SUMMARIES[type];
   if (type.startsWith("layout")) return "Changed the layout";
-  if (type.startsWith("track") || type === "overlayTrack" || type === "removeTrack") return "Changed a track";
+  if (type.startsWith("track") || type === "overlayTrack" || type === "removeTrack" || type === "moveTrack") return "Changed a track";
   return "Edited the video";
 }
 
 export const NOUNS: Record<TouchKind, string> = {
   clip: "clip", layout: "layout section", zoom: "zoom", motion: "graphic", caption: "caption", word: "word",
   comment: "comment", review: "review note", removedMedia: "removed section", track: "track", asset: "media file",
-  scene: "scene", take: "take", spacing: "transcript spacing", setting: "setting",
+  scene: "scene", take: "take", spacing: "transcript spacing", setting: "setting", order: "lane order",
 };
 export const clock = (us: number) => {
   const s = Math.max(0, Math.round(us / 100_000) / 10), m = Math.floor(s / 60);
