@@ -394,7 +394,9 @@
 .home-projects.list .home-project-name { display: contents; }
 .home-projects.list .home-project-title { flex: 1; min-width: 0; }
 .home-projects.list .home-project-name > input { flex: 1; }
-.home-projects.list .home-project-detail > .home-list-stage { display: inline-flex; flex: none; width: 96px; box-sizing: border-box; }
+/* A 96 px column so the chips share a left edge; each chip hugs its own word. */
+.home-projects.list .home-project-detail > .home-list-stage { display: flex; flex: none; width: 96px; }
+.home-projects.list .home-list-stage > .home-stage-badge { display: inline-flex; width: max-content; }
 .home-projects.list .home-project-detail > small { order: 1; width: 64px; flex: none; margin: 0; text-align: right; }
 .home-projects.list .home-project-more { order: 2; }
 .project-home {

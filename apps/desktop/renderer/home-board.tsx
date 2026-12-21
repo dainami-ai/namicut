@@ -120,7 +120,7 @@ export function HomeBoard({ rows, busy, menuId, open, approve, setStage, markPos
                     </div>
                     <div className="board-card-date">{p.unavailable ? "Unavailable" : p.updatedAt ? shortDate(p.updatedAt) : ""}</div>
                     {stage === "Ready" && !p.unavailable && (
-                      <div className="board-card-ready">
+                      <div className={`board-card-ready ${p.waiting || p.scheduledAt ? "" : "on-hover"}`}>
                         {p.waiting ? (
                           <>
                             <button className="home-primary board-approve" disabled={busy} onClick={() => approve(p.id)}>Approve</button>
