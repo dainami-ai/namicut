@@ -1740,15 +1740,15 @@ function App() {
     }
     await send("projectAction", { type: "trash", id });
   }
-  // Home shortcuts: ⌘N New video, ⌘K search projects, ⌘\ hide or show the sidebar.
+  // Keep Home shortcuts available under the same conditions as the sidebar buttons.
   useEffect(() => {
     if (!home) return;
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || !shortcuts.primary(e) || document.querySelector(".modal-backdrop")) return;
       const k = e.key.toLowerCase();
       if (k === "\\") { e.preventDefault(); toggleSidebar(); }
-      else if (k === "k") { e.preventDefault(); showSidebar(); setSidebarSearch(true); }
-      else if (k === "n" && state.workspace) { e.preventDefault(); showSidebar(); setNewMenu(true); }
+      else if (k === "k" && state.workspace) { e.preventDefault(); showSidebar(); setSidebarSearch(true); }
+      else if (k === "n" && state.workspace && !busy) { e.preventDefault(); showSidebar(); setNewMenu(true); }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);

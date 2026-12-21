@@ -93,6 +93,20 @@ async function exercise(win) {
     await waitFor('document.querySelector(".sb-new:not(:disabled)")');
     assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".sb-main kbd"), k => k.textContent)'),
       mac ? ["⌘N", "⌘K"] : ["Ctrl+N", "Ctrl+K"]);
+    // Simulate the same state updates the main process sends while Home is open.
+    const home = await call("state");
+    const showHome = patch => win.webContents.send("nami:event", { type: "state", state: { ...home, ...patch } });
+    showHome({ busy: "Importing" });
+    await waitFor('document.querySelector(".sb-new:disabled")');
+    const newWhileBusy = await key("n");
+    showHome({ workspace: "" });
+    await waitFor('document.querySelector(".sb-new + button:disabled")');
+    const searchWithoutWorkspace = await key("k");
+    assert.deepEqual({ newWhileBusy, searchWithoutWorkspace }, { newWhileBusy: false, searchWithoutWorkspace: false });
+    showHome({});
+    await waitFor('document.querySelector(".sb-new:not(:disabled)")');
+    assert.equal(await evaluate('document.querySelector(".sb-new").ariaExpanded'), "false");
+    assert.equal(await evaluate('document.querySelector(".sb-search") === null'), true);
     assert.equal(await key("k", { altKey: true }), false);
     assert.equal(await key("k"), true);
     await waitFor('document.activeElement.matches(".sb-search input")');
