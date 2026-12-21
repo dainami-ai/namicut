@@ -17,6 +17,7 @@ import "./speech-sources.test";
 import "./transcript-dropdown.test";
 import "./lane-order.test";
 import "./compositor-alpha.test";
+import "./effects.test";
 
 import test from "node:test";
 import { createRequire } from "node:module";

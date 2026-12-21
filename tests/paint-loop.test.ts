@@ -5,7 +5,8 @@ import { PlaybackClock, SmoothTime } from "../apps/desktop/renderer/playback-clo
 import { paintLayer } from "../apps/desktop/renderer/layer-paint";
 import { MotionPreviewSession, type PreviewPort, type PlayerEvent } from "../packages/motion/preview-session";
 import { template } from "../packages/motion/index";
-import { punchScale } from "../packages/project-core/punch";
+import { evaluateEffects } from "../packages/project-core/effects";
+const punchScale = (c: Parameters<typeof evaluateEffects>[0], t: number) => evaluateEffects(c, t).zoom.scale;
 import type { Clip, Project } from "../packages/project-core/index";
 
 // The picture is painted from one clock on every screen frame while playing (zoom, punch, transitions, which clip

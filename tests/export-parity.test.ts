@@ -7,7 +7,13 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import { createProject, type Clip } from "../packages/project-core/index";
 import { binary } from "../packages/project-core/store";
-import { punchFilterChain, punchViewport } from "../packages/project-core/punch";
+import { zoomFilter } from "../packages/motion/effect-filter";
+import { evaluateEffects } from "../packages/project-core/effects";
+/** The part of the fitted picture the zoom shows (shares of its width/height). */
+const punchViewport = (c: Clip, t: number) => {
+  const z = evaluateEffects(c, t).zoom;
+  return { x: z.originX * (1 - 1 / z.scale), y: z.originY * (1 - 1 / z.scale), width: 1 / z.scale, height: 1 / z.scale };
+};
 import { exportFrameCount, frameTime } from "../packages/project-core/frames";
 import { exportProject } from "../packages/motion/export";
 
@@ -35,7 +41,7 @@ function render(skipFrames: number): Buffer[] {
       `trim=start_frame=${skipFrames},setpts=PTS-STARTPTS`,
       "format=rgba",
       // A render block that starts `skipFrames` into the clip passes that elapsed time, like export.ts.
-      punchFilterChain(clip, W, H, skipFrames / FPS),
+      zoomFilter(clip, W, H, skipFrames / FPS).slice(1),
       "format=gray",
     ].join(","),
     "-f", "rawvideo", "-",

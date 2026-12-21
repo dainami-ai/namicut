@@ -20,6 +20,8 @@ export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
 import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
+import { applyEffectCommand, checkEffects, EFFECT_COMMANDS, type ClipEffect, type EffectCommand } from "./effects";
+import type { Mask } from "./masks";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
@@ -107,6 +109,10 @@ export type Clip = {
   punch?: {at:number;duration:number;scale:number;originX:number;originY:number;easing?:"linear"|"power3.out";returnAt?:number};
   fadeIn?: number;
   fadeOut?: number;
+  /** Picture effects, pinned to source time (effects.ts). */
+  effects?: ClipEffect[];
+  /** What of the picture shows (masks.ts). */
+  masks?: Mask[];
   /** Graphics only: ripple cuts that landed inside this graphic (offset from its start, cut length, cut record id).
    * Its start is still on its words; moments inside may be early or late until someone re-syncs it. */
   needsSync?: NeedsSync[];
@@ -278,6 +284,7 @@ export type PlaceClipInput = {
   fadeOut?: number;
 };
 export type Command =
+  | EffectCommand
   | { type: "guidanceSelect"; style?: GuidancePin | null; instructions?: GuidancePin[] }
   | ReviewCommand
   | { type: "restoreMedia"; id: string }
@@ -460,7 +467,7 @@ export type Command =
     };
 export type BatchableCommand = Extract<
   Command,
-  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" }
+  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" | EffectCommand["type"] }
 >;
 const BATCHABLE_COMMANDS = new Set<string>([
   "cutRange",
@@ -470,6 +477,7 @@ const BATCHABLE_COMMANDS = new Set<string>([
   "layoutUpdate",
   "restoreMedia",
   "patch",
+  ...EFFECT_COMMANDS,
 ]);
 export const uid = () => globalThis.crypto.randomUUID();
 const copy = <T>(v: T): T => structuredClone(v);
@@ -821,6 +829,7 @@ export function validate(p: Project): void {
       assert(p.tracks.some(t => t.id === c.trackId && (t.kind === "audio") === (c.sourceStream === "audio")),
         "Place a separate audio stream on an audio track and its picture on a visual track");
     }
+    checkEffects(p, c, (m) => assert(false, m) as never);
     if(c.punch){const v=c.punch;assert(time(v.at)&&time(v.duration)&&v.duration>0&&v.scale>=1&&v.scale<=4&&v.originX>=0&&v.originX<=1&&v.originY>=0&&v.originY<=1&&[undefined,"linear","power3.out"].includes(v.easing)&&(v.returnAt===undefined || (time(v.returnAt)&&v.returnAt>=v.at+v.duration)),"Invalid punch-in");}
     if(c.bindings){
       assert(c.motionId && Array.isArray(c.bindings)&&c.bindings.length<=100,"Bindings require a motion clip");
@@ -1070,7 +1079,12 @@ function joinClips(p: Project, left: Clip, lineage?: Map<string, string[]>) {
   const pairs = joinPairs(p, left);
   assert(pairs, "Only clips that continue the same recording can be joined");
   const gone = new Map(pairs.map(([l, r]) => [r.id, l]));
-  for (const [l, r] of pairs) { l.duration += r.duration; lineage?.set(r.id, [l.id]); }
+  for (const [l, r] of pairs) {
+    l.duration += r.duration; lineage?.set(r.id, [l.id]);
+    // Effects of both halves stay (a split keeps the same ids on both).
+    const more = (r.effects ?? []).filter((e) => !l.effects?.some((x) => x.id === e.id));
+    if (more.length) l.effects = [...(l.effects ?? []), ...more].sort((a, b) => a.from - b.from);
+  }
   p.clips = p.clips.filter((c) => !gone.has(c.id));
   for (const cue of p.captions || []) {
     const l = cue.clipId ? gone.get(cue.clipId) : undefined;
@@ -1312,7 +1326,7 @@ export function apply(
     for (const sub of command.commands) {
       assert(
         sub && typeof sub === "object" && BATCHABLE_COMMANDS.has((sub as Command).type),
-        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia and patch",
+        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch and effect/mask commands",
       );
       cur = apply(cur, sub, cur.revision);
     }
@@ -1329,6 +1343,14 @@ export function apply(
   /** A ripple trim already moved captions, graphics and layouts (like a cut); the follow-up passes must not again. */
   let rippled = false;
   switch (command.type) {
+    case "effectAdd":
+    case "effectUpdate":
+    case "effectRemove":
+    case "maskAdd":
+    case "maskUpdate":
+    case "maskRemove":
+      applyEffectCommand(p, command, uid, (m) => assert(false, m) as never);
+      break;
     case "guidanceSelect":
       p.library = { ...p.library };
       if (command.style !== undefined) {
@@ -2129,6 +2151,9 @@ export function apply(
           start: command.at,
           in: v.in + Math.round(left * (v.speed ?? 1)),
           duration: v.duration - left,
+          // Both halves keep the same effects and masks (same ids: one edit changes both).
+          ...(v.effects ? { effects: copy(v.effects) } : {}),
+          ...(v.masks ? { masks: copy(v.masks) } : {}),
         };
         p.clips.push(right);
         captionLineage.set(v.id, [v.id, right.id]);

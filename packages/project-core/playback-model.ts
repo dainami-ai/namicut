@@ -2,6 +2,7 @@ import { withCompositionAudio } from "./composition-media";
 import { fadeDurations, type ResolvedAudioClip } from "./audio-envelope";
 import { duration, type Clip, type Project } from "./index";
 import { evaluatedClip } from "./layouts";
+import { maskFileOf } from "./effects";
 import { layerFrame } from "../../apps/desktop/renderer/layer-paint";
 import type { AudioRunModel, PlaybackModel, PlaybackSource, VideoRun } from "../../apps/desktop/renderer/engine/contract";
 
@@ -39,18 +40,21 @@ export function playbackModel(project: Project, sourceUrl: SourceUrl): PlaybackM
     if (layers.length > 1) layered.set(track.id, layers.length - 1);
     layers.forEach((layer, depth) => {
     const laneId = subLane(track.id, depth);
-    let last: VideoRun | undefined;
+    let last: VideoRun | undefined, lastMask: VideoRun | undefined;
     for (const seg of layer) {
-      if (!seg.clip.assetId || !videoAssets.has(seg.clip.assetId)) { last = undefined; continue; }
-      const original = seg.clip, speed = original.speed ?? 1;
+      if (!seg.clip.assetId || !videoAssets.has(seg.clip.assetId)) { last = lastMask = undefined; continue; }
+      const original = seg.clip, speed = original.speed ?? 1, mask = maskFileOf(original);
       const c = { ...original, start: seg.start, duration: seg.end - seg.start, in: original.in + Math.round((seg.start - original.start) * speed) };
       // Same rule as visualRunKeys: a split of one file that carries on where the last one stopped is one run.
       const continues = !!last && last.sourceId === c.assetId && last.speed === speed && last.end === c.start &&
-        Math.abs(last.in + Math.round((last.end - last.start) * speed) - c.in) <= 1;
-      if (continues) { last!.end = c.start + c.duration; continue; }
+        Math.abs(last.in + Math.round((last.end - last.start) * speed) - c.in) <= 1 && lastMask?.sourceId === mask;
+      if (continues) { last!.end = c.start + c.duration; if (lastMask) lastMask.end = last!.end; continue; }
       if (!source(c.assetId!)) continue;
       last = { id: depth ? `${c.id}~${depth}` : c.id, laneId, sourceId: c.assetId!, start: c.start, end: c.start + c.duration, in: c.in, speed };
       videoRuns.push(last);
+      // A mask file covers the whole source on the same clock: it plays on the lane's mask lane at the same source time.
+      lastMask = mask && videoAssets.has(mask) && source(mask) ? { ...last, id: last.id + "#mask", laneId: laneId + "#mask", sourceId: mask } : undefined;
+      if (lastMask) videoRuns.push(lastMask);
     }
     });
   }
@@ -117,7 +121,7 @@ export function coversPicture(project: Project, clip: Clip, from: number, to: nu
   const covers = (t: number) => {
     const c = evaluatedClip(project, clip, t);
     const g = layerFrame({ clip: c, time: t, hidden: c.layoutVisible === false, warm: false }, asset, project.canvas);
-    if (g.opacity < 0.999 || g.circle || g.radius > 0 || g.clip || g.chrome) return false;
+    if (g.opacity < 0.999 || g.circle || g.radius > 0 || g.clip || g.chrome || c.masks?.length) return false;
     // The picture shown: the cropped part of the fitted (and punched-in) source, inside the content box.
     const crop = g.base.crop,
       x0 = Math.max(g.content.x, g.image.x + crop.x * g.image.width), y0 = Math.max(g.content.y, g.image.y + crop.y * g.image.height),

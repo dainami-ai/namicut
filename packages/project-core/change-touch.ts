@@ -245,6 +245,12 @@ const USER_SUMMARIES: Record<string, string> = {
   reviewStatus: "Updated a review note",
   placePart: "Placed a part",
   forgetAssets: "Cleaned up unused files",
+  effectAdd: "Added an effect",
+  effectUpdate: "Changed an effect",
+  effectRemove: "Removed an effect",
+  maskAdd: "Added a mask",
+  maskUpdate: "Changed a mask",
+  maskRemove: "Removed a mask",
 };
 
 /** The sentence shown for a change: the agent's own summary, else a plain default. */

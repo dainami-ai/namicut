@@ -14,6 +14,7 @@ import { planSnapshot } from "../../packages/export/snapshot";
 import { exportRange } from "../../packages/export/types";
 import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
+import { effectsGuide } from "../../packages/project-core/effects";
 import { parseHTML } from "linkedom";
 import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
 import { resolveMotion } from "../../packages/project-core/motion-bindings";
@@ -848,7 +849,8 @@ function state(s: ProjectStore = store) {
       audioTracks:
         "microphone and system audio are separate synchronized lanes; patch fadeIn/fadeOut in microseconds; embedded media uses the same sound mix",
       zooms:"Zoom blocks are pinned to a screen recording's own (source) time in microseconds: {id,assetId,start,end,level:1.1..4,focus:{kind:cursor}|{kind:point,x,y 0..1 of the screen picture},animation:smooth|instant,origin:auto|manual}. zoomAdd {zoom:{assetId,start,end,level,focus,animation}}; zoomUpdate {id,value:{start?,end?,level?,focus?,animation?}} (any edit makes it manual); zoomRemove {id}; zoomSplit {id,at:source µs}; zoomApplyAll {id}; zoomAuto {range?:{start,end} timeline µs} makes zooms from the recording's clicks and typing and replaces only untouched auto zooms; zoomStyle {value:{follow:steady|balanced|snappy,shrinkCamera,hideCameraUnderCursor,autoNewRecordings (default false),defaultLevel}}; cursorStyle {value:{visible,size:24..128,smoothing:off|smooth,click:none|ring,hideWhenStill,removeShakes}|null}. Zooms on one recording never overlap.",
-      finishing:"Punch in was replaced by zooms (old screen punches open as manual zooms). patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
+      effects: effectsGuide(),
+      finishing:"Screen punches were replaced by zooms (old screen punches open as manual zooms); old camera punches read as zoom effects. patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
     },
   };
 }

@@ -1,7 +1,7 @@
-import { LAYER, LAYER_CHUNK_FRAMES, type LayerChunk } from "./contract";
+import { LAYER, LAYER_CHUNK_FRAMES, type LayerChunk, type MaskSetData } from "./contract";
 
 /** Record fields that do not blend between two frames (flags and picture choice). */
-const STEP_FIELDS = new Set<number>([LAYER.key, LAYER.topCorners, LAYER.circle, LAYER.chrome, LAYER.picture]);
+const STEP_FIELDS = new Set<number>([LAYER.key, LAYER.topCorners, LAYER.circle, LAYER.chrome, LAYER.picture, LAYER.maskSet]);
 
 /** Last timeline frame n with round(n × 1e6 / fps) ≤ time (frames.ts frameIndexAt, inlined for the worker). */
 function frameAt(time: number, fps: number) {
@@ -19,10 +19,11 @@ export class LayerStore {
   private chunks = new Map<number, LayerChunk>();
   private size = LAYER_CHUNK_FRAMES;
   images: string[] = [];
+  maskSets: MaskSetData[] = [];
   gen = -1;
   add(chunk: LayerChunk) {
     if (chunk.gen < this.gen) return false;
-    if (chunk.gen > this.gen) { this.gen = chunk.gen; this.images = chunk.images; }
+    if (chunk.gen > this.gen) { this.gen = chunk.gen; this.images = chunk.images; this.maskSets = chunk.maskSets ?? []; }
     this.chunks.set(Math.floor(chunk.first / this.size), chunk);
     return true;
   }
