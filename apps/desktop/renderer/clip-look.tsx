@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Clip, Command, Project, Rect } from "../../../packages/project-core/index";
+import { customParams } from "../../../packages/project-core/custom-effect";
 import { MASKABLE, type ClipEffect } from "../../../packages/project-core/effects";
-import type { Mask, MaskShape } from "../../../packages/project-core/masks";
+import { MAX_PATH_POINTS, type Mask, type MaskShape } from "../../../packages/project-core/masks";
 import { BACKGROUND_BLUR, backdropOf, backgroundOf, cutoutOf, type BackgroundStyle } from "../../../packages/project-core/looks";
 import type { CutoutJob } from "../../../packages/project-core/cutout";
 import { effectLabel } from "./effects-lane";
@@ -22,7 +23,7 @@ const SHAPE_NAMES: Record<MaskShape["shape"], string> = { rect: "Rectangle", rou
 const AREA: Omit<Mask, "id"> = { mode: "keep", softness: 0.02, grow: 0, source: { kind: "shape", shape: "rounded", box: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 }, radius: 0.1 } };
 
 /** Waits for the cut-out of `assetId`: starts the job (or reads the cached file) and resolves with its asset id. */
-function cutoutReady(assetId: string): Promise<string> {
+function cutoutReady(assetId: string, fast = false): Promise<string> {
   return new Promise((resolve, reject) => {
     let stop = () => {};
     const settle = (job?: CutoutJob) => {
@@ -32,7 +33,7 @@ function cutoutReady(assetId: string): Promise<string> {
     stop = window.nami.subscribe((e: any) => {
       if (e?.type === "cutouts") settle((e.jobs as CutoutJob[]).find((j) => j.assetId === assetId));
     });
-    window.nami.call("cutout", { assetId }).then((r: { job: CutoutJob }) => settle(r.job), (e: unknown) => { stop(); reject(e); });
+    window.nami.call("cutout", { assetId, fast }).then((r: { job: CutoutJob }) => settle(r.job), (e: unknown) => { stop(); reject(e); });
   });
 }
 
@@ -44,17 +45,24 @@ export function ClipLook({ project, clip, edit, focus, setFocus }: {
   const [pending, setPending] = useState<BackgroundStyle | null>(null);
   const [replacing, setReplacing] = useState(false);
   useEffect(() => { setPending(null); setReplacing(false); }, [clip.id]);
-  const cut = cutoutOf(project, clip.assetId);
+  const [fast, setFast] = useState(() => {
+    const cached = cutoutOf(project, clip.assetId, true);
+    return !!cached && [...(clip.masks ?? []), ...(clip.effects ?? []).flatMap(e => e.masks ?? [])]
+      .some(m => m.source.kind === "file" && m.source.assetId === cached.id);
+  });
+  const [error, setError] = useState("");
+  const cut = cutoutOf(project, clip.assetId, fast);
   const backdrop = tile === "replace" ? backdropOf(project, clip) : undefined;
   const pictures = project.assets.filter((a) => (a.kind === "image" || a.kind === "video") && a.id !== clip.assetId && !a.path?.startsWith("media/cut-outs/"));
 
   const pick = async (style: BackgroundStyle, mediaId?: string) => {
     if (style === "replace" && !mediaId) { setReplacing(true); return; }
     setReplacing(false);
+    setError("");
     let cutoutId = cut?.id;
     if (style !== "none" && !cutoutId) {
       setPending(style);
-      try { cutoutId = await cutoutReady(clip.assetId!); } catch { setPending(null); return; }
+      try { cutoutId = await cutoutReady(clip.assetId!, fast); } catch (err) { setError(String(err)); setPending(null); return; }
       setPending(null);
     }
     await edit({ type: "background", clipId: clip.id, style, mediaId, ...(cutoutId && style !== "none" ? { cutoutId } : {}) });
@@ -62,6 +70,12 @@ export function ClipLook({ project, clip, edit, focus, setFocus }: {
   const blur = tile === "blur" ? clip.effects!.find((e) => e.type === "blur")! : undefined;
   const shown = pending ?? (replacing ? "replace" : tile);
 
+  const effects = !!clip.effects?.length && (
+    <Section title="Effects">
+      {clip.effects.map((e) => <EffectRow key={e.id} project={project} effect={e} edit={edit} focus={focus} setFocus={setFocus} />)}
+    </Section>
+  );
+  if (clip.adjust) return effects;
   return <>
     <Section title="Background">
       <div className="bg-tiles" role="group" aria-label="Background">
@@ -72,6 +86,14 @@ export function ClipLook({ project, clip, edit, focus, setFocus }: {
           </button>
         ))}
       </div>
+      <label className="pc-row pc-field">
+        <span className="pc-l1"><span className="pc-label">Cut-out quality</span></span>
+        <select disabled={!!pending} value={fast ? "fast" : "full"} onChange={e => setFast(e.target.value === "fast")}>
+          <option value="full">Full · every frame</option>
+          <option value="fast">Fast · every third frame</option>
+        </select>
+      </label>
+      {error && <div role="alert">{error}</div>}
       {blur && <NumberRow label="Amount" value={Number(blur.params.amount ?? BACKGROUND_BLUR)} def={BACKGROUND_BLUR} show={(v) => String(Math.round(v))}
         spec={{ min: 0, max: 100, step: 1 }} onCommit={(amount) => edit({ type: "effectUpdate", id: blur.id, value: { params: { amount } } })} />}
       {(replacing || tile === "replace") && (
@@ -90,7 +112,7 @@ export function ClipLook({ project, clip, edit, focus, setFocus }: {
         <button type="button" disabled={!!pending || (clip.masks ?? []).some((m) => m.source.kind === "file")}
           onClick={async () => {
             let id = cut?.id;
-            if (!id) { setPending("remove"); try { id = await cutoutReady(clip.assetId!); } catch { setPending(null); return; } setPending(null); }
+            if (!id) { setPending("remove"); try { id = await cutoutReady(clip.assetId!, fast); } catch (err) { setError(String(err)); setPending(null); return; } setPending(null); }
             await edit({ type: "maskAdd", target: clip.id, mask: { mode: "keep", softness: 0, grow: 0, source: { kind: "file", assetId: id } } });
           }}>+ Person</button>
         <button type="button" onClick={async () => {
@@ -100,13 +122,39 @@ export function ClipLook({ project, clip, edit, focus, setFocus }: {
         }}>+ Area</button>
       </div>
     </Section>
-    {!!clip.effects?.length && (
-      <Section title="Effects">
-        {clip.effects.map((e) => <EffectRow key={e.id} project={project} effect={e} edit={edit} focus={focus} setFocus={setFocus} />)}
-      </Section>
-    )}
+    <Placement clip={clip} edit={edit} />
+    {effects}
     <LookRow project={project} clip={clip} edit={edit} />
   </>;
+}
+
+function Placement({ clip, edit }: { clip: Clip; edit: Edit }) {
+  const automatic = clip.trackId === "camera" || clip.trackId === "video";
+  const patch = (value: Pick<Partial<Clip>, "rect" | "appearance" | "freePlacement">) => edit({ type: "patch", id: clip.id, value });
+  return <Section title="Place">
+    {automatic && <ToggleRow label="Free placement" checked={!!clip.freePlacement} onChange={freePlacement => patch({ freePlacement })} />}
+    {(!automatic || clip.freePlacement) && <>
+      {(["x", "y", "width", "height"] as const).map(key => {
+        const size = key === "width" || key === "height";
+        return <NumberRow key={key} label={key[0].toUpperCase() + key.slice(1)} value={clip.rect[key]} def={size ? 1 : 0}
+          show={percent.show} scale={100} spec={{ min: size ? 0.01 : -1, max: size ? 2 : 1, step: 0.01 }}
+          onCommit={v => patch({ rect: { ...clip.rect, [key]: v } })} />;
+      })}
+      {(["cornerRadius", "padding", "shadow"] as const).map(key =>
+        <NumberRow key={key} label={{cornerRadius: "Corners", padding: "Border", shadow: "Shadow"}[key]}
+          value={clip.appearance?.[key] ?? 0} def={0} show={percent.show} scale={100}
+          spec={{ min: 0, max: key === "padding" ? 0.2 : key === "shadow" ? 1 : 0.5, step: 0.01 }}
+          onCommit={v => patch({ appearance: { ...clip.appearance, [key]: v } })} />)}
+    </>}
+  </Section>;
+}
+
+function shapeOf(source: MaskShape, shape: MaskShape["shape"]): MaskShape {
+  const { box, radius } = source;
+  const { x, y, width, height } = box;
+  if (shape === "path") return { kind: "shape", shape, box, path: source.path ??
+    [[x, y], [Math.min(2, x + width), y], [Math.min(2, x + width), Math.min(2, y + height)], [x, Math.min(2, y + height)]] };
+  return { kind: "shape", shape, box, ...(shape === "rounded" ? { radius: radius ?? 0.1 } : {}) };
 }
 
 function maskName(project: Project, m: Mask) {
@@ -133,17 +181,19 @@ function MaskList({ project, masks, edit, focus, setFocus }: { project: Project;
         </button>
       </div>
       {focus === m.id && <>
-        {m.source.kind === "shape" && m.source.shape !== "path" && (
+        {m.source.kind === "shape" && (
           <div className="pc-row pc-choice"><div className="choice-tabs" role="group" aria-label="Shape">
-            {(["rect", "rounded", "circle"] as const).map((shape) => (
+            {(["rect", "rounded", "circle", "path"] as const).map((shape) => (
               <button key={shape} type="button" aria-pressed={(m.source as MaskShape).shape === shape}
-                onClick={() => void edit({ type: "maskUpdate", id: m.id, value: { source: { ...(m.source as MaskShape), shape, ...(shape === "rounded" ? { radius: (m.source as MaskShape).radius ?? 0.1 } : {}) } } })}>
-                {SHAPE_NAMES[shape]}
+                onClick={() => void edit({ type: "maskUpdate", id: m.id, value: { source: shapeOf(m.source as MaskShape, shape) } })}>
+                {shape === "rect" ? "Box" : SHAPE_NAMES[shape]}
               </button>
             ))}
           </div></div>
         )}
-        <NumberRow label="Softness" value={m.softness} def={0} {...percent} onCommit={(softness) => edit({ type: "maskUpdate", id: m.id, value: { softness } })} />
+        <NumberRow label="Edge" value={m.grow} def={0} scale={100} show={percent.show}
+          spec={{ min: -0.5, max: 0.5, step: 0.01 }} onCommit={grow => edit({ type: "maskUpdate", id: m.id, value: { grow } })} />
+        <NumberRow label="Softness" scale={100} value={m.softness} def={0} {...percent} onCommit={(softness) => edit({ type: "maskUpdate", id: m.id, value: { softness } })} />
       </>}
     </div>
   ))}</>;
@@ -154,6 +204,14 @@ function EffectRow({ project, effect, edit, focus, setFocus }: { project: Projec
   return (
     <div className="effect-row">
       <div className="effect-name">{effectLabel(effect)}</div>
+      {effect.type === "custom" && effect.code && customParams(effect.code).map((param) => {
+        const { name, min, max } = param;
+        const step = 10 ** Math.floor(Math.log10((max - min) / 100));
+        return <NumberRow key={name} label={name} spec={{ min, max, step }}
+          value={Number(effect.params[name] ?? param.default)} def={param.default}
+          show={(v) => String(Number(v.toPrecision(6)))}
+          onCommit={(v) => edit({ type: "effectUpdate", id: effect.id, value: { params: { [name]: v } } })} />;
+      })}
       {MASKABLE.includes(effect.type) && <>
         <ToggleRow label="Only here" checked={here} onChange={async (on) => {
           if (!on) { setFocus(null); return edit({ type: "effectUpdate", id: effect.id, value: { masks: null as unknown as Mask[] } }); }
@@ -210,7 +268,7 @@ export function maskOf(clip: Clip | undefined, id: string | null) {
  * Handles on the preview for one shape mask: drag inside to move, drag a corner to resize. `box` is the clip's box
  * on the canvas (shares); the mask box is in shares of the clip box. One undo step on release.
  */
-export function MaskHandles({ box, mask, onCommit }: { box: Rect; mask: Mask; onCommit: (b: Rect) => void }) {
+export function MaskHandles({ box, mask, onCommit }: { box: Rect; mask: Mask; onCommit: (b: Rect, path?: MaskShape["path"]) => void }) {
   const shape = mask.source as MaskShape;
   const [draft, setDraft] = useState<Rect | null>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -243,11 +301,61 @@ export function MaskHandles({ box, mask, onCommit }: { box: Rect; mask: Mask; on
   return (
     <div className="mask-handles-host" ref={host}
       style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }}>
+      {shape.shape === "path" ? <PathHandles points={shape.path!} onCommit={onCommit} /> :
       <div className={"mask-handles" + (shape.shape === "circle" ? " circle" : "")} aria-label="Mask area"
         style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.width * 100}%`, height: `${b.height * 100}%` }}
         onPointerDown={(e) => drag(e, "move")}>
         {(["nw", "ne", "sw", "se"] as const).map((c) => <i key={c} className={"mask-handle " + c} onPointerDown={(e) => drag(e, c)} />)}
-      </div>
+      </div>}
     </div>
   );
+}
+
+type Point = [number, number];
+const bounded = (v: number) => Math.max(-1, Math.min(2, v));
+function PathHandles({ points, onCommit }: { points: Point[]; onCommit: (b: Rect, path: Point[]) => void }) {
+  const [draft, setDraft] = useState<Point[] | null>(null);
+  const drag = useRef<{ start: Point; vertex?: number; path: Point[] } | null>(null);
+  function position(e: React.PointerEvent): Point {
+    const box = e.currentTarget.getBoundingClientRect();
+    return [bounded((e.clientX - box.left) / box.width), bounded((e.clientY - box.top) / box.height)];
+  }
+  const shown = draft ?? points;
+  return <svg className="mask-path" aria-label="Freehand mask" onPointerDown={e => {
+    e.preventDefault(); e.stopPropagation();
+    const vertex = (e.target as SVGElement).dataset.vertex;
+    const start = position(e);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { start, vertex: vertex === undefined ? undefined : Number(vertex), path: vertex === undefined ? [start] : points };
+  }} onPointerMove={e => {
+    const d = drag.current;
+    if (!d) return;
+    const [x, y] = position(e);
+    if (d.vertex === undefined) {
+      const [a, b] = d.path.at(-1)!;
+      if (Math.hypot(a - x, b - y) < 0.008) return;
+      d.path = [...d.path, [x, y]];
+    } else {
+      d.path = points.map(([a, b], i) => d.vertex === -1 || d.vertex === i ?
+        [bounded(a + x - d.start[0]), bounded(b + y - d.start[1])] : [a, b]);
+    }
+    setDraft(d.path);
+  }} onPointerCancel={() => { drag.current = null; setDraft(null); }} onPointerUp={() => {
+    const path = drag.current?.path;
+    drag.current = null;
+    setDraft(null);
+    if (!path || path === points || path.length < 3) return;
+    const saved = path.length <= MAX_PATH_POINTS ? path : Array.from({length: MAX_PATH_POINTS},
+      (_, i) => path[Math.round(i * (path.length - 1) / (MAX_PATH_POINTS - 1))]);
+    const xs = saved.map(p => p[0]), ys = saved.map(p => p[1]);
+    const x = Math.min(...xs), y = Math.min(...ys), width = Math.max(...xs) - x, height = Math.max(...ys) - y;
+    if (width >= 0.001 && height >= 0.001) onCommit({ x, y, width, height }, saved);
+  }}>
+    <title>Draw to replace the outline, drag its edge to move, or drag a point to reshape.</title>
+    <svg viewBox="0 0 1 1" preserveAspectRatio="none" overflow="visible">
+      <polygon data-vertex="-1" points={shown.join(" ")} vectorEffect="non-scaling-stroke" />
+    </svg>
+    {shown.length <= MAX_PATH_POINTS && shown.map(([x, y], i) =>
+      <circle data-vertex={i} key={i} cx={x * 100 + "%"} cy={y * 100 + "%"} r="5" />)}
+  </svg>;
 }

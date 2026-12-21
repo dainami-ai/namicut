@@ -109,6 +109,10 @@ export type LayerChunk = {
   images: string[];
   /** Mask sets (record field `maskSet` − 1 indexes this). */
   maskSets?: MaskSetData[];
+  /** Custom effect code (record field `custom` − 1 indexes this). */
+  customs?: string[];
+  /** Additional passes indexed by the offset of that frame's layer record. */
+  prior?: Record<number, import("../../../../packages/project-core/effects").EffectFrame["prior"]>;
 };
 
 /** Frames per part of the layer table: small enough that building one part never holds the editor up. */
@@ -131,7 +135,7 @@ export const LAYER = {
   margin: 23,
   /** 1 = the page draws device chrome (bezel, bar, shadow) above this picture. */
   chrome: 24,
-  /** 0 = the lane's video frame; n = image `images[n - 1]`. */
+  /** 0 = the lane's video frame; n = image `images[n - 1]`; −1 = an Adjust item (changes what is drawn below it). */
   picture: 25,
   /** Blur effect: sigma (canvas px), weight 0..1. */
   blur: 26,
@@ -139,7 +143,12 @@ export const LAYER = {
   colour: 28,
   /** 0 = no masks; n = mask set `maskSets[n - 1]` (the clip's masks and those of its effects showing now). */
   maskSet: 32,
-  STRIDE: 33,
+  /** 0 = none; n = custom effect code `customs[n - 1]`, then its seconds, weight and up to 8 slider values. */
+  custom: 33,
+  customTime: 34,
+  customWeight: 35,
+  customValues: 36,
+  STRIDE: 44,
 } as const;
 
 /**
@@ -178,6 +187,8 @@ export type EngineEvent =
   | { type: "restored" }
   /** Mask files that can't be read (missing) or have no frame yet (still loading, online-only): the clip shows without them. */
   | { type: "maskFiles"; failed: string[]; waiting: string[] }
+  /** Custom effect code that does not compile (those clips show unchanged), one message per code. */
+  | { type: "shaderErrors"; errors: string[] }
   | { type: "shown"; id: number };
 
 export type EngineStats = {

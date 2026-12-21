@@ -1,5 +1,6 @@
 import type { Clip, Project } from "./index";
 import { checkMasks, type Mask } from "./masks";
+import { customCodeProblem, customParams } from "./custom-effect";
 
 /**
  * One Effects list per clip. An effect has a stable id, a time range pinned to the clip's SOURCE time (so cuts,
@@ -18,6 +19,8 @@ export type ClipEffect = {
   /** Keyframes at source µs: numeric params between keys are linear. */
   keys?: { at: number; params: Record<string, number> }[];
   masks?: Mask[];
+  /** Custom effects only: GLSL defining vec4 effect(vec2 uv) (custom-effect.ts). */
+  code?: string;
 };
 
 type Range = { min: number; max: number; default: number };
@@ -89,7 +92,8 @@ export function effectWeight(e: ClipEffect, s: number) {
 }
 /** A numeric parameter at source time `s`: its keyframes (linear between, held outside), else its value, else the default. */
 export function paramAt(e: ClipEffect, k: string, s: number): number {
-  const d = isBuiltIn(e.type) ? (EFFECTS[e.type] as Record<string, Range>)[k]?.default ?? 0 : 0;
+  const d = isBuiltIn(e.type) ? (EFFECTS[e.type] as Record<string, Range>)[k]?.default ?? 0
+    : e.type === "custom" && e.code ? customParams(e.code).find((p) => p.name === k)?.default ?? 0 : 0;
   const keys = (e.keys ?? []).filter((x) => typeof x.params[k] === "number").sort((a, b) => a.at - b.at);
   if (!keys.length) return num(e, k, d);
   if (s <= keys[0].at) return keys[0].params[k];
@@ -110,13 +114,23 @@ export type EffectFrame = {
   opacity: number;
   blur: { id: string; amount: number; weight: number; masks: Mask[] } | null;
   colour: { id: string; brightness: number; contrast: number; saturation: number; weight: number; masks: Mask[] } | null;
+  /** Earlier passes, in order. A single pass stays in the packed layer record. */
+  prior?: NonNullable<EffectFrame["custom"]>[];
+  /** The final pass, with slider values in declared order and seconds since it started. */
+  custom: { id: string; code: string; values: number[]; time: number; weight: number } | null;
 };
 
 /** Every built-in effect of `clip` at timeline `time`: the one evaluation preview and export share. */
 export function evaluateEffects(clip: Clip, time: number): EffectFrame {
   const s = sourceAt(clip, time);
-  const out: EffectFrame = { zoom: { scale: 1, originX: 0.5, originY: 0.5 }, slide: { x: 0, y: 0 }, crop: { left: 0, top: 0, right: 0, bottom: 0 }, opacity: 1, blur: null, colour: null };
+  const out: EffectFrame = { zoom: { scale: 1, originX: 0.5, originY: 0.5 }, slide: { x: 0, y: 0 }, crop: { left: 0, top: 0, right: 0, bottom: 0 }, opacity: 1, blur: null, colour: null, custom: null };
   for (const e of drawn(clip)) {
+    if (e.type === "custom" && e.code) {
+      const w = effectWeight(e, s);
+      if (w > 0 && out.custom) (out.prior ??= []).push(out.custom);
+      if (w > 0) out.custom = { id: e.id, code: e.code, values: customParams(e.code).map((p) => paramAt(e, p.name, s)), time: Math.max(0, s - e.from) / 1e6, weight: w };
+      continue;
+    }
     if (!isBuiltIn(e.type)) continue;
     const w = effectWeight(e, s);
     const active = s >= e.from && s < e.to;
@@ -231,8 +245,14 @@ export function checkEffects(p: Project, c: Clip, fail: (m: string) => never) {
     checkMasks(e.masks, fail, isFile);
     if (e.keys !== undefined && (!Array.isArray(e.keys) || e.keys.length > 200 || !e.keys.every((k) => time(k?.at) && k.params && typeof k.params === "object")))
       fail("Effect keys are [{at: source µs, params}]");
-    if (!isBuiltIn(e.type)) continue;
-    const spec = EFFECTS[e.type] as Record<string, Range>;
+    if (c.adjust && e.type !== "custom") fail("Adjust items take custom effects");
+    if (e.type === "custom") {
+      const problem = customCodeProblem(e.code);
+      if (problem) fail(problem);
+    } else if (e.code !== undefined) fail("Only custom effects have code");
+    if (!isBuiltIn(e.type) && e.type !== "custom") continue;
+    const spec = isBuiltIn(e.type) ? EFFECTS[e.type] as Record<string, Range>
+      : Object.fromEntries(customParams(e.code!).map((p) => [p.name, r(p.min, p.max, p.default)]));
     for (const [k, v] of Object.entries(e.params)) {
       if (k === "easing") { if (v !== "linear" && v !== "power3.out") fail("Effect easing is linear or power3.out"); continue; }
       if (k === "rampIn" || k === "rampOut") { if (!time(v)) fail("rampIn and rampOut are microseconds"); continue; }
@@ -246,6 +266,7 @@ export function checkEffects(p: Project, c: Clip, fail: (m: string) => never) {
         if (!range || typeof v !== "number" || v < range.min || v > range.max) fail(`Key ${k} of ${e.type} must be ${range ? `${range.min}..${range.max}` : "one of its params"}`);
       }
     if (num(e, "rampIn") + num(e, "rampOut") > e.to - e.from) fail("rampIn + rampOut must fit inside the effect");
+    if (e.masks?.length && e.type === "custom") fail("Custom effects take no masks yet");
     if (e.keys?.length && MASKABLE.includes(e.type)) fail(`Keys work on zoom, slide, crop and fade; ${e.type} uses rampIn and rampOut`);
     if (e.masks?.length && !MASKABLE.includes(e.type)) fail(`Only here (masks) works on ${MASKABLE.join(" and ")} effects`);
     if (e.type === "zoom" && c.trackId === "video" && p.zooms?.some((z) => z.assetId === c.assetId))
@@ -266,13 +287,15 @@ export function checkEffects(p: Project, c: Clip, fail: (m: string) => never) {
 
 export type EffectCommand =
   | { type: "effectAdd"; clipId: string; effect: Omit<ClipEffect, "id"> & { id?: string } }
+  /** An Adjust item on a graphics lane (default: the top one) from `start` for `duration` µs, with its effects. */
+  | { type: "adjustAdd"; id?: string; trackId?: string; start: number; duration: number; effects?: (Omit<ClipEffect, "id"> & { id?: string })[] }
   | { type: "effectUpdate"; id: string; value: Partial<Omit<ClipEffect, "id">> }
   | { type: "effectRemove"; id: string }
   /** `target`: a clip id (what shows) or an effect id (where it applies). */
   | { type: "maskAdd"; target: string; mask: Omit<Mask, "id"> & { id?: string } }
   | { type: "maskUpdate"; id: string; value: Partial<Omit<Mask, "id">> }
   | { type: "maskRemove"; id: string };
-export const EFFECT_COMMANDS = ["effectAdd", "effectUpdate", "effectRemove", "maskAdd", "maskUpdate", "maskRemove"] as const;
+export const EFFECT_COMMANDS = ["adjustAdd", "effectAdd", "effectUpdate", "effectRemove", "maskAdd", "maskUpdate", "maskRemove"] as const;
 
 /**
  * Applies an effect or mask command to `p` (already a copy). Ids are found on every clip holding them: a split
@@ -290,14 +313,27 @@ export function applyEffectCommand(p: Project, command: EffectCommand, uid: () =
     return lists;
   };
   switch (command.type) {
+    case "adjustAdd": {
+      const lanes = p.tracks.filter((t) => t.kind === "motion");
+      const track = command.trackId ? lanes.find((t) => t.id === command.trackId) : lanes[lanes.length - 1];
+      if (!track) fail(command.trackId ? "Adjust items go on a graphics lane" : "Add a graphics lane first (overlayTrack)");
+      if (!time(command.start) || !time(command.duration) || command.duration <= 0) fail("Adjust start and duration are microseconds");
+      const id = command.id || uid();
+      if (p.clips.some((c) => c.id === id)) fail("A clip with this id exists");
+      p.clips.push({ id, name: "Adjust", trackId: track.id, start: command.start, in: 0, duration: command.duration, speed: 1, adjust: true,
+        rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "cover", volume: 0, muted: true });
+      for (const effect of command.effects ?? []) applyEffectCommand(p, { type: "effectAdd", clipId: id, effect }, uid, fail);
+      break;
+    }
     case "effectAdd": {
       const c = p.clips.find((c) => c.id === command.clipId);
       if (!c) fail("Clip not found");
-      if (c.motionId || !c.assetId || c.sourceStream === "audio" || !p.assets.some((a) => a.id === c.assetId && (a.kind === "video" || a.kind === "image")))
+      if (c.adjust) { if (command.effect?.type !== "custom") fail("Adjust items take custom effects"); }
+      else if (c.motionId || !c.assetId || c.sourceStream === "audio" || !p.assets.some((a) => a.id === c.assetId && (a.kind === "video" || a.kind === "image")))
         fail("Effects go on picture clips (camera, screen, image)");
       const e = command.effect;
-      if (!e || !isBuiltIn(e.type)) fail(`Effect type is one of ${EFFECT_TYPES.join(", ")}`);
-      const effect: ClipEffect = { id: e.id || uid(), type: e.type, from: e.from, to: e.to, params: copy(e.params ?? {}),
+      if (!e || (!isBuiltIn(e.type) && e.type !== "custom")) fail(`Effect type is one of ${EFFECT_TYPES.join(", ")}, custom`);
+      const effect: ClipEffect = { id: e.id || uid(), type: e.type, from: e.from, to: e.to, params: copy(e.params ?? {}), ...(e.type === "custom" ? { code: e.code } : {}),
         ...(e.keys ? { keys: copy(e.keys) } : {}), ...(e.masks ? { masks: copy(e.masks).map((m) => ({ ...m, id: m.id || uid() })) } : {}) };
       if (p.clips.some((x) => x.effects?.some((y) => y.id === effect.id))) fail("An effect with this id exists");
       (c.effects ||= []).push(effect);
@@ -310,12 +346,13 @@ export function applyEffectCommand(p: Project, command: EffectCommand, uid: () =
       const clips = withEffect(command.id);
       if (!clips.length) fail("Effect not found");
       for (const k of Object.keys(command.value ?? {}))
-        if (!["from", "to", "params", "keys", "masks"].includes(k)) fail("Effects change from, to, params, keys or masks");
+        if (!["from", "to", "params", "keys", "masks", "code"].includes(k)) fail("Effects change from, to, params, keys, masks or code");
       for (const c of clips) {
         const e = c.effects!.find((e) => e.id === command.id)!;
         const v = copy(command.value);
         if (v.params) e.params = { ...e.params, ...v.params };
         if (v.from !== undefined) e.from = v.from;
+        if (v.code !== undefined) e.code = v.code;
         if (v.to !== undefined) e.to = v.to;
         if (v.keys !== undefined) { if (v.keys === null || !v.keys.length) delete e.keys; else e.keys = v.keys; }
         if (v.masks !== undefined) { if (v.masks === null || !v.masks.length) delete e.masks; else e.masks = v.masks.map((m) => ({ ...m, id: m.id || uid() })); }
@@ -373,5 +410,10 @@ export function effectsGuide() {
     "mask:{mode:keep|cut,softness:0..1,grow:-0.5..0.5,source:{kind:shape,shape:rect|rounded|circle|path,box:{x,y,width,height} 0..1 of the clip box,radius?,path?:[[x,y]…]}|{kind:file,assetId,channel?:alpha|luma}}}; " +
     "maskUpdate {id,value}; maskRemove {id}. What shows = everything kept minus everything cut; no Keep mask = all kept. One mask file per clip. " +
     "A person cut-out: editor_cutout {assetId} makes '<name> · cut-out.webm' (see-through) once per source; use it as a file mask (Keep = the person). " +
-    "Speaker popping out of a box: one clip, masks [cut-out file Keep, rounded box Keep]. All of these batch.";
+    "Speaker popping out of a box: one clip, masks [cut-out file Keep, rounded box Keep]. " +
+    "Shader effects: type custom with code = GLSL ES 3.0 that defines vec4 effect(vec2 uv) and may read image (sampler2D, the picture), resolution (px) and time (s since the effect started); " +
+    "declare each slider as `uniform float name; // @param min..max = default` (up to 8) and set them in params like any effect (keys, rampIn/rampOut work). Active shaders run in list order, each reading the previous result. Use clip masks, not masks on a custom effect. " +
+    "Example heat ripple: uniform float amount; // @param 0..0.05 = 0.01\\nuniform float speed; // @param 0..10 = 3\\nvec4 effect(vec2 uv){ return texture(image, uv + vec2(sin(uv.y*40.0+time*speed)*amount, 0.0)); } " +
+    "Adjust item: adjustAdd {trackId? (a graphics lane, default the top one),start,duration,effects:[{type:custom,from,to (µs from the item's start),params,code}]} changes the layers below it. HTML graphics may show linked video using <video data-nami-clip=\"CLIP_ID\"></video> without src. The picture follows the source trim and speed. Sound stays on the timeline. " +
+    "Code that does not compile shows the clip unchanged with one error on the effect. All of these batch.";
 }

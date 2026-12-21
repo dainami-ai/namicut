@@ -47,6 +47,7 @@ export class EnginePlayer {
   onUnsupported?: (assetId: string) => void;
   /** Mask files the player can't read (failed) or has no frame of yet (waiting); the clip shows without them. */
   maskFiles: { failed: string[]; waiting: string[] } = { failed: [], waiting: [] };
+  shaderErrors: string[] = [];
   onMaskFiles?: () => void;
   constructor(base = "./") {
     this.worker = new Worker(`${base}engine-worker.js`);
@@ -85,6 +86,7 @@ export class EnginePlayer {
     }
     else if (e.type === "probe") this.probeRows.push(...e.rows);
     else if (e.type === "maskFiles") { this.maskFiles = { failed: e.failed, waiting: e.waiting }; this.onMaskFiles?.(); }
+    else if (e.type === "shaderErrors") { this.shaderErrors = e.errors; this.onMaskFiles?.(); }
     else if (e.type === "shown") { this.shownWaiters.get(e.id)?.(true); this.shownWaiters.delete(e.id); }
     else if (e.type === "restored") {
       if (!this.startError) return;

@@ -8,7 +8,8 @@ import { touchedValues, touches, type Receipt } from "../packages/project-core/c
 import { takeBack } from "../packages/project-core/selective-undo";
 import { layerFrame } from "../apps/desktop/renderer/layer-paint";
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
-import { playbackModel } from "../packages/project-core/playback-model";
+import { playbackBands, playbackModel } from "../packages/project-core/playback-model";
+import { LayerStore } from "../apps/desktop/renderer/engine/layer-store";
 import { LAYER } from "../apps/desktop/renderer/engine/contract";
 
 const W = 1920, H = 1080;
@@ -206,4 +207,71 @@ test("masks: the player reads the clip's mask file on its own lane, following tr
   assert.equal(chunk.maskSets!.length, 1);
   assert.equal(chunk.maskSets![0].file, true);
   assert.equal(chunk.data[LAYER.maskSet], 1);
+});
+
+const RIPPLE = `uniform float amount; // @param 0..0.1 = 0.02
+uniform float speed; // @param 0..10 = 3
+vec4 effect(vec2 uv) { return texture(image, uv + vec2(sin(uv.y * 40.0 + time * speed) * amount, 0.0)); }`;
+
+test("custom effect: sliders come from @param lines, values check against them, the table carries them", () => {
+  let p = run(project(), { type: "effectAdd", clipId: "c1", effect: { id: "fx", type: "custom", from: ticks(10), to: ticks(20), params: { amount: 0.05 }, code: RIPPLE, keys: [{ at: ticks(12), params: { speed: 2 } }, { at: ticks(14), params: { speed: 6 } }] } });
+  const fx = evaluateEffects(clipOf(p), ticks(3));
+  assert.deepEqual(fx.custom && { values: fx.custom.values, time: fx.custom.time, weight: fx.custom.weight }, { values: [0.05, 4], time: 3, weight: 1 });
+  assert.throws(() => run(p, { type: "effectUpdate", id: "fx", value: { params: { amount: 0.5 } } }), /custom amount is 0..0.1/);
+  assert.throws(() => run(p, { type: "effectUpdate", id: "fx", value: { params: { glow: 1 } } }), /custom has no "glow"/);
+  assert.throws(() => run(project(), { type: "effectAdd", clipId: "c1", effect: { type: "custom", from: 0, to: ticks(1), params: {}, code: "void main(){}" } }), /must define vec4 effect/);
+  assert.throws(() => run(p, { type: "effectUpdate", id: "fx", value: { code: RIPPLE.replace("0..0.1", "1..0") } }), /min below max/);
+  p = run(p, { type: "effectUpdate", id: "fx", value: { code: RIPPLE.replace("0.02", "0.03") } });
+  assert.equal(evaluateEffects(clipOf(p), ticks(1)).custom!.values[0], 0.05);
+  const lanes = playbackBands(p).flat(), plan = tablePlan(p, lanes), chunk = buildChunk(p, lanes, plan, 90, 1, 1, (id) => id);
+  const o = lanes.indexOf("camera") * LAYER.STRIDE;
+  assert.equal(chunk.customs![chunk.data[o + LAYER.custom] - 1], clipOf(p).effects![0].code);
+  assert.ok(Math.abs(chunk.data[o + LAYER.customValues] - 0.05) < 1e-6);
+  assert.match(effectsGuide(), /type custom with code/);
+});
+
+test("adjust item: effects only, on a graphics lane, drawn as its own layer over the lanes below", () => {
+  const p = run(project(), { type: "adjustAdd", id: "adj", start: ticks(1), duration: ticks(2), effects: [{ type: "custom", from: 0, to: ticks(2), params: {}, code: RIPPLE }] });
+  const adj = clipOf(p, "adj");
+  assert.equal(p.tracks.find((t) => t.id === adj.trackId)?.kind, "motion");
+  assert.equal(adj.assetId, undefined);
+  assert.throws(() => run(p, { type: "effectAdd", clipId: "adj", effect: { type: "blur", from: 0, to: ticks(1), params: {} } }), /Adjust items take custom effects/);
+  const lanes = playbackBands(p).flat(), chunk = buildChunk(p, lanes, tablePlan(p, lanes), 60, 1, 1, (id) => id);
+  const o = lanes.indexOf(adj.trackId) * LAYER.STRIDE;
+  assert.ok(lanes.indexOf(adj.trackId) > lanes.indexOf("camera"), "above the camera");
+  assert.equal(chunk.data[o + LAYER.picture], -1);
+  assert.equal(chunk.data[o + LAYER.custom], 1);
+});
+
+test("editor_replace_media keeps cuts, effects, masks and layout", () => {
+  let p = project();
+  p = run(p, { type: "patch", id: "c1", value: { rect: { x: 0.5, y: 0, width: 0.5, height: 1 }, crop: { x: 0.1, y: 0, width: 0.8, height: 1 } } } as Command);
+  p = run(p, { type: "split", id: "c1", at: ticks(8) });
+  p = run(p, { type: "effectAdd", clipId: "c1", effect: { id: "fx", type: "custom", from: ticks(10), to: ticks(15), params: { amount: 0.04 }, code: RIPPLE } });
+  p = run(p, { type: "effectAdd", clipId: "c1", effect: { id: "z", type: "zoom", from: ticks(11), to: ticks(13), params: { scale: 1.4 } } });
+  p = run(p, { type: "maskAdd", target: "c1", mask: { id: "m", mode: "keep", softness: 0.1, grow: 0, source: { kind: "file", assetId: "cut", channel: "alpha" } } });
+  const before = p.clips.filter((c) => c.assetId === "cam");
+  const next = { id: "cam2", name: "cam v2.mp4", path: "media/cam2.mp4", kind: "video" as const, duration: ticks(61), width: 1920, height: 1080, hasAudio: true };
+  const after = run(p, { type: "replaceMedia", replacements: [{ from: "cam", asset: next }], transcript: "carry" }).clips.filter((c) => before.some((b) => b.id === c.id));
+  assert.equal(after.length, 2);
+  assert.deepEqual(after.map(({ assetId, ...rest }) => (void assetId, rest)), before.map(({ assetId, ...rest }) => (void assetId, rest)));
+  assert.ok(after.every((c) => c.assetId === "cam2"));
+});
+
+test("a display refresh between adjacent shaders keeps the current program and its parameters", () => {
+  const store = new LayerStore(), data = new Float32Array(2 * LAYER.STRIDE);
+  for (const i of [0, 1]) {
+    const offset = i * LAYER.STRIDE;
+    data[offset + LAYER.key] = 1;
+    data[offset + LAYER.custom] = i + 1;
+    data[offset + LAYER.customValues] = i ? 20 : 4;
+  }
+  store.add({ gen: 1, fps: 30, first: 0, count: 2, lanes: ["video"], data, images: [], customs: ["A", "B"] });
+  const out = new Float32Array(LAYER.STRIDE);
+  store.sample("video", 16_667, out, 0);
+  assert.equal(out[LAYER.custom], 1);
+  assert.equal(out[LAYER.customValues], 4);
+  store.sample("video", 33_333, out, 0);
+  assert.equal(out[LAYER.custom], 2);
+  assert.equal(out[LAYER.customValues], 20);
 });

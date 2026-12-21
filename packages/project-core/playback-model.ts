@@ -94,6 +94,7 @@ export function laneDepth(laneId: string) {
 
 /** Clips the compositor draws: videos (not their sound-only halves) and images. */
 export function canvasClip(project: Project, clip: Clip) {
+  if (clip.adjust) return true;
   if (clip.motionId || !clip.assetId || clip.sourceStream === "audio") return false;
   const kind = project.assets.find((a) => a.id === clip.assetId)?.kind;
   return kind === "video" || kind === "image";
@@ -169,7 +170,7 @@ export function playbackBands(project: Project): string[][] {
   for (const track of project.tracks) {
     if (track.hidden) continue;
     const clips = project.clips.filter((c: Clip) => c.trackId === track.id);
-    const media = clips.some((c) => !c.motionId && c.assetId && c.sourceStream !== "audio" && (kinds.get(c.assetId) === "video" || kinds.get(c.assetId) === "image"));
+    const media = clips.some((c) => c.adjust || !c.motionId && c.assetId && c.sourceStream !== "audio" && (kinds.get(c.assetId) === "video" || kinds.get(c.assetId) === "image"));
     const graphics = clips.some((c) => c.motionId);
     if (media) bands.at(-1)!.push(track.id);
     if (graphics && (bands.at(-1)!.length || bands.length === 1)) bands.push([]);
@@ -225,4 +226,27 @@ export function runAt(runs: VideoRun[], time: number) {
 }
 export function sourceTime(run: { start: number; in: number; speed: number }, time: number) {
   return run.in + Math.round((time - run.start) * run.speed);
+}
+
+/** DOM graphics split WebGL into separate canvases, even between two graphics on the same lane.
+ * Only those adjustment spans need the export compositor in the editor. */
+export function compositeSpans(p: Project) {
+  if (!p.clips.some(c => c.adjust)) return [];
+  const visible = new Set(p.tracks.filter(t => !t.hidden).map(t => t.id));
+  const bands = playbackBands(p);
+  const ranges = p.clips.filter(c => c.adjust && visible.has(c.trackId) &&
+    (bands.slice(1).some(b => b.includes(c.trackId)) ||
+     p.clips.some(g => g.motionId && g.trackId === c.trackId && p.clips.indexOf(g) < p.clips.indexOf(c) &&
+       g.start < c.start + c.duration && g.start + g.duration > c.start)))
+    .map(c => ({ start: c.start, end: c.start + c.duration })).sort((a, b) => a.start - b.start);
+  const merged: typeof ranges = [];
+  for (const span of ranges) {
+    const prev = merged.at(-1);
+    if (prev && prev.end >= span.start) prev.end = Math.max(prev.end, span.end);
+    else merged.push(span);
+  }
+  const spans: typeof ranges = [];
+  for (const r of merged) for (let start = r.start; start < r.end; start += 6_000_000)
+    spans.push({ start, end: Math.min(start + 6_000_000, r.end) });
+  return spans;
 }

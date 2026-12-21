@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
 import { configureMediaTools, resources } from "./resources";
 import { desktopExportRunner } from "../../packages/export/desktop-runner";
+import { compositeSpans } from "../../packages/project-core/playback-model";
 import { planSnapshot } from "../../packages/export/snapshot";
 import { exportRange } from "../../packages/export/types";
 import { totalmem } from "node:os";
@@ -19,7 +20,7 @@ import { looksGuide } from "../../packages/project-core/looks";
 import { CutoutService } from "./cutout-service";
 import { parseHTML } from "linkedom";
 import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
-import { resolveMotion } from "../../packages/project-core/motion-bindings";
+import { resolveMotion, graphicFootage, footageOf } from "../../packages/project-core/motion-bindings";
 import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
@@ -1422,7 +1423,7 @@ async function dispatch(
     case "cutout": {
       // Make cut-out: starts (or returns) the job for one video; agents and the app use the same job.
       if (!store.project) throw new Error("Open a project first");
-      const job = await cutouts.start(store, String(a.assetId || ""));
+      const job = await cutouts.start(store, String(a.assetId || ""), a.fast === true);
       const result = job.resultId ? store.snapshot()?.assets.find((x) => x.id === job.resultId) : undefined;
       return { job, ...(result ? { asset: { id: result.id, name: result.name } } : {}),
         hint: job.state === "ready" ? "Use it as a mask file: maskAdd {target: clipId, mask: {mode: keep, softness: 0, grow: 0, source: {kind: file, assetId}}}" : "Call editor_cutout again to read the progress" };
@@ -3491,6 +3492,30 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       agents.clear(String(a.id));
       return agentRows();
+    case "cancelCompositePreview":
+    case "compositePreview": {
+      if (agent || !/^[a-f0-9-]{36}$/.test(a.token)) throw new Error("Unknown editor operation");
+      const owner = "adjust:" + a.token;
+      if (method === "cancelCompositePreview") { frames.cancel(owner); return; }
+      const p = store.snapshot(), directory = store.directory;
+      if (!p || p.id !== a.projectId || p.revision !== a.revision) throw new Error("Project changed");
+      const span = compositeSpans(p).find(s => s.start === a.start);
+      if (!span) throw new Error("Adjustment changed");
+      // The caption layer and audio still come from the transport.
+      p.captionsEnabled = false;
+      p.captions = [];
+      const plan = await planSnapshot(p, directory, await assetRoots(store.root), span);
+      const dir = await fs.mkdtemp(path.join(app.getPath("temp"), "namicut-adjust-"));
+      const video = path.join(dir, "preview.mp4");
+      try {
+        await frames.preview({ ...plan, ...span, show: ["video"], times: [], video, thumb: path.join(dir, "thumb.jpg"),
+          root: path.join(app.getPath("userData"), "frames", "projects", p.id),
+          cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
+          sourceCache: path.join(directory, ".cache", "motion"),
+        }, owner, "quality");
+        return await fs.readFile(video);
+      } finally { await fs.rm(dir, { recursive: true, force: true }); }
+    }
     case "agentPreview": {
       // editor_preview: drawn in the hidden worker from a frozen copy; the playhead never moves.
       const p = store.snapshot();
@@ -3920,6 +3945,12 @@ app.whenReady().then(async () => {
     if (u.hostname === "asset") {
       try {
         const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
+        if (id.startsWith("live-") && parts.length === 1 && store.project) {
+          const motion = store.project.motions.find(m => m.id === id.slice(5));
+          const ref = motion && footageOf(store.project, motion).find(v => v.id === parts[0]);
+          if (ref) return mediaResponse(await store.assetPath(ref.assetId), request);
+          return new Response(null, { status: 404 });
+        }
         const preview = [...templatePreviews.values()].find(p => p.motion.package?.id === id);
         const directory = preview?.directory || store.directory;
         const packages = preview ? [preview.motion.package!] : store.project?.motions.flatMap(m=>m.package?[m.package]:[]) || [];
@@ -3941,7 +3972,7 @@ app.whenReady().then(async () => {
         "cache-control":"no-store",
         "Content-Security-Policy":
           motionCsp(m),
-        "Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined),
+        "Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined, graphicFootage(m).map(r => r.url)),
         "X-DNS-Prefetch-Control":"off",
       },
     });

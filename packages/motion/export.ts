@@ -1,9 +1,12 @@
 import { isolateMotionFrames, motionConnections } from "./isolation";
 import {pipeVideo} from '../export/video-pipe';
 import { renderHyperframesMotion } from "./hyperframes-export";
-import { resolveMotion } from "../project-core/motion-bindings";
+import { graphicFootage, resolveMotion } from "../project-core/motion-bindings";
 import { zoomFilter, slideOffset, effectAlphaFilter, pictureEffects, clipMaskFile, maskFileUses, fileHasAlpha } from "./effect-filter";
 import { withCompositionAudio } from "../project-core/composition-media";
+import { shadeAdjustItems, shadeCustomClips } from "./shader-export";
+import { createWriteStream } from "node:fs";
+import { finished } from "node:stream/promises";
 import { alphaInputOptions } from "./alpha-input";
 import { packageAsset } from "./source-package";
 import { mediaResponse } from "../project-core/media-response";
@@ -154,9 +157,11 @@ export async function renderMotion(
   );
   let exportPage="";
   win.webContents.session.protocol.handle("nami-motion",async request=>{
-    try {const u=new URL(request.url); if(u.hostname==="render")return new Response(exportPage,{headers:{"content-type":"text/html; charset=utf-8","Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined)}});if(u.hostname!=="asset")return new Response(null,{status:404});
+    try {const u=new URL(request.url); if(u.hostname==="render")return new Response(exportPage,{headers:{"content-type":"text/html; charset=utf-8","Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined, graphicFootage(m).map(r => r.url))}});if(u.hostname!=="asset")return new Response(null,{status:404});
       const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
       const root=path.dirname(path.dirname(cache));
+      const ref = id === "live-" + m.id && parts.length === 1 ? graphicFootage(m).find(r => r.id === parts[0]) : undefined;
+      if (ref) return mediaResponse(await confinedMedia(root,p.assets.find(a => a.id === ref.assetId)!.path), request);
       return mediaResponse(await packageAsset(root,m.package?[m.package]:[],id,parts.join("/")),request);
     }catch{return new Response(null,{status:404});}
   });
@@ -333,6 +338,22 @@ export async function exportProject(
   };
   try {
     if (options.signal?.aborted) throw new Error("Export canceled");
+    // Clips with custom effects: drawn by their shader in a hidden window first, then placed like any clip.
+    p = await shadeAdjustItems(p, root, cache, { start: rangeStart, end: rangeEnd }, async (below, range, file) => {
+      const stream = createWriteStream(file);
+      const flushed = finished(stream);
+      void flushed.catch(() => {});
+      try {
+        await exportProject(below, root, () => {}, { ...options, output: file + ".unused", losslessVideoOnly: true,
+          videoStream: stream, range, width: undefined, height: undefined, oneRun: undefined, videoFrames: undefined, captions: false, preparedCaptions: null,
+          onPercent: undefined, onDetail: undefined });
+        stream.end();
+        await flushed;
+      } finally {
+        stream.destroy();
+      }
+    }, options.signal);
+    const shaded = await shadeCustomClips(p, root, cache, { start: rangeStart, end: rangeEnd }, options.signal);
     const boundaries = layoutBoundaries(p, rangeStart, rangeEnd);
     for (let i = 0; i < boundaries.length - 1; i++) {
       const start = boundaries[i],
@@ -429,12 +450,16 @@ export async function exportProject(
        * Each piece reads its own part of the file: one stream split between pieces made FFmpeg
        * decode ahead to the latest piece and hold every frame in between for the earlier ones.
        */
-      const openSource = async (readOffset: number, span?: { start: number; end: number }) => {
+      const shade = visible && shaded.get(original.id);
+      const openSource = async (readOffset: number, span?: { start: number; end: number }, soundOnly = false) => {
         const v = input++;
         let videoSeek: number | undefined,
           videoRead: number | undefined,
           videoTiming: ((start: number, end: number) => string) | undefined;
-        if (original.motionId) {
+        if (shade && !soundOnly) {
+          args.push("-i", shade.file);
+          videoTiming = (start, end) => `trim=start=${seconds(start - shade.start)}:duration=${seconds(end - start)},setpts=PTS-STARTPTS`;
+        } else if (original.motionId) {
           const motionOffset=Math.max(0,readOffset-(options.motionOffsets?.[original.id]||0));
           // Cached motion is sampled at a known FPS. Seeking between its frame timestamps
           // discards the containing frame and can leave the final output sample blank.
@@ -488,7 +513,7 @@ export async function exportProject(
         };
       };
       const main = await openSource(baseOffset, pieces.length ? { start: pieces[0].start, end: pieces[0].end } : undefined),
-        v = main.v;
+        v = shade && audible ? (await openSource(baseOffset, undefined, true)).v : main.v;
       if (visible) {
         for (let i = 0; i < pieces.length; i++) {
           const { start, end, clip: c } = pieces[i],
@@ -607,7 +632,7 @@ export async function exportProject(
           const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh), slide = slideOffset(original, w, h, seconds(offset - original.start));
           // Screen + camera while zoomed: the bubble layer shrinks and fades per frame.
           const lx = Math.round(c.rect.x * w) - m, ly = Math.round(c.rect.y * h) - m;
-          const cameraFx = role === "camera" && !c.transition ? planCameraEffects({
+          const cameraFx = role === "camera" && !original.freePlacement && !c.transition ? planCameraEffects({
             p, start, end, offset, fps, cache,
             layer: { x: lx, y: ly, w: rw + 2 * m, h: rh + 2 * m }, box: { x: lx + m, y: ly + m, w: rw, h: rh },
           }) : null;

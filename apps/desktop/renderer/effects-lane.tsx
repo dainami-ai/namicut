@@ -16,7 +16,7 @@ export function effectSpan(clip: Clip, e: Pick<ClipEffect, "from" | "to">) {
   return { start, end: Math.min(end, clip.start + (e.to - clip.in) / speed) };
 }
 
-const NAMES: Record<string, string> = { zoom: "Zoom", slide: "Slide", crop: "Crop", blur: "Blur", colour: "Colour", fade: "Fade" };
+const NAMES: Record<string, string> = { zoom: "Zoom", slide: "Slide", crop: "Crop", blur: "Blur", colour: "Colour", fade: "Fade", custom: "Custom" };
 const round = (v: number) => Math.round(v * 100) / 100;
 /** Short block label: the kind and its main value ("Zoom 1.4×", "Slide ←", "Blur 20"). */
 export function effectLabel(e: ClipEffect) {
@@ -64,13 +64,14 @@ export function EffectsLane({ clips, zoom, selected, onSelect }: {
 }
 
 /** Short label over the preview when a clip's mask file can't be read or is still loading (the clip shows without it). */
-export function MaskFileLabel({ engine }: { engine: { maskFiles: { failed: string[]; waiting: string[] }; onMaskFiles?: () => void } }) {
+export function MaskFileLabel({ engine }: { engine: { maskFiles: { failed: string[]; waiting: string[] }; shaderErrors: string[]; onMaskFiles?: () => void } }) {
   const [files, setFiles] = React.useState(engine.maskFiles);
+  const [shader, setShader] = React.useState(engine.shaderErrors[0] ?? "");
   React.useEffect(() => {
-    engine.onMaskFiles = () => setFiles(engine.maskFiles);
+    engine.onMaskFiles = () => { setFiles(engine.maskFiles); setShader(engine.shaderErrors[0] ?? ""); };
     setFiles(engine.maskFiles);
     return () => { engine.onMaskFiles = undefined; };
   }, [engine]);
-  const text = files.failed.length ? "Mask file missing" : files.waiting.length ? "Mask file loading" : "";
-  return text ? <span className="mask-file-label" role="status">{text}</span> : null;
+  const text = shader ? shader.slice(0, 120) : files.failed.length ? "Mask file missing" : files.waiting.length ? "Mask file loading" : "";
+  return text ? <span className="mask-file-label" role="status" title={shader || undefined}>{text}</span> : null;
 }

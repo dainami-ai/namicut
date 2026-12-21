@@ -26,6 +26,7 @@ import type { Mask } from "./masks";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
+  cutoutFor?: string;
   recordingLayoutId?: string;
   id: string;
   name: string;
@@ -72,6 +73,11 @@ export type Clip = {
   duration: number;
   assetId?: string;
   motionId?: string;
+  /** An Adjust item: no media, only `effects`, applied to the composite of every lane below it for its time range. */
+  adjust?: true;
+  /** Only generated backgrounds may be removed by a background preset. */
+  backdropFor?: string;
+  freePlacement?: boolean;
   rect: Rect;
   fit: "contain" | "cover";
   speed?: number;
@@ -438,6 +444,7 @@ export type Command =
           | "muted"
           | "name"
           | "trackId"
+          | "freePlacement"
           | "appearance"
           | "transition"
           | "fadeIn"
@@ -901,6 +908,12 @@ export function validate(p: Project): void {
       p.tracks.some((t) => t.id === c.trackId),
       "Unknown track",
     );
+    if (c.adjust) {
+      // An Adjust item: only effects, on a graphics lane, changing everything below it.
+      assert(c.adjust === true && !c.assetId && !c.motionId && p.tracks.some((t) => t.id === c.trackId && t.kind === "motion"),
+        "An Adjust item sits on a graphics lane with no media");
+      continue;
+    }
     assert(
       !!c.assetId !== !!c.motionId,
       "Clip needs exactly one media or composition source",
@@ -930,6 +943,7 @@ export function validate(p: Project): void {
         (c.speed ?? 1) <= 4,
       "Speed must be 0.25× to 4×",
     );
+    assert(c.freePlacement == null || typeof c.freePlacement === "boolean", "Invalid placement");
     if (c.appearance) {
       assert([undefined,"all","top"].includes(c.appearance.corners),"Invalid corner mask");
       assert(
@@ -1396,6 +1410,7 @@ export function apply(
   /** A ripple trim already moved captions, graphics and layouts (like a cut); the follow-up passes must not again. */
   let rippled = false;
   switch (command.type) {
+    case "adjustAdd":
     case "effectAdd":
     case "effectUpdate":
     case "effectRemove":
@@ -2239,6 +2254,7 @@ export function apply(
         "muted",
         "name",
         "trackId",
+        "freePlacement",
         "appearance",
         "transition",
         "fadeIn",

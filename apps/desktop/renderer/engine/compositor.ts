@@ -1,4 +1,5 @@
 import { LAYER, type MaskSetData } from "./contract";
+import { compileCustom, setCustomUniforms } from "../../../../packages/project-core/custom-effect";
 
 /**
  * WebGL2 compositor on one of the worker's OffscreenCanvases (one per band). Each layer is a VideoFrame or an
@@ -192,10 +193,14 @@ type Picture = VideoFrame | ImageBitmap;
  * alpha frame (see-through video); "hold" = the alpha this lane drew last, used only when it was drawn for the same
  * clip (`run`), else the layer is skipped this frame; none = opaque.
  */
+type ShaderPass = { code: string; time: number; weight: number; values: ArrayLike<number> };
 export type DrawLayer = { record: Float32Array; offset: number; picture: Picture | null | "hold"; alpha?: VideoFrame | "hold" | null; run?: string;
   /** The clip's masks (record field maskSet), and its mask file's frame: "hold" = the one drawn last for this clip;
    * null = none readable yet (the clip shows without it). `maskKind`: 1 = an alpha frame (read .r), 2 = brightness. */
-  maskSet?: MaskSetData | null; mask?: VideoFrame | "hold" | null; maskKind?: number };
+  maskSet?: MaskSetData | null; mask?: VideoFrame | "hold" | null; maskKind?: number;
+  /** Custom effect code showing on this layer (record fields custom…): its picture is drawn through it first. */
+  prior?: import("../../../../packages/project-core/effects").EffectFrame["prior"];
+  custom?: string };
 
 export class Compositor {
   private gl: WebGL2RenderingContext;
@@ -217,6 +222,13 @@ export class Compositor {
   private maskUploaded: (VideoFrame | null)[] = [];
   private maskSizes: { w: number; h: number }[] = [];
   private maskRun: (string | undefined)[] = [];
+  /** One program per custom effect code; code that does not compile keeps its message (the clip shows unchanged). */
+  private customs = new Map<string, ReturnType<typeof compileCustom>>();
+  /** Custom effect code → compile error, for the layers drawn last. */
+  shaderErrors = new Map<string, string>();
+  private customOut: { texture: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number }[] = [];
+  private main!: WebGLProgram;
+  private quadBuffer!: WebGLBuffer;
   /** Project canvas size the records are in. */
   project = { width: 1920, height: 1080 };
   constructor(readonly canvas: OffscreenCanvas) {
@@ -233,10 +245,13 @@ export class Compositor {
     const prog = gl.createProgram()!;
     gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
     gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+    gl.bindAttribLocation(prog, 0, "p");
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || "program");
     gl.useProgram(prog);
-    const buf = gl.createBuffer();
+    this.main = prog;
+    const buf = gl.createBuffer()!;
+    this.quadBuffer = buf;
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
     const loc = gl.getAttribLocation(prog, "p");
@@ -296,8 +311,17 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(this.u.canvas, P.width, P.height);
     gl.uniform1f(this.u.px, P.width / W);
-    layers.forEach(({ record: r, offset: o, picture, alpha, run: newRun, maskSet, mask, maskKind }, i) => {
+    this.shaderErrors.clear();
+    layers.forEach(({ record: r, offset: o, picture, alpha, run: newRun, maskSet, mask, maskKind, prior, custom }, i) => {
       if (!r[o + LAYER.key] || r[o + LAYER.opacity] <= 0.001) return;
+      const passes = custom && r[o + LAYER.custom] ? [...(prior ?? []), {
+        code: custom, time: r[o + LAYER.customTime], weight: r[o + LAYER.customWeight],
+        values: r.subarray(o + LAYER.customValues, o + LAYER.STRIDE),
+      }] : null;
+      if (r[o + LAYER.picture] === -1) {
+        if (passes) for (const pass of passes) this.adjust(pass);
+        return;
+      }
       if (!picture || (picture === "hold" && !this.sizes[i])) return;
       // The alpha drawn with a held picture is the one drawn last; one not decoded yet keeps the last one too, but
       // only its own clip's: another clip's or lane's mask (or none) would show the wrong shape, so skip a frame.
@@ -307,6 +331,14 @@ export class Compositor {
       const tex0 = this.texture(i);
       if (picture !== "hold") { this.upload(tex0, picture, this.uploaded, this.sizes, i); this.pictureRun[i] = run; }
       else gl.bindTexture(gl.TEXTURE_2D, tex0);
+      // A custom effect: the picture through its program into a texture the size of the picture, drawn instead.
+      if (passes) {
+        let input = this.textures[i], slot = i * 2;
+        for (const pass of passes) {
+          const result = this.shade(i, slot, input, pass);
+          if (result) { input = result; slot ^= 1; }
+        }
+      }
       // A blurred layer reads smaller copies of its picture: made once per picture, only while it blurs.
       const blur = r[o + LAYER.blur + 1] > 0;
       if (blur && this.mipped[i] !== this.uploaded[i]) { gl.generateMipmap(gl.TEXTURE_2D); this.mipped[i] = this.uploaded[i]; }
@@ -356,6 +388,81 @@ export class Compositor {
       gl.uniform1f(this.u.hasPicture, 1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     });
+  }
+  /** Runs the custom program over layer i's picture (bound on unit 0) and leaves the result bound on unit 0. */
+  private shade(i: number, slot: number, input: WebGLTexture, {code, time, weight, values}: ShaderPass) {
+    const gl = this.gl;
+    if (!this.customs.has(code)) this.customs.set(code, compileCustom(gl, code));
+    const c = this.customs.get(code)!;
+    if ("error" in c) { this.shaderErrors.set(code, c.error); return; }
+    const size = this.sizes[i];
+    let out = this.customOut[slot];
+    if (!out || out.w !== size.w || out.h !== size.h) {
+      if (out) { gl.deleteTexture(out.texture); gl.deleteFramebuffer(out.fbo); }
+      const texture = this.newTexture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size.w, size.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      out = this.customOut[slot] = { texture, fbo, w: size.w, h: size.h };
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, input);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
+    gl.viewport(0, 0, size.w, size.h);
+    gl.disable(gl.BLEND);
+    gl.useProgram(c.program);
+    setCustomUniforms(gl, c.uniforms, code, size, time, weight, values);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.enable(gl.BLEND);
+    gl.useProgram(this.main);
+    gl.bindTexture(gl.TEXTURE_2D, out.texture);
+    // The blur below reads smaller copies of what is bound: of the shaded picture.
+    this.mipped[i] = null;
+    return out.texture;
+  }
+  private adjustTargets: { texture: WebGLTexture; fbo: WebGLFramebuffer }[] = [];
+  private adjustSize = { w: 0, h: 0 };
+  /**
+   * An Adjust item: what is drawn so far (the lanes below it in this canvas) goes through its program and replaces
+   * the canvas. Copied top row first (like a picture), so `uv` means the same as on a clip and in export.
+   */
+  private adjust({code, time, weight, values}: ShaderPass) {
+    const gl = this.gl, W = this.canvas.width, H = this.canvas.height;
+    if (!this.customs.has(code)) this.customs.set(code, compileCustom(gl, code));
+    const c = this.customs.get(code)!;
+    if ("error" in c) { this.shaderErrors.set(code, c.error); return; }
+    gl.activeTexture(gl.TEXTURE0);
+    if (this.adjustSize.w !== W || this.adjustSize.h !== H) {
+      for (const t of this.adjustTargets) { gl.deleteTexture(t.texture); gl.deleteFramebuffer(t.fbo); }
+      this.adjustTargets = [0, 1].map(() => {
+        const texture = this.newTexture();
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const fbo = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        return { texture, fbo };
+      });
+      this.adjustSize = { w: W, h: H };
+    }
+    const [below, out] = this.adjustTargets;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, below.fbo);
+    gl.blitFramebuffer(0, 0, W, H, 0, H, W, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
+    gl.disable(gl.BLEND);
+    gl.useProgram(c.program);
+    gl.bindTexture(gl.TEXTURE_2D, below.texture);
+    setCustomUniforms(gl, c.uniforms, code, { w: this.project.width, h: this.project.height }, time, weight, values);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, out.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, W, H, 0, H, W, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.enable(gl.BLEND);
+    gl.useProgram(this.main);
   }
   /** A frame that is about to be closed must not stay referenced. */
   forget(frame: VideoFrame) {

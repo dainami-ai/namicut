@@ -31,22 +31,25 @@ export class CutoutService {
     this.o.onChange();
   }
   /** Starts (or returns) the cut-out of `assetId`. Resolves at once with the job; the work runs in the background. */
-  async start(store: CutoutStore, assetId: string): Promise<CutoutJob> {
+  async start(store: CutoutStore, assetId: string, fast = false): Promise<CutoutJob> {
     const p = store.snapshot();
     if (!p) throw new Error("Open a project first");
     const asset = p.assets.find((a) => a.id === assetId);
     if (!asset || asset.kind !== "video") throw new Error("Choose a video to cut out");
     if (/ · cut-out\.webm$/.test(asset.name)) throw new Error("This file is a cut-out already");
     const id = `${p.id}:${assetId}`, running = this.jobs.get(id);
-    if (running && (running.state === "queued" || running.state === "running")) return running;
+    if (running && (running.state === "queued" || running.state === "running")) {
+      if (!!running.fast !== fast) throw new Error("Wait for the current cut-out to finish");
+      return running;
+    }
     const file = await store.assetPath(assetId);
-    const key = sourceKey(asset, await fs.stat(file));
+    const key = (fast ? "fast-" : "") + sourceKey(asset, await fs.stat(file));
     const cached = cachedCutout(p, asset, key);
     if (cached) return this.done(id, { projectId: p.id, assetId, progress: 1, state: "ready", resultId: cached.id });
     const output = path.join(store.directory, cutoutPath(asset, key));
     // Made before but not registered (the project was closed): register it now.
     if (await fs.stat(output).then((s) => s.size > 0, () => false)) return this.done(id, await this.register(store, p.id, assetId, output));
-    const job: CutoutJob = { projectId: p.id, assetId, progress: 0, state: "queued" };
+    const job: CutoutJob = { projectId: p.id, assetId, fast, progress: 0, state: "queued" };
     this.jobs.set(id, job);
     this.o.onChange();
     this.queue = this.queue.then(() => this.run(store, job, asset, file, output)).catch(() => {});
@@ -61,6 +64,7 @@ export class CutoutService {
     const p = store.snapshot();
     if (!p || p.id !== projectId) throw new Error("The project was closed: make the cut-out again to add it");
     const made = await store.readMedia(output, { trusted: true, mode: "copy" });
+    made.cutoutFor = assetId;
     await store.commit({ type: "import", assets: [made], insert: false }, p.revision, { projectId, directory: store.directory });
     return { projectId, assetId, progress: 1, state: "ready", resultId: made.id };
   }
@@ -74,7 +78,7 @@ export class CutoutService {
       await fs.mkdir(dir, { recursive: true });
       const request = path.join(dir, "request.json");
       // Untagged sources read as BT.709, as the preview reads them.
-      await fs.writeFile(request, JSON.stringify({ source, output, modelDir: this.o.modelDir, ffmpeg: binary("ffmpeg"), ...size, rate: plan.rate, frames: plan.frames,
+      await fs.writeFile(request, JSON.stringify({ source, output, fast: job.fast, modelDir: this.o.modelDir, ffmpeg: binary("ffmpeg"), ...size, rate: plan.rate, frames: plan.frames,
         inMatrix: s.color_space && s.color_space !== "unknown" ? undefined : "bt709" }));
       const result = await new Promise<{ error?: string }>((resolve) => {
         const child = spawn(this.o.executable, [this.o.workerPath, "--namicut-cutout-worker", request],

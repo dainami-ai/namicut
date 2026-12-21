@@ -6,7 +6,7 @@ import {motionSourceKey} from "../../../packages/project-core/index";
 import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
 import { SceneLengthDialog } from "./scene-length-dialog";
 import {MotionBindings} from "./motion-bindings";
-import { resolveMotion } from "../../../packages/project-core/motion-bindings";
+import { graphicFootage, resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
 import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, usePainter, ClockDigits, cutTimes, cutAhead } from "./playback-clock";
 import { viewTime, scrollForTime, timeForScroll, outOfView, scrollRenderBucket, SCROLL_RENDER_STEP } from "./view-time";
@@ -70,6 +70,7 @@ import { cursorTrack } from "../../../packages/project-core/zooms";
 import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { EffectsLane, MaskFileLabel } from "./effects-lane";
+import { CompositePreview } from "./composite-preview";
 import { ClipLook, MaskHandles, maskOf } from "./clip-look";
 import { CutoutStatus } from "./cutout-status";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
@@ -354,6 +355,19 @@ function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onCho
     <div id={`timeline-group-${id}`} hidden={collapsed}>{children}</div>
   </div>;
 }
+type RippleDrag = { ids: Set<string>; mode: string; span: RippleSpan } | null;
+function TrimPreview({ update, children }: {
+  update: React.MutableRefObject<(v: RippleDrag) => void>;
+  children: (v: RippleDrag) => React.ReactNode;
+}) {
+  const [drag, setDrag] = useState<RippleDrag>(null);
+  React.useLayoutEffect(() => {
+    update.current = setDrag;
+    return () => { update.current = () => {}; };
+  }, [update]);
+  return children(drag);
+}
+
 function App() {
   const [state, setState] = useState<State>(empty),
     stateRef = useRef(state);
@@ -677,7 +691,7 @@ function App() {
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id && !attachedAudio.folded.has(c.id)))]) ?? []), [p, attachedAudio]);
   // Ripple trim drag (main footage or its linked audio): later clips, graphics, captions and layouts slide live while the
   // edge moves; the edit itself runs once on release (one undo step).
-  const [rippleDrag, setRippleDrag] = useState<{ ids: Set<string>; mode: string; span: RippleSpan } | null>(null);
+  const rippleUpdate = useRef<(v: RippleDrag) => void>(() => {});
   const rippleIds = useMemo(() => {
     if (!p) return new Set<string>();
     const main = mainFootageTrack(p);
@@ -689,22 +703,16 @@ function App() {
     return a?.kind === "image" ? Infinity : a?.duration;
   };
   // Pointer moves can come faster than frames: draw the latest one once per frame.
-  const trimFrame = useRef(0), trimNext = useRef<typeof rippleDrag>(null);
+  const trimFrame = useRef(0), trimNext = useRef<RippleDrag>(null);
   useEffect(() => () => cancelAnimationFrame(trimFrame.current), []);
   function trimDrag(c: Clip, mode: string, delta: number | null) {
     const span = delta === null || !p ? null : rippleSpan(c, mode, trimGesture(c, mode, delta, clipSourceDuration(c), true));
     const last = trimNext.current;
     if (span && last && last.mode === mode && last.span.at === span.at && last.span.shift === span.shift) return;
     trimNext.current = span && p ? { ids: new Set(linkedClips(p, c).map((v) => v.id)), mode, span } : null;
-    if (!trimNext.current) { cancelAnimationFrame(trimFrame.current); trimFrame.current = 0; setRippleDrag(null); return; }
-    if (!trimFrame.current) trimFrame.current = requestAnimationFrame(() => { trimFrame.current = 0; setRippleDrag(trimNext.current); });
+    if (!trimNext.current) { cancelAnimationFrame(trimFrame.current); trimFrame.current = 0; rippleUpdate.current(null); return; }
+    if (!trimFrame.current) trimFrame.current = requestAnimationFrame(() => { trimFrame.current = 0; rippleUpdate.current(trimNext.current); });
   }
-  const rippleTailCuts = useMemo(() => rippleDrag && p ? rippleTails(p.clips, rippleDrag.span) : null, [rippleDrag, p]);
-  const rippleShift = (c: { id: string; start: number }) =>
-    rippleDrag && !rippleDrag.ids.has(c.id) ? rippleStart(rippleDrag.span, c.start) - c.start : 0;
-  const rippleRange = <T extends { start: number; duration: number }>(r: T): T => rippleDrag
-    ? { ...r, start: rippleStart(rippleDrag.span, r.start), duration: rippleEnd(rippleDrag.span, r.start + r.duration) - rippleStart(rippleDrag.span, r.start) }
-    : r;
   const total = p ? duration(p) : 0;
   // An open mark (I pressed, O not yet) ends at the playhead; a closed one never follows it.
   const openMarkEnd = useClockValue(clock, t => rangeIn !== null && rangeOut === null ? t : 0);
@@ -1029,6 +1037,7 @@ function App() {
         : c?.trackId === "camera"
           ? "camera"
           : null;
+    if (c?.freePlacement) return edit({ type: "patch", id, value });
     const computed = source && p ? layoutStateAt(p, now()) : undefined;
     if (source && p && computed) {
       // Computed layouts: the camera snaps to a spot, its size is project-wide, crop stays on the clip.
@@ -1084,15 +1093,15 @@ function App() {
     : undefined;
   const clipIsVisual = !!clip && clip.sourceStream !== "audio" && (!!motion || p?.assets.find(a => a.id === clip.assetId)?.kind !== "audio");
   /** A video or picture clip: its Design page holds Background, Masks, Effects and Look. */
-  const clipIsPicture = clipIsVisual && !motion && !!clip?.assetId;
+  const clipIsPicture = clipIsVisual && !motion && !!(clip?.assetId || clip?.adjust);
   const sourceClipCount = motion?.package ? p!.clips.filter(c =>
     motionSourceKey(p!.motions.find(m => m.id === c.motionId)?.package) === motionSourceKey(motion.package),
   ).length : 0;
   // Screen/camera are placed by Layout; Clip opens on the first tab that does something for this clip.
-  const layoutPlaced = !!clip && !motion && (clip.trackId === "video" || clip.trackId === "camera");
+  const layoutPlaced = !!clip && !motion && !clip.freePlacement && (clip.trackId === "video" || clip.trackId === "camera");
   const clipLayers = clip && p ? layerChoices(clip, lanesFrontToBack(p), p.assets.find(a => a.id === clip.assetId)?.kind) : null;
   const clipHasSound = !!clip && !!p && clipSettings(clip, p.assets, p.motions).sound;
-  useEffect(() => { setClipPane(motion ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
+  useEffect(() => { setClipPane(motion || clip?.adjust || clip?.effects?.length || clip?.masks?.length ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
   // Right-click › Speed… / Transition…: Clip opens on Timing, scrolled so the section is fully in view (8 px under the
   // header), with a short soft highlight and the keyboard in the speed box / the In choice.
   const [clipJump, setClipJump] = useState<{ id: string; section: "speed" | "transitions" | "audio"; n: number; ready?: boolean } | null>(null);
@@ -2334,9 +2343,9 @@ function App() {
                     />
                     {!playing && !review && (() => {
                       const owner = p.clips.find((c) => c.id === selected), m = maskOf(owner, maskFocus);
-                      if (!owner || m?.source.kind !== "shape" || m.source.shape === "path" || time < owner.start || time >= owner.start + owner.duration) return null;
+                      if (!owner || m?.source.kind !== "shape" || time < owner.start || time >= owner.start + owner.duration) return null;
                       const box = evaluatedClip(p, owner, time).rect;
-                      return <MaskHandles key={m.id} box={box} mask={m} onCommit={(b) => void edit({ type: "maskUpdate", id: m.id, value: { source: { ...(m.source as any), box: b } } })} />;
+                      return <MaskHandles key={m.id} box={box} mask={m} onCommit={(b, path) => void edit({ type: "maskUpdate", id: m.id, value: { source: { ...(m.source as any), box: b, ...(path ? { path } : {}) } } })} />;
                     })()}
                   </div>
                 }</StageTime>) : (
@@ -2540,7 +2549,7 @@ function App() {
                     {!motion && !clipIsPicture && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
                     {clipIsPicture && p && (
                       <section className="clip-property-page" hidden={clipPane!=="design"} aria-label="Design controls">
-                        <ClipLook project={p} clip={clip} edit={edit} focus={maskFocus} setFocus={setMaskFocus} />
+                        <ClipLook key={clip.id} project={p} clip={clip} edit={edit} focus={maskFocus} setFocus={setMaskFocus} />
                       </section>
                     )}
                     {!clipIsVisual && clipPane === "position" && <div className="pc-empty">Audio has no picture, so it has no position or size.</div>}
@@ -2947,7 +2956,14 @@ function App() {
                 </div>
               </div>
             </div>
-            <div className="timeline-viewport" ref={timelineViewport}>
+            <TrimPreview update={rippleUpdate}>{rippleDrag => {
+              const rippleTailCuts = rippleDrag && p ? rippleTails(p.clips, rippleDrag.span) : null;
+              const rippleShift = (c: { id: string; start: number }) =>
+                rippleDrag && !rippleDrag.ids.has(c.id) ? rippleStart(rippleDrag.span, c.start) - c.start : 0;
+              const rippleRange = <T extends { start: number; duration: number }>(r: T): T => rippleDrag
+                ? { ...r, start: rippleStart(rippleDrag.span, r.start), duration: rippleEnd(rippleDrag.span, r.start + r.duration) - rippleStart(rippleDrag.span, r.start) }
+                : r;
+              return <div className="timeline-viewport" ref={timelineViewport}>
             <div
               className="timeline-scroll"
               ref={timelineScroll}
@@ -3342,7 +3358,7 @@ function App() {
                       })}
                     </div>
                     {track.kind !== "audio" && <EffectsLane clips={row} zoom={zoom} selected={selected}
-                      onSelect={(c, _e, at) => { setSelectedGap(null); setMulti([]); setSelected(c.id); setRight("properties"); seek(at); }} />}
+                      onSelect={(c, _e, at) => { setClipPane("design"); setSelectedGap(null); setMulti([]); setSelected(c.id); setRight("properties"); seek(at); }} />}
                   </React.Fragment>)))}
                   </TimelineGroup>;
                 })}
@@ -3469,6 +3485,7 @@ function App() {
             <AgentLightTimeline project={p} zoom={zoom} rows={state.agents} />
             {p && <FollowPill clock={clock} onBack={backToPlayhead} />}
             </div>
+            }}</TrimPreview>
             <div className="timeline-horizontal-scroll" ref={horizontalScroll} style={{width:timelineViewportWidth}}
               aria-label="Timeline horizontal scroll" onScroll={e => {
                 if (isManualScroll(e.currentTarget.scrollLeft, timelineView.current.scrollLeft)) {
@@ -3727,7 +3744,7 @@ function Preview({
             disabled={disabled || !active}
             select={() => select(c.id)}
             patch={(v) => patch(c.id, v)}
-            layoutControlled={!!layoutState && (c.trackId === "video" || c.trackId === "camera")}
+            layoutControlled={!c.freePlacement && !!layoutState && (c.trackId === "video" || c.trackId === "camera")}
             engine={engineDraws ? { frozen: transportPlaying && !overlay, override: (record) => engine!.override(c.trackId, record) } : undefined}
             snaps={layoutState?.kind === "bubble" && !layoutState.gliding && c.trackId === "camera" ? bubbleSnaps(c.rect) : undefined}
           >
@@ -3764,6 +3781,8 @@ function Preview({
   return (
     <>
       {layers}
+      {!suspended && project.clips.some(c => c.adjust) &&
+        <CompositePreview key={project.id + "/" + project.revision} project={project} clock={clock} playing={playing} rate={previewRate} />}
       {caption && (
         <div
           className="caption-preview"
@@ -3830,6 +3849,7 @@ function MotionFrame({ motion, time, clipId }: { motion: Motion; time: number; c
   }, [time, ready, motion.revision]);
   return (
     <iframe
+      key={JSON.stringify(graphicFootage(motion))}
       ref={ref}
       data-review-motion={time}
       data-review-parameters={JSON.stringify(motion.parameters)}

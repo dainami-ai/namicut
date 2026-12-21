@@ -1,3 +1,4 @@
+import { footageOf } from "../project-core/motion-bindings";
 import { promises as fs } from "node:fs";
 import { copyWorkingFile, LARGE_INPUT } from "./working-copy";
 import path from "node:path";
@@ -24,6 +25,8 @@ export async function planSnapshot(
     (c) => c.start < range.end && c.start + c.duration > range.start,
   );
   const used = new Set(clips.map((c) => c.assetId));
+  for (const m of p.motions) if (clips.some(c => c.motionId === m.id))
+    for (const ref of footageOf(p, m)) used.add(ref.assetId);
   const scan = (v: unknown) => {
     if (!v || typeof v !== "object") return;
     for (const [k, x] of Object.entries(v)) {

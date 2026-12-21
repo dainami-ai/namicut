@@ -190,7 +190,9 @@ function image(url: string): ImageBitmap | null {
 }
 
 /** Where each lane's picture goes at `time`, into `records`. */
+let sampledTime = 0;
 function sampleLayers(time: number, layers: ReturnType<typeof layersAt>) {
+  sampledTime = time;
   const S = LAYER.STRIDE;
   if (records.length !== lanes.length * S) records = new Float32Array(lanes.length * S);
   lanes.forEach((lane, i) => {
@@ -224,6 +226,7 @@ let runIds: (string | undefined)[] = [];
 /** Per lane: the index of its mask file lane, or −1. */
 let maskLaneOf: number[] = [];
 let maskReport = "";
+let shaderReport = "[]";
 function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
   if (!model) return;
   let i = 0;
@@ -241,10 +244,15 @@ function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
     const c = compositors[b];
     const layers: DrawLayer[] = band.map(() => {
       const k = i++, o = k * LAYER.STRIDE, set = records[o + LAYER.maskSet];
-      return { record: records, offset: o, picture: frames[k], alpha: alphaOf(frames[k], k), run: runIds[k], maskSet: set ? table.maskSets[set - 1] : null, ...maskOf(k) };
+      return { record: records, offset: o, picture: frames[k], alpha: alphaOf(frames[k], k), run: runIds[k], maskSet: set ? table.maskSets[set - 1] : null, ...maskOf(k),
+        prior: records[o + LAYER.custom] ? table.prior(lanes[k].id, sampledTime) : undefined,
+        custom: records[o + LAYER.custom] ? table.customs[records[o + LAYER.custom] - 1] : undefined };
     });
     c?.draw(layers);
   });
+  const errors = compositors.flatMap((c) => c ? [...c.shaderErrors.values()] : []);
+  const report = JSON.stringify(errors);
+  if (report !== shaderReport) { shaderReport = report; post({ type: "shaderErrors", errors: [...new Set(errors)] }); }
 }
 
 /** Tells the editor which mask files can't be read or have no frame yet (the clip shows without them). */
