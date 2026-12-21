@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { confined } from "../project-core/store";
 import type { Project } from "../project-core";
 import { guidanceRelative, validateRequirements, type Requirement, type GuidancePin } from "../project-core/library-context";
-import { resolveLibraryItem } from "./catalogue";
+import { resolveLibraryItem, type LibraryRoot } from "./catalogue";
 import { pinGuidance, readPinnedStyle } from "./library-items";
 const hash=(b:Buffer|string)=>createHash("sha256").update(b).digest("hex");
 export type RequirementResult = Requirement & { status:"available"|"missing"|"unsupported"|"unknown"; evidence:string };
@@ -21,8 +21,8 @@ export function requirementResults(requirements:Requirement[],files:GuidancePin[
   });
 }
 /** Reads explicit files only; prose is never parsed into executable steps or inferred connections. */
-export async function readLibraryInstruction(workspace:string,id:string) {
-  const {item,root,file}=await resolveLibraryItem(workspace,id);
+export async function readLibraryInstruction(workspace:string,id:string,builtin?:LibraryRoot) {
+  const {item,root,file}=await resolveLibraryItem(workspace,id,builtin);
   if(item.kind!=="instruction")throw new Error("Choose instructions");
   const indexed=item.path.endsWith(".json");
   const initial=await fs.readFile(file);if(initial.length>1_000_000)throw new Error("Instructions exceed the 1 MB limit");
@@ -57,8 +57,8 @@ export async function readLibraryInstruction(workspace:string,id:string) {
   const digest=hash(JSON.stringify({name:item.name,guide,files:files.map(({source,...f})=>f),requirements}));
   return {item,guide,text,files,requirements,digest,checks:requirementResults(requirements,files)};
 }
-export async function pinLibraryInstruction(workspace:string,id:string,projectRoot:string,expectedDigest?:string) {
-  const instruction=await readLibraryInstruction(workspace,id);
+export async function pinLibraryInstruction(workspace:string,id:string,projectRoot:string,expectedDigest?:string,builtin?:LibraryRoot) {
+  const instruction=await readLibraryInstruction(workspace,id,builtin);
   if(expectedDigest&&instruction.digest!==expectedDigest)throw new Error("Instructions changed since preview. Refresh and review them before selecting.");
   return pinGuidance(instruction,projectRoot);
 }

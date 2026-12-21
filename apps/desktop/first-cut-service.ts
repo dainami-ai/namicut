@@ -1,4 +1,6 @@
 import path from "node:path";
+import { noSpeech, speechSources } from "../../packages/project-core/speech-policy";
+import type { TranscriptionQueue } from "./transcription-queue";
 import {
   duration,
   type Asset,
@@ -20,7 +22,7 @@ import type { ChangeMeta, ProjectStore } from "../../packages/project-core/store
 import { loadOrBuildAudioEnvelope } from "./first-cut-audio";
 
 export type FirstCutArgs = {
-  action?: "plan" | "apply";
+  action?: "prepare" | "status" | "plan" | "apply";
   assetId?: string;
   options?: FirstCutOptions;
   writeReport?: boolean;
@@ -28,6 +30,10 @@ export type FirstCutArgs = {
 
 type Deps = {
   ffmpeg: string;
+  speech?: {
+    queue: Pick<TranscriptionQueue, "status" | "enqueue">;
+    preferences: () => Promise<{ model: string; language: string }>;
+  };
   emit: (event: unknown) => void;
 };
 
@@ -43,24 +49,20 @@ async function resolveTargetAsset(store: ProjectStore, explicitId?: string): Pro
   if (m.film) {
     const filmAsset = p.assets.find((a) => a.id === m.film!.assetId);
     if (filmAsset) {
-      // If the filmed video has no audio itself, prefer a linked microphone track in the same take.
-      if (filmAsset.hasAudio) return filmAsset;
       const take = p.takes.find((t) => t.assetIds.includes(filmAsset.id));
-      const mic = take?.assetIds
-        .map((id) => p.assets.find((a) => a.id === id))
-        .find((a) => a && a.hasAudio && (a.kind === "audio" || p.clips.some((c) => c.assetId === a.id && c.trackId === "microphone")));
+      const micId = take?.capture?.sources.find(s => s.role === "microphone")?.assetId;
+      const mic = p.assets.find(a => a.hasAudio && (a.id === micId ||
+        (take?.assetIds.includes(a.id) && p.clips.some(c => c.assetId === a.id && c.trackId === "microphone"))));
       if (mic) return mic;
-      return filmAsset;
+      if (filmAsset.hasAudio) return filmAsset;
+      return p.assets.find(a => take?.assetIds.includes(a.id) && a.kind === "audio" && a.hasAudio) ?? filmAsset;
     }
   }
-  const clipAssetIds = new Set(p.clips.map((c) => c.assetId).filter(Boolean));
-  const transcribed = p.assets.find(
-    (a) => a.hasAudio && clipAssetIds.has(a.id) && p.transcript.some((w) => w.assetId === a.id),
-  );
-  if (transcribed) return transcribed;
-  const anyAudio = p.assets.find((a) => a.hasAudio && clipAssetIds.has(a.id));
-  if (anyAudio) return anyAudio;
-  throw new Error("Add and transcribe a filmed video before running a first cut.");
+  const candidates = speechSources(p);
+  const target = candidates.find(id => p.transcript.some(w => w.assetId === id)) ?? candidates[0];
+  const asset = p.assets.find(a => a.id === target);
+  if (asset) return asset;
+  throw new Error("Add a filmed video with speech or select its voice track for First Cut.");
 }
 
 /** Collect intentional demo-playback ranges (system-audio track or other active non-target audio clips) in target source microseconds. */
@@ -150,12 +152,42 @@ function existingReportBlockIds(blocks: Block[]): string[] {
 export class FirstCutService {
   constructor(private readonly d: Deps) {}
 
+  /** Keep transcription separate from read-only planning. Never hold a project lock while the queue commits. */
+  async prepare(store: ProjectStore, args: FirstCutArgs) {
+    const project = store.project;
+    if (!project) throw new Error("Open a project first");
+    const asset = await resolveTargetAsset(store, args.assetId);
+    const speech = this.d.speech;
+    const info = { assetId: asset.id, assetName: asset.name, projectId: project.id };
+    if (!asset.hasAudio) throw new Error("This film has no audio. Choose the recording with speech.");
+    const check = () => {
+      if (store.project?.id !== project.id) throw new Error("Project changed. Restart First Cut.");
+      const status = speech?.queue.status(project.id);
+      const active = status?.active?.assetId === asset.id ? status.active : null;
+      if (active || status?.queued.some(j => j.assetId === asset.id))
+        return { ...info, status: "transcribing", percent: active?.percent ?? 0, message: active?.message ?? "Queued" };
+      if (store.project.transcript.some(w => w.assetId === asset.id))
+        return { ...info, status: "ready", revision: store.project.revision };
+      if (noSpeech(asset)) throw new Error("No speech detected. Choose another source or check the Transcript panel.");
+      if (args.action === "status")
+        throw new Error(status?.errors[asset.id] || status?.problem || "No transcript produced. Check the Transcript panel before retrying.");
+    };
+    const current = check();
+    if (current) return current;
+    if (!speech) throw new Error("Local transcription unavailable. Open the Transcript panel.");
+    const prefs = await speech.preferences();
+    await speech.queue.enqueue(project.id, [asset.id], {
+      onlyMissing: true, modelId: prefs.model, language: prefs.language,
+    });
+    return check() ?? { ...info, status: "transcribing", percent: 0, message: "Checking transcript" };
+  }
+
   private async buildPlan(store: ProjectStore, args: FirstCutArgs): Promise<{ asset: Asset; plan: FirstCutPlan }> {
     const p = store.project!;
     const asset = await resolveTargetAsset(store, args.assetId);
     const words = p.transcript.filter((w) => w.assetId === asset.id);
     if (!words.length) {
-      throw new Error(`Transcribe ${asset.name} first before running a first cut.`);
+      throw new Error(`No transcript for ${asset.name}. Run editor_first_cut with action "prepare" before planning.`);
     }
     const assetFile = await store.assetPath(asset.id);
     const cacheDir = path.join(store.directory, ".cache", "first-cut");
@@ -170,6 +202,8 @@ export class FirstCutService {
       pageBlocks: page.blocks,
       options: args.options,
     });
+    if (store.project?.id !== p.id || store.project.revision !== p.revision)
+      throw new Error("Project changed while measuring audio. Plan First Cut again.");
     return { asset, plan };
   }
 
@@ -313,7 +347,7 @@ export class FirstCutService {
       judgementCalls: plan.judgementCalls,
       layoutCues: plan.layoutCues,
       reportWritten,
-      reviewStop: "No effects were added. Listen to the soft boundaries first, then approve before adding effects.",
+      reviewStop: "No effects were added. Review the joins before continuing.",
     };
   }
 }

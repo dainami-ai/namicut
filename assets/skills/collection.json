@@ -1,0 +1,9 @@
+{
+  "schema": "namicut.collection/1",
+  "id": "namicut-editing",
+  "version": "1.0.0",
+  "name": "NamiCut Essentials",
+  "items": [
+    { "kind": "instruction", "id": "first-cut", "version": "1.0.0", "manifest": "first-cut/instruction.json" }
+  ]
+}

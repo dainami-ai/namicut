@@ -166,11 +166,22 @@ export async function discoverCollections(root: LibraryRoot): Promise<LibraryCol
   for (const c of collections) { if (seen.has(c.id)) { c.issues.push("Duplicate collection identity. Give each collection a unique ID."); const oldId = c.id; c.id += `:${c.path}`; for (const i of c.items) { i.collectionId=c.id; i.id=`${c.id}:${i.itemId}`; i.styles=i.styles.map(id=>id.startsWith(`${oldId}:`)?`${c.id}${id.slice(oldId.length)}`:id); } } seen.add(c.id); }
   return collections;
 }
-export async function listLibrary(workspace: string, query: { query?: string; kind?: string; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}): Promise<LibraryListing> {
+// The app supplies its own read-only skills directory, never a path from a tool request.
+// Keep it out of the user's connected folders and all writable destination grants.
+export function bundledSkills(directory: string): LibraryRoot {
+  return { id: "builtin", name: "NamiCut Essentials", path: directory };
+}
+
+async function readableRoots(workspace: string, builtin?: LibraryRoot) {
+  const roots = await libraryRoots(workspace);
+  return builtin ? [builtin, ...roots.filter(root => root.id !== builtin.id)] : roots;
+}
+
+export async function listLibrary(workspace: string, query: { query?: string; kind?: string; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
   const roots: LibraryListing["roots"] = [], collections: LibraryCollection[] = [];
-  for (const root of await libraryRoots(workspace)) {
-    try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); roots.push({...root,available:true}); }
-    catch (error) { roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
+  for (const root of await readableRoots(workspace, builtin)) {
+    try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); if (root !== builtin) roots.push({...root,available:true}); }
+    catch (error) { if (root === builtin) throw error; roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
   }
   const all = collections.flatMap(c=>c.items).sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
   const search = String(query.query || "").toLocaleLowerCase();
@@ -179,8 +190,8 @@ export async function listLibrary(workspace: string, query: { query?: string; ki
   const limit = Number.isSafeInteger(query.limit) ? Math.min(200,Math.max(1,query.limit!)) : 50;
   return { roots, collections:collections.map(({items,...c})=>({...c,kinds:[...new Set(items.map(i=>i.kind))]})), items:matches.slice(cursor,cursor+limit), total:matches.length, nextCursor:cursor+limit<matches.length?cursor+limit:undefined, styles:all.filter(i=>i.kind==="style").map(i=>({id:i.id,name:i.name})) };
 }
-export async function readLibraryFile(workspace: string, rootId: string, name = ""): Promise<LibraryFileResult> {
-  const root = (await libraryRoots(workspace)).find(r=>r.id===rootId);
+export async function readLibraryFile(workspace: string, rootId: string, name = "", builtin?: LibraryRoot): Promise<LibraryFileResult> {
+  const root = (await readableRoots(workspace, builtin)).find(r=>r.id===rootId);
   if (!root) throw new Error("Connect this folder before opening its files");
   const file = await safe(root,name), stat = await fs.stat(file);
   if (stat.isDirectory()) {
@@ -205,9 +216,9 @@ export async function readLibraryFile(workspace: string, rootId: string, name = 
 }
 
 /** Resolve against today's approved connections; a renderer item ID is not a path grant. */
-export async function resolveLibraryItem(workspace: string, id: string) {
+export async function resolveLibraryItem(workspace: string, id: string, builtin?: LibraryRoot) {
   if (typeof id !== "string") throw new Error("Choose a library item");
-  const root=(await libraryRoots(workspace)).find(r=>id.startsWith(`${r.id}:`) && !r.hidden);
+  const root=(await readableRoots(workspace, builtin)).find(r=>id.startsWith(`${r.id}:`) && !r.hidden);
   if (!root) throw new Error("Reconnect this folder to use its items");
   const collections=await discoverCollections(root),collection=collections.find(c=>c.items.some(i=>i.id===id));
   const item=collection?.items.find(i=>i.id===id);

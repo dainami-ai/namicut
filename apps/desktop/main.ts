@@ -25,7 +25,7 @@ import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
-import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
+import { bundledSkills, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/project-core/review";
@@ -449,7 +449,9 @@ const materials = new MaterialsService({
     return next.id;
   },
 });
+const defaultSkills = bundledSkills(path.join(__dirname, "skills"));
 const firstCut = new FirstCutService({
+  speech: { queue: transcriptionQueue, preferences: readTranscriptionPrefs },
   ffmpeg: binary("ffmpeg"),
   emit: (e) => emit(e),
 });
@@ -1539,12 +1541,17 @@ async function dispatch(
       return materials.search(store, a);
     case "firstCut": {
       if (!store.project) throw new Error("Open a project first");
+      if (a?.action === "prepare" || a?.action === "status") {
+        if (a.action === "prepare") ensureIdle(store, agent);
+        return firstCut.prepare(store, a);
+      }
       const action = a?.action === "apply" ? "apply" : "plan";
       if (action === "plan") return firstCut.plan(store, a);
       ensureIdle(store, agent);
       if (!Number.isSafeInteger(a?.revision)) throw new Error("Read the current revision before applying a first cut");
       return firstCut.apply(store, a, a.revision, {
-        author: agent ? { kind: "agent", client: ctx.client || "Agent", sessionId: ctx.owner } : { kind: "user" },
+        ...store.meta,
+        author: store.meta?.author ?? (agent ? { kind: "agent", client: ctx.client || "Agent", sessionId: ctx.owner } : { kind: "user" }),
         summary: typeof a.summary === "string" ? a.summary : "First cut",
       });
     }
@@ -2883,12 +2890,12 @@ async function dispatch(
       return {...result,files:result.files.map(({source,...file})=>file)};
     }
     case "libraryItem": {
-      const {item}=await resolveLibraryItem(store.root,a.id);
+      const {item}=await resolveLibraryItem(store.root,a.id,defaultSkills);
       if(item.kind!=="style"&&item.kind!=="instruction")throw new Error("Choose a style or instruction for guidance context");
       return dispatch(item.kind==="style"?"libraryStyle":"libraryInstruction",a,agent,ctx);
     }
     case "libraryInstruction": {
-      const result=await readLibraryInstruction(store.root,a.id);
+      const result=await readLibraryInstruction(store.root,a.id,defaultSkills);
       return {...result,files:result.files.map(({source,...file})=>file)};
     }
     case "projectContext": {
@@ -2912,7 +2919,7 @@ async function dispatch(
             await readPinnedStyle(directory,pin);command.instructions.push(pin);
           } else {
             if(typeof ref?.id!=="string"||typeof ref.digest!=="string")throw new Error("Preview instructions before selecting them");
-            command.instructions.push(await pinLibraryInstruction(store.root,ref.id,directory,ref.digest));
+            command.instructions.push(await pinLibraryInstruction(store.root,ref.id,directory,ref.digest,defaultSkills));
           }
         }
       }
@@ -2995,9 +3002,9 @@ async function dispatch(
       }finally{communityJobs.delete(a.requestId);}
     }
     case "libraryList":
-      return {...await listLibrary(store.root, a),workspaceId:store.root};
+      return {...await listLibrary(store.root, a, defaultSkills),workspaceId:store.root};
     case "libraryGet":
-      return readLibraryFile(store.root, a.rootId, a.path);
+      return readLibraryFile(store.root, a.rootId, a.path, defaultSkills);
     case "libraryFolders": {
       if (agent) throw new Error("Manage connected folders in the app");
       const workspace = store.root;
@@ -3751,7 +3758,8 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const { projectId: _target, summary, requestId: rawRequest, ...rest } = args;
   const checking = method === "inspectFrame" || method === "reviewResult" || method === "agentPreview";
   const before = { state: session.state, activity: session.activity };
-  const writing = WRITE_METHODS.has(method) && !(method === "history" && rest.action === "status");
+  const readOnlyCut = method === "firstCut" && (rest.action === "plan" || rest.action === "status");
+  const writing = WRITE_METHODS.has(method) && !readOnlyCut && !(method === "history" && rest.action === "status");
   const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
   const repeated = requestKey ? agentRequests.repeat(requestKey) : undefined;
   if (repeated) return repeated;

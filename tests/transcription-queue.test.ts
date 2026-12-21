@@ -1,3 +1,5 @@
+import { FirstCutService } from "../apps/desktop/first-cut-service";
+import type { ProjectStore } from "../packages/project-core/store";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -228,4 +230,52 @@ test("queued timing repair retains corrections, IDs and uncertainty",async()=>{
   await q.enqueue(p.id,[id],{repair:true});
   await q.waitFor(p.id,id,()=>{});
   assert.deepEqual(store.project.transcript,[{id:"stable",assetId:id,text:"Corrected",start:100000,end:400000,timingUncertain:true}]);
+});
+
+test("First Cut joins one local transcription, preserves corrections and never queues on preview", async () => {
+  const project = createProject("No words yet");
+  const assetId = "film";
+  project.assets.push({ id: assetId, name: "film.mov", kind: "video", path: "media/film.mov", duration: 5_000_000, hasAudio: true });
+  const { store, commits } = makeStore(project);
+  const view = store as unknown as ProjectStore;
+  let installed = false;
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  let jobs = 0;
+  const queue = new TranscriptionQueue({
+    viewFor: async () => view,
+    resolveModel: async () => installed ? "small" : null,
+    emit: () => {},
+    transcribe: async (_file, model, _cache, _notify, options) => {
+      jobs++;
+      assert.equal(model, "small");
+      assert.equal(options.language, "en");
+      await gate;
+      return { words: [{ text: "Testing", start: 0.2, end: 0.6 }] };
+    },
+  });
+  const svc = new FirstCutService({ ffmpeg: "", emit: () => {},
+    speech: { queue, preferences: async () => ({ model: "small", language: "en" }) } });
+  const prepare = () => svc.prepare(view, { assetId, action: "prepare" });
+  const status = () => svc.prepare(view, { assetId, action: "status" });
+  await assert.rejects(svc.plan(view, { assetId }), /prepare/);
+  await assert.rejects(prepare(), /model/);
+  assert.equal(jobs, 0);
+  installed = true;
+  assert.equal((await prepare()).status, "transcribing");
+  assert.equal((await prepare()).status, "transcribing");
+  assert.equal((await status()).status, "transcribing");
+  assert.equal(commits.length, 0);
+  finish();
+  await queue.waitFor(project.id, assetId, () => {});
+  assert.equal((await status()).status, "ready");
+  assert.equal(commits.length, 1);
+  await store.commit({ type: "wordText", id: store.project.transcript[0].id, text: "Corrected" }, store.project.revision);
+  assert.equal((await prepare()).status, "ready");
+  assert.equal(store.project.transcript[0].text, "Corrected");
+  assert.equal(jobs, 1);
+  const silent = { ...project.assets[0], id: "silent", speech: quiet };
+  store.project.assets.push(silent);
+  await assert.rejects(svc.prepare(view, { assetId: silent.id, action: "prepare" }), /No speech/);
+  assert.equal(jobs, 1);
 });

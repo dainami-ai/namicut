@@ -676,6 +676,17 @@ function audioTrack(p: Project, a: Asset, role?: LaneRole) {
   return id;
 }
 export function timelineWords(p: Project, assetId: string) {
+  const quiet = p.assets.find(a => a.id === assetId)?.speech?.quiet;
+  const joins = new Set<string>();
+  if (quiet?.length) {
+    for (const gap of p.removedMedia ?? []) {
+      if (!gap.ripple || gap.parentId) continue;
+      for (const c of gap.clips) {
+        if (c.assetId === assetId && c.instanceId)
+          joins.add(`${c.instanceId}:${c.in + Math.round(c.duration * (c.speed ?? 1))}`);
+      }
+    }
+  }
   return p.clips
     .filter((c) => c.assetId === assetId && c.sourceStream !== "picture")
     .flatMap((c) =>
@@ -685,6 +696,12 @@ export function timelineWords(p: Project, assetId: string) {
           const rate = c.speed ?? 1,
             start = Math.max(w.start, c.in),
             end = Math.min(w.end, c.in + c.duration * rate);
+          // An uncertain timestamp can stretch across a pause into the next
+          // take. Its short tail after a ripple cut is not another utterance.
+          if (end > start && w.timingUncertain && start === c.in && w.end - w.start > 800_000
+              && (w.end - start) * 4 < w.end - w.start && joins.has(`${c.instanceId}:${c.in}`)
+              && quiet?.some(q => q.start > w.start && q.start <= start && start <= q.end && q.end - q.start >= 450_000))
+            return [];
           return end > start
             ? [
                 {

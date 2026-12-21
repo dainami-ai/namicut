@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apply, createProject, ticks, upgradeProject, type Project, type Command } from "../packages/project-core/index";
+import { apply, createProject, ticks, timelineWords, upgradeProject, type Project, type Command } from "../packages/project-core/index";
 import { alignExistingWords, parseWhisperWords } from "../packages/project-core/word-alignment";
 const edit = (p: Project, c: Command) => apply(p,c,p.revision);
 function fixture() {
@@ -154,4 +154,22 @@ test("saved cuts and display spacing share revision-safe undo, redo and restore 
     await reopened.history("undo",reopened.project!.revision);assert.equal(reopened.project!.removedMedia![0].id,cut);
     await reopened.history("redo",reopened.project!.revision);assert.equal(reopened.project!.removedMedia!.length,0);
   }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test("a silence cut drops only the uncertain trailing timestamp, never the source word or a normal split", () => {
+  const source = fixture();
+  const mic = source.assets.find(a => a.id === "mic")!;
+  mic.speech = { version: 1, method: "silero-vad", duration: mic.duration,
+    activity: [{ start: 0, end: ticks(2.4) }, { start: ticks(3), end: mic.duration }],
+    quiet: [{ start: ticks(2.4), end: ticks(3) }] };
+  source.transcript[0].timingUncertain = true;
+  const gap = edit(source, { type: "cutRange", start: ticks(2.5), end: ticks(2.8), ripple: true });
+  assert.deepEqual(timelineWords(gap, "mic").map(w => w.text), ["One", "Two"]);
+  const head = edit(source, { type: "cutRange", start: 0, end: ticks(2.8), ripple: true });
+  assert.deepEqual(timelineWords(head, "mic").map(w => w.text), ["Two"]);
+  assert.deepEqual(head.transcript, source.transcript);
+  const restored = edit(head, { type: "restoreMedia", id: head.removedMedia![0].id });
+  assert.ok(timelineWords(restored, "mic").some(w => w.text === "One"));
+  const split = edit(source, { type: "split", id: source.clips.find(c => c.assetId === "mic")!.id, at: ticks(2.8) });
+  assert.equal(timelineWords(split, "mic").filter(w => w.text === "One").length, 2);
 });

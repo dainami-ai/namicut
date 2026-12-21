@@ -92,7 +92,8 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 ## First cut
 - Before adding any effects, make a clean, reversible first cut and stop for the user's review. The first cut can always run on its own.
 - Core rule: words decide what stays, measured audio decides where the cut lands. Transcript timestamps alone never place a cut (Whisper starts can run early and sentence-final words can stretch over pauses).
-- Always run editor_first_cut {action:"plan"} first. It measures the local room noise floor (+-5 s, 10th percentile) around each cut and reports every boundary:
+- First Cut is included in the default pack (editor_library_list, kind "instruction", query "First Cut"). For cleanup start with editor_first_cut {action:"prepare"} even when background transcription is off. This uses existing words or queues missing speech locally. While transcribing, wait and poll action:"status" with the returned assetId until ready. Report a missing model, cancellation or no speech without cutting or looping. For a read-only preview never start transcription without permission.
+- Always run editor_first_cut {action:"plan",assetId} on that source before applying. It measures the local room noise floor (+-5 s, 10th percentile) around each cut and reports every boundary:
   - clean (below floor + 5 dB for >= 60 ms): safe to apply.
   - soft (below floor + 9 dB for >= 60 ms): apply and list under "Listen to these first".
   - glued (no audio dip): never cut there — keep the stumble, or pick a clean earlier take, or refine keeps/overrides until gluedCount is 0.
@@ -101,9 +102,9 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
   - Default: remove dead air, false starts, trailing fragments and meta-stumbles; keep isolated "Okay?" / "right?" tags unless glued to a dropped false start.
   - Default: shrink interior pauses over 0.8 s to about 0.5 s; start on the first hook word and end after the sign-off.
   - Default: protect intentional demo playback (system sound) from silence trimming.
-  - Default: fix clear name mishears (Cloud -> Claude outside cloud storage, Dynamic -> Dainami, SKUs -> skills, etc.) via wordText without changing timing; edit options.nameFixes or options.wordFixes as needed.
+  - For the bundled First Cut set options.fixNames to false to preserve existing wording, unless the user requests name corrections. Add intentional pauses and listening examples to options.preserve as {startUs,endUs} ranges in source microseconds.
   - Layouts: follow the Page notes (talking vs screen recording, no fixed percentage). If the Page doesn't say, leave layouts as they are.
-- Show the plan, then call editor_first_cut {action:"apply", revision, summary}. Every section applies as one undo step using cutRange/wordText (every cut stays reversible via restoreMedia and undo), never mutates source media, and writes a short First cut report onto the Page with before/after length, judgement calls, and clickable soft-boundary times.
+- Show the plan, then call editor_first_cut {action:"apply", assetId, options, revision, summary} with the same asset, options and revision as the reviewed plan. Every section applies as one undo step using cutRange/wordText (every cut stays reversible via restoreMedia and undo), never mutates source media, and writes a short First cut report onto the Page with before/after length, judgement calls, and clickable soft-boundary times.
 - Review stop: never add graphics, zooms, animations or music during first cut. Stop and wait for the user's review.
 
 ## 6. The Publishing pack

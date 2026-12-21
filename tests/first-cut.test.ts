@@ -297,3 +297,75 @@ test("first cut: report blocks validate as schemaVersion 1 with clickable times 
   assert.match(instr, /proj-123/);
   assert.match(instr, /stop/i);
 });
+
+test("first cut: a clean shorter take cannot replace unique words in a glued restart", () => {
+  const { spec, glue } = layoutPhrases(0.8, [
+    { words: ["This", "is", "the", "part."], gapAfterS: 0.45 },
+    { words: ["Wait", "oops"], gapAfterS: 0, gluedNext: true },
+    { words: ["This", "is", "the", "part", "you", "need."], gapAfterS: 0.45 },
+    { words: ["See", "you", "soon."], gapAfterS: 0 },
+  ]);
+  const { words, env, durationUs } = makeFixture(8, spec, glue);
+  const plan = planFirstCut({ words, durationUs, envelope: env });
+  assert.ok(plan.judgementCalls.some(j => j.kind === "glued-kept"));
+  assert.ok(!plan.cuts.some(c => c.startUs < words[11].end && c.endUs > words[10].start));
+});
+
+test("first cut: remove a separated I restart, preserve emphasis and continuous speech", () => {
+  for (const [word, continuous, remove] of [["I", false, true], ["I", true, false], ["very", false, false]] as const) {
+    const { spec, glue } = layoutPhrases(0.8, [
+      { words: [word], gapAfterS: 0.3, gluedNext: continuous },
+      { words: [word, ...(word === "I" ? ["need", "this."] : ["important."])], gapAfterS: 0 },
+    ]);
+    const { words, env, durationUs } = makeFixture(4, spec, glue);
+    const plan = planFirstCut({ words, durationUs, envelope: env });
+    assert.equal(plan.cuts.some(c => c.startUs < words[0].start && c.endUs >= words[0].end), remove);
+    assert.ok(!plan.cuts.some(c => c.startUs < words[1].end && c.endUs > words[1].start));
+    if (continuous) assert.ok(plan.judgementCalls.some(j => j.kind === "glued-kept"));
+  }
+});
+
+test("first cut: measure a restart inside a stretched timestamp without rewriting words", () => {
+  const { spec, glue } = layoutPhrases(0.8, [
+    { words: ["Here", "is", "the", "result,"], gapAfterS: 1.35 },
+    { words: ["Here", "is", "the", "result,", "including", "fees."], gapAfterS: 0 },
+  ]);
+  const { words, env, durationUs } = makeFixture(7, spec, glue);
+  const onset = words[4].start;
+  words[3].end = words[4].start = onset + 650_000;
+  words[4].end = onset + 700_000;
+  words[5].start = words[4].end;
+  words[5].end = onset + 750_000;
+  words[6].start = words[5].end;
+  const original = structuredClone(words);
+  const plan = planFirstCut({ words, durationUs, envelope: env });
+  assert.ok(plan.cuts.some(c => c.kind === "retake" && c.endUs < onset && c.endUs > onset - 100_000));
+  assert.deepEqual(words, original);
+});
+
+test("first cut: a requested dramatic pause survives alongside protected demo playback", () => {
+  const { spec, glue } = layoutPhrases(0.5, [
+    { words: ["Ready?"], gapAfterS: 1.7 }, { words: ["Listen."], gapAfterS: 1.7 },
+    { words: ["Now."], gapAfterS: 1.7 }, { words: ["Done."], gapAfterS: 0 },
+  ]);
+  const { words, env, durationUs } = makeFixture(8, spec, glue);
+  const plan = planFirstCut({ words, durationUs, envelope: env,
+    options: { preserve: [{ startUs: words[0].end, endUs: words[1].start }] },
+    protectedRanges: [{ startUs: words[1].end, endUs: words[2].start }] });
+  const pauses = plan.cuts.filter(c => c.kind === "pause");
+  assert.equal(pauses.length, 1);
+  assert.ok(pauses[0].startUs >= words[2].end);
+});
+
+test("first cut: keep parallel sentences with distinct endings, collapse identical takes", () => {
+  for (const last of ["expenses.", "revenue."]) {
+    const { spec, glue } = layoutPhrases(0.8, [
+      { words: ["Here", "are", "our", "expenses."], gapAfterS: 0.4 },
+      { words: ["Here", "are", "our", last], gapAfterS: 0 },
+    ]);
+    const { words, env, durationUs } = makeFixture(5, spec, glue);
+    const plan = planFirstCut({ words, durationUs, envelope: env });
+    assert.equal(plan.cuts.some(c => c.kind === "retake"), last === "expenses.");
+    if (last === "revenue.") assert.ok(plan.judgementCalls.some(j => j.kind === "different-endings"));
+  }
+});
