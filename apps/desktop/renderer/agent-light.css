@@ -1,61 +1,22 @@
-/* Agent light: where each agent reads (dashed) and what it just changed (glow that fades). Colour per agent in --al. */
+/* Agent light: one small cursor per agent on the edge of its item, and a thin ruler line. Colour per agent in --al. */
 .al-layer { position: absolute; inset: 0; z-index: 10; pointer-events: none; overflow: hidden; clip-path: inset(0 0 0 144px); }
-.al-picture { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
-.al-box { position: absolute; box-sizing: border-box; border-radius: 6px; pointer-events: none; }
-
-/* Reading: a soft dashed outline just outside the object. */
-.al-box.al-reading { outline: 1.5px dashed var(--al); outline-offset: 2px; animation: al-read-in .2s ease-out both; }
-/* Changed: bloom → linger → fade (about 3 s). */
-.al-box.al-changed { outline: 2px solid var(--al); outline-offset: 1px; box-shadow: 0 0 16px 3px color-mix(in srgb, var(--al) 55%, transparent); animation: al-bloom 3.1s ease-out both; }
-.al-box.al-on-item { inset: 0; z-index: 3; border-radius: inherit; outline-offset: -2px; }
-.al-on-item.al-changed { box-shadow: inset 0 0 7px color-mix(in srgb, var(--al) 55%, transparent); animation: al-item-fade 2s ease-out both; }
-@keyframes al-item-fade { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
-/* Deleted: a short ghost where it was. */
-.al-box.al-changed.al-gone { outline: 1.5px dashed var(--al); box-shadow: none; background: color-mix(in srgb, var(--al) 16%, transparent); animation: al-ghost 1.4s ease-out both; }
-/* A span of seconds (a frame being read, a cut, a setting): a light column over the lanes. */
-.al-box.al-range { border-radius: 0; outline: 0; box-shadow: none; background: color-mix(in srgb, var(--al) 10%, transparent); border-left: 1.5px solid var(--al); border-right: 1.5px solid var(--al); }
-.al-box.al-range.al-reading { border-style: dashed; }
-.al-box.al-range.al-changed { animation: al-ghost 3.1s ease-in both; }
-
-@keyframes al-read-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes al-bloom {
-  0% { opacity: 0; box-shadow: 0 0 0 0 color-mix(in srgb, var(--al) 0%, transparent); }
-  8% { opacity: 1; box-shadow: 0 0 22px 6px color-mix(in srgb, var(--al) 70%, transparent); }
-  60% { opacity: 1; }
-  100% { opacity: 0; }
-}
-@keyframes al-ghost { 0% { opacity: .9; } 100% { opacity: 0; } }
-
-/* Pointer: an arrow pointing at the top edge of the agent's last target; glides to the next. Never over trim handles. */
+/* Cursor: a small arrow on the right edge of the agent's last item, its logo and name just below. Glides to the next. */
 .al-pin-anchor { position: absolute; width: 0; height: 0; pointer-events: none; }
 .al-cursor { position: absolute; left: anchor(left); top: anchor(top); width: 0; height: 0; z-index: 3; pointer-events: none; }
-.al-arrow { position: absolute; left: -2.5px; top: -1.875px; width: 20px; height: 20px; overflow: visible; filter: drop-shadow(0 1px 2px var(--black-a67)); transform-origin: 2.5px 1.875px; }
+.al-arrow { position: absolute; left: -2.5px; top: -1.875px; width: 14px; height: 14px; overflow: visible; filter: drop-shadow(0 1px 2px var(--black-a67)); transform-origin: 2.5px 1.875px; }
 .al-arrow path { fill: var(--al); stroke: var(--gray-2); stroke-width: 1.2; stroke-linejoin: round; pointer-events: visiblePainted; }
 .al-cursor.al-changed .al-arrow { animation: al-press .35s ease-out; }
 .al-cursor.al-reading .al-arrow { animation: al-scan 1.6s ease-in-out infinite; }
-/* Name tag: inline after the clip's title when it fits, else on hover/focus. */
-.al-tag { position: absolute; left: 0; top: 0; transform: translate(var(--tx, 0px), var(--ty, 0px)); display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px 0 3px; border-radius: 9px; background: var(--al); color: var(--gray-2); font: 600 11px/18px Inter, -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; box-shadow: 0 1px 4px var(--black-a53); transition: opacity .15s; }
-.al-cursor.al-tag-hover .al-tag { opacity: 0; pointer-events: none; z-index: 2; }
-.al-cursor.al-tag-hover:hover .al-tag, .al-cursor.al-spot .al-tag { opacity: 1; }
-.al-cursor.al-spot { z-index: 3; }
-.al-tag .agent-logo { width: 14px; height: 14px; border-radius: 4px; border: 0; background: var(--gray-4); }
+/* Name tag: logo + name just below and right of the arrow. */
+.al-tag { position: absolute; left: 6px; top: 12px; display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 6px 0 2px; border-radius: 8px; background: var(--al); color: var(--gray-2); font: 600 10px/16px Inter, -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; box-shadow: 0 1px 4px var(--black-a53); }
+.al-tag .agent-logo { width: 12px; height: 12px; border-radius: 4px; border: 0; background: var(--gray-4); }
 .al-tag .agent-logo img { width: 10px; height: 10px; }
 .al-tag .agent-logo svg { width: 10px; height: 10px; }
 @keyframes al-press { 0% { transform: scale(1); } 40% { transform: scale(.7); } 100% { transform: scale(1); } }
 @keyframes al-scan { 0%, 100% { transform: translateY(0); } 50% { transform: rotate(-6deg); } }
 
-/* Ruler: each agent's area as a thin line (same area = one striped line), its name just above it. */
+/* Ruler: each agent's area as a thin line (same area = one striped line). */
 .timeline .ruler .al-ruler-mark { position: absolute; height: 2px; border-radius: 1px; z-index: 3; pointer-events: none; opacity: .95; }
-.timeline .ruler .al-ruler-label { position: absolute; z-index: 3; box-sizing: border-box; display: flex; align-items: center; gap: 3px; height: 11px; padding: 0 2px; border-radius: 3px; background: var(--gray-4); color: color-mix(in srgb, var(--al) 80%, var(--white)); font: 600 9.5px/11px Inter, -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; cursor: default; outline: none; }
-.timeline .ruler .al-ruler-label.al-dot { padding: 0; gap: 2px; background: none; }
-.timeline .ruler .al-ruler-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--gray-4); }
-.timeline .ruler .al-dot .al-ruler-dot { width: 7px; height: 7px; }
-.timeline .ruler .al-ruler-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Crowded names: the whole name on hover or keyboard focus, over the neighbours, inside the ruler. */
-.timeline .ruler .al-ruler-pop { display: none; position: absolute; left: -2px; top: -1.5px; height: 13px; padding: 0 6px; border-radius: 4px; background: var(--al); color: var(--gray-2); font: 600 9.5px/13px Inter, -apple-system, BlinkMacSystemFont, sans-serif; box-shadow: 0 1px 4px var(--black-a60); }
-.timeline .ruler .al-ruler-label:is(:hover, :focus-visible) { z-index: 5; }
-.timeline .ruler .al-ruler-label:is(:hover, :focus-visible) .al-ruler-pop { display: block; }
-.timeline .ruler .al-ruler-label:focus-visible .al-ruler-pop { box-shadow: 0 0 0 2px var(--white), 0 1px 4px var(--black-a60); }
 
 /* Transcript words an agent reads or changed. */
 .transcript-library .transcript button[data-agent-light] { outline: 1.5px solid var(--al); }
@@ -68,15 +29,9 @@
 .al-stack-logo + .al-stack-logo { margin-left: -5px; }
 @container viewer (max-width: 420px) { .agent-bar .al-stack { display: none; } }
 
-/* Reduced motion: no gliding, scanning or blooming; lights still show, then go. */
+/* Reduced motion: no gliding or scanning. */
 @media (prefers-reduced-motion: reduce) {
   .al-cursor { transition: none; }
   .al-arrow { animation: none !important; }
-  .al-box.al-reading { animation: none; }
-  .al-box.al-changed { animation: al-fade-only 3.1s steps(1, end) both; }
-  .al-box.al-changed.al-gone { animation: al-fade-only 1.4s steps(1, end) both; }
 }
-@keyframes al-fade-only { 0% { opacity: 1; } 100% { opacity: 0; } }
 
-.timeline .ruler .al-named-at-cursor:not(:hover) { width: auto !important; background: none; }
-.timeline .ruler .al-named-at-cursor:not(:hover) .al-ruler-text { display: none; }

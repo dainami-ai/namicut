@@ -19,10 +19,9 @@ async function check() {
     await win.loadFile(page);
     const { before, after, scroll } = await win.webContents.executeJavaScript("window.checkScroll()");
     assert.deepEqual(scroll, [65, 17]);
-    assert.deepEqual(before.slice(0, 2), [0, 0]);
-    assert.ok(before[2] > 0 && before[2] < 200 && Math.abs(before[3]) < 1, "arrow tip starts on the clip");
+    assert.ok(Math.abs(before[0] - before[2]) <= 3 && before[1] >= 0 && before[1] <= 8, "arrow tip rides the clip's right edge");
     assert.deepEqual(after, before, "the clip edge and visible arrow tip move together in the scroll frame");
-    console.log("Passed: clip highlight and cursor follow scrolling in the same frame.");
+    console.log("Passed: the agent cursor rides the clip edge and follows scrolling in the same frame.");
   } finally { win.destroy(); }
 }
 app.whenReady().then(check).then(() => app.exit(0), e => { console.error(e); app.exit(1); });

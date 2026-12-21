@@ -482,12 +482,6 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline .timeline-clip.has-word-strip > .clip-namebar { top: 24px; }
 .editor-theme .timeline .timeline-clip.has-word-strip.has-namebar .real-waveform { top: 39px !important; height: calc(100% - 41px) !important; }
 .editor-theme .timeline .track-with-words .timeline-word-strip button { padding: 0 8px; font-size: 12px; }
-/* Compact: no name strip; the words and waveform keep their places. */
-.editor-theme .timeline-compact .timeline-clip > .clip-namebar { display: none; }
-.editor-theme .timeline-compact .track.track-with-words { height: 56px; }
-.editor-theme .timeline-compact .track.track-with-words .timeline-clip { height: 50px; }
-.editor-theme .timeline-compact .timeline-clip.has-namebar .real-waveform { top: 2px !important; height: calc(100% - 4px) !important; }
-.editor-theme .timeline-compact .timeline-clip.has-word-strip.has-namebar .real-waveform { top: 25px !important; height: calc(100% - 27px) !important; }
 
 /* Back to playhead / current line: like "jump to latest". */
 .editor-theme .timeline-viewport, .transcript-expanded { position: relative; }

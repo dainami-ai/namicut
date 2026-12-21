@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import type { Command, Project } from "../../../packages/project-core/index";
 import { sceneSpans } from "../../../packages/project-core/scenes";
 import { clock, takeLength, TakeThumb } from "./scenes-ui";
 import { Panel } from "./panel-controls";
-import { FileActions, type PoolFile } from "./project-files";
 import { useMaterials } from "./page-materials";
 import { MaterialsGrid, Menu, length } from "./materials-grid";
 import { openRecordMaterial } from "./record-material";
@@ -12,7 +11,7 @@ import type { MaterialView } from "../materials-service";
 type Tab = "Film" | "Materials";
 const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 
-/** A Film row: a scene's take on the timeline (or its newest take), or the filmed video when it isn't a take. */
+/** A Film card: a scene's take on the timeline (or its newest take), or the filmed video when it isn't a take. */
 type FilmRow = { id: string; name: string; group?: string; start?: number; duration: number; preview: React.ReactNode; used: boolean; scene?: string };
 
 /** Edit → Media: Film (you on camera) and Materials (the same list as the Page's right column). */
@@ -25,7 +24,6 @@ export function MediaPanel({
   onSeek,
   onSelectClip,
   now,
-  previewStatus,
 }: {
   project: Project;
   busy: boolean;
@@ -35,23 +33,13 @@ export function MediaPanel({
   onSeek: (time: number) => void;
   onSelectClip: (id: string) => void;
   now: () => number;
-  previewStatus: (id: string) => React.ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>("Film");
   const [queries, setQueries] = useState({ Film: "", Materials: "" });
-  const [detail, setDetail] = useState(""), [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState("");
   const [adding, setAdding] = useState<HTMLElement | null>(null);
-  const [files, setFiles] = useState<PoolFile[] | null>(null), [reload, refresh] = useState(0);
   const [error, setError] = useState("");
   const materials = useMaterials(project.id, project.revision);
-  const pool = useRef<HTMLDivElement>(null), returnFocus = useRef<HTMLElement | null>(null);
-  // File rows for a take's Sources (Show in Finder, Copy path, Locate original).
-  useEffect(() => {
-    if (!detail) return;
-    let live = true;
-    window.nami.call("homeInfo").then((v) => live && setFiles(v.files), () => {});
-    return () => { live = false; };
-  }, [detail, project.revision, reload]);
   function act(fn: () => Promise<unknown>) {
     setError("");
     void fn().catch((e) => setError(String(e).replace(/^Error: (Error invoking remote method 'nami:call': )?(Error: )?/, "")));
@@ -68,7 +56,7 @@ export function MediaPanel({
     rows.push({
       id: film.assetId, name: film.name, duration: film.duration, used: usedIds.has(film.assetId),
       start: project.clips.filter((c) => c.assetId === film.assetId).sort((a, b) => a.start - b.start)[0]?.start,
-      preview: film.missing ? <span className="film-row-missing">File missing</span> : <video src={media(film.assetId) + "#t=1"} muted preload="metadata" aria-hidden />,
+      preview: film.missing ? <span className="mat-thumb-status">File missing</span> : <video src={media(film.assetId) + "#t=1"} muted preload="metadata" aria-hidden />,
     });
   }
   const scenes = (project.scenes || []).filter((s) => project.takes.some((t) => t.sceneId === s.id));
@@ -85,30 +73,34 @@ export function MediaPanel({
   const q = queries.Film.trim().toLowerCase();
   const shownRows = rows.filter((r) => !q || r.name.toLowerCase().includes(q));
 
-  // Details of one recording (scene): Redo recording, Find on timeline, Sources, Previous takes.
-  const scene = project.scenes?.find((s) => s.id === detail), takes = project.takes.filter((t) => t.sceneId === detail);
-  const active = takes.find((t) => t.id === scene?.selectedTakeId && spans.some((r) => r.scene.id === detail));
-  const scope = active || takes[0];
-  const assetById = new Map(project.assets.map((a) => [a.id, a])), fileById = new Map(files?.map((f) => [f.id, f]));
-  function inspect(id: string) {
-    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setSelected(id);
-    setDetail(id);
-    requestAnimationFrame(() => pool.current?.querySelector<HTMLButtonElement>(".pool-back")?.focus());
-  }
-  function closeDetail() {
-    setDetail("");
-    requestAnimationFrame(() => returnFocus.current?.focus());
-  }
-  function occurrences(ids: string[]) {
+  // A card's menu (⋯ or right-click): Find on timeline, Redo recording, Previous takes, Show in Finder.
+  const [menu, setMenu] = useState<{ row: FilmRow; anchor: HTMLElement } | null>(null);
+  function startsOf(ids: string[]) {
     const instances = new Map<string, number>();
     for (const c of project.clips.filter((c) => ids.includes(c.assetId || ""))) {
       const id = c.instanceId || c.id;
       instances.set(id, Math.min(instances.get(id) ?? Infinity, c.start));
     }
-    return [...instances.values()].sort((a, b) => a - b).map((t, i) => (
-      <button key={i} onClick={() => onSeek(t)}>Find on timeline · {clock(t)}</button>
-    ));
+    return [...instances.values()].sort((a, b) => a - b);
+  }
+  function filmMenu(row: FilmRow, anchor: HTMLElement) {
+    const scene = project.scenes?.find((s) => s.id === row.scene), takes = project.takes.filter((t) => t.sceneId === row.scene);
+    const active = takes.find((t) => t.id === scene?.selectedTakeId && spans.some((r) => r.scene.id === row.scene));
+    const ids = row.scene ? (active || takes[0])?.assetIds ?? [] : [row.id];
+    const older = takes.filter((t) => t.id !== active?.id);
+    const close = () => setMenu(null);
+    return (
+      <Menu anchor={anchor} onClose={close}>
+        {startsOf(ids).map((t, i) => <button key={i} role="menuitem" onClick={() => { close(); onSeek(t); }}>Find on timeline · {clock(t)}</button>)}
+        {active && <button role="menuitem" disabled={busy} onClick={() => { close(); onRecord(row.scene); }}>Redo recording…</button>}
+        {!!older.length && <><hr />{older.map((t) => (
+          <button key={t.id} role="menuitem" disabled={busy} onClick={() => { close(); act(() => edit({ type: "restoreChunkTake", takeId: t.id })); }}>
+            Use {t.name} · {clock(t.edit?.length ?? takeLength(project, t))}
+          </button>
+        ))}</>}
+        {!!ids[0] && <><hr /><button role="menuitem" onClick={() => { close(); act(() => send("fileAction", { projectId: project.id, assetId: ids[0] })); }}>Show in Finder</button></>}
+      </Menu>
+    );
   }
 
   // Materials onto the timeline at the playhead. `both`: a screen + camera card goes with its pair, the screen
@@ -129,11 +121,10 @@ export function MediaPanel({
 
   return (
     <Panel title="Media" className="media-panel">
-      <div ref={pool} className="pc-block media-pool"
-        onKeyDown={(e) => { if (e.key === "Escape" && detail) { e.stopPropagation(); closeDetail(); } }}>
+      <div className="pc-block media-pool">
         <div className="media-tabs" role="tablist">
           {(["Film", "Materials"] as Tab[]).map((t) => (
-            <button key={t} role="tab" aria-selected={t === tab} onClick={() => { setTab(t); setDetail(""); }}>
+            <button key={t} role="tab" aria-selected={t === tab} onClick={() => { setTab(t); setMenu(null); }}>
               {t}<small>{t === "Film" ? rows.length : view?.items.length ?? ""}</small>
             </button>
           ))}
@@ -152,7 +143,7 @@ export function MediaPanel({
             notUsedChip
           />
         )}
-        {tab === "Film" && !detail && (
+        {tab === "Film" && (
           <>
             <div className="mat-tools film-tools">
               <input aria-label="Search film" placeholder="Search" value={queries.Film} onChange={(e) => setQueries({ ...queries, Film: e.target.value })} />
@@ -164,65 +155,30 @@ export function MediaPanel({
                 </Menu>
               )}
             </div>
-            <div className="film-list">
-              {shownRows.map((r, i) => (
-                <React.Fragment key={r.id}>
-                  {r.group && shownRows[i - 1]?.group !== r.group && <div className="film-group">{r.group}</div>}
-                  <div className={"film-row" + (selected === r.id ? " is-selected" : "")}>
-                    <button className="film-row-main" title={r.name}
-                      onClick={() => {
-                        setSelected(r.id);
-                        if (r.start !== undefined) onSeek(r.start);
-                        if (!r.scene) { const c = project.clips.find((c) => c.assetId === r.id); if (c) onSelectClip(c.id); }
-                      }}
-                      onDoubleClick={() => r.scene && inspect(r.id)}>
-                      <span className="film-row-thumb">{r.preview}{r.used && <span className="mat-dot" aria-label="On the timeline" />}</span>
-                      <span className="film-row-text"><b>{r.name}</b><small>{length(r.duration)}</small></span>
-                    </button>
-                    {r.scene && <button className="mat-more film-row-more" aria-label={`More for ${r.name}`} onClick={() => inspect(r.id)}>⋯</button>}
+            <div className="mat-grid film-grid">
+              {shownRows.map((r) => (
+                <div key={r.id} className={"mat-card film-card" + (selected === r.id ? " is-selected" : "") + (menu?.row.id === r.id ? " is-menu" : "")}
+                  onContextMenu={(e) => { e.preventDefault(); setMenu({ row: r, anchor: e.currentTarget.querySelector<HTMLElement>(".mat-more") ?? e.currentTarget }); }}>
+                  <button className="mat-thumb film-card-thumb" title={r.name} aria-label={r.name}
+                    onClick={() => {
+                      setSelected(r.id);
+                      if (r.start !== undefined) onSeek(r.start);
+                      if (!r.scene) { const c = project.clips.find((c) => c.assetId === r.id); if (c) onSelectClip(c.id); }
+                    }}>
+                    {r.preview}
+                    {r.used && <span className="mat-dot" aria-label="On the timeline" />}
+                    {!!r.duration && <span className="mat-len">{length(r.duration)}</span>}
+                  </button>
+                  <div className="mat-name">
+                    <span title={r.name}>{r.name}</span>
+                    <button className="mat-more" aria-label={`More for ${r.name}`} aria-haspopup="menu" aria-expanded={menu?.row.id === r.id}
+                      onClick={(e) => setMenu(menu ? null : { row: r, anchor: e.currentTarget })}>⋯</button>
                   </div>
-                </React.Fragment>
+                </div>
               ))}
             </div>
+            {menu && filmMenu(menu.row, menu.anchor)}
           </>
-        )}
-        {tab === "Film" && detail && scene && (
-          <section className="pool-details">
-            <button className="pool-back" onClick={closeDetail}>‹ Back</button>
-            <h3>{rows.find((r) => r.id === detail)?.name ?? scene.name}</h3>
-            {scope && (
-              <>
-                {active && <button disabled={busy} onClick={() => onRecord(detail)}>Redo recording…</button>}
-                {occurrences(scope.assetIds)}
-                <details>
-                  <summary>Sources ({scope.assetIds.length})</summary>
-                  {scope.assetIds.map((id) => {
-                    const f = fileById.get(id);
-                    return f && (
-                      <div key={id}>
-                        <strong>{f.name}</strong>
-                        <small>{scope.capture?.sources.find((s) => s.assetId === id)?.role || assetById.get(id)?.kind} · {clock(assetById.get(id)?.duration || 0)}</small>
-                        <small>{f.path}</small>
-                        <FileActions file={f} asset={assetById.has(f.id)} busy={busy} act={act} refresh={() => refresh((n) => n + 1)} />
-                        {assetById.get(id)?.kind === "video" && previewStatus(id)}
-                      </div>
-                    );
-                  })}
-                </details>
-                {takes.some((t) => t.id !== active?.id) && (
-                  <details>
-                    <summary>Previous takes</summary>
-                    {takes.filter((t) => t.id !== active?.id).map((t) => (
-                      <div key={t.id}>
-                        <strong>{t.name} · {clock(t.edit?.length ?? takeLength(project, t))}</strong>
-                        <button disabled={busy} onClick={() => act(() => edit({ type: "restoreChunkTake", takeId: t.id }))}>Restore</button>
-                      </div>
-                    ))}
-                  </details>
-                )}
-              </>
-            )}
-          </section>
         )}
         {(error || materials.error) && <p role="alert" className="mat-error">{error || materials.error}</p>}
       </div>
