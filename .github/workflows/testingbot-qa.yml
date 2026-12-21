@@ -31,6 +31,8 @@ jobs:
       - name: Assemble an unsigned test directory without debug maps
         run: |
           Get-ChildItem dist,node_modules -Recurse -Force -File -Filter '*.map' | Remove-Item -Force
+          # This optional dependency debug bundle embeds its map as a data URL.
+          Remove-Item -LiteralPath 'node_modules/source-map/dist/source-map.debug.js' -Force
           ./node_modules/.bin/electron-builder.cmd --config scripts/windows-builder.cjs --win dir --x64 --publish never
       - name: Check files and archive the application
         working-directory: release/windows/win-unpacked
