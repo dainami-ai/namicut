@@ -482,19 +482,12 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline .timeline-clip.has-word-strip > .clip-namebar { top: 24px; }
 .editor-theme .timeline .timeline-clip.has-word-strip.has-namebar .real-waveform { top: 39px !important; height: calc(100% - 41px) !important; }
 .editor-theme .timeline .track-with-words .timeline-word-strip button { padding: 0 8px; font-size: 12px; }
-/* Compact: no name strip; the words and waveform keep their places. */
-.editor-theme .timeline-compact .timeline-clip > .clip-namebar { display: none; }
-.editor-theme .timeline-compact .track.track-with-words { height: 56px; }
-.editor-theme .timeline-compact .track.track-with-words .timeline-clip { height: 50px; }
-.editor-theme .timeline-compact .timeline-clip.has-namebar .real-waveform { top: 2px !important; height: calc(100% - 4px) !important; }
-.editor-theme .timeline-compact .timeline-clip.has-word-strip.has-namebar .real-waveform { top: 25px !important; height: calc(100% - 27px) !important; }
 
 /* Back to playhead / current line: like "jump to latest". */
 .editor-theme .timeline-viewport, .transcript-expanded { position: relative; }
 .playhead-pill { position: absolute; z-index: 12; bottom: 12px; transform: translateX(-50%); box-sizing: border-box; height: 32px; margin: 0; padding: 0 14px 0 12px; border: 0; border-radius: 16px; display: inline-flex; align-items: center; gap: 8px; background: var(--gray-29); color: var(--gray-2); font: 600 13px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; box-shadow: 0 6px 18px var(--black-a60); cursor: pointer; }
 .editor-theme .playhead-pill:hover { background: var(--white); }
 .playhead-pill .keybox { background: var(--gray-27); border-color: var(--gray-25); color: var(--gray-9); }
-.transcript-pill { left: 50%; }
 /* Centred in the track area: right of the 144 px lane labels. */
 .timeline-pill { left: calc(144px + (100% - 144px) / 2); }
 

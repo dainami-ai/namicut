@@ -1,7 +1,7 @@
-import { LAYER, LAYER_CHUNK_FRAMES, type LayerChunk } from "./contract";
+import { LAYER, LAYER_CHUNK_FRAMES, type LayerChunk, type MaskSetData } from "./contract";
 
 /** Record fields that do not blend between two frames (flags and picture choice). */
-const STEP_FIELDS = new Set<number>([LAYER.key, LAYER.topCorners, LAYER.circle, LAYER.chrome, LAYER.picture]);
+const STEP_FIELDS = new Set<number>([LAYER.key, LAYER.topCorners, LAYER.circle, LAYER.chrome, LAYER.picture, LAYER.maskSet]);
 
 /** Last timeline frame n with round(n × 1e6 / fps) ≤ time (frames.ts frameIndexAt, inlined for the worker). */
 function frameAt(time: number, fps: number) {
@@ -19,10 +19,12 @@ export class LayerStore {
   private chunks = new Map<number, LayerChunk>();
   private size = LAYER_CHUNK_FRAMES;
   images: string[] = [];
+  maskSets: MaskSetData[] = [];
+  customs: string[] = [];
   gen = -1;
   add(chunk: LayerChunk) {
     if (chunk.gen < this.gen) return false;
-    if (chunk.gen > this.gen) { this.gen = chunk.gen; this.images = chunk.images; }
+    if (chunk.gen > this.gen) { this.gen = chunk.gen; this.images = chunk.images; this.maskSets = chunk.maskSets ?? []; this.customs = chunk.customs ?? []; }
     this.chunks.set(Math.floor(chunk.first / this.size), chunk);
     return true;
   }
@@ -47,6 +49,12 @@ export class LayerStore {
     if (l < 0) return null;
     return [c.data, ((frame - c.first) * c.lanes.length + l) * LAYER.STRIDE];
   }
+  prior(laneId: string, time: number) {
+    const c = this.find(time);
+    if (!c?.prior || c.gen !== this.gen) return;
+    const frame = frameAt(time, c.fps) - c.first, lane = c.lanes.indexOf(laneId);
+    return lane < 0 ? undefined : c.prior[(frame * c.lanes.length + lane) * LAYER.STRIDE];
+  }
   /** Writes lane `laneId`'s record at timeline `time` into `out` at `o`. False when that part has not arrived. */
   sample(laneId: string, time: number, out: Float32Array, o: number): boolean {
     const any = this.chunks.values().next().value as LayerChunk | undefined;
@@ -62,7 +70,9 @@ export class LayerStore {
     const b = this.at(f + 1, laneId);
     if (!b || b[0][b[1] + LAYER.key] !== da[oa + LAYER.key]) return true;
     const [db, ob] = b;
-    for (let k = 0; k < S; k++) if (!STEP_FIELDS.has(k)) out[o + k] = da[oa + k] + (db[ob + k] - da[oa + k]) * w;
+    // Different programs use unrelated uniforms. Keep this frame's entire shader record until the cut.
+    const limit = da[oa + LAYER.custom] === db[ob + LAYER.custom] ? S : LAYER.custom;
+    for (let k = 0; k < limit; k++) if (!STEP_FIELDS.has(k)) out[o + k] = da[oa + k] + (db[ob + k] - da[oa + k]) * w;
     return true;
   }
   clear() {

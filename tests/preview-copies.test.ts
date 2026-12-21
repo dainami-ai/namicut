@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,8 +41,21 @@ test("preview copy of an alpha source keeps alpha", () => {
   assert.ok(!streamAlpha({ codec_name: "h264", pix_fmt: "yuv420p" }) && !streamAlpha({ codec_name: "vp9", pix_fmt: "yuv420p" }));
 });
 
-test("preview key follows the content, not the path", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-preview-key-"));
+// A later failure can retain the whole run. Release large media after its own test passes.
+function tempDir(t: TestContext, prefix: string) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const original = fs.lstatSync(dir);
+  t.after(() => {
+    if (!("passed" in t) || !t.passed) return;
+    const current = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (current?.isDirectory() && current.dev === original.dev && current.ino === original.ino)
+      fs.rmSync(dir, { recursive: true, maxRetries: 3 });
+  });
+  return dir;
+}
+
+test("preview key follows the content, not the path", async t => {
+  const dir = tempDir(t, "nami-preview-key-");
   const a = path.join(dir, "a.mp4"), b = path.join(dir, "elsewhere.mp4"), c = path.join(dir, "c.mp4");
   fs.writeFileSync(a, Buffer.alloc(3 << 20, 1));
   fs.copyFileSync(a, b);
@@ -227,14 +240,15 @@ test("Fast plays the copy and shows the sharp original when paused; Full plays o
   s.setPreviewRows([]);
 });
 
-test("stopping a hardware copy does not start a software copy in its place", async () => {
+test("stopping a hardware copy does not start a software copy in its place", async t => {
   const { ffmpegEncoder } = await import("../packages/project-core/preview-copies");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-preview-stop-"));
-  const input = path.join(dir, "in.mp4"), output = path.join(dir, "out.part.mp4");
   const ffmpeg = process.env.NAMI_FFMPEG || "/opt/homebrew/bin/ffmpeg";
-  if (!fs.existsSync(ffmpeg)) return;
+  if (!fs.existsSync(ffmpeg)) return t.skip("FFmpeg unavailable");
+  const dir = tempDir(t, "nami-preview-stop-");
+  const input = path.join(dir, "in.mp4"), output = path.join(dir, "out.part.mp4");
   const { spawnSync } = await import("node:child_process");
-  spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1440:r=60:d=30", "-c:v", "libx264", "-preset", "ultrafast", input]);
+  const generated = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1440:r=60:d=30", "-c:v", "libx264", "-preset", "ultrafast", input]);
+  assert.equal(generated.status, 0, generated.stderr?.toString());
   const job = ffmpegEncoder({ assetId: "a", input, output, duration: 30_000_000, width: 1920, height: 1080 }, () => {});
   for (let i = 0; i < 100 && !job.child; i++) await new Promise(r => setTimeout(r, 20));
   job.stop!();

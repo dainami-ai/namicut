@@ -2,8 +2,7 @@
    Matches Layout/Zoom lane geometry (36px track, 144px sticky label, 26px blocks at top: 5px)
    and the editor inspector's existing segmented control tokens. */
 
-.editor-theme .timeline .track.track-parts,
-.editor-theme .timeline-compact .track.track-parts {
+.editor-theme .timeline .track.track-parts {
   height: 36px !important;
   background: var(--gray-3);
   border-bottom: 1px solid var(--gray-8);

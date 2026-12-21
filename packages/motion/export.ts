@@ -1,9 +1,12 @@
 import { isolateMotionFrames, motionConnections } from "./isolation";
 import {pipeVideo} from '../export/video-pipe';
 import { renderHyperframesMotion } from "./hyperframes-export";
-import { resolveMotion } from "../project-core/motion-bindings";
-import { punchFilter } from "./punch-filter";
+import { graphicFootage, resolveMotion } from "../project-core/motion-bindings";
+import { zoomFilter, slideOffset, effectAlphaFilter, pictureEffects, clipMaskFile, maskFileUses, fileHasAlpha } from "./effect-filter";
 import { withCompositionAudio } from "../project-core/composition-media";
+import { shadeAdjustItems, shadeCustomClips } from "./shader-export";
+import { createWriteStream } from "node:fs";
+import { finished } from "node:stream/promises";
 import { alphaInputOptions } from "./alpha-input";
 import { packageAsset } from "./source-package";
 import { mediaResponse } from "../project-core/media-response";
@@ -154,9 +157,11 @@ export async function renderMotion(
   );
   let exportPage="";
   win.webContents.session.protocol.handle("nami-motion",async request=>{
-    try {const u=new URL(request.url); if(u.hostname==="render")return new Response(exportPage,{headers:{"content-type":"text/html; charset=utf-8","Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined)}});if(u.hostname!=="asset")return new Response(null,{status:404});
+    try {const u=new URL(request.url); if(u.hostname==="render")return new Response(exportPage,{headers:{"content-type":"text/html; charset=utf-8","Connection-Allowlist":motionConnections(m.package?`nami-motion://asset/${m.package.id}/`:undefined, graphicFootage(m).map(r => r.url))}});if(u.hostname!=="asset")return new Response(null,{status:404});
       const [id,...parts]=u.pathname.slice(1).split("/").map(decodeURIComponent);
       const root=path.dirname(path.dirname(cache));
+      const ref = id === "live-" + m.id && parts.length === 1 ? graphicFootage(m).find(r => r.id === parts[0]) : undefined;
+      if (ref) return mediaResponse(await confinedMedia(root,p.assets.find(a => a.id === ref.assetId)!.path), request);
       return mediaResponse(await packageAsset(root,m.package?[m.package]:[],id,parts.join("/")),request);
     }catch{return new Response(null,{status:404});}
   });
@@ -333,6 +338,22 @@ export async function exportProject(
   };
   try {
     if (options.signal?.aborted) throw new Error("Export canceled");
+    // Clips with custom effects: drawn by their shader in a hidden window first, then placed like any clip.
+    p = await shadeAdjustItems(p, root, cache, { start: rangeStart, end: rangeEnd }, async (below, range, file) => {
+      const stream = createWriteStream(file);
+      const flushed = finished(stream);
+      void flushed.catch(() => {});
+      try {
+        await exportProject(below, root, () => {}, { ...options, output: file + ".unused", losslessVideoOnly: true,
+          videoStream: stream, range, width: undefined, height: undefined, oneRun: undefined, videoFrames: undefined, captions: false, preparedCaptions: null,
+          onPercent: undefined, onDetail: undefined });
+        stream.end();
+        await flushed;
+      } finally {
+        stream.destroy();
+      }
+    }, options.signal);
+    const shaded = await shadeCustomClips(p, root, cache, { start: rangeStart, end: rangeEnd }, options.signal);
     const boundaries = layoutBoundaries(p, rangeStart, rangeEnd);
     for (let i = 0; i < boundaries.length - 1; i++) {
       const start = boundaries[i],
@@ -429,12 +450,16 @@ export async function exportProject(
        * Each piece reads its own part of the file: one stream split between pieces made FFmpeg
        * decode ahead to the latest piece and hold every frame in between for the earlier ones.
        */
-      const openSource = async (readOffset: number, span?: { start: number; end: number }) => {
+      const shade = visible && shaded.get(original.id);
+      const openSource = async (readOffset: number, span?: { start: number; end: number }, soundOnly = false) => {
         const v = input++;
         let videoSeek: number | undefined,
           videoRead: number | undefined,
           videoTiming: ((start: number, end: number) => string) | undefined;
-        if (original.motionId) {
+        if (shade && !soundOnly) {
+          args.push("-i", shade.file);
+          videoTiming = (start, end) => `trim=start=${seconds(start - shade.start)}:duration=${seconds(end - start)},setpts=PTS-STARTPTS`;
+        } else if (original.motionId) {
           const motionOffset=Math.max(0,readOffset-(options.motionOffsets?.[original.id]||0));
           // Cached motion is sampled at a known FPS. Seeking between its frame timestamps
           // discards the containing frame and can leave the final output sample blank.
@@ -488,7 +513,7 @@ export async function exportProject(
         };
       };
       const main = await openSource(baseOffset, pieces.length ? { start: pieces[0].start, end: pieces[0].end } : undefined),
-        v = main.v;
+        v = shade && audible ? (await openSource(baseOffset, undefined, true)).v : main.v;
       if (visible) {
         for (let i = 0; i < pieces.length; i++) {
           const { start, end, clip: c } = pieces[i],
@@ -559,16 +584,35 @@ export async function exportProject(
             filters.push(...zoomPlan.filters(inputLabel, atlasInput, tag, timing, g, c.fit),
               `[zfit${tag}]pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1[boxed${tag}]`);
           } else filters.push(
-            `[${inputLabel}]${timing},${crop}${fit}${punchFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1[boxed${tag}]`,
+            `[${inputLabel}]${timing},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1[boxed${tag}]`,
           );
+          // Effects and masks (effects.ts / masks.ts): blur, colour, then the clip's masks, on the boxed picture.
+          let boxed = `boxed${tag}`;
+          if (original.masks?.length || original.effects?.some((e) => e.type === "blur" || e.type === "colour")) {
+            const maskAsset = clipMaskFile(original), uses = maskFileUses(original), maskLabels: string[] = [];
+            if (maskAsset && uses) {
+              const a = p.assets.find((x) => x.id === maskAsset);
+              const file = a && await confinedMedia(root, a.path).catch(() => null);
+              if (!a || !file || !(await fs.stat(file).then((v) => v.size > 0, () => false)))
+                throw new Error(`The mask file of "${original.name}" is missing${a ? ` (${a.name})` : ""}: make the cut-out again or remove that mask`);
+              const channel = [...(original.masks ?? []), ...(original.effects ?? []).flatMap((e) => e.masks ?? [])].find((m) => m.source.kind === "file")?.source as { channel?: string };
+              const alpha = channel.channel === "alpha" || (channel.channel !== "luma" && await fileHasAlpha(file));
+              const mv = input++, speed = original.speed ?? 1;
+              args.push(...await alphaInputOptions(file), "-ss", String(seconds(original.in + Math.round((start - original.start) * speed))), "-t", String(seconds(end - start) * speed + 0.1), "-i", file);
+              const outs = Array.from({ length: uses }, (_, k) => `mf${tag}_${k}`);
+              filters.push(`[${mv}:v]setpts=(PTS-STARTPTS)/${speed},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1,${alpha ? "format=rgba,alphaextract" : "format=gray"},split=${uses}${outs.map((o) => `[${o}]`).join("")}`);
+              maskLabels.push(...outs);
+            }
+            boxed = await pictureEffects({ args, filters, nextInput: () => input++, cache, maskFile: async () => maskLabels.shift()! }, original, boxed, rw, rh, h, elapsed, `fx${tag}`);
+          }
           // The shape is one still multiplied into the alpha (its single frame stays for every frame).
           const shape = await shapeMaskFile(c, rw, rh, cache);
           if (shape) {
             const sv = input++;
             args.push("-i", shape);
-            filters.push(`[boxed${tag}]format=gbrap[boxedp${tag}]`, `[${sv}:v]format=gbrap[shape${tag}]`, `[boxedp${tag}][shape${tag}]blend=c3_mode=multiply,format=rgba[shaped${tag}]`);
+            filters.push(`[${boxed}]format=gbrap[boxedp${tag}]`, `[${sv}:v]format=gbrap[shape${tag}]`, `[boxedp${tag}][shape${tag}]blend=c3_mode=multiply,format=rgba[shaped${tag}]`);
           }
-          filters.push(`[${shape ? `shaped${tag}` : `boxed${tag}`}]pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`);
+          filters.push(`[${shape ? `shaped${tag}` : boxed}]pad=${rw + 2 * m}:${rh + 2 * m}:${m}:${m}:color=black@0[fit${tag}]`);
           let visual = `fit${tag}`;
           const chrome = await chromeFile(c, rw, rh, cache);
           if (chrome) {
@@ -583,12 +627,12 @@ export async function exportProject(
             visual = `chrome${tag}`;
           }
           filters.push(
-            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed)}${transitionFilter(c, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2${zoomPlan ? "" : `,setpts=PTS+${seconds(start-offset)}/TB`}[visual${tag}]`,
+            `[${visual}]format=rgba${alphaFilter(c, rw + 2 * m, rh + 2 * m, elapsed)}${transitionFilter(c, elapsed)}${effectAlphaFilter(original, rw, rh, m, elapsed)}${opacityFilter(c)},tpad=stop_mode=clone:stop=2${zoomPlan ? "" : `,setpts=PTS+${seconds(start-offset)}/TB`}[visual${tag}]`,
           );
-          const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh);
+          const position = overlayPosition({...c,start:c.start-offset}, w, h, rw, rh), slide = slideOffset(original, w, h, seconds(offset - original.start));
           // Screen + camera while zoomed: the bubble layer shrinks and fades per frame.
           const lx = Math.round(c.rect.x * w) - m, ly = Math.round(c.rect.y * h) - m;
-          const cameraFx = role === "camera" && !c.transition ? planCameraEffects({
+          const cameraFx = role === "camera" && !original.freePlacement && !c.transition ? planCameraEffects({
             p, start, end, offset, fps, cache,
             layer: { x: lx, y: ly, w: rw + 2 * m, h: rh + 2 * m }, box: { x: lx + m, y: ly + m, w: rw, h: rh },
           }) : null;
@@ -597,8 +641,8 @@ export async function exportProject(
             cameraFx ? `camfx${tag}` : `visual${tag}`,
             start,
             end,
-            cameraFx ? cameraFx.x : `(${position.x})-${m}`,
-            cameraFx ? cameraFx.y : `(${position.y})-${m}`,
+            cameraFx ? cameraFx.x : `(${position.x}${slide.x})-${m}`,
+            cameraFx ? cameraFx.y : `(${position.y}${slide.y})-${m}`,
             zoomPlan ? false : source.exact,
           );
         }
