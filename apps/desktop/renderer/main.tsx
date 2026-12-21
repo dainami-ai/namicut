@@ -42,6 +42,7 @@ import {
   evaluatedCanvas,
 } from "../../../packages/project-core/layouts";
 import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
+import { useProfile } from "./account-settings";
 import { SettingsDialog, UpdateDot } from "./settings-ui";
 import { LibraryBrowser } from "./library-browser";
 import { TimelineMenu } from "./timeline-menu";
@@ -338,6 +339,7 @@ function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onCho
   </div>;
 }
 function App() {
+  const profile = useProfile();
   const [state, setState] = useState<State>(empty),
     stateRef = useRef(state);
   stateRef.current = state;
@@ -1845,6 +1847,7 @@ function App() {
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
       {showSettings && (
         <SettingsDialog
+          profile={profile}
           workspace={state.workspace}
           busy={busy}
           onClose={() => setShowSettings(false)}
@@ -2010,6 +2013,7 @@ function App() {
       <div className="workspace-shell">
         {(home || overview) && (
           <ProjectNavigation
+            profileName={profile.name || (profile.view?.enabled ? "Guest" : "Local profile")}
             workspace={state.workspace}
             projects={projects.filter((row) => row.stage !== "Archived")}
             agents={state.agents || []}

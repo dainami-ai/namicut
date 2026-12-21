@@ -43,7 +43,7 @@
 }
 .nami-settings-dialog .nami-settings-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 22px 24px 19px;
@@ -54,7 +54,7 @@
 .nami-settings-dialog h2 {
   font-size: 18px;
   font-weight: 600;
-  margin: 0 0 5px;
+  margin: 0;
 }
 .nami-settings-dialog h3 {
   font-size: 13px;
@@ -99,15 +99,29 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 20px;
 }
 .nami-profile-summary > div {
   min-width: 0;
 }
 .nami-profile-summary h3 {
   overflow-wrap: anywhere;
-  font-size: 14px;
+  margin: 0;
+  font-size: 15px;
+  color: var(--gray-30);
 }
+.nami-profile-title { display: flex; align-items: center; gap: 5px; }
+.nami-settings-dialog button.nami-edit-name {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  color: var(--gray-23);
+  background: transparent;
+  border: 0;
+}
+.nami-settings-dialog button.nami-edit-name:hover { color: var(--white); background: var(--gray-11); }
+.nami-settings-profile form { margin-top: 16px; }
 .nami-settings-profile label {
   display: block;
   font-size: 11px;
@@ -247,12 +261,27 @@
 .editor-rail .rail-settings > .nami-update-dot { top: 7px; right: 7px; }
 
 .nami-account-actions { display: flex; gap: 8px; flex: none; }
+.nami-account .nami-account-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 10px;
+  font-weight: 500;
+}
+.nami-account-actions svg { color: var(--gray-24); }
+.nami-account .nami-account-actions .nami-sign-in { min-width: 84px; font-weight: 600; }
 .nami-account-actions button.nami-sign-in { background: var(--accent); color: var(--gray-0); }
 .nami-account-actions button.nami-sign-in:hover { background: color-mix(in oklab, var(--accent) 88%, var(--white)); }
 @media (max-width: 540px) {
   .nami-account-actions { width: 100%; }
   .nami-account-actions button { flex: 1; }
+  .nami-profile-name-row { flex-wrap: wrap; }
+  .nami-profile-name-row input { flex-basis: 100%; }
+  .nami-profile-name-row button { flex: 1; }
 }
-.nami-account p { overflow-wrap: anywhere; }
+.nami-account p { color: var(--gray-23); overflow-wrap: anywhere; }
 .nami-account strong { color: var(--color-text); letter-spacing: 1px; }
 .nami-account p[role="alert"] { color: var(--warning); margin-top: 6px; }

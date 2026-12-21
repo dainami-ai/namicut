@@ -1,3 +1,5 @@
+import { suggestedName } from "../apps/accounts/identity";
+import { dashboard } from "../apps/accounts/dashboard";
 import { routes } from "../apps/accounts/routes";
 import { hostedLogin, mailSender } from "../apps/accounts/provider";
 import { request } from "node:http";
@@ -66,15 +68,25 @@ test("accounts: browser confirmation, one-time desktop handoff, resume, per-owne
     const wrong = new URL(callback);
     wrong.searchParams.set("state", "wrong");
     assert.equal((await fetch(wrong)).status, 400);
-    assert.equal((await fetch(callback)).status, 200);
+    const done = await fetch(callback);
+    assert.equal(done.status, 200);
+    assert.equal(done.headers.get("referrer-policy"), "no-referrer");
+    const html = await done.text();
+    assert.match(html, /Device connected/);
+    assert.ok(html.includes(origin + "/account.css"));
+    assert.ok(!html.includes(callback.searchParams.get("code")!));
     assert.equal(current.email, "studio@example.test");
     assert(!JSON.stringify(current).includes(JSON.parse(stored).token));
     assert.equal(await readFile(file, "utf8"), "sealed");
     return desktop;
   }
   await link();
+  const {profileKey, ...legacy} = JSON.parse(stored);
+  assert.ok(profileKey && profileKey !== legacy.token);
+  stored = JSON.stringify(legacy);
   const resumed = new DesktopAccount({...options, open: async () => {}});
   assert.equal((await resumed.refresh()).email, "studio@example.test");
+  assert.equal(JSON.parse(stored).profileKey, profileKey);
   const list = await (await studio("/")).text();
   const device = list.match(/action="\/revoke"><button name="value" value="([\w-]+)"/)![1];
   await guest("/preview", "guest");
@@ -349,4 +361,15 @@ test("Google retry preserves desktop pairing and replaces consumed OAuth state",
   const html = await (await visit("/")).text();
   assert.match(html, /Connect desktop/);
   assert.ok(html.includes(pairing));
+});
+
+test("account labels use a readable suggestion and safely display the verified address", () => {
+  assert.equal(suggestedName("jamie.lee+desktop@example.test"), "Jamie Lee");
+  assert.equal(suggestedName("cal@example.test"), "Cal");
+  assert.equal(suggestedName("_@example.test"), "NamiCut user");
+  const html = dashboard("<script>@example.test", []);
+  assert.ok(!html.includes("<script>"));
+  assert.match(html, /&lt;script&gt;@example.test/);
+  assert.match(html, /Linked devices/);
+  assert.match(html, /Sign in from Settings/);
 });

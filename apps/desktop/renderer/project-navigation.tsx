@@ -2,7 +2,8 @@ import { agentOn, type AgentRow } from "./agents-ui";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Splitter } from "./workspace-ui";
-import { ProfileAvatar, useLocalProfile, UpdateDot } from "./settings-ui";
+import { ProfileAvatar } from "./account-settings";
+import { UpdateDot } from "./settings-ui";
 import type { Catalog } from "../../../packages/project-core/catalog";
 import { ActionIcon, ProjectMenu, type MenuProject } from "./project-menu";
 import { PillIcon, WindowPill } from "./topbar";
@@ -90,10 +91,12 @@ export function NewVideoMenu({ anchor, onPick, onClose }: {
 }
 
 export function ProjectNavigation({
+  profileName,
   workspace, projects, agents = [], current, busy, send, onOpen, onNew, onSettings,
   open: shown, overlay, onToggle, withPill, fullScreen, folderId, onFolder, archivedCount, archived, onArchived, onTrash,
   newMenu, setNewMenu, searching, setSearching,
 }: {
+  profileName: string;
   workspace: string;
   projects: NavProject[];
   agents?: AgentRow[];
@@ -122,7 +125,6 @@ export function ProjectNavigation({
   searching: boolean;
   setSearching: (v: boolean) => void;
 }) {
-  const profileName = useLocalProfile();
   const [width, setWidth] = useState(Math.max(220, Number(localStorage.getItem("projectsWidth")) || 248));
   const [catalog, setCatalog] = useState<Catalog>({ folders: [], projects: {} });
   const [adding, setAdding] = useState<{ parentId: string | null; name: string } | null>(null);
@@ -393,7 +395,7 @@ export function ProjectNavigation({
         <div className="sb-foot">
           <button className="sb-item sb-prof" title="Profile and settings" onClick={onSettings}>
             <span className="nami-avatar-wrap"><ProfileAvatar name={profileName} /><UpdateDot /></span>
-            <span className="sb-text">{profileName || "Local profile"}</span>
+            <span className="sb-text">{profileName}</span>
           </button>
           <button className="sb-icon" aria-label="Settings" title="Settings" onClick={onSettings}><NavIcon name="gear" /></button>
         </div>

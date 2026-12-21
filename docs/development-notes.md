@@ -490,6 +490,8 @@ The Google mark in apps/accounts/google.png comes from the 4× light web button 
 
 Register a dedicated Google web client with the exact redirect `https://app.namicut.tech/callback`. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET only on the Worker. Access is limited to openid and email. The server checks verified email via Google UserInfo. Google identity is bound to the provider subject. Optional email codes use a separate sending-only RESEND_API_KEY restricted to mail.dainami.ai. Codes expire in ten minutes with five attempts. Email sign-in is a distinct identity. Never link different sign-in methods by matching an email string alone.
 
+Desktop accounts use one identity in Settings and the sidebar. The suggested name comes from the verified email. The optional pencil edit saves a nickname in this desktop profile under a key derived from the account's issuer and subject. Nicknames do not sync with the web dashboard or other devices. Clearing one restores the suggestion. Signing out restores the separate guest label. The workspace and projects stay on disk regardless of sign-in.
+
 Device credentials expire after 30 days. Keep production builds without account controls until provider approval, account switching, callback, delivery, revocation, rate limits and OS credential storage have been verified on the selected platforms. Set `NAMI_ACCOUNTS=1` at desktop build time to enable the hosted account service. Packaged apps ignore the preview switch. Credentials belong in the provider's secret store and must stay out of desktop builds, logs and Git.
 
 ## Coordinated desktop candidates

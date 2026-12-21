@@ -1,16 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
+import { page } from "../accounts/dashboard";
 import { createServer } from "node:http";
 import { readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 
 export type AccountView = {
   enabled: boolean;
   email?: string;
+  profileKey?: string;
   pending?: string;
   message?: string;
   offline?: boolean;
   temporary?: boolean;
 };
-type Credential = { token: string; email: string };
+type Credential = { token: string; email: string; profileKey?: string };
 type Vault = {
   available(): boolean;
   seal(value: string): Buffer;
@@ -25,7 +27,8 @@ type Options = {
   timeout?: number;
 };
 const random = () => randomBytes(32).toString("base64url");
-const valid = (c: Credential) => typeof c?.email === "string" && !!c.email && /^[\w-]{43}$/.test(c.token);
+const validKey = (key: unknown): key is string => typeof key === "string" && /^[\w-]{43}$/.test(key);
+const valid = (c: Credential) => (c?.profileKey === undefined || validKey(c.profileKey)) && typeof c?.email === "string" && !!c.email && /^[\w-]{43}$/.test(c.token);
 
 export class DesktopAccount {
   private credential?: Credential;
@@ -50,8 +53,8 @@ export class DesktopAccount {
       const data = readFileSync(this.options.file);
       const saved = JSON.parse(this.options.vault.open(data));
       if (saved.origin === this.options.origin && valid(saved)) {
-        this.credential = {email: saved.email, token: saved.token};
-        this.set({email: saved.email});
+        this.credential = {email: saved.email, token: saved.token, profileKey: saved.profileKey};
+        this.set({email: saved.email, profileKey: saved.profileKey});
       }
     } catch (e: any) {
       if (e.code !== "ENOENT") this.set({message: "Couldn’t restore your account. Sign in again."});
@@ -66,10 +69,10 @@ export class DesktopAccount {
       if (!vault.available()) throw Error();
       writeFileSync(temp, vault.seal(JSON.stringify({...c, origin})), {mode: 0o600});
       renameSync(temp, file);
-      this.set({email: c.email});
+      this.set({email: c.email, profileKey: c.profileKey});
     } catch {
       try { rmSync(temp, {force: true}); } catch {}
-      this.set({email: c.email, temporary: true});
+      this.set({email: c.email, profileKey: c.profileKey, temporary: true});
     }
   }
 
@@ -88,7 +91,14 @@ export class DesktopAccount {
       if (this.credential !== c) return this.view;
       if (result.status === 401) return this.clear("Session ended. Sign in again.");
       if (!result.ok) throw Error();
-      return this.set({email: c.email, temporary: this.view.temporary});
+      // Older previews saved just an email and token. Upgrade on the first successful refresh.
+      const {profileKey} = await result.json();
+      if (this.credential !== c) return this.view;
+      if (validKey(profileKey) && c.profileKey !== profileKey) {
+        this.save({...c, profileKey});
+        return this.view;
+      }
+      return this.set({email: c.email, profileKey: c.profileKey, temporary: this.view.temporary});
     } catch {
       if (this.credential !== c) return this.view;
       return this.set({...this.view, offline: true, message: "Can’t reach your account."});
@@ -128,6 +138,7 @@ export class DesktopAccount {
   start() {
     this.restore();
     if (!this.options.origin || this.stop || this.credential) return this.view;
+    const assets = this.options.origin;
     const state = random(), verifier = random();
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const platform = process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "Mac" : "Linux";
@@ -145,9 +156,14 @@ export class DesktopAccount {
         return;
       }
       consumed = true;
+      const complete = (title: string, message: string) => {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Content-Security-Policy", `default-src 'none'; style-src ${assets}; img-src ${assets}; frame-ancestors 'none'; base-uri 'none'`);
+        res.end(page(title, `<p>${message}</p>`, {assets}));
+      };
       const code = url.searchParams.get("code");
       if (!code) {
-        res.end("Sign-in cancelled. Return to NamiCut.");
+        complete("Sign-in cancelled", "You can return to NamiCut.");
         finish();
         return;
       }
@@ -158,14 +174,14 @@ export class DesktopAccount {
         if (!valid(c)) throw Error();
         if (this.stop !== cancel) {
           void this.request("logout", {method: "POST", headers: {Authorization: "Bearer " + c.token}}).catch(() => {});
-          res.end("Sign-in cancelled.");
+          complete("Sign-in cancelled", "You can return to NamiCut.");
           return;
         }
-        res.end("Connected. You can close this tab and return to NamiCut.");
+        complete("Device connected", "Close this tab and return to NamiCut to start editing.");
         close();
         this.save(c);
       } catch {
-        res.end("Sign-in failed. Try again in NamiCut.");
+        complete("Couldn’t connect", "Open Settings in NamiCut and sign in again.");
         finish("Couldn’t connect. Try signing in again.");
       }
     });

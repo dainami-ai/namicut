@@ -40,8 +40,11 @@ export function routes(sql: SQL, options: Options) {
     sql("INSERT INTO sessions VALUES (?,?,?,?,?)", hash(token), kind, owner, JSON.stringify(data), Date.now() + ttl);
     return token;
   }
+  function lookup(kind: string, token: string) {
+    return sql("SELECT data, owner FROM sessions WHERE key=? AND kind=? AND expiry>?", hash(token), kind, Date.now())[0];
+  }
   function get<T>(kind: string, token: string): T | undefined {
-    const row = sql("SELECT data FROM sessions WHERE key=? AND kind=? AND expiry>?", hash(token), kind, Date.now())[0];
+    const row = lookup(kind, token);
     if (row) return JSON.parse(String(row.data));
   }
   function drop(kind: string, token: string) {
@@ -80,12 +83,13 @@ export function routes(sql: SQL, options: Options) {
           drop("code", code);
           const device: Device = {id: random(), linked: Date.now(), platform: grant.link.platform};
           const token = put("device", {device, email: grant.user.email}, 30 * 1440 * minute, grant.user.id);
-          return json(200, {token, email: grant.user.email});
+          return json(200, {token, email: grant.user.email, profileKey: hash("profile:" + grant.user.id)});
         }
         const token = request.headers.get("Authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1] || "";
-        const device = get<{email: string}>("device", token);
+        const row = lookup("device", token);
+        const device = row && JSON.parse(String(row.data));
         if (!device || !allowed(device.email)) return json(401, {});
-        if (!post && path === "/v1/me") return json(200, {email: device.email});
+        if (!post && path === "/v1/me") return json(200, {email: device.email, profileKey: hash("profile:" + row.owner)});
         if (post && path === "/v1/logout") { drop("device", token); return json(200, {}); }
         return json(404, {});
       }
@@ -168,7 +172,7 @@ export function routes(sql: SQL, options: Options) {
         }
         if (post || path !== "/") return send(400, invalid());
         if (sendCode && session.otp) return send(200, page("Check your email", emailForm(true)));
-        return send(200, page("Sign in to NamiCut", typeof __NAMI_WORKER__ === "undefined" && preview
+        return send(200, page("Sign in", typeof __NAMI_WORKER__ === "undefined" && preview
           ? '<p>Local preview · Choose a test account</p><div class="actions">' + form("/preview", "Studio", "studio", true) + form("/preview", "Guest", "guest") + "</div>"
           : signIn(provider ? provider.label || "Continue with Google or email" : undefined, !!sendCode)));
       }
