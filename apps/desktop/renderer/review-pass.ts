@@ -71,7 +71,7 @@ export function passNotes(
     const take =
       next &&
       (next.seconds <= word.start ||
-        (next.seconds <= word.end && !group?.point));
+        (next.seconds <= word.end && (boundary || !group?.point)));
     const anchor = take ? pins[pin++] : undefined;
     if (!group || (anchor && group.point) || boundary) {
       groups.push({
@@ -286,6 +286,9 @@ export function unsavedPass(pass: Pass, saved: { id: string }[]): Pass | null {
   return notes.length ? { ...pass, notes } : null;
 }
 
+export const passStorageError =
+  "Cannot back up this pass. Keep the editor open, free up storage and try again.";
+
 export async function savePassBatches(
   pass: Pass,
   makeId: () => string,
@@ -294,14 +297,15 @@ export async function savePassBatches(
     revision: number,
     offset: number,
   ) => Promise<number>,
-  checkpoint: (pass: Pass | null) => void,
+  checkpoint: (pass: Pass | null) => boolean,
 ) {
   const notes = pass.notes.map((note) => ({
     ...note,
     id: note.id ?? makeId(),
   }));
   let revision = pass.revision;
-  checkpoint({ revision, notes });
+  // A crash after commit can only be reconciled if the backup has the same IDs.
+  if (!checkpoint({ revision, notes })) throw Error(passStorageError);
   for (let offset = 0; offset < notes.length; offset += 100) {
     const batch = notes.slice(offset, offset + 100);
     const next = await commit(batch, revision, offset);
@@ -309,7 +313,8 @@ export async function savePassBatches(
     // Each reviewBatch is one project command. Don't implicitly accept any
     // unrelated edits between batches.
     revision++;
-    checkpoint(remaining.length ? { revision, notes: remaining } : null);
+    const backedUp = checkpoint(remaining.length ? { revision, notes: remaining } : null);
+    if (remaining.length && !backedUp) throw Error(passStorageError);
     if (remaining.length && next !== revision)
       throw Error("Project changed. Check the remaining note times.");
   }

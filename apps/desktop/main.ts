@@ -519,6 +519,7 @@ function cancelReviewMic() {
   reviewMic?.controller.abort();
   reviewMic = undefined;
 }
+const reviewFrameMaxEdge = 1600;
 const reviewFrames = new ReviewFrames();
 async function backgroundFrame(target: ProjectStore, time: number, revision: number, owner = "") {
   const p = target.snapshot(), directory = target.directory;
@@ -532,7 +533,7 @@ async function backgroundFrame(target: ProjectStore, time: number, revision: num
       time,
       cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
       sourceCache: path.join(directory, ".cache", "motion"),
-      maxEdge: 1600,
+      maxEdge: reviewFrameMaxEdge,
     },
     owner,
   );
@@ -837,7 +838,7 @@ function state(s: ProjectStore = store) {
     capabilities: {
       timeUnit: "microseconds",
       motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision,length?:\"file\"|\"clip\"} (if the file's length changed it returns needsChoice with both lengths and commits nothing)",frame:"editor_frame {time,revision}; drawn in the background with the export engine",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
-      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision,packetId}; use the current packet for prepared feedback", report:"editor_review_report {revision,packetId,notes:[{noteId,outcome:addressed|blocked|open,reason?}]}; reason required for blocked", acceptance:"User only; image retrieval is not approval", quality:"Agent frames: composed by the export engine, up to 1600 px on the long edge. Notes the user captures: the editor picture at displayed resolution", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
+      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision,packetId}; use the current packet for prepared feedback", report:"editor_review_report {revision,packetId,notes:[{noteId,outcome:addressed|blocked|open,reason?}]}; reason required for blocked", acceptance:"User only; image retrieval is not approval", quality:`User and agent review frames are composed in the background by the export engine, up to ${reviewFrameMaxEdge} px on the long edge.`, target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
       speed: {
         min: 0.25,
         max: 4,
