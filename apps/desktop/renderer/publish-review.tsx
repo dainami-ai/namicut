@@ -13,7 +13,7 @@ export type ReviewView = {
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   /** The send's rows: an app, or app|account for one account of it. */
   apps: string[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
-  packVersion: number; exportId: string; payload: ReviewPayload;
+  packVersion: number; approvalKey: string; exportId: string; payload: ReviewPayload;
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;
   change?: Change; batch?: string;
 };

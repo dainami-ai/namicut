@@ -202,6 +202,16 @@ test("preview plays the light copy and shows the sharp original when paused", as
   s.setPreviewRows([]);
 });
 
+test("archive cleanup only uses the project's ordinary cache directory", async t => {
+  const dir = tempDir(t, "nami-preview-archive-");
+  const other = path.join(dir, "material", "previews");
+  fs.mkdirSync(other, { recursive: true });
+  fs.symlinkSync(path.dirname(other), path.join(dir, ".cache"), "junction");
+  const q = fixtureCopies(fakeEncoder().encode);
+  await q.remove(dir);
+  assert.ok(fs.statSync(other).isDirectory());
+});
+
 test("stopping a hardware copy does not start a software copy in its place", async t => {
   const { ffmpegEncoder } = await import("../packages/project-core/preview-copies");
   const ffmpeg = process.env.NAMI_FFMPEG || "/opt/homebrew/bin/ffmpeg";

@@ -4,7 +4,7 @@
  * posting is on. What each connection can do comes from provider-manage.ts (the contract), never from its kind here.
  */
 import type { PageApp } from "../../packages/project-core/page";
-import { moveToDay, type Change } from "../../packages/project-core/post-queue";
+import { moveToDay, SCHEDULE_CHANGE_LEAD_MS, type Change } from "../../packages/project-core/post-queue";
 import type { Post, ReviewPayload, ReviewRef } from "../../packages/project-core/posts";
 import { readPosts, recordPost } from "../../packages/project-core/project-home";
 import type { Review } from "./post-queue";
@@ -13,11 +13,12 @@ import { PROVIDER_NAME, targetFor, type ProviderKind, type ProviderSender } from
 import type { Sender } from "./publishing";
 
 export type ManageAction = Change["action"];
+type PostEditPayload = { payload: ReviewPayload; packVersion: number };
 export type ManageDeps = {
   senders: { get(id: string): Promise<Sender>; key(id: string): Promise<string>; list(): Promise<Sender[]> };
   emit: (e: any) => void;
   /** The send as the pack has it now, for these accounts (what an edit sends). */
-  payloadFor: (directory: string, projectName: string, reviewId: string, posts: { app: PageApp; account?: string }[], when: string) => Promise<{ payload: ReviewPayload; packVersion: number }>;
+  payloadFor: (directory: string, projectName: string, reviewId: string, posts: { app: PageApp; account?: string }[], when: string) => Promise<PostEditPayload>;
   /** The text a send went out with, when the queue still has it (helps find a Blotato schedule id). */
   sentText: (reviewId: string, app: PageApp, account?: string) => string | undefined;
   /** The queue's copy of a send changed (an edit or a new time): keep the review sheet in step. */
@@ -34,7 +35,7 @@ const acct = (p: Post) => (p.account ? { account: p.account } : {});
 export const profilesOf = (s: Sender) => [...new Set(Object.values(s.targets ?? {}).flatMap((l) => (l ?? []).flatMap((t) => (t.profile ? [t.profile] : []))))];
 const jobOf = (p: Post) => (p.externalId?.startsWith("job:") ? p.externalId.slice(4) : null);
 /** A post still waiting at its service. Within the last 2 minutes it may be publishing, so it is left alone. */
-const upcoming = (p: Post, now = Date.now()) => p.status === "scheduled" && !!p.scheduledAt && Date.parse(p.scheduledAt) > now + 120_000;
+const upcoming = (p: Post, now = Date.now()) => p.status === "scheduled" && !!p.scheduledAt && Date.parse(p.scheduledAt) > now + SCHEDULE_CHANGE_LEAD_MS;
 
 export function postManager(d: ManageDeps) {
   /** The scheduled apps of one send. */
@@ -46,7 +47,7 @@ export function postManager(d: ManageDeps) {
   async function connection(posts: Post[], action: ManageAction) {
     const kind = posts[0].senderKind;
     if (!can(kind, action) || !managed(kind) || !posts[0].senderId) throw new Error(`${posts[0].senderName || "This connection"} can't ${action === "cancel" ? "unschedule" : action === "move" ? "move" : "change"} a post after it's scheduled.`);
-    if (!posts.every(upcoming)) throw new Error("It goes out within two minutes, so it can't be changed any more.");
+    if (!posts.every((p) => upcoming(p))) throw new Error("It goes out within two minutes, so it can't be changed any more.");
     const sender = await d.senders.get(posts[0].senderId);
     const key = await d.senders.key(sender.id);
     if (!key) throw new Error(`${sender.name} has no key. Add it in Settings → Posting.`);
@@ -77,7 +78,7 @@ export function postManager(d: ManageDeps) {
   /** Moves a scheduled send to a new time at its service, then records the new time. */
   async function move(directory: string, projectId: string, reviewId: string, when: string) {
     const posts = await sendOf(directory, reviewId);
-    if (!(Date.parse(when) > Date.now() + 120_000)) throw new Error("Pick a time that's still to come.");
+    if (!(Date.parse(when) > Date.now() + SCHEDULE_CHANGE_LEAD_MS)) throw new Error("Pick a time more than two minutes from now.");
     const { sender, key, kind } = await connection(posts, "move");
     const list = await ids(kind, sender, key, directory, posts);
     const r = await moveScheduled(kind, key, list.map((x) => x.id), when);
@@ -93,12 +94,12 @@ export function postManager(d: ManageDeps) {
     return move(directory, projectId, reviewId, moveToDay(posts[0].scheduledAt!, day));
   }
   /** Sends the pack's current text (and a new time, if given) to the scheduled posts. */
-  async function edit(directory: string, projectId: string, projectName: string, reviewId: string, when?: string | null) {
+  async function edit(directory: string, projectId: string, projectName: string, reviewId: string, when?: string | null, approved?: PostEditPayload) {
     const posts = await sendOf(directory, reviewId);
-    if (when && !(Date.parse(when) > Date.now() + 120_000)) throw new Error("Pick a time that's still to come.");
+    if (when && !(Date.parse(when) > Date.now() + SCHEDULE_CHANGE_LEAD_MS)) throw new Error("Pick a time more than two minutes from now.");
     const { sender, key, kind } = await connection(posts, "edit");
     const at = when ? new Date(when).toISOString() : posts[0].scheduledAt!;
-    const { payload, packVersion } = await d.payloadFor(directory, projectName, reviewId, posts.map((p) => ({ app: p.app, ...acct(p) })), at);
+    const { payload, packVersion } = approved ?? await d.payloadFor(directory, projectName, reviewId, posts.map((p) => ({ app: p.app, ...acct(p) })), at);
     const list = await ids(kind, sender, key, directory, posts);
     const r = await editScheduled(kind, asProvider(sender), key, list.map(({ post: _p, ...x }) => x), payload, when ? at : undefined);
     if (when) for (const p of done(list, r.done)) await recordPost(directory, ref(p), { app: p.app, ...acct(p), status: "scheduled", scheduledAt: at });
@@ -188,13 +189,13 @@ export function postManager(d: ManageDeps) {
   }
 
   /** Runs one action (a person's, or an approved agent change). */
-  async function run(directory: string, projectId: string, projectName: string, reviewId: string, action: ManageAction, when?: string | null) {
+  async function run(directory: string, projectId: string, projectName: string, reviewId: string, action: ManageAction, when?: string | null, approved?: PostEditPayload) {
     if (action === "cancel") return cancel(directory, projectId, reviewId);
     if (action === "move") {
       if (!when) throw new Error("Say when to move it to (when: an ISO time).");
       return move(directory, projectId, reviewId, when);
     }
-    return edit(directory, projectId, projectName, reviewId, when);
+    return edit(directory, projectId, projectName, reviewId, when, approved);
   }
   /** A change an agent asked for: the target send's facts, checked before it waits in the queue. */
   async function prepareChange(directory: string, reviewId: string, action: ManageAction, when?: string | null): Promise<{ posts: Post[]; change: Omit<Change, "target"> }> {
@@ -203,7 +204,7 @@ export function postManager(d: ManageDeps) {
     if (!posts.every((p) => upcoming(p))) throw new Error("It goes out within two minutes, so it can't be changed any more.");
     if (action === "move" && !when) throw new Error("Say when to move it to (when: an ISO time).");
     const to = when ? new Date(when) : null;
-    if (to && (isNaN(to.getTime()) || to.getTime() < Date.now() + 120_000)) throw new Error("Pick a time that's still to come.");
+    if (to && !(to.getTime() > Date.now() + SCHEDULE_CHANGE_LEAD_MS)) throw new Error("Pick a time more than two minutes from now.");
     return { posts, change: { action, from: posts[0].scheduledAt ?? null, to: action === "cancel" ? null : to ? to.toISOString() : posts[0].scheduledAt ?? null } };
   }
   /** Right after Blotato schedules a send: find and save each app's schedule id (a miss is retried by the next sync or action). */

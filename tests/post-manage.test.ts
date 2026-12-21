@@ -302,4 +302,12 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
   assert.equal(after.length, 3, "the foreign post is never imported");
   assert.deepEqual(updates, [["r1", { when: "2027-01-09T08:00:00.000Z" }]]);
   assert.deepEqual(events, [{ type: "posts", projectId: "P" }]);
+
+  const soon = new Date(Date.now() + 90_000).toISOString();
+  await recordPost(dir, ref("r4"), { app: "instagram", status: "scheduled", scheduledAt: soon, externalId: "job:j4" });
+  await assert.rejects(m.cancel(dir, "P", "r4"), /within two minutes/);
+  const soonItem = postItems([{ id: "P", name: "Test", posts: (await readPosts(dir)).posts }], [], Date.now(), manageOf)
+    .find((item) => item.id === "r4");
+  assert.equal(soonItem?.state, "scheduled");
+  assert.equal(soonItem?.manage, undefined);
 });

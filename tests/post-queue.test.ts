@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { groupItems, monthDays, moveToDay, postItems, weekStart, itemDate, type WaitingSend } from "../packages/project-core/post-queue";
 import type { Post } from "../packages/project-core/posts";
-import { PostQueue, reviewView, type Review } from "../apps/desktop/post-queue";
+import { checkReviewApproval, PostQueue, reviewView, type Review } from "../apps/desktop/post-queue";
 
 const post = (o: Partial<Post>): Post => ({ id: "p" + Math.random().toString(36).slice(2, 8), app: "youtube", reviewId: "r1", packVersion: 1, exportId: "e1",
   senderKind: "blotato", by: "user", status: "live", createdAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z", ...o });
@@ -85,5 +85,11 @@ test("the queue is kept on disk: waiting posts survive a restart, old decided on
     assert.deepEqual(again.waiting().map((r) => r.id), ["w"]);
     const view = reviewView(again.reviews.get("w")!);
     assert.ok(!JSON.stringify(view).includes("/private"));
+    const reopened = again.reviews.get("w")!;
+    assert.doesNotThrow(() => checkReviewApproval(reopened, view.approvalKey));
+    assert.throws(() => checkReviewApproval({ ...reopened, packVersion: reopened.packVersion + 1 }, view.approvalKey), /changed/);
+    assert.throws(() => checkReviewApproval({ ...reopened, payload: { ...reopened.payload, when: "2099-04-05T09:00:00Z" } }, view.approvalKey), /changed/);
+    assert.throws(() => checkReviewApproval({ ...reopened, apps: ["instagram"] }, view.approvalKey), /changed/);
+    assert.throws(() => checkReviewApproval({ ...reopened, status: "skipped" }, view.approvalKey), /skipped/);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });

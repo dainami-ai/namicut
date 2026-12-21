@@ -322,7 +322,17 @@ export class PreviewCopies {
       this.status.clear();
       this.changed();
     }
-    await fs.rm(path.join(directory, ".cache", "previews"), { recursive: true, force: true });
+    const root = await fs.realpath(directory);
+    const cache = path.join(root, ".cache");
+    const copies = path.join(cache, "previews");
+    for (const folder of [cache, copies]) {
+      const info = await fs.lstat(folder).catch((e: NodeJS.ErrnoException) => {
+        if (e.code === "ENOENT") return null;
+        throw e;
+      });
+      if (!info?.isDirectory() || await fs.realpath(folder) !== folder) return;
+    }
+    await fs.rm(copies, { recursive: true, force: true });
   }
   private generation = 0;
   stop() {

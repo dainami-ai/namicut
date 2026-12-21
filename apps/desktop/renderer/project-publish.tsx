@@ -6,7 +6,7 @@ import {
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
 import { sentFor, sentRows, type Post } from "../../../packages/project-core/posts";
-import { pendingApps } from "../../../packages/project-core/post-queue";
+import { pendingApps, SCHEDULE_CHANGE_LEAD_MS } from "../../../packages/project-core/post-queue";
 import {
   addable, coverTile, dayText, defaultPostTime, exportChoices, lengthText, rowChannels, rowMissing, sizeText, stageBox, startRows,
   type Channel, type ExportChoice,
@@ -464,7 +464,7 @@ function Notes({ pack, edit, projectId, setError }: { pack: Pack; edit: Edit; pr
 /* ---------- Send bar: the apps that go, when, and Post (or, while an agent's post waits, Approve) ---------- */
 
 const pad = (n: number) => String(n).padStart(2, "0");
-function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Date) => void; onClose: () => void }) {
+function SchedulePopover({ start, onSet, onClose, leadMs = 60_000 }: { start: Date; onSet: (d: Date) => void; onClose: () => void; leadMs?: number }) {
   const [month, setMonth] = useState(new Date(start.getFullYear(), start.getMonth(), 1));
   const [day, setDay] = useState(new Date(start.getFullYear(), start.getMonth(), start.getDate()));
   const [time, setTime] = useState(`${pad(start.getHours())}:${pad(start.getMinutes())}`);
@@ -475,7 +475,7 @@ function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Da
   const hm = /^(\d{1,2})(?:[:.]?(\d{2}))?$/.exec(time.trim());
   const [h, m] = hm ? [Number(hm[1]), Number(hm[2] ?? 0)] : [NaN, NaN];
   const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
-  const ok = h < 24 && m < 60 && at.getTime() > Date.now() + 60_000;
+  const ok = h < 24 && m < 60 && at.getTime() > Date.now() + leadMs;
   return (
     <>
       <div className="post-pop-head">
@@ -509,7 +509,7 @@ function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Da
  * A post the send bar holds instead of the pack's own send: an agent's post waiting for approval, or (opened with
  * Edit on Posts) a post a service already scheduled and can still change.
  */
-type Held = { kind: "waiting" | "scheduled"; id: string; apps: string[]; when: string | null; status: string; service?: string };
+type Held = { kind: "waiting" | "scheduled"; id: string; apps: string[]; when: string | null; status: string; service?: string; approvalKey?: string };
 const heldText = (h: Held) => `${names(h.apps)} · ${h.when ? whenText(h.when) : "Now"}`;
 
 /** ⋯ beside the Posts heading: the pack's text, and (while several posts wait for approval) which one the send box holds. */
@@ -540,15 +540,17 @@ function PostsMenu({ empty, waiting, others, onPick, onCopy, onCopyLast }: {
  * post is held it shows that post's time with its own buttons: Skip · Approve for one waiting for approval,
  * Unschedule · Cancel · Save for a scheduled one being edited.
  */
-function SendBar({ pack, project, route, posts, pending, busy, held, onUnschedule, onLeave, ensure, flush, onShow, setError }: {
+function SendBar({ pack, project, route, posts, pending, busy, held, recoveryTime, onUnschedule, onLeave, ensure, flush, onShow, setError }: {
   pack: Pack; project: { id: string; name?: string }; route: Route; posts: Post[]; pending: Map<string, string>; busy: boolean;
   held: Held | null;
+  recoveryTime: string | null;
   onUnschedule: () => void; onLeave: () => void;
   /** Saves the pack (creating it from the empty layout first) before anything is sent. */
   ensure: () => Promise<void>; flush: () => Promise<void>;
   onShow: (id: string) => void; setError: (s: string) => void;
 }) {
   const [mine, setMine] = useState<Date | null>(null);
+  useEffect(() => setMine(recoveryTime ? new Date(recoveryTime) : null), [recoveryTime]);
   // Scheduled mode: a new time waits for Save.
   const [moved, setMoved] = useState<Date | null>(null);
   useEffect(() => setMoved(null), [held?.id]);
@@ -566,7 +568,8 @@ function SendBar({ pack, project, route, posts, pending, busy, held, onUnschedul
   // What this press sends: the switched-on accounts that haven't gone out yet (all of them for "again").
   const todo = again ? on : on.filter((a) => !done(a));
   const to = todo.length === 1 ? APP_RULES[todo[0].app].label : `${todo.length} accounts`;
-  const late = !!when && when.getTime() < Date.now() + 60_000;
+  const leadMs = scheduled ? SCHEDULE_CHANGE_LEAD_MS : 60_000;
+  const late = !!when && when.getTime() <= Date.now() + leadMs;
   const run = async (fn: () => Promise<void>) => {
     setSending(true);
     try { await fn(); } catch (e) { setError(clean(e)); } finally { setSending(false); }
@@ -585,7 +588,7 @@ function SendBar({ pack, project, route, posts, pending, busy, held, onUnschedul
   });
   const approve = () => run(async () => {
     await flush();
-    const out = await window.nami.call("reviewApprove", { reviewId: waiting!.id, follow: true, items: [{ reviewId: waiting!.id }] });
+    const out = await window.nami.call("reviewApprove", { reviewId: waiting!.id, approvalKey: waiting!.approvalKey });
     if (out?.error) throw new Error(out.error);
   });
   const skip = () => run(async () => { await window.nami.call("reviewSkip", { reviewId: waiting!.id }); });
@@ -610,7 +613,7 @@ function SendBar({ pack, project, route, posts, pending, busy, held, onUnschedul
           <button role="menuitemradio" aria-checked={!!when} onClick={() => { whenMenu.close(); sched.setOpen(true); }}><span className="post-check">{when && <Check />}</span>Schedule…</button>
         </Pop>
         <Pop m={sched} up right role="dialog" label="Schedule" className="post-pop">
-          <SchedulePopover start={when && !late ? when : defaultPostTime()} onSet={setWhen} onClose={sched.close} />
+          <SchedulePopover start={when && !late ? when : defaultPostTime()} onSet={setWhen} onClose={sched.close} leadMs={leadMs} />
         </Pop>
       </div>
       {scheduled && <button className="post-button" disabled={sending} onClick={onLeave}>Cancel</button>}
@@ -681,7 +684,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   // the others one click away in ⋯. Edit on a scheduled post (Posts) puts it in scheduled mode instead.
   const waitingList: Held[] = publishing.reviews.filter((r) => (r.status === "waiting" || r.status === "stale") && !r.change)
     .sort((a, b) => (a.when ?? "").localeCompare(b.when ?? "") || a.createdAt.localeCompare(b.createdAt))
-    .map((r) => ({ kind: "waiting", id: r.id, apps: r.apps, when: r.when, status: r.status }));
+    .map((r) => ({ kind: "waiting", id: r.id, apps: r.apps, when: r.when, status: r.status, approvalKey: r.approvalKey }));
   const [pickedWaiting, setPickedWaiting] = useState<string | null>(null);
   const [sched, setSched] = useState<AskedPost | null>(null);
   const schedId = sched?.id ?? null, setSchedId = (_: null) => setSched(null);
@@ -708,6 +711,8 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const waiting = waitingList.find((h) => h.id === pickedWaiting) ?? waitingList[0] ?? null;
   const held = scheduled ?? waiting;
   const [redo, setRedo] = useState<{ apps: string[]; video?: string; app?: { row: string; on: boolean } } | null>(null);
+  const [recoveryTime, setRecoveryTime] = useState<string | null>(null);
+  useEffect(() => setRecoveryTime(null), [project.id]);
   const [unscheduling, setUnscheduling] = useState(false);
   const setRow = (row: string, on: boolean) => { const a = pack?.apps.find((x) => rowOf(x) === row); if (a && a.on !== on) edit([{ op: "app.set", app: a.app, account: a.account ?? null, on }]); };
   const heldSwitch = (row: string, on: boolean) => {
@@ -721,16 +726,25 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
       await window.nami.call("reviewEdit", { reviewId: held.id, apps });
     });
   };
-  // Unschedule, then schedule again with the new apps or video, at the same time.
+  // The replacement draft stays available if a connection can't reschedule it.
   const reschedule = async () => {
-    if (!scheduled || !redo) return;
-    await window.nami.call("postCancel", { projectId: project.id, reviewId: scheduled.id });
-    if (redo.app) setRow(redo.app.row, redo.app.on);
-    if (redo.video) edit([{ op: "video", exportId: redo.video }]);
-    await ensure();
-    await window.nami.call("postSend", { projectId: project.id, when: scheduled.when, apps: redo.apps, again: false });
+    if (!scheduled?.when || !redo || !pack) return;
+    let next = pack;
+    if (redo.app) {
+      const row = next.apps.find((a) => rowOf(a) === redo.app!.row);
+      if (!row) throw new Error("The account was removed. Pick the accounts again.");
+      next = applyPackOps(next, [{ op: "app.set", app: row.app, account: row.account ?? null, on: redo.app.on }], { by: "user" });
+    }
+    if (redo.video) next = applyPackOps(next, [{ op: "video", exportId: redo.video }], { by: "user" });
+    doc.replace(next);
+    await doc.flush();
+    const saved = await PACK_KIND.read(project.id);
+    if (PACK_KIND.key(saved) !== PACK_KIND.key(next)) throw new Error("The replacement draft hasn't saved. The original schedule is still in place.");
+    setRecoveryTime(scheduled.when);
+    await window.nami.call("postReplace", { projectId: project.id, reviewId: scheduled.id, when: scheduled.when, apps: redo.apps, version: saved.version });
     setRedo(null);
     setSchedId(null);
+    setRecoveryTime(null);
   };
   const vertical = shape.height > shape.width;
   const copyText = (how: "copy" | "save") => {
@@ -777,7 +791,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           )}
         </div>
         {pack && (
-          <SendBar pack={pack} project={project} route={route} posts={publishing.posts} pending={pending} busy={busy} held={held}
+          <SendBar pack={pack} project={project} route={route} posts={publishing.posts} pending={pending} busy={busy} held={held} recoveryTime={recoveryTime}
             onUnschedule={() => setUnscheduling(true)} onLeave={() => setSchedId(null)}
             ensure={ensure} flush={doc.flush} onShow={setShowing} setError={doc.setError} />
         )}

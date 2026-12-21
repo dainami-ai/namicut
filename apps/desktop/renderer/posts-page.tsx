@@ -163,7 +163,7 @@ function List({ items, busy, onOpen, onApprove }: { items: PostItem[]; busy: boo
           <span className="posts-row-time" title={timeText(x)}>{rowTime(x)}</span>
           <span className="posts-row-acts">
             <button disabled={busy} onClick={() => onOpen(x)}>Open</button>
-            {x.state === "waiting" && <button className="home-primary" disabled={busy || x.stale} onClick={() => onApprove(x)}>Approve</button>}
+            {x.state === "waiting" && !x.change && <button className="home-primary" disabled={busy || x.stale} onClick={() => onApprove(x)}>Approve</button>}
           </span>
         </div>
       ))}
@@ -227,7 +227,9 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove, o
           {waiting && <button disabled={busy} onClick={onSkip}>Skip</button>}
           {item.manage?.cancel && <button disabled={busy} onClick={onUnschedule}>Unschedule</button>}
           {!item.change && (!item.manage || item.manage.edit) && <button disabled={busy} onClick={onEdit}>Edit</button>}
-          {waiting && <button className="home-primary" disabled={busy || item.stale} onClick={onApprove}>Approve</button>}
+          {waiting && <button className="home-primary" disabled={busy || item.stale || !review || review.approvalKey !== item.approvalKey} onClick={onApprove}>
+            {item.change ? { move: "Approve move", edit: "Approve edit", cancel: "Approve unschedule" }[item.change.action] : "Approve"}
+          </button>}
         </footer>
       </div>
     </div>,
@@ -280,13 +282,13 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
       if (on && list.length) setReview({ of: shown, view: { ...list[0], payload: { ...list[0].payload, posts: PAGE_APPS.flatMap((a) => posts.filter((x) => x.app === a)) } } });
     });
     return () => { on = false; };
-  }, [shown, item?.packVersion, item?.parts?.join()]);
+  }, [shown, item?.approvalKey, item?.packVersion, item?.parts?.join()]);
   const act = async (fn: () => Promise<unknown>) => {
     setError(""); setWorking(true);
     try { await fn(); } catch (e) { setError(clean(e)); } finally { setWorking(false); }
   };
   const approve = (list: PostItem[]) => act(async () => {
-    const out = await window.nami.call("reviewApprove", { items: list.map((x) => ({ reviewId: x.id, packVersion: x.packVersion })) });
+    const out = await window.nami.call("reviewApprove", { items: list.map((x) => ({ reviewId: x.id, approvalKey: x.approvalKey })) });
     if (out?.error) setError(out.error);
   });
   const pick = (v: View) => { setView(v); localStorage.setItem("postsView", v); };
@@ -302,7 +304,7 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
   const onChip = useChipDrag(open, (x, day) => x.state === "scheduled" ? void moveScheduled(x, day) : void act(() => window.nami.call("reviewMove", { reviewId: x.id, day: day.toISOString() })));
   const shownItems = items.filter((x) => x.state !== "cancelled").map((x) => (moving.has(x.id) ? { ...x, when: moving.get(x.id)! } : x));
   const busyIds = new Set(moving.keys());
-  const waiting = items.filter((x) => x.state === "waiting" && !x.stale);
+  const waiting = items.filter((x) => x.state === "waiting" && !x.stale && !x.change);
   const week = weekStart(anchor), month = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
   const step = (n: number) => setAnchor(view === "month" ? new Date(month.getFullYear(), month.getMonth() + n, 1) : addDays(week, 7 * n));
   const end = addDays(week, 6);
@@ -336,7 +338,8 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
           onEdit={() => { setShown(null); if (item.manage?.edit) editScheduled(item.projectId, item.id, item.parts); void act(() => edit(item.projectId)); }}
           onUnschedule={() => setUnscheduling(item)}
           onApprove={() => void act(async () => {
-            const out = await window.nami.call("reviewApprove", { items: [{ reviewId: item.id, packVersion: (review?.of === item.id ? review.view.packVersion : undefined) ?? item.packVersion }] });
+            if (review?.of !== item.id) return;
+            const out = await window.nami.call("reviewApprove", { items: [{ reviewId: item.id, approvalKey: review.view.approvalKey }] });
             if (out?.approved) setShown(null);
           })} />
       )}

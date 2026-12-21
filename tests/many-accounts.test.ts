@@ -125,7 +125,8 @@ test("one press to two Instagrams: Blotato gets one post per account with its ow
     if (url === "/media/uploads") { n++; return { status: 201, body: { presignedUrl: `${m.url()}/put/${n}`, publicUrl: `https://database.blotato.io/${n}.mp4` } }; }
     if (url.startsWith("/put/")) return {};
     if (url === "/posts" && method === "POST") return { status: 201, body: { postSubmissionId: `sub-${json.post.accountId}` } };
-    if (url.startsWith("/uploadposts/users/")) return { body: { profile: { social_accounts: { instagram: { username: url.split("/").pop() } } } } };
+    if (url === "/uploadposts/users/p1") return { body: { profile: { social_accounts: { instagram: { username: "calvin.hia" } } } } };
+    if (url === "/uploadposts/users/p2") return { body: { profile: { social_accounts: { instagram: { username: "namicut" } } } } };
     if (url === "/upload") return { body: { success: true, request_id: "req" } };
     return { status: 404 };
   });
@@ -142,6 +143,11 @@ test("one press to two Instagrams: Blotato gets one post per account with its ow
   const uploads = m.seen.filter((x) => x.url === "/upload");
   assert.deepEqual(uploads.map((x) => [x.form!.get("user"), x.form!.get("instagram_title"), x.form!.get("request_id")]), [["p1", "One", "rev1"], ["p2", "Two", "rev1-p2"]]);
   assert.deepEqual(u.posts.map((p) => [p.account, p.status]), [["u1:instagram:p1/calvin.hia", "sending"], ["u1:instagram:p2/namicut", "sending"]]);
+  const previousAccount: ProviderSender = { ...up, targets: { instagram: [{ account: "old-account", label: "@old-account", profile: "p1" }] } };
+  const changed = await deliverProvider(previousAccount, "k", payload([{ app: "instagram", text: "Private draft" }]), { video }, { base: m.base });
+  assert.equal(changed.posts[0].status, "failed");
+  assert.match(changed.posts[0].error!, /couldn't be matched/);
+  assert.equal(m.seen.filter((x) => x.url === "/upload").length, uploads.length, "an account mismatch prevents upload");
   // An account that's no longer ticked fails alone; the other still goes.
   const gone = await deliverProvider(bl, "k", payload([{ app: "instagram", account: "b1:instagram:9", text: "x" }, { app: "instagram", account: IG2, text: "y" }]), { video }, { base: m.base });
   assert.match(gone.posts[0].error!, /isn't ticked in Blotato/);

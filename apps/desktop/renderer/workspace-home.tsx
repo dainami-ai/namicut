@@ -27,6 +27,7 @@ export type ProjectRow = {
   scheduledAt?: string;
   /** Agents' posts waiting for the user's approval (review ids, comma-separated), their apps and soonest time. */
   waiting?: string;
+  waitingApprovals?: { reviewId: string; approvalKey: string }[];
   waitingApps?: PageApp[];
   waitingWhen?: string;
   /** The picked Post cover: the project's picture (and its version). */
@@ -85,8 +86,8 @@ export function WorkspaceHome({
   }
   /** The Board's Approve: approves this project's waiting posts in the Posts queue. */
   async function approveWaiting(id: string) {
-    const ids = projects.find((p) => p.id === id)?.waiting?.split(",").filter(Boolean) ?? [];
-    await send("reviewApprove", { items: ids.map((reviewId) => ({ reviewId })) });
+    const items = projects.find((p) => p.id === id)?.waitingApprovals ?? [];
+    await send("reviewApprove", { items });
     await send("projects");
   }
   const pending = useRef(new Set<string>());

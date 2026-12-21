@@ -4,7 +4,7 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PageApp } from "../../packages/project-core/page";
 import type { ReviewPayload, SenderKindAll } from "../../packages/project-core/posts";
 import type { Change } from "../../packages/project-core/post-queue";
@@ -25,7 +25,17 @@ export type Review = {
   batch?: string;
 };
 /** What the screen gets: everything but absolute paths. */
-export const reviewView = ({ directory: _d, videoPath: _v, coverPath: _c, ...r }: Review) => r;
+export const reviewView = ({ directory: _d, videoPath: _v, coverPath: _c, ...r }: Review) => ({ ...r, approvalKey: reviewApprovalKey(r) });
+
+/** A version of what the person is approving, including changes that do not update the pack. */
+export function reviewApprovalKey(r: Pick<Review, "id" | "packVersion" | "apps" | "payload" | "change">) {
+  return createHash("sha256").update(JSON.stringify([r.id, r.packVersion, r.apps, r.payload, r.change])).digest("hex");
+}
+
+export function checkReviewApproval(r: Review, seen: string) {
+  if (r.status !== "waiting") throw new Error(r.status === "stale" ? "This post can't go out as it is: its video or apps changed. Edit it, or Skip." : `This post is ${r.status}`);
+  if (seen !== reviewApprovalKey(r)) throw new Error("This post changed since you looked at it. Look again.");
+}
 
 /** Approved and skipped sends are kept a week past their time (an agent may still ask how one went), waiting ones until decided. */
 const KEEP_MS = 7 * 24 * 3600e3;

@@ -315,25 +315,34 @@ export async function deliverProvider(s: ProviderSender, key: string, payload: R
 }
 
 type Result = (p: PayloadPost, r: Omit<ProviderResult, "app" | "account">) => void;
+const accountName = (value: unknown) => typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
 async function sendUploadPost(s: ProviderSender, key: string, payload: ReviewPayload, ready: PayloadPost[], profile: string, files: { video?: string; cover?: string | null }, base: string, opts: Opts,
   result: Result): Promise<{ status: number; error?: string }> {
   const h = { authorization: `Apikey ${key}` };
   const done = (status: number, error?: string) => ({ status, ...(error ? { error } : {}) });
-  // An expired connection fails here, in plain words, before the video is uploaded at all.
+  const notSent = (status: number, error: string) => {
+    for (const p of ready) result(p, { status: "failed", error });
+    return done(status, error);
+  };
+  // The profile is the upload target. Make sure its current accounts still match the selected accounts.
   try {
     const pr = await call(`${base}/uploadposts/users/${encodeURIComponent(profile)}`, { headers: h }, 15_000);
     if (pr.res.status === 401 || pr.res.status === 404) {
       const error = (pr.res.status === 401 ? httpError(s.kind, 401, pr.body, pr.text) : `Upload-Post has no profile called "${profile}" any more. Pick one again in Settings → Posting → ${s.name}.`) + " Nothing was posted.";
-      for (const p of ready) result(p, { status: "failed", error });
-      return done(pr.res.status, error);
+      return notSent(pr.res.status, error);
     }
     const acc = pr.res.ok ? (pr.body?.profile ?? pr.body)?.social_accounts : null;
-    if (acc) for (const p of [...ready]) {
+    if (!acc || typeof acc !== "object") return notSent(pr.res.status, "Couldn't verify the accounts in Upload-Post. Check the connection before retrying.");
+    for (const p of [...ready]) {
       const a = acc[p.app];
-      const why = !a || typeof a !== "object" ? `${APP_NAMES[p.app]} isn't connected in Upload-Post profile "${profile}" any more. Connect it in Upload-Post → Manage Users, then press Retry.` : a.reauth_required ? plainError(s.kind, p.app, "reauth", "account_reauth_required") : null;
+      const current = accountName(a?.username ?? a?.handle);
+      const selected = accountName(targetFor(s, p)?.account);
+      const why = !a || typeof a !== "object" ? `${APP_NAMES[p.app]} isn't connected in Upload-Post profile "${profile}" any more. Connect it in Upload-Post → Manage Users, then press Retry.`
+        : a.reauth_required ? plainError(s.kind, p.app, "reauth", "account_reauth_required")
+        : !selected || current !== selected ? `The ${APP_NAMES[p.app]} account in Upload-Post profile "${profile}" couldn't be matched. Reconnect the account in Settings → Posting before retrying.` : null;
       if (why) { result(p, { status: "failed", error: why }); ready.splice(ready.indexOf(p), 1); }
     }
-  } catch { /* the upload below reports any real problem */ }
+  } catch { return notSent(0, "Couldn't verify the accounts in Upload-Post. Check the connection before retrying."); }
   if (!ready.length) return done(0, "Nothing could be sent: see each app.");
   const form = new FormData();
   const fields = uploadPostFields(s, payload, ready);

@@ -6,6 +6,7 @@ import { PAGE_APPS, type PageApp } from "./page";
 import type { Post } from "./posts";
 
 export type PostState = "waiting" | "scheduled" | "posted" | "cancelled";
+export const SCHEDULE_CHANGE_LEAD_MS = 120_000;
 /** What can still be done to a scheduled send at its service (from the connection contract). */
 export type Manage = { move: boolean; edit: boolean; cancel: boolean };
 /** An agent's change to a scheduled send, waiting for approval: a new time (move / edit) or Unschedule. */
@@ -29,6 +30,7 @@ export type PostItem = {
   agent?: string;
   /** The pack version the waiting post shows; approving checks it is still the same. */
   packVersion?: number;
+  approvalKey?: string;
   /** A waiting post that can't go out as it is (its video or apps changed). */
   stale?: boolean;
   /** The project's picked cover (its picture's version), if any. */
@@ -41,7 +43,7 @@ export type PostItem = {
   change?: Change;
 };
 /** apps: the send's rows (app, or app|account). */
-export type WaitingSend = { id: string; projectId: string; projectName: string; apps: string[]; when: string | null; agent?: string; packVersion: number; status: string; createdAt: string; change?: Change; senderKind?: string; batch?: string };
+export type WaitingSend = { id: string; projectId: string; projectName: string; apps: string[]; when: string | null; agent?: string; packVersion: number; approvalKey?: string; status: string; createdAt: string; change?: Change; senderKind?: string; batch?: string };
 type Raw = Omit<PostItem, "apps" | "counts"> & { batch?: string; rows: string[] };
 const appOf = (row: string) => row.split("|")[0] as PageApp;
 /** Apps in app order, and how many accounts each went to when that's more than one. */
@@ -100,6 +102,7 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
   for (const w of waiting)
     if (w.status === "waiting" || w.status === "stale")
       out.push({ id: w.id, projectId: w.projectId, projectName: w.projectName, state: "waiting", when: w.when, rows: w.apps, packVersion: w.packVersion,
+        ...(w.approvalKey ? { approvalKey: w.approvalKey } : {}),
         ...(w.agent ? { agent: w.agent } : {}), ...(w.status === "stale" ? { stale: true } : {}), ...(w.change ? { change: w.change } : {}) });
   for (const p of projects) {
     const sends = new Map<string, Post[]>();
@@ -114,7 +117,7 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
       if (cancelled && list.every(again)) continue;
       const scheduled = list.filter((x) => x.status === "scheduled" && x.scheduledAt);
       const times = (scheduled.length ? scheduled : list).map((x) => x.scheduledAt ?? x.createdAt).sort();
-      const future = scheduled.length === list.length && scheduled.every((x) => Date.parse(x.scheduledAt!) > now + 60_000);
+      const future = scheduled.length === list.length && scheduled.every((x) => Date.parse(x.scheduledAt!) > now + SCHEDULE_CHANGE_LEAD_MS);
       const m = can(list[0].senderKind);
       out.push({
         id, projectId: p.id, projectName: p.name, state: cancelled ? "cancelled" : scheduled.length ? "scheduled" : "posted",
