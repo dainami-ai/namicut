@@ -675,40 +675,78 @@ fieldset.review-composer {
   height: 100%;
   z-index: 90;
 }
-.review-live-tools, .review-live-hint {
+/* The live controls stay mounted and keep their positions as playback changes. */
+.review-workspace > .review-voice[data-live] {
+  border-bottom: 1px solid var(--color-border);
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+  padding: 0 0 8px;
+  gap: 8px;
+}
+.review-voice[data-live] > .review-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 34px;
+  height: 18px;
+  font-size: 11px;
+}
+.review-elapsed { text-align: right; color: var(--color-text-2); }
+.review-live-status { font-weight: 600; color: var(--accent); }
+.review-live-actions, .review-live-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.review-live-tools { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.editor-theme .review-workspace :is(.review-live-actions,.review-live-tools) button {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-}
-.review-workspace :is(.review-live-tools,.review-live-hint) button {
-  display: grid;
-  place-items: center;
-  width: 32px;
+  justify-content: center;
   padding: 0;
+  gap: 5px;
+  min-height: 32px;
+  height: 32px;
+  white-space: nowrap;
 }
-.editor-theme .review-live-tools button[aria-pressed="true"] {
+.editor-theme .review-workspace .review-live-tools button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--color-text-2);
+}
+.editor-theme .review-workspace .review-live-tools button:hover { background: var(--fill-hover); }
+.editor-theme .review-workspace .review-live-tools button[aria-pressed="true"] {
   color: var(--accent);
-  background: var(--gray-9);
+  background: var(--gray-8);
 }
-.review-voice kbd { font: inherit; margin-left: 8px; }
-.review-voice > .review-row > button:only-child { flex: 1; }
-.review-live-status { font-weight: 600; color: var(--accent); }
-.editor-theme .review-pass-note .review-time:disabled { opacity: 1; cursor: default; text-decoration: none; }
+.review-live-hint {
+  color: var(--color-text-2);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.review-live-empty { padding: 16px 0; line-height: 1.5; }
+.review-workspace .review-live-empty p { margin-top: 4px; color: var(--color-text-2); }
+.review-live-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.review-live-time span { font-weight: 400; color: var(--color-text-2); }
+.review-workspace:has(.review-voice[data-live]) .review-heading { padding-left: 12px; }
+.editor-theme .review-workspace .review-pass-note[data-live] textarea {
+  min-height: calc(2lh + 14px);
+  padding: 6px 8px;
+  resize: none;
+}
 .review-footer > .review-muted { flex-basis: 100%; }
-/* Leave the lower part of the 30px ruler clear for clickable markers.
-   Keep the playhead grip above them, even when paused on a note. */
-.editor-theme .timeline:has(.review-marker) .timeline-playhead { top: 30px; }
-.editor-theme .timeline:has(.review-marker) .timeline-playhead > span { transform: translate(-4px,-29px); }
-.editor-theme .timeline .ruler:has(.review-marker) .tick { padding-top: 2px; }
 @container (height < 420px) {
-  .review-voice:has(.review-live-tools) {
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    padding-block: 3px;
-  }
-  .review-voice:has(.review-live-tools) > :is([role="status"], .review-live-hint, .review-live-tools, small) {
-    grid-column: 1 / -1;
-  }
-  .review-voice kbd { display: none; }
+  .review-workspace > .review-voice[data-live] { gap: 4px; padding-bottom: 4px; }
 }
+/* Reserve the marker lane for the entire review so the first draft doesn't move the playhead. */
+.editor-theme .timeline:has(.ruler[data-review]) .timeline-playhead { top: 30px; }
+.editor-theme .timeline:has(.ruler[data-review]) .timeline-playhead > span { transform: translate(-4px,-29px); }
+.editor-theme .timeline .ruler[data-review] .tick { padding-top: 2px; }

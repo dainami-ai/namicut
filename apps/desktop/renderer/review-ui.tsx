@@ -198,6 +198,7 @@ export function ReviewWorkspace({
   const voice = useReviewVoice({
     projectId: p.id,
     revision: p.revision,
+    lastFrame: Math.max(0, duration(p) - 1),
     clock,
     stage,
     enabled,
@@ -265,15 +266,16 @@ export function ReviewWorkspace({
   const doneCount = rows.length + p.comments.length - activeCount;
 
   const chosen = shown.filter((r) => selection?.includes(r.batchKey));
-  const page = pass
-    ? "pass"
-    : draft
-      ? "draft"
-      : packet
-        ? "packet"
-        : current
-          ? "detail"
-          : "list";
+  const page =
+    pass || voice.live
+      ? "pass"
+      : draft
+        ? "draft"
+        : packet
+          ? "packet"
+          : current
+            ? "detail"
+            : "list";
   useEffect(() => {
     if (selection && selection.length !== chosen.length)
       setSelection(chosen.map((r) => r.batchKey));
@@ -1028,15 +1030,17 @@ export function ReviewWorkspace({
             </button>
           ) : (
             <h3>
-              {pass
-                ? "Review pass"
-                : draft
-                  ? draft.version === 1
-                    ? "New feedback"
-                    : "Edit feedback"
-                  : packet
-                    ? "Agent brief"
-                    : "Review"}
+              {voice.live
+                ? "Live pass"
+                : pass
+                  ? "Review pass"
+                  : draft
+                    ? draft.version === 1
+                      ? "New feedback"
+                      : "Edit feedback"
+                    : packet
+                      ? "Agent brief"
+                      : "Review"}
             </h3>
           )}
         </div>
@@ -1118,6 +1122,19 @@ export function ReviewWorkspace({
             if (menu) setMenu(null);
           }}
         >
+          {voice.live && !pass && (
+            <div className="review-live-empty">
+              <strong>
+                {voice.hearing
+                  ? "Taking a voice note…"
+                  : "Speak to leave a note"}
+              </strong>
+              <p>
+                Your first word sets the video time. Pause briefly between
+                notes.
+              </p>
+            </div>
+          )}
           {pass && (
             <fieldset className="review-composer" disabled={!!busy}>
               {pass.revision !== p.revision && (

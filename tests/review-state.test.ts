@@ -395,3 +395,34 @@ test("draft dots share the saved ruler lane, group at frame zero and clear indep
   assert.equal(markerGroups([], 50, [draft])[0].left, 6);
   assert.equal(markerGroups([], 50, []).length, 0);
 });
+
+test("a live speech cue ignores a click and reports the onset only once per phrase", () => {
+  const cues: number[] = [];
+  const phrases = new ReviewPhrases((t) => cues.push(t));
+  const sound = new Int16Array(640).fill(250),
+    silence = new Int16Array(640);
+  phrases.push(sound);
+  phrases.push(silence);
+  assert.deepEqual(cues, []);
+  for (let i = 0; i < 8; i++) phrases.push(sound);
+  assert.deepEqual(cues, [0.08]);
+  for (let i = 0; i < 17; i++) phrases.push(silence);
+  for (let i = 0; i < 3; i++) phrases.push(sound);
+  assert.deepEqual(cues, [0.08, 1.08]);
+});
+
+test("several silent pins before speech keep the instruction together on the latest pin", () => {
+  const pins = [1, 2].map((n) => ({
+    id: String(n),
+    seconds: n,
+    time: 100 * n,
+    point: { x: 0.5, y: 0.5 },
+  }));
+  const words = [
+    { text: "Move", start: 3, end: 3.4 },
+    { text: "this", start: 3.5, end: 4 },
+  ];
+  const { notes, pending } = liveTranscript(words, pins, pins, 4.8);
+  assert.deepEqual(notes, [{ id: "2", time: 200, text: "Move this" }]);
+  assert.deepEqual(pending, []);
+});

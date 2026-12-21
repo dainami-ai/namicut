@@ -9,6 +9,7 @@ export type ReviewPin = ClockSample & {
   point: ReviewPoint;
   id?: string;
   until?: number;
+  number?: number;
 };
 export type PassNote = {
   time: number;
@@ -121,7 +122,14 @@ export function liveTranscript(
   let index = 0;
   let taps: ReviewPin[] = [];
   const flush = (stop: number) => {
-    for (const note of passNotes(words.slice(index, stop), samples, taps)) {
+    // Several taps before the first word are separate visual drafts. Use
+    // the last tap as the subject instead of splitting a sentence by word.
+    const lead =
+      index < stop
+        ? taps.findLastIndex((p) => p.seconds <= words[index].start)
+        : -1;
+    const anchors = lead > 0 ? taps.slice(lead) : taps;
+    for (const note of passNotes(words.slice(index, stop), samples, anchors)) {
       // The gesture already owns its marks. Late speech must never restore undone ink.
       if (note.text)
         notes.push({ time: note.time, id: note.id, text: note.text });

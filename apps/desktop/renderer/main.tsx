@@ -2912,7 +2912,7 @@ function App() {
                 style={{ width: timelineWidth }}
               >
                 <div
-                  className="ruler"
+                  className="ruler" data-review={review || undefined}
                   onClick={(e) =>
                     seek(
                       ticks(

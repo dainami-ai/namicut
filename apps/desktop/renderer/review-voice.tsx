@@ -38,6 +38,7 @@ type Options = {
   resume: () => void;
   canvas: { width: number; height: number };
   playing: boolean;
+  lastFrame: number;
   dictated: (text: string) => void;
   finish: (notes: PassNote[], revision: number) => void;
   revision: number;
@@ -45,7 +46,7 @@ type Options = {
 };
 
 export function useReviewVoice(options: Options) {
-  const { enabled, projectId, clock, stage, error } = options;
+  const { enabled, projectId, clock, stage, error, lastFrame } = options;
   const [models, setModels] = useState<LocalModel[]>([]);
   const [model, setModel] = useState(
     () => localStorage.getItem("review-model") || "",
@@ -54,6 +55,7 @@ export function useReviewVoice(options: Options) {
   const [phase, setPhase] = useState<
     "idle" | "starting" | "recording" | "writing" | "download" | "failed"
   >("idle");
+  const [cue, setCue] = useState<ClockSample>();
   const [elapsed, setElapsed] = useState(0);
 
   const active = useRef<Session | null>(null);
@@ -73,6 +75,7 @@ export function useReviewVoice(options: Options) {
       if (job.live && !job.stopped && latest.current.enabled)
         latest.current.pause();
     }
+    setCue(undefined);
     setPhase("idle");
   }
   useEffect(() => {
@@ -180,7 +183,16 @@ export function useReviewVoice(options: Options) {
         channelCountMode: "explicit",
         numberOfOutputs: 0,
       });
-      const phrases = new ReviewPhrases();
+      const phrases = new ReviewPhrases(
+        live
+          ? (seconds) => {
+              const frame =
+                job.samples.findLast((s) => s.seconds <= seconds) ??
+                job.samples[0];
+              setCue({ seconds, time: frame.time });
+            }
+          : undefined,
+      );
       const queue: Phrase[] = [];
       let processing = false;
       let recognized = false;
@@ -196,6 +208,11 @@ export function useReviewVoice(options: Options) {
             );
             if (!current()) return;
             queue.shift();
+            // A newer phrase can already be on the mic while this one finishes.
+            if (live)
+              setCue((current) =>
+                current && current.seconds < end ? undefined : current,
+              );
             if (!result.length) continue;
             recognized = true;
             const words = result.map((w) => ({
@@ -235,7 +252,10 @@ export function useReviewVoice(options: Options) {
       };
       const seconds = () => (performance.now() - job.start) / 1000;
       const sample = () =>
-        job.samples.push({ seconds: seconds(), time: clock.shown() });
+        job.samples.push({
+          seconds: seconds(),
+          time: Math.min(clock.shown(), lastFrame),
+        });
       const paint = live ? clock.onPaint(sample) : () => {};
       const seek = live ? clock.subscribe(sample) : () => {};
       const timer = window.setInterval(() => {
@@ -283,16 +303,20 @@ export function useReviewVoice(options: Options) {
     }
   }
 
+  const live = !!active.current?.live;
   const controls = busy ? (
-    <div className="review-voice">
+    <div className="review-voice" data-live={(recording && live) || undefined}>
       <div className="review-row" role="status">
         {recording ? (
           <>
-            {active.current?.live && (
-              <span className="review-live-status">Live</span>
-            )}
+            {live && <span className="review-live-status">Mic on</span>}
             <meter ref={meter} min={0} max={1} aria-label="Microphone level" />
-            {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
+            <span
+              className="review-elapsed"
+              title="Recording time · 5 minute limit"
+            >
+              {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
+            </span>
           </>
         ) : phase === "failed" ? (
           "Voice paused"
@@ -308,6 +332,8 @@ export function useReviewVoice(options: Options) {
         <LiveDrawing
           stage={stage}
           job={active.current}
+          cue={cue}
+          lastFrame={lastFrame}
           clock={clock}
           playing={options.playing}
           pause={options.pause}
@@ -323,16 +349,11 @@ export function useReviewVoice(options: Options) {
       {recording && elapsed >= 270 && (
         <small>Recording stops in {300 - elapsed}s</small>
       )}
-      {phase !== "download" && (
+      {phase !== "download" && !(recording && live && stage) && (
         <div className="review-row">
           {recording && (
-            <button
-              className={
-                active.current?.live && !options.playing ? "" : "primary"
-              }
-              onClick={() => active.current?.stop()}
-            >
-              {active.current?.live ? "End pass" : "Stop"}
+            <button className="primary" onClick={() => active.current?.stop()}>
+              Stop
             </button>
           )}
           {phase === "failed" ? (
@@ -348,7 +369,7 @@ export function useReviewVoice(options: Options) {
               </button>
             </>
           ) : (
-            !active.current?.live && (
+            (!live || phase === "starting") && (
               <button onClick={() => cancel()}>Cancel voice</button>
             )
           )}
@@ -446,7 +467,7 @@ export function useReviewVoice(options: Options) {
         </button>
       </div>
     );
-  return { busy, controls, buttons };
+  return { busy, controls, buttons, live, hearing: recording && !!cue };
 }
 
 export function PassEditor({
@@ -475,29 +496,41 @@ export function PassEditor({
     return () => body?.removeEventListener("scroll", close);
   }, [menu]);
   return notes.map((n, i) => {
+    const caption = (
+      <>
+        {stamp(n.time)}
+        <span>
+          {n.marks?.length
+            ? (n.marks.some((m) => m.tool !== "pin") ? "Drawing " : "Pin ") +
+              n.number
+            : n.point
+              ? "Pinned"
+              : "Voice"}
+        </span>
+      </>
+    );
     const patch = (next: Partial<PassNote>) =>
       change(notes.map((row, j) => (j === i ? { ...row, ...next } : row)));
     return (
-      <article key={n.id ?? i} className="review-pass-note">
+      <article
+        key={n.id ?? i}
+        className="review-pass-note"
+        data-live={live || undefined}
+      >
         <div className="review-row">
           {retime !== i ? (
             <>
-              <button
-                className="review-time"
-                title="Go to frame"
-                onClick={() => seek(i)}
-                disabled={live}
-              >
-                {stamp(n.time)}
-                {n.marks?.length ? (
-                  <span>
-                    {n.marks.some((m) => m.tool !== "pin") ? "Drawing" : "Pin"}{" "}
-                    {n.number}
-                  </span>
-                ) : (
-                  n.point && <span>Pinned</span>
-                )}
-              </button>
+              {live ? (
+                <div className="review-live-time">{caption}</div>
+              ) : (
+                <button
+                  className="review-time"
+                  title="Go to frame"
+                  onClick={() => seek(i)}
+                >
+                  {caption}
+                </button>
+              )}
               {!live && (
                 <button
                   className="review-options"
@@ -544,8 +577,8 @@ export function PassEditor({
         </div>
         <textarea
           aria-label={"Pass note " + (i + 1)}
-          rows={4}
-          placeholder={live ? "Listening…" : "Describe the change…"}
+          rows={live ? 1 : 4}
+          placeholder={live ? "Speak or type here…" : "Describe the change…"}
           maxLength={10000}
           value={n.text}
           onChange={(e) => patch({ text: e.target.value })}

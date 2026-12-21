@@ -1,3 +1,4 @@
+import { stamp } from "./review-list";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { uid } from "../../../packages/project-core/index";
@@ -74,7 +75,14 @@ type Input = {
   pause: (time: number) => void;
   resume: () => void;
   error: (message: string) => void;
-  job: { start: number; pins: ReviewPin[]; totalPins: number };
+  job: {
+    start: number;
+    pins: ReviewPin[];
+    totalPins: number;
+    stop: () => void;
+  };
+  cue?: { seconds: number; time: number };
+  lastFrame: number;
   update: (note: PassNote) => void;
 };
 
@@ -87,6 +95,8 @@ export function LiveDrawing({
   resume,
   error,
   job,
+  cue,
+  lastFrame,
   update,
 }: Input) {
   const [tool, setTool] = useState<ReviewMark["tool"]>("pen");
@@ -106,7 +116,6 @@ export function LiveDrawing({
     gesture.current = null;
     setStroke(undefined);
     setHeld(undefined);
-    setTool("pen");
   }
   useLayoutEffect(() => {
     if (!held) return;
@@ -161,7 +170,11 @@ export function LiveDrawing({
       const onVideo =
         event.target instanceof Element &&
         event.target.matches(".review-pin-layer");
-      const space = !modifier && event.code === "Space" && (held || onVideo);
+      const space =
+        !modifier &&
+        event.code === "Space" &&
+        (onVideo || event.target === document.body);
+
       if (!back && !space) return;
       event.preventDefault();
       event.stopPropagation();
@@ -197,12 +210,50 @@ export function LiveDrawing({
     gesture.current = null;
     setStroke(undefined);
   }
+  const pending = job.pins.findLast((p) => p.until === undefined);
   return (
     <>
-      <div className="review-live-hint">
-        <small>
-          {held ? "Drawing · Mic on" : "Click to pin · Drag to draw"}
-        </small>
+      <div className="review-live-actions">
+        <button
+          onClick={play}
+          title={
+            playing
+              ? "Pause video (Space) · Mic stays on"
+              : "Resume video (Space)"
+          }
+          aria-keyshortcuts="Space"
+        >
+          <svg
+            aria-hidden="true"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            fill="currentColor"
+          >
+            <path d={playing ? "M2 1h3v10H2zM7 1h3v10H7z" : "M2 1l9 5-9 5z"} />
+          </svg>
+          {playing ? "Pause" : "Resume"}
+        </button>
+        <button className="primary" onClick={() => job.stop()}>
+          End pass
+        </button>
+      </div>
+      <div
+        className="review-live-tools"
+        role="group"
+        aria-label="Drawing tools"
+      >
+        {(["pen", "arrow", "rectangle", "highlight"] as const).map((t) => (
+          <button
+            key={t}
+            title={t[0].toUpperCase() + t.slice(1)}
+            aria-label={t}
+            aria-pressed={tool === t}
+            onClick={() => setTool(t)}
+          >
+            <Glyph name={t} />
+          </button>
+        ))}
         <button
           aria-label="Undo mark"
           title="Undo last mark (⌘/Ctrl Z)"
@@ -212,26 +263,15 @@ export function LiveDrawing({
           <Glyph name="undo" />
         </button>
       </div>
-      {held && (
-        <>
-          <div className="review-live-tools">
-            {(["pen", "arrow", "rectangle", "highlight"] as const).map((t) => (
-              <button
-                key={t}
-                title={t[0].toUpperCase() + t.slice(1)}
-                aria-label={t}
-                aria-pressed={tool === t}
-                onClick={() => setTool(t)}
-              >
-                <Glyph name={t} />
-              </button>
-            ))}
-          </div>
-          <button className="primary" onClick={play}>
-            Resume <kbd>Space</kbd>
-          </button>
-        </>
-      )}
+      <div className="review-live-hint" role="status">
+        {held
+          ? "Keep drawing or speak"
+          : pending
+            ? "Speak about pin " + pending.number
+            : cue
+              ? "Voice · " + stamp(cue.time)
+              : "Click to pin · Drag to draw"}
+      </div>
       {createPortal(
         <div
           className="review-pin-layer"
@@ -252,7 +292,7 @@ export function LiveDrawing({
               id: e.pointerId,
               origin: point(e),
               seconds: seconds(),
-              time: held?.time ?? clock.shown(),
+              time: held?.time ?? Math.min(clock.shown(), lastFrame),
             };
           }}
           onPointerMove={(e) => {
