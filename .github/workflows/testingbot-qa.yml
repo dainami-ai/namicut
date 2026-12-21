@@ -1,4 +1,4 @@
-name: Private Windows 11 test bundle
+name: Private Windows ZIP startup test
 on:
   push:
     branches: [codex/testingbot-qa]
@@ -6,20 +6,86 @@ on:
 permissions:
   actions: read
 jobs:
-  build:
+  test:
     if: github.repository == 'dainami-ai/namicut' && github.event.repository.private && github.actor_id == '167511299'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: windows-2025
+    timeout-minutes: 8
     steps:
-      - name: Retrieve the verified Windows ZIP from the private build
+      - name: Verify and unpack the existing Windows app
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download 50735495969 --repo dainami-ai/namicut -n private-app-2e5ebe9
-          echo "4b21f1e09543a4b447bea6b950e752162420395c4f3df4864f3f23e030408af2  NamiCut-test.zip" | sha256sum -c -
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          if ((Get-FileHash NamiCut-test.zip).Hash -ne '4b21f1e09543a4b447bea6b950e752162420395c4f3df4864f3f23e030408af2') { throw 'Wrong ZIP' }
+          7z x NamiCut-test.zip -oapp -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
-          path: NamiCut-test.zip
-          archive: false
+          node-version: '22'
+          package-manager-cache: false
+      - name: Verify the packaged Windows renderer and editor state
+        shell: pwsh
+        run: |
+          @'
+          const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+          const {setTimeout:delay}=require('node:timers/promises');
+          const profile=path.join(process.env.RUNNER_TEMP,'NamiTest');
+          const app=require('node:child_process').spawn(path.resolve('app/NamiCut.exe'),['--user-data-dir='+profile,'--remote-debugging-address=127.0.0.1','--remote-debugging-port=0'],{env:{...process.env,NAMI_USER_DATA:profile},stdio:['ignore','ignore','pipe']});
+          const timer=setTimeout(()=>{console.error('Startup timed out');app.kill();process.exit(1)},65000);
+          let socket,request=0;
+          const pending=new Map();
+          function send(method,params={}){
+            return new Promise((resolve,reject)=>{
+              pending.set(++request,{resolve,reject});
+              socket.send(JSON.stringify({id:request,method,params}));
+            });
+          }
+          async function verify(){
+            const port=await new Promise((resolve,reject)=>{
+              app.once('exit',code=>reject(Error('Exited '+code)));
+              app.stderr.on('data',chunk=>{
+                const match=chunk.toString().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+                if(match)resolve(Number(match[1]));
+              });
+            });
+            let target;
+            for(let i=0;i<60 && !target;i++){
+              await delay(250);
+              const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+              target=targets.find(t=>t.type==='page' && t.url.startsWith('file:'));
+            }
+            assert.ok(target,'Missing application window');
+            assert(target.webSocketDebuggerUrl.startsWith('ws://127.0.0.1:'+port+'/'));
+            socket=new WebSocket(target.webSocketDebuggerUrl);
+            socket.onmessage=e=>{
+              const {id,result,error}=JSON.parse(e.data);
+              if(!pending.has(id))return;
+              const p=pending.get(id);pending.delete(id);
+              if(error)p.reject(Error(error.message));else p.resolve(result);
+            };
+            await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject});
+            await delay(2500);
+            const {result}=await send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>({
+              windows:navigator.platform.startsWith('Win') && navigator.userAgent.includes('Windows NT'),
+              electron:navigator.userAgent.includes('Electron/44.'),
+              home:!!document.querySelector('.workspace-home'),
+              buttons:[...document.querySelectorAll('#root button')].filter(el=>el.getClientRects().length && getComputedStyle(el).visibility==='visible').length,
+              ipc:Array.isArray((await window.nami.call('state',{})).assetRoots)
+            }))()`});
+            console.log(result.value);
+            const shot=await send('Page.captureScreenshot',{format:'png'});
+            fs.writeFileSync('startup.png',Buffer.from(shot.data,'base64'));
+            const r=result.value;
+            assert(r.windows && r.electron && r.buttons>0 && r.ipc);
+            console.log('Packaged Windows launch passed');
+          }
+          verify().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{clearTimeout(timer);socket?.close();app.kill()});
+          '@ | Set-Content -Encoding UTF8 smoke.cjs
+          node smoke.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: startup-screen
+          path: startup.png
           retention-days: 1
-          if-no-files-found: error
+          if-no-files-found: warn
