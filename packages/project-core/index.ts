@@ -533,6 +533,19 @@ export function createProject(name = "Untitled video"): Project {
     updatedAt: now,
   };
 }
+/**
+ * Once, when a project opens: sound lanes from before lane roles get a stored role from their old name (music,
+ * bgm, song, soundtrack, instrumental → music; sfx, sound effect(s) → sfx; any other → voice). Lanes that already
+ * have a role are left alone, so this runs only once per lane. Speech checks read the stored role only.
+ */
+export function migrateLaneRoles(p: Project) {
+  for (const t of p.tracks) {
+    if (t.kind !== "audio" || t.role) continue;
+    t.role = /\b(music|bgm|songs?|soundtracks?|instrumentals?)\b/i.test(t.name) ? "music"
+      : /\b(sfx|sound ?effects?)\b/i.test(t.name) ? "sfx" : "voice";
+  }
+  return p;
+}
 export function upgradeProject(project: Project): Project {
   const p = copy(project);
   p.scenes ??= [{ id: "scene-1", name: "Scene 1" }];

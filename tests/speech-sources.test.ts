@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apply, createProject, ticks, type Project } from "../packages/project-core/index";
+import { apply, createProject, migrateLaneRoles, ticks, type Project } from "../packages/project-core/index";
 import { speechFailure, speechSources } from "../packages/project-core/speech-policy";
 import { TranscriptionQueue } from "../apps/desktop/transcription-queue";
 import { transcriptSources, sourceStatus } from "../apps/desktop/renderer/transcript-status";
@@ -33,6 +33,21 @@ test("names and lengths never decide: a short line on a voice lane is speech, a 
   const voice = apply(p, { type: "track", id: "audio", value: { role: "music" } }, p.revision);
   assert.deepEqual(speechSources(voice), []);
   assert.throws(() => apply(p, { type: "track", id: "camera", value: { role: "voice" } }, p.revision), /Sound lanes/);
+});
+
+test("old project: a 'Music' lane gets its role once on load, is not checked for speech, and the role is saved", () => {
+  const old = agentProject();
+  // As saved before lane roles: names only.
+  for (const t of old.tracks) delete t.role;
+  old.tracks.find((t) => t.name === "Sound effects")!.name = "SFX 2";
+  const p = migrateLaneRoles(structuredClone(old));
+  const role = (name: string) => p.tracks.find((t) => t.name === name)!.role;
+  assert.deepEqual([role("Audio"), role("Music"), role("SFX 2")], ["voice", "music", "sfx"]);
+  assert.deepEqual(speechSources(p), ["voice"]);
+  // Saved with the next edit; a later rename never changes it (roles are not guessed again).
+  const next = apply(p, { type: "track", id: p.tracks.find((t) => t.name === "Music")!.id, value: { name: "Narration" } }, p.revision);
+  assert.equal(JSON.parse(JSON.stringify(next)).tracks.find((t: any) => t.name === "Narration").role, "music");
+  assert.deepEqual(speechSources(migrateLaneRoles(next)), ["voice"]);
 });
 
 test("recordings and camera sound are speech whatever their length", () => {
