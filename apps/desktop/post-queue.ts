@@ -12,7 +12,7 @@ import { unrecordedRows, type Change } from "../../packages/project-core/post-qu
 
 export type Review = {
   id: string; projectId: string; directory: string; projectName: string;
-  senderKind: SenderKindAll; senderId?: string; senderName?: string;
+  senderKind: SenderKindAll; senderId?: string; senderName?: string; destinationVersion?: string;
   by: "user" | "agent"; agent?: string; requestedBy: "user" | "agent";
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   /** The send's rows: an app, or app|account (a channel key) for one account of it. */
@@ -26,11 +26,14 @@ export type Review = {
   batch?: string;
 };
 /** What the screen gets: everything but absolute paths. */
-export const reviewView = ({ directory: _d, videoPath: _v, coverPath: _c, ...r }: Review) => ({ ...r, approvalKey: reviewApprovalKey(r) });
+export function reviewView(review: Review) {
+  const { directory: _d, videoPath: _v, coverPath: _c, destinationVersion: _version, ...r } = review;
+  return { ...r, approvalKey: reviewApprovalKey(review) };
+}
 
 /** A version of what the person is approving, including changes that do not update the pack. */
-export function reviewApprovalKey(r: Pick<Review, "id" | "packVersion" | "apps" | "payload" | "change">) {
-  return createHash("sha256").update(JSON.stringify([r.id, r.packVersion, r.apps, r.payload, r.change])).digest("hex");
+export function reviewApprovalKey(r: Pick<Review, "id" | "packVersion" | "apps" | "payload" | "change" | "senderKind" | "senderId" | "destinationVersion">) {
+  return createHash("sha256").update(JSON.stringify([r.id, r.packVersion, r.apps, r.payload, r.change, r.senderKind, r.senderId, r.destinationVersion])).digest("hex");
 }
 
 export function checkReviewApproval(r: Review, seen: string) {

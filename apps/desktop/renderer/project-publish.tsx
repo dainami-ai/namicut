@@ -710,9 +710,22 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   // A record's row: the one naming its account, else the app's row without one.
   const rowFor = (p: Post) => { const r = pack?.apps.find((a) => a.app === p.app && !!p.account && a.account === p.account) ?? pack?.apps.find((a) => a.app === p.app && !a.account); return r ? rowOf(r) : rowOf(p); };
   const schedApps = parts ? [...parts.records.map(rowFor), ...parts.hand.flatMap((r) => unrecordedRows(r, publishing.posts))] : [];
+  // A plain pack row may have been scheduled through a different connection than today's default.
+  const scheduledDestinations = new Map<string, PayloadPost>();
+  for (const record of parts?.records ?? []) {
+    const original = publishing.reviews.find((r) => r.id === record.reviewId)?.payload.posts.find((p) => rowOf(p) === rowOf(record));
+    const channel = channels.find((c) => c.key === record.account);
+    scheduledDestinations.set(rowFor(record), original ?? { app: record.app, account: record.account, accountName: channel?.handle, text: "" });
+  }
+  for (const hand of parts?.hand ?? []) {
+    for (const row of unrecordedRows(hand, publishing.posts)) {
+      const original = hand.payload.posts[hand.apps.indexOf(row)];
+      if (original) scheduledDestinations.set(row, original);
+    }
+  }
   const schedServices = [...new Set((parts?.records ?? []).flatMap((p) => (p.senderName ? [p.senderName] : [])))];
   const scheduled: Held | null = schedApps.length
-    ? { kind: "scheduled", id: schedId!, apps: (pack?.apps ?? []).map(rowOf).filter((x) => schedApps.includes(x)), status: "scheduled",
+    ? { kind: "scheduled", id: schedId!, apps: (pack?.apps ?? []).map(rowOf).filter((x) => schedApps.includes(x)), status: "scheduled", destinations: scheduledDestinations,
       when: [...parts!.records.map((p) => p.scheduledAt), ...parts!.hand.map((r) => r.when)].flatMap((t) => (t ? [t] : [])).sort()[0] ?? null,
       ...(schedServices.length ? { service: schedServices.join(" and ") } : {}) }
     : null;

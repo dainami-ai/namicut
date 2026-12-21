@@ -18,10 +18,12 @@ body.board-dragging, body.board-dragging * { cursor: grabbing !important; }
 .board-card:hover .home-project-more, .board-card .home-project-more.on { opacity: 1; }
 .board-card-date { height: 16px; margin-top: 2px; font-size: 11px; line-height: 16px; color: var(--gray-21); }
 .board-card-ready { display: flex; align-items: center; gap: 6px; height: 26px; margin-top: 6px; }
+.board-card-ready.waiting { flex-direction: column; align-items: flex-start; height: auto; }
+.board-approval { display: grid; gap: 3px; width: 100%; }
 /* Mark posted only shows on hover, so it takes no row of its own: it sits at the end of the date row. */
 .board-card-ready.on-hover { position: absolute; right: 6px; bottom: 6px; height: 22px; margin: 0; }
 .board-card-ready.on-hover button.board-mark-posted { height: 22px; margin: 0; }
-.board-wait-apps { display: inline-flex; align-items: center; gap: 3px; }
+.board-wait-apps { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; font-size: 11px; }
 .board-wait-apps .pack-pic { width: 16px; height: 16px; border-radius: 4px; }
 .board-when { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--gray-21); white-space: nowrap; }
 .board-when svg { flex: none; color: var(--gray-20); }

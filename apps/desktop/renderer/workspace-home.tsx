@@ -25,11 +25,11 @@ export type ProjectRow = {
   stageSetBy?: "user" | "agent";
   /** The soonest post still to go out (Ready cards on the Board). */
   scheduledAt?: string;
-  /** Agents' posts waiting for the user's approval (review ids, comma-separated), their apps and soonest time. */
   waiting?: string;
-  waitingApprovals?: { reviewId: string; approvalKey: string }[];
   waitingApps?: PageApp[];
   waitingWhen?: string;
+  /** The exact sends the Board can approve. */
+  waitingApprovals?: { reviewId: string; approvalKey: string; when: string | null; destinations: { app: PageApp; label?: string }[] }[];
   /** The picked Post cover: the project's picture (and its version). */
   picture?: string;
   /** Why Move to Trash is off right now (recording, exporting or an agent editing). */
@@ -86,7 +86,7 @@ export function WorkspaceHome({
   }
   /** The Board's Approve: approves this project's waiting posts in the Posts queue. */
   async function approveWaiting(id: string) {
-    const items = projects.find((p) => p.id === id)?.waitingApprovals ?? [];
+    const items = projects.find((p) => p.id === id)?.waitingApprovals?.map(({ reviewId, approvalKey }) => ({ reviewId, approvalKey })) ?? [];
     await send("reviewApprove", { items });
     await send("projects");
   }

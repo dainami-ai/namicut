@@ -95,6 +95,10 @@ test("the queue is kept on disk: waiting posts survive a restart, old decided on
     assert.ok(!JSON.stringify(view).includes("/private"));
     const reopened = again.reviews.get("w")!;
     assert.doesNotThrow(() => checkReviewApproval(reopened, view.approvalKey));
+    const hook = { ...reopened, senderKind: "webhook" as const, senderId: "hook", destinationVersion: "original" };
+    const shown = reviewView(hook);
+    assert.ok(!("destinationVersion" in shown));
+    assert.throws(() => checkReviewApproval({ ...hook, destinationVersion: "changed" }, shown.approvalKey), /changed/);
     assert.throws(() => checkReviewApproval({ ...reopened, packVersion: reopened.packVersion + 1 }, view.approvalKey), /changed/);
     assert.throws(() => checkReviewApproval({ ...reopened, payload: { ...reopened.payload, when: "2099-04-05T09:00:00Z" } }, view.approvalKey), /changed/);
     assert.throws(() => checkReviewApproval({ ...reopened, apps: ["instagram"] }, view.approvalKey), /changed/);

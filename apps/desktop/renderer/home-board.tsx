@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { WORK_STAGES, type WorkStage } from "../../../packages/project-core/home-types";
+import { APP_RULES } from "../../../packages/project-core/publish-pack";
 import { ActionIcon, type MenuAnchor } from "./project-menu";
 import { HomePicture } from "./home-picture";
 import { AppIcon } from "./app-logos";
@@ -13,9 +14,6 @@ function when(iso: string) {
   const day = d.toLocaleDateString("en-GB", { weekday: "short" }), date = d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   return `${day} ${date} · ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
-
-/** "Tue 9:00", next to a waiting post's Approve. */
-const short = (iso: string) => { const d = new Date(iso); return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 const Clock = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
@@ -120,12 +118,20 @@ export function HomeBoard({ rows, busy, menuId, open, approve, setStage, markPos
                     </div>
                     <div className="board-card-date">{p.unavailable ? "Unavailable" : p.updatedAt ? shortDate(p.updatedAt) : ""}</div>
                     {stage === "Ready" && !p.unavailable && (
-                      <div className={`board-card-ready ${p.waiting || p.scheduledAt ? "" : "on-hover"}`}>
-                        {p.waiting ? (
+                      <div className={`board-card-ready ${p.waitingApprovals?.length ? "waiting" : p.scheduledAt ? "" : "on-hover"}`}>
+                        {p.waitingApprovals?.length ? (
                           <>
-                            <button className="home-primary board-approve" disabled={busy} onClick={() => approve(p.id)}>Approve</button>
-                            <span className="board-wait-apps">{(p.waitingApps ?? []).map((a) => <AppIcon key={a} app={a} />)}</span>
-                            {p.waitingWhen && <span className="board-when">{short(p.waitingWhen)}</span>}
+                            {p.waitingApprovals.map((send) => (
+                              <div key={send.reviewId} className="board-approval">
+                                <span className="board-when">{send.when ? when(send.when) : "Now"}</span>
+                                {send.destinations.map(({ app, label }, index) => (
+                                  <span className="board-wait-apps" key={index}><AppIcon app={app} />{APP_RULES[app].label}{label && ` · ${label}`}</span>
+                                ))}
+                              </div>
+                            ))}
+                            <button className="home-primary board-approve" disabled={busy} onClick={() => approve(p.id)}>
+                              {p.waitingApprovals.length === 1 ? "Approve" : `Approve all (${p.waitingApprovals.length})`}
+                            </button>
                           </>
                         ) : p.scheduledAt ? (
                           <span className="board-when"><Clock />{when(p.scheduledAt)}</span>

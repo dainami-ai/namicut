@@ -1031,6 +1031,16 @@ function reviewChanged(r: Review) {
   emit({ type: "review", projectId: r.projectId, review: reviewView(r) });
   void queue.save();
 }
+async function invalidateChangedDestinations(id: string, sender?: Sender) {
+  await queueReady;
+  const current = sender && !isProvider(sender.kind) ? await senders.destination(sender) : undefined;
+  for (const review of queue.waiting()) {
+    if (review.senderId !== id || (review.senderKind !== "webhook" && review.senderKind !== "custom")) continue;
+    if (current && current.version === review.destinationVersion && review.payload.posts.every((p) => sender!.apps.includes(p.app))) continue;
+    review.status = "stale";
+    reviewChanged(review);
+  }
+}
 /** Builds what a send would post from the pack as it is now (used when it opens and when a waiting one follows an edit). */
 async function freeze(directory: string, projectName: string, o: { id: string; sender?: Sender; apps?: string[]; when: string | null; again?: boolean; replacing?: string[]; destinations?: Map<string, string | null>; selectedSender?: boolean; allAccountsForApp?: boolean }) {
   const madeFor = (await readPage(directory)).madeFor;
@@ -1065,7 +1075,8 @@ async function freeze(directory: string, projectName: string, o: { id: string; s
     }
   }
   const payload = named(buildPayload(pack, { reviewId: o.id, project: projectName, when: o.when, apps, to, videoFile: path.basename(videoPath) }), list);
-  return { apps, skipped, payload, videoPath, packVersion: pack.version, exportId: pack.videoExportId,
+  const destinationVersion = o.sender && !isProvider(o.sender.kind) ? (await senders.destination(o.sender)).version : undefined;
+  return { apps, skipped, payload, videoPath, destinationVersion, packVersion: pack.version, exportId: pack.videoExportId,
     coverPath: payload.cover ? path.join(directory, payload.cover) : null };
 }
 async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]; sender?: Sender; requestedBy: "user" | "agent"; agent?: string; apps?: string[]; when?: string | null; again?: boolean; batch?: string;
@@ -1103,6 +1114,7 @@ async function followPack(projectId: string) {
         ? await manager.payloadFor(r.directory, r.projectName, r.id, r.apps.map(rowParts), r.change.to ?? r.change.from ?? new Date(Date.now() + 3600e3).toISOString())
         : await freeze(r.directory, r.projectName, { id: r.id, sender: r.senderId ? await senders.get(r.senderId) : undefined, apps: r.apps, when: r.when, again: r.again, selectedSender: r.requestedBy === "agent" });
       if (!current()) continue;
+      if ("destinationVersion" in f && f.destinationVersion !== r.destinationVersion) throw new Error("The connection changed.");
       if ("apps" in f && Array.isArray(f.apps) && !f.apps.length) throw new Error("Nothing left to send");
       Object.assign(r, f, { status: "waiting" });
     } catch {
@@ -1150,6 +1162,17 @@ async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDeli
   if (approving.has(r.id)) throw new Error("Already approving");
   approving.add(r.id);
   try {
+    if (r.senderKind === "custom" || r.senderKind === "webhook") {
+      const sender = await senders.get(r.senderId!);
+      const destination = await senders.destination(sender);
+      checkReviewApproval(r, seen);
+      if (sender.id !== r.senderId || sender.kind !== r.senderKind || destination.version !== r.destinationVersion ||
+        r.payload.posts.some((p) => !sender.apps.includes(p.app))) {
+        r.status = "stale";
+        reviewChanged(r);
+        throw new Error("The posting connection changed. Skip this request and ask for a new one.");
+      }
+    }
     // An edit (a send, or an agent's text change) goes out as the pack is: it must be the version the person saw.
     if (!r.change || r.change.action === "edit") {
       const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
@@ -1301,11 +1324,18 @@ async function replaceSchedule(s: ProjectStore, reviewId: string, when: string, 
   const route = rowChannels(pack.apps, await channels());
   const rows = pack.apps.filter((row) => row.on && apps.includes(rowOf(row)) && !rowMissing(row, route));
   if (!rows.length || rows.length !== new Set(apps).size) throw new Error("Check the accounts for the replacement post. The original schedule is still in place.");
+  const destinations = new Map(rows.map((row) => [rowOf(row), route.get(rowOf(row))?.key ?? null]));
+  for (const record of parts.records) {
+    if (!record.account || pack.apps.some((row) => rowOf(row) === rowOf(record))) continue;
+    if (destinations.has(record.app) && destinations.get(record.app) !== record.account) {
+      throw new Error("Restore the scheduled account in Settings before replacing this post. The original schedule is still in place.");
+    }
+  }
   const prepared = [];
   for (const group of sendGroups(rows, route)) {
     const sender = group.connectionId ? await senders.get(group.connectionId) : undefined;
     const id = uid();
-    const frozen = await freeze(directory, projectName, { id, sender, apps: group.apps, when, replacing });
+    const frozen = await freeze(directory, projectName, { id, sender, apps: group.apps, when, replacing, destinations });
     if (frozen.apps.length !== group.apps.length) throw new Error("Some accounts already have a post for this video. The original schedule is still in place.");
     if (sender) {
       const key = await senders.key(sender.id);
@@ -1463,7 +1493,9 @@ async function deliverReview(r: Review) {
   try {
     sender = await senders.get(r.senderId!);
     if (sender.id !== r.senderId || sender.kind !== r.senderKind) throw new Error("The saved connection changed. Review the post again.");
-    const key = await senders.key(sender.id);
+    const destination = isProvider(sender.kind) ? null : await senders.destination(sender);
+    if (destination && destination.version !== r.destinationVersion) throw new Error("The posting connection changed. Review the post again.");
+    const key = destination ? destination.key() : await senders.key(sender.id);
     result = isProvider(sender.kind)
       ? await deliverProvider({ kind: sender.kind, name: sender.name, targets: sender.targets ?? {}, apps: sender.apps }, key, r.payload, { video: r.videoPath, cover: r.coverPath })
       : await deliver(sender, key, r.payload, { video: r.videoPath, cover: r.coverPath });
@@ -1545,7 +1577,11 @@ function followStatus(r: Review, sender: Sender, statusUrl: string) {
   const tick = async () => {
     const age = Date.now() - started;
     if (age > 24 * 3600e3) return;
-    const posts = await checkStatus(sender, await senders.key(sender.id).catch(() => ""), statusUrl, r.apps.map(rowApp));
+    const destination = await senders.destination(sender).catch(() => null);
+    if (!destination || destination.version !== r.destinationVersion) return;
+    let key: string;
+    try { key = destination.key(); } catch { return; }
+    const posts = await checkStatus(sender, key, statusUrl, r.apps.map(rowApp));
     let open = true;
     if (posts) {
       for (const p of posts) await recordPost(r.directory, reviewRef(r), { app: p.app, ...acctOf(r.payload.posts.find((x) => x.app === p.app) ?? {}), status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}) }).catch(() => {});
@@ -2163,6 +2199,7 @@ async function dispatch(
       if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
       const before = await channels();
       const saved = await senders.save(a.sender, a.key === undefined ? undefined : String(a.key));
+      await invalidateChangedDestinations(saved.id, saved);
       // Channels that were there keep how they looked; an account newly ticked in an existing connection is on for new
       // videos (unless the same account is on elsewhere).
       let sw = (await posting.read()).channels, list = await channels(), changed = false;
@@ -2183,6 +2220,7 @@ async function dispatch(
     case "publishingDelete":
       if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
       await senders.remove(String(a.id || ""));
+      await invalidateChangedDestinations(String(a.id || ""));
       return true;
     case "publishingPreview": {
       // "See what NamiCut sends": the real payload for the open project's pack, or a sample.
@@ -2263,6 +2301,7 @@ async function dispatch(
         const bad = (a.apps as string[]).map(String).find((x) => sender && !sender.apps.includes(rowApp(x)));
         if (bad) throw new Error(`${APP_RULES[rowApp(bad)]?.label ?? bad} isn't set up in ${sender!.name}`);
         const f = await freeze(r.directory, r.projectName, { id: r.id, sender, apps: a.apps.map(String), when: r.when, again: r.again, selectedSender: r.requestedBy === "agent" });
+        if (f.destinationVersion !== r.destinationVersion) throw new Error("The posting connection changed. Skip this request and ask for a new one.");
         if (approving.has(r.id) || (r.status !== "waiting" && r.status !== "stale") || seen !== reviewApprovalKey(r)) throw new Error("This post changed. Check it again.");
         if (!f.apps.length) throw new Error("Keep at least one app, or Skip the post");
         Object.assign(r, f, { status: "waiting" });
@@ -3248,14 +3287,17 @@ async function dispatch(
     case "projects": {
       const rows = await store.list();
       // Empty drafts stay out of every list until they hold something. `blocked` says why Trash is off;
-      // `waiting`: an agent's send waits for the user's approval (the Board's Approve).
+      // The Board shows each waiting send with its own destinations and time.
       return rows
         .filter((row: any) => !row.draft)
         .map((row) => {
           const w = queue.waiting().filter((r) => r.projectId === row.id && r.status === "waiting" && !r.change);
           return { ...row, blocked: trashBlocked(row.id) || undefined, waiting: w.map((r) => r.id).join(",") || undefined,
-            waitingApprovals: w.map((r) => ({ reviewId: r.id, approvalKey: reviewApprovalKey(r) })),
-            ...(w.length ? { waitingApps: [...new Set(w.flatMap((r) => r.apps))], waitingWhen: w.map((r) => r.when).filter(Boolean).sort()[0] ?? undefined } : {}) };
+            ...(w.length ? { waitingApps: [...new Set(w.flatMap((r) => r.apps))], waitingWhen: w.map((r) => r.when).filter(Boolean).sort()[0] ?? undefined } : {}),
+            waitingApprovals: w.map((r) => ({
+            reviewId: r.id, approvalKey: reviewApprovalKey(r), when: r.when,
+            destinations: r.payload.posts.map((p) => ({ app: p.app, label: p.accountName || p.account || r.senderName || r.agent })),
+          })) };
         });
     }
     case "projectStage": {

@@ -252,9 +252,17 @@ export class SenderStore {
   /** The key, for sending only. Never returned to the screen or agents. */
   async key(id: string): Promise<string> {
     const enc = (await this.readSecrets())[id];
+    return this.decryptKey(enc);
+  }
+  private decryptKey(enc?: string): string {
     if (!enc) return "";
     if (!this.vault.available()) throw new Error("The Mac keychain isn't available, so the key can't be read.");
     return this.vault.decrypt(Buffer.from(enc, "base64"));
+  }
+  /** Bind a custom destination to the saved endpoint and credentials without putting either in the queue. */
+  async destination(sender: Sender) {
+    const encrypted = sender.authKind === "none" ? "" : (await this.readSecrets())[sender.id] ?? "";
+    return { version: fingerprint(sender, encrypted), key: () => this.decryptKey(encrypted) };
   }
   /** Sends the dry run. A pass is remembered for 10 minutes for exactly this address, sign-in and key. */
   async test(raw: unknown, newKey?: string): Promise<SendResult & { sample: string; found?: Found }> {
