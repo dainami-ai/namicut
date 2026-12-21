@@ -18,33 +18,8 @@ function patch(file, changes) {
   new Function(text);
   fs.writeFileSync(file,text);
 }
-// Left is the camera file. Right flashes when the actual incoming test tone is present.
-// A single-clock control distinguishes independent fake-device pacing from recorder drift.
-patch("dist/windows-media.cjs",[
-  ['let segment = 0', 'let probeMeter, probeSamples, previousFlash = false, previousTone = false; let segment = 0'],
-  ['const values = new Float32Array(meter.fftSize);', 'const values = new Float32Array(meter.fftSize); probeMeter = meter; probeSamples = new Float32Array(meter.fftSize);'],
-  ['0, 0, canvas.width, canvas.height);', `0, 0, canvas.width, canvas.height);
-    if(role==="camera" && !options.preview && probeMeter){
-      const flash=ctx.getImageData(1,1,1,1).data[0]>140;
-      probeMeter.getFloatTimeDomainData(probeSamples);
-      const tone=probeSamples.some(s=>Math.abs(s)>0.09);
-      if (recorders.length && ((flash&&!previousFlash)||(tone&&!previousTone)))
-        console.log("QA input "+JSON.stringify([segment,Math.round((clock()-started)/1000),flash&&!previousFlash,tone&&!previousTone]));
-      previousTone=tone;
-      previousFlash=flash;
-      ctx.save();
-      ctx.resetTransform();
-      ctx.fillStyle=tone?"white":"black";
-      ctx.fillRect(canvas.width/2,0,canvas.width/2,canvas.height);
-      ctx.restore();
-    }`],
-]);
 patch("scripts/test-desktop.cjs",[
-  ['require("../dist/main.cjs");',`app.on("web-contents-created",(_,web)=>web.on("console-message",(event,level,message)=>{
-    const line=event.message || message;
-    if(typeof line==="string"&&line.startsWith("QA input "))console.log(line);
-  }));require("../dist/main.cjs");`],
- ['["window", "camera"]','["camera"]'],
+ ['["window", "camera"]','["window", "display", "crop", "camera"]'],
  ['phase === "window");','phase !== "camera");'],
  ['exercisePhase(phase, 90000)','exercisePhase(phase, 170000)'],
  ['app.commandLine.appendSwitch("use-fake-device-for-media-stream");',`{
@@ -83,9 +58,6 @@ patch("scripts/test-windows-recording.cjs",[
 ]);
 async function measure(take,ffmpeg,run,path,assert){
   const decode=async (file,args)=>(await run(ffmpeg,["-v","error","-i",path.join(take,file),...args,"-"],{encoding:"buffer",maxBuffer:8000000,windowsHide:true})).stdout;
-  const half=async x=>decode("camera.mov",["-vf","fps=30,crop=iw/2:ih:"+x+":0,scale=1:1","-pix_fmt","gray","-f","rawvideo"]);
-  const video=await half("iw/2"), independent=await half("0");
-  const audio=await decode("microphone.m4a",["-ac","1","-ar","16000","-f","s16le"]);
   const onsets=(n,rate,lit)=>{
     let previous=true;const markers=[];
     for(let i=0;i<n;i++){
@@ -95,15 +67,19 @@ async function measure(take,ffmpeg,run,path,assert){
     }
     return markers;
   };
+  for (const segment of [0,1,"final"]){
+  const video=await decode(segment==="final"?"camera.mov":"camera-"+segment+".webm",["-vf","fps=30,scale=1:1","-pix_fmt","gray","-f","rawvideo"]);
+  const audio=await decode(segment==="final"?"microphone.m4a":"microphone-"+segment+".webm",["-ac","1","-ar","16000","-f","s16le"]);
   const flashes=onsets(video.length,30,i=>video[i]>140);
   const tones=onsets(Math.floor(audio.length/160),200,i=>{
     for(let j=0;j<80;j++)if(Math.abs(audio.readInt16LE(160*i+2*j))>3000)return true;
     return false;
   });
-  const original=onsets(independent.length,30,i=>independent[i]>140);
-  console.log("Cue lists (s)",JSON.stringify({independentCamera:original,control:flashes,tones}));
+  console.log("Cue lists (s)",JSON.stringify({segment,flashes,tones,firstFrame:video[0],duration:[video.length/30,audio.length/32000]}));
+  if (segment!=="final")continue;
   const offsets=flashes.map(f=>Math.round(1000*(tones.reduce((a,b)=>Math.abs(b-f)<Math.abs(a-f)?b:a,Infinity)-f)));
-  console.log("Single-clock control cue count",flashes.length,tones.length,"tone minus flash ms",JSON.stringify(offsets));
+  console.log("Generated input cue count",flashes.length,tones.length,"tone minus flash ms",JSON.stringify(offsets));
   assert.ok(flashes.length>=12 && tones.length>=12,"Missing generated cues");
   assert.ok(offsets.every(t=>Math.abs(t)<150),"Investigate cue spread, including fake device initialization");
+}
 }
