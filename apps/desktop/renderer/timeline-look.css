@@ -19,9 +19,17 @@
 .editor-theme .timeline .track[data-lane="sound"] .timeline-clip { background: var(--timeline-sound); color: var(--timeline-sound-ink); }
 .editor-theme .timeline .track[data-lane="caption"] .timeline-clip { background: var(--timeline-caption); color: var(--timeline-caption-ink); }
 
+/* Match the icon and text columns of the lanes below. */
+.editor-theme .timeline .timeline-group-header button.timeline-group-toggle { justify-content: flex-start; padding-inline: 2px; }
+.editor-theme .timeline .timeline-group-toggle > svg { flex-basis: 14px; }
+.editor-theme .timeline .timeline-group-toggle .group-chevron { margin-left: auto; }
+
 /* Picture clips: thumbnails use the full height. */
 .editor-theme .timeline .track[data-lane] .clip-filmstrip,
 .editor-theme .timeline .track[data-lane] .clip-preview-error { top: 0; bottom: 0; height: 100%; }
+
+.editor-theme .timeline .track[data-lane] .with-waveform .clip-filmstrip { opacity: 0.2; }
+.editor-theme .timeline .track[data-lane] .with-waveform .clip-preview-error { display: none; }
 
 /* Speech clips: the full waveform; the word line (when shown) sits on top of it. */
 .editor-theme .timeline .track[data-lane] .timeline-clip .real-waveform { top: 2px !important; bottom: auto !important; height: calc(100% - 4px) !important; opacity: 1 !important; }

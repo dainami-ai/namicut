@@ -20,7 +20,7 @@ import {
   fitTimelineZoom,
   visibleRulerTicks,
 } from "./timeline-viewport";
-import { recordingAudio, packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
+import { layoutDisplayEnd, recordingAudio, packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
 import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
@@ -334,8 +334,8 @@ function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onCho
       <div className="track-label">
         <button className="timeline-group-toggle" aria-expanded={!collapsed} aria-controls={`timeline-group-${id}`}
           aria-label={`${collapsed ? "Expand" : "Collapse"} ${name}`} onClick={onToggle}>
+          <Icon name={icon} size={14}/><span className="group-name">{name}</span>
           <span className="group-chevron"><Icon name="chevron" size={12}/></span>
-          <Icon name={icon} size={16}/><span className="group-name">{name}</span>
         </button>
       </div>
       {markers}
@@ -908,6 +908,7 @@ function App() {
     if (narrow) { setDrawer(true); setNarrowTranscript(false); }
   }
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
+  const layoutLaneEnd = useMemo(() => p ? layoutDisplayEnd(p, total) : 0, [p, total]);
   const glideMarks = useMemo(() => (p ? glideStarts(p, total) : []), [p, total]);
   /** A layout segment whose start or end carries a glide chip keeps its label clear of the chip. */
   const chipSides = (start: number, end: number) =>
@@ -3385,7 +3386,7 @@ function App() {
                   </button>
                 </div>
                 {p &&
-                  layoutGaps(p, total).map((g) => (
+                  layoutGaps(p, layoutLaneEnd).map((g) => (
                     <DefaultLayoutClip key={g.start} range={rippleRange(g)} zoom={zoom} fps={p.canvas.fps} chips={chipSides(g.start, g.start + g.duration)}
                       label={p.layoutStyle?.auto ? autoLabel(p, g.start) : "Default layout"}
                       cutMode={timelineTool === "blade"} disabled={busy}
@@ -4101,7 +4102,7 @@ function TimelineClipBody({
   const clipLeftPx = seconds(startTime) * zoom;
   const clipWidthPx = Math.max(8, seconds(len) * zoom);
   const sound = soundClip && soundAsset;
-  const showFilm = asset && asset.kind !== "audio" && !sound && clip.sourceStream !== "audio";
+  const showFilm = asset && asset.kind !== "audio" && clip.sourceStream !== "audio";
   const name = displayName || clip.name;
   const audioStart = soundClip ? soundClip.in + Math.round((preview.start - soundClip.start) * (soundClip.speed ?? 1)) : 0;
   const waveStart = soundClip?.id === clip.id ? preview.in : audioStart;
@@ -4111,7 +4112,7 @@ function TimelineClipBody({
   const audioOnly = asset?.kind === "audio" || clip.sourceStream === "audio";
   return (
     <div
-      className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound && audioOnly ? "has-namebar" : ""} ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
+      className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${sound && showFilm ? "with-waveform" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound && audioOnly ? "has-namebar" : ""} ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
       style={{
         left: 144 + clipLeftPx,
         width: clipWidthPx,
@@ -4153,6 +4154,7 @@ function TimelineClipBody({
         />
       )}
       <span className="trim left" onMouseDown={(e) => start(e, "left")} />
+      {showFilm && <ClipFilmstrip asset={asset} width={clipWidthPx} offset={(scrollLeft ?? 0) - clipLeftPx} viewport={viewportWidth ?? 1440} start={preview.in} zoom={zoom} rate={clip.speed ?? 1}/>}
       {sound && soundClip && (
         <Waveform
           key={JSON.stringify([sound.id,sound.path,sound.linked?.hash])}
@@ -4167,7 +4169,6 @@ function TimelineClipBody({
           viewportWidth={viewportWidth}
         />
       )}
-      {showFilm && <ClipFilmstrip asset={asset} width={clipWidthPx} offset={(scrollLeft ?? 0) - clipLeftPx} viewport={viewportWidth ?? 1440} start={preview.in} zoom={zoom} rate={clip.speed ?? 1}/>}
       {!!wordBlocks.length && <div className="timeline-word-strip" aria-label="Timed transcript">
         {wordBlocks.map(block => <button key={block.words[0].key}
           className={block.words.some(w => selectedWords.includes(w.key)) ? "chosen" : ""}

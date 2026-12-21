@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { packTimelineRows, timelineWordIndex, timelineWordBlocks } from "../apps/desktop/renderer/timeline-view";
+import { layoutDisplayEnd, recordingAudio, packTimelineRows, timelineWordIndex, timelineWordBlocks } from "../apps/desktop/renderer/timeline-view";
 import { createProject, type Project } from "../packages/project-core/index";
 
 test("overlapping clips use separate view rows, adjacent clips reuse rows without mutations", () => {
@@ -32,4 +32,23 @@ test("timeline word strips use occurrence timing through trims and speed, includ
   assert.equal(blocks[0].start,4_000_000);assert.equal(blocks[0].end,4_750_000);
   assert.equal(timelineWordBlocks(words,300).length,2);
   assert.equal(words[0].text,"hello");
+});
+
+test("sub-frame voice padding keeps the final waveform and creates no empty layout", () => {
+  const p = createProject();
+  p.canvas.fps = 25;
+  const picture = { id: "picture", trackId: "video", assetId: "v", linkId: "pair", start: 43300000, duration: 2020000 };
+  const voice = { ...picture, id: "voice", trackId: "audio", assetId: "a", duration: 2024396 };
+  p.clips = [picture, voice] as Project["clips"];
+  p.assets = [{ id: "v", kind: "video", hasAudio: false }, { id: "a", kind: "audio", hasAudio: true }] as Project["assets"];
+  assert.equal(recordingAudio(p).byPicture.get("picture")?.id, "voice");
+  assert.equal(layoutDisplayEnd(p, 45324396), 45320000);
+  assert.equal(voice.duration, 2024396);
+  // An actual extra picture or an editable audio tail must remain visible.
+  p.clips.push({ ...p.clips[0], id: "end", start: 45320000, duration: 4396, linkId: null });
+  assert.equal(layoutDisplayEnd(p, 45324396), 45324396);
+  p.clips.pop();
+  voice.duration = picture.duration + 40000;
+  assert.equal(recordingAudio(p).folded.has("voice"), false);
+  assert.equal(layoutDisplayEnd(p, 45360000), 45360000);
 });
