@@ -28,6 +28,7 @@ import { PassEditor, useReviewVoice } from "./review-voice";
 import { Glyph, PassOverlay } from "./review-live";
 import {
   mergePassNotes,
+  passStorageError,
   reviewBackup,
   restoreReviewPass,
   queuedDraftReady,
@@ -213,13 +214,14 @@ export function ReviewWorkspace({
   function backUpPass(value: Pass | null) {
     try {
       passBackup.write(value);
+      return true;
     } catch {
-      setError(
-        "Cannot back up this pass. Keep the editor open until you save.",
-      );
+      return false;
     }
   }
-  useEffect(() => backUpPass(pass), [pass, passBackup]);
+  useEffect(() => {
+    if (!backUpPass(pass)) setError(pass ? passStorageError : "Could not clear the local review backup.");
+  }, [pass, passBackup]);
   useLayoutEffect(() => {
     if (!voice.busy || !pass || !enabled) return;
     const body = panel.current?.querySelector(".review-body");
@@ -701,7 +703,7 @@ export function ReviewWorkspace({
           setPass(remaining);
           // Persist IDs before writing and checkpoint each committed batch
           // synchronously, including when the panel is hidden.
-          backUpPass(remaining);
+          return backUpPass(remaining);
         },
       );
       setDone(false);

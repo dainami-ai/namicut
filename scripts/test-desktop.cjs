@@ -126,7 +126,13 @@ async function exercise(win) {
     await click('[aria-label="Open Portable edit"]');
     await click(".project-view-tabs button:nth-child(2)");
     await waitFor('document.querySelector(".timeline-viewport")?.offsetWidth');
-    assert.equal((await call("state")).project.id, project.id);
+    const current = await call("state");
+    assert.equal(current.project.id, project.id);
+    const frame = await call("reviewCapture", { projectId: project.id, revision: project.revision, time: 0 });
+    assert.equal(frame.renderer, "composed");
+    assert.deepEqual([frame.width, frame.height], [320, 180]);
+    assert.match(current.capabilities.review.quality, /user.*export engine.*1600/i);
+    assert.doesNotMatch(current.capabilities.review.quality, /displayed resolution/i);
     const result = await call("export", { revision: project.revision, filename: "example.mp4" });
     assert.equal(result.delivery.exports[0].path, "exports/example.mp4");
     const probe = JSON.parse(execFileSync(ffprobe,

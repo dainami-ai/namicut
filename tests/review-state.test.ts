@@ -454,6 +454,91 @@ test("queued feedback waits for both the voice and the frame, in either order", 
   assert.equal(queuedDraftReady({ ...captured, text: " " }, false), false);
 });
 
+test("a mid-word pin belongs to the new instruction even if the prior one was pinned", () => {
+  const words = [
+    { start: 1.02, end: 1.41, text: "Lift." },
+    { start: 1.86, end: 2.34, text: "Darken." },
+    { start: 2.74, end: 3.15, text: "Crop." },
+  ];
+  const samples = words.map(w => ({ seconds: w.start, time: w.start * 1e6 }));
+  const pins = [
+    { id: "first", seconds: 0.85, time: 850000, point: { x: 0.3, y: 0.4 } },
+    { id: "second", seconds: 2.09, time: 2090000, point: { x: 0.7, y: 0.4 } },
+  ];
+  const { notes, pending } = liveTranscript(words, samples, pins, 3.5);
+  assert.deepEqual(notes.map(n => [n.id, n.text, n.time]), [
+    ["first", "Lift.", 850000],
+    ["second", "Darken.", 2090000],
+    [undefined, "Crop.", 2740000],
+  ]);
+  assert.deepEqual(pending, []);
+});
+
+test("a failed ID backup stops a pass before writing and a retry survives an interrupted save", async () => {
+  const pass = { revision: 1, notes: [{ text: "Crop.", time: 100 }] };
+  let stored = JSON.stringify(pass);
+  let full = true;
+  const storage = () => ({
+    getItem: () => stored,
+    setItem: (_: string, text: string) => {
+      if (full) throw new Error("quota");
+      stored = text;
+    },
+    removeItem: () => assert.fail("simulated interruption occurs before cleanup"),
+  });
+  const saved: { id: string }[] = [];
+  const load = () => reviewBackup("pass", data => restoreReviewPass(data, saved), storage);
+  const backup = load();
+  const attempt = () => savePassBatches(pass, () => "voice", async batch => {
+    saved.push(...batch);
+    throw new Error("interrupted after commit");
+  }, value => {
+    try {
+      backup.write(value);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  await assert.rejects(attempt(), /storage/i);
+  assert.equal(saved.length, 0);
+  assert.deepEqual(load().value, pass);
+  full = false;
+  await assert.rejects(attempt(), /interrupted after commit/);
+  assert.equal(saved.length, 1);
+  assert.equal(load().value, null);
+});
+
+test("storage filling between batches leaves only uncommitted notes on reload", async () => {
+  const pass = {
+    revision: 2,
+    notes: Array.from({ length: 101 }, (_, time) => ({ text: String(time), time })),
+  };
+  const saved: { id: string }[] = [];
+  let stored = "";
+  let serial = 0;
+  await assert.rejects(
+    savePassBatches(
+      pass,
+      () => "voice-" + ++serial,
+      async batch => {
+        saved.push(...batch);
+        return 3;
+      },
+      value => {
+        if (saved.length) return false;
+        stored = JSON.stringify(value);
+        return true;
+      },
+    ),
+    /storage/i,
+  );
+  assert.equal(saved.length, 100);
+  assert.deepEqual(restoreReviewPass(JSON.parse(stored), saved).value?.notes, [
+    { ...pass.notes[100], id: "voice-101" },
+  ]);
+});
+
 test("a mixed pass saves in revision order and retry only sends the unsaved remainder", async () => {
   const pass: Pass = {
     revision: 7,
@@ -480,8 +565,12 @@ test("a mixed pass saves in revision order and retry only sends the unsaved rema
     }
     return revision + 1;
   };
+  const checkpoint = (value: Pass | null) => {
+    checkpoints.push(value);
+    return true;
+  };
   await assert.rejects(
-    savePassBatches(pass, makeId, commit, (p) => checkpoints.push(p)),
+    savePassBatches(pass, makeId, commit, checkpoint),
     /write failed/,
   );
   const remaining = checkpoints.at(-1)!;
@@ -494,7 +583,7 @@ test("a mixed pass saves in revision order and retry only sends the unsaved rema
     Array.from(saved, (id) => ({ id })),
   );
   assert.deepEqual(restored?.notes, remaining.notes);
-  await savePassBatches(remaining, makeId, commit, (p) => checkpoints.push(p));
+  await savePassBatches(remaining, makeId, commit, checkpoint);
   assert.deepEqual(calls, [
     [7, 100],
     [8, 100],
@@ -527,7 +616,10 @@ test("an unrelated edit between batches requires a new time check", async () => 
       pass,
       () => assert.fail(),
       async () => 4,
-      (p) => snapshots.push(p),
+      (p) => {
+        snapshots.push(p);
+        return true;
+      },
     ),
     /Project changed/,
   );
