@@ -1,6 +1,6 @@
 import { ticks, uid, type Project, type Take } from "../../packages/project-core/index";
 import { alignExistingWords, type AlignedWord } from "../../packages/project-core/word-alignment";
-import { noSpeech } from "../../packages/project-core/speech-policy";
+import { noSpeech, speechFailure } from "../../packages/project-core/speech-policy";
 import type { SpeechAnalysis } from "../../packages/project-core/speech";
 import type { ProjectStore } from "../../packages/project-core/store";
 
@@ -18,6 +18,8 @@ export type TranscriptionQueueSnapshot = {
   active: TranscriptionJobState | null;
   queued: { projectId: string; assetId: string; name: string }[];
   errors: Record<string, string>;
+  /** One app-wide line when the speech tools themselves fail. */
+  problem?: string;
 };
 
 export type QueueDeps = {
@@ -107,11 +109,16 @@ export class TranscriptionQueue {
   private queue: QueueItem[] = [];
   private active: (QueueItem & { message: string; percent: number; aborted: boolean }) | null = null;
   private errors = new Map<string, string>();
+  /** Set while the speech tools are broken; jobs stopped by it are kept in `held`. */
+  private problem?: string;
+  private held = new Set<string>();
   private pumping = false;
   private controller?: AbortController;
   restoreErrors(projectId: string, errors: Record<string,string>) {
     for (const [id, message] of Object.entries(errors)) {
-      if (typeof message === "string") this.errors.set(this.errKey(projectId,id),message);
+      if (typeof message !== "string") continue;
+      const failure = speechFailure(new Error(message));
+      if (!failure.app) this.errors.set(this.errKey(projectId,id),failure.text);
     }
   }
 
@@ -142,7 +149,7 @@ export class TranscriptionQueue {
     const queued = this.queue
       .filter((item) => !projectId || item.projectId === projectId)
       .map(({ projectId: pid, assetId, name }) => ({ projectId: pid, assetId, name }));
-    return { active, queued, errors };
+    return { active, queued, errors, ...(this.problem ? { problem: this.problem } : {}) };
   }
 
   private listeners = new Set<() => void>();
@@ -156,6 +163,7 @@ export class TranscriptionQueue {
         if (queued.some(item => item.assetId === assetId)) return;
         this.listeners.delete(check);
         if (errors[assetId]) reject(Error(errors[assetId]));
+        else if (this.problem && this.held.has(this.errKey(projectId, assetId))) reject(Error(this.problem));
         else resolve();
       };
       this.listeners.add(check);
@@ -188,7 +196,7 @@ export class TranscriptionQueue {
       .filter((a): a is NonNullable<typeof a> => !!a && !!a.hasAudio)
       .filter((a) => (!opts.onlyMissing || (!transcribed.has(a.id) && !noSpeech(a))));
 
-    if (!eligible.length) {
+    if (!eligible.length || (opts.auto && this.problem)) {
       return { queued: 0, snapshot: this.status(projectId) };
     }
 
@@ -202,6 +210,11 @@ export class TranscriptionQueue {
     }
 
     let added = 0;
+    if (this.problem) {
+      this.problem = undefined;
+      this.held.clear();
+      this.broadcast(projectId);
+    }
     for (const asset of eligible) {
       this.errors.delete(this.errKey(projectId, asset.id));
       const alreadyActive =
@@ -344,8 +357,16 @@ export class TranscriptionQueue {
           if (!current.aborted) this.errors.delete(this.errKey(current.projectId, current.assetId));
         } catch (err) {
           if (!current.aborted && !/cancelled/i.test(String(err))) {
-            const msg = (err instanceof Error ? err.message : String(err)).replace(/^Error:\s*/, "");
-            this.errors.set(this.errKey(current.projectId, current.assetId), msg);
+            console.warn("Transcription failed:", current.name, err);
+            const failure = speechFailure(err);
+            if (failure.app) {
+              // Every other job would fail the same way: stop them and say it once.
+              this.problem = failure.text;
+              for (const item of [current, ...this.queue]) this.held.add(this.errKey(item.projectId, item.assetId));
+              const stopped = new Set(this.queue.map((item) => item.projectId));
+              this.queue = [];
+              for (const id of stopped) if (id !== current.projectId) this.broadcast(id);
+            } else this.errors.set(this.errKey(current.projectId, current.assetId), failure.text);
           }
         } finally {
           const finishedProjectId = current.projectId;

@@ -1,0 +1,74 @@
+import { createHash } from "node:crypto";
+import type { Asset, Project } from "./index";
+
+/**
+ * Make cut-out: a job that writes a see-through copy of a whole source (the person kept, the rest clear) with a
+ * free person model, once per source. The engine never runs the model: the file is used as a mask file (masks.ts)
+ * or placed like any clip. Pure helpers here; the job runs in apps/desktop/cutout-service.ts.
+ */
+
+/** U²-Net human segmentation (Apache-2.0), the model `npx hyperframes remove-background` uses. Fetched on first use. */
+export const CUTOUT_MODEL = {
+  name: "u2net_human_seg.onnx",
+  url: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net_human_seg.onnx",
+  bytes: 175_997_641,
+  sha256: "01eb6a29a5c4d8edb30b56adad9bb3a2a0535338e480724a213e0acfd2d1c73c",
+  inputSize: 320,
+  mean: [0.485, 0.456, 0.406],
+  std: [0.229, 0.224, 0.225],
+} as const;
+
+export type CutoutJob = {
+  fast?: boolean;
+  projectId: string;
+  assetId: string;
+  progress: number;
+  state: "queued" | "running" | "ready" | "failed";
+  /** The cut-out's asset once ready. */
+  resultId?: string;
+  error?: string;
+};
+
+/** "<name> · cut-out.webm" (the source's extension dropped). */
+export function cutoutName(sourceName: string) {
+  const dot = sourceName.lastIndexOf(".");
+  return `${dot > 0 ? sourceName.slice(0, dot) : sourceName} · cut-out.webm`;
+}
+/** Identity of a source file's content as the job saw it: a changed file gives a new key (and a new cut-out). */
+export function sourceKey(asset: Pick<Asset, "id" | "duration">, file: { size: number; mtimeMs: number }) {
+  return createHash("sha256").update(`${asset.id}\n${asset.duration}\n${file.size}\n${Math.round(file.mtimeMs)}`).digest("hex").slice(0, 12);
+}
+/** Where the cut-out of a source with key `key` lives in the project folder. */
+export const cutoutPath = (asset: Pick<Asset, "name">, key: string) => `media/cut-outs/${key}/${cutoutName(asset.name)}`;
+/** The cut-out already made for this source content, if any (the cache). */
+export const cachedCutout = (p: Project, asset: Pick<Asset, "name">, key: string) => p.assets.find((a) => a.path === cutoutPath(asset, key));
+
+const rate = (r?: string) => {
+  const [n, d] = String(r || "0/1").split("/").map(Number);
+  return d ? n / d : n || 0;
+};
+/**
+ * Frames the job reads: the whole source at its own rate. A variable-rate source (screen and camera .mov
+ * recordings) is read as a constant-rate copy at its average rate, so every output frame sits on one clock.
+ */
+export function framePlan(stream: { r_frame_rate?: string; avg_frame_rate?: string; duration?: string | number; nb_frames?: string | number }, durationUs: number) {
+  const r = rate(stream.r_frame_rate), avg = rate(stream.avg_frame_rate) || r;
+  const vfr = !!r && !!avg && Math.abs(r - avg) / avg > 0.01;
+  const fps = vfr ? avg : r || avg || 30;
+  // A rate the encoder accepts exactly: common NTSC rates stay fractions.
+  const exact = [24000 / 1001, 30000 / 1001, 60000 / 1001].find((x) => Math.abs(x - fps) < 0.005);
+  const fraction = exact ? `${Math.round(exact * 1001)}/1001` : String(Math.round(fps * 1000) / 1000);
+  return { fps: exact ?? Math.round(fps * 1000) / 1000, rate: fraction, frames: Math.max(1, Math.round((durationUs / 1e6) * (exact ?? fps))), cfr: vfr };
+}
+/** Working size: the source size, the long side at most 1920 px, even numbers (VP9 4:2:0). */
+export function workingSize(width = 1920, height = 1080) {
+  const s = Math.min(1, 1920 / Math.max(width, height));
+  return { width: Math.max(2, Math.round((width * s) / 2) * 2), height: Math.max(2, Math.round((height * s) / 2) * 2) };
+}
+/** FFmpeg output options: VP9 with alpha, tagged BT.709 so preview and export read the colours the same way. */
+export const CUTOUT_ENCODE = [
+  "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-b:v", "0", "-crf", "32",
+  "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
+  "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+  "-metadata:s:v:0", "alpha_mode=1",
+];

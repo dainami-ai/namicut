@@ -1,9 +1,11 @@
 // Also included by the full suite. Keep these tests independent of native helpers and media tools.
 import "./editor-layout.test";
+import "./review-state.test";
 import "./timeline-view.test";
 import "./timeline-zoom.test";
 import "./playback-clock.test";
 import "./playback-transport.test";
+import "./view-time.test";
 import "./frame-step.test";
 import "./player-engine.test";
 import "./time-stretch.test";
@@ -13,6 +15,8 @@ import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
 import "./check-ui.test";
+import "./speech-sources.test";
+import "./transcript-dropdown.test";
 import "./home-calm.test";
 import "./stages-board.test";
 import "./posting.test";
@@ -21,6 +25,9 @@ import "./post-manage.test";
 import "./many-accounts.test";
 import "./lane-order.test";
 import "./compositor-alpha.test";
+import "./timeline-look.test";
+import "./effects.test";
+import "./looks.test";
 
 import test from "node:test";
 import { createRequire } from "node:module";
@@ -86,3 +93,4 @@ test("failed Windows tool replacement restores the previous tools and allows a r
     await rm(root, { recursive: true, force: true });
   }
 });
+import "./cutout.test";

@@ -2,6 +2,7 @@ import { withCompositionAudio } from "./composition-media";
 import { fadeDurations, type ResolvedAudioClip } from "./audio-envelope";
 import { duration, type Clip, type Project } from "./index";
 import { evaluatedClip } from "./layouts";
+import { maskFileOf } from "./effects";
 import { layerFrame } from "../../apps/desktop/renderer/layer-paint";
 import type { AudioRunModel, PlaybackModel, PlaybackSource, VideoRun } from "../../apps/desktop/renderer/engine/contract";
 
@@ -39,18 +40,21 @@ export function playbackModel(project: Project, sourceUrl: SourceUrl): PlaybackM
     if (layers.length > 1) layered.set(track.id, layers.length - 1);
     layers.forEach((layer, depth) => {
     const laneId = subLane(track.id, depth);
-    let last: VideoRun | undefined;
+    let last: VideoRun | undefined, lastMask: VideoRun | undefined;
     for (const seg of layer) {
-      if (!seg.clip.assetId || !videoAssets.has(seg.clip.assetId)) { last = undefined; continue; }
-      const original = seg.clip, speed = original.speed ?? 1;
+      if (!seg.clip.assetId || !videoAssets.has(seg.clip.assetId)) { last = lastMask = undefined; continue; }
+      const original = seg.clip, speed = original.speed ?? 1, mask = maskFileOf(original);
       const c = { ...original, start: seg.start, duration: seg.end - seg.start, in: original.in + Math.round((seg.start - original.start) * speed) };
       // Same rule as visualRunKeys: a split of one file that carries on where the last one stopped is one run.
       const continues = !!last && last.sourceId === c.assetId && last.speed === speed && last.end === c.start &&
-        Math.abs(last.in + Math.round((last.end - last.start) * speed) - c.in) <= 1;
-      if (continues) { last!.end = c.start + c.duration; continue; }
+        Math.abs(last.in + Math.round((last.end - last.start) * speed) - c.in) <= 1 && lastMask?.sourceId === mask;
+      if (continues) { last!.end = c.start + c.duration; if (lastMask) lastMask.end = last!.end; continue; }
       if (!source(c.assetId!)) continue;
       last = { id: depth ? `${c.id}~${depth}` : c.id, laneId, sourceId: c.assetId!, start: c.start, end: c.start + c.duration, in: c.in, speed };
       videoRuns.push(last);
+      // A mask file covers the whole source on the same clock: it plays on the lane's mask lane at the same source time.
+      lastMask = mask && videoAssets.has(mask) && source(mask) ? { ...last, id: last.id + "#mask", laneId: laneId + "#mask", sourceId: mask } : undefined;
+      if (lastMask) videoRuns.push(lastMask);
     }
     });
   }
@@ -90,6 +94,7 @@ export function laneDepth(laneId: string) {
 
 /** Clips the compositor draws: videos (not their sound-only halves) and images. */
 export function canvasClip(project: Project, clip: Clip) {
+  if (clip.adjust) return true;
   if (clip.motionId || !clip.assetId || clip.sourceStream === "audio") return false;
   const kind = project.assets.find((a) => a.id === clip.assetId)?.kind;
   return kind === "video" || kind === "image";
@@ -117,7 +122,7 @@ export function coversPicture(project: Project, clip: Clip, from: number, to: nu
   const covers = (t: number) => {
     const c = evaluatedClip(project, clip, t);
     const g = layerFrame({ clip: c, time: t, hidden: c.layoutVisible === false, warm: false }, asset, project.canvas);
-    if (g.opacity < 0.999 || g.circle || g.radius > 0 || g.clip || g.chrome) return false;
+    if (g.opacity < 0.999 || g.circle || g.radius > 0 || g.clip || g.chrome || c.masks?.length) return false;
     // The picture shown: the cropped part of the fitted (and punched-in) source, inside the content box.
     const crop = g.base.crop,
       x0 = Math.max(g.content.x, g.image.x + crop.x * g.image.width), y0 = Math.max(g.content.y, g.image.y + crop.y * g.image.height),
@@ -165,7 +170,7 @@ export function playbackBands(project: Project): string[][] {
   for (const track of project.tracks) {
     if (track.hidden) continue;
     const clips = project.clips.filter((c: Clip) => c.trackId === track.id);
-    const media = clips.some((c) => !c.motionId && c.assetId && c.sourceStream !== "audio" && (kinds.get(c.assetId) === "video" || kinds.get(c.assetId) === "image"));
+    const media = clips.some((c) => c.adjust || !c.motionId && c.assetId && c.sourceStream !== "audio" && (kinds.get(c.assetId) === "video" || kinds.get(c.assetId) === "image"));
     const graphics = clips.some((c) => c.motionId);
     if (media) bands.at(-1)!.push(track.id);
     if (graphics && (bands.at(-1)!.length || bands.length === 1)) bands.push([]);
@@ -221,4 +226,27 @@ export function runAt(runs: VideoRun[], time: number) {
 }
 export function sourceTime(run: { start: number; in: number; speed: number }, time: number) {
   return run.in + Math.round((time - run.start) * run.speed);
+}
+
+/** DOM graphics split WebGL into separate canvases, even between two graphics on the same lane.
+ * Only those adjustment spans need the export compositor in the editor. */
+export function compositeSpans(p: Project) {
+  if (!p.clips.some(c => c.adjust)) return [];
+  const visible = new Set(p.tracks.filter(t => !t.hidden).map(t => t.id));
+  const bands = playbackBands(p);
+  const ranges = p.clips.filter(c => c.adjust && visible.has(c.trackId) &&
+    (bands.slice(1).some(b => b.includes(c.trackId)) ||
+     p.clips.some(g => g.motionId && g.trackId === c.trackId && p.clips.indexOf(g) < p.clips.indexOf(c) &&
+       g.start < c.start + c.duration && g.start + g.duration > c.start)))
+    .map(c => ({ start: c.start, end: c.start + c.duration })).sort((a, b) => a.start - b.start);
+  const merged: typeof ranges = [];
+  for (const span of ranges) {
+    const prev = merged.at(-1);
+    if (prev && prev.end >= span.start) prev.end = Math.max(prev.end, span.end);
+    else merged.push(span);
+  }
+  const spans: typeof ranges = [];
+  for (const r of merged) for (let start = r.start; start < r.end; start += 6_000_000)
+    spans.push({ start, end: Math.min(start + 6_000_000, r.end) });
+  return spans;
 }

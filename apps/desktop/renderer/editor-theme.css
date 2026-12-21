@@ -249,7 +249,6 @@
 .editor-theme .group-chevron { flex: 0 0 12px; display: flex; align-items: center; justify-content: center; }
 .editor-theme .timeline-group-toggle[aria-expanded="true"] .group-chevron { transform: rotate(90deg); }
 .editor-theme .group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.editor-theme .group-count { margin-left: auto; font-size: 10px; color: var(--gray-24); font-variant-numeric: tabular-nums; }
 .editor-theme .group-overview { position: absolute; inset: 0 0 0 144px; overflow: hidden; }
 .editor-theme button.group-mark { position: absolute; top: 11px; height: 12px; min-height: 0; min-width: 0; padding: 0; border: 0; border-radius: 3px; background: var(--mark-color, var(--timeline-video)); }
 .editor-theme button.group-mark.mark-motion { --mark-color: color-mix(in oklab, var(--accent) 80%, var(--gray-20)); top: 20px; height: 6px; }
@@ -263,11 +262,6 @@
 .editor-theme .timeline-layout-scroll .timeline-clip { background: var(--timeline-layout); color: #f1f6ff; border: 0; height: 26px !important; }
 .editor-theme .timeline-layout-scroll .timeline-clip.selected { background: #44739f; color: #fff; outline: 2px solid #fff0db; }
 .editor-theme .timeline-layout-scroll .layout-gap { background: var(--timeline-layout); border: 1px solid #527fa7; color: #f1f6ff; top: 8px; height: 26px; }
-.editor-theme .timeline-compact .track { height: 46px; }
-.editor-theme .timeline-compact .track.track-motion { height: 38px; }
-.editor-theme .timeline-compact .track.track-audio { height: 44px; }
-.editor-theme .timeline-compact .track.track-with-words { height: 72px; }
-.editor-theme .timeline-compact .timeline-clip.has-word-strip .real-waveform { height: 23px !important; }
 .editor-theme .transcript-popover:not(.transcript-sources) > summary::after {
   content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
   transform: rotate(45deg); flex: 0 0 6px; margin: -3px 2px 0 3px;
@@ -278,7 +272,6 @@
 .editor-theme .timeline .ruler { position: sticky; top: 0; z-index: 8; }
 .editor-theme .timeline .playhead { z-index: 9; }
 .editor-theme .timeline .timeline-clip:focus-visible { outline: 2px solid #ef6461; outline-offset: -2px; }
-.editor-theme .timeline-compact .timeline-clip:not(.has-word-strip) .real-waveform { height: 14px !important; }
 .editor-theme .timeline-layout-scroll .timeline-clip > span:not(.trim) { align-self: center; margin-top: 0; }
 /* The source menu opens inward from the right-hand panel, never offscreen. */
 .editor-theme .transcript-sources .transcript-popover-body { left: auto; right: 0; }
@@ -326,9 +319,6 @@
 .editor-theme .background-picker button:focus-visible { outline-color: var(--accent); }
 @container (max-width: 300px) {
   .editor-theme .background-picker > .choice-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container (max-width: 230px) {
-  .editor-theme .canvas-format-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* Preserve transcript labels and controls when its own panel is narrowed. */
 .editor-theme .transcript-library { container-type: inline-size; }

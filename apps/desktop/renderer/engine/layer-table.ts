@@ -3,12 +3,14 @@ import { evaluatedClip } from "../../../../packages/project-core/layouts";
 import { frameIndexAt } from "../../../../packages/project-core/frames";
 import { canvasClip, laneDepth, trackLayers } from "../../../../packages/project-core/playback-model";
 import { layerFrame, type LayerGeometry } from "../layer-paint";
-import { LAYER, LAYER_CHUNK_FRAMES as CHUNK_FRAMES, type LayerChunk } from "./contract";
+import { LAYER, LAYER_CHUNK_FRAMES as CHUNK_FRAMES, MASK_SLOTS, PATH_SLOTS, type LayerChunk, type MaskSetData } from "./contract";
+import { maskSetKey, maskSetsOf, masksShowing } from "../../../../packages/project-core/effects";
+import { CUSTOM_PARAMS } from "../../../../packages/project-core/custom-effect";
 
 export { canvasClip };
 
 /** One layer's record, written at `o` (same field order as LAYER). */
-export function writeRecord(out: Float32Array, o: number, key: number, g: LayerGeometry, picture: number) {
+export function writeRecord(out: Float32Array, o: number, key: number, g: LayerGeometry, picture: number, maskSet = 0, custom = 0) {
   out[o + LAYER.key] = key;
   out[o + LAYER.opacity] = g.opacity;
   out.set([g.box.x, g.box.y, g.box.width, g.box.height], o + LAYER.box);
@@ -23,6 +25,34 @@ export function writeRecord(out: Float32Array, o: number, key: number, g: LayerG
   out[o + LAYER.margin] = g.margin;
   out[o + LAYER.chrome] = g.chrome ? 1 : 0;
   out[o + LAYER.picture] = picture;
+  out.set(g.blur, o + LAYER.blur);
+  out.set(g.colour, o + LAYER.colour);
+  out[o + LAYER.maskSet] = maskSet;
+  out[o + LAYER.custom] = custom && g.fx.custom ? custom : 0;
+  if (out[o + LAYER.custom]) {
+    out[o + LAYER.customTime] = g.fx.custom!.time;
+    out[o + LAYER.customWeight] = g.fx.custom!.weight;
+    out.set(g.fx.custom!.values.slice(0, CUSTOM_PARAMS), o + LAYER.customValues);
+  }
+}
+
+const KIND = { rect: 0, rounded: 1, circle: 2, path: 3 } as const;
+/** A clip's showing masks as shader uniforms (MaskSetData). */
+export function maskSetData(masks: ReturnType<typeof masksShowing>): MaskSetData {
+  const n = Math.min(MASK_SLOTS, masks.length);
+  const d: MaskSetData = { count: n, a: new Float32Array(MASK_SLOTS * 4), b: new Float32Array(MASK_SLOTS * 4), c: new Float32Array(MASK_SLOTS * 4), pathCount: 0, path: new Float32Array(PATH_SLOTS * 2), file: false };
+  for (let i = 0; i < n; i++) {
+    const { target, mask: m } = masks[i], s = m.source;
+    const file = s.kind === "file";
+    d.file ||= file;
+    d.a.set([target, m.mode === "keep" ? 1 : -1, file ? 4 : KIND[s.shape], file ? (s.channel === "alpha" ? 1 : s.channel === "luma" ? 2 : 0) : 0], i * 4);
+    if (!file) {
+      d.b.set([s.box.x, s.box.y, s.box.width, s.box.height], i * 4);
+      if (s.shape === "path" && s.path) { d.pathCount = Math.min(PATH_SLOTS, s.path.length); d.path.set(s.path.slice(0, PATH_SLOTS).flat()); }
+    }
+    d.c.set([!file && s.shape === "rounded" ? s.radius ?? 0.1 : 0, m.softness, m.grow, 0], i * 4);
+  }
+  return d;
 }
 
 /** What the table needs from a project, worked out once per build. */
@@ -40,17 +70,31 @@ export function tablePlan(project: Project, lanes: string[]) {
   });
   const images: string[] = [];
   const imageIndex = new Map<string, number>();
+  const maskSets: MaskSetData[] = [];
+  const maskIndex = new Map<string, number>(), sameSet = new Map<string, number>();
+  const customs: string[] = [];
   for (const list of byLane) for (const { clip: c } of list) {
     const a = project.assets.find((x) => x.id === c.assetId);
     if (a?.kind === "image" && !imageIndex.has(a.id)) { imageIndex.set(a.id, images.length + 1); images.push(a.id); }
+    for (const e of c.effects ?? []) if (e.type === "custom" && e.code && !customs.includes(e.code)) customs.push(e.code);
+    for (const set of maskSetsOf(c)) {
+      if (maskIndex.has(set.key)) continue;
+      // Split halves show the same masks: one set.
+      const same = JSON.stringify(set.masks), at = sameSet.get(same);
+      if (at) { maskIndex.set(set.key, at); continue; }
+      maskSets.push(maskSetData(set.masks));
+      maskIndex.set(set.key, maskSets.length);
+      sameSet.set(same, maskSets.length);
+    }
   }
-  return { byLane, order, images, imageIndex, assets: new Map(project.assets.map((a) => [a.id, a])) };
+  return { byLane, order, images, imageIndex, maskSets, maskIndex, customs, assets: new Map(project.assets.map((a) => [a.id, a])) };
 }
 
 /** Frames `first … first + count − 1` of the table. */
 export function buildChunk(project: Project, lanes: string[], plan: ReturnType<typeof tablePlan>, first: number, count: number, gen: number, imageUrl: (assetId: string) => string): LayerChunk {
   const fps = project.canvas.fps, S = LAYER.STRIDE, L = lanes.length;
   const data = new Float32Array(count * L * S);
+  const prior: NonNullable<LayerChunk["prior"]> = {};
   const cursor = lanes.map(() => 0);
   for (let i = 0; i < count; i++) {
     const t = Math.round(((first + i) * 1e6) / fps);
@@ -65,10 +109,13 @@ export function buildChunk(project: Project, lanes: string[], plan: ReturnType<t
       const c = evaluatedClip(project, clip, t);
       const asset = c.assetId ? plan.assets.get(c.assetId) : undefined;
       const g = layerFrame({ clip: c, time: t, hidden: c.layoutVisible === false, warm: false }, asset, project.canvas);
-      writeRecord(data, (i * L + l) * S, (plan.order.get(clip.id) ?? 0) + 1, g, asset?.kind === "image" ? plan.imageIndex.get(asset.id) ?? 0 : 0);
+      const masks = plan.maskIndex.get(maskSetKey(clip.id, g.fx.blur?.id, g.fx.colour?.id)) ?? 0;
+      if (g.fx.prior) prior[(i * L + l) * S] = g.fx.prior;
+      writeRecord(data, (i * L + l) * S, (plan.order.get(clip.id) ?? 0) + 1, g, clip.adjust ? -1 : asset?.kind === "image" ? plan.imageIndex.get(asset.id) ?? 0 : 0, masks,
+        g.fx.custom ? plan.customs.indexOf(g.fx.custom.code) + 1 : 0);
     }
   }
-  return { gen, fps, first, count, lanes, data, images: plan.images.map(imageUrl) };
+  return { gen, fps, first, count, lanes, data, images: plan.images.map(imageUrl), maskSets: plan.maskSets, customs: plan.customs, prior };
 }
 
 /**

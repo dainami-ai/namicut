@@ -51,7 +51,7 @@ export function Menu({ anchor, onClose, children }: { anchor: HTMLElement; onClo
     const left = Math.max(8, Math.min(window.innerWidth - w - 8, a.right - w));
     const top = a.bottom + 4 + h > window.innerHeight - 8 ? Math.max(8, a.top - h - 4) : a.bottom + 4;
     setPos({ left, top });
-  }, [anchor]);
+  }, [anchor, children]);
   useEffect(() => {
     const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); anchor.focus(); } };

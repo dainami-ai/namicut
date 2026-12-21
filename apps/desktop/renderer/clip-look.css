@@ -1,0 +1,63 @@
+/* Clip Design page for picture clips: Background tiles, Masks, Effects, Look. Colours from tokens.css only. */
+.bg-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.editor-theme .inspector .bg-tile {
+  box-sizing: border-box; height: 52px; min-height: 0; margin: 0; padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: var(--gray-4); border: 1px solid var(--gray-9); border-radius: 8px;
+  color: var(--gray-28); font-size: 12px; font-weight: 500;
+}
+.editor-theme .inspector .bg-tile:hover:not(:disabled) { border-color: var(--gray-15); }
+.editor-theme .inspector .bg-tile[aria-pressed="true"] {
+  background: var(--gray-5); color: var(--color-text);
+  border-color: color-mix(in oklab, var(--accent) 95%, var(--gray-24));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 95%, var(--gray-24));
+}
+.editor-theme .inspector .bg-tile[aria-busy="true"] { animation: bg-tile-busy 1.2s ease-in-out infinite; }
+.editor-theme .inspector .bg-tile:disabled:not([aria-busy="true"]) { opacity: 0.5; }
+@keyframes bg-tile-busy { 50% { opacity: 0.55; } }
+
+.mask-row { margin-top: 8px; }
+.mask-line { display: flex; align-items: center; gap: 8px; height: 26px; }
+.editor-theme .inspector .mask-name {
+  flex: 1; min-width: 0; height: 26px !important; min-height: 0 !important; margin: 0; padding: 0 8px !important;
+  display: flex; align-items: center; justify-content: flex-start;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--color-text); font-size: 12px;
+}
+.editor-theme .inspector .mask-name:hover { background: var(--fill-hover); }
+.editor-theme .inspector .mask-name[aria-pressed="true"] { border-color: var(--gray-15); background: var(--gray-5); }
+.mask-line .mask-mode { flex: none; width: 96px; }
+.mask-line .pc-choice .choice-tabs { margin: 0 !important; height: 26px; }
+.editor-theme .inspector .mask-line .pc-choice .choice-tabs button { height: 20px; }
+.editor-theme .inspector .mask-remove {
+  flex: none; width: 26px; height: 26px !important; min-height: 0 !important; margin: 0; padding: 0 !important;
+  display: grid; place-items: center; background: transparent; border: 0; border-radius: 6px; color: var(--color-text-2);
+}
+.editor-theme .inspector .mask-remove:hover { background: var(--fill-hover); color: var(--color-text); }
+
+.effect-row + .effect-row { margin-top: 12px; }
+.effect-name { font-size: 12px; font-weight: 600; color: var(--color-text); height: 20px; line-height: 20px; }
+
+.editor-theme .inspector input.look-name { box-sizing: border-box; width: 100%; height: 30px; margin-top: 8px; font-size: 12px; }
+.editor-theme .inspector .pc-btns > select.look-apply { box-sizing: border-box; height: 30px; min-width: 0; margin: 0; font-size: 12px; }
+
+/* Preview handles for the focused shape mask. */
+.mask-handles-host { position: absolute; z-index: 30; pointer-events: none; }
+.mask-handles {
+  position: absolute; box-sizing: border-box; pointer-events: auto; cursor: move;
+  border: 1.5px dashed var(--white); border-radius: 6px; box-shadow: 0 0 0 1px var(--black-a40);
+}
+.mask-handles.circle { border-radius: 50%; }
+.mask-handle {
+  position: absolute; width: 10px; height: 10px; box-sizing: border-box;
+  background: var(--white); border: 1px solid var(--black-a40); border-radius: 2px;
+}
+.mask-handle.nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.mask-handle.ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.mask-handle.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.mask-handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.mask-path { width: 100%; height: 100%; overflow: visible; cursor: crosshair; pointer-events: auto; touch-action: none; }
+.mask-path polygon { fill: none; stroke: var(--white); stroke-width: 3px; cursor: move; }
+.mask-path circle { fill: var(--white); stroke: var(--black-a40); cursor: grab; }
+.composite-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+.composite-status { position: absolute; bottom: 8px; left: 8px; z-index: 10; background: var(--black-a40); color: var(--white); padding: 4px 8px; border-radius: 6px; font-size: 12px; pointer-events: none; }

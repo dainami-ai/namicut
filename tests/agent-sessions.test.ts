@@ -139,10 +139,10 @@ test("an agent's review notes show as Working until it answers them, then wait f
   const kimi = agents.touch("k", "Kimi");
   agents.takeTask(kimi, "V1", "packet-1", ["n1", "n2", "n3"]);
   assert.deepEqual(agents.rows()[0].task?.noteIds, ["n1", "n2", "n3"]);
-  agents.answer(kimi, ["n1"], 1);
+  agents.answer("V1", ["n1"], kimi, 1);
   assert.deepEqual(agents.get("k")!.task?.noteIds, ["n2", "n3"]);
   assert.notEqual(agents.get("k")!.state, "ready", "not ready while notes remain");
-  agents.answer(kimi, ["n2", "n3"], 1);
+  agents.answer("V1", ["n2", "n3"], kimi, 1);
   assert.equal(agents.get("k")!.task, undefined);
   assert.equal(agents.get("k")!.state, "ready");
   assert.equal(agents.get("k")!.activity, "1 result to check");
@@ -200,4 +200,22 @@ test("quit waits for history writes across projects, including ones queued while
   await Promise.all([later, drain]);
   assert.equal(history.pending, false);
   assert.equal(finished, true);
+});
+
+test("answering releases all readers of that note but preserves other notes and projects", () => {
+  const agents = new AgentSessions();
+  const first = agents.touch("first", "First");
+  const second = agents.touch("second", "Second");
+  const other = agents.touch("other", "Other");
+  agents.takeTask(first, "video", "brief", ["n1"]);
+  agents.takeTask(second, "video", "brief", ["n1", "n2"]);
+  agents.takeTask(other, "other", "brief", ["n1"]);
+  agents.answer("video", ["n1"], first, 1);
+  assert.equal(first.task, undefined);
+  assert.equal(first.state, "ready");
+  assert.deepEqual(second.task?.noteIds, ["n2"]);
+  assert.notEqual(second.state, "ready");
+  assert.deepEqual(other.task?.noteIds, ["n1"]);
+  agents.answer("video", ["n2"]);
+  assert.equal(second.task, undefined);
 });

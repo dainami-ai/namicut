@@ -31,6 +31,7 @@ void (async () => {
       const executable = path.resolve(browserRoot, manifest.executable);
       if (!executable.startsWith(browserRoot + path.sep)) throw new Error("Invalid bundled browser path");
       chromePath = executable;
+      process.env.NAMI_EXPORT_CHROME = executable;
     }
     const request = JSON.parse(await fs.readFile(requestFile, "utf8")) as FrameRequest | PreviewRequest;
     const runtime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");

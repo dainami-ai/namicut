@@ -14,6 +14,7 @@ export type TranscriptionQueueState = {
   } | null;
   queued: { projectId: string; assetId: string; name: string }[];
   errors: Record<string, string>;
+  problem?: string;
 };
 
 export const EMPTY_QUEUE: TranscriptionQueueState = {

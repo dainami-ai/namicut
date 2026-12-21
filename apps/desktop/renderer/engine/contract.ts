@@ -107,6 +107,12 @@ export type LayerChunk = {
   data: Float32Array;
   /** Image files (record field `picture` − 1 indexes this). */
   images: string[];
+  /** Mask sets (record field `maskSet` − 1 indexes this). */
+  maskSets?: MaskSetData[];
+  /** Custom effect code (record field `custom` − 1 indexes this). */
+  customs?: string[];
+  /** Additional passes indexed by the offset of that frame's layer record. */
+  prior?: Record<number, import("../../../../packages/project-core/effects").EffectFrame["prior"]>;
 };
 
 /** Frames per part of the layer table: small enough that building one part never holds the editor up. */
@@ -129,10 +135,30 @@ export const LAYER = {
   margin: 23,
   /** 1 = the page draws device chrome (bezel, bar, shadow) above this picture. */
   chrome: 24,
-  /** 0 = the lane's video frame; n = image `images[n - 1]`. */
+  /** 0 = the lane's video frame; n = image `images[n - 1]`; −1 = an Adjust item (changes what is drawn below it). */
   picture: 25,
-  STRIDE: 26,
+  /** Blur effect: sigma (canvas px), weight 0..1. */
+  blur: 26,
+  /** Colour effect: brightness, contrast, saturation, weight 0..1. */
+  colour: 28,
+  /** 0 = no masks; n = mask set `maskSets[n - 1]` (the clip's masks and those of its effects showing now). */
+  maskSet: 32,
+  /** 0 = none; n = custom effect code `customs[n - 1]`, then its seconds, weight and up to 8 slider values. */
+  custom: 33,
+  customTime: 34,
+  customWeight: 35,
+  customValues: 36,
+  STRIDE: 44,
 } as const;
+
+/**
+ * A clip's masks as shader uniforms (masks.ts math). Per mask three vec4: a = target (0 clip, 1 blur, 2 colour),
+ * mode (1 keep, −1 cut), kind (0 rect, 1 rounded, 2 circle, 3 path, 4 file), channel (0 auto, 1 alpha, 2 luma);
+ * b = box x, y, width, height (shares of the clip box); c = radius, softness, grow, 0. One path per set.
+ */
+export type MaskSetData = { count: number; a: Float32Array; b: Float32Array; c: Float32Array; pathCount: number; path: Float32Array; file: boolean };
+export const MASK_SLOTS = 12;
+export const PATH_SLOTS = 32;
 
 /** Sound rings shared by the worker (writes) and the worklet (reads); see engine/audio-ring.ts. */
 export type AudioRingBuffers = { meta: SharedArrayBuffer; data: SharedArrayBuffer[]; sampleRate: number; capacity: number };
@@ -159,6 +185,10 @@ export type EngineEvent =
   | { type: "probe"; rows: ProbeRow[] }
   /** The GPU context came back after a loss: the player draws again. */
   | { type: "restored" }
+  /** Mask files that can't be read (missing) or have no frame yet (still loading, online-only): the clip shows without them. */
+  | { type: "maskFiles"; failed: string[]; waiting: string[] }
+  /** Custom effect code that does not compile (those clips show unchanged), one message per code. */
+  | { type: "shaderErrors"; errors: string[] }
   | { type: "shown"; id: number };
 
 export type EngineStats = {

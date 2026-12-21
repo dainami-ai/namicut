@@ -27,4 +27,4 @@
   background: var(--gray-7); color: var(--gray-27); font: inherit; cursor: pointer;
 }
 .viewer-zoom-pill button:hover { background: var(--gray-10); }
-.preview-well.review-open .viewer-zoom-pill { bottom: calc(var(--review-toolbar-space, 78px) - 6px); }
+.preview-well.review-open:has(> .review-draw-toolbar) .viewer-zoom-pill { bottom: calc(var(--review-toolbar-space, 78px) - 6px); }

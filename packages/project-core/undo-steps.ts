@@ -4,6 +4,7 @@ import { duration, type Command, type Project } from "./index";
 export type UndoStep = { label: string; agent?: string };
 
 const NAMES: Record<string, string> = {
+  background: "Background", lookSave: "Save look", lookApply: "Apply look",
   split: "Split clip", join: "Join clips", remove: "Delete clip", insert: "Add clip", duplicate: "Duplicate clip",
   speed: "Change speed", rename: "Rename project", canvas: "Change canvas", link: "Link clips",
   separateAudio: "Separate audio", removeTrack: "Remove track", moveTrack: "Move track", overlayTrack: "Add overlay track",
@@ -18,6 +19,8 @@ const NAMES: Record<string, string> = {
   takeRename: "Rename take", takeArchive: "Archive take", restoreChunkTake: "Restore take", moveTake: "Move take",
   teleprompter: "Change teleprompter", import: "Import media", replaceMedia: "Replace footage", assetRelink: "Relink media",
   restoreMedia: "Restore media", comment: "Add note", resolve: "Resolve note", placePart: "Place part",
+  reviewDeleteComment: "Delete earlier note",
+  reviewBatch: "Save review pass", reviewDelete: "Delete feedback", reviewSave: "Save feedback", reviewStatus: "Update feedback",
   transcriptSpacing: "Edit transcript", guidanceSelect: "Choose style",
 };
 const seconds = (us: number) => `${Math.round(us / 100_000) / 10} s`;
