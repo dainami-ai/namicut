@@ -197,10 +197,11 @@ export function useReviewVoice(options: Options) {
           : undefined,
       );
       const queue: Phrase[] = [];
+      let failed = false;
       let processing = false;
       let recognized = false;
       const drain = async () => {
-        if (processing || !current()) return;
+        if (processing || failed || !current()) return;
         processing = true;
         try {
           while (queue.length) {
@@ -241,6 +242,7 @@ export function useReviewVoice(options: Options) {
           }
         } catch {
           if (!current()) return;
+          failed = true;
           job.stop();
           setPhase("failed");
           error("Couldn’t transcribe this phrase. Retry or keep your draft.");
@@ -249,6 +251,7 @@ export function useReviewVoice(options: Options) {
         }
       };
       job.retry = () => {
+        failed = false;
         error("");
         setPhase("writing");
         void drain();
@@ -265,7 +268,10 @@ export function useReviewVoice(options: Options) {
         if (seconds() >= 300) job.stop();
         else setElapsed(Math.floor(seconds()));
       }, 100);
+      let stopping = false;
+      let flushTimeout: number | undefined;
       job.release = () => {
+        window.clearTimeout(flushTimeout);
         paint();
         seek();
         clearInterval(timer);
@@ -274,20 +280,28 @@ export function useReviewVoice(options: Options) {
         void context.close();
         job.release = () => {};
       };
-      job.stop = () => {
+      const finishStop = () => {
         if (!current() || job.stopped) return;
         job.stopped = true;
         job.release();
-        if (live && latest.current.enabled) latest.current.pause();
-        setPhase("writing");
         const tail = phrases.flush();
         if (tail) queue.push(tail);
         void drain();
       };
+      job.stop = () => {
+        if (!current() || job.stopped || stopping) return;
+        stopping = true;
+        if (live && latest.current.enabled) latest.current.pause();
+        setPhase("writing");
+        // A failed or suspended worklet may never acknowledge the flush.
+        flushTimeout = window.setTimeout(finishStop, 500);
+        mic.port.postMessage("flush");
+      };
       stream.getAudioTracks()[0]?.addEventListener("ended", job.stop);
       mic.onprocessorerror = job.stop;
-      mic.port.onmessage = ({ data }: MessageEvent<Int16Array>) => {
+      mic.port.onmessage = ({ data }: MessageEvent<Int16Array | null>) => {
         if (!current() || job.stopped) return;
+        if (data === null) return finishStop();
         if (meter.current)
           meter.current.value = Math.min(1, Math.max(...data) / 8192);
         const phrase = phrases.push(data);

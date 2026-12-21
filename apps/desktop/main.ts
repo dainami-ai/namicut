@@ -1320,6 +1320,8 @@ async function dispatch(
         if (n.outcome === "addressed" && note.current.issue === "target-missing") throw new Error("Ask the user to remap this note before reporting it addressed");
       }
       const at = new Date().toISOString(), directory = store.directory;
+      const worker = ctx.owner && agents.get(ctx.owner);
+      let addressed = 0;
       for (const n of answers) {
         const report = { outcome: n.outcome, ...(n.reason ? { reason: String(n.reason).slice(0, 500) } : {}), by: ctx.client || "Agent", at };
         const now = store.snapshot()!, note = now.reviews!.find((r) => r.id === n.noteId)!;
@@ -1330,6 +1332,9 @@ async function dispatch(
           await store.commit({ type: "reviewStatus", ids: [n.noteId], status: "needs-review", result, report }, now.revision, { projectId: now.id, directory });
         } else
           await store.commit({ type: "reviewStatus", ids: [n.noteId], status: note.status === "needs-review" ? "open" : note.status, report }, now.revision, { projectId: now.id, directory });
+        // Each outcome commits independently. A later failure must leave only unfinished work assigned.
+        if (n.outcome === "addressed") addressed++;
+        if (worker) agents.answer(worker, [n.noteId], addressed);
       }
       const after = store.snapshot()!;
       return {
@@ -3810,12 +3815,6 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
       if (active.length) agents.takeTask(session, projectId, String(rest.packetId), active.map((n: { id: string }) => n.id));
     }
     if (method === "reviewResult") agents.answer(session, [String(rest.noteId)], 1);
-    if (method === "reviewReport")
-      agents.answer(
-        session,
-        rest.notes.map((n: { noteId: string }) => n.noteId),
-        rest.notes.filter((n: { outcome: string }) => n.outcome === "addressed").length,
-      );
     const note = pinnedNow
       ? `Pinned to ${nameOf(projectId)}, the video on screen at your first call. Later screen changes won't move you; call editor_open to switch.`
       : undefined;

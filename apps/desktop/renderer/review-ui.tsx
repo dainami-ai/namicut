@@ -379,6 +379,10 @@ export function ReviewWorkspace({
     showViewer();
     const time = Math.max(0, Math.min(Math.round(at), duration(p) - 1));
     const previous = replace ? draftRef.current : null;
+    const deleted =
+      previous &&
+      previous.version > 1 &&
+      !p.reviews?.some((n) => n.id === previous.id);
     seek(time);
     setParked(false);
     setError("");
@@ -388,8 +392,8 @@ export function ReviewWorkspace({
     setPacket(null);
     setShowFrozen(true);
     setDraft({
-      id: previous?.id ?? uid(),
-      version: previous?.version ?? 1,
+      id: deleted ? uid() : (previous?.id ?? uid()),
+      version: deleted ? 1 : (previous?.version ?? 1),
       capture: {
         id: uid(),
         projectId: p.id,
@@ -476,6 +480,10 @@ export function ReviewWorkspace({
     await perform("Saving feedback…", async () => {
       const clip = p.clips.find((c) => c.id === draft.target);
       const previous = p.reviews?.find((n) => n.id === draft.id);
+      if (!previous && draft.version > 1)
+        throw Error(
+          "This note was deleted. Undo the deletion or use the current playhead frame to save a new note.",
+        );
       const reusing = previous?.evidence.id === draft.capture.id;
       if (
         reusing &&
@@ -899,10 +907,7 @@ export function ReviewWorkspace({
               notes: notes.map(({ id, version }) => ({ id, version })),
             },
       });
-      if (stored && notes.some((n) => n.id === stored.id)) {
-        setDraft(null);
-        setParked(false);
-      }
+      // The parked draft belongs to the user, independently of project undo.
       setSelection(null);
       closeNote();
       setDeletion(changeId || "");
@@ -1445,13 +1450,13 @@ export function ReviewWorkspace({
                   className="review-image"
                   onClick={() =>
                     setFullImage({
-                      url: imageURL(p.id, currentView.reference!),
+                      url: imageURL(p.id, currentView.reference!, "reference"),
                       label: "Reference",
                     })
                   }
                 >
                   <img
-                    src={imageURL(p.id, currentView.reference)}
+                    src={imageURL(p.id, currentView.reference, "reference")}
                     alt="Reference"
                   />
                 </button>

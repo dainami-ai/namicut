@@ -8,7 +8,19 @@ declare class AudioWorkletProcessor {
 class ReviewMic extends AudioWorkletProcessor {
   private pcm = new Int16Array(640);
   private size = 0;
+  private finished = false;
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => {
+      if (data !== "flush" || this.finished) return;
+      this.finished = true;
+      if (this.size) this.port.postMessage(this.pcm.slice(0, this.size));
+      // The port preserves ordering, including complete blocks already queued.
+      this.port.postMessage(null);
+    };
+  }
   process(inputs: Float32Array[][]) {
+    if (this.finished) return false;
     const input = inputs[0]?.[0];
     if (!input) return true;
     for (const sample of input) {

@@ -555,3 +555,44 @@ test("retiming keeps the normalized drawing and rejects impossible preview frame
   for (const time of [NaN, 1.5, -1, 9000000])
     assert.equal(retimePassNote(notes, 0, time, 8999999), null);
 });
+
+test("stopping the review microphone sends the last partial block before acknowledging", async () => {
+  const sent: (Int16Array | null)[] = [];
+  class Processor {
+    port = {
+      postMessage: (data: Int16Array | null) => sent.push(data),
+      onmessage: (_event: { data: string }) => {},
+    };
+  }
+  let Mic!: new () => Processor & {
+    process(inputs: Float32Array[][]): boolean;
+  };
+  const globals = globalThis as Record<string, unknown>;
+  assert.equal(globals.AudioWorkletProcessor, undefined);
+  assert.equal(globals.registerProcessor, undefined);
+  globals.AudioWorkletProcessor = Processor;
+  globals.registerProcessor = (name: string, ctor: typeof Mic) => {
+    assert.equal(name, "review-mic");
+    Mic = ctor;
+  };
+  try {
+    await import("../apps/desktop/renderer/review-mic.worklet");
+    for (const blocks of [0, 1, 5, 9]) {
+      sent.length = 0;
+      const mic = new Mic();
+      const input = [[new Float32Array(128).fill(0.125)]];
+      for (let i = 0; i < blocks; i++) mic.process(input);
+      mic.port.onmessage({ data: "flush" });
+      mic.port.onmessage({ data: "flush" });
+      assert.equal(mic.process(input), false);
+      assert.equal(sent.pop(), null);
+      assert.equal(sent.length, Math.ceil(blocks / 5));
+      const pcm = sent.flatMap((data) => Array.from(data!));
+      assert.equal(pcm.length, blocks * 128);
+      assert.ok(pcm.every((sample) => sample === 4096));
+    }
+  } finally {
+    delete globals.registerProcessor;
+    delete globals.AudioWorkletProcessor;
+  }
+});
