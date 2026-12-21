@@ -63,6 +63,12 @@ export function matchesReviewBrief(sent: ReviewNote, current: ReviewNote) {
   return previous?.revision === latest?.revision && previous?.text === latest?.text;
 }
 
+// Direct reports are still supported for feedback that never had a brief.
+// Once handed off, an agent must identify the instructions it is answering.
+export function requiresReviewPacket(note: ReviewNote) {
+  return note.status === "prepared" || note.history.some(h => h.action === "prepared");
+}
+
 export type ReviewReport = {
   outcome: "addressed" | "blocked" | "open";
   reason?: string;

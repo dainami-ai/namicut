@@ -11,6 +11,8 @@ import {
 } from "../apps/desktop/renderer/review-state";
 import {
   queuedDraftReady,
+  reviewBackup,
+  restoreReviewPass,
   retimePassNote,
   savePassBatches,
   unsavedPass,
@@ -20,7 +22,7 @@ import {
   passNotes,
 } from "../apps/desktop/renderer/review-pass";
 import { ReviewFrames } from "../apps/desktop/review-capture";
-import { applyReview, matchesReviewBrief } from "../packages/project-core/review";
+import { applyReview, matchesReviewBrief, requiresReviewPacket } from "../packages/project-core/review";
 import { createProject } from "../packages/project-core/index";
 
 function note(overrides: Partial<ReviewNote> = {}): ReviewNote {
@@ -669,4 +671,47 @@ test("a late report cannot answer a reopened note with the same version and imag
   assert.equal(matchesReviewBrief(sent, current), false);
   assert.equal(matchesReviewBrief(fresh, sent), false);
   assert.equal(matchesReviewBrief(fresh, { ...current, version: 2 }), false);
+});
+
+test("packetless reports cannot bypass a change request on previously prepared notes", () => {
+  const project = createProject("Review");
+  const current = note();
+  project.reviews = [current];
+  assert.equal(requiresReviewPacket(current), false);
+  applyReview(project, { type: "reviewStatus", ids: [current.id], status: "prepared" });
+  assert.ok(requiresReviewPacket(current));
+  applyReview(project, { type: "reviewStatus", ids: [current.id], status: "open", text: "Hold longer" });
+  assert.ok(requiresReviewPacket(current));
+});
+
+test("restore valid pass notes, keep damaged bytes and never erase a backup if recovery fails", () => {
+  const keep = { time: 5, text: "Keep this" };
+  const raw = JSON.stringify({ revision: 2, notes: [
+    keep, null, { time: "bad" }, { ...keep, id: "committed" }, { ...keep, marks: [{}] },
+  ] });
+  const files = new Map([["pass", raw]]);
+  let full = true;
+  const storage = () => ({
+    getItem: (key: string) => files.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (full) throw Error("out of space");
+      files.set(key, value);
+    },
+    removeItem: (key: string) => files.delete(key),
+  });
+  const load = () => reviewBackup("pass", value => restoreReviewPass(value, [{ id: "committed" }]), storage);
+  const backup = load();
+  assert.ok(backup.damaged);
+  assert.deepEqual(backup.value?.notes, [keep]);
+  assert.throws(() => backup.write(backup.value), /out of space/);
+  assert.equal(files.get("pass"), raw);
+  full = false;
+  backup.write(backup.value);
+  backup.write(null);
+  assert.deepEqual([...files.values()], [raw]);
+  files.set("pass", "{");
+  const corrupt = load();
+  assert.ok(corrupt.damaged);
+  corrupt.write(null);
+  assert.deepEqual([...files.values()], [raw, "{"]);
 });

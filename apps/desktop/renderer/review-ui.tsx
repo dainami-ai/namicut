@@ -28,6 +28,8 @@ import { PassEditor, useReviewVoice } from "./review-voice";
 import { Glyph, PassOverlay } from "./review-live";
 import {
   mergePassNotes,
+  reviewBackup,
+  restoreReviewPass,
   queuedDraftReady,
   savePassBatches,
   unsavedPass,
@@ -84,23 +86,15 @@ export function ReviewWorkspace({
 }: Props) {
   const key = `nami-review-draft-${p.id}`;
   const [parked, setParked] = useState(false);
-  const [stored, setDraft] = useState<Draft | null>(() => {
-    try {
-      const d = JSON.parse(localStorage.getItem(key) || "null");
-      if (!d) return null;
-      validateCapture(d.capture);
-      validateMarks(d.marks);
-      if (
-        d.capture.projectId !== p.id ||
-        typeof d.text !== "string" ||
-        typeof d.target !== "string"
-      )
-        return null;
-      return d;
-    } catch {
-      return null;
-    }
-  });
+  const [draftBackup] = useState(() => reviewBackup<Draft>(key, (data) => {
+    const d = data as Draft;
+    validateCapture(d.capture);
+    validateMarks(d.marks);
+    if (d.capture.projectId !== p.id || typeof d.text !== "string" || typeof d.target !== "string")
+      return { value: null, damaged: true };
+    return { value: d };
+  }));
+  const [stored, setDraft] = useState(draftBackup.value);
   const draft = parked ? null : stored;
   const [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
@@ -138,24 +132,6 @@ export function ReviewWorkspace({
   const lightbox = useRef<HTMLDivElement>(null);
   useDialogFocus(lightbox, !!fullImage);
   useEffect(() => {
-    const flush = () => {
-      try {
-        const value = draftRef.current;
-        if (value) localStorage.setItem(key, JSON.stringify(value));
-        else localStorage.removeItem(key);
-      } catch {
-        /* Save note remains the durable path. */
-      }
-    };
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
-    return () => {
-      flush();
-      window.removeEventListener("pagehide", flush);
-      window.removeEventListener("beforeunload", flush);
-    };
-  }, [key]);
-  useEffect(() => {
     if (playing) setShowFrozen(false);
   }, [playing]);
   useClockEffect(clock, () => setShowFrozen(false));
@@ -165,21 +141,14 @@ export function ReviewWorkspace({
   );
   const current = rows.find((r) => r.note.id === viewId);
   const currentView = current?.note;
-  const passKey = key + "-pass";
-  const [pass, setPass] = useState<Pass | null>(() => {
-    try {
-      const value = JSON.parse(localStorage.getItem(passKey) || "null");
-      return value?.notes?.length &&
-        value.notes.every((n: PassNote) => {
-          if (n.marks) validateMarks(n.marks);
-          return Number.isSafeInteger(n.time) && typeof n.text === "string";
-        })
-        ? unsavedPass(value, p.reviews ?? [])
-        : null;
-    } catch {
-      return null;
-    }
-  });
+  const [passBackup] = useState(() =>
+    reviewBackup<Pass>(key + "-pass", data => restoreReviewPass(data, p.reviews ?? [])),
+  );
+  const [pass, setPass] = useState(passBackup.value);
+  useEffect(() => {
+    if (passBackup.damaged || draftBackup.damaged)
+      setError("Some feedback could not be restored. Check the recovered notes before saving.");
+  }, [passBackup, draftBackup]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   useClockEffect(clock, () => {
     if (previewIndex !== null) setPreviewIndex(null);
@@ -243,15 +212,14 @@ export function ReviewWorkspace({
   // Persist editable phrases and pending points, never raw microphone data.
   function backUpPass(value: Pass | null) {
     try {
-      if (value) localStorage.setItem(passKey, JSON.stringify(value));
-      else localStorage.removeItem(passKey);
+      passBackup.write(value);
     } catch {
       setError(
         "Cannot back up this pass. Keep the editor open until you save.",
       );
     }
   }
-  useEffect(() => backUpPass(pass), [pass, passKey]);
+  useEffect(() => backUpPass(pass), [pass, passBackup]);
   useLayoutEffect(() => {
     if (!voice.busy || !pass || !enabled) return;
     const body = panel.current?.querySelector(".review-body");
@@ -324,8 +292,7 @@ export function ReviewWorkspace({
   }, [enabled, p.id, p.clips.length]);
   function backUpDraft(value: Draft | null) {
     try {
-      if (value) localStorage.setItem(key, JSON.stringify(value));
-      else localStorage.removeItem(key);
+      draftBackup.write(value);
       return true;
     } catch {
       setError(
@@ -352,8 +319,10 @@ export function ReviewWorkspace({
   useLayoutEffect(() => {
     const flush = () => pendingBackup.current?.();
     window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
     return () => {
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
       flush();
     };
   }, [key]);
@@ -482,10 +451,7 @@ export function ReviewWorkspace({
       try {
         // A reload cannot recover in-flight audio. Restore it as an editable
         // draft instead of automatically saving an incomplete transcript.
-        localStorage.setItem(
-          key,
-          JSON.stringify({ ...draft, queued: !voice.busy }),
-        );
+        draftBackup.write({ ...draft, queued: !voice.busy });
         change({ queued: true });
         voice.stopDictation();
       } catch {

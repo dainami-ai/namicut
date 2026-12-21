@@ -1,6 +1,8 @@
-import type {
-  ReviewMark,
-  ReviewPoint,
+import {
+  reviewId,
+  validateMarks,
+  type ReviewMark,
+  type ReviewPoint,
 } from "../../../packages/project-core/review";
 
 export type SpeechWord = { start: number; end: number; text: string };
@@ -198,6 +200,62 @@ export function mergePassNotes(previous: PassNote[], updates: PassNote[]) {
 }
 
 export type Pass = { revision: number; notes: PassNote[] };
+
+// Keep the original bytes before the first write if any part failed to load.
+// If storage is full the copy throws before the original can be overwritten.
+export function reviewBackup<T>(
+  key: string,
+  read: (data: unknown) => { value: T | null; damaged?: boolean },
+  storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem"> = () => localStorage,
+) {
+  let value: T | null = null;
+  let damaged = false;
+  try {
+    const raw = storage().getItem(key);
+    if (raw !== null) {
+      const result = read(JSON.parse(raw));
+      value = result.value;
+      damaged = !!result.damaged;
+    }
+  } catch {
+    damaged = true;
+  }
+  let preserve = damaged;
+  return {
+    value,
+    damaged,
+    write(next: T | null) {
+      if (preserve) {
+        const raw = storage().getItem(key);
+        if (raw !== null) storage().setItem(key + "-recovery-" + crypto.randomUUID(), raw);
+        preserve = false;
+      }
+      if (next) storage().setItem(key, JSON.stringify(next));
+      else storage().removeItem(key);
+    },
+  };
+}
+
+export function restoreReviewPass(data: unknown, saved: { id: string }[]) {
+  const pass = data as Pass;
+  if (!Array.isArray(pass?.notes) || !Number.isSafeInteger(pass.revision) || pass.revision < 0)
+    return { value: null, damaged: true };
+  const notes = pass.notes.filter((n) => {
+    try {
+      if (n.marks !== undefined) validateMarks(n.marks);
+      if (n.point !== undefined &&
+          ![n.point.x, n.point.y].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return false;
+      return Number.isSafeInteger(n.time) && n.time >= 0 && typeof n.text === "string" &&
+        (n.id === undefined || reviewId(n.id));
+    } catch {
+      return false;
+    }
+  });
+  return {
+    value: unsavedPass({ revision: pass.revision, notes }, saved),
+    damaged: notes.length !== pass.notes.length,
+  };
+}
 
 // Capture and local transcription finish independently. A save request is
 // fulfilled only once both have completed and the final text is usable.

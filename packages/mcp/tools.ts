@@ -306,7 +306,7 @@ export const TOOLS = [
       {
         projectId,
         revision: number,
-        packetId: { type: "string", description: "The review packet these notes came from; every noteId must be in it." },
+        packetId: { type: "string", description: "Required for any note previously prepared in a brief. Use the current packet containing every reported note." },
         notes: {
           type: "array",
           minItems: 1,

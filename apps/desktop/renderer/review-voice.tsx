@@ -200,6 +200,7 @@ export function useReviewVoice(options: Options) {
       let failed = false;
       let processing = false;
       let recognized = false;
+      let interrupted = false;
       const drain = async () => {
         if (processing || failed || !current()) return;
         processing = true;
@@ -236,9 +237,11 @@ export function useReviewVoice(options: Options) {
             } else latest.current.dictated(wording(words));
           }
           if (job.stopped) {
-            if (!recognized && (!live || !job.totalPins))
+            if (interrupted)
+              error("Recording interrupted. The transcript may be incomplete. Check it before saving.");
+            else if (!recognized && (!live || !job.totalPins))
               error("No speech heard. Type a note or try again.");
-            cancel(recognized);
+            cancel(recognized && !interrupted);
           }
         } catch {
           if (!current()) return;
@@ -294,15 +297,27 @@ export function useReviewVoice(options: Options) {
         if (tail) queue.push(tail);
         void drain();
       };
+      const interrupt = () => {
+        if (!current() || job.stopped) return;
+        interrupted = true;
+        finishStop();
+      };
       job.stop = () => {
         if (!current() || job.stopped || stopping) return;
         beginStop();
         // A failed or suspended worklet may never acknowledge the flush.
-        flushTimeout = window.setTimeout(finishStop, 500);
-        mic.port.postMessage("flush");
+        flushTimeout = window.setTimeout(interrupt, 500);
+        try {
+          mic.port.postMessage("flush");
+        } catch {
+          interrupt();
+        }
       };
-      stream.getAudioTracks()[0]?.addEventListener("ended", job.stop);
-      mic.onprocessorerror = job.stop;
+      stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+        interrupted = true;
+        job.stop();
+      });
+      mic.onprocessorerror = interrupt;
       mic.port.onmessage = ({ data }: MessageEvent<Int16Array | null>) => {
         if (!current() || job.stopped) return;
         if (data === null) return finishStop();

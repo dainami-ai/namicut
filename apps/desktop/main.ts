@@ -28,7 +28,7 @@ import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project
 import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
-import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/project-core/review";
+import { matchesReviewBrief, requiresReviewPacket, reviewDone, type ReviewNote } from "../../packages/project-core/review";
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
@@ -1314,6 +1314,8 @@ async function dispatch(
       for (const n of answers) {
         const note = p.reviews?.find((r) => r.id === n.noteId);
         if (!note) throw new Error("Review note not found: " + n.noteId);
+        if (!a.packetId && requiresReviewPacket(note))
+          throw new Error("Include the current packet ID when reporting on prepared feedback.");
         if (reviewDone(note)) throw new Error("A done note can't be reported on; the user has to reopen it.");
         if (!["addressed", "blocked", "open"].includes(n.outcome)) throw new Error("Outcome must be addressed, blocked or open");
         if (n.outcome === "blocked" && !String(n.reason || "").trim()) throw new Error("Say why the note is blocked");

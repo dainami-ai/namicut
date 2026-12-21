@@ -53,7 +53,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 
 ## 4. Review notes
 - editor_review_packet and editor_review_image read what the user asked for, with pictures. Reading a packet shows its notes as Working in NamiCut.
-- When you finish, call editor_review_report with every note: addressed (NamiCut draws the result), blocked with a reason, or open. A chat message saying "done" does not finish the notes.
+- When you finish, call editor_review_report with the current packetId and every note: addressed (NamiCut draws the result), blocked with a reason, or open. A chat message saying "done" does not finish the notes.
 - Only the user approves results. Never say a note is accepted.
 
 ## 5. The Page
