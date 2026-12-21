@@ -30,6 +30,7 @@ import {
   uid,
   validate,
   upgradeProject,
+  migrateLaneRoles,
 } from "./index";
 export async function atomic(file: string, data: unknown) {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -1012,7 +1013,7 @@ export class ProjectStore {
         ),
       );
       if (this.ws.history && p.id === id) await recoverChange(d, p);
-      const upgraded = upgradeProject(p);
+      const upgraded = migrateLaneRoles(upgradeProject(p));
       // Once per open: style sounds older builds added again on every placement become one file record.
       const merged = dedupeAssets(upgraded);
       if (merged.size) {

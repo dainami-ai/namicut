@@ -1,4 +1,4 @@
-import { LAYER } from "./contract";
+import { LAYER, type MaskSetData } from "./contract";
 
 /**
  * WebGL2 compositor on one of the worker's OffscreenCanvases (one per band). Each layer is a VideoFrame or an
@@ -28,6 +28,17 @@ uniform vec4 fx;    // elevation, plain shadow, margin, chrome by the page
 uniform float px;   // canvas px per device pixel (edge softness)
 uniform float hasPicture;
 uniform vec2 tap;    // minifying: half the source footprint of one device pixel, in uv (0 = one plain sample)
+uniform vec2 fxBlur;   // blur sigma (canvas px), weight
+uniform vec4 fxColour; // brightness, contrast, saturation, weight
+// Masks (packages/project-core/masks.ts; keep in step): per mask a = target, mode, kind, channel; b = box; c = radius, softness, grow.
+uniform int maskCount;
+uniform vec4 maskA[12];
+uniform vec4 maskB[12];
+uniform vec4 maskC[12];
+uniform int pathCount;
+uniform vec2 pathPts[32];
+uniform sampler2D maskTex;
+uniform float maskFile; // 0 none, 1 read .r (an alpha frame), 2 read brightness
 out vec4 color;
 const float PI = 3.141592653589793;
 
@@ -69,6 +80,67 @@ float shapeShadow(vec2 p, float dy, float s) {
   return boxShadow(c - h + vec2(0.0, dy), c + h + vec2(0.0, dy), p, max(s, 0.3), corner, shape.z < 0.5 && shape.y > 0.5);
 }
 
+// Signed distance to mask i's shape in shares of the clip box's shorter side (masks.ts shapeDistance).
+float maskDistance(int i, vec2 p) {
+  vec2 W = box.zw, q = (p - box.xy);
+  float short_ = min(W.x, W.y);
+  if (maskA[i].z > 2.5) {
+    float d = 1e9; bool ins = false;
+    for (int k = 0; k < 32; k++) {
+      if (k >= pathCount) break;
+      int j = k == 0 ? pathCount - 1 : k - 1;
+      vec2 a = pathPts[k] * W, b = pathPts[j] * W, e = b - a, w = q - a;
+      float t = clamp(dot(w, e) / max(1e-9, dot(e, e)), 0.0, 1.0);
+      d = min(d, length(w - e * t));
+      if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) ins = !ins;
+    }
+    return (ins ? -d : d) / short_;
+  }
+  vec2 bs = maskB[i].zw * W, c = maskB[i].xy * W + bs * 0.5, r0 = q - c;
+  if (maskA[i].z > 1.5) return (length(r0) - min(bs.x, bs.y) * 0.5) / short_;
+  float r = maskA[i].z > 0.5 ? min(maskC[i].x * min(bs.x, bs.y), min(bs.x, bs.y) * 0.5) : 0.0;
+  vec2 d = abs(r0) - bs * 0.5 + r;
+  return (min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - r) / short_;
+}
+// maskAlpha() of the masks aimed at target (0 the clip, 1 blur, 2 colour); 1 when there are none.
+float maskValue(float target, vec2 p, vec2 uv) {
+  float keep = 0.0, cut = 0.0; bool keeps = false;
+  for (int i = 0; i < 12; i++) {
+    if (i >= maskCount) break;
+    if (abs(maskA[i].x - target) > 0.5) continue;
+    float cov;
+    if (maskA[i].z > 3.5) {
+      if (maskFile < 0.5) continue; // a mask file that can't be read yet: the clip shows without it
+      vec4 m = texture(maskTex, uv);
+      float v = maskFile < 1.5 ? m.r : dot(m.rgb, vec3(0.2126, 0.7152, 0.0722));
+      cov = (maskC[i].y == 0.0 && maskC[i].z == 0.0) ? v : clamp(0.5 - (0.5 - v - maskC[i].z) / max(maskC[i].y, 1.0 / 255.0), 0.0, 1.0);
+    } else {
+      float pxn = px / min(box.z, box.w);
+      cov = clamp(0.5 - (maskDistance(i, p) - maskC[i].z) / max(maskC[i].y, pxn), 0.0, 1.0);
+    }
+    if (maskA[i].y > 0.0) { keeps = true; keep = max(keep, cov); } else cut = max(cut, cov);
+  }
+  return clamp((keeps ? keep : 1.0) - cut, 0.0, 1.0);
+}
+// Gaussian blur of the picture (sigma in canvas px), 7×7 taps over ±2.25 sigma, read from a smaller copy of the
+// picture (mipmap) whose texels are about half a tap apart, so a big blur stays smooth instead of showing copies.
+vec4 blurred(vec2 c) {
+  vec2 s = fxBlur.x / image.zw;
+  float lod = max(0.0, log2(0.5 * fxBlur.x * float(textureSize(tex, 0).x) / image.z));
+  vec4 sum = vec4(0.0); float wsum = 0.0;
+  for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+    vec2 o = vec2(float(x), float(y)) * 0.75;
+    float w = exp(-0.5 * dot(o, o));
+    sum += textureLod(tex, clamp(c + o * s, 0.0, 1.0), lod) * w; wsum += w;
+  }
+  return sum / wsum;
+}
+vec3 colourAdjust(vec3 c) {
+  vec3 a = clamp((c - 0.5) * fxColour.y + 0.5 + fxColour.x, 0.0, 1.0);
+  float l = dot(a, vec3(0.2126, 0.7152, 0.0722));
+  return clamp(l + (a - l) * fxColour.z, 0.0, 1.0);
+}
+
 void main() {
   vec2 p = pos;
   float d = sdShape(p), inPic = inside(d);
@@ -81,9 +153,14 @@ void main() {
       vec2 c = clamp(uv, 0.0, 1.0);
       // A big picture drawn small: four bilinear taps spread over the pixel's footprint (a box filter), instead of
       // mipmaps rebuilt for every 4K frame.
-      pic = (tap.x > 0.0
+      pic = tap.x > 0.0
         ? 0.25 * (texture(tex, c + vec2(-tap.x, -tap.y)) + texture(tex, c + vec2(tap.x, -tap.y)) + texture(tex, c + vec2(-tap.x, tap.y)) + texture(tex, c + tap))
-        : texture(tex, c)) * m;
+        : texture(tex, c);
+      // Effects in export order: blur, then colour, each mixed in by its weight and its own masks.
+      if (fxBlur.y > 0.0) pic = mix(pic, blurred(c), fxBlur.y * (maskCount > 0 ? maskValue(1.0, p, c) : 1.0));
+      if (fxColour.w > 0.0) pic.rgb = mix(pic.rgb, colourAdjust(pic.rgb), fxColour.w * (maskCount > 0 ? maskValue(2.0, p, c) : 1.0));
+      if (maskCount > 0) m *= maskValue(0.0, p, c);
+      pic *= m;
       // Premultiplied: colour and coverage both scale by the alpha.
       if (hasAlpha > 0.5) pic *= tap.x > 0.0
         ? 0.25 * (texture(alphaTex, c + vec2(-tap.x, -tap.y)).r + texture(alphaTex, c + vec2(tap.x, -tap.y)).r + texture(alphaTex, c + vec2(-tap.x, tap.y)).r + texture(alphaTex, c + tap).r)
@@ -115,7 +192,10 @@ type Picture = VideoFrame | ImageBitmap;
  * alpha frame (see-through video); "hold" = the alpha this lane drew last, used only when it was drawn for the same
  * clip (`run`), else the layer is skipped this frame; none = opaque.
  */
-export type DrawLayer = { record: Float32Array; offset: number; picture: Picture | null | "hold"; alpha?: VideoFrame | "hold" | null; run?: string };
+export type DrawLayer = { record: Float32Array; offset: number; picture: Picture | null | "hold"; alpha?: VideoFrame | "hold" | null; run?: string;
+  /** The clip's masks (record field maskSet), and its mask file's frame: "hold" = the one drawn last for this clip;
+   * null = none readable yet (the clip shows without it). `maskKind`: 1 = an alpha frame (read .r), 2 = brightness. */
+  maskSet?: MaskSetData | null; mask?: VideoFrame | "hold" | null; maskKind?: number };
 
 export class Compositor {
   private gl: WebGL2RenderingContext;
@@ -124,6 +204,8 @@ export class Compositor {
   private alphaTextures: WebGLTexture[] = [];
   /** Which picture each texture holds, to skip re-uploads. */
   private uploaded: (Picture | null)[] = [];
+  /** The picture each texture last made its smaller copies (mipmaps) from. */
+  private mipped: (Picture | null)[] = [];
   /** Picture size held by each texture, so a layer can be drawn again from it ("hold"). */
   private sizes: { w: number; h: number }[] = [];
   private alphaUploaded: (VideoFrame | null)[] = [];
@@ -131,6 +213,10 @@ export class Compositor {
   /** The clip (run) each picture and alpha texture was drawn for: a held alpha never masks another clip. */
   private pictureRun: (string | undefined)[] = [];
   private alphaRun: (string | undefined)[] = [];
+  private maskTextures: WebGLTexture[] = [];
+  private maskUploaded: (VideoFrame | null)[] = [];
+  private maskSizes: { w: number; h: number }[] = [];
+  private maskRun: (string | undefined)[] = [];
   /** Project canvas size the records are in. */
   project = { width: 1920, height: 1080 };
   constructor(readonly canvas: OffscreenCanvas) {
@@ -156,10 +242,12 @@ export class Compositor {
     const loc = gl.getAttribLocation(prog, "p");
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    this.u = Object.fromEntries(["quad", "canvas", "box", "content", "image", "clipr", "shape", "fx", "px", "hasPicture", "tex", "tap", "alphaTex", "hasAlpha"]
+    this.u = Object.fromEntries(["quad", "canvas", "box", "content", "image", "clipr", "shape", "fx", "px", "hasPicture", "tex", "tap", "alphaTex", "hasAlpha",
+      "fxBlur", "fxColour", "maskCount", "maskA", "maskB", "maskC", "pathCount", "pathPts", "maskTex", "maskFile"]
       .map((n) => [n, gl.getUniformLocation(prog, n)!]));
     gl.uniform1i(this.u.tex, 0);
     gl.uniform1i(this.u.alphaTex, 1);
+    gl.uniform1i(this.u.maskTex, 2);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
@@ -208,7 +296,7 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(this.u.canvas, P.width, P.height);
     gl.uniform1f(this.u.px, P.width / W);
-    layers.forEach(({ record: r, offset: o, picture, alpha, run: newRun }, i) => {
+    layers.forEach(({ record: r, offset: o, picture, alpha, run: newRun, maskSet, mask, maskKind }, i) => {
       if (!r[o + LAYER.key] || r[o + LAYER.opacity] <= 0.001) return;
       if (!picture || (picture === "hold" && !this.sizes[i])) return;
       // The alpha drawn with a held picture is the one drawn last; one not decoded yet keeps the last one too, but
@@ -219,12 +307,34 @@ export class Compositor {
       const tex0 = this.texture(i);
       if (picture !== "hold") { this.upload(tex0, picture, this.uploaded, this.sizes, i); this.pictureRun[i] = run; }
       else gl.bindTexture(gl.TEXTURE_2D, tex0);
+      // A blurred layer reads smaller copies of its picture: made once per picture, only while it blurs.
+      const blur = r[o + LAYER.blur + 1] > 0;
+      if (blur && this.mipped[i] !== this.uploaded[i]) { gl.generateMipmap(gl.TEXTURE_2D); this.mipped[i] = this.uploaded[i]; }
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, blur ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       // New textures bind on the active unit: make the alpha one only once unit 1 is active (unit 0 holds the picture).
       gl.activeTexture(gl.TEXTURE1);
       while (this.alphaTextures.length <= i) { this.alphaTextures.push(this.newTexture()); this.alphaUploaded.push(null); }
       if (alpha && alpha !== "hold") { this.upload(this.alphaTextures[i], alpha, this.alphaUploaded, this.alphaSizes, i); this.alphaRun[i] = run; }
       else gl.bindTexture(gl.TEXTURE_2D, this.alphaTextures[i]);
       gl.uniform1f(this.u.hasAlpha, alpha ? 1 : 0);
+      // The mask file's frame (unit 2): a held one only for the same clip; none yet = drawn without that mask.
+      gl.activeTexture(gl.TEXTURE2);
+      while (this.maskTextures.length <= i) { this.maskTextures.push(this.newTexture()); this.maskUploaded.push(null); }
+      let maskFile = 0;
+      if (maskSet?.file && mask && mask !== "hold") { this.upload(this.maskTextures[i], mask, this.maskUploaded, this.maskSizes, i); this.maskRun[i] = run; maskFile = maskKind ?? 1; }
+      else {
+        gl.bindTexture(gl.TEXTURE_2D, this.maskTextures[i]);
+        if (maskSet?.file && mask === "hold" && this.maskSizes[i] && this.maskRun[i] === run) maskFile = maskKind ?? 1;
+      }
+      gl.uniform1f(this.u.maskFile, maskFile);
+      gl.uniform2f(this.u.fxBlur, r[o + LAYER.blur], r[o + LAYER.blur + 1]);
+      gl.uniform4f(this.u.fxColour, r[o + LAYER.colour], r[o + LAYER.colour + 1], r[o + LAYER.colour + 2], r[o + LAYER.colour + 3]);
+      gl.uniform1i(this.u.maskCount, maskSet?.count ?? 0);
+      if (maskSet?.count) {
+        gl.uniform4fv(this.u.maskA, maskSet.a); gl.uniform4fv(this.u.maskB, maskSet.b); gl.uniform4fv(this.u.maskC, maskSet.c);
+        gl.uniform1i(this.u.pathCount, maskSet.pathCount);
+        if (maskSet.pathCount) gl.uniform2fv(this.u.pathPts, maskSet.path);
+      }
       const v = (k: number) => r[o + k];
       // Source pixels per device pixel; above 1.25 the shader filters over that footprint.
       const tex = this.sizes[i], mx = (tex.w / Math.max(1e-3, v(LAYER.image + 2))) * (P.width / W), my = (tex.h / Math.max(1e-3, v(LAYER.image + 3))) * (P.width / W);
@@ -250,6 +360,8 @@ export class Compositor {
   /** A frame that is about to be closed must not stay referenced. */
   forget(frame: VideoFrame) {
     this.uploaded = this.uploaded.map((f) => (f === frame ? null : f));
+    this.maskUploaded = this.maskUploaded.map((f) => (f === frame ? null : f));
+    this.mipped = this.mipped.map((f) => (f === frame ? null : f));
   }
   /**
    * QA probe: the test clip draws its frame number as 16 black/white blocks across the top-left half of the

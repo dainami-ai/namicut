@@ -112,6 +112,9 @@ function setModel(next: PlaybackModel) {
   if (lanes.map((l) => l.id).join("\n") !== order.join("\n")) { lastDrawn = []; lastRecords = new Float32Array(0); }
   lanes = order.map((id) => ({ id, runs: next.videoRuns.filter((r) => r.laneId === id).sort((a, b) => a.start - b.start) }));
   for (const r of next.videoRuns) if (!order.includes(r.laneId) && !lanes.some((l) => l.id === r.laneId)) lanes.push({ id: r.laneId, runs: next.videoRuns.filter((x) => x.laneId === r.laneId) });
+  // Mask files play on lanes of their own ("<lane>#mask", not drawn): their frames shape the lane's picture.
+  const index = new Map(lanes.map((l, i) => [l.id, i]));
+  maskLaneOf = lanes.map((l) => index.get(l.id + "#mask") ?? -1);
   const urls = new Map(next.sources.map((x) => [x.id, x.url]));
   feeder?.setModel(next.key, next.audioRuns, urls);
   // Playing: a lane shown, hidden or moved to another band keeps the frames of every run that did not move.
@@ -218,17 +221,44 @@ function readProbe(lane: number) {
 /** Lanes showing a see-through file, and the clip (run) each lane's new frame belongs to (set with the frames they draw). */
 let seeThrough: boolean[] = [];
 let runIds: (string | undefined)[] = [];
+/** Per lane: the index of its mask file lane, or −1. */
+let maskLaneOf: number[] = [];
+let maskReport = "";
 function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
   if (!model) return;
   let i = 0;
   // A see-through frame draws with its alpha frame; a held one, or one whose alpha is late, keeps the last alpha.
   const alphaOf = (f: (typeof frames)[number], k: number) =>
     !seeThrough[k] || !f ? null : f instanceof VideoFrame ? alphaFrame(f) ?? "hold" : f === "hold" ? "hold" : null;
+  // A mask file's frame: its alpha (see-through file) or its picture (black-and-white file).
+  const maskOf = (k: number): Pick<DrawLayer, "mask" | "maskKind"> => {
+    const m = maskLaneOf[k], f = m >= 0 ? frames[m] : null;
+    if (!f || f instanceof ImageBitmap) return { mask: null };
+    if (f === "hold") return { mask: "hold", maskKind: seeThrough[m] ? 1 : 2 };
+    return seeThrough[m] ? { mask: alphaFrame(f) ?? "hold", maskKind: 1 } : { mask: f, maskKind: 2 };
+  };
   model.bands.forEach((band, b) => {
     const c = compositors[b];
-    const layers: DrawLayer[] = band.map(() => ({ record: records, offset: (i++) * LAYER.STRIDE, picture: frames[i - 1], alpha: alphaOf(frames[i - 1], i - 1), run: runIds[i - 1] }));
+    const layers: DrawLayer[] = band.map(() => {
+      const k = i++, o = k * LAYER.STRIDE, set = records[o + LAYER.maskSet];
+      return { record: records, offset: o, picture: frames[k], alpha: alphaOf(frames[k], k), run: runIds[k], maskSet: set ? table.maskSets[set - 1] : null, ...maskOf(k) };
+    });
     c?.draw(layers);
   });
+}
+
+/** Tells the editor which mask files can't be read or have no frame yet (the clip shows without them). */
+function reportMasks(layers: ReturnType<typeof layersAt>, now: number) {
+  const failed = new Set<string>(), waiting = new Set<string>();
+  lanes.forEach((lane, k) => {
+    if (!lane.id.endsWith("#mask")) return;
+    const l = layers[k];
+    if (!l?.run) return;
+    if (!l.reader || l.reader.error) failed.add(l.run.sourceId);
+    else if (!l.frame && (playing || now - targetSince > 1000)) waiting.add(l.run.sourceId);
+  });
+  const report = JSON.stringify([[...failed], [...waiting]]);
+  if (report !== maskReport) { maskReport = report; post({ type: "maskFiles", failed: [...failed], waiting: [...waiting] }); }
 }
 
 /** Paused and the copy's frame is up: decode the one exact frame from each original (sharp still). */
@@ -291,6 +321,7 @@ function present(now: number) {
   sampleLayers(time, layers);
   seeThrough = layers.map((l) => !!l.reader?.hasAlpha);
   runIds = layers.map((l) => l.run?.id);
+  if (maskLaneOf.some((m) => m >= 0)) reportMasks(layers, now);
   // Never blank: a layer whose next frame is not decoded yet keeps its last picture (a short hold, counted as dropped).
   const frames: (VideoFrame | ImageBitmap | null | "hold")[] = layers.map((l, i) => {
     const pic = records[i * LAYER.STRIDE + LAYER.picture];

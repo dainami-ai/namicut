@@ -18,6 +18,8 @@ import "./speech-sources.test";
 import "./transcript-dropdown.test";
 import "./lane-order.test";
 import "./compositor-alpha.test";
+import "./effects.test";
+import "./looks.test";
 
 import test from "node:test";
 import { createRequire } from "node:module";
@@ -83,3 +85,4 @@ test("failed Windows tool replacement restores the previous tools and allows a r
     await rm(root, { recursive: true, force: true });
   }
 });
+import "./cutout.test";

@@ -20,6 +20,9 @@ export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
 import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
+import { applyBackground, lookApply, lookSave, type BackgroundStyle, type Look } from "./looks";
+import { applyEffectCommand, checkEffects, EFFECT_COMMANDS, type ClipEffect, type EffectCommand } from "./effects";
+import type { Mask } from "./masks";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
@@ -107,6 +110,10 @@ export type Clip = {
   punch?: {at:number;duration:number;scale:number;originX:number;originY:number;easing?:"linear"|"power3.out";returnAt?:number};
   fadeIn?: number;
   fadeOut?: number;
+  /** Picture effects, pinned to source time (effects.ts). */
+  effects?: ClipEffect[];
+  /** What of the picture shows (masks.ts). */
+  masks?: Mask[];
   /** Graphics only: ripple cuts that landed inside this graphic (offset from its start, cut length, cut record id).
    * Its start is still on its words; moments inside may be early or late until someone re-syncs it. */
   needsSync?: NeedsSync[];
@@ -225,9 +232,13 @@ export type Project = {
     id: string;
     name: string;
     kind: "video" | "audio" | "motion";
+    /** Sound lanes: what they hold (no role = voice). Only voice lanes are checked for speech. */
+    role?: LaneRole;
     muted?: boolean;
     hidden?: boolean;
   }[];
+  /** Saved looks (looks.ts). */
+  looks?: Look[];
   assets: Asset[];
   takes: Take[];
   scenes?: Scene[];
@@ -260,6 +271,8 @@ export type Project = {
 };
 export type PlaceClipInput = {
   id?: string;
+  /** Sound without a trackId: land on this role's lane. */
+  role?: LaneRole;
   assetId: string;
   trackId?: string;
   name?: string;
@@ -277,7 +290,17 @@ export type PlaceClipInput = {
   fadeIn?: number;
   fadeOut?: number;
 };
+export type LaneRole = "voice" | "music" | "sfx";
+export const LANE_ROLES: LaneRole[] = ["voice", "music", "sfx"];
+const ROLE_NAMES: Record<LaneRole, string> = { voice: "Voice", music: "Music", sfx: "Sound effects" };
+/** A sound lane's role; picture and graphics lanes have none. */
+export const laneRole = (t: Pick<Project["tracks"][number], "kind" | "role">): LaneRole | undefined => t.kind === "audio" ? t.role ?? "voice" : undefined;
 export type Command =
+  | EffectCommand
+  /** Background tile for one picture clip (looks.ts); one undo step. */
+  | { type: "background"; clipId: string; style: BackgroundStyle; amount?: number; mediaId?: string; cutoutId?: string }
+  | { type: "lookSave"; clipId: string; name: string }
+  | { type: "lookApply"; name: string; clipIds?: string[]; speakers?: boolean }
   | { type: "guidanceSelect"; style?: GuidancePin | null; instructions?: GuidancePin[] }
   | ReviewCommand
   | { type: "restoreMedia"; id: string }
@@ -327,7 +350,7 @@ export type Command =
   | {
       type: "track";
       id: string;
-      value: { name?: string; muted?: boolean; hidden?: boolean };
+      value: { name?: string; muted?: boolean; hidden?: boolean; role?: LaneRole };
       index?: number;
     }
   | { type: "removeTrack"; id: string }
@@ -375,6 +398,8 @@ export type Command =
       start?: number;
       /** Explicit track role when importing a standalone video (e.g. "camera" for a talking-head film). */
       trackId?: "video" | "camera";
+      /** Sound files land on this role's lane (made when missing). */
+      role?: LaneRole;
       /** Native recording details: frame rate, per-source clock offsets, cursor data. */
       capture?: TakeCapture;
       /** Auto zooms made on import (opt-in setting), in the same undo step. */
@@ -385,6 +410,8 @@ export type Command =
   | { type: "replaceMedia"; replacements:{ from:string; asset:Asset }[]; transcript:"carry"|"clear" }
   | {
       type: "insert"; assetId: string; start?: number; asOverlay?: boolean;
+      /** Sound: land on this role's lane (made when missing). */
+      role?: LaneRole;
       /** Lane to land on (drag to timeline). Must fit the file: audio on an audio lane, pictures on a video or overlay lane. */
       trackId?: string;
       /** Never cover a clip: a taken spot moves to the first free spot after it on every lane the set uses. */
@@ -460,7 +487,7 @@ export type Command =
     };
 export type BatchableCommand = Extract<
   Command,
-  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" }
+  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" | EffectCommand["type"] }
 >;
 const BATCHABLE_COMMANDS = new Set<string>([
   "cutRange",
@@ -470,6 +497,7 @@ const BATCHABLE_COMMANDS = new Set<string>([
   "layoutUpdate",
   "restoreMedia",
   "patch",
+  ...EFFECT_COMMANDS,
 ]);
 export const uid = () => globalThis.crypto.randomUUID();
 const copy = <T>(v: T): T => structuredClone(v);
@@ -504,6 +532,19 @@ export function createProject(name = "Untitled video"): Project {
     createdAt: now,
     updatedAt: now,
   };
+}
+/**
+ * Once, when a project opens: sound lanes from before lane roles get a stored role from their old name (music,
+ * bgm, song, soundtrack, instrumental → music; sfx, sound effect(s) → sfx; any other → voice). Lanes that already
+ * have a role are left alone, so this runs only once per lane. Speech checks read the stored role only.
+ */
+export function migrateLaneRoles(p: Project) {
+  for (const t of p.tracks) {
+    if (t.kind !== "audio" || t.role) continue;
+    t.role = /\b(music|bgm|songs?|soundtracks?|instrumentals?)\b/i.test(t.name) ? "music"
+      : /\b(sfx|sound ?effects?)\b/i.test(t.name) ? "sfx" : "voice";
+  }
+  return p;
 }
 export function upgradeProject(project: Project): Project {
   const p = copy(project);
@@ -588,7 +629,27 @@ export function upgradeProject(project: Project): Project {
 
   return p;
 }
-function audioTrack(p: Project, a: Asset) {
+/**
+ * Lane for a new graphic: the first overlay lane (back to front) free over [start, start + length); a new overlay
+ * lane in front only when every one is taken there.
+ */
+export function freeOverlayLane(p: Project, start: number, length: number) {
+  const free = p.tracks.find((t) => t.kind === "motion" &&
+    !p.clips.some((c) => c.trackId === t.id && c.start < start + length && c.start + c.duration > start));
+  if (free) return free.id;
+  const id = uid(), at = p.tracks.findLastIndex((t) => t.kind === "motion");
+  p.tracks.splice(at + 1, 0, { id, name: `Overlay ${p.tracks.filter((t) => t.kind === "motion").length + 1}`, kind: "motion" });
+  return id;
+}
+function audioTrack(p: Project, a: Asset, role?: LaneRole) {
+  if (role !== undefined) assert(LANE_ROLES.includes(role), "Sound role is voice, music or sfx");
+  if (role && role !== "voice") {
+    const lane = p.tracks.find((t) => t.kind === "audio" && t.role === role);
+    if (lane) return lane.id;
+    const id = uid();
+    p.tracks.push({ id, name: ROLE_NAMES[role], kind: "audio", role });
+    return id;
+  }
   const id = /microphone/i.test(a.name)
     ? "microphone"
     : /system-audio/i.test(a.name)
@@ -821,6 +882,7 @@ export function validate(p: Project): void {
       assert(p.tracks.some(t => t.id === c.trackId && (t.kind === "audio") === (c.sourceStream === "audio")),
         "Place a separate audio stream on an audio track and its picture on a visual track");
     }
+    checkEffects(p, c, (m) => assert(false, m) as never);
     if(c.punch){const v=c.punch;assert(time(v.at)&&time(v.duration)&&v.duration>0&&v.scale>=1&&v.scale<=4&&v.originX>=0&&v.originX<=1&&v.originY>=0&&v.originY<=1&&[undefined,"linear","power3.out"].includes(v.easing)&&(v.returnAt===undefined || (time(v.returnAt)&&v.returnAt>=v.at+v.duration)),"Invalid punch-in");}
     if(c.bindings){
       assert(c.motionId && Array.isArray(c.bindings)&&c.bindings.length<=100,"Bindings require a motion clip");
@@ -968,7 +1030,7 @@ export function freeSpot(clips: Pick<Clip, "start" | "duration">[], at: number, 
   }
   return t;
 }
-function assetClip(p: Project, assetId: string, start: number, roleTrack?: "video" | "camera"): Clip {
+function assetClip(p: Project, assetId: string, start: number, roleTrack?: "video" | "camera", role?: LaneRole): Clip {
   const a = p.assets.find((x) => x.id === assetId);
   assert(a, "Asset not found");
   const explicitCamera = roleTrack === "camera" && a.kind === "video";
@@ -978,7 +1040,7 @@ function assetClip(p: Project, assetId: string, start: number, roleTrack?: "vide
     linkId: null,
     instanceId: uid(),
     trackId:
-      a.kind === "audio" ? audioTrack(p, a) : camera ? "camera" : "video",
+      a.kind === "audio" ? audioTrack(p, a, role) : camera ? "camera" : "video",
     assetId,
     name: a.name,
     start,
@@ -1070,7 +1132,12 @@ function joinClips(p: Project, left: Clip, lineage?: Map<string, string[]>) {
   const pairs = joinPairs(p, left);
   assert(pairs, "Only clips that continue the same recording can be joined");
   const gone = new Map(pairs.map(([l, r]) => [r.id, l]));
-  for (const [l, r] of pairs) { l.duration += r.duration; lineage?.set(r.id, [l.id]); }
+  for (const [l, r] of pairs) {
+    l.duration += r.duration; lineage?.set(r.id, [l.id]);
+    // Effects of both halves stay (a split keeps the same ids on both).
+    const more = (r.effects ?? []).filter((e) => !l.effects?.some((x) => x.id === e.id));
+    if (more.length) l.effects = [...(l.effects ?? []), ...more].sort((a, b) => a.from - b.from);
+  }
   p.clips = p.clips.filter((c) => !gone.has(c.id));
   for (const cue of p.captions || []) {
     const l = cue.clipId ? gone.get(cue.clipId) : undefined;
@@ -1312,7 +1379,7 @@ export function apply(
     for (const sub of command.commands) {
       assert(
         sub && typeof sub === "object" && BATCHABLE_COMMANDS.has((sub as Command).type),
-        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia and patch",
+        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch and effect/mask commands",
       );
       cur = apply(cur, sub, cur.revision);
     }
@@ -1329,6 +1396,23 @@ export function apply(
   /** A ripple trim already moved captions, graphics and layouts (like a cut); the follow-up passes must not again. */
   let rippled = false;
   switch (command.type) {
+    case "effectAdd":
+    case "effectUpdate":
+    case "effectRemove":
+    case "maskAdd":
+    case "maskUpdate":
+    case "maskRemove":
+      applyEffectCommand(p, command, uid, (m) => assert(false, m) as never);
+      break;
+    case "background":
+      applyBackground(p, command.clipId, command.style, command, uid, (m) => assert(false, m) as never);
+      break;
+    case "lookSave":
+      lookSave(p, command.clipId, command.name, (m) => assert(false, m) as never);
+      break;
+    case "lookApply":
+      lookApply(p, command.name, command, uid, (m) => assert(false, m) as never);
+      break;
     case "guidanceSelect":
       p.library = { ...p.library };
       if (command.style !== undefined) {
@@ -1607,11 +1691,13 @@ export function apply(
       assert(track, "Track not found");
       for (const key of Object.keys(command.value))
         assert(
-          ["name", "muted", "hidden"].includes(key),
+          ["name", "muted", "hidden", "role"].includes(key),
           "Invalid track property",
         );
       if (command.value.name !== undefined)
         assert(command.value.name.trim().length > 0, "Enter a track name");
+      if (command.value.role !== undefined)
+        assert(track.kind === "audio" && LANE_ROLES.includes(command.value.role), "Sound lanes are voice, music or sfx");
       Object.assign(track, command.value);
       if (command.index !== undefined) {
         assert(
@@ -2027,7 +2113,7 @@ export function apply(
       } else if (command.takeId && insertTake && scene) scene.selectedTakeId = command.takeId;
       for (const a of command.assets) {
         if (!insertTake || command.insert === false || (command.takeId && scene)) continue;
-        const clip = assetClip(p, a.id, at + (a.offset || 0), command.trackId);
+        const clip = assetClip(p, a.id, at + (a.offset || 0), command.trackId, command.role);
         if (command.takeId) {
           clip.instanceId = command.takeId;
           clip.linkId = command.takeId;
@@ -2048,7 +2134,7 @@ export function apply(
       break;
     }
     case "insert": {
-      const clip = assetClip(p, command.assetId, command.start ?? duration(p));
+      const clip = assetClip(p, command.assetId, command.start ?? duration(p), undefined, command.role);
       if (command.asOverlay) {
         const overlay = p.tracks.find(t => t.kind === "motion");
         assert(overlay && p.assets.find(a => a.id === command.assetId)?.kind !== "audio", "A visual overlay track is required");
@@ -2129,6 +2215,9 @@ export function apply(
           start: command.at,
           in: v.in + Math.round(left * (v.speed ?? 1)),
           duration: v.duration - left,
+          // Both halves keep the same effects and masks (same ids: one edit changes both).
+          ...(v.effects ? { effects: copy(v.effects) } : {}),
+          ...(v.masks ? { masks: copy(v.masks) } : {}),
         };
         p.clips.push(right);
         captionLineage.set(v.id, [v.id, right.id]);
@@ -2306,7 +2395,7 @@ export function apply(
       p.motions.push(copy(command.motion));
       p.clips.push({
         id: uid(),
-        trackId: command.trackId || "motion",
+        trackId: command.trackId || freeOverlayLane(p, command.start, command.motion.duration),
         motionId: command.motion.id,
         name: command.motion.name,
         start: command.start,
@@ -2401,7 +2490,7 @@ export function apply(
         if (c.speed !== undefined) {
           assert(Number.isFinite(c.speed) && c.speed >= 0.25 && c.speed <= 4, "Speed must be 0.25× to 4×");
         }
-        const trackId = c.trackId || (a.kind === "audio" ? audioTrack(p, a) : "video");
+        const trackId = c.trackId || (a.kind === "audio" ? audioTrack(p, a, c.role) : "video");
         p.clips.push({
           id: c.id || uid(),
           linkId: null,
@@ -2446,7 +2535,7 @@ export function apply(
         const hasAudio = !!m.motion.media?.some((x) => x.hasAudio && x.volume > 0);
         p.clips.push({
           id: uid(),
-          trackId: m.trackId || "motion",
+          trackId: m.trackId || freeOverlayLane(p, m.start, m.duration ?? m.motion.duration),
           motionId: m.motion.id,
           name: m.motion.name,
           start: m.start,

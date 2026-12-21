@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Clip } from "../project-core/index";
 import { seconds, uid } from "../project-core/index";
 import { frameGeometry } from "../project-core/visuals";
-import { punchScale } from "../project-core/punch";
+import { evaluateEffects, drawnOf } from "../project-core/effects";
 import { chromeFile, shapeAlpha } from "./export-visuals";
 
 export type GlideClip = Clip & { layoutVisible?: boolean; layoutOpacity?: number };
@@ -74,12 +74,13 @@ export async function glideLayer(o: {
     last = f;
     const { content: g } = f.geometry,
       crop = f.c.crop || { x: 0, y: 0, width: 1, height: 1 },
-      // Punch: the fitted picture grows to ceil(g × s) and is cropped back about the punch origin.
-      s = punchScale(f.c, f.at),
-      sw = f.c.punch ? Math.ceil(g.width * s) : g.width,
-      sh = f.c.punch ? Math.ceil(g.height * s) : g.height,
-      ox = f.c.punch?.originX ?? 0.5,
-      oy = f.c.punch?.originY ?? 0.5;
+      // Zoom effect (or old punch): the fitted picture grows to ceil(g × s) and is cropped back about its origin.
+      zoomed = drawnOf(f.c, "zoom").length > 0,
+      z = evaluateEffects(f.c, f.at).zoom,
+      sw = zoomed ? Math.ceil(g.width * z.scale) : g.width,
+      sh = zoomed ? Math.ceil(g.height * z.scale) : g.height,
+      ox = z.originX,
+      oy = z.originY;
     // Scale factor f = max (cover) or min (contain) of A/iw and B/ih fits the frame's crop to g.
     values.A.push((g.width * union.width) / crop.width);
     values.B.push((g.height * union.height) / crop.height);
