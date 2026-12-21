@@ -102,7 +102,7 @@ export async function readyCopies(project: Project, files: SnapshotFile[], direc
  * worker from a frozen copy, so editing goes on and the playhead never moves.
  */
 export async function makePreview(options: {
-  draft?: { motionId: string; directory: string };
+  draft?: { motionIds: string[]; directory: string };
   project: Project;
   directory: string;
   roots: AssetRoot[];

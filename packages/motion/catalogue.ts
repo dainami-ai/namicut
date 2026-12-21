@@ -180,15 +180,26 @@ export function bundledSkills(directory: string): LibraryRoot {
   return { id: "builtin", name: "NamiCut Essentials", path: directory };
 }
 
-async function readableRoots(workspace: string, builtin?: LibraryRoot) {
+// Private packs are workspace-owned. They never grant write access to a connected folder.
+export async function privatePackDirectory(workspace: string, create = false) {
+  const root = await confined(workspace, path.join(workspace, ".nami-editor"));
+  const directory = path.join(root, "packs");
+  if (create) await fs.mkdir(directory, { recursive: true });
+  if ((await fs.lstat(directory)).isSymbolicLink()) throw new Error("Private packs need a local workspace folder.");
+  return confined(root, directory);
+}
+
+export async function readableRoots(workspace: string, builtin?: LibraryRoot) {
   const roots = await libraryRoots(workspace);
+  const local = await privatePackDirectory(workspace).catch(() => null);
+  if (local) roots.unshift({ id: "private", name: "Private packs", path: local });
   return builtin ? [builtin, ...roots.filter(root => root.id !== builtin.id)] : roots;
 }
 
 async function catalogue(workspace: string, builtin?: LibraryRoot) {
   const roots: LibraryListing["roots"] = [], collections: LibraryCollection[] = [];
   for (const root of await readableRoots(workspace, builtin)) {
-    try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); if (root !== builtin) roots.push({...root,available:true}); }
+    try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); if (root !== builtin && root.id !== "private") roots.push({...root,available:true}); }
     catch (error) { if (root === builtin) throw error; roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
   }
   const all = collections.flatMap(c=>c.items).sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));

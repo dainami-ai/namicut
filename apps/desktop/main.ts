@@ -4,6 +4,8 @@ import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, instal
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
 import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
+import { draftPack, readPrivatePack } from "../../packages/motion/private-pack";
+import { applyWalkthrough, prepareWalkthrough } from "../../packages/motion/walkthrough";
 import { checkGraphic, describeGraphic, graphicParameters, loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
 import { addStylePref, readStylePrefs, styleIdForPin } from "../../packages/motion/style-prefs";
 import { saveGraphic } from "../../packages/motion/portable-graphic";
@@ -2900,8 +2902,17 @@ async function dispatch(
       const result=await readLibraryStyle(store.root,a.id);
       return {...result,files:result.files.map(({source,...file})=>file)};
     }
+    case "privatePack": {
+      if (!agent) throw new Error("Use a connected agent to prepare a private pack.");
+      if (a.action === "draft") return draftPack(store, a);
+      ensureIdle(store, agent);
+      if (a.action === "save") return draftPack(store, a, true);
+      if (a.action === "apply") return applyWalkthrough(store, a.revision, a.walkthrough, a.review);
+      throw new Error("Choose draft, save or apply.");
+    }
     case "libraryItem": {
       const {item}=await resolveLibraryItem(store.root,a.id,defaultSkills);
+      if (item.kind === "scene" && item.rootId === "private") return (await readPrivatePack(store.root, item.id)).info;
       if (item.kind === "graphic") {
         const dir = await fs.mkdtemp(path.join(await fs.realpath(app.getPath("temp")), "nami-inspect-"));
         try { return describeGraphic(await loadLibraryGraphic(store.root, item.id, dir)); }
@@ -3612,7 +3623,10 @@ async function dispatch(
       // editor_preview: drawn in the hidden worker from a frozen copy; the playhead never moves.
       const snapshot = store.snapshot();
       if (!snapshot || (a.projectId && a.projectId !== snapshot.id)) throw new Error("Open the requested video first");
-      const proposal = a.graphic !== undefined || a.effect !== undefined;
+      const scene = a.walkthrough !== undefined;
+      if (scene && (!agent || a.graphic !== undefined || a.effect !== undefined))
+        throw new Error("Preview the walkthrough separately from other proposals.");
+      const proposal = scene || a.graphic !== undefined || a.effect !== undefined;
       if (proposal && a.revision !== snapshot.revision) throw new Error("Read editor_state and preview the proposal at the current revision.");
       const directory = store.directory;
       let p = snapshot;
@@ -3621,13 +3635,23 @@ async function dispatch(
           throw new Error("Preview a native effectAdd command on a picture clip. See capabilities.nativeEffects.");
         p = apply(p, a.effect, p.revision);
       }
-      const temp = a.graphic !== undefined ? await fs.mkdtemp(path.join(await fs.realpath(app.getPath("temp")), "nami-draft-")) : undefined;
+      const temp = scene || a.graphic !== undefined ? await fs.mkdtemp(path.join(await fs.realpath(app.getPath("temp")), "nami-draft-")) : undefined;
       try {
-        let draft;
-        if (temp) {
+        let draft, walkthrough;
+        if (temp && scene) {
+          const prepared = await prepareWalkthrough(store, snapshot, a.walkthrough, temp);
+          const { placements } = prepared.summary;
+          if (!Number.isSafeInteger(a.start) || !Number.isSafeInteger(a.end) ||
+              a.start > placements[0].start || a.end < placements[1].end ||
+              (a.show && !a.show.includes("frames") && !a.show.includes("video")))
+            throw new Error("Include both graphics in a visual preview. Use the full demonstration range.");
+          p = prepared.project;
+          draft = { motionIds: prepared.command.graphics.map(g => g.motion.id), directory: temp };
+          walkthrough = { ...prepared.summary, review: prepared.review };
+        } else if (temp) {
           const command = await graphicCommand(a.graphic, store, snapshot, temp);
           p = apply(p, command, p.revision);
-          draft = { motionId: command.motion.id, directory: temp };
+          draft = { motionIds: [command.motion.id], directory: temp };
         }
         // A draft is tied to the saved revision. No edit, selection or playhead change.
         const made = await makePreview({
@@ -3638,7 +3662,7 @@ async function dispatch(
           owner: ctx.owner || "", client: ctx.client || (agent ? "Agent" : "You"),
         });
         if (made.record) emit({ type: "agentPreviews", projectId: p.id });
-        return { ...made.response, revision: snapshot.revision, ...(proposal ? { draft: true } : {}),
+        return { ...made.response, revision: snapshot.revision, ...(proposal ? { draft: true } : {}), ...(walkthrough ? { walkthrough } : {}),
           ...(made.sheet ? { image: { type: "image", mimeType: "image/png", data: made.sheet.toString("base64") } } : {}) };
       } finally {
         if (temp) await fs.rm(temp, { recursive: true, force: true });
@@ -3797,7 +3821,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const checking = method === "inspectFrame" || method === "reviewResult" || method === "agentPreview";
   const before = { state: session.state, activity: session.activity };
   const readOnlyCut = method === "firstCut" && (rest.action === "plan" || rest.action === "status");
-  const writing = WRITE_METHODS.has(method) && !readOnlyCut && !(method === "history" && rest.action === "status");
+  const writing = WRITE_METHODS.has(method) && !(method === "privatePack" && rest.action === "draft") && !readOnlyCut && !(method === "history" && rest.action === "status");
   const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
   const repeated = requestKey ? agentRequests.repeat(requestKey) : undefined;
   if (repeated) return repeated;

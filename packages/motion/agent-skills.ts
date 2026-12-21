@@ -1,5 +1,5 @@
 import type { LibraryContext } from "../project-core/library-context";
-import { discoverCollections, libraryRoots, type LibraryCollection, type LibraryRoot } from "./catalogue";
+import { discoverCollections, readableRoots, type LibraryCollection, type LibraryRoot } from "./catalogue";
 
 const compact = (text: string, length: number) => text.replace(/\s+/g, " ").trim().slice(0, length);
 
@@ -40,7 +40,7 @@ export async function agentSkills(workspace: string, builtin: LibraryRoot, libra
   } catch { partial = true; }
 
   async function scan() {
-    for (const root of await libraryRoots(workspace)) {
+    for (const root of await readableRoots(workspace)) {
       if (root.hidden || root.id === builtin.id) continue;
       if (signal.aborted || available.length >= 16) { partial = true; break; }
       try {

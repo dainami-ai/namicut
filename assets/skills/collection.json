@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "name": "NamiCut Essentials",
   "items": [
-    { "kind": "instruction", "id": "first-cut", "version": "1.0.0", "manifest": "first-cut/instruction.json" }
+    { "kind": "instruction", "id": "first-cut", "version": "1.0.0", "manifest": "first-cut/instruction.json" },
+    { "kind": "instruction", "id": "pack-author", "version": "1.0.0", "manifest": "pack-author/instruction.json" }
   ]
 }

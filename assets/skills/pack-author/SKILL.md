@@ -1,0 +1,22 @@
+# Pack author
+
+Help the user save a walkthrough in their own words. Handle IDs, files and controls yourself. This skill works locally in the selected workspace. Saving, applying and sharing are separate decisions.
+
+## Capture an approved edit
+
+1. Read editor_state and editor_project_context. Inspect the chosen reference in motion with editor_preview. Identify two full, editable graphics on the timeline, an opening heading and an outcome. Ask which example to keep if that choice is unclear. Never turn a one-off crop, review comment or project brief into a default.
+2. For a missing graphic, inspect compatible library items first. Use editor_graphic_add after a preview. To author a new graphic, use a single self-contained HTML file under an approved project root with editor_add_motion. Declare typed controls with data-composition-variables. Expose title (string), size (number in source pixels for the heading), accent (color) and any replaceable values. Use neutral defaults. Render copy with textContent. Implement a seekable window.__timelines composition. Test a long label, short label and replay at project size. Keep footage, embedded media, local paths, credentials and episode details out of source. Never grant folder access yourself.
+3. Describe the look separately from the workflow. Include the purpose, what must stay visible, spacing and motion. In the workflow state what opens the demonstration, what evidence warrants a result, when to omit the graphic and how to check it. Inspect both original templates and their default values before reusing them. Preserve author rights. Do not copy the conversation.
+4. Call editor_pack with action draft, projectId, revision and spec containing name, look, workflow, headingClipId and resultClipId. Optionally include effectId for one unmasked native effect and delay in microseconds from the result cue. The pack keeps the graphic boxes and animation lengths. It takes design controls from the selected clips and replaces text and data on each use.
+5. Show the user the proposed rules, saved defaults, included templates, replacement fields and exclusions. Mention that original template code and its defaults travel. Resolve privacy concerns before saving. On cancellation discard the draft. On explicit save repeat the exact request with action save and digest set to draft.review. Use the returned scene ID and version. Saving does not select it or change this video.
+
+## Edit another recording
+
+1. List scenes with editor_library_list, read the exact private scene ID with editor_library_get and follow its workflow. Prefer a pinned choice. Confirm a version if multiple choices fit. Read the new transcript and inspect the actual action and outcome. Select the new picture clip. Never copy the example's time or crop.
+2. Build walkthrough with sceneId, digest from the scene, clipId and two entries named heading and result. Each entry needs values for every listed slot and a cue. Use {phrase:"..."} for a unique spoken phrase, {click:true} for a single recorded click, or {verifiedAt:...} in timeline microseconds after verifying a frame. If the target is uncertain, inspect more footage or ask the user. Do not guess. Use the exact result from the new video.
+3. Call editor_preview with revision, walkthrough, start, end and show ["frames","video"]. Cover both animations in the same shot. Check the looks, replaced style, readability, picture evidence, entry and exit. Change the proposal when it obscures the demonstration. If the whole scene cannot fit, use individual editable graphics and leave the scene unapplied.
+4. For an authorized edit, send editor_pack action apply with revision, the same walkthrough and review from the preview's walkthrough.review. Read back the placements and check playback. Text and position remain editable in Clip. Use Replace footage for the picture. Recheck the cues after replacements.
+
+## Update only what the user requested
+
+For a future default, draft against the saved sceneId with only the requested spec fields, such as headingSize, accent, look, workflow or delay. Show the change and save a new version after approval. Leave existing videos alone. For a specific current heading, inspect its current values and template ID, then send editor_edit motionUpdate with id, clipId and only parameters.size. Preserve its wording, footage and position. Recheck the changed heading. Do not claim an existing project has switched versions when only a control changed.

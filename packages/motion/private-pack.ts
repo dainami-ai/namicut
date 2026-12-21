@@ -1,0 +1,229 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { parseHTML } from "linkedom";
+import { confined, type ProjectStore } from "../project-core/store";
+import type { Motion, Project, Rect } from "../project-core";
+import { type ClipEffect, isBuiltIn } from "../project-core/effects";
+import { privatePackDirectory } from "./catalogue";
+import { encodeCommunityArchive } from "./community";
+import { loadGraphic, type GraphicManifest } from "./portable-graphic";
+import { packageAsset, validateVariables } from "./source-package";
+
+const hash = (v: string | Buffer) => createHash("sha256").update(v).digest("hex");
+const roles = ["heading", "result"] as const;
+export type Role = typeof roles[number];
+type Component = { manifest: GraphicManifest; html: string; rect: Rect; slots: string[] };
+type Pack = {
+  name: string; look: string; workflow: string; generation: number; series: string;
+  delay: number; effect?: Pick<ClipEffect, "type" | "params">;
+  graphics: Record<Role, Component>;
+};
+export type PackSpec = {
+  name?: string; look?: string; workflow?: string; headingClipId?: string; resultClipId?: string;
+  effectId?: string; delay?: number; headingSize?: number; accent?: string;
+};
+
+function prose(value: unknown, max = 4000) {
+  if (typeof value !== "string" || !value.trim() || value.length > max ||
+      /[\x00-\x08\x0b-\x1f]|file:\/\/|(?:^|\s)(?:\/(?:Users|home|private|Volumes)\/|[A-Za-z]:\\)/i.test(value))
+    throw new Error("Provide reusable wording without local paths, up to " + max + " characters.");
+  return value.trim();
+}
+
+async function capture(project: Project, directory: string, clipId: string | undefined, role: Role): Promise<Component> {
+  const clip = project.clips.find(c => c.id === clipId);
+  const motion = project.motions.find(m => m.id === clip?.motionId);
+  const pkg = motion?.package;
+  if (!clip || !motion || !pkg || pkg.files.length !== 1 || pkg.files[0].path !== pkg.entry ||
+      !/\.html$/i.test(pkg.entry) || pkg.files[0].bytes > 2_000_000 || motion.media?.length || pkg.skipped?.length)
+    throw new Error(`Choose a self-contained, editable HTML graphic for the ${role}. Keep footage and other assets on the timeline.`);
+  if (clip.in || clip.duration !== motion.duration || (clip.speed ?? 1) !== 1)
+    throw new Error("Use a full, untrimmed graphic to save its animation.");
+  const file = await packageAsset(directory, [pkg], pkg.id, pkg.entry);
+  const bytes = await fs.readFile(file);
+  if (bytes.length !== pkg.files[0].bytes || hash(bytes) !== pkg.files[0].hash) throw new Error("Graphic source changed. Review the updated source first.");
+  const html = bytes.toString("utf8");
+  if (/(?:nami-(?:media|motion):|file:\/\/|data:(?:audio|video|image)|\/(?:Users|Volumes|home|private)\/|[a-z]:\\|<video\b|<audio\b)/i.test(html))
+    throw new Error("Remove local references and embedded media from the reusable graphic.");
+  const root = parseHTML(html).document.querySelector("[data-composition-id]");
+  const width = Number(root?.getAttribute("data-width") || 1920), height = Number(root?.getAttribute("data-height") || 1080);
+  if (!root || Math.abs(width / height - project.canvas.width / project.canvas.height) > .01)
+    throw new Error("Match the graphic format to the original video before saving.");
+  // Only explicit design controls inherit the current values. All copy and data
+  // start at the component's authored defaults and must be supplied again on use.
+  const parameters: Motion["parameters"] = {};
+  const slots: string[] = [];
+  for (const variable of pkg.variables) {
+    const { id, type } = variable;
+    if (!/^[A-Za-z][\w-]{0,63}$/.test(id) || type === "image") throw new Error("Use portable text, colour and numeric controls.");
+    if (["color", "boolean", "enum"].includes(type) || (id === "size" && type === "number")) {
+      parameters[id] = motion.parameters[id];
+    } else {
+      slots.push(id);
+      if (variable.default !== undefined) parameters[id] = variable.default;
+    }
+  }
+  if (!slots.length) throw new Error(`The ${role} needs editable text or data.`);
+  validateVariables(pkg.variables, parameters);
+  const manifest: GraphicManifest = {
+    schema: "namicut.graphic/1", id: role, name: role === "heading" ? "Walkthrough heading" : "Walkthrough result",
+    version: "1.0.0", engine: "hyperframes/1", entry: "index.html", width, height, duration: motion.duration,
+    parameters, variables: pkg.variables, files: [{ path: "index.html", hash: hash(bytes), bytes: bytes.length }],
+    ...(pkg.provenance ? { provenance: pkg.provenance } : {}),
+  };
+  const { x, y, width: w, height: h } = clip.rect;
+  return { manifest, html, rect: { x, y, width: w, height: h }, slots };
+}
+
+async function extract(project: Project, directory: string, spec: PackSpec): Promise<Pack> {
+  const name = prose(spec.name, 80);
+  if (spec.headingClipId === spec.resultClipId) throw new Error("Choose separate heading and result graphics.");
+  const graphics = {
+    heading: await capture(project, directory, spec.headingClipId, "heading"),
+    result: await capture(project, directory, spec.resultClipId, "result"),
+  };
+  const effect = project.clips.flatMap(c => c.effects ?? []).find(e => e.id === spec.effectId);
+  if (spec.effectId && (!effect || !isBuiltIn(effect.type) || effect.keys?.length || effect.masks?.length))
+    throw new Error("Choose an existing native effect without masks or keyframes, or omit it.");
+  return {
+    name, series: hash(name.toLowerCase()).slice(0, 20), generation: 1,
+    look: prose(spec.look), workflow: prose(spec.workflow), delay: 0, graphics,
+    ...(effect ? { effect: { type: effect.type, params: { ...effect.params } } } : {}),
+  };
+}
+
+function contents(pack: Pack) {
+  const { name, look, workflow, series, generation, graphics, delay, effect } = pack;
+  const version = `1.0.${generation - 1}`, id = `pack-${series}-v${generation}`;
+  const files: { path: string; data: Buffer }[] = [];
+  const add = (file: string, value: unknown) => files.push({ path: file, data: Buffer.from(typeof value === "string" ? value : JSON.stringify(value, null, 2)) });
+  const items = [
+    { id: "look", kind: "style", manifest: "style.json" },
+    { id: "walkthrough", kind: "instruction", manifest: "instruction.json" },
+    { id: "demo", kind: "scene", manifest: "scene.json" },
+    ...roles.map(role => ({ id: role, kind: "graphic", manifest: role + "/graphic.json" })),
+  ].map(item => ({ ...item, version }));
+  const scene = {
+    schema: "namicut.scene/1", id: "demo", version, name: name + " demonstration",
+    media: "A video clip on the new timeline", delay, effect,
+    graphics: roles.map(role => {
+      const { manifest, slots, rect } = graphics[role];
+      return { role, slots, rect, duration: manifest.duration, defaults: manifest.parameters, width: manifest.width, height: manifest.height };
+    }),
+  };
+  add("collection.json", { schema: "namicut.collection/1", id, version, name: name + " · " + version, items });
+  add("style.json", { schema: "namicut.style/1", id: "look", version, name, guide: "STYLE.md",
+    graphics: roles, instructions: ["walkthrough"], scenes: ["demo"], materials: [{ path: "scene.json", role: "reference" }] });
+  add("STYLE.md", look);
+  add("instruction.json", { schema: "namicut.instruction/1", id: "walkthrough", version, name: name + " walkthrough",
+    description: "Edit a demonstration using this private pack. Inspect the demo scene and bind new footage and words.", entry: "SKILL.md" });
+  add("SKILL.md", workflow);
+  add("scene.json", scene);
+  for (const role of roles) {
+    const { manifest, html } = graphics[role];
+    add(role + "/graphic.json", { ...manifest, version });
+    add(role + "/index.html", html);
+  }
+  // Exercise the same archive limits and format as a portable collection.
+  const digest = hash(encodeCommunityArchive(files));
+  return { files, info: { id: `private:${id}:demo`, name, version, digest, look, workflow, scene,
+    includes: files.map(f => f.path), excludes: ["recordings", "episode control overrides", "crop", "source times", "reviews", "chat"],
+    note: "Includes the two HTML templates with their original code and defaults. Review them for private content before saving." } };
+}
+
+/** Reconstruct only known files. No archive, user path or arbitrary scene script is accepted. */
+export async function readPrivatePack(workspace: string, ref: string) {
+  const match = typeof ref === "string" && /^private:(pack-([a-f0-9]{20})-v([1-9]\d{0,5})):demo$/.exec(ref);
+  if (!match) throw new Error("Choose the full private scene ID from editor_library_list.");
+  const root = await privatePackDirectory(workspace);
+  const dir = await confined(root, path.join(root, match[1]));
+  async function text(name: string) {
+    const file = await confined(dir, path.join(dir, name));
+    if ((await fs.stat(file)).size > 2_000_000) throw new Error("Pack file exceeds its limit.");
+    return fs.readFile(file, "utf8");
+  }
+  const scene = JSON.parse(await text("scene.json"));
+  async function component(role: Role) {
+    const manifest: GraphicManifest = JSON.parse(await text(role + "/graphic.json"));
+    const html = await text(role + "/index.html");
+    const { rect, slots } = scene.graphics.find((g: any) => g.role === role);
+    if (manifest.files.length !== 1 || manifest.files[0].hash !== hash(html)) throw new Error("Graphic changed. Restore this pack version.");
+    return { manifest, html, rect, slots };
+  }
+  const pack: Pack = {
+    name: JSON.parse(await text("style.json")).name, series: match[2], generation: Number(match[3]),
+    look: await text("STYLE.md"), workflow: await text("SKILL.md"), delay: scene.delay, effect: scene.effect,
+    graphics: { heading: await component("heading"), result: await component("result") },
+  };
+  const { info, files } = contents(pack);
+  for (const f of files) if (await text(f.path) !== f.data.toString()) throw new Error("Pack files disagree. Restore the saved version.");
+  return { pack, info };
+}
+
+export async function draftPack(store: ProjectStore, request: {
+  revision: number; spec: PackSpec; sceneId?: string; digest?: string;
+}, save = false) {
+  const project = store.project, workspace = store.root, directory = store.directory;
+  function current() {
+    if (!project || store.root !== workspace || store.project?.id !== project.id || store.project?.revision !== request.revision)
+      throw new Error("Project changed. Review a fresh draft.");
+  }
+  current();
+  const { spec, sceneId } = request;
+  const fields = ["name", "look", "workflow", "headingClipId", "resultClipId", "effectId", "delay", "headingSize", "accent"];
+  if (!spec || typeof spec !== "object" || Array.isArray(spec) || Object.keys(spec).some(k => !fields.includes(k)))
+    throw new Error("Provide the reusable setup using only " + fields.join(", ") + ".");
+  if (sceneId && [spec.name, spec.headingClipId, spec.resultClipId, spec.effectId].some(v => v !== undefined))
+    throw new Error("A new version updates design values or guidance. Start a separate pack to change the templates.");
+  const pack = sceneId ? (await readPrivatePack(workspace, sceneId)).pack : await extract(project!, directory, spec);
+  if (sceneId) {
+    if (!Object.keys(spec).length) throw new Error("Choose a design or guidance change for the next version.");
+    pack.generation++;
+  }
+  if (spec.look !== undefined) pack.look = prose(spec.look);
+  if (spec.workflow !== undefined) pack.workflow = prose(spec.workflow);
+  if (spec.delay !== undefined) {
+    if (!Number.isSafeInteger(spec.delay) || spec.delay < 0 || spec.delay > 5_000_000) throw new Error("Use a result delay from zero to five seconds in µs.");
+    pack.delay = spec.delay;
+  }
+  if (spec.headingSize !== undefined) {
+    const heading = pack.graphics.heading.manifest;
+    if (!heading.variables.some(v => v.id === "size" && v.type === "number") ||
+        !Number.isFinite(spec.headingSize) || spec.headingSize < 1 || spec.headingSize > heading.height)
+      throw new Error("Choose a heading with a numeric size control and a size that fits the video.");
+    heading.parameters.size = spec.headingSize;
+  }
+  for (const role of roles) {
+    const { manifest } = pack.graphics[role];
+    if (spec.accent !== undefined) {
+      if (!manifest.variables.some(v => v.id === "accent" && v.type === "color")) throw new Error("Both graphics need an accent colour control.");
+      manifest.parameters.accent = spec.accent;
+    }
+    validateVariables(manifest.variables, manifest.parameters);
+  }
+  const { files, info } = contents(pack);
+  const review = hash(JSON.stringify([project!.id, request.revision, sceneId, info.digest]));
+  if (save && request.digest !== review) throw new Error("Draft changed. Show a fresh draft before saving.");
+  // Stage outside the discoverable tree. Cancel by discarding the digest. No draft persists.
+  const parent = await confined(workspace, path.join(workspace, ".nami-editor"));
+  const temp = await fs.mkdtemp(path.join(parent, ".namicut-draft-"));
+  try {
+    const folder = path.join(temp, "collection");
+    for (const f of files) {
+      const filename = path.join(folder, f.path);
+      await fs.mkdir(path.dirname(filename), { recursive: true });
+      await fs.writeFile(filename, f.data, { flag: "wx" });
+    }
+    for (const role of roles) await loadGraphic(path.join(folder, role), path.join(temp, "verify"));
+    current();
+    if (!save) return { ...info, review, saved: false };
+    const root = await privatePackDirectory(workspace, true);
+    const target = path.join(root, info.id.split(":")[1]);
+    if (await fs.lstat(target).then(() => true, e => { if (e.code !== "ENOENT") throw e; return false; }))
+      throw new Error("That version already exists. Start from the latest version or choose another name.");
+    current();
+    await fs.rename(folder, target);
+    return { ...info, review, saved: true };
+  } finally { await fs.rm(temp, { recursive: true, force: true }); }
+}

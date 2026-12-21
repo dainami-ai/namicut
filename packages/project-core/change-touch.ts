@@ -226,6 +226,7 @@ export const newChangeId = () => "c_" + globalThis.crypto.randomUUID().replace(/
 
 const USER_SUMMARIES: Record<string, string> = {
   guidanceSelect: "Selected project style",
+  applyWalkthrough: "Applied a walkthrough",
   rename: "Renamed the video",
   split: "Split a clip",
   cutWords: "Cut words",
@@ -311,6 +312,7 @@ export class ChangedError extends Error {
  */
 export function rebase(project: Project, receipts: Receipt[], command: Command, revision: number, now = Date.now()): number {
   if (!Number.isInteger(revision) || revision >= project.revision) return revision;
+  if (command.type === "applyWalkthrough") throw new Error("Project changed. Review the walkthrough cues again.");
   const since = receipts.filter((r) => r.revision > revision && r.revision <= project.revision);
   if (since.length !== project.revision - revision || new Set(since.map((r) => r.revision)).size !== since.length)
     throw new Error(`Project changed: expected revision ${revision}, current ${project.revision}. Read it again before editing.`);

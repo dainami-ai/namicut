@@ -63,7 +63,7 @@ test("skills: same names have distinct identities, project selections survive hi
   await updateRoot(workspace, connected.id, "hide");
   const hidden = await agentSkills(workspace, builtin, library);
   assert.equal(hidden.selected[0].digest, pin.ref.digest);
-  assert.deepEqual(hidden.available.map(i => i.source), ["builtin"]);
+  assert.ok(hidden.available.length && hidden.available.every(i => i.source === "builtin"));
   await updateRoot(workspace, connected.id, "show");
   await fs.rename(folder, folder + "-moved");
   const offline = await agentSkills(workspace, builtin, library);
@@ -87,5 +87,5 @@ test("skills: bound discovery and leave a search route for the rest", async t =>
   assert.ok(result.available.length <= 16);
   assert.equal(result.available[0].source, "builtin");
   assert.match(result.search!, /editor_library_list/);
-  assert.equal((await listLibrary(workspace, { kind: "instruction" }, builtin)).total, 22);
+  assert.equal((await listLibrary(workspace, { kind: "instruction" }, builtin)).total, 23);
 });

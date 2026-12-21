@@ -14,6 +14,7 @@ import "./transcript-editing.test";
 import "./first-cut.test";
 import "./agent-skills.test";
 import "./graphic-discovery.test";
+import "./private-pack.test";
 import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";

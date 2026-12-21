@@ -77,7 +77,7 @@ test("two packs, duplicate names, a second page and an indexed manifest beside a
   assert.equal(motion.parameters.title, "Smaller");
   const project = store.project!;
   const proposed = apply(project, { type: "motion", motion, start: 0 }, project.revision);
-  const plan = await planSnapshot(proposed, store.directory, [], { start: 0, end: 2000000 }, { motionId: motion.id, directory: draft });
+  const plan = await planSnapshot(proposed, store.directory, [], { start: 0, end: 2000000 }, { motionIds: [motion.id], directory: draft });
   assert.ok(plan.files.length && plan.files.every(f => f.source.startsWith(draft + path.sep)));
   assert.equal(store.project!.clips.length, 0);
   await fs.unlink(path.join(source, "b", "index.html"));

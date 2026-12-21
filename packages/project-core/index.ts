@@ -480,6 +480,9 @@ export type Command =
   | { type: "comment"; comment: Omit<Comment, "id" | "revision" | "resolved"> }
   | { type: "resolve"; id: string }
   | { type: "batch"; commands: BatchableCommand[] }
+  | { type: "applyWalkthrough"; style: GuidancePin; instructions: GuidancePin[];
+      graphics: { motion: Motion; start: number; rect: Rect }[];
+      effect?: Extract<EffectCommand, { type: "effectAdd" }> }
   | {
       type: "placePart";
       assets?: Asset[];
@@ -1401,6 +1404,20 @@ export function apply(
     project.revision === expectedRevision,
     `Project changed: expected revision ${expectedRevision}, current ${project.revision}. Read it again before editing.`,
   );
+  // Prepared only by the private pack service. Validate every native operation before
+  // exposing a single project change, so a failed binding never leaves half a scene.
+  if (command.type === "applyWalkthrough") {
+    let next = apply(project, { type: "guidanceSelect", style: command.style, instructions: command.instructions }, expectedRevision);
+    for (const { motion, start, rect } of command.graphics) {
+      next = apply(next, { type: "motion", motion, start }, next.revision);
+      const clip = next.clips.find(c => c.motionId === motion.id)!;
+      next = apply(next, { type: "patch", id: clip.id, value: { rect } }, next.revision);
+    }
+    if (command.effect) next = apply(next, command.effect, next.revision);
+    next.revision = expectedRevision + 1;
+    validate(next);
+    return next;
+  }
   if (command.type === "batch") {
     assert(
       Array.isArray(command.commands) && command.commands.length >= 1 && command.commands.length <= 200,
