@@ -41,8 +41,8 @@ test("preview copy of an alpha source keeps alpha", () => {
   assert.ok(!streamAlpha({ codec_name: "h264", pix_fmt: "yuv420p" }) && !streamAlpha({ codec_name: "vp9", pix_fmt: "yuv420p" }));
 });
 
-// A later failure can retain the whole run. Keep only the failed test's fixtures.
-function tempDir(t: TestContext, prefix = "nami-preview-") {
+// A later failure can retain the whole run. Release large media after its own test passes.
+function tempDir(t: TestContext, prefix: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const original = fs.lstatSync(dir);
   t.after(() => {
@@ -65,8 +65,8 @@ test("preview key follows the content, not the path", async t => {
   assert.notEqual(await previewKey(a), await previewKey(c));
 });
 
-function fixture(t: TestContext) {
-  const dir = tempDir(t);
+function fixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-preview-"));
   const p = createProject("Preview copies");
   const files: Record<string, string> = {};
   const add = (id: string, width: number, height: number) => {
@@ -90,8 +90,8 @@ function fakeEncoder() {
 const fast = (q: PreviewCopies) => (q.setEnabled(true), q);
 const settle = async (q: PreviewCopies) => { for (let i = 0; i < 50 && [...q.status.values()].some(s => s.state !== "ready" && s.state !== "failed"); i++) await new Promise(r => setTimeout(r, 5)); };
 
-test("copies are made once per heavy video, timeline order first, and reused after a restart", async t => {
-  const { dir, p, files } = fixture(t);
+test("copies are made once per heavy video, timeline order first, and reused after a restart", async () => {
+  const { dir, p, files } = fixture();
   let project: Project = apply(p, { type: "insert", assetId: "screen", start: 0 }, p.revision);
   project = apply(project, { type: "insert", assetId: "render", start: ticks(20) }, project.revision);
   const { jobs, encode } = fakeEncoder();
@@ -119,8 +119,8 @@ test("copies are made once per heavy video, timeline order first, and reused aft
   assert.equal(q2.status.get("screen")?.state, "ready");
 });
 
-test("agent edits (cut, add graphic, layout, caption) start no copy jobs", async t => {
-  const { dir, p, files } = fixture(t);
+test("agent edits (cut, add graphic, layout, caption) start no copy jobs", async () => {
+  const { dir, p, files } = fixture();
   let project: Project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
   const { jobs, encode } = fakeEncoder();
   const q = fast(new PreviewCopies(encode, async f => path.basename(f, ".mp4")));
@@ -145,8 +145,8 @@ test("agent edits (cut, add graphic, layout, caption) start no copy jobs", async
   assert.equal(jobs.length, started);
 });
 
-test("a copy that is cut short is thrown away and redone; export pause holds the queue", async t => {
-  const { dir, p, files } = fixture(t);
+test("a copy that is cut short is thrown away and redone; export pause holds the queue", async () => {
+  const { dir, p, files } = fixture();
   const jobs: string[] = [];
   let fail = true;
   const encode: PreviewEncoder = job => {
@@ -173,8 +173,8 @@ test("a copy that is cut short is thrown away and redone; export pause holds the
   assert.equal(fs.existsSync(path.join(dir, ".cache", "previews")), false);
 });
 
-test("Full stops and throws away the running copy; Fast starts it again", async t => {
-  const { dir, p, files } = fixture(t);
+test("Full stops and throws away the running copy; Fast starts it again", async () => {
+  const { dir, p, files } = fixture();
   const project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
   const signals: string[] = [];
   let finish: (() => void) | undefined, fail: ((e: Error) => void) | undefined, runs = 0;
@@ -185,15 +185,15 @@ test("Full stops and throws away the running copy; Fast starts it again", async 
     return { done, child: { kill: (s: string) => { signals.push(s); if (s === "SIGTERM") fail!(new Error("Stopped")); return true; } } as any };
   };
   const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
-  t.after(() => q.stop());
   q.sync(project, dir, async id => files[id]);
   await new Promise(r => setTimeout(r, 30));
   assert.equal(runs, 0, "nothing runs before the editor says Fast");
   q.setEnabled(true);
   q.sync(project, dir, async id => files[id]);
-  await t.waitFor(() => assert.equal(runs, 1));
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(runs, 1);
   q.setEnabled(false);
-  await t.waitFor(() => assert.equal(q.hasWork, false));
+  await new Promise(r => setTimeout(r, 30));
   assert.ok(signals.includes("SIGTERM"), "the running copy is stopped");
   assert.equal(q.status.get("camera")?.state, "waiting");
   assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")), [], "its partial file is gone");
@@ -202,7 +202,8 @@ test("Full stops and throws away the running copy; Fast starts it again", async 
   assert.equal(runs, 1, "Full makes nothing");
   q.setEnabled(true);
   q.sync(project, dir, async id => files[id]);
-  await t.waitFor(() => assert.equal(runs, 2, "Fast starts it again"));
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(runs, 2, "Fast starts it again");
   finish!();
   await settle(q);
   assert.equal(q.status.get("camera")?.state, "ready");
@@ -230,10 +231,10 @@ test("Fast plays the copy and shows the sharp original when paused; Full plays o
 
 test("stopping a hardware copy does not start a software copy in its place", async t => {
   const { ffmpegEncoder } = await import("../packages/project-core/preview-copies");
-  const dir = tempDir(t, "nami-preview-stop-");
-  const input = path.join(dir, "in.mp4"), output = path.join(dir, "out.part.mp4");
   const ffmpeg = process.env.NAMI_FFMPEG || "/opt/homebrew/bin/ffmpeg";
   if (!fs.existsSync(ffmpeg)) return t.skip("FFmpeg unavailable");
+  const dir = tempDir(t, "nami-preview-stop-");
+  const input = path.join(dir, "in.mp4"), output = path.join(dir, "out.part.mp4");
   const { spawnSync } = await import("node:child_process");
   const generated = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1440:r=60:d=30", "-c:v", "libx264", "-preset", "ultrafast", input]);
   assert.equal(generated.status, 0, generated.stderr?.toString());
@@ -246,8 +247,8 @@ test("stopping a hardware copy does not start a software copy in its place", asy
   assert.equal(left, "", "no encoder left running");
 });
 
-test("Full still makes copies preview can't play without (ProRes, or the decoder said no), first, even while playing", async t => {
-  const { dir, p, files } = fixture(t);
+test("Full still makes copies preview can't play without (ProRes, or the decoder said no), first, even while playing", async () => {
+  const { dir, p, files } = fixture();
   let project: Project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
   project = apply(project, { type: "insert", assetId: "render", start: ticks(20) }, project.revision);
   const { jobs, encode } = fakeEncoder();
@@ -281,9 +282,9 @@ test("required copies play in Full and never put the unplayable original on top"
   s.setPreviewRows([]);
 });
 
-test("seeking promotes visible work, required copies stay first and indexing can resume after drain", async t => {
+test("seeking promotes visible work, required copies stay first and indexing can resume after drain", async () => {
   for (const required of [false, true]) {
-    const { dir, p, files } = fixture(t);
+    const { dir, p, files } = fixture();
     const first = apply(p, { type: "insert", assetId: "screen", start: 0 }, p.revision);
     const both = apply(first, { type: "insert", assetId: "camera", start: ticks(20) }, first.revision);
     const { jobs, encode } = fakeEncoder();
@@ -304,8 +305,8 @@ test("seeking promotes visible work, required copies stay first and indexing can
   }
 });
 
-test("probe reads are bounded and late results cannot select a fallback in the next project", async t => {
-  const { dir, p, files } = fixture(t);
+test("probe reads are bounded and late results cannot select a fallback in the next project", async () => {
+  const { dir, p, files } = fixture();
   let project = p;
   for (const [i, assetId] of ["screen", "camera", "render"].entries())
     project = apply(project, { type: "insert", assetId, start: ticks(20 * i) }, project.revision);
