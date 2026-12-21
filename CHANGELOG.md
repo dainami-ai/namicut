@@ -4,6 +4,15 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.9.0 — 2026-12-21 — Timeline, review and scheduling
+
+1. Layer clips and apply effects, masks and cutouts on the timeline.
+2. Type or dictate feedback while watching and pin notes to the right moment.
+3. Organize videos by stage on the project board.
+4. Schedule one video to multiple accounts with separate captions, then edit, move or cancel posts.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.9.0)
+
 ## 0.8.3 — 2026-12-20 — Recording, faster Home and smoother editing
 
 1. Record directly on the Page and show or hide the Page from the recorder bar.
