@@ -106,6 +106,7 @@ import {
   readDelivery,
   recordExport,
   setFinalExport,
+  removeExport,
   resolveExportPath,
 } from "../../packages/project-core/delivery";
 import { installedWallpapers, wallpaperFile, prepareImage } from "./wallpapers";
@@ -951,8 +952,14 @@ async function addMotion(store: ProjectStore, a: any) {
     {projectId,directory},
   );
 }
-/** A project's Home picture: its final (or latest) video export, else its first video or image, dark opening frames skipped. */
+/**
+ * A project's picture (Home, Board, Posts): the picked Post cover; without one, its final (or latest) video export,
+ * else its first video or image, dark opening frames skipped.
+ */
 async function homePicture(dir: string) {
+  const picked = (await readDraft(dir).catch(() => null))?.pack?.covers?.find((c: any) => c.picked);
+  const cover = picked ? await publishFile(dir, picked.path).catch(() => null) : null;
+  if (cover) return homeThumbnail(dir, { file: cover, kind: "image" });
   const p = JSON.parse(await fs.readFile(await confined(dir, path.join(dir, "project.nami.json")), "utf8"));
   validate(p);
   const delivery = await readDelivery(dir);
@@ -960,9 +967,7 @@ async function homePicture(dir: string) {
   const asset = p.assets.find((a: any) => a.kind === "video" || a.kind === "image");
   if (!r && !asset) return null;
   const file = r ? await confined(dir, path.resolve(dir, r.path)) : await resolveAssetFile(dir, asset, await assetRoots(store.root));
-  const picked = (await readDraft(dir).catch(() => null))?.pack?.covers?.find((c: any) => c.picked);
-  const cover = picked ? await publishFile(dir, picked.path).catch(() => null) : null;
-  return homeThumbnail(dir, { file, kind: !r && asset.kind === "image" ? "image" : "video" }, cover);
+  return homeThumbnail(dir, { file, kind: !r && asset.kind === "image" ? "image" : "video" });
 }
 /** One still from an export, saved as a cover in publish-files/. */
 async function coverFrame(directory: string, exportId: string, seconds: number) {
@@ -1047,6 +1052,22 @@ async function followPack(projectId: string) {
     reviewChanged(r);
   }
 }
+/**
+ * The person switched apps on or off in the Post tab: a waiting send of this video takes the switched-on app
+ * (when its sender can post there; an agent's own send can take any app in the pack) and drops the switched-off one.
+ */
+const pickedCover = (p: Pack | null | undefined) => p?.covers.find((c) => c.picked)?.path ?? "";
+async function followSwitches(projectId: string, before: Pack, after: Pack) {
+  const on = (p: Pack, app: PageApp) => !!p.apps.find((a) => a.app === app)?.on;
+  for (const r of queue.waiting().filter((x) => x.projectId === projectId)) {
+    const sender = r.senderId ? await senders.get(r.senderId).catch(() => undefined) : undefined;
+    let apps = r.apps.filter((x) => after.apps.some((a) => a.app === x) && !(on(before, x) && !on(after, x)));
+    for (const a of after.apps)
+      if (a.on && !on(before, a.app) && !apps.includes(a.app) && (!r.senderId || sender?.apps.includes(a.app))) apps.push(a.app);
+    apps = after.apps.map((a) => a.app).filter((x) => apps.includes(x));
+    if (apps.join() !== r.apps.join()) r.apps = apps;
+  }
+}
 function reviewFor(id: unknown, projectId?: string) {
   const r = queue.reviews.get(String(id || ""));
   if (!r) throw new Error("Send not found. Start a new one with editor_publish_send.");
@@ -1114,11 +1135,22 @@ const whenShort = (iso: string) => {
   const d = new Date(iso);
   return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
+/** Why an export can't be deleted: a post waiting for approval, approved for later, or scheduled goes out with it. */
+async function exportInUse(dir: string, projectId: string, id: string) {
+  await queueReady;
+  const now = Date.now();
+  const queued = [...queue.reviews.values()].some((r) => r.projectId === projectId && r.exportId === id &&
+    (r.status === "waiting" || r.status === "stale" || (r.status === "approved" && r.when && Date.parse(r.when) > now)));
+  if (queued) return "A post waiting to go out uses this video. Approve or skip it on Posts first.";
+  const posts = await readPosts(dir).then((f) => f.posts).catch(() => []);
+  if (posts.some((x) => x.exportId === id && x.status === "scheduled")) return "A scheduled post uses this video. It goes out with this file, so it can't be deleted.";
+  return null;
+}
 /** The Posts page: every send in the workspace, waiting ones first. */
 async function postsAll(s: ProjectStore) {
   await queueReady;
   const rows = (await s.list()).filter((row: any) => !row.draft && !row.unavailable);
-  const projects = await Promise.all(rows.map(async (row: any) => ({ id: row.id, name: row.name, posts: await readPosts(row.directory).then((f) => f.posts).catch(() => []) })));
+  const projects = await Promise.all(rows.map(async (row: any) => ({ id: row.id, name: row.name, picture: row.picture, posts: await readPosts(row.directory).then((f) => f.posts).catch(() => []) })));
   const known = new Set(rows.map((row: any) => row.id));
   return postItems(projects, [...queue.reviews.values()].filter((r) => known.has(r.projectId)));
 }
@@ -1683,9 +1715,14 @@ async function dispatch(
       const projectId = String(a.projectId || "");
       // Like the Page: a save that lands after a video switch still goes to its own project.
       const dir = projectId === store.project?.id ? store.directory : await store.directoryFor(projectId);
+      const before = (await readDraft(dir)).pack;
       const pack = await savePack(dir, a.pack, a.version);
       emit({ type: "pack", projectId, version: pack.version });
+      await queueReady;
+      if (before) await followSwitches(projectId, before, pack);
       void followPack(projectId);
+      // The picked cover is the project's picture on Home, the Board and Posts.
+      if (pickedCover(before) !== pickedCover(pack)) emit({ type: "picture", projectId });
       return pack;
     }
     case "packCoverFile": {
@@ -1748,6 +1785,7 @@ async function dispatch(
         });
       emit({ type: "pack", projectId, version: pack.version });
       void followPack(projectId);
+      emit({ type: "picture", projectId });
       if (staged) await pickStage();
       return { projectId, version: pack.version, covers: pack.covers.length, titles: pack.titles.length, apps: pack.apps.map((x) => x.app), ...(staged ? { stage: staged } : {}) };
     }
@@ -1828,6 +1866,8 @@ async function dispatch(
       // Only a click in NamiCut approves a send (Posts page, Board, notification). Agents can't call this; a chat "yes" isn't one.
       if (agent) throw new Error("Only the user approves a post, in NamiCut");
       await queueReady;
+      // The Post tab's Approve: the person sees the live pack, so the send first takes its latest version.
+      if (a.follow && a.reviewId) await followPack(reviewFor(a.reviewId).projectId);
       {
         const out = await approveMany((Array.isArray(a.items) ? a.items : [a]).map((x: any) => ({ reviewId: String(x.reviewId || ""), ...(typeof x.packVersion === "number" ? { packVersion: x.packVersion } : {}) })));
         if (!out.approved && out.error) throw new Error(out.error);
@@ -1842,6 +1882,19 @@ async function dispatch(
       r.status = "skipped";
       reviewChanged(r);
       return true;
+    }
+    case "reviewEdit": {
+      // The Post tab's time control in waiting mode: when the waiting send goes out (null = as soon as it's approved).
+      if (agent) throw new Error("Only the user changes a waiting post, in NamiCut");
+      await queueReady;
+      const r = reviewFor(a.reviewId);
+      if (r.status !== "waiting" && r.status !== "stale") throw new Error(`This post is ${r.status}`);
+      const when = a.when ? new Date(String(a.when)) : null;
+      if (when && (isNaN(when.getTime()) || when.getTime() < Date.now() + 60_000)) throw new Error("Pick a time that's still to come");
+      r.when = when ? when.toISOString() : null;
+      r.payload = { ...r.payload, when: r.when };
+      reviewChanged(r);
+      return reviewView(r);
     }
     case "reviewMove": {
       // Calendar drag: a post that waits for approval goes out at the same time of day on the new day.
@@ -2053,6 +2106,25 @@ async function dispatch(
       if (!store.project || store.project.id !== a.projectId)
         throw new Error("Project changed");
       return setFinalExport(store.directory, a.id);
+    case "exportInUse": {
+      // Delete…: an export a waiting or scheduled post goes out with can't be deleted. Returns why, or null.
+      if (agent || !store.project) throw new Error("Delete exports in the app");
+      return exportInUse(store.directory, store.project.id, String(a.id || ""));
+    }
+    case "deleteExport": {
+      if (agent || !store.project) throw new Error("Delete exports in the app");
+      if (a.projectId !== store.project.id) throw new Error("Project changed");
+      ensureIdle(store, agent);
+      const id = String(a.id || ""), projectId = store.project.id, dir = store.directory;
+      const why = await exportInUse(dir, projectId, id);
+      if (why) throw new Error(why);
+      const file = await resolveExportPath(dir, id).catch(() => null);
+      if (file) await shell.trashItem(file);
+      const manifest = await removeExport(dir, id);
+      emit({ type: "delivery", projectId });
+      emit({ type: "picture", projectId });
+      return manifest;
+    }
     case "revealExport":
       if (agent) throw new Error("Show files in the editor");
       shell.showItemInFolder(await resolveExportPath(store.directory, a.id));
@@ -2726,8 +2798,11 @@ async function dispatch(
       // `waiting`: an agent's send waits for the user's approval (the Board's Approve).
       return rows
         .filter((row: any) => !row.draft)
-        .map((row) => ({ ...row, blocked: trashBlocked(row.id) || undefined,
-          waiting: queue.waiting().filter((r) => r.projectId === row.id && r.status === "waiting").map((r) => r.id).join(",") || undefined }));
+        .map((row) => {
+          const w = queue.waiting().filter((r) => r.projectId === row.id && r.status === "waiting");
+          return { ...row, blocked: trashBlocked(row.id) || undefined, waiting: w.map((r) => r.id).join(",") || undefined,
+            ...(w.length ? { waitingApps: [...new Set(w.flatMap((r) => r.apps))], waitingWhen: w.map((r) => r.when).filter(Boolean).sort()[0] ?? undefined } : {}) };
+        });
     }
     case "projectStage": {
       if (agent) throw new Error("Agents set a stage with editor_publish_write");

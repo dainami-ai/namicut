@@ -843,7 +843,9 @@ export class ProjectStore {
           media: hasMedia(p), edited: delivery.exports.length > 0 || await readTimelineEdited(dir), final: !!delivery.finalExportId,
           scheduled: !!posts.scheduledAt, posted: posts.posted,
         });
-        const hasPreview =
+        // The picked Post cover is the project's picture; its path doubles as the picture's version.
+        const picture: string | undefined = draft.pack?.covers?.find((c: { picked?: boolean }) => c.picked)?.path;
+        const hasPreview = !!picture ||
           delivery.exports.some((r) => !r.kind || r.kind === "video") ||
           p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
         const recordingByAsset = new Map((p as Project).takes.flatMap(t =>
@@ -857,6 +859,7 @@ export class ProjectStore {
           id,
           name: p.name,
           updatedAt: p.updatedAt,
+          picture,
           directory: dir,
           relative,
           clips: new Set((p as Project).clips.map(c => {

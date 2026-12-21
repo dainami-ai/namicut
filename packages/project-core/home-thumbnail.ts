@@ -4,8 +4,8 @@ import { binary, run, atomic } from "./store";
 
 /**
  * Home card pictures: one small JPEG per project in `<project>/.cache/home-thumbnail.jpg`, remade when its
- * source changes. Videos skip dark opening frames: the first sampled frame whose mean luma is above
- * DARK_LUMA is used; if every sampled frame is dark, the picked Post cover is used, else the brightest frame.
+ * source changes. The source is the picked Post cover (an image) when there is one. Videos skip dark opening
+ * frames: the first sampled frame whose mean luma is above DARK_LUMA is used, else the brightest frame.
  */
 export const THUMBNAIL_FILE = "home-thumbnail.jpg";
 /** Mean luma (0–255, limited range: black is 16) a frame must pass to count as a picture. */
@@ -74,22 +74,19 @@ async function limited<T>(work: () => Promise<T>) {
     else slots++;
   }
 }
-export function homeThumbnail(directory: string, source: ThumbnailSource, cover?: string | null) {
+export function homeThumbnail(directory: string, source: ThumbnailSource) {
   const running = making.get(directory);
   if (running) return running;
-  const job = limited(() => makeThumbnail(directory, source, cover)).finally(() => making.delete(directory));
+  const job = limited(() => makeThumbnail(directory, source)).finally(() => making.delete(directory));
   making.set(directory, job);
   return job;
 }
 
-/**
- * Makes (or reuses) the project's Home picture. `cover` is the picked Post cover, used when the video opens
- * on dark frames all the way through the sampled start. Returns the JPEG path.
- */
-async function makeThumbnail(directory: string, source: ThumbnailSource, cover?: string | null) {
+/** Makes (or reuses) the project's Home picture. Returns the JPEG path. */
+async function makeThumbnail(directory: string, source: ThumbnailSource) {
   const cache = path.join(directory, ".cache");
   const jpg = path.join(cache, THUMBNAIL_FILE), meta = path.join(cache, "home-thumbnail.json");
-  const key = (await stamp(source.file)) + "\n" + (cover ? await stamp(cover).catch(() => "") : "");
+  const key = await stamp(source.file);
   try {
     const saved = JSON.parse(await fs.readFile(meta, "utf8"));
     if (saved.key === key && (await fs.stat(jpg)).isFile()) return jpg;
@@ -100,12 +97,8 @@ async function makeThumbnail(directory: string, source: ThumbnailSource, cover?:
     if (source.kind === "image") await still(source.file, tmp);
     else {
       const samples = await sample(source.file);
-      const bright = firstBrightTime(samples);
-      if (bright === null && cover) await still(cover, tmp);
-      else {
-        const best = bright ?? [...samples].sort((a, b) => b.luma - a.luma)[0]?.time ?? 0;
-        await still(source.file, tmp, best);
-      }
+      const best = firstBrightTime(samples) ?? [...samples].sort((a, b) => b.luma - a.luma)[0]?.time ?? 0;
+      await still(source.file, tmp, best);
     }
     await fs.rename(tmp, jpg);
   } finally {

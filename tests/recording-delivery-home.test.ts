@@ -350,7 +350,7 @@ test("actual audio exports retain timeline gaps, speed and mute without renderin
   );
 });
 
-test("Home pictures skip dark opening frames, fall back to the picked cover and never open the project", async (t) => {
+test("Home pictures skip dark opening frames, switch to the picked cover and never open the project", async (t) => {
   const ffmpeg = binary("ffmpeg");
   try { await run(ffmpeg, ["-version"]); } catch { return t.skip("ffmpeg not available"); }
   const { root, store } = await fixture(t);
@@ -373,13 +373,14 @@ test("Home pictures skip dark opening frames, fall back to the picked cover and 
   const probe = await run(binary("ffprobe"), ["-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", await homeThumbnail(tallDir, { file: tall, kind: "video" })]);
   const [w, h] = probe.trim().split(",").map(Number);
   assert.ok(h > w, "portrait stays portrait");
-  // All dark: the picked Post cover is used.
+  // A picked Post cover replaces the video's frame in the same project, without a restart (the source changed).
   const black = path.join(dir, "black.mp4"), cover = path.join(dir, "cover.png");
   await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:d=2:r=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", black]);
   await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=white:s=320x180", "-frames:v", "1", cover]);
   const darkDir = path.join(dir, "dark");
   await fs.mkdir(darkDir);
-  assert.ok((await luma(await homeThumbnail(darkDir, { file: black, kind: "video" }, cover))) > 200, "the cover, not black");
+  assert.ok((await luma(await homeThumbnail(darkDir, { file: black, kind: "video" }))) < DARK_LUMA, "all dark and no cover: the brightest frame");
+  assert.ok((await luma(await homeThumbnail(darkDir, { file: cover, kind: "image" }))) > 200, "the cover, not the video");
   // Made once: a second ask reuses the file.
   const first = await fs.stat(jpg);
   await homeThumbnail(dir, { file: fade, kind: "video" });

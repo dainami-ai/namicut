@@ -23,13 +23,16 @@ export type PostItem = {
   packVersion?: number;
   /** A waiting post that can't go out as it is (its video or apps changed). */
   stale?: boolean;
+  /** The project's picked cover (its picture's version), if any. */
+  picture?: string;
 };
 export type WaitingSend = { id: string; projectId: string; projectName: string; apps: PageApp[]; when: string | null; agent?: string; packVersion: number; status: string; createdAt: string };
 
 /** One item per send from post records (failed apps left out) and the queue: waiting sends, and approved ones with a time still to come that no app has reported on yet. */
 
-export function postItems(projects: { id: string; name: string; posts: Post[] }[], waiting: WaitingSend[], now = Date.now()): PostItem[] {
+export function postItems(projects: { id: string; name: string; posts: Post[]; picture?: string }[], waiting: WaitingSend[], now = Date.now()): PostItem[] {
   const out: PostItem[] = [];
+  const pictures = new Map(projects.map((p) => [p.id, p.picture]));
   const reported = new Set(projects.flatMap((p) => p.posts.map((x) => x.reviewId)));
   for (const w of waiting)
     if (w.status === "approved" && w.when && Date.parse(w.when) > now && !reported.has(w.id))
@@ -51,6 +54,7 @@ export function postItems(projects: { id: string; name: string; posts: Post[] }[
       });
     }
   }
+  for (const x of out) { const pic = pictures.get(x.projectId); if (pic) x.picture = pic; }
   return out;
 }
 

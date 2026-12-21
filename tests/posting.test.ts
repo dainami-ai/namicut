@@ -57,8 +57,8 @@ test("the export select names exports without file names or ids", () => {
 
 test("covers and the preview follow the video's shape, one tile size per project", () => {
   assert.deepEqual(coverTile(1080, 1920), { width: 68, height: 120 });
-  assert.deepEqual(coverTile(1920, 1080), { width: 176, height: 99 });
-  assert.deepEqual(coverTile(1080, 1080), { width: 114, height: 114 });
+  assert.deepEqual(coverTile(1920, 1080), { width: 112, height: 63 });
+  assert.deepEqual(coverTile(1080, 1080), { width: 112, height: 112 });
   assert.deepEqual(stageBox(1080, 1920), { width: 360, height: 480, videoWidth: 270, videoHeight: 480 });
   assert.deepEqual(stageBox(1920, 1080), { width: 360, height: 203, videoWidth: 360, videoHeight: 203 });
   assert.deepEqual(stageBox(1080, 1080), { width: 360, height: 360, videoWidth: 360, videoHeight: 360 });

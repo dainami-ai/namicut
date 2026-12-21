@@ -90,9 +90,9 @@ export function shapeOf(width: number, height: number): Shape {
   const r = width / Math.max(1, height);
   return r < 0.8 ? "vertical" : r > 1.25 ? "landscape" : "square";
 }
-/** One size for every cover tile in a project: 9:16 → 68×120 (one row), 16:9 → 176×99 (two per row), 1:1 → 114×114 (three per row). */
+/** One size for every cover tile in a project, so up to 3 covers always sit on one 360 px row (gap 12): 9:16 → 68×120, 1:1 → 112×112, 16:9 → 112×63. */
 export function coverTile(width: number, height: number): { width: number; height: number } {
-  return { vertical: { width: 68, height: 120 }, square: { width: 114, height: 114 }, landscape: { width: 176, height: 99 } }[shapeOf(width, height)];
+  return { vertical: { width: 68, height: 120 }, square: { width: 112, height: 112 }, landscape: { width: 112, height: 63 } }[shapeOf(width, height)];
 }
 /** The 360 px preview stage: as tall as the video needs, at most 480; the video fits inside whole. */
 export function stageBox(width: number, height: number, stageWidth = 360): { width: number; height: number; videoWidth: number; videoHeight: number } {
