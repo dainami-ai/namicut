@@ -66,7 +66,8 @@ test("opening an old project leaves stored track order untouched", async (t) => 
   const again = new ProjectStore();
   await again.setWorkspace(path.dirname(path.dirname(s.directory)));
   await again.open(id);
-  assert.deepEqual(again.project!.tracks, JSON.parse(saved).tracks);
+  // Opening may add a lane role (one-time migration); order and the file on disk stay as they were.
+  assert.deepEqual(again.project!.tracks.map((x) => x.id), JSON.parse(saved).tracks.map((x: any) => x.id));
   assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")).tracks, JSON.parse(saved).tracks);
 });
 
