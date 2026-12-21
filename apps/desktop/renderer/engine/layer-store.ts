@@ -20,10 +20,11 @@ export class LayerStore {
   private size = LAYER_CHUNK_FRAMES;
   images: string[] = [];
   maskSets: MaskSetData[] = [];
+  customs: string[] = [];
   gen = -1;
   add(chunk: LayerChunk) {
     if (chunk.gen < this.gen) return false;
-    if (chunk.gen > this.gen) { this.gen = chunk.gen; this.images = chunk.images; this.maskSets = chunk.maskSets ?? []; }
+    if (chunk.gen > this.gen) { this.gen = chunk.gen; this.images = chunk.images; this.maskSets = chunk.maskSets ?? []; this.customs = chunk.customs ?? []; }
     this.chunks.set(Math.floor(chunk.first / this.size), chunk);
     return true;
   }

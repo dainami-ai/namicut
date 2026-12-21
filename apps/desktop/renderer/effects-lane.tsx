@@ -64,13 +64,14 @@ export function EffectsLane({ clips, zoom, selected, onSelect }: {
 }
 
 /** Short label over the preview when a clip's mask file can't be read or is still loading (the clip shows without it). */
-export function MaskFileLabel({ engine }: { engine: { maskFiles: { failed: string[]; waiting: string[] }; onMaskFiles?: () => void } }) {
+export function MaskFileLabel({ engine }: { engine: { maskFiles: { failed: string[]; waiting: string[] }; shaderErrors: string[]; onMaskFiles?: () => void } }) {
   const [files, setFiles] = React.useState(engine.maskFiles);
+  const [shader, setShader] = React.useState(engine.shaderErrors[0] ?? "");
   React.useEffect(() => {
-    engine.onMaskFiles = () => setFiles(engine.maskFiles);
+    engine.onMaskFiles = () => { setFiles(engine.maskFiles); setShader(engine.shaderErrors[0] ?? ""); };
     setFiles(engine.maskFiles);
     return () => { engine.onMaskFiles = undefined; };
   }, [engine]);
-  const text = files.failed.length ? "Mask file missing" : files.waiting.length ? "Mask file loading" : "";
-  return text ? <span className="mask-file-label" role="status">{text}</span> : null;
+  const text = shader ? shader.slice(0, 120) : files.failed.length ? "Mask file missing" : files.waiting.length ? "Mask file loading" : "";
+  return text ? <span className="mask-file-label" role="status" title={shader || undefined}>{text}</span> : null;
 }

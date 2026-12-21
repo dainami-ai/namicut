@@ -71,6 +71,8 @@ export type Clip = {
   duration: number;
   assetId?: string;
   motionId?: string;
+  /** An Adjust item: no media, only `effects`, applied to the composite of every lane below it for its time range. */
+  adjust?: true;
   rect: Rect;
   fit: "contain" | "cover";
   speed?: number;
@@ -848,6 +850,12 @@ export function validate(p: Project): void {
       p.tracks.some((t) => t.id === c.trackId),
       "Unknown track",
     );
+    if (c.adjust) {
+      // An Adjust item: only effects, on a graphics lane, changing everything below it.
+      assert(c.adjust === true && !c.assetId && !c.motionId && p.tracks.some((t) => t.id === c.trackId && t.kind === "motion"),
+        "An Adjust item sits on a graphics lane with no media");
+      continue;
+    }
     assert(
       !!c.assetId !== !!c.motionId,
       "Clip needs exactly one media or composition source",
@@ -1343,6 +1351,7 @@ export function apply(
   /** A ripple trim already moved captions, graphics and layouts (like a cut); the follow-up passes must not again. */
   let rippled = false;
   switch (command.type) {
+    case "adjustAdd":
     case "effectAdd":
     case "effectUpdate":
     case "effectRemove":

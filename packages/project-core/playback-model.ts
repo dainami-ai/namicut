@@ -94,6 +94,7 @@ export function laneDepth(laneId: string) {
 
 /** Clips the compositor draws: videos (not their sound-only halves) and images. */
 export function canvasClip(project: Project, clip: Clip) {
+  if (clip.adjust) return true;
   if (clip.motionId || !clip.assetId || clip.sourceStream === "audio") return false;
   const kind = project.assets.find((a) => a.id === clip.assetId)?.kind;
   return kind === "video" || kind === "image";
@@ -169,7 +170,7 @@ export function playbackBands(project: Project): string[][] {
   for (const track of project.tracks) {
     if (track.hidden) continue;
     const clips = project.clips.filter((c: Clip) => c.trackId === track.id);
-    const media = clips.some((c) => !c.motionId && c.assetId && c.sourceStream !== "audio" && (kinds.get(c.assetId) === "video" || kinds.get(c.assetId) === "image"));
+    const media = clips.some((c) => c.adjust || !c.motionId && c.assetId && c.sourceStream !== "audio" && (kinds.get(c.assetId) === "video" || kinds.get(c.assetId) === "image"));
     const graphics = clips.some((c) => c.motionId);
     if (media) bands.at(-1)!.push(track.id);
     if (graphics && (bands.at(-1)!.length || bands.length === 1)) bands.push([]);

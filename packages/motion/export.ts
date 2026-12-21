@@ -4,6 +4,8 @@ import { renderHyperframesMotion } from "./hyperframes-export";
 import { resolveMotion } from "../project-core/motion-bindings";
 import { zoomFilter, slideOffset, effectAlphaFilter, pictureEffects, clipMaskFile, maskFileUses, fileHasAlpha } from "./effect-filter";
 import { withCompositionAudio } from "../project-core/composition-media";
+import { shadeAdjustItems, shadeCustomClips } from "./shader-export";
+import { createWriteStream } from "node:fs";
 import { alphaInputOptions } from "./alpha-input";
 import { packageAsset } from "./source-package";
 import { mediaResponse } from "../project-core/media-response";
@@ -282,6 +284,13 @@ export async function exportProject(
     outputDir = path.join(root, "exports");
   await fs.mkdir(cache, { recursive: true });
   await fs.mkdir(outputDir, { recursive: true });
+  // Clips with custom effects: drawn by their shader in a hidden window first, then placed like any clip.
+  p = await shadeAdjustItems(p, root, cache, { start: rangeStart, end: rangeEnd }, async (below, range, file) => {
+    const stream = createWriteStream(file);
+    await exportProject(below, root, () => {}, { ...options, output: file + ".unused", losslessVideoOnly: true, videoStream: stream, range, oneRun: undefined, videoFrames: undefined, captions: false, preparedCaptions: null, onPercent: undefined, onDetail: undefined });
+    await new Promise<void>((res, rej) => stream.end((e?: Error | null) => (e ? rej(e) : res())));
+  }, options.signal);
+  p = await shadeCustomClips(p, root, cache, { start: rangeStart, end: rangeEnd }, options.signal);
   const output =
       options.output ||
       path.join(outputDir, `export-r${p.revision}-${Date.now()}.mp4`),
