@@ -284,8 +284,10 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
   // j3 is missing from the list (a list can be cut short) but the service still has it when asked by id.
   await recordPost(dir, ref("r3"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-04T10:00:00.000Z", externalId: "job:j3" });
   const events: any[] = [], updates: any[] = [];
+  let kind: ProviderSender["kind"] = "upload-post";
+  let keyReads = 0;
   const m = postManager({
-    senders: { get: async () => ({ id: "u1", kind: "upload-post", name: "Upload-Post", url: "", authKind: "header", apps: ["instagram", "tiktok"], targets: { instagram: [{ account: "ig", label: "ig", profile: "me" }], tiktok: [{ account: "tt", label: "tt", profile: "me" }] } }), key: async () => "k", list: async () => [] },
+    senders: { get: async () => ({ id: "u1", kind, name: "Upload-Post", url: "", authKind: "header", apps: ["instagram", "tiktok"], targets: { instagram: [{ account: "ig", label: "ig", profile: "me" }], tiktok: [{ account: "tt", label: "tt", profile: "me" }] } }), key: async () => { keyReads++; return "k"; }, list: async () => [] },
     emit: (e) => events.push(e), payloadFor: async () => { throw new Error("unused"); }, sentText: () => undefined, updated: (id, c) => updates.push([id, c]),
   });
   fail = true;
@@ -310,4 +312,11 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
     .find((item) => item.id === "r4");
   assert.equal(soonItem?.state, "scheduled");
   assert.equal(soonItem?.manage, undefined);
+  const future = new Date(Date.now() + 3600_000).toISOString();
+  await recordPost(dir, ref("r5"), { app: "instagram", status: "scheduled", scheduledAt: future, externalId: "job:j5" });
+  kind = "blotato";
+  const previousReads = keyReads;
+  await assert.rejects(m.cancel(dir, "P", "r5"), /saved connection no longer matches/);
+  await m.sync([{ id: "P", directory: dir }]);
+  assert.equal(keyReads, previousReads, "mismatched records never read credentials");
 });

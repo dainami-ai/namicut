@@ -48,7 +48,11 @@ export function postManager(d: ManageDeps) {
     const kind = posts[0].senderKind;
     if (!can(kind, action) || !managed(kind) || !posts[0].senderId) throw new Error(`${posts[0].senderName || "This connection"} can't ${action === "cancel" ? "unschedule" : action === "move" ? "move" : "change"} a post after it's scheduled.`);
     if (!posts.every((p) => upcoming(p))) throw new Error("It goes out within two minutes, so it can't be changed any more.");
-    const sender = await d.senders.get(posts[0].senderId);
+    const senderId = posts[0].senderId;
+    const sender = await d.senders.get(senderId);
+    if (sender.id !== senderId || sender.kind !== kind || posts.some((p) => p.senderId !== senderId || p.senderKind !== kind)) {
+      throw new Error("The saved connection no longer matches this scheduled post.");
+    }
     const key = await d.senders.key(sender.id);
     if (!key) throw new Error(`${sender.name} has no key. Add it in Settings → Posting.`);
     return { sender, key, kind };
@@ -129,20 +133,18 @@ export function postManager(d: ManageDeps) {
   async function sync(projects: { id: string; directory: string }[], now = Date.now()) {
     const errors: string[] = [];
     let changed = 0;
-    const lists = new Map<string, Scheduled[]>();
+    const connections = new Map<string, { sender: Sender; kind: ProviderKind; key: string; list: Scheduled[] }>();
     const all = await Promise.all(projects.map(async (p) => ({ ...p, posts: await readPosts(p.directory).then((f) => f.posts).catch(() => [] as Post[]) })));
-    const used = new Set(all.flatMap((p) => p.posts.filter((x) => x.status === "scheduled" && x.senderId && managed(x.senderKind)).map((x) => x.senderId!)));
-    const keys = new Map<string, string>();
-    for (const id of used) {
+    const used = all.flatMap((p) => p.posts.filter((x) => x.status === "scheduled" && x.senderId && managed(x.senderKind)));
+    for (const id of new Set(used.map((p) => p.senderId!))) {
       let name = "The posting service";
       try {
         const s = await d.senders.get(id);
         name = s.name;
-        if (!managed(s.kind)) continue;
+        if (s.id !== id || !managed(s.kind) || !used.some((p) => p.senderId === id && p.senderKind === s.kind)) continue;
         const key = await d.senders.key(s.id);
         if (!key) continue;
-        lists.set(id, await listScheduled(s.kind, key, profilesOf(s)));
-        keys.set(id, key);
+        connections.set(id, { sender: s, kind: s.kind, key, list: await listScheduled(s.kind, key, profilesOf(s)) });
       } catch (e: any) {
         const said = e instanceof Error ? e.message : String(e);
         errors.push(e?.name === "AbortError" ? `${name} didn't answer in time.` : /fetch failed/i.test(said) ? `Couldn't reach ${name}. Check your internet connection.` : said);
@@ -150,11 +152,9 @@ export function postManager(d: ManageDeps) {
     }
     for (const p of all) {
       let touched = false;
-      for (const [senderId, list] of lists) {
-        const mine = p.posts.filter((x) => x.senderId === senderId && upcoming(x, now));
+      for (const [senderId, { sender, kind, key, list }] of connections) {
+        const mine = p.posts.filter((x) => x.senderId === senderId && x.senderKind === kind && upcoming(x, now));
         if (!mine.length) continue;
-        const kind = mine[0].senderKind as ProviderKind;
-        const sender = await d.senders.get(senderId);
         const taken = new Set(p.posts.map((x) => x.scheduleId).filter(Boolean) as string[]);
         for (const x of mine) {
           let hit: Scheduled | undefined, adopt: Partial<Post> = {};
@@ -173,7 +173,7 @@ export function postManager(d: ManageDeps) {
           if (!hit) {
             // Missing from the list is not proof: only the service saying "no such post" for this id unschedules it here.
             const id = kind === "upload-post" ? jobOf(x) : x.scheduleId;
-            if (!id || !(await goneScheduled(kind, keys.get(senderId)!, id).catch(() => false))) continue;
+            if (!id || !(await goneScheduled(kind, key, id).catch(() => false))) continue;
             await recordPost(p.directory, ref(x), { app: x.app, ...acct(x), status: "cancelled", error: `Removed at ${PROVIDER_NAME[kind]}.` });
             touched = true;
           } else if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!) || adopt.externalId || adopt.scheduleId) {
@@ -212,6 +212,7 @@ export function postManager(d: ManageDeps) {
     const posts = (await readPosts(directory)).posts.filter((p) => p.reviewId === reviewId && p.status === "scheduled" && p.senderKind === "blotato" && !p.scheduleId && p.senderId);
     if (!posts.length) return;
     const sender = await d.senders.get(posts[0].senderId!);
+    if (sender.id !== posts[0].senderId || sender.kind !== "blotato" || posts.some((p) => p.senderId !== sender.id)) return;
     const key = await d.senders.key(sender.id);
     if (key) await ids("blotato", sender, key, directory, posts).catch(() => {});
   }

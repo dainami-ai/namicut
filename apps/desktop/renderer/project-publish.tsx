@@ -581,7 +581,10 @@ function SendBar({ pack, project, route, posts, pending, busy, held, recoveryTim
   };
   const post = () => run(async () => {
     await ensure();
-    const out: ReviewView[] = await window.nami.call("postSend", { projectId: project.id, when: mine?.toISOString() ?? null, again });
+    const saved = await PACK_KIND.read(project.id);
+    if (PACK_KIND.key(pack) !== PACK_KIND.key(saved)) throw new Error("The post changed. Check the Post tab and try again.");
+    const destinations = todo.map((row) => [rowOf(row), route.get(rowOf(row))?.key ?? null]);
+    const out: ReviewView[] = await window.nami.call("postSend", { projectId: project.id, when: mine?.toISOString() ?? null, again, version: saved.version, destinations });
     const byHand = out.find((r) => r.senderKind === "manual");
     if (byHand) onShow(byHand.id);
     setMine(null);

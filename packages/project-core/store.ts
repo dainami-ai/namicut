@@ -55,6 +55,17 @@ export async function confined(root: string, file: string) {
     throw new Error("Path is outside the selected workspace");
   return f;
 }
+
+/** Generated project data belongs in the project's own cache directory. */
+export async function projectCacheDirectory(directory: string, create = false) {
+  const cache = path.join(await fs.realpath(directory), ".cache");
+  if (create) await fs.mkdir(cache).catch((e: NodeJS.ErrnoException) => { if (e.code !== "EEXIST") throw e; });
+  const info = await fs.lstat(cache).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  });
+  return info?.isDirectory() && (await fs.realpath(cache)) === cache ? cache : null;
+}
 /**
  * Like `confined`, for an export snapshot folder: a big source file on another drive (a cloud folder) is pointed to by a
  * symlink instead of copied. That link is allowed only when this export's own manifest lists it as linked from exactly

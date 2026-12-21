@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PAGE_APPS, type PageApp } from "../../../packages/project-core/page";
 import { APP_RULES } from "../../../packages/project-core/publish-pack";
+import type { PayloadPost } from "../../../packages/project-core/posts";
 import { addDays, groupItems, itemDate, monthDays, moveToDay, sameDay, weekStart, type PostItem } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
 import { HomePicture } from "./home-picture";
@@ -191,7 +192,6 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove, o
   }, [onClose]);
   const [shape, setShape] = useState<{ w: number; h: number } | null>(null);
   const p = review?.payload;
-  const title = p?.posts.find((x) => x.title)?.title;
   const waiting = item.state === "waiting";
   // Drawn on the body like Settings, so the scrim covers the whole window (Home caps its children at 1200 px).
   return createPortal(
@@ -212,12 +212,21 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove, o
           </div>
           <div className="posts-sheet-info">
             {p?.cover && <div className="posts-sheet-block"><h3>Cover</h3><img className="posts-sheet-cover" src={`nami-media://queue/${encodeURIComponent(review!.id)}/cover`} alt="" /></div>}
-            {title && <div className="posts-sheet-block"><h3>Title</h3><p className="posts-sheet-title">{title}</p></div>}
             {(!p || p.posts.length > 0) && <div className="posts-sheet-block">
-              <h3>Captions</h3>
-              {(p?.posts ?? item.apps.map((app): { app: PageApp; text: string; account?: string; accountName?: string } => ({ app, text: APP_RULES[app].label }))).map((x) => (
+              <h3>Accounts</h3>
+              {(p?.posts ?? item.apps.map((app): PayloadPost => ({ app, text: "" }))).map((x) => (
                 <div className="posts-cap" key={`${x.app}|${x.account ?? ""}`}><AppIcon app={x.app} title={APP_RULES[x.app].label} />
-                  <span>{x.accountName && <b className="posts-cap-acct">{x.accountName}</b>}{x.text}</span></div>
+                  <span>
+                    <b className="posts-cap-acct">{APP_RULES[x.app].label}{x.accountName && ` · ${x.accountName}`}</b>
+                    {x.title && <span className="posts-cap-detail"><strong>Title</strong> {x.title}</span>}
+                    {x.text && <span className="posts-cap-detail">{x.text}</span>}
+                    {x.privacy && <span className="posts-cap-detail"><strong>Privacy</strong> {x.privacy}</span>}
+                    {x.comment && <span className="posts-cap-detail"><strong>First comment</strong> {x.comment}</span>}
+                    {x.tags && <span className="posts-cap-detail"><strong>Tags</strong> {x.tags}</span>}
+                    {x.link && <span className="posts-cap-detail"><strong>Link</strong> {x.link}</span>}
+                    {x.aiLabel !== undefined && <span className="posts-cap-detail"><strong>AI label</strong> {x.aiLabel ? "On" : "Off"}</span>}
+                    {!!x.notes?.length && <span className="posts-cap-detail"><strong>Notes</strong> {x.notes.join("\n")}</span>}
+                  </span></div>
               ))}
             </div>}
             <div className="posts-sheet-block"><h3>{item.change?.action === "cancel" ? "Scheduled time" : "Time"}</h3>

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { setPriority } from "node:os";
 import path from "node:path";
-import { binary, run } from "./store";
+import { binary, projectCacheDirectory, run } from "./store";
 import { activeClips, uid, type Asset, type Project } from "./index";
 import { alphaDecoder } from "../motion/alpha-input";
 
@@ -322,16 +322,14 @@ export class PreviewCopies {
       this.status.clear();
       this.changed();
     }
-    const root = await fs.realpath(directory);
-    const cache = path.join(root, ".cache");
+    const cache = await projectCacheDirectory(directory);
+    if (!cache) return;
     const copies = path.join(cache, "previews");
-    for (const folder of [cache, copies]) {
-      const info = await fs.lstat(folder).catch((e: NodeJS.ErrnoException) => {
-        if (e.code === "ENOENT") return null;
-        throw e;
-      });
-      if (!info?.isDirectory() || await fs.realpath(folder) !== folder) return;
-    }
+    const info = await fs.lstat(copies).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return null;
+      throw e;
+    });
+    if (!info?.isDirectory() || await fs.realpath(copies) !== copies) return;
     await fs.rm(copies, { recursive: true, force: true });
   }
   private generation = 0;

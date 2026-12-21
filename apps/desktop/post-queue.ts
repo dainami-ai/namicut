@@ -6,7 +6,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { PageApp } from "../../packages/project-core/page";
-import type { ReviewPayload, SenderKindAll } from "../../packages/project-core/posts";
+import type { Post, ReviewPayload, SenderKindAll } from "../../packages/project-core/posts";
+import { rowOf } from "../../packages/project-core/publish-pack";
 import type { Change } from "../../packages/project-core/post-queue";
 
 export type Review = {
@@ -35,6 +36,13 @@ export function reviewApprovalKey(r: Pick<Review, "id" | "packVersion" | "apps" 
 export function checkReviewApproval(r: Review, seen: string) {
   if (r.status !== "waiting") throw new Error(r.status === "stale" ? "This post can't go out as it is: its video or apps changed. Edit it, or Skip." : `This post is ${r.status}`);
   if (seen !== reviewApprovalKey(r)) throw new Error("This post changed since you looked at it. Look again.");
+}
+
+/** Any report ends the original send instruction for that account, including a failure that needs a new retry. */
+export function outstandingAgentPosts(r: Review, records: Post[]) {
+  if (r.senderKind !== "agent" || r.status !== "approved") return [];
+  const recorded = new Set(records.filter((p) => p.reviewId === r.id).map(rowOf));
+  return r.payload.posts.filter((p) => !recorded.has(rowOf(p)) && !recorded.has(p.app));
 }
 
 /** Approved and skipped sends are kept a week past their time (an agent may still ask how one went), waiting ones until decided. */

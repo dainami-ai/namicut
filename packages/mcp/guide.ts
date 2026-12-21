@@ -116,7 +116,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 
 ## 7. Sending
 - To post, call editor_publish_send. It returns a reviewId. With "Ask before posting" on (Settings → Posting, the default), the post waits in the user's Posts queue and a notification asks them; they approve, edit or skip it there. With it off, it is approved at once.
-- Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. A "yes" in chat is not approval, and you can't approve.
+- Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. Report each account with editor_post_record. Reported accounts disappear from the payload, and status complete means there is nothing left to send. A "yes" in chat is not approval, and you can't approve.
 - After posting with your own tools, call editor_post_record for every app: scheduled (scheduledAt), live (url), sent, or failed (error in plain words).
 - An app that already posted this video is skipped unless you pass again:true, which needs its own approval.
 - A post Blotato or Upload-Post already scheduled can be moved, edited or unscheduled with editor_post_manage (check canMove / canEdit / canCancel in editor_posts). Edit the pack first, then action edit sends its text. With Ask before posting on, the change waits for the user's approval like a send.

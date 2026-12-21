@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { binary, run, atomic } from "./store";
+import { binary, run, atomic, projectCacheDirectory } from "./store";
 
 /**
  * Home card pictures: one small JPEG per project in `<project>/.cache/home-thumbnail.jpg`, remade when its
@@ -84,15 +84,18 @@ export function homeThumbnail(directory: string, source: ThumbnailSource) {
 
 /** Makes (or reuses) the project's Home picture. Returns the JPEG path. */
 async function makeThumbnail(directory: string, source: ThumbnailSource) {
-  const cache = path.join(directory, ".cache");
+  const cache = await projectCacheDirectory(directory, true);
+  if (!cache) throw new Error("The project cache must be a folder inside the project");
   const jpg = path.join(cache, THUMBNAIL_FILE), meta = path.join(cache, "home-thumbnail.json");
   const key = await stamp(source.file);
   try {
-    const saved = JSON.parse(await fs.readFile(meta, "utf8"));
-    if (saved.key === key && (await fs.stat(jpg)).isFile()) return jpg;
+    if ((await fs.lstat(meta)).isFile() && (await fs.lstat(jpg)).isFile()) {
+      const saved = JSON.parse(await fs.readFile(meta, "utf8"));
+      if (saved.key === key) return jpg;
+    }
   } catch {}
-  await fs.mkdir(cache, { recursive: true });
-  const tmp = path.join(cache, `home-thumbnail-${process.pid}-${Date.now()}.jpg`);
+  const work = await fs.mkdtemp(path.join(cache, "home-thumbnail-"));
+  const tmp = path.join(work, "thumbnail.jpg");
   try {
     if (source.kind === "image") await still(source.file, tmp);
     else {
@@ -103,6 +106,7 @@ async function makeThumbnail(directory: string, source: ThumbnailSource) {
     await fs.rename(tmp, jpg);
   } finally {
     await fs.rm(tmp, { force: true });
+    await fs.rmdir(work);
   }
   await atomic(meta, { key });
   return jpg;

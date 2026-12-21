@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile, realpath, readdir } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile, realpath, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { firstBrightTime, lumaSamples, DARK_LUMA } from "../packages/project-core/home-thumbnail";
+import { firstBrightTime, homeThumbnail, lumaSamples, DARK_LUMA } from "../packages/project-core/home-thumbnail";
 import { pictureFit } from "../apps/desktop/renderer/home-picture";
 import { PreviewCopies } from "../packages/project-core/preview-copies";
 import { ProjectStore, atomic } from "../packages/project-core/store";
@@ -46,6 +46,16 @@ test("archiving deletes a project's preview copies, open or not", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("Home pictures use an ordinary project cache directory", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nami-home-cache-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const other = path.join(dir, "material");
+  await mkdir(other);
+  await symlink(other, path.join(dir, ".cache"), "junction");
+  await assert.rejects(homeThumbnail(dir, { file: path.join(dir, "fixture.png"), kind: "image" }), /project cache/);
+  assert.deepEqual(await readdir(other), []);
 });
 
 test("projects in subfolders keep opening where they are; new ones go to the workspace default", async () => {

@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { groupItems, monthDays, moveToDay, postItems, weekStart, itemDate, type WaitingSend } from "../packages/project-core/post-queue";
 import type { Post } from "../packages/project-core/posts";
-import { checkReviewApproval, PostQueue, reviewView, type Review } from "../apps/desktop/post-queue";
+import { checkReviewApproval, outstandingAgentPosts, PostQueue, reviewView, type Review } from "../apps/desktop/post-queue";
 
 const post = (o: Partial<Post>): Post => ({ id: "p" + Math.random().toString(36).slice(2, 8), app: "youtube", reviewId: "r1", packVersion: 1, exportId: "e1",
   senderKind: "blotato", by: "user", status: "live", createdAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z", ...o });
@@ -91,5 +91,11 @@ test("the queue is kept on disk: waiting posts survive a restart, old decided on
     assert.throws(() => checkReviewApproval({ ...reopened, payload: { ...reopened.payload, when: "2099-04-05T09:00:00Z" } }, view.approvalKey), /changed/);
     assert.throws(() => checkReviewApproval({ ...reopened, apps: ["instagram"] }, view.approvalKey), /changed/);
     assert.throws(() => checkReviewApproval({ ...reopened, status: "skipped" }, view.approvalKey), /skipped/);
+    const agentSend: Review = { ...reopened, status: "approved", payload: { ...reopened.payload, posts: [
+      { app: "instagram", account: "first", text: "One" }, { app: "instagram", account: "second", text: "Two" },
+    ] } };
+    const recorded = post({ reviewId: agentSend.id, app: "instagram", account: "first" });
+    assert.deepEqual(outstandingAgentPosts(agentSend, [recorded]).map((p) => p.account), ["second"]);
+    assert.deepEqual(outstandingAgentPosts(agentSend, [recorded, { ...recorded, account: "second", status: "failed" }]), []);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });

@@ -140,7 +140,7 @@ export function exportChoices(delivery: DeliveryManifest): ExportChoice[] {
   return all.sort((a, b) => Number(b.final) - Number(a.final) || Number(b.video) - Number(a.video) || b.record.createdAt.localeCompare(a.record.createdAt));
 }
 export const lengthText = (us: number) => {
-  const s = Math.round(us / 1e6);
+  const s = Math.floor(us / 1e6);
   return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 export const sizeText = (n = 0) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
