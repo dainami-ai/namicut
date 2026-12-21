@@ -64,7 +64,9 @@ export class LayerStore {
     const b = this.at(f + 1, laneId);
     if (!b || b[0][b[1] + LAYER.key] !== da[oa + LAYER.key]) return true;
     const [db, ob] = b;
-    for (let k = 0; k < S; k++) if (!STEP_FIELDS.has(k)) out[o + k] = da[oa + k] + (db[ob + k] - da[oa + k]) * w;
+    // Different programs use unrelated uniforms. Keep this frame's entire shader record until the cut.
+    const limit = da[oa + LAYER.custom] === db[ob + LAYER.custom] ? S : LAYER.custom;
+    for (let k = 0; k < limit; k++) if (!STEP_FIELDS.has(k)) out[o + k] = da[oa + k] + (db[ob + k] - da[oa + k]) * w;
     return true;
   }
   clear() {

@@ -9,6 +9,7 @@ import { takeBack } from "../packages/project-core/selective-undo";
 import { layerFrame } from "../apps/desktop/renderer/layer-paint";
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
 import { playbackBands, playbackModel } from "../packages/project-core/playback-model";
+import { LayerStore } from "../apps/desktop/renderer/engine/layer-store";
 import { LAYER } from "../apps/desktop/renderer/engine/contract";
 
 const W = 1920, H = 1080;
@@ -255,4 +256,22 @@ test("editor_replace_media keeps cuts, effects, masks and layout", () => {
   assert.equal(after.length, 2);
   assert.deepEqual(after.map(({ assetId, ...rest }) => (void assetId, rest)), before.map(({ assetId, ...rest }) => (void assetId, rest)));
   assert.ok(after.every((c) => c.assetId === "cam2"));
+});
+
+test("a display refresh between adjacent shaders keeps the current program and its parameters", () => {
+  const store = new LayerStore(), data = new Float32Array(2 * LAYER.STRIDE);
+  for (const i of [0, 1]) {
+    const offset = i * LAYER.STRIDE;
+    data[offset + LAYER.key] = 1;
+    data[offset + LAYER.custom] = i + 1;
+    data[offset + LAYER.customValues] = i ? 20 : 4;
+  }
+  store.add({ gen: 1, fps: 30, first: 0, count: 2, lanes: ["video"], data, images: [], customs: ["A", "B"] });
+  const out = new Float32Array(LAYER.STRIDE);
+  store.sample("video", 16_667, out, 0);
+  assert.equal(out[LAYER.custom], 1);
+  assert.equal(out[LAYER.customValues], 4);
+  store.sample("video", 33_333, out, 0);
+  assert.equal(out[LAYER.custom], 2);
+  assert.equal(out[LAYER.customValues], 20);
 });
