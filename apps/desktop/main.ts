@@ -14,6 +14,9 @@ import { planSnapshot } from "../../packages/export/snapshot";
 import { exportRange } from "../../packages/export/types";
 import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
+import { effectsGuide } from "../../packages/project-core/effects";
+import { looksGuide } from "../../packages/project-core/looks";
+import { CutoutService } from "./cutout-service";
 import { parseHTML } from "linkedom";
 import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
 import { resolveMotion } from "../../packages/project-core/motion-bindings";
@@ -528,6 +531,10 @@ let capturing = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
+/** Make cut-out jobs (person model → see-through file), one at a time in a worker process. */
+const cutouts = new CutoutService({ executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
+  modelDir: path.join(app.getPath("userData"), "models"), scratch: path.join(app.getPath("temp"), "namicut-cutouts"),
+  onChange: () => emit({ type: "cutouts", jobs: cutouts.list() }) });
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources),()=>totalmem()>=24*1024**3 ? 2 : 1);
 const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
 
@@ -800,6 +807,7 @@ function state(s: ProjectStore = store) {
     exportJobs: exportJobs.list(store.root),
     /** Light copies the preview plays for videos over 1080p (export and stills always read the originals). */
     previews: previewRows(s),
+    cutouts: cutouts.list(s.project?.id),
     mcpEnabled: !!mcp,
     agents: agentRows(),
     beside: beside?.public() ?? null,
@@ -842,13 +850,15 @@ function state(s: ProjectStore = store) {
       linkedEditing:
         "Recordings link sources by instance. Split, timing trims, moves, duplicate, speed and delete expand linked clips. link {ids,linked} groups or unlinks. wordText {id,text} corrects words without changing timing. cutWords accepts source word IDs or clipId-wordId occurrence keys.",
       trackControls:
-        "track {id,value:{name?,muted?,hidden?},index?}; moveTrack {id,by} moves a lane by places among picture lanes (or sound lanes), +1 = forward (in front of more); stored track order is back to front and the timeline lists picture lanes front first; removeTrack {id} removes an overlay lane and clips, preserving original sources.",
+        "track {id,value:{name?,muted?,hidden?,role?:voice|music|sfx (sound lanes)},index?}; moveTrack {id,by} moves a lane by places among picture lanes (or sound lanes), +1 = forward (in front of more); stored track order is back to front and the timeline lists picture lanes front first; removeTrack {id} removes an overlay lane and clips, preserving original sources.",
       appearance:
         "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
       audioTracks:
         "microphone and system audio are separate synchronized lanes; patch fadeIn/fadeOut in microseconds; embedded media uses the same sound mix",
       zooms:"Zoom blocks are pinned to a screen recording's own (source) time in microseconds: {id,assetId,start,end,level:1.1..4,focus:{kind:cursor}|{kind:point,x,y 0..1 of the screen picture},animation:smooth|instant,origin:auto|manual}. zoomAdd {zoom:{assetId,start,end,level,focus,animation}}; zoomUpdate {id,value:{start?,end?,level?,focus?,animation?}} (any edit makes it manual); zoomRemove {id}; zoomSplit {id,at:source µs}; zoomApplyAll {id}; zoomAuto {range?:{start,end} timeline µs} makes zooms from the recording's clicks and typing and replaces only untouched auto zooms; zoomStyle {value:{follow:steady|balanced|snappy,shrinkCamera,hideCameraUnderCursor,autoNewRecordings (default false),defaultLevel}}; cursorStyle {value:{visible,size:24..128,smoothing:off|smooth,click:none|ring,hideWhenStill,removeShakes}|null}. Zooms on one recording never overlap.",
-      finishing:"Punch in was replaced by zooms (old screen punches open as manual zooms). patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
+      effects: effectsGuide(),
+      looks: looksGuide(),
+      finishing:"Screen punches were replaced by zooms (old screen punches open as manual zooms); old camera punches read as zoom effects. patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
     },
   };
 }
@@ -1408,6 +1418,14 @@ async function dispatch(
       if (a.files !== undefined && (!Array.isArray(a.files) || a.files.some((f: unknown) => typeof f !== "string" || !path.isAbsolute(f as string))))
         throw new Error("files is a list of absolute paths");
       return materials.addNow(String(a.projectId || ""), a.files);
+    }
+    case "cutout": {
+      // Make cut-out: starts (or returns) the job for one video; agents and the app use the same job.
+      if (!store.project) throw new Error("Open a project first");
+      const job = await cutouts.start(store, String(a.assetId || ""));
+      const result = job.resultId ? store.snapshot()?.assets.find((x) => x.id === job.resultId) : undefined;
+      return { job, ...(result ? { asset: { id: result.id, name: result.name } } : {}),
+        hint: job.state === "ready" ? "Use it as a mask file: maskAdd {target: clipId, mask: {mode: keep, softness: 0, grow: 0, source: {kind: file, assetId}}}" : "Call editor_cutout again to read the progress" };
     }
     case "materialsImport": {
       if (!agent) throw new Error("Add materials in the app");

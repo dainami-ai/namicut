@@ -30,7 +30,8 @@ function lanesProject() {
   ];
   for (const [name, assets] of lanes) {
     p = apply(p, { type: "import", assets }, p.revision);
-    const track = { id: name.toLowerCase().replace(/ /g, "-"), name, kind: "audio" as const, muted: false, hidden: false };
+    const role = ({ Music: "music", "Sound effects": "sfx" } as const)[name as "Music"];
+    const track = { id: name.toLowerCase().replace(/ /g, "-"), name, kind: "audio" as const, ...(role ? { role } : {}), muted: false, hidden: false };
     p.tracks.push(track);
     for (const c of p.clips) if (assets.some((a) => a.id === c.assetId)) c.trackId = track.id;
   }

@@ -36,15 +36,19 @@ export async function planSnapshot(
   };
   scan(p.canvas);
   scan(p.layouts);
+  // Mask files (a cut-out read as a mask) go along too; a missing one is left for the export to explain.
+  const masks = new Set(clips.flatMap((c) => [...(c.masks ?? []), ...(c.effects ?? []).flatMap((e) => e.masks ?? [])])
+    .flatMap((m) => (m.source.kind === "file" && !used.has(m.source.assetId) ? [m.source.assetId] : [])));
   async function pin(source: string, target: string, hash?: string) {
     const st = await fs.stat(source);
     if (!st.isFile()) throw new Error("Export source is not a file");
     if (files.some((f) => f.target === target)) return;
     files.push({ source, target, size: st.size, mtimeMs: st.mtimeMs, hash });
   }
-  for (const a of p.assets.filter((a) => used.has(a.id))) {
-    const source = await resolveAssetFile(dir, a, roots),
-      target = `media/${a.id}${path.extname(source)}`;
+  for (const a of p.assets.filter((a) => used.has(a.id) || masks.has(a.id))) {
+    const source = masks.has(a.id) ? await resolveAssetFile(dir, a, roots).catch(() => null) : await resolveAssetFile(dir, a, roots);
+    if (!source) { a.path = `missing/${a.id}`; continue; }
+    const target = `media/${a.id}${path.extname(source)}`;
     await pin(source, target, a.linked?.hash);
     a.path = target;
     delete a.linked;

@@ -1,5 +1,5 @@
-import { timelineTranscript, type Project } from "../../../packages/project-core/index";
-import { speechSources, noSpeech, notSpeechLane } from "../../../packages/project-core/speech-policy";
+import { laneRole, timelineTranscript, type Project } from "../../../packages/project-core/index";
+import { speechSources, noSpeech } from "../../../packages/project-core/speech-policy";
 import type { TranscriptionQueueState } from "./transcription-ui";
 import { recordingAudio } from "./timeline-view";
 
@@ -106,14 +106,14 @@ function soundLanes(project: Project) {
 export function laneGroups<T extends Row>(project: Project, rows: readonly T[]) {
   const lanes = soundLanes(project);
   const groups = project.tracks
-    .map((t) => ({ id: t.id, name: t.name, rows: rows.filter((r) => lanes.get(r.id) === t.id) }))
+    .map((t) => ({ id: t.id, name: t.name, other: t.kind === "audio" && laneRole(t) !== "voice", rows: rows.filter((r) => lanes.get(r.id) === t.id) }))
     .filter((g) => g.rows.length);
   const lost = rows.filter((r) => !groups.some((g) => g.rows.includes(r)));
-  if (lost.length) groups.push({ id: "", name: "Other", rows: lost });
-  return groups.map((g) => ({
+  if (lost.length) groups.push({ id: "", name: "Other", other: false, rows: lost });
+  return groups.map(({ other, ...g }) => ({
     ...g,
     folded:
-      (notSpeechLane.test(g.name.trim()) || g.rows.every((r) => !r.eligible && !r.count)) &&
+      (other || g.rows.every((r) => !r.eligible && !r.count)) &&
       !g.rows.some((r) => ["working", "queued", "failed"].includes(r.status)),
   }));
 }
