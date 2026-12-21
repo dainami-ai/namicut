@@ -657,7 +657,7 @@ export function ReviewWorkspace({
       await window.nami.call("reviewSave", { notes, revision: group.revision });
       setPass(null);
       setDone(false);
-      setMessage("Saved " + notes.length + " notes.");
+      setMessage(notes.length === 1 ? "Note saved." : `Saved ${notes.length} notes.`);
     });
   }
   if (!enabled) return null;
