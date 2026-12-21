@@ -2022,6 +2022,8 @@ function App() {
             withPill={home}
             fullScreen={!!state.fullScreen}
             folderId={homeFolder?.id ?? null}
+            projectsOn={home && !postsPage && !homeFolder && homeStage !== "Archived"}
+            onProjects={() => { setPostsPage(false); setHomeFolder(null); if (homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
             postsOn={home && postsPage}
             postsWaiting={postsWaiting}
             onPosts={() => { setPostsPage(true); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}

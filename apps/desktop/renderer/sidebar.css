@@ -51,7 +51,7 @@
 #root .app .sb .sb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #root .app .sb kbd { font: 11px system-ui, sans-serif; color: var(--gray-18); background: none; border: 0; padding: 0; }
 #root .app .sb .sb-new { font-weight: 550; color: var(--gray-29); }
-#root .app .sb .sb-posts.on { background: var(--white-a8); color: var(--gray-29); }
+#root .app .sb :is(.sb-posts, .sb-home).on { background: var(--white-a8); color: var(--gray-29); }
 #root .app .sb .sb-posts .count-pill { margin-left: 0; }
 #root .app .sb-search {
   display: flex;
