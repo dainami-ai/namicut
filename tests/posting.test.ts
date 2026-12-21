@@ -113,7 +113,9 @@ test("posting settings: Ask before posting is on until turned off, and saved sen
   const store = new PostingStore(dir);
   assert.equal((await store.read()).askBeforePosting, true);
   await store.write({ askBeforePosting: false });
-  await store.write({ channels: { "w1:youtube": false, "bad key": true } as any });
+  await store.write({ channels: { "w1:youtube": false, "bad key": true, "up-1:instagram:calvin/calvin.hia": true } as any });
+  assert.deepEqual((await new PostingStore(dir).read()).channels, { "w1:youtube": false, "up-1:instagram:calvin/calvin.hia": true }, "an account's switch is kept");
+  await store.write({ channels: { "w1:youtube": false } });
   const back = await new PostingStore(dir).read();
   assert.deepEqual(back, { askBeforePosting: false, channels: { "w1:youtube": false } });
   assert.equal(await fs.readFile(path.join(dir, "publishing.json"), "utf8"), saved, "no migration of saved senders");

@@ -11,7 +11,7 @@ export type PostingSettings = { askBeforePosting: boolean; channels: ChannelSwit
 
 const clean = (v: any): PostingSettings => ({
   askBeforePosting: typeof v?.askBeforePosting === "boolean" ? v.askBeforePosting : true,
-  channels: Object.fromEntries(Object.entries(v?.channels ?? {}).filter(([k, on]) => /^[\w-]{1,64}:[a-z]{1,16}$/.test(k) && typeof on === "boolean")) as ChannelSwitches,
+  channels: Object.fromEntries(Object.entries(v?.channels ?? {}).filter(([k, on]) => /^[\w-]{1,64}:[a-z]{1,16}(:\S{1,300})?$/.test(k) && typeof on === "boolean")) as ChannelSwitches,
 });
 
 export class PostingStore {

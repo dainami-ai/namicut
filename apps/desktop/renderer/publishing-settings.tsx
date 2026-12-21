@@ -85,7 +85,7 @@ export function PostingSettings() {
                 <AppIcon app={c.app} />
                 <span className="post-settings-name">{APP_NAMES[c.app]}{c.handle ? ` · ${c.handle}` : ""}</span>
                 <span className="post-settings-conn">{c.connectionName}</span>
-                <button className={`nami-settings-switch ${c.on ? "on" : ""}`} role="switch" aria-checked={c.on} aria-label={`${APP_NAMES[c.app]} through ${c.connectionName}`}
+                <button className={`nami-settings-switch ${c.on ? "on" : ""}`} role="switch" aria-checked={c.on} aria-label={`${APP_NAMES[c.app]}${c.handle ? ` · ${c.handle}` : ""} through ${c.connectionName}`}
                   onClick={() => set({ channel: c.key, on: !c.on })} />
               </div>
             ))}

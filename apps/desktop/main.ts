@@ -1921,17 +1921,21 @@ async function dispatch(
       if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
       const before = await channels();
       const saved = await senders.save(a.sender, a.key === undefined ? undefined : String(a.key));
-      // An account newly ticked in an existing connection is on for new videos (unless the same account is on elsewhere).
-      if (before.some((c) => c.connectionId === saved.id)) {
-        let sw = (await posting.read()).channels, list = await channels(), changed = false;
-        for (const c of list.filter((x) => x.connectionId === saved.id && !before.some((b) => b.key === x.key)))
+      // Channels that were there keep how they looked; an account newly ticked in an existing connection is on for new
+      // videos (unless the same account is on elsewhere).
+      let sw = (await posting.read()).channels, list = await channels(), changed = false;
+      const fresh = list.filter((x) => !before.some((b) => b.key === x.key));
+      for (const b of before)
+        if (fresh.some((x) => x.app === b.app) && list.some((x) => x.key === b.key) && sw[b.key] !== b.on) { sw = { ...sw, [b.key]: b.on }; changed = true; }
+      if (changed) list = channelList((await senders.list()).map(connectionInfo), sw);
+      if (before.some((c) => c.connectionId === saved.id))
+        for (const c of fresh.filter((x) => x.connectionId === saved.id))
           if (!list.find((x) => x.key === c.key)!.on && !list.some((x) => x.on && sameAccount(x, c))) {
             sw = setChannel(list, sw, c.key, true);
             list = channelList((await senders.list()).map(connectionInfo), sw);
             changed = true;
           }
-        if (changed) await posting.write({ channels: sw });
-      }
+      if (changed) await posting.write({ channels: sw });
       return saved;
     }
     case "publishingDelete":
