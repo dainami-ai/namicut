@@ -187,7 +187,7 @@ test("Google login: exact web callback, PKCE and verified identity without forwa
   const verifier = random();
   let verified = false;
   const provider = hostedLogin({origin, issuer, client_id:"fixture", client_secret:"example"}, async (url, init) => {
-    assert.equal(init?.redirect, "error");
+    assert.equal(init?.redirect, "manual");
     if (url === "https://oauth2.googleapis.com/token") {
       const form = init!.body as URLSearchParams;
       assert.equal(form.get("redirect_uri"), origin + "/callback");
@@ -215,6 +215,7 @@ test("email codes: browser-bound, rate-limited, short-lived, single use and abse
   const origin = "https://app.namicut.tech";
   let otp = "";
   const sendCode = mailSender("test-only", async (url, opts) => {
+    assert.equal(opts?.redirect, "manual");
     assert.equal(url, "https://api.resend.com/emails");
     const payload = JSON.parse(String(opts?.body));
     assert.deepEqual(payload.to, ["mail@example.test"]);
@@ -289,4 +290,63 @@ test("private trial checks both sign-in methods and existing sessions against th
   assert.match(await (await visit("/")).text(), /Your account/);
   handle = trial(other);
   assert.doesNotMatch(await (await visit("/")).text(), /owner@example.test/);
+});
+
+test("account providers reject redirects without forwarding credentials on Workers", async () => {
+  let calls = 0;
+  const redirect = async (_url: unknown, init?: RequestInit) => {
+    calls++;
+    assert.equal(init?.redirect, "manual");
+    return Response.redirect("https://other.example.test", 307);
+  };
+  const provider = hostedLogin({origin: "https://app.namicut.tech", issuer: "https://accounts.google.com",
+    client_id: "fixture", client_secret: "example"}, redirect);
+  await assert.rejects(provider.exchange("code", random()), {name: "Error"});
+  await assert.rejects(mailSender("fixture", redirect)("test@example.test", "12345678"), /Delivery unavailable/);
+  assert.equal(calls, 2);
+});
+
+test("Google retry preserves desktop pairing and replaces consumed OAuth state", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const origin = "https://app.namicut.tech";
+  const provider = hostedLogin({origin, issuer: "https://accounts.google.com", client_id: "fixture", client_secret: "example"},
+    async (url, init) => {
+      if (url === "https://oauth2.googleapis.com/token") {
+        const code = (init?.body as URLSearchParams).get("code");
+        if (code === "expired") return Response.json({error:"invalid_grant", error_description:"private details"}, {status:400});
+        if (code === "down") throw Error("private details");
+        return Response.json({access_token:"example"});
+      }
+      return Response.json({email:"owner@example.test",email_verified:true,sub:"subject"});
+    });
+  const handle = routes((query, ...params) => db.prepare(query).all(...params), {origin, provider, mark:"", styles:""});
+  let cookie = "";
+  async function visit(path: string, sid = cookie) {
+    const reply = await handle(new Request(origin + path, {headers:{cookie:sid,origin},
+      method: path === "/login" ? "POST" : "GET"}), "test");
+    cookie = reply.headers.get("Set-Cookie")?.split(";")[0] || cookie;
+    return reply;
+  }
+  const pairing = random();
+  await visit("/connect?state=" + pairing + "&challenge=" + random() + "&platform=Windows&port=56789");
+  let previous = "";
+  for (const code of ["expired", "down", "valid"]) {
+    const state = new URL((await visit("/login")).headers.get("Location")!).searchParams.get("state")!;
+    assert.notEqual(state, previous);
+    previous = state;
+    const callback = "/callback?state=" + state + "&code=" + code;
+    const original = cookie;
+    const result = await visit(callback);
+    assert.equal(result.status, code === "valid" ? 303 : code === "expired" ? 400 : 502);
+    if (code !== "valid") {
+      const body = await result.text();
+      assert.match(body, /Continue with Google/);
+      assert.doesNotMatch(body, /private details/);
+    }
+    assert.equal((await visit(callback, original)).status, 400);
+  }
+  const html = await (await visit("/")).text();
+  assert.match(html, /Connect desktop/);
+  assert.ok(html.includes(pairing));
 });

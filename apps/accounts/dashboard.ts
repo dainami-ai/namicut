@@ -56,7 +56,10 @@ label{font-size:14px;font-weight:500}
 input{background:var(--color-bg);margin-top:8px;font-size:16px;font-weight:400}
 input::placeholder{color:var(--gray-21)}
 :focus-visible{outline:2px solid var(--color-text);outline-offset:3px}
-a{color:var(--gray-30)}
+section > p + form,section > a{margin-top:20px}
+section > a{display:block;text-align:center;padding:11px 12px;background:var(--color-field);color:var(--gray-31);
+  border:1px solid var(--gray-15);border-radius:10px;font-size:14px;font-weight:600;text-decoration:none}
+section > a:hover{background:var(--color-hover)}
 code{display:block;text-align:center;font-size:26px;letter-spacing:5px;margin:18px 0;padding:12px;background:var(--color-bg);border-radius:10px}
 @media(max-width:400px){
   .actions{grid-template-columns:1fr}

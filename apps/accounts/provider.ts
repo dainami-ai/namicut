@@ -1,5 +1,11 @@
 import type { Provider, SendCode } from "./routes";
 
+// The pinned Workers runtime rejects redirect: "error" before sending the request.
+// Return redirects to the caller, where the response.ok checks reject them.
+const requestOptions = () => ({signal: AbortSignal.timeout(10000), redirect: "manual" as const});
+
+export class InvalidGrant extends Error {}
+
 type OAuthConfig = { origin: string; issuer: string; client_id: string; client_secret: string };
 
 export function hostedLogin({origin, issuer, client_id, client_secret}: OAuthConfig, request = fetch): Provider {
@@ -15,13 +21,16 @@ export function hostedLogin({origin, issuer, client_id, client_secret}: OAuthCon
       });
     },
     async exchange(code, verifier) {
-      const options = {signal: AbortSignal.timeout(10000), redirect: "error" as const};
+      const options = requestOptions();
       const response = await request(google ? "https://oauth2.googleapis.com/token" : issuer + "/oauth/token", {
         ...options, method: "POST", body: new URLSearchParams({
           client_id, client_secret, redirect_uri, code, code_verifier: verifier, grant_type: "authorization_code",
         }),
       });
-      if (!response.ok) throw Error();
+      if (!response.ok) {
+        if (response.status === 400 && (await response.json()).error === "invalid_grant") throw new InvalidGrant();
+        throw Error();
+      }
       const {access_token} = await response.json();
       if (typeof access_token !== "string" || !access_token) throw Error();
       const info = await request(google ? "https://openidconnect.googleapis.com/v1/userinfo" : issuer + "/userinfo", {...options, headers: {Authorization: "Bearer " + access_token}});
@@ -36,7 +45,7 @@ export function hostedLogin({origin, issuer, client_id, client_secret}: OAuthCon
 export function mailSender(key: string, request = fetch): SendCode {
   return async (email, code) => {
     const response = await request("https://api.resend.com/emails", {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
+      method: "POST", ...requestOptions(),
       headers: {"Content-Type": "application/json", Authorization: "Bearer " + key},
       body: JSON.stringify({
         from: "NamiCut <login@mail.dainami.ai>", to: [email], subject: "Your NamiCut sign-in code",

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { InvalidGrant } from "./provider";
 import { dashboard, form, page, emailForm, signIn, type Link, type Device } from "./dashboard";
 
 declare const __NAMI_WORKER__: boolean;
@@ -149,7 +150,18 @@ export function routes(sql: SQL, options: Options) {
         }
         if (provider && !post && path === "/callback" && session.verifier && session.state &&
             session.state === q.get("state") && q.get("code") && drop("browser", sid)) {
-          const verified = await provider.exchange(q.get("code")!, session.verifier);
+          let verified: User;
+          try {
+            verified = await provider.exchange(q.get("code")!, session.verifier);
+          } catch (error) {
+            // Retain only the original, time-limited desktop request. A retry needs fresh OAuth state.
+            rotate({link});
+            const expired = error instanceof InvalidGrant;
+            const help = link ? "Try again to finish connecting this computer." :
+              "Try again here, or start from Settings in NamiCut to connect your desktop.";
+            return send(expired ? 400 : 502, page(expired ? "Sign-in request expired" : "Couldn’t verify your account",
+              "<p>" + help + "</p>" + signIn(provider.label || "Try again", false)));
+          }
           if (!allowed(verified.email)) return restricted();
           rotate({link, user: verified});
           return redirect("/");
@@ -176,7 +188,7 @@ export function routes(sql: SQL, options: Options) {
         .map(row => JSON.parse(String(row.data)).device);
       return send(200, dashboard(user.email, devices, link));
     } catch {
-      return send(400, page("Couldn’t sign in", '<a href="/">Try again</a>'));
+      return send(400, page("Couldn’t sign in", '<p>Start a new sign-in request from NamiCut Settings.</p><a href="/">Return to sign in</a>'));
     }
   };
 }
