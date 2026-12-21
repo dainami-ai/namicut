@@ -4,7 +4,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { applyPackOps, packText, startPack } from "../packages/project-core/publish-pack";
-import { buildPayload, sentApps, latestByApp, type ReviewRef } from "../packages/project-core/posts";
+import { buildPayload, sentRows, latestByApp, type ReviewRef } from "../packages/project-core/posts";
 import { postFacts } from "../packages/project-core/project-stage";
 import { recordPost, readPosts } from "../packages/project-core/project-home";
 import { TOOLS, TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
@@ -52,7 +52,7 @@ test("post records: one post per app and video, failures free the app, a second 
   await assert.rejects(recordPost(dir, ref("r2", ["youtube"]), { app: "youtube", status: "live" }), /already has a post/);
   await recordPost(dir, ref("r3", ["youtube"], true), { app: "youtube", status: "sent" });
   await recordPost(dir, ref("r1", ["youtube", "tiktok"]), { app: "tiktok", status: "failed", error: "Token expired. Reconnect TikTok in Blotato." });
-  assert.ok(!sentApps((await readPosts(dir)).posts, "exp1").has("tiktok"), "a failed app can be sent again");
+  assert.ok(!sentRows((await readPosts(dir)).posts, "exp1").has("tiktok"), "a failed app can be sent again");
   await recordPost(dir, ref("r4", ["tiktok"]), { app: "tiktok", status: "live" });
   await assert.rejects(recordPost(dir, ref("r1", ["youtube"]), { app: "instagram", status: "live" }), /isn't part of review/);
   await assert.rejects(recordPost(dir, ref("r5", ["x"]), { app: "x", status: "failed" }), /Say why/);

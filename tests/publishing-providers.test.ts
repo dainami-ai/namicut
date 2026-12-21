@@ -52,12 +52,12 @@ const payload = (when: string | null = WHEN): ReviewPayload => ({
   ],
 });
 const up: ProviderSender = {
-  kind: "upload-post", name: "Upload-Post", profile: "sam", apps: ["youtube", "tiktok", "facebook"],
-  targets: { youtube: { account: "UC1", label: "@sam" }, tiktok: { account: "tt1", label: "@sam" }, facebook: { account: "fb1", label: "Sam", page: "pg1", pageLabel: "Sam AI" } },
+  kind: "upload-post", name: "Upload-Post", apps: ["youtube", "tiktok", "facebook"],
+  targets: { youtube: [{ account: "UC1", label: "@sam", profile: "sam" }], tiktok: [{ account: "tt1", label: "@sam", profile: "sam" }], facebook: [{ account: "fb1", label: "Sam", page: "pg1", pageLabel: "Sam AI", profile: "sam" }] },
 };
 const bl: ProviderSender = {
   kind: "blotato", name: "Blotato", apps: ["youtube", "tiktok", "facebook"],
-  targets: { youtube: { account: "1001", label: "Sam Tester" }, tiktok: { account: "1002", label: "tester" }, facebook: { account: "1003", label: "fb", page: "777", pageLabel: "Page" } },
+  targets: { youtube: [{ account: "1001", label: "Sam Tester" }], tiktok: [{ account: "1002", label: "tester" }], facebook: [{ account: "1003", label: "fb", page: "777", pageLabel: "Page" }] },
 };
 const vault: Vault = { available: () => true, encrypt: (s) => Buffer.from([...Buffer.from(s)].map((b) => b ^ 0x5a)), decrypt: (b) => Buffer.from([...b].map((x) => x ^ 0x5a)).toString() };
 
@@ -170,7 +170,7 @@ test("Upload-Post errors: refused requests say nothing was posted; a dropped con
   r = await deliverProvider(up, "good-key", payload(), f, { base: m.base });
   assert.match(r.posts[0].error!, /refused it \(400\): Pinterest board required\. Nothing was posted/);
   assert.match((await deliverProvider(up, "bad", payload(), f, { base: m.base })).posts[0].error!, /refused the key/);
-  assert.match((await deliverProvider({ ...up, profile: "gone" }, "good-key", payload(), f, { base: m.base })).posts[0].error!, /no profile called "gone"/);
+  assert.match((await deliverProvider({ ...up, targets: Object.fromEntries(Object.entries(up.targets).map(([a, l]) => [a, l!.map((t) => ({ ...t, profile: "gone" }))])) }, "good-key", payload(), f, { base: m.base })).posts[0].error!, /no profile called "gone"/);
   answer = { drop: true };
   const before = m.seen.filter((x) => x.url === "/upload").length;
   r = await deliverProvider(up, "good-key", payload(null), f, { base: m.base });
@@ -248,7 +248,7 @@ test("Blotato: a stale account id, a missing Page, a refused field and a dropped
     accounts: [{ id: "1001", platform: "youtube" }, { id: "1003", platform: "facebook" }],
     post: (r) => (r.json.post.content.platform === "youtube" ? (n++ === 0 ? { drop: true } : { status: 201, body: { postSubmissionId: "x" } }) : { status: 422, body: { message: "pageId is required" } }),
   }));
-  const r = await deliverProvider({ ...bl, targets: { ...bl.targets, facebook: { account: "1003", label: "fb" } } }, "good-key", payload(null), f, { base: m.base });
+  const r = await deliverProvider({ ...bl, targets: { ...bl.targets, facebook: [{ account: "1003", label: "fb" }] } }, "good-key", payload(null), f, { base: m.base });
   const by = Object.fromEntries(r.posts.map((p) => [p.app, p]));
   assert.match(by.facebook.error!, /Facebook needs a Page\. Pick one in Settings → Posting → Blotato\. Nothing was posted/);
   assert.match(by.tiktok.error!, /doesn't know that TikTok account any more/);
@@ -329,10 +329,10 @@ test("first comment: Upload-Post gets <app>_first_comment on the apps it support
     { app: "instagram", text: "c", comment: "Link in bio" },
     { app: "pinterest", title: "P", text: "p", comment: "ignored" } as any,
   ] };
-  const s: ProviderSender = { ...up, apps: ["youtube", "instagram", "pinterest"], targets: { ...up.targets, instagram: { account: "ig", label: "ig" }, pinterest: { account: "pi", label: "pi", page: "b1" } } };
+  const s: ProviderSender = { ...up, apps: ["youtube", "instagram", "pinterest"], targets: { ...up.targets, instagram: [{ account: "ig", label: "ig", profile: "sam" }], pinterest: [{ account: "pi", label: "pi", page: "b1", profile: "sam" }] } };
   const f = uploadPostFields(s, pay, pay.posts);
   assert.deepEqual(f.filter(([k]) => k.endsWith("_first_comment")), [["youtube_first_comment", "Comment LIST"], ["instagram_first_comment", "Link in bio"]]);
-  const b = { ...bl, targets: { ...bl.targets, instagram: { account: "52738", label: "ig" } } };
+  const b = { ...bl, targets: { ...bl.targets, instagram: [{ account: "52738", label: "ig" }] } };
   assert.equal((blotatoBody(b, pay, pay.posts[1], { video: "v" }).post.target as any).firstComment, "Link in bio");
   assert.equal((blotatoBody(b, pay, pay.posts[0], { video: "v" }).post.target as any).firstComment, undefined);
 });

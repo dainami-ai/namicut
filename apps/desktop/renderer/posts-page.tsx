@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PAGE_APPS } from "../../../packages/project-core/page";
+import { PAGE_APPS, type PageApp } from "../../../packages/project-core/page";
 import { APP_RULES } from "../../../packages/project-core/publish-pack";
 import { addDays, groupItems, itemDate, monthDays, moveToDay, sameDay, weekStart, type PostItem } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
@@ -46,7 +46,11 @@ const rowTime = (x: PostItem) => x.change?.action === "move" && x.change.to ? `�
   : x.change?.action === "edit" ? "Edit" : timeText(x);
 /** A chip that can be dragged to another day: a send waiting for approval, or a scheduled one its service can move. */
 const movable = (x: PostItem) => (x.state === "waiting" && !x.change) || !!x.manage?.move;
-const appsLabel = (x: PostItem) => x.apps.map((a) => APP_RULES[a].label).join(", ");
+const appsLabel = (x: PostItem) => x.apps.map((a) => `${APP_RULES[a].label}${x.counts?.[a] ? ` ×${x.counts[a]}` : ""}`).join(", ");
+/** An app's icon, with ×2 when the post went to two of its accounts. */
+const AppMark = ({ x, app }: { x: PostItem; app: PageApp }) => (
+  <span className="posts-app"><AppIcon app={app} title={`${APP_RULES[app].label}${x.counts?.[app] ? ` ×${x.counts[app]}` : ""}`} />{x.counts?.[app] && <small>×{x.counts[app]}</small>}</span>
+);
 
 /** A post on the calendar: state dot, tiny picture, short title, up to 3 app icons then +N. */
 function Chip({ x, style, busy, onPointerDown }: { x: PostItem; style?: React.CSSProperties; busy?: boolean; onPointerDown: (e: React.PointerEvent<HTMLElement>, x: PostItem) => void }) {
@@ -58,7 +62,7 @@ function Chip({ x, style, busy, onPointerDown }: { x: PostItem; style?: React.CS
       <i className={`posts-dot ${x.state}`} />
       <span className="posts-chip-pic">{pic && <img src={`nami-media://thumbnail/${encodeURIComponent(x.projectId)}?v=${encodeURIComponent(x.picture ?? "")}`} alt="" draggable={false} onError={() => setPic(false)} />}</span>
       <span className="posts-chip-title">{x.projectName}</span>
-      <span className="posts-chip-apps">{x.apps.slice(0, 3).map((a) => <AppIcon key={a} app={a} />)}</span>
+      <span className="posts-chip-apps">{x.apps.slice(0, 3).map((a) => <AppMark key={a} x={x} app={a} />)}</span>
       {x.apps.length > 3 && <span className="posts-chip-more">+{x.apps.length - 3}</span>}
     </div>
   );
@@ -155,7 +159,7 @@ function List({ items, busy, onOpen, onApprove }: { items: PostItem[]; busy: boo
         <div className="posts-row" key={x.id} data-post={x.id}>
           <span className="posts-row-pic"><HomePicture id={x.projectId} has version={x.picture} /></span>
           <span className="posts-row-title"><span>{x.projectName}</span>{x.byHand && <span className="posts-tag">By hand</span>}{x.change && <span className="posts-tag">Change</span>}</span>
-          <span className="posts-row-apps">{x.apps.map((a) => <AppIcon key={a} app={a} title={APP_RULES[a].label} />)}</span>
+          <span className="posts-row-apps">{x.apps.map((a) => <AppMark key={a} x={x} app={a} />)}</span>
           <span className="posts-row-time" title={timeText(x)}>{rowTime(x)}</span>
           <span className="posts-row-acts">
             <button disabled={busy} onClick={() => onOpen(x)}>Open</button>
@@ -211,8 +215,9 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove, o
             {title && <div className="posts-sheet-block"><h3>Title</h3><p className="posts-sheet-title">{title}</p></div>}
             {(!p || p.posts.length > 0) && <div className="posts-sheet-block">
               <h3>Captions</h3>
-              {(p?.posts ?? item.apps.map((app) => ({ app, text: APP_RULES[app].label }))).map((x) => (
-                <div className="posts-cap" key={x.app}><AppIcon app={x.app} title={APP_RULES[x.app].label} /><span>{x.text}</span></div>
+              {(p?.posts ?? item.apps.map((app): { app: PageApp; text: string; account?: string; accountName?: string } => ({ app, text: APP_RULES[app].label }))).map((x) => (
+                <div className="posts-cap" key={`${x.app}|${x.account ?? ""}`}><AppIcon app={x.app} title={APP_RULES[x.app].label} />
+                  <span>{x.accountName && <b className="posts-cap-acct">{x.accountName}</b>}{x.text}</span></div>
               ))}
             </div>}
             <div className="posts-sheet-block"><h3>Time</h3><span className="posts-sheet-when"><Clock />{timeText(item)}</span></div>

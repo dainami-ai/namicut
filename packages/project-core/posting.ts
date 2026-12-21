@@ -5,56 +5,122 @@
 import { PAGE_APPS, type PageApp } from "./page";
 import type { DeliveryManifest, ExportRecord } from "./delivery";
 
-/** A saved sender as Settings → Posting sees it: a connection with the apps it can post to. */
-export type ConnectionInfo = { id: string; kind: string; name: string; apps: PageApp[]; targets?: Partial<Record<PageApp, { label: string }>> };
-/** One app through one connection. `handle` is the account name when the connection knows it. */
-export type Channel = { key: string; app: PageApp; connectionId: string; connectionName: string; kind: string; handle?: string; on: boolean };
+/** A saved sender as Settings → Posting sees it: a connection with the apps it can post to, and each app's ticked accounts. */
+export type ConnectionInfo = { id: string; kind: string; name: string; apps: PageApp[]; targets?: Partial<Record<PageApp, { id: string; label: string }[]>> };
+/**
+ * One account on one app through one connection. `account` is the connection's id for it (none for a webhook or your
+ * own API, which post wherever they post); `handle` is its name when the connection knows it.
+ */
+export type Channel = { key: string; app: PageApp; connectionId: string; connectionName: string; kind: string; account?: string; handle?: string; on: boolean };
 /** Stored switches, by channel key. A missing key means "not set by hand". */
 export type ChannelSwitches = Record<string, boolean>;
 
-export const channelKey = (connectionId: string, app: PageApp) => `${connectionId}:${app}`;
+/** connection:app:account. Without an account (and, from before accounts, for a connection's first account): connection:app. */
+export const channelKey = (connectionId: string, app: PageApp, account?: string) => (account ? `${connectionId}:${app}:${account}` : `${connectionId}:${app}`);
+/** The name an account goes by, for matching it across connections: "Calvin (@calvin.hia)" and "@Calvin.Hia" are one. */
+const handleOf = (label: string) => (/@([\p{L}\p{N}_.]+)/u.exec(label)?.[1] ?? label).trim().toLowerCase();
+/** The same account reached through two connections (same app and handle). */
+export const sameAccount = (a: Channel, b: Channel) => a.key !== b.key && a.app === b.app && a.connectionId !== b.connectionId && !!a.handle && !!b.handle && handleOf(a.handle) === handleOf(b.handle);
 
 /**
- * Every app each connection offers. Per app at most one channel is on: one switched on by hand,
- * else the first connection (in saved order) not switched off. So two connections for the same app never both post.
+ * Every account each connection offers, one channel each. A channel is on when switched on by hand; with none of an
+ * app's switched on by hand, its first one not switched off is (so a setup from before accounts reads as it was).
+ * The same account through two connections is never on twice.
  */
 export function channelList(connections: ConnectionInfo[], switches: ChannelSwitches = {}): Channel[] {
   const out: Channel[] = [];
   for (const app of PAGE_APPS) {
-    const offer = connections.filter((c) => c.apps.includes(app));
-    const chosen = offer.find((c) => switches[channelKey(c.id, app)] === true) ?? offer.find((c) => switches[channelKey(c.id, app)] === undefined);
-    for (const c of offer) {
-      const handle = c.targets?.[app]?.label;
-      out.push({ key: channelKey(c.id, app), app, connectionId: c.id, connectionName: c.name, kind: c.kind, ...(handle ? { handle } : {}), on: c === chosen });
+    const list: { ch: Channel; sw: boolean | undefined }[] = [];
+    for (const c of connections.filter((x) => x.apps.includes(app))) {
+      const targets = c.targets?.[app]?.length ? c.targets[app]! : [undefined];
+      targets.forEach((t, i) => {
+        const key = channelKey(c.id, app, t?.id);
+        const sw = switches[key] ?? (i === 0 && t ? switches[channelKey(c.id, app)] : undefined);
+        list.push({ ch: { key, app, connectionId: c.id, connectionName: c.name, kind: c.kind, ...(t ? { account: t.id } : {}), ...(t?.label ? { handle: t.label } : {}), on: false }, sw });
+      });
     }
+    const fallback = list.some((x) => x.sw === true) ? undefined : list.find((x) => x.sw === undefined);
+    const on: Channel[] = [];
+    for (const x of [...list.filter((y) => y.sw === true), ...(fallback ? [fallback] : [])])
+      if (!on.some((y) => sameAccount(y, x.ch))) { x.ch.on = true; on.push(x.ch); }
+    out.push(...list.map((x) => x.ch));
   }
   return out;
 }
 
-/** Turning a channel on turns the app's other channels off, so the row in Settings decides. */
+/** Switches one channel. The app's other channels keep how they look now; the same account elsewhere turns off. */
 export function setChannel(channels: Channel[], switches: ChannelSwitches, key: string, on: boolean): ChannelSwitches {
   const ch = channels.find((c) => c.key === key);
   if (!ch) throw new Error("That channel isn't set up any more");
-  const next = { ...switches, [key]: on };
-  if (on) for (const c of channels) if (c.app === ch.app && c.key !== key) next[c.key] = false;
+  const next = { ...switches };
+  for (const c of channels) if (c.app === ch.app) next[c.key] = c.on;
+  next[key] = on;
+  if (on) for (const c of channels) if (sameAccount(c, ch)) next[c.key] = false;
   return next;
 }
 
-/** The connection that sends this app, or null: posted by hand. */
-export function senderFor(app: PageApp, channels: Channel[]): Channel | null {
-  return channels.find((c) => c.app === app && c.on) ?? null;
+/** A Post-tab row as the routing sees it. */
+type RowLike = { app: PageApp; account?: string };
+const idOf = (r: RowLike) => (r.account ? `${r.app}|${r.account}` : r.app);
+/**
+ * Where each row posts, by row id: its own account's channel (null when that account is gone), or for a row without
+ * an account, the app's first switched-on channel no other row of the video has (null: by hand).
+ */
+export function rowChannels(rows: RowLike[], channels: Channel[]): Map<string, Channel | null> {
+  const out = new Map<string, Channel | null>();
+  const taken = rows.flatMap((r) => (r.account ? channels.filter((c) => c.key === r.account) : []));
+  for (const r of rows) {
+    if (r.account) { out.set(idOf(r), channels.find((c) => c.key === r.account) ?? null); continue; }
+    const ch = channels.find((c) => c.app === r.app && c.on && !taken.some((t) => t.key === c.key || sameAccount(t, c))) ?? null;
+    out.set(idOf(r), ch);
+  }
+  return out;
 }
+/** Whether a row with an account lost it: the account was unticked or its connection removed. */
+export const rowMissing = (r: RowLike, to: Map<string, Channel | null>) => !!r.account && !to.get(idOf(r));
 
-/** The apps to post, grouped by who sends them (connection id, or null for by hand), in pack order. */
-export function sendGroups(apps: PageApp[], channels: Channel[]): { connectionId: string | null; apps: PageApp[] }[] {
-  const groups: { connectionId: string | null; apps: PageApp[] }[] = [];
-  for (const app of apps) {
-    const id = senderFor(app, channels)?.connectionId ?? null;
+/** The rows to post, grouped by who sends them (connection id, or null for by hand), in pack order. `to` from rowChannels of every row. */
+export function sendGroups(rows: RowLike[], to: Map<string, Channel | null>): { connectionId: string | null; apps: string[] }[] {
+  const groups: { connectionId: string | null; apps: string[] }[] = [];
+  for (const r of rows) {
+    const id = to.get(idOf(r))?.connectionId ?? null;
     const g = groups.find((x) => x.connectionId === id);
-    if (g) g.apps.push(app);
-    else groups.push({ connectionId: id, apps: [app] });
+    if (g) g.apps.push(idOf(r));
+    else groups.push({ connectionId: id, apps: [idOf(r)] });
   }
   return groups;
+}
+
+/**
+ * Add app: accounts not on the video yet (one per account, even when two connections reach it, the switched-on one
+ * first), then apps with no connection at all (by hand). An app with a by-hand row isn't offered again.
+ */
+export function addable(rows: RowLike[], channels: Channel[]): ({ app: PageApp; channel: Channel } | { app: PageApp; channel: null })[] {
+  const to = rowChannels(rows, channels);
+  const used = [...to.values()].filter((c): c is Channel => !!c);
+  const out: ({ app: PageApp; channel: Channel } | { app: PageApp; channel: null })[] = [];
+  for (const app of PAGE_APPS) {
+    const mine = channels.filter((c) => c.app === app);
+    if (!mine.length) { if (!rows.some((r) => r.app === app)) out.push({ app, channel: null }); continue; }
+    const shown: Channel[] = [];
+    for (const c of [...mine.filter((x) => x.on), ...mine.filter((x) => !x.on)])
+      if (!used.some((u) => u.key === c.key || sameAccount(u, c)) && !shown.some((s) => sameAccount(s, c))) shown.push(c);
+    out.push(...mine.filter((c) => shown.includes(c)).map((channel) => ({ app, channel })));
+  }
+  return out;
+}
+
+/**
+ * A new video's rows: one per switched-on account (an app with one account gets a plain row, as before accounts).
+ * With nothing switched on, the apps it's made for.
+ */
+export function startRows(channels: Channel[], madeFor: PageApp[]): RowLike[] {
+  const on = channels.filter((c) => c.on);
+  if (!on.length) return madeFor.map((app) => ({ app }));
+  return PAGE_APPS.flatMap((app) => {
+    const mine = on.filter((c) => c.app === app);
+    return mine.length > 1 ? mine.map((c) => ({ app, account: c.key })) : mine.length ? [{ app }] : [];
+  });
 }
 
 /* ---------- Exports, as the Post tab names them (never a file name or id) ---------- */

@@ -130,6 +130,8 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-seg > button:hover:not(:disabled) { color: var(--gray-28); background: var(--white-a5); }
 .post-seg > button.on { background: var(--gray-12); color: var(--gray-29); }
 .post-remove-app { margin-left: -6px; }
+.post-row-actions { gap: 4px; margin-left: -6px; }
+.post-row-actions .post-remove-app { margin-left: 0; }
 .post-add-app { margin-top: 10px; width: max-content; }
 .post-acc + .post-add-app { margin-top: 10px; }
 

@@ -9,24 +9,29 @@ import type { Post, ReviewPayload, ReviewRef } from "../../packages/project-core
 import { readPosts, recordPost } from "../../packages/project-core/project-home";
 import type { Review } from "./post-queue";
 import { can, cancelScheduled, editScheduled, goneScheduled, listScheduled, managed, matchBlotato, moveScheduled, type Scheduled } from "./provider-manage";
-import { PROVIDER_NAME, type ProviderKind, type ProviderSender } from "./providers";
+import { PROVIDER_NAME, targetFor, type ProviderKind, type ProviderSender } from "./providers";
 import type { Sender } from "./publishing";
 
 export type ManageAction = Change["action"];
 export type ManageDeps = {
   senders: { get(id: string): Promise<Sender>; key(id: string): Promise<string>; list(): Promise<Sender[]> };
   emit: (e: any) => void;
-  /** The send as the pack has it now, for these apps (what an edit sends). */
-  payloadFor: (directory: string, projectName: string, reviewId: string, apps: PageApp[], when: string) => Promise<{ payload: ReviewPayload; packVersion: number }>;
+  /** The send as the pack has it now, for these accounts (what an edit sends). */
+  payloadFor: (directory: string, projectName: string, reviewId: string, posts: { app: PageApp; account?: string }[], when: string) => Promise<{ payload: ReviewPayload; packVersion: number }>;
   /** The text a send went out with, when the queue still has it (helps find a Blotato schedule id). */
-  sentText: (reviewId: string, app: PageApp) => string | undefined;
+  sentText: (reviewId: string, app: PageApp, account?: string) => string | undefined;
   /** The queue's copy of a send changed (an edit or a new time): keep the review sheet in step. */
   updated: (reviewId: string, change: { when?: string; payload?: ReviewPayload; packVersion?: number }) => void;
 };
 
-const ref = (p: Post): ReviewRef => ({ id: p.reviewId, packVersion: p.packVersion, exportId: p.exportId, apps: [p.app], again: true, senderKind: p.senderKind,
+const ref = (p: Post): ReviewRef => ({ id: p.reviewId, packVersion: p.packVersion, exportId: p.exportId, apps: [p.account ? `${p.app}|${p.account}` : p.app], again: true, senderKind: p.senderKind,
   ...(p.senderName ? { senderName: p.senderName, senderId: p.senderId } : {}), by: p.by, ...(p.agent ? { agent: p.agent } : {}), ...(p.batch ? { batch: p.batch } : {}) });
-const asProvider = (s: Sender): ProviderSender => ({ kind: s.kind as ProviderKind, name: s.name, profile: s.profile, targets: s.targets ?? {}, apps: s.apps });
+const asProvider = (s: Sender): ProviderSender => ({ kind: s.kind as ProviderKind, name: s.name, targets: s.targets ?? {}, apps: s.apps });
+/** A record's account at Blotato: the one its channel key names, or (from before accounts) the app's first. */
+const accountId = (s: Sender, p: Post) => targetFor(asProvider(s), p)?.account ?? "";
+const acct = (p: Post) => (p.account ? { account: p.account } : {});
+/** Upload-Post profiles a connection posts through. */
+export const profilesOf = (s: Sender) => [...new Set(Object.values(s.targets ?? {}).flatMap((l) => (l ?? []).flatMap((t) => (t.profile ? [t.profile] : []))))];
 const jobOf = (p: Post) => (p.externalId?.startsWith("job:") ? p.externalId.slice(4) : null);
 /** A post still waiting at its service. Within the last 2 minutes it may be publishing, so it is left alone. */
 const upcoming = (p: Post, now = Date.now()) => p.status === "scheduled" && !!p.scheduledAt && Date.parse(p.scheduledAt) > now + 120_000;
@@ -47,26 +52,27 @@ export function postManager(d: ManageDeps) {
     if (!key) throw new Error(`${sender.name} has no key. Add it in Settings → Posting.`);
     return { sender, key, kind };
   }
-  /** Each app's id at the service. Blotato ids are looked up in its schedule list once and saved on the record. */
+  /** Each account's id at the service. Blotato ids are looked up in its schedule list once and saved on the record. */
   async function ids(kind: ProviderKind, sender: Sender, key: string, directory: string, posts: Post[]) {
     if (kind === "upload-post") {
-      const out = posts.map((p) => ({ app: p.app, id: jobOf(p) }));
+      const out = posts.map((p) => ({ post: p, app: p.app, ...acct(p), id: jobOf(p) }));
       if (out.some((x) => !x.id)) throw new Error("Upload-Post didn't give this post a job id, so NamiCut can't change it.");
-      return out as { app: PageApp; id: string }[];
+      return out as Item[];
     }
     const missing = posts.filter((p) => !p.scheduleId);
     if (missing.length) {
-      const found = matchBlotato(await listScheduled(kind, key), missing.map((p) => ({ app: p.app, accountId: sender.targets?.[p.app]?.account ?? "", at: p.scheduledAt!, text: d.sentText(p.reviewId, p.app) })));
-      for (const p of missing) {
-        const id = found.get(p.app);
+      const found = matchBlotato(await listScheduled(kind, key), missing.map((p) => ({ app: p.app, accountId: accountId(sender, p), at: p.scheduledAt!, text: d.sentText(p.reviewId, p.app, p.account) })));
+      for (const [i, p] of missing.entries()) {
+        const id = found[i];
         if (!id) throw new Error("Blotato doesn't show this post in its schedule. It may have gone out or been removed there.");
         p.scheduleId = id;
-        await recordPost(directory, ref(p), { app: p.app, status: p.status, scheduleId: id });
+        await recordPost(directory, ref(p), { app: p.app, ...acct(p), status: p.status, scheduleId: id });
       }
     }
-    return posts.map((p) => ({ app: p.app, id: p.scheduleId! }));
+    return posts.map((p): Item => ({ post: p, app: p.app, ...acct(p), id: p.scheduleId! }));
   }
-  const done = (kind: ProviderKind, list: { app: PageApp; id: string }[], ok: string[]) => list.filter((x) => ok.includes(x.id)).map((x) => x.app);
+  type Item = { post: Post; app: PageApp; account?: string; id: string };
+  const done = (list: Item[], ok: string[]) => list.filter((x) => ok.includes(x.id)).map((x) => x.post);
 
   /** Moves a scheduled send to a new time at its service, then records the new time. */
   async function move(directory: string, projectId: string, reviewId: string, when: string) {
@@ -75,10 +81,7 @@ export function postManager(d: ManageDeps) {
     const { sender, key, kind } = await connection(posts, "move");
     const list = await ids(kind, sender, key, directory, posts);
     const r = await moveScheduled(kind, key, list.map((x) => x.id), when);
-    for (const app of done(kind, list, r.done)) {
-      const p = posts.find((x) => x.app === app)!;
-      await recordPost(directory, ref(p), { app, status: "scheduled", scheduledAt: new Date(when).toISOString() });
-    }
+    for (const p of done(list, r.done)) await recordPost(directory, ref(p), { app: p.app, ...acct(p), status: "scheduled", scheduledAt: new Date(when).toISOString() });
     if (r.done.length) d.updated(reviewId, { when: new Date(when).toISOString() });
     d.emit({ type: "posts", projectId });
     if (r.error) throw new Error(r.error);
@@ -95,10 +98,10 @@ export function postManager(d: ManageDeps) {
     if (when && !(Date.parse(when) > Date.now() + 120_000)) throw new Error("Pick a time that's still to come.");
     const { sender, key, kind } = await connection(posts, "edit");
     const at = when ? new Date(when).toISOString() : posts[0].scheduledAt!;
-    const { payload, packVersion } = await d.payloadFor(directory, projectName, reviewId, posts.map((p) => p.app), at);
+    const { payload, packVersion } = await d.payloadFor(directory, projectName, reviewId, posts.map((p) => ({ app: p.app, ...acct(p) })), at);
     const list = await ids(kind, sender, key, directory, posts);
-    const r = await editScheduled(kind, asProvider(sender), key, list, payload, when ? at : undefined);
-    if (when) for (const app of done(kind, list, r.done)) await recordPost(directory, ref(posts.find((x) => x.app === app)!), { app, status: "scheduled", scheduledAt: at });
+    const r = await editScheduled(kind, asProvider(sender), key, list.map(({ post: _p, ...x }) => x), payload, when ? at : undefined);
+    if (when) for (const p of done(list, r.done)) await recordPost(directory, ref(p), { app: p.app, ...acct(p), status: "scheduled", scheduledAt: at });
     if (r.done.length) d.updated(reviewId, { payload, packVersion, ...(when ? { when: at } : {}) });
     d.emit({ type: "posts", projectId });
     if (r.error) throw new Error(r.error);
@@ -110,8 +113,8 @@ export function postManager(d: ManageDeps) {
     const { sender, key, kind } = await connection(posts, "cancel");
     const list = await ids(kind, sender, key, directory, posts);
     const r = await cancelScheduled(kind, key, list.map((x) => x.id));
-    for (const app of done(kind, list, r.done))
-      await recordPost(directory, ref(posts.find((x) => x.app === app)!), { app, status: "cancelled", error: `Unscheduled at ${PROVIDER_NAME[kind]}.` });
+    for (const p of done(list, r.done))
+      await recordPost(directory, ref(p), { app: p.app, ...acct(p), status: "cancelled", error: `Unscheduled at ${PROVIDER_NAME[kind]}.` });
     d.emit({ type: "posts", projectId });
     if (r.error) throw new Error(r.error);
     return { apps: posts.map((p) => p.app) };
@@ -137,7 +140,7 @@ export function postManager(d: ManageDeps) {
         if (!managed(s.kind)) continue;
         const key = await d.senders.key(s.id);
         if (!key) continue;
-        lists.set(id, await listScheduled(s.kind, key, s.profile));
+        lists.set(id, await listScheduled(s.kind, key, profilesOf(s)));
         keys.set(id, key);
       } catch (e: any) {
         const said = e instanceof Error ? e.message : String(e);
@@ -161,7 +164,7 @@ export function postManager(d: ManageDeps) {
             if (!hit && !job) continue;
           } else if (x.scheduleId) hit = list.find((y) => y.id === x.scheduleId);
           else {
-            const id = matchBlotato(list, [{ app: x.app, accountId: sender.targets?.[x.app]?.account ?? "", at: x.scheduledAt!, text: d.sentText(x.reviewId, x.app) }], taken).get(x.app);
+            const [id] = matchBlotato(list, [{ app: x.app, accountId: accountId(sender, x), at: x.scheduledAt!, text: d.sentText(x.reviewId, x.app, x.account) }], taken);
             if (!id) continue; // not found yet: never cancel a post NamiCut can't tell apart
             hit = list.find((y) => y.id === id);
             adopt = { scheduleId: id };
@@ -170,10 +173,10 @@ export function postManager(d: ManageDeps) {
             // Missing from the list is not proof: only the service saying "no such post" for this id unschedules it here.
             const id = kind === "upload-post" ? jobOf(x) : x.scheduleId;
             if (!id || !(await goneScheduled(kind, keys.get(senderId)!, id).catch(() => false))) continue;
-            await recordPost(p.directory, ref(x), { app: x.app, status: "cancelled", error: `Removed at ${PROVIDER_NAME[kind]}.` });
+            await recordPost(p.directory, ref(x), { app: x.app, ...acct(x), status: "cancelled", error: `Removed at ${PROVIDER_NAME[kind]}.` });
             touched = true;
           } else if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!) || adopt.externalId || adopt.scheduleId) {
-            await recordPost(p.directory, ref(x), { app: x.app, status: "scheduled", scheduledAt: hit.at, ...(adopt.externalId ? { externalId: adopt.externalId } : {}), ...(adopt.scheduleId ? { scheduleId: adopt.scheduleId } : {}) });
+            await recordPost(p.directory, ref(x), { app: x.app, ...acct(x), status: "scheduled", scheduledAt: hit.at, ...(adopt.externalId ? { externalId: adopt.externalId } : {}), ...(adopt.scheduleId ? { scheduleId: adopt.scheduleId } : {}) });
             if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!)) d.updated(x.reviewId, { when: hit.at });
             touched = true;
           }

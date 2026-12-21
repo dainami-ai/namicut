@@ -9,7 +9,7 @@ import { STORED_STAGES, WORK_STAGES, emptyDraft, stageChanges, type PublishDraft
 import { readDelivery } from "./delivery";
 import { validatePage, emptyPage, applyPageOps, alignRowIds, type Page, type PageOp, type PageApp, type Author } from "./page";
 import { validatePack, packFromDraft, applyPackOps, type Pack, type PackOp } from "./publish-pack";
-import { validPost, readPost, storedPost, sentApps, POST_STATUSES, type Post, type PostsFile, type RecordInput, type ReviewRef } from "./posts";
+import { validPost, readPost, storedPost, sentRows, sentFor, POST_STATUSES, type Post, type PostsFile, type RecordInput, type ReviewRef } from "./posts";
 export { STAGES, emptyDraft, type PublishDraft } from "./home-types";
 /**
  * A stage this build does not know (a newer build's) reads as Planning instead of failing the project.
@@ -335,7 +335,8 @@ export async function readPosts(dir: string): Promise<PostsFile> {
  */
 export function recordPost(dir: string, review: ReviewRef, input: RecordInput): Promise<Post> {
   return serial(dir + "#posts", async () => {
-    if (!review.apps.includes(input.app)) throw new Error(`${input.app} isn't part of review ${review.id}`);
+    if (!review.apps.some((r) => r.split("|")[0] === input.app)) throw new Error(`${input.app} isn't part of review ${review.id}`);
+    if (input.account !== undefined && (typeof input.account !== "string" || !input.account || input.account.length > 300)) throw new Error("account must be a channel key");
     if (!POST_STATUSES.includes(input.status)) throw new Error(`Status must be one of ${POST_STATUSES.join(", ")}`);
     const str = (v: unknown, max: number, what: string) => {
       if (v === undefined) return undefined;
@@ -348,9 +349,11 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
     if (input.scheduledAt !== undefined && !Number.isFinite(Date.parse(input.scheduledAt))) throw new Error("scheduledAt must be an ISO date");
     const file = await readPosts(dir);
     const now = new Date().toISOString();
-    const existing = file.posts.find((p) => p.reviewId === review.id && p.app === input.app);
+    // One record per account of a send; a record from before accounts is that send's only one for the app.
+    const existing = file.posts.find((p) => p.reviewId === review.id && p.app === input.app && (p.account ?? "") === (input.account ?? ""))
+      ?? (input.account ? file.posts.find((p) => p.reviewId === review.id && p.app === input.app && !p.account && !file.posts.some((q) => q !== p && q.reviewId === review.id && q.app === input.app)) : undefined);
     if (!existing && !review.again) {
-      const other = sentApps(file.posts, review.exportId).get(input.app);
+      const other = sentFor(sentRows(file.posts, review.exportId), { app: input.app, account: input.account });
       if (other && other.reviewId !== review.id) throw new Error(`${input.app} already has a post for this video. Use "Post again" for a second one.`);
     }
     const fields = {
@@ -369,7 +372,7 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
       file.posts = file.posts.map((p) => (p === existing ? post : p));
     } else {
       post = validPost({
-        id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4), app: input.app, reviewId: review.id, packVersion: review.packVersion, exportId: review.exportId,
+        id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4), app: input.app, ...(input.account ? { account: input.account } : {}), reviewId: review.id, packVersion: review.packVersion, exportId: review.exportId,
         senderKind: review.senderKind, ...(review.senderName ? { senderName: review.senderName, senderId: review.senderId } : {}), by: review.by, ...(review.agent ? { agent: review.agent } : {}), ...(review.batch ? { batch: review.batch } : {}), ...fields, createdAt: now, updatedAt: now,
       });
       file.posts.push(post);
@@ -387,13 +390,13 @@ export async function recordPostedByHand(dir: string, madeFor: PageApp[]): Promi
   const { pack } = await readPack(dir, madeFor);
   const delivery = await readDelivery(dir);
   const exportId = pack.videoExportId ?? delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id ?? "by-hand";
-  const on = pack.apps.filter((a) => a.on).map((a) => a.app);
-  const apps: PageApp[] = on.length ? on : madeFor.length ? madeFor : ["youtube"];
-  const sent = sentApps((await readPosts(dir)).posts, exportId);
-  const todo = apps.filter((a) => !sent.has(a));
-  const ref: ReviewRef = { id: "hand-" + uid(), packVersion: pack.version, exportId, apps: todo, again: false, senderKind: "manual", by: "user" };
+  const on = pack.apps.filter((a) => a.on).map((a) => ({ app: a.app, account: a.account }));
+  const rows: { app: PageApp; account?: string }[] = on.length ? on : (madeFor.length ? madeFor : (["youtube"] as PageApp[])).map((app) => ({ app }));
+  const sent = sentRows((await readPosts(dir)).posts, exportId);
+  const todo = rows.filter((r) => !sentFor(sent, r));
+  const ref: ReviewRef = { id: "hand-" + uid(), packVersion: pack.version, exportId, apps: todo.map((r) => (r.account ? `${r.app}|${r.account}` : r.app)), again: false, senderKind: "manual", by: "user" };
   const posts: Post[] = [];
-  for (const app of todo) posts.push(await recordPost(dir, ref, { app, status: "live" }));
+  for (const r of todo) posts.push(await recordPost(dir, ref, { app: r.app, ...(r.account ? { account: r.account } : {}), status: "live" }));
   await setStage(dir, "Auto", "user");
   return posts;
 }

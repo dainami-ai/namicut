@@ -3,7 +3,7 @@
  * Plus the review payload: the exact thing a sender gets once the user approves.
  */
 import { PAGE_APPS, blockText, type PageApp } from "./page";
-import { APP_RULES, type Pack } from "./publish-pack";
+import { APP_RULES, rowOf, type Pack } from "./publish-pack";
 
 export type SenderKindAll = "agent" | "manual" | "custom" | "webhook" | "upload-post" | "blotato";
 export const SENDER_KINDS: SenderKindAll[] = ["agent", "manual", "custom", "webhook", "upload-post", "blotato"];
@@ -17,6 +17,8 @@ const STORED_STATUSES: readonly string[] = ["sending", "scheduled", "live", "fai
 export type Post = {
   id: string;
   app: PageApp;
+  /** The account it went to (a channel key). Records from before accounts have none: that connection's account for the app. */
+  account?: string;
   reviewId: string;
   packVersion: number;
   exportId: string;
@@ -43,7 +45,8 @@ export type Post = {
 export type PostsFile = { schemaVersion: 1; posts: Post[] };
 
 /** What one app receives. Notes are More blocks tagged to that app (e.g. a pinned comment). */
-export type PayloadPost = { app: PageApp; title?: string; text: string; privacy?: string; aiLabel?: boolean; tags?: string; link?: string; comment?: string; notes?: string[] };
+/** account: the channel key it goes to; accountName: that account's name, for the screen ("@calvin.hia"). */
+export type PayloadPost = { app: PageApp; account?: string; accountName?: string; title?: string; text: string; privacy?: string; aiLabel?: boolean; tags?: string; link?: string; comment?: string; notes?: string[] };
 export type ReviewPayload = {
   reviewId: string;
   test?: true;
@@ -57,35 +60,48 @@ export type ReviewPayload = {
 
 const ID = /^[a-zA-Z0-9_-]{1,64}$/;
 
-/** Apps already sent for this video (anything but failed). They're locked until "Post again". */
-export function sentApps(posts: Post[], exportId: string | null): Map<PageApp, Post> {
-  const latest = new Map<PageApp, Post>();
+/** Accounts already sent for this video (anything but failed), by row id (app + account). They're locked until "Post again". */
+export function sentRows(posts: Post[], exportId: string | null): Map<string, Post> {
+  const latest = new Map<string, Post>();
   if (!exportId) return latest;
-  for (const p of [...posts].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) if (p.exportId === exportId) latest.set(p.app, p);
+  for (const p of [...posts].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) if (p.exportId === exportId) latest.set(rowOf(p), p);
   return new Map([...latest].filter(([, p]) => p.status !== "failed" && p.status !== "cancelled"));
 }
-/** The newest record for each app, for the Posted card. */
-export function latestByApp(posts: Post[]): Post[] {
-  const m = new Map<PageApp, Post>();
-  for (const p of [...posts].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) m.set(p.app, p);
-  return PAGE_APPS.flatMap((a) => (m.has(a) ? [m.get(a)!] : []));
+/**
+ * The record that locks a Post-tab row: one for its account (`to` = where a row without an account posts now), or,
+ * for a row without an account, a record from before accounts.
+ */
+export function sentFor<T>(sent: Map<string, T>, row: { app: PageApp; account?: string }, to?: string | null): T | undefined {
+  const account = row.account ?? to ?? undefined;
+  return (account ? sent.get(rowOf({ app: row.app, account })) : undefined) ?? (!row.account ? sent.get(row.app) : undefined);
 }
-/** Builds what goes out, from the pack as it is right now. Apps that are off or already sent are left out. */
+/** The newest record for each account, for the Posted card. */
+export function latestByApp(posts: Post[]): Post[] {
+  const m = new Map<string, Post>();
+  for (const p of [...posts].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) m.set(rowOf(p), p);
+  return PAGE_APPS.flatMap((a) => [...m.values()].filter((p) => p.app === a));
+}
+/**
+ * Builds what goes out, from the pack as it is right now. `apps` are row ids (app, or app|account); rows that are off
+ * or already sent are left out. `to` names the account a row without one posts to.
+ */
 export function buildPayload(pack: Pack, opts: {
-  reviewId: string; project: string; when: string | null; apps: PageApp[]; videoFile: string; test?: boolean;
+  reviewId: string; project: string; when: string | null; apps: string[]; videoFile: string; test?: boolean; to?: Record<string, string | undefined>;
 }): ReviewPayload {
   if (!pack.videoExportId) throw new Error("Pick the pack's video first");
   if (!opts.apps.length) throw new Error("Nothing to send: switch on at least one app that hasn't posted yet");
   if (opts.when && !(Date.parse(opts.when) > Date.now() - 60_000)) throw new Error("Pick a time in the future");
   const cover = pack.covers.find((c) => c.picked)?.path ?? null;
-  const posts = opts.apps.map((app) => {
-    const a = pack.apps.find((x) => x.app === app && x.on);
-    if (!a) throw new Error(`${APP_RULES[app].label} is off or not in the pack`);
+  const posts = opts.apps.map((row) => {
+    const a = pack.apps.find((x) => rowOf(x) === row && x.on);
+    const app = (a?.app ?? row.split("|")[0]) as PageApp;
+    if (!a) throw new Error(`${APP_RULES[app]?.label ?? row} is off or not in the pack`);
     if (!a.text.trim() && !APP_RULES[app].title) throw new Error(`${APP_RULES[app].label} has no ${APP_RULES[app].field.toLowerCase()} yet`);
     const title = pack.titles.find((t) => t.id === a.titleId)?.text;
     if (APP_RULES[app].title && app === "youtube" && !title?.trim()) throw new Error("YouTube needs a title: pick one in its row");
     const notes = pack.blocks.filter((b) => pack.for[b.id]?.includes(app)).map(blockText).filter(Boolean);
-    const out: PayloadPost = { app, text: a.text };
+    const account = a.account ?? opts.to?.[row];
+    const out: PayloadPost = { app, ...(account ? { account } : {}), text: a.text };
     if (title) out.title = title;
     if (a.privacy || APP_RULES[app].privacy) out.privacy = a.privacy ?? APP_RULES[app].privacy![0];
     if (a.aiLabel !== undefined) out.aiLabel = a.aiLabel;
@@ -101,6 +117,7 @@ export function buildPayload(pack: Pack, opts: {
 export function validPost(p: any): Post {
   if (!p || !ID.test(p.id) || !PAGE_APPS.includes(p.app) || !ID.test(p.reviewId) || !ID.test(p.exportId)) throw new Error("Invalid post record");
   if (typeof p.status !== "string" || !SENDER_KINDS.includes(p.senderKind) || !["user", "agent"].includes(p.by)) throw new Error("Invalid post record");
+  if (p.account !== undefined && (typeof p.account !== "string" || !p.account || p.account.length > 300)) throw new Error("Invalid post record");
   return p;
 }
 /** A record as read from posts.nami.json: cancelled comes back from its stored form; a status from a newer version reads as unknown. */
@@ -118,5 +135,6 @@ export function storedPost(p: Post): Record<string, unknown> {
   if (storedStatus && rest.status === "unknown") return { ...rest, status: storedStatus };
   return STORED_STATUSES.includes(rest.status) ? rest : { ...rest, status: "unknown" };
 }
-export type RecordInput = { app: PageApp; status: PostStatus; externalId?: string; scheduleId?: string; url?: string; error?: string; scheduledAt?: string };
-export type ReviewRef = { id: string; packVersion: number; exportId: string; apps: PageApp[]; again: boolean; senderKind: SenderKindAll; senderName?: string; senderId?: string; by: "user" | "agent"; agent?: string; batch?: string };
+export type RecordInput = { app: PageApp; account?: string; status: PostStatus; externalId?: string; scheduleId?: string; url?: string; error?: string; scheduledAt?: string };
+/** apps: the send's rows (app, or app|account). */
+export type ReviewRef = { id: string; packVersion: number; exportId: string; apps: string[]; again: boolean; senderKind: SenderKindAll; senderName?: string; senderId?: string; by: "user" | "agent"; agent?: string; batch?: string };

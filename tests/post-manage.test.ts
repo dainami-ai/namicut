@@ -4,7 +4,7 @@ import http from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { readPost, sentApps, storedPost, validPost, type Post, type ReviewPayload, type ReviewRef } from "../packages/project-core/posts";
+import { readPost, sentRows, storedPost, validPost, type Post, type ReviewPayload, type ReviewRef } from "../packages/project-core/posts";
 import { postFacts } from "../packages/project-core/project-stage";
 import { readPosts, recordPost } from "../packages/project-core/project-home";
 import { groupItems, pendingApps, postItems, scheduledParts } from "../packages/project-core/post-queue";
@@ -37,8 +37,8 @@ test("a status from a newer NamiCut reads as unknown and is written back unchang
 
 test("unscheduling unlocks the app and the Board card leaves Ready's scheduled time", () => {
   const now = Date.parse("2026-12-21T10:00:00Z");
-  assert.equal(sentApps([post()], "e1").has("youtube"), true);
-  assert.equal(sentApps([post({ status: "cancelled", updatedAt: "2026-12-21T10:00:00.000Z" })], "e1").has("youtube"), false);
+  assert.equal(sentRows([post()], "e1").has("youtube"), true);
+  assert.equal(sentRows([post({ status: "cancelled", updatedAt: "2026-12-21T10:00:00.000Z" })], "e1").has("youtube"), false);
   assert.equal(postFacts([post()], now).scheduledAt, "2027-01-02T10:00:00.000Z");
   assert.deepEqual(postFacts([post({ status: "cancelled" })], now), { posted: false });
 });
@@ -176,23 +176,23 @@ test("Blotato schedule ids: only a single match by account, platform, time and t
     { app: "tiktok", accountId: "tt1", at: "2027-01-02T10:00:00Z", text: "Other text" },
     { app: "x", accountId: "x1", at: "2027-01-05T10:00:00Z" },
   ]);
-  assert.equal(m.get("youtube"), "sch_a");
-  assert.equal(m.has("tiktok"), false, "a different text is a different post");
-  assert.equal(m.has("x"), false, "two look-alikes stay unresolved");
+  assert.equal(m[0], "sch_a");
+  assert.equal(m[1], undefined, "a different text is a different post");
+  assert.equal(m[2], undefined, "two look-alikes stay unresolved");
 });
 
-const sender: ProviderSender = { kind: "blotato", name: "Blotato", targets: { youtube: { account: "yt1", label: "@me" }, facebook: { account: "fb1", label: "Me", page: "pg1" } }, apps: ["youtube", "facebook"] };
+const sender: ProviderSender = { kind: "blotato", name: "Blotato", targets: { youtube: [{ account: "yt1", label: "@me", profile: "me" }], facebook: [{ account: "fb1", label: "Me", page: "pg1", profile: "me" }] }, apps: ["youtube", "facebook"] };
 const payload: ReviewPayload = { reviewId: "r1", project: "P", when: "2027-01-02T10:00:00.000Z", video: { exportId: "e1", file: "v.mp4" }, cover: null,
   posts: [{ app: "youtube", title: "New title", text: "New description", privacy: "Unlisted" }, { app: "facebook", text: "FB text" }] };
 
 test("edit bodies: Blotato gets the whole rebuilt draft with its own media; Upload-Post only the text fields", () => {
-  const d = blotatoDraft(sender, payload, "youtube", { accountId: "yt9", content: { text: "old", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "youtube" }, target: { targetType: "youtube" } });
+  const d = blotatoDraft(sender, payload, { app: "youtube" }, { accountId: "yt9", content: { text: "old", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "youtube" }, target: { targetType: "youtube" } });
   assert.equal(d.accountId, "yt9", "the account Blotato holds is kept");
   assert.deepEqual(d.content, { text: "New description", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "youtube" });
   assert.equal(d.target.title, "New title");
   assert.equal(d.target.privacyStatus, "unlisted");
-  assert.throws(() => blotatoDraft(sender, payload, "youtube", { content: { mediaUrls: [] } }), /no video/);
-  const up = uploadPostPatch({ ...sender, kind: "upload-post", profile: "me" }, payload, "2027-01-04T10:00:00Z");
+  assert.throws(() => blotatoDraft(sender, payload, { app: "youtube" }, { content: { mediaUrls: [] } }), /no video/);
+  const up = uploadPostPatch({ ...sender, kind: "upload-post" }, payload, "2027-01-04T10:00:00Z");
   assert.equal(up.scheduled_date, "2027-01-04T10:00:00.000Z");
   assert.equal(up.fields.youtube_title, "New title");
   assert.equal(up.fields.facebook_description, "FB text");
@@ -247,7 +247,7 @@ test("Upload-Post: one PATCH per job, 409 in progress refused in plain words, a 
     if (u === "/uploadposts/schedule/j9") return { status: 409, body: { success: false, error: "Post is being published", error_code: "scheduled_post_in_progress" } };
     return { body: { success: true } };
   });
-  const list = await listScheduled("upload-post", "k", "me", { base });
+  const list = await listScheduled("upload-post", "k", ["me"], { base });
   assert.deepEqual(list, [{ id: "j1", at: "2027-01-02T10:00:00.000Z", externalId: "r1" }]);
   assert.equal(seen[0].url, "/uploadposts/schedule?profile_username=me");
   const r = await moveScheduled("upload-post", "k", ["j1", "j1"], "2027-01-04T10:00:00Z", { base });
@@ -258,7 +258,7 @@ test("Upload-Post: one PATCH per job, 409 in progress refused in plain words, a 
   assert.equal(busy.status, 409);
   assert.match(busy.error!, /already posting it/);
   fail = true;
-  await assert.rejects(listScheduled("upload-post", "k", "me", { base }), /error \(500\)/);
+  await assert.rejects(listScheduled("upload-post", "k", ["me"], { base }), /error \(500\)/);
 });
 
 test("sync: a new time at the service shows, a post gone there is cancelled, foreign posts are ignored, a failed list changes nothing", async (t) => {
@@ -285,7 +285,7 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
   await recordPost(dir, ref("r3"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-04T10:00:00.000Z", externalId: "job:j3" });
   const events: any[] = [], updates: any[] = [];
   const m = postManager({
-    senders: { get: async () => ({ id: "u1", kind: "upload-post", name: "Upload-Post", url: "", authKind: "header", apps: ["instagram", "tiktok"], profile: "me" }), key: async () => "k", list: async () => [] },
+    senders: { get: async () => ({ id: "u1", kind: "upload-post", name: "Upload-Post", url: "", authKind: "header", apps: ["instagram", "tiktok"], targets: { instagram: [{ account: "ig", label: "ig", profile: "me" }], tiktok: [{ account: "tt", label: "tt", profile: "me" }] } }), key: async () => "k", list: async () => [] },
     emit: (e) => events.push(e), payloadFor: async () => { throw new Error("unused"); }, sentText: () => undefined, updated: (id, c) => updates.push([id, c]),
   });
   fail = true;

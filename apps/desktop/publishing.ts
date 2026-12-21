@@ -9,7 +9,8 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../packages/project-core/page";
 import type { ReviewPayload, PostStatus } from "../../packages/project-core/posts";
-import { PROVIDERS, PROVIDER_APPS, PROVIDER_NAME, NEEDS_PAGE, connect, providerBase, type ProviderKind, type Target, type Found } from "./providers";
+import type { ConnectionInfo } from "../../packages/project-core/posting";
+import { PROVIDERS, PROVIDER_APPS, PROVIDER_NAME, NEEDS_PAGE, connect, providerBase, targetId, type ProviderKind, type Target, type Found } from "./providers";
 
 export type SenderKind = "custom" | "webhook" | ProviderKind;
 export const isProvider = (k: unknown): k is ProviderKind => PROVIDERS.includes(k as ProviderKind);
@@ -22,17 +23,20 @@ export type Sender = {
   authKind: AuthKind;
   headerName?: string;
   apps: PageApp[];
-  /** Upload-Post: the profile name (its "user"). */
-  profile?: string;
-  /** Upload-Post and Blotato: where each app posts (account, plus a Facebook Page or Pinterest board). */
-  targets?: Partial<Record<PageApp, Target>>;
+  /** Upload-Post and Blotato: the ticked accounts of each app (account, plus a Facebook Page or Pinterest board; Upload-Post: its profile). */
+  targets?: Partial<Record<PageApp, Target[]>>;
   lastTest?: { ok: boolean; status: number; ms: number; at: string };
 };
+/** A saved sender as Settings → Posting's channels see it: each app's ticked accounts, by id and name. */
+export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps,
+  ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t) }))])) } : {}) });
+/** "@calvin.hia" from "Calvin Hia (@calvin.hia)"; a Facebook Page or board by its own name. */
+export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
 export type SenderView = Sender & { hasKey: boolean };
 /** Encrypts keys with the OS keychain (Electron safeStorage in the app; a stand-in in tests). */
 export type Vault = { available(): boolean; encrypt(text: string): Buffer; decrypt(data: Buffer): string };
-export type AppResult = { app: PageApp; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };
+export type AppResult = { app: PageApp; account?: string; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };
 export type SendResult = { ok: boolean; status: number; ms: number; posts: AppResult[]; statusUrl?: string; error?: string };
 
 export const CONTRACT_VERSION = 1;
@@ -51,25 +55,35 @@ export function checkUrl(raw: string) {
   return u.toString();
 }
 const TEXT_ID = /^[^\u0000-\u001f]{1,200}$/;
-/** Upload-Post / Blotato: a name, the key (stored apart) and one destination per app. Their addresses are fixed. */
+/**
+ * Upload-Post / Blotato: a name, the key (stored apart) and the ticked accounts of each app. Their addresses are fixed.
+ * A sender saved before accounts had one account per app (and one Upload-Post profile): it reads as a list of one.
+ */
 function cleanProvider(s: any, name: string): Sender {
   const kind = s.kind as ProviderKind;
-  const targets: Partial<Record<PageApp, Target>> = {};
-  for (const [app, t] of Object.entries(s.targets ?? {}) as [PageApp, any][]) {
-    if (!PROVIDER_APPS.includes(app) || !t) continue;
-    if (!TEXT_ID.test(String(t.account ?? ""))) throw new Error(`Pick the ${APP_NAMES[app]} account`);
-    const page = t.page ? String(t.page) : undefined;
-    if (page && !TEXT_ID.test(page)) throw new Error(`Invalid ${APP_NAMES[app]} ${NEEDS_PAGE[app]?.what ?? "page"}`);
-    if (!page && NEEDS_PAGE[app]?.required && (s.apps ?? Object.keys(s.targets)).includes(app)) throw new Error(`Pick the ${APP_NAMES[app]} ${NEEDS_PAGE[app]!.what}`);
-    targets[app] = { account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}) };
+  const targets: Partial<Record<PageApp, Target[]>> = {};
+  for (const [app, raw] of Object.entries(s.targets ?? {}) as [PageApp, any][]) {
+    if (!PROVIDER_APPS.includes(app) || !raw) continue;
+    const list: Target[] = [];
+    for (const t of Array.isArray(raw) ? raw : [raw]) {
+      if (!t || !TEXT_ID.test(String(t.account ?? ""))) throw new Error(`Pick the ${APP_NAMES[app]} account`);
+      const page = t.page ? String(t.page) : undefined;
+      if (page && !TEXT_ID.test(page)) throw new Error(`Invalid ${APP_NAMES[app]} ${NEEDS_PAGE[app]?.what ?? "page"}`);
+      if (!page && NEEDS_PAGE[app]?.required && (s.apps ?? Object.keys(s.targets)).includes(app)) throw new Error(`Pick the ${APP_NAMES[app]} ${NEEDS_PAGE[app]!.what}`);
+      const profile = kind === "upload-post" ? String(t.profile ?? s.profile ?? "") : undefined;
+      if (kind === "upload-post" && !TEXT_ID.test(profile!)) throw new Error("Pick the Upload-Post profile");
+      const target: Target = { account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}), ...(profile ? { profile } : {}) };
+      // Upload-Post holds one account per app in each profile.
+      if (list.some((x) => targetId(x) === targetId(target) || (kind === "upload-post" && x.profile === target.profile))) continue;
+      list.push(target);
+    }
+    if (list.length) targets[app] = list;
   }
   const apps = (Array.isArray(s.apps) ? s.apps : Object.keys(targets)).filter((a: PageApp) => targets[a]);
   if (!apps.length) throw new Error(`Pick at least one app ${PROVIDER_NAME[kind]} posts to`);
-  const profile = kind === "upload-post" ? String(s.profile ?? "") : undefined;
-  if (kind === "upload-post" && !TEXT_ID.test(profile!)) throw new Error("Pick the Upload-Post profile");
   return {
     id: ID.test(String(s.id ?? "")) ? s.id : randomUUID(), kind, name, url: "", authKind: "header",
-    apps: [...new Set(apps as PageApp[])], ...(profile ? { profile } : {}), targets,
+    apps: [...new Set(apps as PageApp[])], targets,
     ...(s.lastTest ? { lastTest: s.lastTest } : {}),
   };
 }
@@ -129,6 +143,12 @@ const plain = (status: number, text: string) =>
  * A timeout or dropped connection after sending is "unknown", not "failed": it may have posted, so it's never resent by itself.
  */
 export async function deliver(s: Sender, key: string, payload: ReviewPayload, files: { video?: string; cover?: string | null }, opts: { timeoutMs?: number } = {}): Promise<SendResult> {
+  const r = await deliverApps(s, key, payload, files, opts);
+  // A webhook or your own API answers per app (one account each): each result carries its post's account.
+  const acct = new Map(payload.posts.map((p) => [p.app, p.account]));
+  return { ...r, posts: r.posts.map((p) => (acct.get(p.app) ? { ...p, account: acct.get(p.app) } : p)) };
+}
+async function deliverApps(s: Sender, key: string, payload: ReviewPayload, files: { video?: string; cover?: string | null }, opts: { timeoutMs?: number }): Promise<SendResult> {
   const apps = payload.posts.map((p) => p.app);
   const form = new FormData();
   form.append("payload", JSON.stringify({ contract: CONTRACT_VERSION, ...payload }));

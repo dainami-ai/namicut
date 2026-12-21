@@ -2,18 +2,21 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { PAGE_APPS, blockText, type Block, type Page, type PageApp, type PageOp } from "../../../packages/project-core/page";
 import {
-  APP_RULES, COMMENT_MAX, LETTERS, addCover, applyPackOps, isEmptyPack, mergePack, packText, shapeFrom, startPack,
+  APP_RULES, COMMENT_MAX, LETTERS, addCover, applyPackOps, isEmptyPack, mergePack, packText, rowOf, shapeFrom, startPack,
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
-import { sentApps, type Post } from "../../../packages/project-core/posts";
+import { sentFor, sentRows, type Post } from "../../../packages/project-core/posts";
 import { pendingApps } from "../../../packages/project-core/post-queue";
-import { coverTile, dayText, defaultPostTime, exportChoices, lengthText, senderFor, sizeText, stageBox, type Channel, type ExportChoice } from "../../../packages/project-core/posting";
+import {
+  addable, coverTile, dayText, defaultPostTime, exportChoices, lengthText, rowChannels, rowMissing, sizeText, stageBox, startRows,
+  type Channel, type ExportChoice,
+} from "../../../packages/project-core/posting";
 import { PageEditor, PageNotices, useSaved, type DocKind, type MenuItem } from "./page-blocks";
 import { Dialog, Pop, useMenu } from "./layer";
 import { Player } from "./post-player";
 import { usePublishing, PostResultDialog, sentBadge, whenText, type ReviewView } from "./publish-review";
 import { AppIcon } from "./app-logos";
-import { RescheduleDialog, UnscheduleDialog, takeScheduled, type AskedPost } from "./post-manage-ui";
+import { RescheduleDialog, UnscheduleDialog, names, takeScheduled, type AskedPost } from "./post-manage-ui";
 import "./publish-pack.css";
 import "./post-tab.css";
 
@@ -263,9 +266,32 @@ function Titles({ pack, edit }: { pack: Pack; edit: Edit }) {
   );
 }
 
-function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: Edit }) {
+/** Where each row posts, and its name: "Instagram · @calvin.hia". */
+type Route = Map<string, Channel | null>;
+const rowName = (a: PackApp, route: Route) => { const h = route.get(rowOf(a))?.handle; return `${APP_RULES[a.app].label}${h ? ` · ${h}` : ""}`; };
+
+/** "Copy from…": another row's text (and title and settings), into this one. */
+function CopyFrom({ a, pack, route, edit }: { a: PackApp; pack: Pack; route: Route; edit: Edit }) {
+  const m = useMenu();
+  const others = pack.apps.filter((x) => x !== a);
+  if (!others.length) return null;
+  return (
+    <div className="post-menu-wrap" ref={m.anchor}>
+      <button className="post-text-button" aria-haspopup="menu" aria-expanded={m.open} onClick={m.toggle}>Copy from…</button>
+      <Pop m={m}>
+        {others.map((x) => (
+          <button key={rowOf(x)} role="menuitem" onClick={() => { m.close(); edit([{ op: "app.copy", app: a.app, account: a.account ?? null, fromApp: x.app, fromAccount: x.account ?? null }]); }}>
+            <AppIcon app={x.app} />{rowName(x, route)}
+          </button>
+        ))}
+      </Pop>
+    </div>
+  );
+}
+
+function AppBody({ a, pack, route, edit }: { a: PackApp; pack: Pack; route: Route; edit: Edit }) {
   const rules = APP_RULES[a.app];
-  const set = (v: Partial<PackApp>) => edit([{ op: "app.set", app: a.app, ...v } as PackOp]);
+  const set = (v: Partial<PackApp>) => edit([{ op: "app.set", app: a.app, account: a.account ?? null, ...v } as PackOp]);
   const near = a.text.length > rules.text * 0.9;
   return (
     <div className="post-acc-body">
@@ -318,48 +344,56 @@ function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: Edit }) {
         </>
       )}
       <span />
-      <div><button className="post-text-button post-remove-app" onClick={() => edit([{ op: "app.remove", app: a.app }])}>Remove {rules.label}</button></div>
+      <div className="post-row-actions">
+        <CopyFrom a={a} pack={pack} route={route} edit={edit} />
+        <button className="post-text-button post-remove-app" onClick={() => edit([{ op: "app.remove", app: a.app, account: a.account ?? null }])}>Remove</button>
+      </div>
     </div>
   );
 }
 
-function Posts({ pack, channels, posts, pending, edit, held, onHeldSwitch, menu }: {
-  pack: Pack; channels: Channel[]; posts: Post[]; edit: Edit;
+function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch, menu }: {
+  pack: Pack; channels: Channel[]; route: Route; posts: Post[]; edit: Edit;
   /** The ⋯ menu at the right end of the heading. */
   menu: React.ReactNode;
-  /** By-hand apps already scheduled for this video (no record yet), with their time. */
-  pending: Map<PageApp, string>;
-  /** A waiting or scheduled post this video's send bar shows: the switches show and change its apps. */
-  held: Held | null; onHeldSwitch: (app: PageApp, on: boolean) => void;
+  /** By-hand rows already scheduled for this video (no record yet), with their time. */
+  pending: Map<string, string>;
+  /** A waiting or scheduled post this video's send bar shows: the switches show and change its rows. */
+  held: Held | null; onHeldSwitch: (row: string, on: boolean) => void;
 }) {
-  const [open, setOpen] = useState<PageApp | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const add = useMenu();
-  const rest = PAGE_APPS.filter((x) => !pack.apps.some((a) => a.app === x));
+  // Add app: accounts not on the video yet, then apps with no connection (by hand).
+  const rest = addable(pack.apps, channels);
+  const first = (c: Channel) => !pack.apps.some((a) => a.app === c.app) && channels.find((x) => x.app === c.app && x.on)?.key === c.key;
   return (
     <section className="post-sec">
       <div className="post-sec-head"><h3>Posts</h3>{menu}</div>
       {pack.apps.length > 0 && (
         <div className="post-acc">
           {pack.apps.map((a) => {
-            const isOpen = open === a.app;
-            const ch = senderFor(a.app, channels);
+            const id = rowOf(a);
+            const isOpen = open === id;
+            const ch = route.get(id) ?? null;
             const title = pack.titles.find((t) => t.id === a.titleId)?.text;
             const preview = a.text.split("\n").find((l) => l.trim()) || title || "";
-            const toggle = () => setOpen(isOpen ? null : a.app);
-            const on = held ? held.apps.includes(a.app) : a.on;
+            const toggle = () => setOpen(isOpen ? null : id);
+            const on = held ? held.apps.includes(id) : a.on;
+            const name = rowName(a, route);
             return (
-              <div key={a.app} className={`post-acc-row ${on ? "" : "off"} ${isOpen ? "open" : ""}`}>
+              <div key={id} className={`post-acc-row ${on ? "" : "off"} ${isOpen ? "open" : ""}`}>
                 <div className="post-acc-head" role="button" tabIndex={0} aria-expanded={isOpen} onClick={toggle}
                   onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle())}>
-                  <Switch on={on} label={`Post to ${APP_RULES[a.app].label}`} onChange={(v) => (held ? onHeldSwitch(a.app, v) : edit([{ op: "app.set", app: a.app, on: v }]))} />
+                  <Switch on={on} label={`Post to ${name}`} onChange={(v) => (held ? onHeldSwitch(id, v) : edit([{ op: "app.set", app: a.app, account: a.account ?? null, on: v }]))} />
                   <AppIcon app={a.app} />
-                  <span className="post-acc-name">{APP_RULES[a.app].label}{ch?.handle ? ` · ${ch.handle}` : ""}</span>
-                  {!ch && <span className="post-tag">By hand</span>}
+                  <span className="post-acc-name">{name}</span>
+                  {!ch && !a.account && <span className="post-tag">By hand</span>}
                   <span className="post-acc-preview">{preview}</span>
-                  {sentBadge(posts, pack.videoExportId, a.app) ?? (pending.has(a.app) && <span className="pack-badge warn">{whenText(pending.get(a.app)!)}</span>)}
+                  {rowMissing(a, route) ? <span className="pack-badge bad">Missing</span>
+                    : sentBadge(posts, pack.videoExportId, a, ch?.key) ?? (pending.has(id) && <span className="pack-badge warn">{whenText(pending.get(id)!)}</span>)}
                   <Chev className="post-acc-chev" />
                 </div>
-                {isOpen && <AppBody a={a} pack={pack} edit={edit} />}
+                {isOpen && <AppBody a={a} pack={pack} route={route} edit={edit} />}
               </div>
             );
           })}
@@ -369,11 +403,15 @@ function Posts({ pack, channels, posts, pending, edit, held, onHeldSwitch, menu 
         <div className="post-menu-wrap post-add-app" ref={add.anchor}>
           <button className="post-button" aria-haspopup="menu" aria-expanded={add.open} onClick={add.toggle}><Plus />Add app</button>
           <Pop m={add}>
-            {rest.map((x) => (
-              <button key={x} role="menuitem" onClick={() => { edit([{ op: "app.set", app: x, on: true, text: "" }]); setOpen(x); add.close(); }}>
-                <AppIcon app={x} />{APP_RULES[x].label}
-              </button>
-            ))}
+            {rest.map((x) => {
+              // The app's own first account on a video without that app is its plain row, as before accounts.
+              const account = x.channel && !first(x.channel) ? x.channel.key : undefined;
+              return (
+                <button key={x.channel?.key ?? x.app} role="menuitem" onClick={() => { edit([{ op: "app.set", app: x.app, account: account ?? null, on: true }]); setOpen(rowOf({ app: x.app, account })); add.close(); }}>
+                  <AppIcon app={x.app} />{APP_RULES[x.app].label}{x.channel?.handle ? ` · ${x.channel.handle}` : ""}
+                </button>
+              );
+            })}
           </Pop>
         </div>
       )}
@@ -393,11 +431,11 @@ function Notes({ pack, edit, projectId, setError }: { pack: Pack; edit: Edit; pr
   };
   const tagged = (b: Block) => pack.for[b.id] ?? [];
   const menu = (b: Block): MenuItem[] =>
-    pack.apps.map((a) => ({
+    PAGE_APPS.filter((app) => pack.apps.some((a) => a.app === app)).map((app) => ({
       group: "Goes with",
-      label: APP_RULES[a.app].label,
-      checked: tagged(b).includes(a.app),
-      run: () => edit([{ op: "for", id: b.id, apps: tagged(b).includes(a.app) ? tagged(b).filter((x) => x !== a.app) : [...tagged(b), a.app] }]),
+      label: APP_RULES[app].label,
+      checked: tagged(b).includes(app),
+      run: () => edit([{ op: "for", id: b.id, apps: tagged(b).includes(app) ? tagged(b).filter((x) => x !== app) : [...tagged(b), app] }]),
     }));
   const badge = (b: Block) =>
     tagged(b).length ? (
@@ -471,8 +509,8 @@ function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Da
  * A post the send bar holds instead of the pack's own send: an agent's post waiting for approval, or (opened with
  * Edit on Posts) a post a service already scheduled and can still change.
  */
-type Held = { kind: "waiting" | "scheduled"; id: string; apps: PageApp[]; when: string | null; status: string; service?: string };
-const heldText = (h: Held) => `${h.apps.map((a) => APP_RULES[a].label).join(", ")} · ${h.when ? whenText(h.when) : "Now"}`;
+type Held = { kind: "waiting" | "scheduled"; id: string; apps: string[]; when: string | null; status: string; service?: string };
+const heldText = (h: Held) => `${names(h.apps)} · ${h.when ? whenText(h.when) : "Now"}`;
 
 /** ⋯ beside the Posts heading: the pack's text, and (while several posts wait for approval) which one the send box holds. */
 function PostsMenu({ empty, waiting, others, onPick, onCopy, onCopyLast }: {
@@ -502,8 +540,8 @@ function PostsMenu({ empty, waiting, others, onPick, onCopy, onCopyLast }: {
  * post is held it shows that post's time with its own buttons: Skip · Approve for one waiting for approval,
  * Unschedule · Cancel · Save for a scheduled one being edited.
  */
-function SendBar({ pack, project, posts, pending, busy, held, onUnschedule, onLeave, ensure, flush, onShow, setError }: {
-  pack: Pack; project: { id: string; name?: string }; posts: Post[]; pending: Map<PageApp, string>; busy: boolean;
+function SendBar({ pack, project, route, posts, pending, busy, held, onUnschedule, onLeave, ensure, flush, onShow, setError }: {
+  pack: Pack; project: { id: string; name?: string }; route: Route; posts: Post[]; pending: Map<string, string>; busy: boolean;
   held: Held | null;
   onUnschedule: () => void; onLeave: () => void;
   /** Saves the pack (creating it from the empty layout first) before anything is sent. */
@@ -520,12 +558,14 @@ function SendBar({ pack, project, posts, pending, busy, held, onUnschedule, onLe
   const sched = { ...useMenu(), anchor: whenMenu.anchor };
   const waiting = held?.kind === "waiting" ? held : null, scheduled = held?.kind === "scheduled" ? held : null;
   const when = held ? (moved ?? (held.when ? new Date(held.when) : null)) : mine;
-  const on = pack.apps.filter((a) => a.on);
-  const sent = sentApps(posts, pack.videoExportId);
-  const again = !waiting && on.length > 0 && on.every((a) => sent.has(a.app) || pending.has(a.app));
-  // What this press sends: the switched-on apps that haven't gone out yet (all of them for "again").
-  const todo = again ? on : on.filter((a) => !sent.has(a.app) && !pending.has(a.app));
-  const to = todo.length === 1 ? APP_RULES[todo[0].app].label : `${todo.length} apps`;
+  // A row whose account is gone stays behind; the rest still go.
+  const on = pack.apps.filter((a) => a.on && !rowMissing(a, route));
+  const sent = sentRows(posts, pack.videoExportId);
+  const done = (a: PackApp) => !!sentFor(sent, a, route.get(rowOf(a))?.key) || pending.has(rowOf(a));
+  const again = !waiting && on.length > 0 && on.every(done);
+  // What this press sends: the switched-on accounts that haven't gone out yet (all of them for "again").
+  const todo = again ? on : on.filter((a) => !done(a));
+  const to = todo.length === 1 ? APP_RULES[todo[0].app].label : `${todo.length} accounts`;
   const late = !!when && when.getTime() < Date.now() + 60_000;
   const run = async (fn: () => Promise<void>) => {
     setSending(true);
@@ -618,10 +658,11 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const channels = useChannels();
   // No pack yet: the normal layout with empty fields (one Title A, the apps switched on in Settings → Posting).
   // It becomes the pack on the first edit, or on Post.
-  const channelApps = [...new Set(channels.filter((c) => c.on).map((c) => c.app))];
-  const blank = useMemo(() => startPack(chosen?.record.id ?? null, channelApps.length ? channelApps : madeFor),
-    [project.id, chosen?.record.id, channelApps.join(), madeFor.join()]);
+  const firstRows = startRows(channels, madeFor);
+  const blank = useMemo(() => startPack(chosen?.record.id ?? null, firstRows),
+    [project.id, chosen?.record.id, JSON.stringify(firstRows)]);
   const pack = !saved ? null : empty ? blank : saved;
+  const route = useMemo(() => rowChannels(pack?.apps ?? [], channels), [pack?.apps, channels]);
   const edit: Edit = (ops, group) => {
     if (!empty || !pack) return doc.edit(ops, group);
     try {
@@ -655,25 +696,28 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
     records: publishing.posts.filter((p) => sched.parts.includes(p.reviewId) && p.status === "scheduled"),
     hand: publishing.reviews.filter((r) => sched.parts.includes(r.id) && r.senderKind === "manual" && r.status === "approved" && !!r.when && Date.parse(r.when) > Date.now() && !publishing.posts.some((p) => p.reviewId === r.id)),
   } : null;
-  const schedApps = parts ? [...parts.records.map((p) => p.app), ...parts.hand.flatMap((r) => r.apps)] : [];
+  // A record's row: the one naming its account, else the app's row without one.
+  const rowFor = (p: Post) => { const r = pack?.apps.find((a) => a.app === p.app && !!p.account && a.account === p.account) ?? pack?.apps.find((a) => a.app === p.app && !a.account); return r ? rowOf(r) : rowOf(p); };
+  const schedApps = parts ? [...parts.records.map(rowFor), ...parts.hand.flatMap((r) => r.apps)] : [];
   const schedServices = [...new Set((parts?.records ?? []).flatMap((p) => (p.senderName ? [p.senderName] : [])))];
   const scheduled: Held | null = schedApps.length
-    ? { kind: "scheduled", id: schedId!, apps: PAGE_APPS.filter((x) => schedApps.includes(x)), status: "scheduled",
+    ? { kind: "scheduled", id: schedId!, apps: (pack?.apps ?? []).map(rowOf).filter((x) => schedApps.includes(x)), status: "scheduled",
       when: [...parts!.records.map((p) => p.scheduledAt), ...parts!.hand.map((r) => r.when)].flatMap((t) => (t ? [t] : [])).sort()[0] ?? null,
       ...(schedServices.length ? { service: schedServices.join(" and ") } : {}) }
     : null;
   const waiting = waitingList.find((h) => h.id === pickedWaiting) ?? waitingList[0] ?? null;
   const held = scheduled ?? waiting;
-  const [redo, setRedo] = useState<{ apps: PageApp[]; video?: string; app?: { app: PageApp; on: boolean } } | null>(null);
+  const [redo, setRedo] = useState<{ apps: string[]; video?: string; app?: { row: string; on: boolean } } | null>(null);
   const [unscheduling, setUnscheduling] = useState(false);
-  const heldSwitch = (app: PageApp, on: boolean) => {
+  const setRow = (row: string, on: boolean) => { const a = pack?.apps.find((x) => rowOf(x) === row); if (a && a.on !== on) edit([{ op: "app.set", app: a.app, account: a.account ?? null, on }]); };
+  const heldSwitch = (row: string, on: boolean) => {
     if (!held) return;
-    const apps = on ? [...held.apps, app] : held.apps.filter((x) => x !== app);
-    if (held.kind === "scheduled") return setRedo({ apps, app: { app, on } });
+    const apps = on ? [...held.apps, row] : held.apps.filter((x) => x !== row);
+    if (held.kind === "scheduled") return setRedo({ apps, app: { row, on } });
     if (!apps.length) return doc.setError("Keep at least one app, or Skip the post");
     // Waiting mode: the switch changes the waiting post and the pack.
     void act(async () => {
-      if (pack?.apps.find((a) => a.app === app)?.on !== on) { edit([{ op: "app.set", app, on }]); await doc.flush(); }
+      if (pack?.apps.find((a) => rowOf(a) === row)?.on !== on) { setRow(row, on); await doc.flush(); }
       await window.nami.call("reviewEdit", { reviewId: held.id, apps });
     });
   };
@@ -681,7 +725,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const reschedule = async () => {
     if (!scheduled || !redo) return;
     await window.nami.call("postCancel", { projectId: project.id, reviewId: scheduled.id });
-    if (redo.app) edit([{ op: "app.set", app: redo.app.app, on: redo.app.on }]);
+    if (redo.app) setRow(redo.app.row, redo.app.on);
     if (redo.video) edit([{ op: "video", exportId: redo.video }]);
     await ensure();
     await window.nami.call("postSend", { projectId: project.id, when: scheduled.when, apps: redo.apps, again: false });
@@ -725,7 +769,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           {pack && (
             <>
               <Titles pack={pack} edit={edit} />
-              <Posts key={project.id} pack={pack} channels={channels} posts={publishing.posts} pending={pending} edit={edit} held={held} onHeldSwitch={heldSwitch}
+              <Posts key={project.id} pack={pack} channels={channels} route={route} posts={publishing.posts} pending={pending} edit={edit} held={held} onHeldSwitch={heldSwitch}
                 menu={<PostsMenu empty={empty} waiting={held?.kind === "waiting" ? held : null} others={held?.kind === "waiting" ? waitingList.filter((h) => h.id !== held.id) : []}
                   onPick={setPickedWaiting} onCopy={copyText} onCopyLast={copyLast} />} />
               <Notes pack={pack} edit={edit} projectId={project.id} setError={doc.setError} />
@@ -733,7 +777,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           )}
         </div>
         {pack && (
-          <SendBar pack={pack} project={project} posts={publishing.posts} pending={pending} busy={busy} held={held}
+          <SendBar pack={pack} project={project} route={route} posts={publishing.posts} pending={pending} busy={busy} held={held}
             onUnschedule={() => setUnscheduling(true)} onLeave={() => setSchedId(null)}
             ensure={ensure} flush={doc.flush} onShow={setShowing} setError={doc.setError} />
         )}

@@ -14,7 +14,8 @@ export type Review = {
   senderKind: SenderKindAll; senderId?: string; senderName?: string;
   by: "user" | "agent"; agent?: string; requestedBy: "user" | "agent";
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
-  apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
+  /** The send's rows: an app, or app|account (a channel key) for one account of it. */
+  apps: string[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
   packVersion: number; exportId: string; payload: ReviewPayload; videoPath: string; coverPath: string | null;
   /** waiting → approved, or skipped (nothing posted). stale = it can't go out as it is (its video or apps changed). */
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;

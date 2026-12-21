@@ -11,6 +11,7 @@ export type PackApp = {
   text: string;
   titleId?: string;
   privacy?: string;
+  /** The account this row posts to: a channel key from Settings → Posting. None = the app's first switched-on account (or by hand). */
   account?: string;
   aiLabel?: boolean;
   /** App-specific extras: YouTube tags, Pinterest link, and the first comment to post under the video. */
@@ -47,6 +48,14 @@ export function appName(app: PageApp, vertical: boolean) {
   return app === "youtube" ? "YouTube Shorts" : app === "instagram" ? "Instagram Reels" : app === "facebook" ? "Facebook Reels" : APP_NAMES[app];
 }
 export const LETTERS = ["A", "B", "C"];
+/** A Post-tab row: one app through one account. A row with no account is just the app, so old packs, sends and records read as they are. */
+export const rowId = (app: PageApp, account?: string | null) => (account ? `${app}|${account}` : app);
+export const rowOf = (a: { app: PageApp; account?: string }) => rowId(a.app, a.account);
+export const rowApp = (id: string) => id.split("|")[0] as PageApp;
+export const rowAccount = (id: string) => (id.includes("|") ? id.slice(id.indexOf("|") + 1) : undefined);
+/** Rows an op names: one account's row, the row without an account (account null), or every row of the app (no account given). */
+export const rowsNamed = (apps: PackApp[], app: PageApp, account?: string | null) =>
+  apps.filter((a) => a.app === app && (account === undefined || (account === null ? !a.account : a.account === account)));
 const ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const COVER = /^publish-files\/[^/\\]{1,200}$/;
 const str = (v: unknown, max: number, what: string) => {
@@ -71,7 +80,7 @@ function cleanApp(a: any): PackApp {
     if (!rules.privacy?.includes(a.privacy)) throw new Error(`${rules.label} privacy must be ${rules.privacy?.join(", ") || "left out"}`);
     out.privacy = a.privacy;
   }
-  if (a.account !== undefined) out.account = str(a.account, 120, "Account");
+  if (a.account !== undefined && a.account !== null && a.account !== "") out.account = str(a.account, 300, "Account");
   if (a.aiLabel !== undefined) out.aiLabel = !!a.aiLabel;
   if (a.extra !== undefined) {
     const e: any = {};
@@ -106,7 +115,7 @@ export function validatePack(v: any): Pack {
   });
   if (!Array.isArray(v.apps)) throw new Error("Apps must be a list");
   const apps = v.apps.map(cleanApp);
-  if (new Set(apps.map((a: PackApp) => a.app)).size !== apps.length) throw new Error("Each app appears once");
+  if (new Set(apps.map(rowOf)).size !== apps.length) throw new Error("Each account appears once");
   for (const a of apps) if (a.titleId && !titles.some((t: { id: string }) => t.id === a.titleId)) delete a.titleId;
   if (!Array.isArray(v.blocks) || v.blocks.length > 200) throw new Error("More holds up to 200 blocks");
   const blocks = v.blocks.map(cleanBlock);
@@ -141,10 +150,14 @@ export function packFromDraft(d: PublishDraft, madeFor: PageApp[]): Pack {
   if (!apps.includes("youtube") && d.description) pack.blocks.push(cleanBlock({ id: "old-description", type: "text", by: "user", updatedAt: "", text: d.description.slice(0, 20000) }));
   return pack;
 }
-/** "Start the pack": the Final video, one empty title, a row for each app the video is made for. */
-export function startPack(videoExportId: string | null, madeFor: PageApp[]): Pack {
-  const apps = madeFor.length ? madeFor : (["youtube"] as PageApp[]);
-  return { ...emptyPack(), videoExportId, titles: [{ id: pid(), text: "" }], apps: apps.map((app) => ({ app, on: true, text: "" })) };
+/**
+ * "Start the pack": the Final video, one empty title, a row for each app the video is made for, or for each account
+ * given (a channel key; no account = the app's one account or by hand).
+ */
+export function startPack(videoExportId: string | null, rows: (PageApp | { app: PageApp; account?: string })[]): Pack {
+  const list = rows.length ? rows : (["youtube"] as PageApp[]);
+  return { ...emptyPack(), videoExportId, titles: [{ id: pid(), text: "" }],
+    apps: list.map((r) => (typeof r === "string" ? { app: r, on: true, text: "" } : { app: r.app, on: true, text: "", ...(r.account ? { account: r.account } : {}) })) };
 }
 /** "Copy from last video": the apps and their hashtags and settings, not the words. */
 export function shapeFrom(last: Pack, videoExportId: string | null): Pack {
@@ -154,12 +167,11 @@ export function shapeFrom(last: Pack, videoExportId: string | null): Pack {
     videoExportId,
     titles: [{ id: pid(), text: "" }],
     apps: last.apps.map(({ app, on, privacy, account, aiLabel, extra }) => ({
-      app, on, text: tags(extractText(last, app)), ...(privacy ? { privacy } : {}), ...(account ? { account } : {}),
+      app, on, text: tags(last.apps.find((a) => a.app === app && a.account === account)?.text ?? ""), ...(privacy ? { privacy } : {}), ...(account ? { account } : {}),
       ...(aiLabel !== undefined ? { aiLabel } : {}), ...(extra?.tags ? { extra: { tags: extra.tags } } : {}),
     })),
   };
 }
-const extractText = (p: Pack, app: PageApp) => p.apps.find((a) => a.app === app)?.text ?? "";
 
 export type PackOp =
   | { op: "video"; exportId: string | null }
@@ -167,8 +179,9 @@ export type PackOp =
   | { op: "cover.remove"; id: string }
   | { op: "title.set"; id?: string; text: string }
   | { op: "title.remove"; id: string }
-  | { op: "app.set"; app: PageApp; on?: boolean; text?: string; titleId?: string | null; privacy?: string; account?: string; aiLabel?: boolean; extra?: PackApp["extra"] }
-  | { op: "app.remove"; app: PageApp }
+  | { op: "app.set"; app: PageApp; account?: string | null; on?: boolean; text?: string; titleId?: string | null; privacy?: string; aiLabel?: boolean; extra?: PackApp["extra"] }
+  | { op: "app.remove"; app: PageApp; account?: string | null }
+  | { op: "app.copy"; app: PageApp; account?: string | null; fromApp: PageApp; fromAccount?: string | null }
   | { op: "for"; id: string; apps: PageApp[] }
   | PageOp;
 /** Cover adds need files, so they're done in the app or main process, then saved with `addCover`. */
@@ -209,18 +222,42 @@ export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?:
         next.titles = next.titles.filter((t) => t.id !== op.id);
         break;
       case "app.set": {
-        const { op: _o, app, ...fields } = op;
+        // A row is named by app + account; the app alone edits every row of that app (or adds the app's row).
+        const { op: _o, app, account, ...fields } = op;
         if (!PAGE_APPS.includes(app)) throw new Error(`App must be one of ${PAGE_APPS.join(", ")}`);
-        const i = next.apps.findIndex((a) => a.app === app);
-        const merged: any = { ...(i >= 0 ? next.apps[i] : { app, on: true, text: "" }), ...fields };
-        if (fields.titleId === null) delete merged.titleId;
-        if (i >= 0) next.apps[i] = merged;
-        else next.apps.push(merged);
+        const hit = rowsNamed(next.apps, app, account);
+        const mergeIn = (row: PackApp): PackApp => {
+          const merged: any = { ...row, ...fields };
+          if (fields.titleId === null) delete merged.titleId;
+          return merged;
+        };
+        if (hit.length) next.apps = next.apps.map((a) => (hit.includes(a) ? mergeIn(a) : a));
+        else {
+          // A new row for an app that already has one starts as a copy of it: same text, title and settings.
+          const like = next.apps.find((a) => a.app === app);
+          const { account: _a, on: _on, ...copy } = like ?? ({} as Partial<PackApp>);
+          next.apps.push(mergeIn({ app, on: true, text: "", ...copy, ...(account ? { account } : {}) } as PackApp));
+        }
         break;
       }
-      case "app.remove":
-        next.apps = next.apps.filter((a) => a.app !== op.app);
+      case "app.remove": {
+        const hit = rowsNamed(next.apps, op.app, op.account);
+        next.apps = next.apps.filter((a) => !hit.includes(a));
         break;
+      }
+      case "app.copy": {
+        // "Copy from…": another row's text, title and settings, kept to what this app takes.
+        const [to] = rowsNamed(next.apps, op.app, op.account ?? null);
+        const [from] = rowsNamed(next.apps, op.fromApp, op.fromAccount ?? null);
+        if (!to || !from) throw new Error("That row isn't on this video");
+        const rules = APP_RULES[to.app];
+        next.apps = next.apps.map((a) => a !== to ? a : {
+          ...a, text: from.text.slice(0, rules.text),
+          ...(from.titleId && rules.title ? { titleId: from.titleId } : {}),
+          ...(from.app === to.app ? { ...(from.privacy ? { privacy: from.privacy } : {}), ...(from.aiLabel !== undefined ? { aiLabel: from.aiLabel } : {}), ...(from.extra ? { extra: { ...from.extra } } : {}) } : {}),
+        });
+        break;
+      }
       case "for":
         if (!next.blocks.some((b) => b.id === op.id)) throw new Error(`Block not found: ${op.id}`);
         next.for = { ...next.for, [op.id]: op.apps };
@@ -231,7 +268,7 @@ export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?:
         break;
       }
       default:
-        throw new Error("Pack edits are video, cover.pick, cover.remove, title.set, title.remove, app.set, app.remove, for, or block edits (add, update, move, remove)");
+        throw new Error("Pack edits are video, cover.pick, cover.remove, title.set, title.remove, app.set, app.remove, app.copy, for, or block edits (add, update, move, remove)");
     }
   }
   return validatePack(next);

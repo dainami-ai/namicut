@@ -18,6 +18,7 @@ import "./stages-board.test";
 import "./posting.test";
 import "./post-queue.test";
 import "./post-manage.test";
+import "./many-accounts.test";
 import "./lane-order.test";
 import "./compositor-alpha.test";
 
