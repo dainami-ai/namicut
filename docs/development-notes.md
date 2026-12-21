@@ -543,6 +543,12 @@ Home defers offscreen covers. The editor pauses speculative indexing and preview
 
 Use the outward arrow on a Material or completed export, then drag the prepared file from the tray. Use Export to render a time range. The receiving app gets a private file so a move cannot take the original. Cross-volume preparation can require the full file size locally. Unused files are discarded on close. Handed-off copies expire after a day, checked at launch and hourly. An external upload can outlive that window. Use a permanent export for long transfers.
 
+### Private cross-platform QA
+
+After explicit authorization, use the **Private desktop QA** manual action on main in the private repository. Branch pushes and pull requests cannot trigger packaging. All jobs use the same main revision captured at dispatch. The job summary records this commit and the SHA-256 of the unsigned installer. No tag, release or updater files are published.
+
+This test consumes Windows and Apple Silicon Mac runner minutes. It builds the installer, exchanges synthetic projects in both directions, and installs and removes the app on another Windows runner. It uses fresh profiles and a temporary loopback debugging connection for each editor. Verify the four jobs and the recorded revision before relying on any result. For builds with Windows recording, the installed geometry helper must match the compiled binary. The transfer check rejects missing copied video. It does not test interactive relinking. The driver checks project identity, copied video bytes, caption changes, motion, cut frames, duration and non-silent audio. Only the installer and synthetic projects are retained as private workflow artifacts for one day. Treat the installer as unverified if any job fails. Hardware capture, upgrade and public distribution remain separate checks.
+
 ### Windows editor development
 
 Use Node 22.12 or newer in the 22.x line. Run `npm ci`, `npm run check`, `npm run test:portable` and `npm run build`. On Windows x64, use `npm run stage:windows` to fetch and verify the pinned FFmpeg, FFprobe, whisper.cpp and export browser archives. This replaces generated files in `native/windows-x64/`. Use `npm start` for development. Without staging, basic editing needs FFmpeg with libx264 and AAC and FFprobe on PATH or via `NAMI_FFMPEG` and `NAMI_FFPROBE`. The native Mac build stays separate.
@@ -552,9 +558,3 @@ Run `npm run test:desktop` after the JS build. It launches Electron twice with a
 The private `pack:windows` configuration targets an unsigned per-user x64 NSIS installer in `release/windows` with publishing disabled. Packaging requires separate authorization. CI exercises staged resources in development and produces no installer. Review third-party redistribution terms and notices, signing, installation on a clean PC and a separate update path before release. Speech recognition models remain on-demand downloads.
 
 Windows recording and the Mac updater are unavailable on Windows. A background decode already in progress can finish when paused. Hardware playback, cross-machine projects and upgrades need separate verification. Ubuntu CI covers the portable subset only.
-
-### Private cross-platform QA
-
-After explicit authorization, use the **Private desktop QA** manual action on main in the private repository. Branch pushes and pull requests cannot trigger packaging. The product source always comes from integrated main, pinned at checkout for all jobs. The job summary records both revisions and the SHA-256 of the unsigned installer. No tag, release or updater files are published.
-
-This test consumes Windows and Apple Silicon Mac runner minutes. It builds the installer, exchanges synthetic projects in both directions, and installs and removes the app on another Windows runner. It uses fresh profiles and a temporary loopback debugging connection for each editor. Verify the four jobs and the recorded revision before relying on any result. The transfer check rejects missing copied video. It does not test interactive relinking. The driver checks project identity, copied video bytes, caption changes, motion, cut frames, duration and non-silent audio. Only the installer and synthetic projects are retained as private workflow artifacts for one day. Treat the installer as unverified if any job fails. Hardware capture, upgrade and public distribution remain separate checks.

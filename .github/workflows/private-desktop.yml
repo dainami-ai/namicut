@@ -17,7 +17,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 25
     outputs:
-      revision: ${{ steps.source.outputs.commit }}
+      geometry: ${{ steps.digest.outputs.geometry }}
       sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - &driver
@@ -29,10 +29,10 @@ jobs:
             scripts/test-windows-install.ps1
             scripts/prepare-mac-qa.sh
           sparse-checkout-cone-mode: false
-      - id: source
+      - &product
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: main
+          ref: ${{ github.sha }}
           path: product
           persist-credentials: false
       - &node
@@ -45,12 +45,18 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          "Product main $(git rev-parse HEAD) · QA driver $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "Product revision mismatch" }
+          "Product and QA driver $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run pack:windows
       - id: digest
         run: |
+          $geometry = "not-applicable"
+          if (Test-Path product/native/capture-windows/Geometry.cs) {
+            $geometry = (Get-FileHash product/dist/nami-geometry.exe -Algorithm SHA256 -ErrorAction Stop).Hash
+          }
+          "geometry=$geometry" >> $env:GITHUB_OUTPUT
           $file = @(Get-ChildItem product/release/windows -Filter '*-setup.exe')
           if ($file.Count -ne 1) { throw 'Expected one setup executable' }
           $hash = (Get-FileHash $file[0].FullName -Algorithm SHA256).Hash
@@ -79,12 +85,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - *driver
-      - &product
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ needs.package.outputs.revision }}
-          path: product
-          persist-credentials: false
+      - *product
       - *node
       - &prepare
         run: bash ../scripts/prepare-mac-qa.sh
@@ -123,6 +124,7 @@ jobs:
           path: received
       - name: Install, verify Windows return, edit Mac project and uninstall
         env:
+          NAMI_TEST_GEOMETRY_HASH: ${{ needs.package.outputs.geometry }}
           SETUP_HASH: ${{ needs.package.outputs.sha256 }}
         run: ./scripts/test-windows-install.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -16,6 +16,12 @@ const media = installed ? path.join(path.dirname(installed), "resources", "media
 const tool = name => process.platform === "win32" ? path.join(media, name + ".exe")
   : process.env["NAMI_" + name.toUpperCase()] || name;
 const hash = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+if (installed && process.env.NAMI_TEST_GEOMETRY_HASH !== "not-applicable") {
+  const expected = process.env.NAMI_TEST_GEOMETRY_HASH || "";
+  assert.match(expected, /^[a-f0-9]{64}$/i, "Missing capture helper checksum");
+  const helper = path.join(path.dirname(installed), "resources", "app.asar.unpacked", "dist", "nami-geometry.exe");
+  assert.equal(hash(helper), expected.toLowerCase(), "Installed capture helper differs from build");
+}
 const json = file => JSON.parse(fs.readFileSync(file, "utf8"));
 const source = `<!doctype html><html><body style="margin:0">
   <main data-composition-id="main" data-duration="1" data-width="320" data-height="180">
