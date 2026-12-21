@@ -1,0 +1,80 @@
+// Only the isolated QA branch uses this driver. No recording leaves the hosted runner.
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {execFileSync} = require("node:child_process");
+assert(process.platform==="win32" && process.env.RUNNER_ENVIRONMENT==="github-hosted" &&
+  process.env.GITHUB_REF==="refs/heads/codex/testingbot-qa" && process.env.GITHUB_REPOSITORY==="dainami-ai/namicut");
+const ffmpeg=path.resolve("native/windows-x64/media-tools/ffmpeg.exe");
+const generate=(filter,file)=>execFileSync(ffmpeg,["-v","error","-f","lavfi","-i",filter,"-t","40",file]);
+generate("color=black:s=320x240:r=30,drawbox=color=white:t=fill:enable='lt(mod(t,2),0.3)'","flash.y4m");
+generate("aevalsrc='if(lt(mod(t,2),0.3),0.45*sin(2*PI*880*t),0)':s=48000","cue.wav");
+function patch(file, changes) {
+  let text=fs.readFileSync(file,"utf8");
+  for(const [from,to] of changes){
+    assert(text.includes(from),from);
+    text=text.replaceAll(from,to);
+  }
+  new Function(text);
+  fs.writeFileSync(file,text);
+}
+patch("scripts/test-desktop.cjs",[
+ ['["window", "camera"]','["window", "display", "crop", "camera"]'],
+ ['phase === "window");','phase !== "camera");'],
+ ['exercisePhase(phase, 90000)','exercisePhase(phase, 170000)'],
+ ['app.commandLine.appendSwitch("use-fake-device-for-media-stream");',`{
+    app.commandLine.appendSwitch("use-fake-device-for-media-stream");
+    app.commandLine.appendSwitch("use-file-for-fake-video-capture",path.resolve("flash.y4m"));
+    app.commandLine.appendSwitch("use-file-for-fake-audio-capture",path.resolve("cue.wav"));
+  }`],
+]);
+patch("scripts/test-windows-recording.cjs",[
+ ['width: 400, height: 300,','width: 400, height: 300, frame:false, center:true,'],
+ ['<h1>Window test</h1>', '<div style="position:fixed;left:0;top:0;width:36%;height:100%;background:blue"></div>'],
+ ['await delay(1300);','await delay(windowOnly ? 1300 : 15000);'],
+ ['n >= 2.5 && n < 3.4','windowOnly ? n >= 2.5 && n < 3.4 : n >= 29.9 && n < 31'],
+ ['const originals =', 'if (!windowOnly) await ('+measure.toString()+')(take,ffmpeg,run,path,assert);\n      const originals ='],
+ ['assert.ok(pixel[0] < 60 && pixel[1] > 190 && pixel[2] < 60, "Expected generated green window");',`
+        const crop = process.env.TEST_PHASE === "crop";
+        console.log("Centre RGB",Array.from(pixel));
+        assert.ok(pixel[0]<60 && (crop ? pixel[2]>190 && pixel[1]<60 : pixel[1]>190 && pixel[2]<60));
+        if(options.kind==="display"){
+          const display=(await call("sources")).displays[0];
+          const size=options.region || {width:display.logicalWidth,height:display.logicalHeight};
+          const dims=(await run(ffprobe,["-v","error","-select_streams","v:0","-show_entries","stream=width,height","-of","csv=p=0",path.join(take,"screen.mov")])).stdout.trim();
+          console.log("Recorded",process.env.TEST_PHASE,dims,"scale",display.pixelScale);
+          assert.equal(dims,[size.width,size.height].map(x=>Math.floor(x*display.pixelScale/2)*2).join(","));
+        }`],
+ ['await record({ kind: "window", sourceId: source.id }, ["screen"]);',`
+    if(process.env.TEST_PHASE==="window")await record({kind:"window",sourceId:source.id},["screen"]);
+    else{
+      const {displays}=await call("sources");
+      assert.equal(displays.length,1);
+      const d=displays[0];
+      const region={x:Math.floor(d.logicalWidth/2)-170,y:Math.floor(d.logicalHeight/2)-50,width:120,height:100};
+      await record({kind:"display",sourceId:d.id,...(process.env.TEST_PHASE==="crop"?{region}:{})},["screen"]);
+    }`],
+]);
+async function measure(take,ffmpeg,run,path,assert){
+  const decode=async (file,args)=>(await run(ffmpeg,["-v","error","-i",path.join(take,file),...args,"-"],{encoding:"buffer",maxBuffer:8000000,windowsHide:true})).stdout;
+  const video=await decode("camera.mov",["-vf","fps=30,scale=1:1","-pix_fmt","gray","-f","rawvideo"]);
+  const audio=await decode("microphone.m4a",["-ac","1","-ar","16000","-f","s16le"]);
+  const onsets=(n,rate,lit)=>{
+    let previous=true;const markers=[];
+    for(let i=0;i<n;i++){
+      const pulse=lit(i);
+      if(pulse&&!previous&&(!markers.length||i/rate-markers.at(-1)>0.5))markers.push(i/rate);
+      previous=pulse;
+    }
+    return markers;
+  };
+  const flashes=onsets(video.length,30,i=>video[i]>140);
+  const tones=onsets(Math.floor(audio.length/160),200,i=>{
+    for(let j=0;j<80;j++)if(Math.abs(audio.readInt16LE(160*i+2*j))>3000)return true;
+    return false;
+  });
+  const offsets=flashes.map(f=>Math.round(1000*(tones.reduce((a,b)=>Math.abs(b-f)<Math.abs(a-f)?b:a,Infinity)-f)));
+  console.log("Generated input cue count",flashes.length,tones.length,"tone minus flash ms",JSON.stringify(offsets));
+  assert.ok(flashes.length>=12 && tones.length>=12,"Missing generated cues");
+  assert.ok(offsets.every(t=>Math.abs(t)<150),"Investigate cue spread, including fake device initialization");
+}
