@@ -236,6 +236,18 @@
   width: max-content;
   min-width: 0;
 }
+.page-popup.mat-menu:has(> hr) {
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.page-popup.mat-menu > :is(strong, small) {
+  max-width: min(240px, 80vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 8px;
+  color: var(--color-text-2);
+}
 .page-popup.mat-menu button {
   justify-content: flex-start;
   padding-right: 14px;

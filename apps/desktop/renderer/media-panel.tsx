@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { Command, Project } from "../../../packages/project-core/index";
+import { usePreviewRow } from "./preview-source";
 import { sceneSpans } from "../../../packages/project-core/scenes";
 import { clock, takeLength, TakeThumb } from "./scenes-ui";
 import { Panel } from "./panel-controls";
@@ -13,6 +14,12 @@ const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 
 /** A Film card: a scene's take on the timeline (or its newest take), or the filmed video when it isn't a take. */
 type FilmRow = { id: string; name: string; group?: string; start?: number; duration: number; preview: React.ReactNode; used: boolean; scene?: string };
+
+function PreviewStatus({ id }: { id: string }) {
+  const row = usePreviewRow(id);
+  if (!row) return null;
+  return <small title={row.error}>{row.state === "ready" ? "Preview copy ready" : row.state === "making" ? `Preview copy ${Math.floor(row.progress * 100)}%` : row.state === "failed" ? "Copy failed · plays original" : "Preview copy soon"}</small>;
+}
 
 /** Edit → Media: Film (you on camera) and Materials (the same list as the Page's right column). */
 export function MediaPanel({
@@ -75,18 +82,28 @@ export function MediaPanel({
 
   // A card's menu (⋯ or right-click): Find on timeline, Redo recording, Previous takes, Show in Finder.
   const [menu, setMenu] = useState<{ row: FilmRow; anchor: HTMLElement } | null>(null);
+  const [missing, setMissing] = useState(new Set<string>());
+  React.useEffect(() => {
+    if (!menu) return;
+    let live = true;
+    window.nami.call("homeInfo").then(({ files }) => {
+      if (live) setMissing(new Set(files.filter((f: { missing?: boolean }) => f.missing).map((f: { id: string }) => f.id)));
+    }, (e) => { if (live) setError(String(e)); });
+    return () => { live = false; };
+  }, [menu, project.revision]);
   function startsOf(ids: string[]) {
     const instances = new Map<string, number>();
     for (const c of project.clips.filter((c) => ids.includes(c.assetId || ""))) {
       const id = c.instanceId || c.id;
       instances.set(id, Math.min(instances.get(id) ?? Infinity, c.start));
     }
-    return [...instances.values()].sort((a, b) => a - b);
+    return [...new Set(instances.values())].sort((a, b) => a - b);
   }
   function filmMenu(row: FilmRow, anchor: HTMLElement) {
-    const scene = project.scenes?.find((s) => s.id === row.scene), takes = project.takes.filter((t) => t.sceneId === row.scene);
-    const active = takes.find((t) => t.id === scene?.selectedTakeId && spans.some((r) => r.scene.id === row.scene));
-    const ids = row.scene ? (active || takes[0])?.assetIds ?? [] : [row.id];
+    const scene = project.scenes?.find((s) => s.id === row.scene), takes = row.scene ? project.takes.filter((t) => t.sceneId === row.scene) : [];
+    const selectedTake = takes.find((t) => t.id === scene?.selectedTakeId);
+    const active = row.start !== undefined ? selectedTake : undefined;
+    const ids = row.scene ? (selectedTake || takes[0])?.assetIds ?? [] : [row.id];
     const older = takes.filter((t) => t.id !== active?.id);
     const close = () => setMenu(null);
     return (
@@ -98,7 +115,28 @@ export function MediaPanel({
             Use {t.name} · {clock(t.edit?.length ?? takeLength(project, t))}
           </button>
         ))}</>}
-        {!!ids[0] && <><hr /><button role="menuitem" onClick={() => { close(); act(() => send("fileAction", { projectId: project.id, assetId: ids[0] })); }}>Show in Finder</button></>}
+        {ids.map((id) => {
+          const asset = project.assets.find((a) => a.id === id);
+          if (!asset) return null;
+          const target = { projectId: project.id, assetId: id };
+          return <React.Fragment key={id}>
+            <hr />
+            {ids.length > 1 && <strong title={asset.name}>{asset.name}</strong>}
+            {missing.has(id) ? (
+              <button role="menuitem" disabled={busy} onClick={() => act(async () => {
+                if (await send("restoreAsset", { id })) {
+                  window.dispatchEvent(new CustomEvent("media-restored", { detail: id }));
+                  setMissing((previous) => { const next = new Set(previous); next.delete(id); return next; });
+                  materials.refresh();
+                }
+              })}>Locate original…</button>
+            ) : (
+              <button role="menuitem" disabled={busy} onClick={() => act(() => send("fileAction", target))}>Show in Finder</button>
+            )}
+            <button role="menuitem" disabled={busy} onClick={() => act(() => send("fileAction", { ...target, action: "copy" }))}>Copy path</button>
+            {asset.kind === "video" && <PreviewStatus id={id} />}
+          </React.Fragment>;
+        })}
       </Menu>
     );
   }

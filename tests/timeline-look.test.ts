@@ -8,6 +8,7 @@ test("speed badge: one decimal place, none at normal speed", () => {
   assert.equal(speedBadge(0.75), "0.8×");
   assert.equal(speedBadge(2), "2.0×");
   assert.equal(speedBadge(1), null);
+  assert.equal(speedBadge(1.04), "1.04×");
   assert.equal(speedBadge(undefined), null);
   assert.equal(speedBadge(Number.NaN), null);
 });

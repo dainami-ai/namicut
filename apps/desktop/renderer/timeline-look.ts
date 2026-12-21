@@ -17,7 +17,8 @@ export const WORDS_ZOOM = 120;
 /** "1.2×" for a sped clip, rounded to one decimal place; null at normal speed. */
 export function speedBadge(speed: number | undefined): string | null {
   if (speed === undefined || !Number.isFinite(speed) || Math.abs(speed - 1) < 1e-6) return null;
-  return `${(Math.round(speed * 10) / 10).toFixed(1)}×`;
+  const rounded = Math.round(speed * 10) / 10;
+  return rounded === 1 ? `${speed.toFixed(2)}×` : `${rounded.toFixed(1)}×`;
 }
 
 export function lanesHeight(lanes: LaneKind[], size: LaneSize) {
