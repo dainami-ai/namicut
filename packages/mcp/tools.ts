@@ -23,7 +23,7 @@ const BASE_TOOLS = [
     {name:"editor_style_prefs",description:"Read the tastes (prefs) of the style this project uses, from its library pack, with a digest. To save a new taste the user agreed to, pass add:{note,expectedDigest}. Saving works only in a library folder the user made writable; the project's pinned style changes only when the user selects the style again.",inputSchema:schema({projectId:string,add:schema({note:string,expectedDigest:string},["note","expectedDigest"])},["projectId"])},
     {name:"editor_review_packet",description:"Read a user-prepared review packet by ID. Instructions and image IDs are included; use editor_review_image to retrieve the actual pixels. Compare packet and current project revisions before editing.",inputSchema:schema({packetId:string},["packetId"])},
     {name:"editor_review_image",description:"Retrieve actual clean, marked, crop or reference PNG pixels from a prepared feedback packet. Drawings are review instructions, never exported video content.",inputSchema:schema({packetId:string,noteId:string,kind:{enum:["clean","marked","crop","reference"]}},["packetId","noteId","kind"])},
-    {name:"editor_review_frame",description:"Capture the current composed result for a saved review note, including motion, captions and layout. Seeks the visible editor and waits for the matching frame. Returns PNG pixels and marks the note Needs your review; only the user accepts. Requires current revision. Fails if the editor is hidden or target needs remapping.",inputSchema:schema({noteId:string,revision:number},["noteId","revision"])},
+    {name:"editor_review_frame",description:"Record a composed result for a review note. Include the current packetId for prepared feedback.",inputSchema:schema({noteId:string,revision:number,packetId:string},["noteId","revision"])},
     {
       name: "editor_state",
       description:
@@ -268,7 +268,7 @@ const DESCRIPTIONS: Record<string, string> = {
   editor_frame:
     "Return one composed frame (footage, layout, graphics, captions) as PNG, drawn in the background with the export engine. Works while NamiCut is covered, minimised or showing another video, and never moves the user's playhead. Send the revision you last read (time in microseconds): if others changed the video since, it draws the latest version and says which revision. The first frame of a project can take several seconds.",
   editor_review_frame:
-    "Record the current composed result for a saved review note, drawn in the background like editor_frame, and mark the note Needs your review. Returns the PNG. Only the user accepts. An out-of-date revision is fine when nobody changed the note since; it draws the latest version. Fails if the note's target needs remapping.",
+    "Record the current composed result for a saved review note, drawn in the background like editor_frame, and mark the note Needs your review. Include the current packetId for any previously prepared note. Returns the PNG. Only the user accepts. An out-of-date revision is fine when nobody changed the note since; it draws the latest version. Fails if the note's target needs remapping.",
   editor_open:
     "Pin this session to a project from editor_projects. Later project tools target it even while the user looks at another video. Does not change the user's screen.",
 };

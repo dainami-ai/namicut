@@ -28,7 +28,7 @@ import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project
 import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
-import { matchesReviewBrief, requiresReviewPacket, reviewDone, type ReviewNote } from "../../packages/project-core/review";
+import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/project-core/review";
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
@@ -60,7 +60,7 @@ import { UndoRefused } from "../../packages/project-core/store";
 const USER: UndoActor = { kind: "user" };
 const isUser = (o: ChangeOwner) => o.kind === "user";
 import { changedTargets, readingTargets, jumpFocus, type ActivityTarget } from "./agent-activity";
-import { saveReviewBatch, saveReview, prepareReviewPacket, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
+import { saveReviewBatch, saveReview, prepareReviewPacket, checkReviewBrief, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
   bundledWallpaperFile,
@@ -837,7 +837,7 @@ function state(s: ProjectStore = store) {
     capabilities: {
       timeUnit: "microseconds",
       motion: {file:"editor_add_motion {path,projectRoot,variables?,scripts?:{exactRemoteURL:approvedLocalScript},revision,start}",variables:"editor_edit motionUpdate {id,clipId,parameters}; clipId isolates the selected instance",source:"editor_motion_source {id}; editor_update_motion_source {id,revision,length?:\"file\"|\"clip\"} (if the file's length changed it returns needsChoice with both lengths and commits nothing)",frame:"editor_frame {time,revision}; drawn in the background with the export engine",network:false,roots:"Connect external folders in Motion > Add folder; agents cannot grant access"},
-      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision}; drawn in the background", report:"editor_review_report {revision,packetId,notes:[{noteId,outcome:addressed|blocked|open,reason?}]}; reason required for blocked", acceptance:"User only; image retrieval is not approval", quality:"Agent frames: composed by the export engine, up to 1600 px on the long edge. Notes the user captures: the editor picture at displayed resolution", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
+      review: { packet:"editor_review_packet {packetId}", images:"editor_review_image {packetId,noteId,kind:clean|marked|crop|reference}", result:"editor_review_frame {noteId,revision,packetId}; use the current packet for prepared feedback", report:"editor_review_report {revision,packetId,notes:[{noteId,outcome:addressed|blocked|open,reason?}]}; reason required for blocked", acceptance:"User only; image retrieval is not approval", quality:"Agent frames: composed by the export engine, up to 1600 px on the long edge. Notes the user captures: the editor picture at displayed resolution", target:"Whole frame unless the user explicitly selects a clip. No automatic element picking or object tracking." },
       speed: {
         min: 0.25,
         max: 4,
@@ -1286,11 +1286,13 @@ async function dispatch(
       if (!p || !store.session?.canRebase(a.revision) || !n) throw new Error("Read the current project and note before comparing");
       if (reviewDone(n)) throw new Error("Reopen this note first");
       if(n.current.issue === "target-missing") throw new Error("Remap this note before comparing");
+      if (agent) await checkReviewBrief(directory, p, a.packetId, [n.id]);
       // Drawn in the background: works while NamiCut is covered, minimised or showing another video.
       const result = await backgroundFrame(store, n.current.time, p.revision, ctx.owner);
       // Committed against the revision the agent read: refused only if someone changed this note since.
       await store.commit({type:"reviewStatus",ids:[n.id],status:"needs-review",result},a.revision,{projectId:p.id,directory});
-      const data = await evidenceImage(store.directory,result.id,"clean");
+      agents.answer(p.id, [n.id], ctx.owner ? agents.get(ctx.owner) : undefined, 1);
+      const data = await evidenceImage(directory,result.id,"clean");
       return {result, ...(agent ? {image:{type:"image",mimeType:"image/png",data:data.toString("base64")}} : {})};
     }
     case "reviewReport": {
@@ -1302,27 +1304,16 @@ async function dispatch(
       const answers: { noteId: string; outcome: "addressed" | "blocked" | "open"; reason?: string }[] = a.notes;
       if (!Array.isArray(answers) || !answers.length || answers.length > 100 || new Set(answers.map((n) => n.noteId)).size !== answers.length)
         throw new Error("Report each note once, up to 100 notes");
-      if (a.packetId) {
-        const packet = await readPacket(store.directory, String(a.packetId), p.id);
-        for (const {noteId} of answers) {
-          const sent = packet.notes.find(n => n.id === noteId);
-          const current = p.reviews?.find(n => n.id === noteId);
-          if (!sent || !current || !matchesReviewBrief(sent, current))
-            throw new Error("Feedback changed or is not in that packet. Request the current notes.");
-        }
-      }
+      await checkReviewBrief(store.directory, p, a.packetId, answers.map(n => n.noteId));
       for (const n of answers) {
-        const note = p.reviews?.find((r) => r.id === n.noteId);
-        if (!note) throw new Error("Review note not found: " + n.noteId);
-        if (!a.packetId && requiresReviewPacket(note))
-          throw new Error("Include the current packet ID when reporting on prepared feedback.");
+        const note = p.reviews!.find(r => r.id === n.noteId)!;
         if (reviewDone(note)) throw new Error("A done note can't be reported on; the user has to reopen it.");
         if (!["addressed", "blocked", "open"].includes(n.outcome)) throw new Error("Outcome must be addressed, blocked or open");
         if (n.outcome === "blocked" && !String(n.reason || "").trim()) throw new Error("Say why the note is blocked");
         if (n.outcome === "addressed" && note.current.issue === "target-missing") throw new Error("Ask the user to remap this note before reporting it addressed");
       }
       const at = new Date().toISOString(), directory = store.directory;
-      const worker = ctx.owner && agents.get(ctx.owner);
+      const worker = ctx.owner ? agents.get(ctx.owner) : undefined;
       let addressed = 0;
       for (const n of answers) {
         const report = { outcome: n.outcome, ...(n.reason ? { reason: String(n.reason).slice(0, 500) } : {}), by: ctx.client || "Agent", at };
@@ -1336,7 +1327,7 @@ async function dispatch(
           await store.commit({ type: "reviewStatus", ids: [n.noteId], status: note.status === "needs-review" ? "open" : note.status, report }, now.revision, { projectId: now.id, directory });
         // Each outcome commits independently. A later failure must leave only unfinished work assigned.
         if (n.outcome === "addressed") addressed++;
-        if (worker) agents.answer(worker, [n.noteId], addressed);
+        agents.answer(p.id, [n.noteId], worker, addressed);
       }
       const after = store.snapshot()!;
       return {
@@ -2759,14 +2750,9 @@ async function dispatch(
         a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
       const session = store.session!;
       const saved = await store.commit(a.command as Command, a.revision,context);
-      if (a.command.type === "reviewDelete") {
-        const removed = a.command.notes.map((n: {id:string}) => n.id);
-        for (const row of agents.rows()) {
-          const worker = agents.get(row.id);
-          if (worker?.task?.projectId === saved.id && worker.task.noteIds.some(id => removed.includes(id)))
-            agents.answer(worker,removed,0);
-        }
-      }
+      if (a.command.type === "reviewDelete")
+        agents.answer(saved.id, a.command.notes.map((n: {id:string}) => n.id));
+      if (a.command.type === "reviewStatus") agents.answer(saved.id, a.command.ids);
       if (["reviewDelete","reviewDeleteComment"].includes(a.command.type))
         return { changeId: session.receipts.find(r => r.revision === saved.revision)?.id };
       return state(store);
@@ -3816,14 +3802,13 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
         view.project?.reviews?.some(n => n.status === "prepared" && matchesReviewBrief(sent, n)));
       if (active.length) agents.takeTask(session, projectId, String(rest.packetId), active.map((n: { id: string }) => n.id));
     }
-    if (method === "reviewResult") agents.answer(session, [String(rest.noteId)], 1);
     const note = pinnedNow
       ? `Pinned to ${nameOf(projectId)}, the video on screen at your first call. Later screen changes won't move you; call editor_open to switch.`
       : undefined;
     if (method === "state") return agentState(view, session, note, result);
     return note && result && typeof result === "object" ? { ...result, note } : result;
   } finally {
-    if (checking) agents.activity(session, before.state === "checking" ? "idle" : before.state, before.activity);
+    if (checking && session.state !== "ready") agents.activity(session, before.state === "checking" ? "idle" : before.state, before.activity);
   }
 }
 function agentState(view: ProjectStore, session: AgentSession, note?: string, base?: any) {

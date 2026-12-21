@@ -8,13 +8,14 @@ type Worker = Pick<AgentRow, "task" | "closed" | "stopped" | "client">;
 
 /** A changed result or version must be explicitly selected again. */
 export function reviewRow(note: ReviewNote, agents: Worker[]) {
-  const worker = agents.find(
+  // Agent rows can arrive a tick later than the committed project or its undo.
+  const worker = note.status === "prepared" ? agents.find(
     (a) =>
       !a.stopped &&
       !a.closed &&
       a.task?.projectId === note.evidence.projectId &&
       a.task.noteIds.includes(note.id),
-  );
+  ) : undefined;
   const done = reviewDone(note);
   const missing = note.current.issue === "target-missing";
   const ready = note.status === "needs-review";

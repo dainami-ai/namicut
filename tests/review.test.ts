@@ -20,6 +20,7 @@ import {
   writeCapture,
   saveReview,
   prepareReviewPacket,
+  checkReviewBrief,
   readPacket,
   evidenceImage,
   reviewDirectory,
@@ -277,12 +278,22 @@ test("persisted images and packet bytes survive reopening and editing; source an
       marked,
     );
     assert.deepEqual(await readFile(path.join(packet.directory,n.id+"-reference.png")),await evidenceImage(store.directory,reference,"reference"));
+    const checkAgentResult = (packetId?: string) =>
+      checkReviewBrief(store.directory, store.snapshot()!, packetId, [n.id]);
+    await checkAgentResult(packet.packet.id);
+    await assert.rejects(checkAgentResult(), /packet ID/);
     // A Done note cannot be sent to an agent again until the user reopens it.
     const doneResult = await writeCapture(store.directory, store.snapshot()!, store.project!.reviews![0].current.time, png);
     await store.commit({ type: "reviewStatus", ids: [n.id], status: "needs-review", result: { ...doneResult, revision: store.project!.revision } }, store.project!.revision);
     await store.commit({ type: "reviewStatus", ids: [n.id], status: "accepted" }, store.project!.revision);
     await assert.rejects(prepareReviewPacket(store, [n.id], store.project!.revision), /Reopen it first/);
     await store.commit({ type: "reviewStatus", ids: [n.id], status: "open" }, store.project!.revision);
+    // Neither a comparison frame nor a report can answer the previous instructions.
+    await assert.rejects(checkAgentResult(packet.packet.id), /Feedback changed/);
+    await assert.rejects(checkAgentResult(), /packet ID/);
+    const current = await prepareReviewPacket(store, [n.id], store.project!.revision);
+    await checkAgentResult(current.packet.id);
+    await assert.rejects(checkAgentResult(packet.packet.id), /Feedback changed/);
     await saveReview(
       store,
       { ...saved, version: 2, text: "Gold, with a softer glow" },

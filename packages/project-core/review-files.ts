@@ -5,6 +5,8 @@ import { atomic, confined, type ProjectStore } from "./store";
 import { uid, duration, type Project } from "./index";
 import {
   marksSVG,
+  matchesReviewBrief,
+  requiresReviewPacket,
   reviewId,
   validateReview,
   type ReviewCapture,
@@ -294,4 +296,21 @@ export async function readPacket(
   if (p.id !== id || p.projectId !== projectId || !Array.isArray(p.notes))
     throw new Error("Packet does not belong to the current project");
   return p;
+}
+
+// Both ways an agent can mark a result Ready must answer the current instructions.
+export async function checkReviewBrief(root: string, project: Project, packetId: string | undefined, ids: string[]) {
+  const packet = packetId ? await readPacket(root, packetId, project.id) : undefined;
+  for (const id of ids) {
+    const note = project.reviews?.find(n => n.id === id);
+    if (!note) throw new Error("Review note not found: " + id);
+    if (!packet) {
+      if (requiresReviewPacket(note))
+        throw new Error("Include the current packet ID when reporting on prepared feedback.");
+      continue;
+    }
+    const sent = packet.notes.find(n => n.id === id);
+    if (!sent || !matchesReviewBrief(sent, note))
+      throw new Error("Feedback changed or is not in that packet. Request the current notes.");
+  }
 }

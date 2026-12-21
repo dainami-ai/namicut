@@ -96,7 +96,9 @@ test("briefs exclude missing targets and live assignments in the same project", 
     closed: false,
     task: { projectId: "p", packetId: "packet", noteIds: ["a"], since: 0 },
   };
-  assert.equal(reviewRow(note(), [agent]).action, null);
+  assert.equal(reviewRow(note({ status: "prepared" }), [agent]).action, null);
+  assert.equal(reviewRow(note(), [agent]).action, "prepare");
+  assert.equal(reviewRow(note({ status: "needs-review", result: note().evidence }), [agent]).action, "approve");
   assert.equal(
     reviewRow(note({ current: { time: 0, issue: "target-missing" } }), [])
       .action,
@@ -107,7 +109,7 @@ test("briefs exclude missing targets and live assignments in the same project", 
     { ...agent, stopped: true },
     { ...agent, task: { ...agent.task, projectId: "other" } },
   ]) {
-    assert.equal(reviewRow(note(), [other]).action, "prepare");
+    assert.equal(reviewRow(note({ status: "prepared" }), [other]).action, "prepare");
   }
 });
 test("blocked notes remain actionable, done notes never become selectable when stale", () => {

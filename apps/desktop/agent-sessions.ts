@@ -180,17 +180,24 @@ export class AgentSessions {
     this.onChange();
   }
 
-  /** Notes the agent answered leave its task; when none are left, results wait for the user. */
-  answer(s: AgentSession, noteIds: string[], addressed: number) {
-    if (s.task) {
-      s.task.noteIds = s.task.noteIds.filter((id) => !noteIds.includes(id));
-      if (!s.task.noteIds.length) s.task = undefined;
+  /** Completing a note ends every reader's assignment on that project.
+   * Only the agent providing the result is marked ready. */
+  answer(projectId: string, noteIds: string[], author?: AgentSession, addressed = 0) {
+    const completed = new Set(noteIds);
+    let changed = false;
+    for (const session of this.sessions.values()) {
+      const task = session.task;
+      if (task?.projectId !== projectId || !task.noteIds.some(id => completed.has(id))) continue;
+      task.noteIds = task.noteIds.filter(id => !completed.has(id));
+      if (!task.noteIds.length) session.task = undefined;
+      changed = true;
     }
-    if (addressed > 0 && !s.task) {
-      s.state = "ready";
-      s.activity = `${addressed} result${addressed === 1 ? "" : "s"} to check`;
+    if (author && addressed > 0 && !author.task && !author.stopped && !author.closed) {
+      author.state = "ready";
+      author.activity = `${addressed} result${addressed === 1 ? "" : "s"} to check`;
+      changed = true;
     }
-    this.onChange();
+    if (changed) this.onChange();
   }
 
   /** editor_team: the lead makes a team on its video and gets a short code to put in each helper's brief. */
