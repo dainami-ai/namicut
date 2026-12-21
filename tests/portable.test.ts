@@ -13,6 +13,8 @@ import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
 import "./check-ui.test";
+import "./speech-sources.test";
+import "./transcript-dropdown.test";
 import "./lane-order.test";
 import "./compositor-alpha.test";
 

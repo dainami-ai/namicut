@@ -9,8 +9,8 @@ import {
 } from "../../../packages/project-core/index";
 import { deleteClipCommand, type TimelineGap } from "../../../packages/project-core/timeline-gaps";
 import { cutsAtSeam, joinPairs, type Seam } from "../../../packages/project-core/seams";
-import type { useTranscriptionState } from "./transcription-ui";
-import { noSpeech } from "../../../packages/project-core/speech-policy";
+import { EMPTY_QUEUE, type useTranscriptionState } from "./transcription-ui";
+import { clipTranscribeLabel, laneTranscription } from "./transcript-status";
 import { recordingAudio } from "./timeline-view";
 import { clipSettings, layerChoices } from "./panel-values";
 export function TimelineMenu({
@@ -23,6 +23,7 @@ export function TimelineMenu({
   onCloseGap,
   transcription,
   onTranscribeAsset,
+  onTranscribeLane,
   close,
   openClip,
 }: {
@@ -35,6 +36,8 @@ export function TimelineMenu({
   onCloseGap?: (gap: TimelineGap) => unknown;
   transcription?: ReturnType<typeof useTranscriptionState>;
   onTranscribeAsset?: (assetId: string) => unknown;
+  /** Same queue as Transcribe all: every sound on the lane that has no words yet. */
+  onTranscribeLane?: (assetIds: string[]) => unknown;
   close: () => void;
   /** Open Clip › Timing on this clip, scrolled to the section (Speed… / Transition…). */
   openClip: (clipId: string, section: "speed" | "transitions" | "audio") => void;
@@ -72,6 +75,7 @@ export function TimelineMenu({
   const skipped = audioAssetId && transcription?.excluded.includes(audioAssetId);
   const processing = audioAssetId && (transcription?.queue.active?.assetId===audioAssetId ||
     transcription?.queue.queued.some(q=>q.assetId===audioAssetId));
+  const lane = track ? laneTranscription(project, track.id, transcription?.excluded) : { show: false, todo: [] };
   const settings = clip ? clipSettings(clip, project.assets, project.motions) : { speed: false, transitions: false, sound: false };
   const layers = clip ? layerChoices(clip, lanesFrontToBack(project), project.assets.find((a) => a.id === clip.assetId)?.kind) : null;
   const run = (c: Command) => {
@@ -129,12 +133,7 @@ export function TimelineMenu({
                   }
                 }}
               >
-                {processing ? "Cancel transcription" :
-                  transcription?.queue.errors[audioAssetId] ? "Retry transcription" :
-                  project.assets.some(a=>a.id===audioAssetId && noSpeech(a)) ? "Force transcription" :
-                  project.transcript.some((w) => w.assetId === audioAssetId)
-                  ? "Re-transcribe this clip"
-                  : "Transcribe this clip"}
+                {clipTranscribeLabel(project, audioAssetId, transcription?.queue ?? EMPTY_QUEUE)}
               </button>
               {transcription && <button role="menuitem" onClick={()=>{
                 transcription.toggleSource(audioAssetId);
@@ -239,6 +238,14 @@ export function TimelineMenu({
       {track && (
         <>
           <strong>{track.name}</strong>
+          {onTranscribeLane && lane.show && (
+            <>
+              <button role="menuitem" disabled={!lane.todo.length} onClick={() => { close(); void onTranscribeLane(lane.todo); }}>
+                Transcribe lane
+              </button>
+              <hr />
+            </>
+          )}
           <button
             onClick={() =>
               run({
