@@ -406,7 +406,7 @@ export function CanvasPanel({
     (!!layoutSourceClip(project, "screen", time) && covers(screen)) ||
     (!!layoutSourceClip(project, "camera", time) && covers(camera));
   return (
-    <Panel title="Canvas" chip="Whole video" className="canvas-panel" disabled={busy}>
+    <Panel title="Canvas" className="canvas-panel" disabled={busy}>
       <Section title="Video format" tag={`${value.width} × ${value.height} px`}>
       <div className="canvas-format-grid pc-block">
         {formats.map(([name, width, height]) => (

@@ -1,0 +1,103 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { apply, createProject, ticks, type Project } from "../packages/project-core/index";
+import { speechFailure, speechSources } from "../packages/project-core/speech-policy";
+import { TranscriptionQueue } from "../apps/desktop/transcription-queue";
+import { transcriptSources, sourceStatus } from "../apps/desktop/renderer/transcript-status";
+
+/** An agent-made video: voice, music bed and sound effects all on the default "Audio" lane. */
+function agentProject() {
+  const p = createProject("Agent cut");
+  const sound = (id: string, name: string, seconds: number) =>
+    ({ id, name, kind: "audio" as const, path: `media/${id}.mp3`, duration: ticks(seconds), hasAudio: true });
+  return apply(p, { type: "import", assets: [
+    sound("voice", "Sabrina take.mp3", 42),
+    sound("music", "Background music.mp3", 60),
+    sound("bed", "Neon Drift bgm.mp3", 60),
+    sound("hit", "hit.wav", 0.4),
+    sound("swoosh", "swoosh.wav", 1.2),
+    sound("pop", "pop.mp3", 0.3),
+  ] }, p.revision);
+}
+
+test("only the voice on a shared Audio lane is checked for speech", () => {
+  const p = agentProject();
+  assert.ok(p.clips.every((c) => p.tracks.find((t) => t.id === c.trackId)?.name === "Audio"));
+  assert.deepEqual(speechSources(p), ["voice"]);
+});
+
+test("a voice still counts on a lane named Audio, and voice lanes keep short lines", () => {
+  const p = agentProject();
+  p.assets = p.assets.filter((a) => a.id === "voice" || a.id === "pop");
+  p.clips = p.clips.filter((c) => c.assetId === "voice" || c.assetId === "pop");
+  assert.deepEqual(speechSources(p), ["voice"]);
+  // A short line on a lane named for voice is still speech; a music lane never is.
+  p.tracks.find((t) => t.id === "audio")!.name = "Voice";
+  assert.deepEqual(speechSources(p).sort(), ["pop", "voice"]);
+  p.tracks.find((t) => t.id === "audio")!.name = "Music 2";
+  assert.deepEqual(speechSources(p), []);
+});
+
+test("recordings and camera sound are speech whatever their length", () => {
+  const p = agentProject();
+  const hit = p.assets.find((a) => a.id === "hit")!;
+  hit.takeId = "take";
+  assert.deepEqual(speechSources(p).sort(), ["hit", "voice"]);
+});
+
+test("sound effects and music are listed as other audio, not as missing transcripts", () => {
+  const p = agentProject();
+  const queue = { active: null, queued: [], errors: { hit: "Couldn't transcribe this sound." } };
+  const status = Object.fromEntries(transcriptSources(p).map((s) => [s.id, sourceStatus(s, queue, [], true)]));
+  assert.equal(status.voice, "missing");
+  for (const id of ["music", "bed", "swoosh", "pop"]) assert.equal(status[id], "other");
+});
+
+test("failure text is one plain line with no paths or error codes", () => {
+  const spawn = Object.assign(new Error("spawn /Users/x/app/native/transcription/bin/whisper-vad-speech-segments ENOENT"),
+    { code: "ENOENT", syscall: "spawn /Users/x/app/native/transcription/bin/whisper-vad-speech-segments", path: "/Users/x/app/bin" });
+  const tool = speechFailure(spawn);
+  assert.equal(tool.app, true);
+  const crash = speechFailure(new Error("ffmpeg: /tmp/abc/audio.wav: Invalid data found when processing input\n  at x"));
+  assert.equal(crash.app, false);
+  for (const text of [tool.text, crash.text]) {
+    assert.doesNotMatch(text, /\/|\\|ENOENT|spawn|\n/);
+    assert.ok(text.length < 80, text);
+  }
+  assert.equal(speechFailure(new Error("The audio or transcript changed. Your edits were kept.")).text,
+    "The audio or transcript changed. Your edits were kept.");
+  assert.equal(speechFailure(new Error("Model verification failed")).app, true);
+});
+
+test("a missing speech tool shows once for the app, not once per clip", async () => {
+  let p: Project = agentProject();
+  const store = { project: p, directory: "/tmp/p", busy: "", assetPath: async (id: string) => `/tmp/p/${id}.mp3`,
+    commit: async () => p };
+  let calls = 0;
+  const q = new TranscriptionQueue({
+    viewFor: async () => store as any, resolveModel: async () => "small.en", emit: () => {},
+    transcribe: async () => {
+      calls++;
+      throw Object.assign(new Error("spawn /a/b/whisper-vad-speech-segments ENOENT"), { code: "ENOENT", syscall: "spawn /a/b/whisper-vad-speech-segments" });
+    },
+  });
+  await q.enqueue(p.id, ["voice", "music", "hit"]);
+  await assert.rejects(q.waitFor(p.id, "voice", () => {}), /Speech tools/);
+  const s = q.status(p.id);
+  assert.equal(calls, 1);
+  assert.deepEqual(s.errors, {});
+  assert.deepEqual(s.queued, []);
+  assert.match(s.problem!, /^Speech tools/);
+  assert.doesNotMatch(s.problem!, /\/|ENOENT|spawn/);
+  // Background checks wait for the user's Retry; Retry clears the line and tries again.
+  assert.equal((await q.enqueue(p.id, ["voice"], { auto: true })).queued, 0);
+  await q.enqueue(p.id, ["voice"]);
+  await assert.rejects(q.waitFor(p.id, "voice", () => {}));
+  assert.equal(calls, 2);
+});
+
+test("restored old errors are rewritten in plain words and tool failures are not tied to clips", () => {
+  const q = new TranscriptionQueue({ viewFor: async () => ({}) as any, resolveModel: async () => null, transcribe: async () => ({ words: [] }), emit: () => {} });
+  q.restoreErrors("p", { a: "spawn /Users/x/whisper-vad-speech-segments ENOENT", b: "Interrupted", c: "/tmp/x.wav: Invalid data" });
+  assert.deepEqual(q.status("p").errors, { b: "Interrupted", c: "Couldn't transcribe this sound." });
+});
