@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { WORK_STAGES, type WorkStage } from "../../../packages/project-core/home-types";
 import { ActionIcon, type MenuAnchor } from "./project-menu";
 import { HomePicture } from "./home-picture";
+import { AppIcon } from "./app-logos";
 import { StageDot, shortDate } from "./home-stage";
 import type { ProjectRow } from "./workspace-home";
 import "./home-board.css";
@@ -12,6 +13,9 @@ function when(iso: string) {
   const day = d.toLocaleDateString("en-GB", { weekday: "short" }), date = d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   return `${day} ${date} · ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
+
+/** "Tue 9:00", next to a waiting post's Approve. */
+const short = (iso: string) => { const d = new Date(iso); return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 const Clock = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
@@ -104,7 +108,7 @@ export function HomeBoard({ rows, busy, menuId, open, approve, setStage, markPos
                 <article key={p.id} className={`board-card ${menuId === p.id ? "menu-open" : ""}`} data-id={p.id}
                   onPointerDown={(e) => begin(e, p)}
                   onContextMenu={(e) => { if (busy) return; e.preventDefault(); onMenu(p, { x: e.clientX, y: e.clientY }); }}>
-                  <HomePicture id={p.id} has={p.hasPreview && !p.unavailable} kind={p.kind} version={p.updatedAt} />
+                  <HomePicture id={p.id} has={p.hasPreview && !p.unavailable} kind={p.kind} version={`${p.updatedAt ?? ""}|${p.picture ?? ""}`} />
                   <div className="board-card-body">
                     <div className="board-card-row">
                       <span className="board-card-title" title={p.name}>{p.name}</span>
@@ -118,7 +122,11 @@ export function HomeBoard({ rows, busy, menuId, open, approve, setStage, markPos
                     {stage === "Ready" && !p.unavailable && (
                       <div className="board-card-ready">
                         {p.waiting ? (
-                          <button className="home-primary board-approve" disabled={busy} onClick={() => approve(p.id)}>Approve</button>
+                          <>
+                            <button className="home-primary board-approve" disabled={busy} onClick={() => approve(p.id)}>Approve</button>
+                            <span className="board-wait-apps">{(p.waitingApps ?? []).map((a) => <AppIcon key={a} app={a} />)}</span>
+                            {p.waitingWhen && <span className="board-when">{short(p.waitingWhen)}</span>}
+                          </>
                         ) : p.scheduledAt ? (
                           <span className="board-when"><Clock />{when(p.scheduledAt)}</span>
                         ) : (

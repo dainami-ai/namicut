@@ -1283,7 +1283,10 @@ function App() {
         setPreviewRows(e.state.previews);
       }
       // Stages, posts and waiting sends change Home's cards (stage dots, the Board's Approve).
-      if (e.type === "stage" || e.type === "posts" || e.type === "review") void send("projects");
+      // A new picked cover is the project's picture.
+      if (e.type === "stage" || e.type === "posts" || e.type === "review" || e.type === "picture") void send("projects");
+      // An export was deleted (Post tab).
+      if (e.type === "delivery" && e.projectId === stateRef.current.project?.id) void window.nami.call("delivery").then(setDelivery).catch(() => {});
       // The notification's Review (or an Approve that couldn't go): the post opens on the Posts page.
       if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).

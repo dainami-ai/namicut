@@ -3,6 +3,7 @@ import type { PageApp } from "../../../packages/project-core/page";
 import { APP_RULES, appName } from "../../../packages/project-core/publish-pack";
 import { type Post, type ReviewPayload } from "../../../packages/project-core/posts";
 import { AppIcon } from "./app-logos";
+import { Layer } from "./layer";
 
 /* What the main process tells the screen about a review (no file paths). */
 export type ReviewView = {
@@ -86,8 +87,9 @@ export function PostResultDialog({ review, posts, vertical, onClose, setError }:
     ? (review.delivery?.state === "sending" || !review.delivery ? "Sending…" : review.delivery.state === "done" ? "Sent" : p.posts.some((x) => recorded.get(x.app)?.status === "failed") ? "Send failed" : "Not sure it sent")
     : "Approved";
   return (
-    <div className="modal-backdrop pack-review-backdrop" onClick={onClose}>
-      <div className="pack-review" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+    <Layer>
+    <div className="modal-backdrop layer-scrim pack-review-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="pack-review" role="dialog" aria-modal="true" aria-label={title}>
         <header>
           <div><h2>{title}</h2></div>
           <button className="pack-review-x" aria-label="Close" onClick={onClose}>×</button>
@@ -141,6 +143,7 @@ export function PostResultDialog({ review, posts, vertical, onClose, setError }:
         </footer>
       </div>
     </div>
+    </Layer>
   );
 }
 

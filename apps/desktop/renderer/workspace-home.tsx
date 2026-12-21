@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { WORK_STAGES, type WorkStage } from "../../../packages/project-core/home-types";
+import type { PageApp } from "../../../packages/project-core/page";
 import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
 import { ActionIcon, ProjectMenu, type MenuAnchor } from "./project-menu";
 import { HomePicture, type ProjectKind } from "./home-picture";
@@ -24,8 +25,12 @@ export type ProjectRow = {
   stageSetBy?: "user" | "agent";
   /** The soonest post still to go out (Ready cards on the Board). */
   scheduledAt?: string;
-  /** Agents' posts waiting for the user's approval (review ids, comma-separated). */
+  /** Agents' posts waiting for the user's approval (review ids, comma-separated), their apps and soonest time. */
   waiting?: string;
+  waitingApps?: PageApp[];
+  waitingWhen?: string;
+  /** The picked Post cover: the project's picture (and its version). */
+  picture?: string;
   /** Why Move to Trash is off right now (recording, exporting or an agent editing). */
   blocked?: string;
 };
@@ -196,7 +201,7 @@ export function WorkspaceHome({
               aria-label={`Open ${p.name}`}
               onClick={() => open(p.id)}
             >
-              <HomePicture id={p.id} has={p.hasPreview && !p.unavailable} kind={p.kind} version={p.updatedAt} />
+              <HomePicture id={p.id} has={p.hasPreview && !p.unavailable} kind={p.kind} version={`${p.updatedAt ?? ""}|${p.picture ?? ""}`} />
               <StageChip stage={p.stage} unavailable={!!p.unavailable} />
               {(() => {
                 const a = agentOn(agents, p.id);

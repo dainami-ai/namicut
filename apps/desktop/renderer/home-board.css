@@ -18,6 +18,8 @@ body.board-dragging, body.board-dragging * { cursor: grabbing !important; }
 .board-card:hover .home-project-more, .board-card .home-project-more.on { opacity: 1; }
 .board-card-date { height: 16px; margin-top: 2px; font-size: 11px; line-height: 16px; color: var(--gray-21); }
 .board-card-ready { display: flex; align-items: center; gap: 6px; height: 26px; margin-top: 6px; }
+.board-wait-apps { display: inline-flex; align-items: center; gap: 3px; }
+.board-wait-apps .pack-pic { width: 16px; height: 16px; border-radius: 4px; }
 .board-when { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--gray-21); white-space: nowrap; }
 .board-when svg { flex: none; color: var(--gray-20); }
 button.board-approve { width: max-content; height: 26px; min-height: 0; padding: 0 11px; border-radius: 6px; font-size: 11.5px; }

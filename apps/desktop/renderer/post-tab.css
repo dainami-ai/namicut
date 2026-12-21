@@ -32,7 +32,6 @@
 .post-select:hover:not(:disabled) { background: var(--gray-8); color: var(--gray-28); }
 .post-select.warn { border-color: var(--accent); }
 .post-chev { position: absolute; right: 11px; top: 50%; width: 12px; height: 12px; margin-top: -6px; color: var(--gray-22); }
-.post-star { color: var(--accent); flex: none; }
 .post-select-native { width: max-content; height: 34px; margin: 0; background-color: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 7px; color: var(--gray-28); font-size: 12px; }
 .post-field { box-sizing: border-box; height: 34px; margin: 0; padding: 0 12px; background: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 7px; color: var(--gray-28); font: inherit; font-size: 12.5px; outline: 0; }
 .post-field:focus { border-color: var(--gray-20); outline: 0; }
@@ -62,39 +61,33 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 
 /* ---------- Left column ---------- */
 .post-stage { position: relative; background: var(--post-surface); border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
-.post-stage video { display: block; object-fit: contain; max-width: none; background: var(--black-a40); cursor: pointer; }
+.post-stage video { display: block; object-fit: contain; max-width: none; cursor: pointer; }
 .post-stage-empty { color: var(--gray-18); }
-.post-player { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 4px; background: var(--black-a60); border-radius: 8px; color: var(--gray-28); font-size: 11px; font-variant-numeric: tabular-nums; }
-.post-player button { width: 26px; height: 26px; padding: 0; border: 0; background: transparent; color: var(--gray-29); border-radius: 6px; flex: none; }
-.post-player button:hover:not(:disabled) { background: var(--white-a12); }
-.post-tc { flex: none; }
-.post-bar { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--white-a20); cursor: pointer; }
-.post-bar::before { content: ""; position: absolute; inset: -8px 0; }
-.post-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--gray-29); }
-.post-bar b { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--white); }
 
-.post-export-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-/* One row per export; name, size, length and date line up in columns. */
-.post-export-menu { display: grid; grid-template-columns: 14px repeat(4, max-content); column-gap: 18px; }
+.post-export-row { display: flex; align-items: center; gap: 8px; }
+/* One row per export; check, name, size, length and date line up in columns. */
+.post-export-menu { display: grid; grid-template-columns: 12px repeat(4, max-content); column-gap: 18px; }
 .post-menu .post-export-option { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 0 14px 0 8px; }
 .post-export-menu hr { grid-column: 1 / -1; }
-.post-export-star { display: inline-flex; justify-content: center; }
+.post-export-check { display: inline-flex; justify-content: center; color: var(--gray-27); }
 .post-export-option > span:nth-child(n + 3) { text-align: right; }
 
-.post-covers { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+/* Up to 3 covers on one row, never wider than the 360 px column (tile sizes: coverTile). */
+.post-covers { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 12px; }
 .post-cover { position: relative; flex: none; border-radius: 8px; background: var(--post-surface); }
 .post-cover-pick { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 8px; background: transparent; overflow: hidden; display: block; }
 .post-cover-pick:hover:not(:disabled) { background: transparent; }
 .post-cover img { width: 100%; height: 100%; display: block; object-fit: contain; }
-.post-cover::after { content: ""; position: absolute; inset: -3px; border: 2px solid transparent; border-radius: 10px; pointer-events: none; }
+/* The picked ring is drawn inside the tile, so the first tile's left edge is the column's. */
+.post-cover::after { content: ""; position: absolute; inset: 0; border: 2px solid transparent; border-radius: 8px; pointer-events: none; }
 .post-cover.on::after { border-color: var(--accent); }
 .post-cover:not(.on):hover::after { border-color: var(--white-a20); }
-.post-cover .post-letter { position: absolute; left: 6px; top: 6px; background: var(--black-a60); pointer-events: none; }
+.post-cover .post-letter { position: absolute; left: 5px; top: 5px; background: var(--black-a60); pointer-events: none; }
 .post-cover.on .post-letter { background: var(--accent); color: var(--gray-2); }
 .post-cover-x { position: absolute; right: 5px; top: 5px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: var(--black-a60); color: var(--gray-28); opacity: 0; }
 .post-cover:hover .post-cover-x, .post-cover-x:focus-visible { opacity: 1; }
 .post-cover-x:hover:not(:disabled) { background: var(--black-a80); }
-.post-cover-add { padding: 0; box-sizing: border-box; border: 1px dashed var(--white-a14); border-radius: 8px; background: transparent; color: var(--gray-22); }
+.post-cover-add { padding: 0; box-sizing: border-box; display: grid; place-items: center; border: 1px dashed var(--white-a14); border-radius: 8px; background: transparent; color: var(--gray-22); }
 .post-cover-add:hover:not(:disabled) { background: var(--white-a5); color: var(--gray-28); }
 
 /* ---------- Right column ---------- */
@@ -132,11 +125,13 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-add-app { margin-top: 10px; width: max-content; }
 .post-acc + .post-add-app { margin-top: 10px; }
 
-.post-notes { min-height: 96px; box-sizing: border-box; padding: 6px 14px; border: 1px solid var(--gray-12); border-radius: 10px; background: var(--gray-5); }
-.post-notes .page-add-end { opacity: 0; }
-.post-notes:hover .page-add-end, .post-notes:focus-within .page-add-end { opacity: 1; }
-
-.post-start { display: flex; gap: 8px; }
+/* Notes: one row (44 px) to start, grows with its text to about 8 rows, then scrolls. */
+.post-notes { min-height: 44px; max-height: 260px; overflow-y: auto; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--gray-12); border-radius: 7px; background: var(--gray-5); }
+/* With text, no empty "+ Add a block" row under it: Enter at the end adds a line, / opens the block menu. */
+.post-notes:not(.empty) .page-add-end { display: none; }
+/* Empty: the start button is the field's placeholder word. */
+.post-notes.empty .page-add-end { opacity: 1; display: block; width: 100%; height: 26px; margin: 0; padding: 0; text-align: left; font-size: 12.5px; line-height: 26px; color: var(--gray-19); cursor: text; }
+.post-notes.empty .page-add-end:hover { color: var(--gray-19); }
 
 /* ---------- Send bar: across both columns, stuck to the bottom ---------- */
 .post-sendbar { position: sticky; bottom: 16px; z-index: 5; grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 56px; box-sizing: border-box; margin: 28px 0 16px; padding: 0 12px 0 14px;
@@ -147,7 +142,7 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-go { min-width: 88px; justify-content: center; }
 
 /* Schedule popover: a month and a time. */
-.post-pop { position: absolute; z-index: 60; right: 0; bottom: calc(100% + 6px); padding: 14px; background: var(--gray-7); border: 1px solid var(--gray-12); border-radius: 10px; box-shadow: 0 14px 40px var(--black-a60); width: max-content; }
+.post-pop { padding: 14px; background: var(--gray-7); border: 1px solid var(--gray-12); border-radius: 10px; box-shadow: 0 14px 40px var(--black-a60); width: max-content; }
 .post-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 24px; margin-bottom: 8px; font-size: 12.5px; font-weight: 600; color: var(--gray-28); }
 .post-pop-nav { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--gray-22); border-radius: 6px; }
 .post-pop-nav:hover:not(:disabled) { background: var(--white-a7); }
@@ -176,3 +171,15 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-settings .post-settings-add > button { position: relative; height: 30px; padding: 0 32px 0 10px; gap: 8px; border: 1px solid var(--gray-12); background: var(--gray-8); border-radius: 7px; font-size: 12px; color: var(--gray-28); }
 .post-settings .post-settings-add > button:hover:not(:disabled) { background: var(--gray-11); }
 .post-settings-chev { position: absolute; right: 11px; top: 50%; margin-top: -6px; color: var(--gray-22); }
+
+/* ---------- Layers on <body> (layer.tsx): dialogs over the whole window, menus above everything (Settings is 11000) ---------- */
+.modal-backdrop.layer-scrim { z-index: 1050; background: var(--black-a53); backdrop-filter: none; color-scheme: dark; color: var(--gray-28); --coral: var(--accent); --muted: var(--gray-22); --line: var(--white-a6); }
+.layer-pop { position: fixed; z-index: 11200; min-width: 0; font-size: 12.5px; color: var(--gray-28); color-scheme: dark; }
+.layer-pop button { min-height: 0; }
+
+/* Delete… confirm */
+.post-confirm { width: 380px; box-sizing: border-box; padding: 20px; background: var(--gray-6); border: 1px solid var(--white-a9); border-radius: 12px; box-shadow: 0 30px 100px var(--black-a67); }
+.post-confirm h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--gray-29); }
+.post-confirm p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--gray-24); }
+.post-confirm footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.post-confirm .post-button, .pack-frame-dialog .post-button { min-height: 0; }

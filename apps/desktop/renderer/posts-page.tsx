@@ -4,6 +4,7 @@ import { APP_RULES } from "../../../packages/project-core/publish-pack";
 import { addDays, groupItems, itemDate, monthDays, sameDay, weekStart, type PostItem } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
 import { HomePicture } from "./home-picture";
+import { Player } from "./post-player";
 import { whenText, type ReviewView } from "./publish-review";
 import "./posts-page.css";
 
@@ -14,7 +15,7 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 /** Week view rows: 8:00 to 21:00, 44 px an hour. Posts outside show at the top or bottom edge. */
 const H0 = 8, H1 = 21, RH = 44;
 const clean = (e: unknown) => String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, "");
-const live = (on: (e: any) => void) => window.nami.subscribe((e: any) => { if (e.type === "review" || e.type === "posts" || e.type === "stage") on(e); });
+const live = (on: (e: any) => void) => window.nami.subscribe((e: any) => { if (e.type === "review" || e.type === "posts" || e.type === "stage" || e.type === "picture") on(e); });
 
 /** Posts waiting for approval, for the sidebar count. */
 export function usePostsWaiting() {
@@ -46,7 +47,7 @@ function Chip({ x, style, onPointerDown }: { x: PostItem; style?: React.CSSPrope
       aria-label={`${x.projectName}, ${appsLabel(x)}, ${timeText(x)}`} title={`${x.projectName} · ${timeText(x)}`}
       onPointerDown={(e) => onPointerDown(e, x)}>
       <i className={`posts-dot ${x.state}`} />
-      <span className="posts-chip-pic">{pic && <img src={`nami-media://thumbnail/${encodeURIComponent(x.projectId)}`} alt="" draggable={false} onError={() => setPic(false)} />}</span>
+      <span className="posts-chip-pic">{pic && <img src={`nami-media://thumbnail/${encodeURIComponent(x.projectId)}?v=${encodeURIComponent(x.picture ?? "")}`} alt="" draggable={false} onError={() => setPic(false)} />}</span>
       <span className="posts-chip-title">{x.projectName}</span>
       <span className="posts-chip-apps">{x.apps.slice(0, 3).map((a) => <AppIcon key={a} app={a} />)}</span>
       {x.apps.length > 3 && <span className="posts-chip-more">+{x.apps.length - 3}</span>}
@@ -141,7 +142,7 @@ function List({ items, busy, onOpen, onApprove }: { items: PostItem[]; busy: boo
       <h2>{title}<span className="count-pill">{list.length}</span></h2>
       {list.map((x) => (
         <div className="posts-row" key={x.id} data-post={x.id}>
-          <span className="posts-row-pic"><HomePicture id={x.projectId} has /></span>
+          <span className="posts-row-pic"><HomePicture id={x.projectId} has version={x.picture} /></span>
           <span className="posts-row-title"><span>{x.projectName}</span>{x.byHand && <span className="posts-tag">By hand</span>}</span>
           <span className="posts-row-apps">{x.apps.map((a) => <AppIcon key={a} app={a} title={APP_RULES[a].label} />)}</span>
           <span className="posts-row-time">{timeText(x)}</span>
@@ -188,9 +189,10 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove }:
         </header>
         <div className="posts-sheet-body">
           <div className="posts-sheet-stage" style={shape ? { height: Math.min(300, Math.round(220 * shape.h / shape.w)) } : undefined}>
-            {review ? <video src={`nami-media://queue/${encodeURIComponent(review.id)}/video`} controls preload="metadata"
-              onLoadedMetadata={(e) => setShape({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })} />
-              : <HomePicture id={item.projectId} has />}
+            {review ? <Player src={`nami-media://queue/${encodeURIComponent(review.id)}/video`}
+              poster={p?.cover ? `nami-media://queue/${encodeURIComponent(review.id)}/cover` : undefined}
+              onShape={(w, h) => setShape({ w, h })} />
+              : <HomePicture id={item.projectId} has version={item.picture} />}
           </div>
           <div className="posts-sheet-info">
             {p?.cover && <div className="posts-sheet-block"><h3>Cover</h3><img className="posts-sheet-cover" src={`nami-media://queue/${encodeURIComponent(review!.id)}/cover`} alt="" /></div>}
@@ -266,7 +268,7 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
     <main className="workspace-home posts-page">
       <div className="posts-head">
         <h1>Posts</h1>
-        {waiting.length > 0 && <button className="posts-button" disabled={busy} onClick={() => void approve(waiting)}>Approve all</button>}
+        {waiting.length > 0 && <button className="posts-button" disabled={busy} onClick={() => void approve(waiting)}>Approve all ({waiting.length})</button>}
         <div className="posts-switch" role="tablist" aria-label="View">
           {VIEWS.map((v) => <button key={v.id} role="tab" aria-selected={view === v.id} className={view === v.id ? "on" : ""} onClick={() => pick(v.id)}>{v.label}</button>)}
         </div>

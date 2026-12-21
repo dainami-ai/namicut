@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
 import type { Channel } from "../../../packages/project-core/posting";
 import { AppIcon, ServiceLogo } from "./app-logos";
-import { usePopup } from "./page-blocks";
+import { Pop, useMenu } from "./layer";
 import "./publishing-settings.css";
 import "./post-tab.css";
 
@@ -54,8 +54,7 @@ export function PostingSettings() {
   const [list, setList] = useState<SenderView[]>([]);
   const [posting, setPosting] = useState<{ askBeforePosting: boolean; channels: Channel[] } | null>(null);
   const [editing, setEditing] = useState<Partial<SenderView> | null>(null);
-  const [adding, setAdding] = useState(false);
-  const addRef = usePopup(adding, () => setAdding(false));
+  const add = useMenu();
   const [error, setError] = useState("");
   const fail = (e: unknown) => setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, ""));
   const load = () => Promise.all([window.nami.call("publishingList"), window.nami.call("postingRead")])
@@ -65,7 +64,7 @@ export function PostingSettings() {
     void window.nami.call("postingSet", change).then((p) => { setPosting(p); window.dispatchEvent(new Event("namicut:posting")); }).catch(fail);
   const channels = posting?.channels ?? [];
   const start = (k: Kind) => {
-    setAdding(false);
+    add.close();
     setEditing(isProvider(k) ? { kind: k, authKind: "header", apps: [], name: KIND[k].title, url: "", targets: {} } : { kind: k, authKind: k === "custom" ? "bearer" : "none", apps: ["youtube", "tiktok", "instagram"], name: "", url: "" });
   };
   return (
@@ -110,19 +109,17 @@ export function PostingSettings() {
           </div>
         </>
       )}
-      <div className="post-settings-add" ref={addRef}>
-        <button aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+      <div className="post-settings-add" ref={add.anchor}>
+        <button aria-haspopup="menu" aria-expanded={add.open} onClick={add.toggle}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
           Add connection
           <svg className="post-settings-chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
         </button>
-        {adding && (
-          <div className="post-menu" role="menu">
+        <Pop m={add}>
             {(["blotato", "upload-post"] as const).map((k) => <button key={k} role="menuitem" onClick={() => start(k)}><ServiceLogo kind={k} />{KIND[k].title}</button>)}
             <hr />
             {(["webhook", "custom"] as const).map((k) => <button key={k} role="menuitem" onClick={() => start(k)}><span className={`pub-icon ${k}`}>{KIND[k].icon}</span>{KIND[k].title}</button>)}
-          </div>
-        )}
+          </Pop>
       </div>
       {error && <p className="nami-settings-error" role="alert">{error}</p>}
       {editing && (isProvider(editing.kind)

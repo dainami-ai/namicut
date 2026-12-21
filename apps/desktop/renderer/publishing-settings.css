@@ -3,7 +3,8 @@
 .pub-icon.custom { background: color-mix(in oklab, var(--warning) 70%, var(--gray-24)); }
 .pub-icon.webhook { background: #f08a5d; }
 /* The sheet: its own window over the app (portal), header and footer fixed, the form scrolls. */
-.pub-sheet { z-index: 11100; padding: 24px; }
+/* Over Settings (11000); .modal-backdrop alone would put it at 30, under Settings. */
+.modal-backdrop.pub-sheet { z-index: 11100; padding: 24px; }
 .pub-sheet-box { width: min(520px, 100%); max-height: calc(100vh - 48px); border-radius: 13px; background: var(--ag-panel); border: 1px solid var(--ag-border); box-shadow: 0 24px 60px var(--black-a80); display: flex; flex-direction: column; color: var(--ag-text); font-size: 12.5px; }
 .pub-sheet-box header { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 12px; }
 .pub-sheet-box h3 { margin: 0; font-size: 14px; font-weight: 600; }
