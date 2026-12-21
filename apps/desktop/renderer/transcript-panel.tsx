@@ -1,4 +1,5 @@
-import React, { useMemo, useEffect, useRef, useState } from "react";
+import React, { useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { viewTime, wordAtTime, rowAtOffset, TRANSCRIPT_ANCHOR, type ViewFrom } from "./view-time";
 import { type Project, type Command, wordRanges, seconds } from "../../../packages/project-core/index";
 import { readingTranscript, transcriptGaps, type TranscriptGap } from "../../../packages/project-core/speech";
 export type TranscriptRange={start:number;end:number};
@@ -82,7 +83,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
   const [chosenGap,setChosenGap]=useState<TranscriptGap|null>(null);
   const [menu,setMenu]=useState<{x:number;y:number;entry:Entry}|null>(null);
   const [editing,setEditing]=useState<string|null>(null),cancelCorrection=useRef(false);
-  const root=useRef<HTMLDivElement>(null),manual=useRef(0),anchorIndex=useRef(0);
+  const root=useRef<HTMLDivElement>(null),anchorIndex=useRef(0);
   const drag=useRef<{index:number;moved:boolean}|null>(null);
   const drafts=useRef(new Map<string,string>()),pendingFocus=useRef<string|null>(null);
   useEffect(()=>{setChosenGap(null);},[project.revision]);
@@ -99,34 +100,30 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
     const node=[...(root.current?.querySelectorAll<HTMLElement>("[data-spacing]")||[])].find(el=>el.dataset.spacing===key);
     if(node){node.focus();caret(node,strip(node).length);}
   },[formatting]);
-  // Follow the current line until the reader scrolls by hand; play, F or the pill turn following back on.
-  const follow=useRef(true);
-  const [away,setAway]=useState<"up"|"down"|null>(null);
-  // Between words, the current line is the last word already spoken (or the first word).
-  const currentNode=()=>{
-    const key=active??(activeGap?undefined:(list.findLast(w=>w.start<=time)??list[0])?.key);
-    return key?[...(root.current?.querySelectorAll<HTMLElement>("[data-word]")||[])].find(n=>n.dataset.word===key)
-      :activeGap?root.current?.querySelector<HTMLElement>('[data-gap="'+activeGap.start+'"]'):null;
-  };
-  const measureAway=()=>{
-    const node=currentNode();
-    if(!node||!root.current){setAway(null);return;}
-    const a=root.current.getBoundingClientRect(),b=node.getBoundingClientRect();
-    setAway(b.bottom<a.top?"up":b.top>a.bottom?"down":null);
-  };
-  const toCurrent=()=>{
-    const node=currentNode();
-    if(node&&root.current){const a=root.current.getBoundingClientRect(),b=node.getBoundingClientRect();if(b.top<a.top+15||b.bottom>a.bottom-15)root.current.scrollTop+=b.top-a.top-a.height*.3;}
-  };
-  useEffect(()=>{
-    if(!formatting&&follow.current)toCurrent();
-    measureAway();
-  },[active,activeGap?.start,formatting]);
-  useEffect(()=>{
-    const back=()=>{follow.current=true;toCurrent();measureAway();};
-    window.addEventListener("nami:follow-playhead",back);
-    return()=>window.removeEventListener("nami:follow-playhead",back);
-  });
+  // The shared view time (view-time.ts): scrolling here by hand moves the timeline to the same word, and the other way.
+  const listRef=useRef(list);listRef.current=list;
+  const formattingRef=useRef(formatting);formattingRef.current=formatting;
+  const wordNodes=useRef<HTMLElement[]>([]),target=useRef(-1),handUntil=useRef(0),readFrame=useRef(0);
+  useLayoutEffect(()=>{wordNodes.current=[...(root.current?.querySelectorAll<HTMLElement>("[data-word]")||[])];});
+  function showTime(t:number,from:ViewFrom){
+    const el=root.current,words=listRef.current;if(!el||formattingRef.current||!words.length)return;
+    const node=el.querySelector<HTMLElement>('[data-word="'+CSS.escape(words[wordAtTime(words,t)].key)+'"]');if(!node)return;
+    const a=el.getBoundingClientRect(),b=node.getBoundingClientRect();
+    if(from==="seek"&&b.top>=a.top+15&&b.bottom<=a.bottom-15)return;
+    // Round up: the word's top lands on or just above the anchor line, so reading the line back finds the same word.
+    const top=Math.ceil(Math.max(0,Math.min(el.scrollHeight-el.clientHeight,el.scrollTop+b.top-a.top-el.clientHeight*TRANSCRIPT_ANCHOR)));
+    if(from==="play"&&top===target.current)return;
+    target.current=top;el.scrollTo({top,behavior:from==="play"?"smooth":"auto"});
+  }
+  useEffect(()=>{showTime(viewTime.get(),"play");return viewTime.subscribe((t,from)=>{if(from!=="transcript")showTime(t,from);});},[]);
+  // Only a wheel, touch or scrollbar drag is a person scrolling; scrolls the code starts never stop following.
+  const hand=()=>{handUntil.current=performance.now()+250;};
+  function readTime(){
+    readFrame.current=0;const el=root.current,nodes=wordNodes.current;if(!el||!nodes.length)return;
+    const y=el.getBoundingClientRect().top+el.clientHeight*TRANSCRIPT_ANCHOR+1;
+    const node=nodes[rowAtOffset(nodes.length,i=>nodes[i].getBoundingClientRect().top,y)];
+    target.current=-1;viewTime.follow(false);viewTime.set(Number(node.dataset.start),"transcript");
+  }
   useEffect(()=>{
     const close=(e:MouseEvent)=>{if(!(e.target as HTMLElement).closest(".transcript-menu"))setMenu(null);};
     const key=(e:KeyboardEvent)=>{if(e.key==="Escape")setMenu(null);};
@@ -166,8 +163,9 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
     }
   }
   return <><div ref={root} className={"transcript transcript-paragraph"+(formatting?" formatting":"")}
-    tabIndex={0} aria-label="Editable transcript" onWheel={()=>{manual.current=Date.now();follow.current=false;}}
-    onScroll={measureAway} onMouseDown={e=>{if(e.target===e.currentTarget)follow.current=false;}}
+    tabIndex={0} aria-label="Editable transcript" onWheel={hand} onTouchMove={hand}
+    onScroll={()=>{if(performance.now()<handUntil.current&&!readFrame.current)readFrame.current=requestAnimationFrame(readTime);}}
+    onMouseDown={e=>{if(e.target===e.currentTarget)handUntil.current=Infinity;}} onMouseUp={()=>{handUntil.current=performance.now()+250;}}
     onKeyDown={e=>{
       if((e.target as HTMLElement).closest("input,[contenteditable=true]"))return;
       if(e.code==="Space"){e.preventDefault();e.stopPropagation();if(!e.repeat&&!disabled)onTogglePlayback();}
@@ -191,7 +189,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         {word&&editing===word.key?<input autoFocus className="transcript-word-edit" aria-label="Correct transcript word"
           defaultValue={word.text} onKeyDown={e=>{e.stopPropagation();if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape"){cancelCorrection.current=true;e.currentTarget.blur();}}}
           onBlur={e=>{setEditing(null);if(!cancelCorrection.current&&e.currentTarget.value.trim()&&e.currentTarget.value.trim()!==word.text)void edit({type:"wordText",id:word.id,text:e.currentTarget.value.trim()});cancelCorrection.current=false;}}/>
-        :<button disabled={disabled} data-word={word?.key} data-word-id={word?.id} data-gap={entry.kind==="gap"?entry.gap.start:undefined}
+        :<button disabled={disabled} data-word={word?.key} data-word-id={word?.id} data-start={word?.start} data-gap={entry.kind==="gap"?entry.gap.start:undefined}
           data-cut={entry.kind==="cut"?entry.id:undefined}
           className={(word?"transcript-word":entry.kind==="gap"?"transcript-gap":"transcript-cut-marker")
             +(chosen?" chosen":"")+(current?" "+(word?"current-word":"current-gap"):"")+(word?.uncertain?" uncertain-word":"")}
@@ -226,7 +224,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         <span contentEditable={!disabled} suppressContentEditableWarning spellCheck={false} role="textbox"
           aria-label={"Spacing after "+(word?.text||(entry.kind==="gap"?"pause":"deleted join"))}
           data-spacing={entry.key} className="transcript-spacing"
-          onFocus={()=>{onFormattingChange(true);manual.current=Date.now();}}
+          onFocus={()=>onFormattingChange(true)}
           onKeyDown={spacingKey}
           onBeforeInput={e=>{e.preventDefault();const data=(e.nativeEvent as InputEvent).data;if(data&&/^\s+$/.test(data))insertSpace(e.currentTarget,data.replace(/\r/g,""));}}
           onPaste={e=>{e.preventDefault();const text=e.clipboardData.getData("text/plain");if(/^\s*$/.test(text))insertSpace(e.currentTarget,text.replace(/\r/g,""));}}
@@ -246,8 +244,5 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         <button role="menuitem" disabled={menu.entry.kind==="gap"&&menu.entry.gap.kind==="untranscribed"} onClick={()=>void remove(menu.entry.kind==="gap"?menu.entry.gap:null,menu.entry.kind==="word"?[menu.entry.word.key]:[])}>Delete</button></>}
     </div>}
   </div>
-  {away&&<button className="playhead-pill transcript-pill" onClick={()=>window.dispatchEvent(new Event("nami:follow-playhead"))}>
-    {away==="up"?"↑":"↓"} Back to current line <kbd className="keybox">F</kbd>
-  </button>}
   </>;
 }

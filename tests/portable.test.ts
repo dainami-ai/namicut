@@ -4,6 +4,7 @@ import "./timeline-view.test";
 import "./timeline-zoom.test";
 import "./playback-clock.test";
 import "./playback-transport.test";
+import "./view-time.test";
 import "./frame-step.test";
 import "./player-engine.test";
 import "./time-stretch.test";
