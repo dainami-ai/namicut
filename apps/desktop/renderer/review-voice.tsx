@@ -280,8 +280,14 @@ export function useReviewVoice(options: Options) {
         void context.close();
         job.release = () => {};
       };
+      const beginStop = () => {
+        stopping = true;
+        if (live && latest.current.enabled) latest.current.pause();
+        setPhase("writing");
+      };
       const finishStop = () => {
         if (!current() || job.stopped) return;
+        if (!stopping) beginStop(); // The audio thread reached its own limit.
         job.stopped = true;
         job.release();
         const tail = phrases.flush();
@@ -290,9 +296,7 @@ export function useReviewVoice(options: Options) {
       };
       job.stop = () => {
         if (!current() || job.stopped || stopping) return;
-        stopping = true;
-        if (live && latest.current.enabled) latest.current.pause();
-        setPhase("writing");
+        beginStop();
         // A failed or suspended worklet may never acknowledge the flush.
         flushTimeout = window.setTimeout(finishStop, 500);
         mic.port.postMessage("flush");

@@ -322,25 +322,41 @@ export function ReviewWorkspace({
     setStage(document.querySelector(".stage"));
     setWell(document.querySelector(".preview-well"));
   }, [enabled, p.id, p.clips.length]);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        stored
-          ? localStorage.setItem(
-              key,
-              JSON.stringify(
-                voice.busy ? { ...stored, queued: false } : stored,
-              ),
-            )
-          : localStorage.removeItem(key);
-      } catch {
-        setError(
-          "Draft could not be backed up on this device. Save the note before closing.",
-        );
-      }
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [stored, key, voice.busy]);
+  function backUpDraft(value: Draft | null) {
+    try {
+      if (value) localStorage.setItem(key, JSON.stringify(value));
+      else localStorage.removeItem(key);
+      return true;
+    } catch {
+      setError(
+        "Draft could not be backed up on this device. Save the note before closing.",
+      );
+      return false;
+    }
+  }
+  // Debounce typing, but never leave a pending write behind on project switch.
+  const pendingBackup = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    const backup = () => {
+      pendingBackup.current = null;
+      backUpDraft(stored && voice.busy ? { ...stored, queued: false } : stored);
+    };
+    if (!stored || parked || voice.busy || stored.queued) {
+      backup();
+      return;
+    }
+    pendingBackup.current = backup;
+    const timer = window.setTimeout(backup, 250);
+    return () => window.clearTimeout(timer);
+  }, [stored, key, voice.busy, parked]);
+  useLayoutEffect(() => {
+    const flush = () => pendingBackup.current?.();
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [key]);
   useEffect(
     () =>
       window.nami.subscribe((e) => {
@@ -1813,7 +1829,10 @@ export function ReviewWorkspace({
                   aria-label="Keep draft"
                   disabled={!!busy}
                   onClick={() => {
-                    change({ queued: false });
+                    const kept = { ...draft, queued: false };
+                    if (!backUpDraft(kept)) return;
+                    pendingBackup.current = null;
+                    setDraft(kept);
                     setParked(true);
                     closeNote();
                   }}

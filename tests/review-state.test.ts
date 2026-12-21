@@ -591,6 +591,20 @@ test("stopping the review microphone sends the last partial block before acknowl
       assert.equal(pcm.length, blocks * 128);
       assert.ok(pcm.every((sample) => sample === 4096));
     }
+    // A stalled renderer cannot send Stop. The processor must finish on its
+    // own and refuse subsequent audio, even if a block crosses the limit.
+    sent.length = 0;
+    const mic = new Mic();
+    const input = [[new Float32Array(257).fill(0.25)]];
+    for (let sample = 0; sample < 304 * 16000; sample += 257)
+      mic.process(input);
+    mic.port.onmessage({ data: "flush" });
+    assert.equal(sent.pop(), null);
+    assert.equal(
+      sent.reduce((n, block) => n + block!.length, 0),
+      300 * 16000,
+    );
+    assert.equal(mic.process(input), false);
   } finally {
     delete globals.registerProcessor;
     delete globals.AudioWorkletProcessor;
