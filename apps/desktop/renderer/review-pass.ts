@@ -1,9 +1,23 @@
-import type { ReviewPoint } from "../../../packages/project-core/review";
+import type {
+  ReviewMark,
+  ReviewPoint,
+} from "../../../packages/project-core/review";
 
 export type SpeechWord = { start: number; end: number; text: string };
 export type ClockSample = { seconds: number; time: number };
-export type ReviewPin = ClockSample & { point: ReviewPoint };
-export type PassNote = { time: number; text: string; point?: ReviewPoint };
+export type ReviewPin = ClockSample & {
+  point: ReviewPoint;
+  id?: string;
+  until?: number;
+};
+export type PassNote = {
+  time: number;
+  text: string;
+  id?: string;
+  number?: number;
+  marks?: ReviewMark[];
+  point?: ReviewPoint;
+};
 
 export function wording(words: SpeechWord[]) {
   return words
@@ -60,6 +74,7 @@ export function passNotes(
       groups.push({
         time: anchor?.time ?? samples[sample].time,
         point: anchor?.point,
+        id: anchor?.id,
         text: "",
         words: [word],
       });
@@ -67,6 +82,7 @@ export function passNotes(
       if (anchor) {
         group.time = anchor.time;
         group.point = anchor.point;
+        group.id = anchor.id;
       }
       group.words.push(word);
     }
@@ -75,14 +91,89 @@ export function passNotes(
   const last = groups.at(-1)!;
   if (!last.point && pins[pin]) {
     last.time = pins[pin].time;
+    last.id = pins[pin].id;
     last.point = pins[pin++].point;
   }
   return [
-    ...groups.map(({ time, point, words }) => ({
+    ...groups.map(({ time, point, id, words }) => ({
       time,
       point,
+      id,
       text: wording(words),
     })),
-    ...pins.slice(pin).map(({ time, point }) => ({ time, point, text: "" })),
+    ...pins
+      .slice(pin)
+      .map(({ time, point, id }) => ({ time, point, id, text: "" })),
   ];
+}
+
+// Match on microphone time, never on when the recognizer replies. A held
+// frame owns every phrase until playback resumes, even across VAD chunks.
+export function liveTranscript(
+  words: SpeechWord[],
+  samples: ClockSample[],
+  pins: ReviewPin[],
+  end: number,
+) {
+  const through = Math.min(end, (words.at(-1)?.end ?? end) + 0.25);
+  const due = pins.filter((p) => p.seconds <= through);
+  const notes: PassNote[] = [];
+  let index = 0;
+  let taps: ReviewPin[] = [];
+  const flush = (stop: number) => {
+    for (const note of passNotes(words.slice(index, stop), samples, taps)) {
+      // The gesture already owns its marks. Late speech must never restore undone ink.
+      if (note.text)
+        notes.push({ time: note.time, id: note.id, text: note.text });
+    }
+    index = stop;
+    taps = [];
+  };
+  for (const pin of due) {
+    if (pin.until === undefined) {
+      taps.push(pin);
+      continue;
+    }
+    let first = index;
+    while (first < words.length && words[first].start < pin.seconds) first++;
+    if (first > index && words[first - 1].end + 0.25 >= pin.seconds)
+      taps.push(pin);
+    flush(first);
+    let stop = first;
+    while (stop < words.length && words[stop].start < pin.until) stop++;
+    if (stop > first)
+      notes.push({
+        time: pin.time,
+        id: pin.id,
+        text: wording(words.slice(first, stop)),
+      });
+    index = stop;
+  }
+  flush(words.length);
+  return {
+    notes,
+    pending: pins.filter(
+      (p) => p.seconds > through || (p.until !== undefined && p.until > end),
+    ),
+  };
+}
+
+export function mergePassNotes(previous: PassNote[], updates: PassNote[]) {
+  const notes = previous.slice();
+  for (const update of updates) {
+    const index = update.id ? notes.findIndex((n) => n.id === update.id) : -1;
+    if (index === -1) {
+      if (update.text || update.marks?.length) notes.push(update);
+      continue;
+    }
+    const current = notes[index];
+    const next = {
+      ...current,
+      ...update,
+      text: [current.text, update.text].filter(Boolean).join(" "),
+    };
+    if (!next.marks?.length && !next.text.trim()) notes.splice(index, 1);
+    else notes[index] = next;
+  }
+  return notes;
 }

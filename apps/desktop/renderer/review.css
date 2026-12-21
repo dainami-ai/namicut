@@ -299,7 +299,7 @@
   cursor: pointer;
   padding: 6px 0;
 }
-.preview-well.review-open {
+.preview-well.review-open:has(> .review-draw-toolbar) {
   padding-bottom: 78px;
   position: relative;
 }
@@ -495,7 +495,7 @@
   cursor: pointer;
 }
 
-.editor-theme .preview-well.review-open {
+.editor-theme .preview-well.review-open:has(> .review-draw-toolbar) {
   padding-bottom: var(--review-toolbar-space, 78px);
 }
 .editor-theme .review-draw-toolbar > button[aria-pressed="true"] {
@@ -623,8 +623,8 @@ fieldset.review-composer {
 .editor-theme .review-workspace .review-footer .review-discard:hover { background: var(--fill-hover); }
 .review-pass-note input { width: 84px; }
 .review-pass-note button { padding: 4px 6px; }
-/* This button covers the picture. Never paint the generic button hover fill. */
-.stage button.review-pin-layer {
+/* Keep the input surface transparent during hover and pointer capture. */
+.stage .review-pin-layer { touch-action: none; outline: none;
   position: absolute; inset: 0; width: 100%; height: 100%; z-index: 90;
   display: block; padding: 0; border: 0; background: transparent !important; cursor: crosshair;
 }
@@ -661,4 +661,54 @@ fieldset.review-composer {
   .review-footer:not(:has(textarea, .review-voice)) button { width: auto; min-width: 100px; }
   .review-save-actions { justify-content: flex-end; }
   .review-save-actions button.primary { flex: 0 0 130px; }
+}
+.review-marker[data-draft] {
+  background: var(--gray-4) !important;
+  border-color: var(--accent) !important;
+  color: var(--gray-28);
+}
+.review-pass-ink {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 90;
+}
+.review-live-tools, .review-live-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.review-workspace :is(.review-live-tools,.review-live-hint) button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+}
+.editor-theme .review-live-tools button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--gray-9);
+}
+.review-voice kbd { font: inherit; margin-left: 8px; }
+.review-voice > .review-row > button:only-child { flex: 1; }
+.review-live-status { font-weight: 600; color: var(--accent); }
+.editor-theme .review-pass-note .review-time:disabled { opacity: 1; cursor: default; text-decoration: none; }
+.review-footer > .review-muted { flex-basis: 100%; }
+/* Leave the lower part of the 30px ruler clear for clickable markers.
+   Keep the playhead grip above them, even when paused on a note. */
+.editor-theme .timeline:has(.review-marker) .timeline-playhead { top: 30px; }
+.editor-theme .timeline:has(.review-marker) .timeline-playhead > span { transform: translate(-4px,-29px); }
+.editor-theme .timeline .ruler:has(.review-marker) .tick { padding-top: 2px; }
+@container (height < 420px) {
+  .review-voice:has(.review-live-tools) {
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding-block: 3px;
+  }
+  .review-voice:has(.review-live-tools) > :is([role="status"], .review-live-hint, .review-live-tools, small) {
+    grid-column: 1 / -1;
+  }
+  .review-voice kbd { display: none; }
 }

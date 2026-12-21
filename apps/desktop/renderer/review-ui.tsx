@@ -25,7 +25,8 @@ import {
 import type { ReviewPacket } from "../../../packages/project-core/review-files";
 import { useDialogFocus } from "./dialog-focus";
 import { PassEditor, useReviewVoice } from "./review-voice";
-import type { PassNote } from "./review-pass";
+import { Glyph, PassOverlay } from "./review-live";
+import { mergePassNotes, type PassNote } from "./review-pass";
 import { reviewRows } from "./review-state";
 import { Menu } from "./materials-grid";
 import type { AgentRow } from "./agents-ui";
@@ -57,37 +58,9 @@ type Props = {
   agentEnabled: boolean;
   playRange: (start: number, end: number) => void;
   /** Ticked notes, so an agent can see them when the user says "fix this". */
+  onPassNotes: (notes: PassNote[]) => void;
   onSelectNotes?: (ids: string[]) => void;
 };
-const paths: Record<string, string> = {
-  select: "M5 3l12 10-6 1-3 6z",
-  pin: "M12 21v-6m0-11a5 5 0 1 0 0 10 5 5 0 0 0 0-10",
-  pen: "M4 20l4-1L20 7l-3-3L5 16z",
-  highlight: "M4 20h16M7 15l7-11 5 3-7 11z",
-  arrow: "M4 20L20 4M9 4h11v11",
-  rectangle: "M4 5h16v14H4z",
-  undo: "M8 4L3 9l5 5M3 9h11a6 6 0 0 1 0 12",
-  redo: "M16 4l5 5-5 5m5-5H10a6 6 0 0 0 0 12",
-  delete: "M4 6h16M9 6V3h6v3M7 6l1 15h8l1-15",
-  move: "M8 5h1m6 0h1M8 12h1m6 0h1M8 19h1m6 0h1",
-};
-function Glyph({ name }: { name: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={paths[name] || paths.pin} />
-    </svg>
-  );
-}
-
 export function ReviewWorkspace({
   agents = [],
   jump,
@@ -100,6 +73,7 @@ export function ReviewWorkspace({
   agentEnabled,
   playRange,
   onSelectNotes,
+  onPassNotes,
 }: Props) {
   const key = `nami-review-draft-${p.id}`;
   const [parked, setParked] = useState(false);
@@ -190,16 +164,37 @@ export function ReviewWorkspace({
     try {
       const value = JSON.parse(localStorage.getItem(passKey) || "null");
       return value?.notes?.length &&
-        value.notes.every(
-          (n: PassNote) =>
-            Number.isSafeInteger(n.time) && typeof n.text === "string",
-        )
+        value.notes.every((n: PassNote) => {
+          if (n.marks) validateMarks(n.marks);
+          return Number.isSafeInteger(n.time) && typeof n.text === "string";
+        })
         ? value
         : null;
     } catch {
       return null;
     }
   });
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  useClockEffect(clock, () => {
+    if (previewIndex !== null) setPreviewIndex(null);
+  });
+  useLayoutEffect(() => {
+    onPassNotes(pass?.notes ?? []);
+  }, [pass, onPassNotes]);
+  useLayoutEffect(() => {
+    if (!enabled || !pass || playing) setPreviewIndex(null);
+  }, [enabled, !!pass, playing]);
+  useLayoutEffect(() => () => onPassNotes([]), [onPassNotes]);
+  function previewPass(index: number) {
+    const n = pass?.notes[index];
+    if (!n) return;
+    showViewer();
+    seek(n.time);
+    setPreviewIndex(index);
+    panel.current
+      ?.querySelectorAll(".review-pass-note")
+      [index]?.scrollIntoView({ block: "nearest" });
+  }
   const voice = useReviewVoice({
     projectId: p.id,
     revision: p.revision,
@@ -207,7 +202,11 @@ export function ReviewWorkspace({
     stage,
     enabled,
     error: setError,
-    pause: () => seek(clock.shown()),
+    pause: (time) => seek(time ?? clock.shown()),
+    playing,
+    canvas: p.canvas,
+    resume: () =>
+      playRange(clock.shown() >= duration(p) ? 0 : clock.shown(), duration(p)),
     begin: (live) => {
       setMessage("");
       if (live) {
@@ -229,30 +228,22 @@ export function ReviewWorkspace({
         d ? { ...d, text: [d.text.trim(), text].filter(Boolean).join(" ") } : d,
       ),
     finish: (notes, revision) =>
-      setPass((previous) => ({
-        notes: [...(previous?.notes ?? []), ...notes],
-        revision,
-      })),
+      setPass((previous) => {
+        const next = mergePassNotes(previous?.notes ?? [], notes);
+        return next.length ? { notes: next, revision } : null;
+      }),
   });
   // Persist editable phrases and pending points, never raw microphone data.
   useEffect(() => {
     try {
-      const notes = [
-        ...(pass?.notes ?? []),
-        ...voice.pins.map(({ time, point }) => ({ time, point, text: "" })),
-      ];
-      if (notes.length)
-        localStorage.setItem(
-          passKey,
-          JSON.stringify({ notes, revision: pass?.revision ?? voice.revision }),
-        );
+      if (pass) localStorage.setItem(passKey, JSON.stringify(pass));
       else localStorage.removeItem(passKey);
     } catch {
       setError(
         "Cannot back up this pass. Keep the editor open until you save.",
       );
     }
-  }, [pass, passKey, voice.pins, voice.revision]);
+  }, [pass, passKey]);
   useLayoutEffect(() => {
     if (!voice.busy || !pass || !enabled) return;
     const body = panel.current?.querySelector(".review-body");
@@ -608,6 +599,15 @@ export function ReviewWorkspace({
   }, []);
   useLayoutEffect(() => {
     jump.current = (id) => {
+      if (enabled && pass && id.startsWith("draft:") && !operation.current) {
+        const index = Number(id.slice(6));
+        if (!voice.busy) previewPass(index);
+        else
+          panel.current
+            ?.querySelectorAll(".review-pass-note")
+            [index]?.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const n = p.reviews?.find((n) => n.id === id);
       if (!enabled || !n || operation.current) return;
       if (draft || (requesting && current) || voice.busy || pass) {
@@ -649,15 +649,27 @@ export function ReviewWorkspace({
           current: { time: n.time },
           status: "open",
           history: [],
-          marks: n.point
-            ? [{ id: uid(), tool: "pin", points: [n.point], colour, width: 4 }]
-            : [],
+          marks:
+            n.marks ??
+            (n.point
+              ? [
+                  {
+                    id: uid(),
+                    tool: "pin",
+                    points: [n.point],
+                    colour,
+                    width: 4,
+                  },
+                ]
+              : []),
         });
       }
       await window.nami.call("reviewSave", { notes, revision: group.revision });
       setPass(null);
       setDone(false);
-      setMessage(notes.length === 1 ? "Note saved." : `Saved ${notes.length} notes.`);
+      setMessage(
+        notes.length === 1 ? "Note saved." : `Saved ${notes.length} notes.`,
+      );
     });
   }
   if (!enabled) return null;
@@ -1029,7 +1041,17 @@ export function ReviewWorkspace({
           )}
         </div>
         {voice.controls}
-        {voice.pinLayer}
+        {stage &&
+          !playing &&
+          previewIndex !== null &&
+          pass?.notes[previewIndex]?.marks &&
+          createPortal(
+            <PassOverlay
+              marks={pass.notes[previewIndex].marks!}
+              canvas={p.canvas}
+            />,
+            stage,
+          )}
         {listing && activeCount + doneCount > 0 && (
           <div className="review-filters">
             <select
@@ -1110,9 +1132,18 @@ export function ReviewWorkspace({
               )}
               <PassEditor
                 notes={pass.notes}
-                change={(notes) => setPass({ ...pass, notes })}
+                live={voice.busy}
+                change={(notes) => {
+                  if (
+                    previewIndex !== null &&
+                    notes[previewIndex]?.marks !==
+                      pass.notes[previewIndex]?.marks
+                  )
+                    setPreviewIndex(null);
+                  setPass({ ...pass, notes });
+                }}
                 max={duration(p) - 1}
-                seek={seek}
+                seek={previewPass}
               />
             </fieldset>
           )}
@@ -1724,6 +1755,11 @@ export function ReviewWorkspace({
         )}
         {pass && !voice.busy && (
           <div className="review-footer">
+            {pass.notes.some((n) => !n.text.trim()) && (
+              <small className="review-muted">
+                Describe or remove empty notes to save.
+              </small>
+            )}
             <button
               className="primary"
               disabled={

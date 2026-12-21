@@ -552,11 +552,6 @@ function App() {
   };
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
-  useEffect(() => {
-    const resize = () => setWindowWidth(window.innerWidth);
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
   const beside = state.beside;
   // While NamiCut sits beside a chat, its menu lives in the first row under the top bar (next to Review in Edit,
   // the page head on Page, the top of Publish), never in the top bar, so it can't cover Page / Edit / Publish.
@@ -594,6 +589,17 @@ function App() {
   const transcriptFolded = narrow ? !narrowTranscript : transcriptCollapsed;
   const openPanel = (id: string) => { setRight(id); if (narrow) { setDrawer(true); setNarrowTranscript(false); } if (expanded && expanded !== "panel") setExpanded(""); };
   const review = right === "review" && (narrow ? drawer : layout.side) && expanded !== "viewer" && expanded !== "transcript" && !home && !overview;
+  useEffect(() => {
+    const resize = () => {
+      // Crossing the drawer breakpoint must not end a live pass.
+      if (review && !narrow && window.innerWidth < 1100) setDrawer(true);
+      if (review && narrow && window.innerWidth >= 1100) setLayout((l) => openSide(l));
+      setWindowWidth(window.innerWidth);
+    };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [review, narrow]);
+  const [reviewDrafts, setReviewDrafts] = useState<{time:number;text:string}[]>([]);
   const reviewJump = useRef<((id: string) => void) | null>(null);
   const closePanels = () => { setDrawer(false); setNarrowTranscript(false); setExpanded(""); };
   // A box that is closed can't stay expanded.
@@ -2771,7 +2777,7 @@ function App() {
                 </div></Panel>
               )}
               </PanelExpand.Provider>
-              {p && <ReviewWorkspace key={p.id} showViewer={() => setExpanded("")} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} clock={clock} playing={playing} enabled={review} jump={reviewJump} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+              {p && <ReviewWorkspace key={p.id} showViewer={() => setExpanded("")} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} clock={clock} playing={playing} enabled={review} onPassNotes={setReviewDrafts} jump={reviewJump} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>
           </div>
@@ -2923,7 +2929,7 @@ function App() {
                   ))}
                   <AgentLightRuler projectId={p?.id} zoom={zoom} rows={state.agents} />
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
-                  {review && p?.reviews && <ReviewMarkers notes={p.reviews} zoom={zoom} onJump={reviewJump} />}
+                  {review && p && <ReviewMarkers drafts={reviewDrafts} notes={p.reviews ?? []} zoom={zoom} onJump={reviewJump} />}
                 </div>
                 {!!p?.captions?.length && (
                   <TimelineGroup id="captions" name="Captions" icon="text" zoom={zoom}

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { LiveDrawing } from "./review-live";
 import { uid } from "../../../packages/project-core/index";
 import type { PlaybackClock } from "./playback-clock";
 import type { LocalModel } from "./transcription-ui";
 import {
-  passNotes,
+  liveTranscript,
   wording,
   type ClockSample,
   type PassNote,
@@ -34,7 +34,10 @@ type Options = {
   clock: PlaybackClock;
   stage: HTMLElement | null;
   begin: (live: boolean) => void;
-  pause: () => void;
+  pause: (time?: number) => void;
+  resume: () => void;
+  canvas: { width: number; height: number };
+  playing: boolean;
   dictated: (text: string) => void;
   finish: (notes: PassNote[], revision: number) => void;
   revision: number;
@@ -52,7 +55,7 @@ export function useReviewVoice(options: Options) {
     "idle" | "starting" | "recording" | "writing" | "download" | "failed"
   >("idle");
   const [elapsed, setElapsed] = useState(0);
-  const [pins, setPins] = useState<ReviewPin[]>([]);
+
   const active = useRef<Session | null>(null);
   const meter = useRef<HTMLMeterElement>(null);
   const latest = useRef(options);
@@ -61,14 +64,9 @@ export function useReviewVoice(options: Options) {
   const busy = phase !== "idle";
   const chosen = models.find((m) => m.id === model);
 
-  function cancel(keepPins = false) {
+  function cancel() {
     const job = active.current;
     if (job) {
-      if (keepPins && job.live && job.pins.length)
-        latest.current.finish(
-          job.pins.map(({ time, point }) => ({ time, point, text: "" })),
-          job.revision,
-        );
       active.current = null;
       job.release();
       void window.nami.call("reviewMicCancel", { id: job.id }).catch(() => {});
@@ -76,7 +74,6 @@ export function useReviewVoice(options: Options) {
         latest.current.pause();
     }
     setPhase("idle");
-    setPins([]);
   }
   useEffect(() => {
     if (!enabled) return;
@@ -147,7 +144,7 @@ export function useReviewVoice(options: Options) {
     setPhase("starting");
     const fail = (e: unknown) => {
       if (!current()) return;
-      cancel(true);
+      cancel();
       error(
         e instanceof DOMException
           ? "Microphone unavailable. Check microphone access or type your note."
@@ -207,21 +204,20 @@ export function useReviewVoice(options: Options) {
               end: start + w.end,
             }));
             if (live) {
-              // A pin made in the gap before the next instruction stays pending.
-              const through = Math.min(end, words.at(-1)!.end + 0.25);
-              const due = job.pins.filter((pin) => pin.seconds <= through);
-              job.pins.splice(0, due.length);
-              setPins([...job.pins]);
-              latest.current.finish(
-                passNotes(words, job.samples, due),
-                job.revision,
+              const { notes, pending } = liveTranscript(
+                words,
+                job.samples,
+                job.pins,
+                end,
               );
+              job.pins = pending;
+              if (notes.length) latest.current.finish(notes, job.revision);
             } else latest.current.dictated(wording(words));
           }
           if (job.stopped) {
-            if (!recognized)
+            if (!recognized && (!live || !job.totalPins))
               error("No speech heard. Type a note or try again.");
-            cancel(true);
+            cancel();
           }
         } catch {
           if (!current()) return;
@@ -292,6 +288,9 @@ export function useReviewVoice(options: Options) {
       <div className="review-row" role="status">
         {recording ? (
           <>
+            {active.current?.live && (
+              <span className="review-live-status">Live</span>
+            )}
             <meter ref={meter} min={0} max={1} aria-label="Microphone level" />
             {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
           </>
@@ -305,16 +304,35 @@ export function useReviewVoice(options: Options) {
           "Starting mic…"
         )}
       </div>
-      {recording && active.current?.live && (
-        <small>
-          Click the picture to pin a note · {active.current.totalPins} pinned
-        </small>
+      {recording && active.current?.live && stage && (
+        <LiveDrawing
+          stage={stage}
+          job={active.current}
+          clock={clock}
+          playing={options.playing}
+          pause={options.pause}
+          resume={options.resume}
+          canvas={options.canvas}
+          error={error}
+          update={(note) => {
+            const job = active.current;
+            if (job) latest.current.finish([note], job.revision);
+          }}
+        />
+      )}
+      {recording && elapsed >= 270 && (
+        <small>Recording stops in {300 - elapsed}s</small>
       )}
       {phase !== "download" && (
         <div className="review-row">
           {recording && (
-            <button className="primary" onClick={() => active.current?.stop()}>
-              Stop
+            <button
+              className={
+                active.current?.live && !options.playing ? "" : "primary"
+              }
+              onClick={() => active.current?.stop()}
+            >
+              {active.current?.live ? "End pass" : "Stop"}
             </button>
           )}
           {phase === "failed" ? (
@@ -323,14 +341,16 @@ export function useReviewVoice(options: Options) {
               <button
                 onClick={() => {
                   error("");
-                  cancel(true);
+                  cancel();
                 }}
               >
                 Keep draft
               </button>
             </>
           ) : (
-            <button onClick={() => cancel()}>Cancel voice</button>
+            !active.current?.live && (
+              <button onClick={() => cancel()}>Cancel voice</button>
+            )
           )}
         </div>
       )}
@@ -412,7 +432,7 @@ export function useReviewVoice(options: Options) {
         {!draft && (
           <button
             onClick={() => void start(true)}
-            title="Click the video to pin a note while speaking during playback"
+            title="Speak while watching. Click to pin or drag to pause and draw."
           >
             Live pass
           </button>
@@ -426,70 +446,20 @@ export function useReviewVoice(options: Options) {
         </button>
       </div>
     );
-  const pinLayer =
-    recording &&
-    active.current?.live &&
-    stage &&
-    createPortal(
-      <button
-        data-review-ui="true"
-        className="review-pin-layer"
-        aria-label="Pin feedback on the video"
-        onPointerDown={(e) => {
-          const job = active.current;
-          if (!job || e.button !== 0) return;
-          e.preventDefault();
-          e.stopPropagation();
-          if (job.totalPins >= 100) {
-            error("Stop this pass to review your 100 pins.");
-            return;
-          }
-          const rect = e.currentTarget.getBoundingClientRect();
-          job.totalPins++;
-          job.pins.push({
-            seconds: (performance.now() - job.start) / 1000,
-            time: clock.shown(),
-            point: {
-              x: (e.clientX - rect.left) / rect.width,
-              y: (e.clientY - rect.top) / rect.height,
-            },
-          });
-          setPins([...job.pins]);
-        }}
-      >
-        {pins.slice(-1).map((pin) => (
-          <span
-            key={pin.seconds}
-            style={{
-              left: pin.point.x * 100 + "%",
-              top: pin.point.y * 100 + "%",
-            }}
-          >
-            {active.current?.totalPins}
-          </span>
-        ))}
-      </button>,
-      stage,
-    );
-  return {
-    busy,
-    controls,
-    buttons,
-    pinLayer,
-    pins,
-    revision: active.current?.revision,
-  };
+  return { busy, controls, buttons };
 }
 
 export function PassEditor({
   notes,
+  live,
   change,
   seek,
   max,
 }: {
   notes: PassNote[];
+  live: boolean;
   change: (notes: PassNote[]) => void;
-  seek: (time: number) => void;
+  seek: (index: number) => void;
   max: number;
 }) {
   const [retime, setRetime] = useState<number | null>(null);
@@ -508,34 +478,44 @@ export function PassEditor({
     const patch = (next: Partial<PassNote>) =>
       change(notes.map((row, j) => (j === i ? { ...row, ...next } : row)));
     return (
-      <article key={i} className="review-pass-note">
+      <article key={n.id ?? i} className="review-pass-note">
         <div className="review-row">
           {retime !== i ? (
             <>
               <button
                 className="review-time"
                 title="Go to frame"
-                onClick={() => seek(n.time)}
+                onClick={() => seek(i)}
+                disabled={live}
               >
                 {stamp(n.time)}
-                {n.point && <span>Pinned</span>}
+                {n.marks?.length ? (
+                  <span>
+                    {n.marks.some((m) => m.tool !== "pin") ? "Drawing" : "Pin"}{" "}
+                    {n.number}
+                  </span>
+                ) : (
+                  n.point && <span>Pinned</span>
+                )}
               </button>
-              <button
-                className="review-options"
-                aria-label={"Note " + (i + 1) + " options"}
-                aria-haspopup="menu"
-                aria-expanded={menu?.index === i}
-                onClick={(e) => {
-                  setRetime(null);
-                  setMenu(
-                    menu?.index === i
-                      ? null
-                      : { index: i, anchor: e.currentTarget },
-                  );
-                }}
-              >
-                ⋯
-              </button>
+              {!live && (
+                <button
+                  className="review-options"
+                  aria-label={"Note " + (i + 1) + " options"}
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.index === i}
+                  onClick={(e) => {
+                    setRetime(null);
+                    setMenu(
+                      menu?.index === i
+                        ? null
+                        : { index: i, anchor: e.currentTarget },
+                    );
+                  }}
+                >
+                  ⋯
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -565,7 +545,7 @@ export function PassEditor({
         <textarea
           aria-label={"Pass note " + (i + 1)}
           rows={4}
-          placeholder="Describe the change…"
+          placeholder={live ? "Listening…" : "Describe the change…"}
           maxLength={10000}
           value={n.text}
           onChange={(e) => patch({ text: e.target.value })}
@@ -607,7 +587,8 @@ export function PassEditor({
             {i > 0 && (
               <button
                 role="menuitem"
-                title="Merge with previous note at its time"
+                title="Merge text into the previous note"
+                disabled={!!n.marks?.length || !!n.point}
                 onClick={() =>
                   change([
                     ...notes.slice(0, i - 1),
@@ -622,6 +603,11 @@ export function PassEditor({
             <button
               role="menuitem"
               disabled={notes.length === 1}
+              title={
+                notes.length === 1
+                  ? "Use Discard pass for the last note"
+                  : undefined
+              }
               onClick={() => change(notes.filter((_, j) => i !== j))}
             >
               Remove

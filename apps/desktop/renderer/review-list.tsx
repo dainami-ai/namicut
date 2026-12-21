@@ -114,19 +114,24 @@ export const ReviewCards = memo(function ReviewCards({
 
 export const ReviewMarkers = memo(function ReviewMarkers({
   notes,
+  drafts,
   zoom,
   onJump,
 }: {
   notes: ReviewNote[];
+  drafts: { time: number; text: string }[];
   zoom: number;
   onJump: React.RefObject<((id: string) => void) | null>;
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  return markerGroups(notes, zoom).map(({ left, notes }) => {
+  return markerGroups(notes, zoom, drafts).map(({ left, notes }) => {
     const first = notes[0],
-      count = notes.length;
+      count = notes.length,
+      draft = notes.some((n) => n.draft);
     const label =
-      count > 1 ? count + " review notes" : "Feedback: " + first.text;
+      count > 1
+        ? count + " review notes" + (draft ? " including drafts" : "")
+        : (draft ? "Draft: " : "Feedback: ") + first.text;
     const open = anchor?.dataset.noteId === first.id && count > 1;
     return (
       <span
@@ -137,6 +142,7 @@ export const ReviewMarkers = memo(function ReviewMarkers({
       >
         <button
           className="review-marker"
+          data-draft={draft || undefined}
           style={{ left: 144 + left }}
           data-note-id={first.id}
           title={label}
@@ -163,7 +169,8 @@ export const ReviewMarkers = memo(function ReviewMarkers({
                   onJump.current?.(note.id);
                 }}
               >
-                {stamp(note.current.time)} · {note.text}
+                {stamp(note.current.time)} · {note.draft && "Draft · "}
+                {note.text}
               </button>
             ))}
           </Menu>

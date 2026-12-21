@@ -9,7 +9,11 @@ import {
   reviewRow,
   reviewRows,
 } from "../apps/desktop/renderer/review-state";
-import { passNotes } from "../apps/desktop/renderer/review-pass";
+import {
+  liveTranscript,
+  mergePassNotes,
+  passNotes,
+} from "../apps/desktop/renderer/review-pass";
 import { ReviewFrames } from "../apps/desktop/review-capture";
 import { applyReview } from "../packages/project-core/review";
 import { createProject } from "../packages/project-core/index";
@@ -299,4 +303,95 @@ test("speech onset and the last word survive Whisper padding", () => {
   assert.equal(result[0].start, 450000);
   assert.equal(result.map((w) => w.text).join(" "), "Make it much smaller.");
   assert.deepEqual(reviewTiming(raw, { ...speech, activity: [] }), []);
+});
+
+test("live ink stays on the held frame across recognition batches and resumes on the next pin", () => {
+  const point = { x: 0.3, y: 0.4 };
+  const hold = {
+    seconds: 1,
+    time: 400000,
+    id: "frame",
+    point,
+    until: Infinity,
+  };
+  const samples = [
+    { seconds: 0, time: 0 },
+    { seconds: 1, time: 400000 },
+    { seconds: 5, time: 1200000 },
+  ];
+  const first = liveTranscript(
+    [
+      { text: "Move", start: 0.8, end: 1.1 },
+      { text: "this.", start: 1.2, end: 2 },
+    ],
+    samples,
+    [hold],
+    2.8,
+  );
+  assert.deepEqual(first.pending, [hold]);
+  const marks = [
+    {
+      id: "stroke",
+      tool: "pen" as const,
+      colour: "#ed756b",
+      width: 4,
+      points: [point],
+    },
+  ];
+  const draft = mergePassNotes(
+    [{ time: hold.time, id: hold.id, marks, text: "Title:" }],
+    first.notes,
+  );
+  assert.equal(draft.length, 1);
+  assert.equal(draft[0].text, "Title: Move this.");
+  hold.until = 4.8;
+  const pin = { seconds: 5.1, time: 1250000, id: "next", point };
+  const second = liveTranscript(
+    [
+      { text: "Higher.", start: 3.5, end: 4.1 },
+      { text: "Shrink.", start: 5.2, end: 5.7 },
+    ],
+    samples,
+    [...first.pending, pin],
+    6,
+  );
+  assert.deepEqual(second.pending, []);
+  const notes = mergePassNotes(draft, second.notes);
+  assert.deepEqual(
+    notes.map((n) => [n.time, n.text]),
+    [
+      [400000, "Title: Move this. Higher."],
+      [1250000, "Shrink."],
+    ],
+  );
+  assert.deepEqual(notes[0].marks, marks);
+});
+
+test("late transcription preserves typed edits and cannot restore undone marks", () => {
+  const pin = { seconds: 0, time: 10, id: "pin", point: { x: 0.5, y: 0.1 } };
+  const empty = { id: pin.id, time: 10, text: "", marks: [] };
+  const undone = mergePassNotes([empty], [empty]);
+  assert.deepEqual(undone, []);
+  const { notes } = liveTranscript(
+    [{ start: 0.1, end: 0.8, text: "Smaller" }],
+    [pin],
+    [pin],
+    1,
+  );
+  assert.deepEqual(mergePassNotes(undone, notes), [
+    { id: "pin", time: 10, text: "Smaller" },
+  ]);
+  assert.equal(
+    mergePassNotes([{ ...empty, text: "Keep" }], [empty])[0].text,
+    "Keep",
+  );
+});
+
+test("draft dots share the saved ruler lane, group at frame zero and clear independently", () => {
+  const draft = { time: 0, text: "" };
+  const group = markerGroups([note({ current: { time: 0 } })], 50, [draft])[0];
+  assert.equal(group.left, 12);
+  assert.equal(group.notes.filter((n) => n.draft).length, 1);
+  assert.equal(markerGroups([], 50, [draft])[0].left, 6);
+  assert.equal(markerGroups([], 50, []).length, 0);
 });

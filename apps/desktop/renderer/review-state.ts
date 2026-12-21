@@ -66,10 +66,23 @@ export function reviewRows(notes: ReviewNote[], agents: Worker[]) {
     .sort((a, b) => a.note.current.time - b.note.current.time);
 }
 
-export function markerGroups(notes: ReviewNote[], zoom: number) {
-  const groups: { left: number; notes: ReviewNote[] }[] = [];
-  const active = notes.filter(
+type Marker = Pick<ReviewNote, "id" | "text" | "current"> & { draft?: boolean };
+export function markerGroups(
+  notes: ReviewNote[],
+  zoom: number,
+  drafts: { time: number; text: string }[] = [],
+) {
+  const groups: { left: number; notes: Marker[] }[] = [];
+  const active: Marker[] = notes.filter(
     (n) => !reviewDone(n) && n.current.issue !== "target-missing",
+  );
+  drafts.forEach((n, i) =>
+    active.push({
+      id: "draft:" + i,
+      text: n.text || "Add a description",
+      current: { time: n.time },
+      draft: true,
+    }),
   );
   for (const note of active.sort((a, b) => a.current.time - b.current.time)) {
     const left = (note.current.time * zoom) / 1e6;
