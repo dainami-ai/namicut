@@ -144,6 +144,15 @@ test("saved senders: Save needs a passing test of these exact settings; keys are
   await store.save({ ...s, name: "Renamed", apps: ["youtube", "x"] });
   assert.equal((await store.get("renamed")).apps.length, 2, "renaming or changing apps needs no new test");
   await assert.rejects(store.save({ ...s, url: good.url.replace("publish", "other") }), /Send a test first/, "a new address needs a new test");
+  const sender = await store.get("s1");
+  const original = await store.destination(sender);
+  assert.notEqual((await store.destination({ ...sender, url: sender.url + "?new" })).version, original.version);
+  assert.equal((await store.test(s, "new-key")).ok, true);
+  await store.save(s, "new-key");
+  const updated = await store.destination(sender);
+  assert.notEqual(updated.version, original.version);
+  assert.equal(original.key(), "very-secret");
+  assert.equal(updated.key(), "new-key");
   const offline: Vault = { ...vault, available: () => false };
   // No keychain: the test may pass, but Save refuses in plain words and nothing is written.
   const offDir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-s2-"));

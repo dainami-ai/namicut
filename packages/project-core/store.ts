@@ -12,7 +12,8 @@ import { readDraft } from "./project-home";
 import { isEmptyDraft, readTrashed } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
-import { publishState } from "./posts";
+import { deriveStage, shownStage } from "./home-types";
+import { hasMedia, postFacts, readTimelineEdited } from "./project-stage";
 import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
@@ -53,6 +54,17 @@ export async function confined(root: string, file: string) {
   if (f !== r && !f.startsWith(r + path.sep))
     throw new Error("Path is outside the selected workspace");
   return f;
+}
+
+/** Generated project data belongs in the project's own cache directory. */
+export async function projectCacheDirectory(directory: string, create = false) {
+  const cache = path.join(await fs.realpath(directory), ".cache");
+  if (create) await fs.mkdir(cache).catch((e: NodeJS.ErrnoException) => { if (e.code !== "EEXIST") throw e; });
+  const info = await fs.lstat(cache).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  });
+  return info?.isDirectory() && (await fs.realpath(cache)) === cache ? cache : null;
 }
 /**
  * Like `confined`, for an export snapshot folder: a big source file on another drive (a cloud folder) is pointed to by a
@@ -835,20 +847,31 @@ export class ProjectStore {
           throw new Error("Project identity differs from its registry");
         const draft = await readDraft(dir);
         const delivery = await readDelivery(dir);
-        // Scheduled/Posted come from post records; a broken posts file never hides the project.
-        const publish = await readPosts(dir).then((f) => publishState(f.posts)).catch(() => ({ state: null, apps: [] }));
-        const hasPreview =
+        // Post records move the stage to Posted; a broken posts file never hides the project.
+        const posts = await readPosts(dir).then((f) => postFacts(f.posts)).catch(() => ({ posted: false, scheduledAt: undefined }));
+        // The stage moves on its own unless someone picked one (stageOverride). An export means it was edited too
+        // (projects from before the change list have no edits to read).
+        const autoStage = deriveStage({
+          media: hasMedia(p), edited: delivery.exports.length > 0 || await readTimelineEdited(dir), final: !!delivery.finalExportId,
+          scheduled: !!posts.scheduledAt, posted: posts.posted,
+        });
+        // The picked Post cover is the project's picture; its path doubles as the picture's version.
+        const picture: string | undefined = draft.pack?.covers?.find((c: { picked?: boolean }) => c.picked)?.path;
+        const hasPreview = !!picture ||
           delivery.exports.some((r) => !r.kind || r.kind === "video") ||
           p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
         const recordingByAsset = new Map((p as Project).takes.flatMap(t =>
           t.assetIds.map(id => [id, t.sceneId || t.id] as const)));
         return {
           hasPreview,
+          // What the card shows when it has no picture yet.
+          kind: (p.takes.length ? "record" : p.assets.length ? "import" : "page") as "record" | "import" | "page",
           exportCount: delivery.exports.length,
           hasFinal: !!delivery.finalExportId,
           id,
           name: p.name,
           updatedAt: p.updatedAt,
+          picture,
           directory: dir,
           relative,
           clips: new Set((p as Project).clips.map(c => {
@@ -858,9 +881,11 @@ export class ProjectStore {
           scenes: p.scenes?.length || 0,
           takes: p.takes.length,
           sources: p.assets.length,
-          stage: draft.stage,
+          stage: shownStage(draft, autoStage),
+          autoStage,
+          stageSetBy: draft.stageOverride ? draft.stageSetBy ?? "user" : undefined,
+          scheduledAt: posts.scheduledAt,
           archivedFrom: draft.archivedFrom,
-          publish,
           // A user draft that is still empty: kept out of Home, the sidebar and search.
           draft: await isEmptyDraft(dir, p),
         };
@@ -880,26 +905,6 @@ export class ProjectStore {
       }
     });
     return rows.filter(row => row !== undefined).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  }
-  /** Start the first Home card's video read while Home renders. Leave caching to the filesystem. */
-  async warmHomeCover(rows: Awaited<ReturnType<ProjectStore["list"]>>) {
-    const row = rows.find(r => !r.draft && r.stage !== "Archived");
-    if (!row?.hasPreview || row.exportCount || row.unavailable) return 0;
-    const dir = await confined(this.ws.root, row.directory);
-    const manifest = await confined(dir, path.join(dir, "project.nami.json"));
-    const project: Project = JSON.parse(await fs.readFile(manifest, "utf8"));
-    validate(project);
-    if (project.id !== row.id) return 0;
-    const asset = project.assets.find(a => a.kind === "video" || a.kind === "image");
-    if (asset?.kind !== "video" || asset.linked || !/\.mp4$/i.test(asset.path)) return 0;
-    const file = await resolveAssetFile(dir, asset);
-    if (!(await fs.stat(file)).isFile()) return 0;
-    const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      return (await handle.read(Buffer.alloc(64 * 1024))).bytesRead;
-    } finally {
-      await handle.close();
-    }
   }
   /** Only the list preference changes. Reading a healthy project always takes precedence. */
   async setUnavailableDismissed(root: string, id: string, relative: string, dismiss: boolean) {
@@ -938,7 +943,7 @@ export class ProjectStore {
     this.ws.trim(this.keep);
     this.ws.onChange();
   }
-  async create(name: string, parent?: string) {
+  async create(name: string) {
     const session = await this.ws.exclusive(async () => {
       const root = this.ws.root;
       if (!root) throw new Error("Choose a workspace folder first");
@@ -946,23 +951,6 @@ export class ProjectStore {
         recursive: true,
       });
       await confined(root, path.join(root, "NamiCut Projects"));
-      if (parent) {
-        const selected = await confined(root, parent);
-        if (
-          selected === path.join(root, ".nami-editor") ||
-          selected.startsWith(
-            path.join(root, ".nami-editor") + path.sep,
-          ) ||
-          (await this.list()).some(
-            (p) =>
-              selected === p.directory ||
-              selected.startsWith(p.directory + path.sep),
-          )
-        )
-          throw new Error(
-            "Choose a content folder outside existing NamiCut projects and workspace metadata",
-          );
-      }
       const p = createProject(name);
       // New projects use computed layouts (Screen + camera by default).
       p.layoutStyle = { auto: true };
@@ -972,13 +960,7 @@ export class ProjectStore {
           .replace(/[^a-zA-Z0-9_-]+/g, "-")
           .replace(/^-|-$/g, "")
           .slice(0, 60) || "video";
-      const base = parent
-        ? await confined(root, parent)
-        : path.join(root, "NamiCut Projects");
-      const d = path.join(
-        base,
-        parent ? "NamiCut Project" : `${slug}--${p.id.slice(0, 8)}`,
-      );
+      const d = path.join(root, "NamiCut Projects", `${slug}--${p.id.slice(0, 8)}`);
       await fs.mkdir(d); // Never merge into an existing folder.
       await confined(root, d);
       await fs.mkdir(path.join(d, "media"), { recursive: true });

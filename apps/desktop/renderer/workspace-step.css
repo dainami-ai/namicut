@@ -1,0 +1,55 @@
+/* First launch: one centred card on the app background, above everything. */
+.workspace-step {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: var(--gray-2);
+  -webkit-app-region: drag;
+}
+.workspace-step-card {
+  width: max-content;
+  min-width: 360px;
+  box-sizing: border-box;
+  padding: 36px 40px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--gray-5);
+  border: 1px solid var(--white-a8);
+  border-radius: 16px;
+  box-shadow: 0 24px 80px var(--black-a53);
+  -webkit-app-region: no-drag;
+}
+.workspace-step-mark { width: 44px; height: 44px; }
+.workspace-step-card h1 {
+  margin: 14px 0 24px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+}
+.workspace-step-row { display: flex; align-items: center; gap: 8px; }
+.workspace-step-row input,
+.workspace-step-row button,
+.workspace-step-foot button {
+  box-sizing: border-box;
+  height: 36px;
+  font-size: 12px;
+}
+.workspace-step-row input {
+  width: 300px;
+  padding: 0 12px;
+  background: var(--gray-3);
+  border: 1px solid var(--gray-12);
+  border-radius: 7px;
+  color: var(--gray-28);
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  text-overflow: ellipsis;
+  outline: 0;
+}
+.workspace-step-row button,
+.workspace-step-foot button { padding: 0 16px; }
+.workspace-step-foot { display: flex; justify-content: flex-end; width: 100%; margin-top: 24px; }

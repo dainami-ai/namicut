@@ -73,13 +73,6 @@ button.page-details-toggle.is-open {
   border-color: color-mix(in srgb, var(--accent) 44%, transparent);
   color: var(--white);
 }
-.page-stage-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--coral);
-  flex: none;
-}
 .page-details-toggle-stage {
   max-width: 84px;
   overflow: hidden;

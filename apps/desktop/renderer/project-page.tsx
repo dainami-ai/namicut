@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Project } from "../../../packages/project-core/index";
-import { STAGES, type PublishDraft } from "../../../packages/project-core/home-types";
+import { WORK_STAGES, type PublishDraft } from "../../../packages/project-core/home-types";
+import { StageDot } from "./home-stage";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
 import { mapSourceRangeToTimeline } from "../../../packages/project-core/parts-timeline";
 import { PageEditor, PageNotices, usePopup, type PageDoc, type MenuItem, type PageMatchView } from "./page-blocks";
@@ -88,10 +89,12 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
 }
 
 /** Overview → Page: the free-form page on the left, the Details card on the right (or slide-over drawer when narrow). */
-export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt, onEdit, beside }: {
+export function ProjectPage({ project, doc, draft, stage, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt, onEdit, beside }: {
   project: Project;
   doc: PageDoc;
   draft: PublishDraft;
+  /** The stage Home shows (picked, or the automatic one). */
+  stage?: string;
   stageDisabled: boolean;
   onStage: (stage: string) => void;
   busy: boolean;
@@ -315,8 +318,8 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
         <div className="page-details-stage">
           <dt>Stage</dt>
           <dd>
-            <select aria-label="Stage" value={draft.stage} disabled={stageDisabled} onChange={(e) => onStage(e.target.value)}>
-              {STAGES.map((s) => <option key={s}>{s}</option>)}
+            <select aria-label="Stage" value={draft.stageOverride ?? "Auto"} disabled={stageDisabled} onChange={(e) => onStage(e.target.value)}>
+              {["Auto", ...WORK_STAGES].map((s) => <option key={s}>{s}</option>)}
             </select>
           </dd>
         </div>
@@ -390,8 +393,8 @@ export function ProjectPage({ project, doc, draft, stageDisabled, onStage, busy,
                 else setWideDetailsHidden(false);
               }}
             >
-              <span className="page-stage-dot" aria-hidden="true" />
-              <span className="page-details-toggle-stage">{draft.stage}</span>
+              <StageDot stage={stage} />
+              <span className="page-details-toggle-stage">{stage ?? "Planning"}</span>
               <span className="page-details-toggle-sep" aria-hidden="true">·</span>
               <span>Materials</span>
               <PanelIcon />

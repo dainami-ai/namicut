@@ -1,0 +1,21 @@
+/* Stage dots (8 px) and the stage chip: dot + name. */
+.stage-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--stage-planning); }
+.stage-dot.recording { background: var(--stage-recording); }
+.stage-dot.editing { background: var(--stage-editing); }
+.stage-dot.ready { background: var(--stage-ready); }
+.stage-dot.posted { background: var(--stage-posted); }
+.home-stage-badge { align-items: center; gap: 6px; box-sizing: border-box; }
+.home-project-cover .home-stage-badge { height: 22px; padding: 0 8px 0 7px; font-size: 11px; color: var(--gray-26); }
+/* Change stage ▸ and its submenu: dots sit in the 16 px icon column. */
+.stage-menu-item { display: block; }
+.stage-menu-item > button { padding-right: 32px; position: relative; }
+.stage-menu-arrow { position: absolute; right: 11px; top: 50%; margin-top: -6px; color: var(--gray-22); }
+.stage-submenu { z-index: 410; }
+.stage-submenu button { justify-content: flex-start; }
+.stage-submenu button > .home-pick-check { margin-left: auto; padding-left: 16px; box-sizing: content-box; }
+.stage-submenu .stage-dot { margin: 0 4px; }
+.stage-auto-icon { flex: none; width: 16px; }
+/* Stage ▾ filter: the picked stage's dot on the button, a dot column in the menu. */
+.home-pick > .stage-dot { margin-right: 8px; }
+.home-pick-menu button > .home-pick-dot { display: inline-flex; flex: none; justify-content: center; width: 16px; margin-right: -8px; }
+.home-pick-menu button > .home-pick-dot + span { flex: 1; }

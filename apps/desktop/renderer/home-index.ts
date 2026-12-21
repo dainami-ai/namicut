@@ -6,16 +6,14 @@ const key = "nami.home.cards.v1";
 const limit = 512 * 1024;
 
 function summary(row: ProjectRow): ProjectRow {
-  const { id, name, updatedAt, stage, clips, materials, exportCount, hasFinal, publish } = row;
+  const { id, name, updatedAt, stage, hasPreview, kind, stageSetBy, scheduledAt } = row;
   if (typeof id !== "string" || !/^[a-zA-Z0-9-]+$/.test(id) || typeof name !== "string" ||
-      typeof updatedAt !== "string" || typeof stage !== "string" ||
-      ![clips, materials, exportCount].every(Number.isSafeInteger)) throw Error("Invalid Home card");
+      typeof updatedAt !== "string" || typeof stage !== "string") throw Error("Invalid Home card");
   return {
-    id, name, updatedAt, stage, clips, materials, exportCount, hasFinal: !!hasFinal,
-    publish: publish && {
-      state: publish.state === "Posted" || publish.state === "Scheduled" ? publish.state : null,
-      apps: publish.apps.map(({ app, live }) => ({ app: String(app), live: !!live })),
-    },
+    id, name, updatedAt, stage, hasPreview: !!hasPreview,
+    kind: kind === "import" || kind === "page" ? kind : "record",
+    ...(stageSetBy === "user" || stageSetBy === "agent" ? { stageSetBy } : {}),
+    ...(typeof scheduledAt === "string" ? { scheduledAt } : {}),
   };
 }
 

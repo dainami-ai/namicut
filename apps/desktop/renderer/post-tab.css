@@ -1,0 +1,202 @@
+/* The Post tab and Settings → Posting. Tokens only; every button, select and menu hugs its content. */
+
+/* ---------- Layout: a fixed 360 px video column and the pack, sharing their top edge ---------- */
+.flat-page > .post-tab { max-width: none; min-height: 100%; display: flex; flex-direction: column; }
+/* The send box's strip is stuck to the very bottom and carries its own 16 px under the box, so the page has no bottom padding here. */
+.flat-page:has(> .post-tab), .app.narrow .flat-page:has(> .post-tab) { padding-bottom: 0; }
+.post-tab { --post-surface: var(--gray-8); }
+.post-grid { display: grid; grid-template-columns: 360px minmax(380px, 670px); gap: 0 32px; width: max-content; max-width: 100%; margin: 0 auto; align-items: start;
+  /* The send bar is the last row: it sits at the bottom of the window on a short page, and sticks there on a long one. */
+  flex: 1 1 auto; grid-template-rows: 1fr auto; }
+.post-left { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; }
+.post-right { min-width: 0; }
+.post-sec { margin-top: 28px; }
+.post-right > .post-sec:first-child { margin-top: 0; }
+.post-sec h3 { margin: 0 0 12px; height: 18px; line-height: 18px; font-size: 13px; font-weight: 600; color: var(--gray-28); }
+/* A heading with a ⋯ menu at its right end: the row keeps the heading's own height, the button sits on its line. */
+.post-sec-head { display: flex; align-items: center; justify-content: space-between; height: 18px; margin-bottom: 12px; }
+.post-sec-head h3 { margin: 0; }
+.post-sec-head .post-icon-button { width: 28px; height: 28px; }
+
+/* Narrow windows: the pack goes under the video. */
+@container (max-width: 780px) {
+  .post-grid { grid-template-columns: minmax(0, 670px); width: auto; }
+  .post-left { position: static; margin-bottom: 28px; }
+}
+
+/* ---------- Shared controls ---------- */
+.post-tab button, .post-settings button { min-height: 0; }
+.post-button { height: 34px; padding: 0 14px; gap: 8px; box-sizing: border-box; border: 1px solid var(--gray-12); background: var(--gray-8); border-radius: 7px; font-size: 12px; color: var(--gray-28); flex: none; width: max-content; }
+.post-button:hover:not(:disabled) { background: var(--gray-11); }
+.post-button.home-primary { padding: 0 16px; }
+.post-icon-button { width: 34px; height: 34px; padding: 0; box-sizing: border-box; border: 1px solid var(--gray-12); background: var(--gray-8); border-radius: 7px; flex: none; color: var(--gray-26); }
+.post-icon-button:hover:not(:disabled) { background: var(--gray-11); }
+.post-text-button { height: 28px; padding: 0 6px; gap: 8px; border: 0; background: transparent; color: var(--gray-23); font-size: 12px; width: max-content; }
+.post-text-button:hover:not(:disabled) { background: var(--white-a5); color: var(--gray-28); }
+/* Select look: 12 px chevron 11 px from the right, 32 px right padding. */
+.post-select { position: relative; height: 34px; padding: 0 32px 0 12px; gap: 8px; box-sizing: border-box; background: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 7px; color: var(--gray-28); font-size: 12px; width: max-content; flex: none; }
+.post-select:hover:not(:disabled) { background: var(--gray-8); color: var(--gray-28); }
+.post-select.warn { border-color: var(--accent); }
+.post-chev { position: absolute; right: 11px; top: 50%; width: 12px; height: 12px; margin-top: -6px; color: var(--gray-22); }
+.post-select-native { width: max-content; height: 34px; margin: 0; background-color: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 7px; color: var(--gray-28); font-size: 12px; }
+.post-field { box-sizing: border-box; height: 34px; margin: 0; padding: 0 12px; background: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 7px; color: var(--gray-28); font: inherit; font-size: 12.5px; outline: 0; }
+.post-field:focus { border-color: var(--gray-20); outline: 0; }
+textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize: none; display: block; width: 100%; }
+.post-muted { color: var(--gray-20); font-variant-numeric: tabular-nums; }
+.post-letter { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; border-radius: 5px; background: var(--gray-12); color: var(--gray-27); font-size: 11px; font-weight: 650; }
+.post-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; box-sizing: border-box; border: 1px solid var(--white-a10); border-radius: 5px; color: var(--gray-22); font-size: 11px; flex: none; }
+
+/* Switch: 30 × 18 track in a 24 px tall target. */
+.post-switch { position: relative; flex: none; box-sizing: border-box; width: 30px; height: 24px; padding: 0; border: 0; border-radius: 9px; background: transparent; }
+.post-switch:hover:not(:disabled) { background: transparent; }
+.post-switch::before { content: ""; position: absolute; left: 0; top: 3px; width: 30px; height: 18px; border-radius: 9px; background: var(--gray-12); }
+.post-switch::after { content: ""; position: absolute; left: 2px; top: 5px; width: 14px; height: 14px; border-radius: 50%; background: var(--gray-26); transition: transform .15s; }
+.post-switch.on::before { background: var(--accent); }
+.post-switch.on::after { transform: translateX(12px); background: var(--white); }
+
+/* Menus: as wide as the longest row, 30 px rows. */
+.post-menu-wrap { position: relative; flex: none; }
+.post-menu { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; width: max-content; min-width: 100%; box-sizing: border-box; padding: 4px; background: var(--gray-7); border: 1px solid var(--gray-12); border-radius: 9px; box-shadow: 0 14px 40px var(--black-a60); }
+.post-menu.up { top: auto; bottom: calc(100% + 6px); }
+.post-menu.right { left: auto; right: 0; }
+.post-menu button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; height: 30px; padding: 0 14px 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--gray-26); font-size: 12.5px; text-align: left; white-space: nowrap; }
+.post-menu button:hover:not(:disabled), .post-menu button:focus-visible { background: var(--white-a7); color: var(--gray-29); outline: none; }
+.post-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--white-a8); }
+.post-menu .pack-pic, .post-menu .pub-logo, .post-menu .pub-icon { width: 18px; height: 18px; border-radius: 5px; }
+.post-check { display: inline-flex; justify-content: center; width: 14px; flex: none; color: var(--gray-27); }
+
+/* ---------- Left column ---------- */
+.post-stage { position: relative; background: var(--post-surface); border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
+/* A 1 px edge (the cards' border) drawn over the picture, so a dark video still shows where the stage ends. */
+.post-stage::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--white-a8); border-radius: 10px; pointer-events: none; }
+.post-stage video { display: block; object-fit: contain; max-width: none; cursor: pointer; }
+.post-stage-empty { color: var(--gray-18); }
+
+.post-export-row { display: flex; align-items: center; gap: 8px; }
+/* One row per export; check, name, size, length and date line up in columns. */
+.post-export-menu { display: grid; grid-template-columns: 12px repeat(4, max-content); column-gap: 18px; }
+.post-menu .post-export-option { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 0 14px 0 8px; }
+.post-export-menu hr { grid-column: 1 / -1; }
+.post-export-check { display: inline-flex; justify-content: center; color: var(--gray-27); }
+.post-export-option > span:nth-child(n + 3) { text-align: right; }
+
+/* Up to 3 covers on one row, never wider than the 360 px column (tile sizes: coverTile). */
+.post-covers { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 12px; }
+.post-cover { position: relative; flex: none; border-radius: 8px; background: var(--post-surface); }
+.post-cover-pick { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 8px; background: transparent; overflow: hidden; display: block; }
+.post-cover-pick:hover:not(:disabled) { background: transparent; }
+.post-cover img { width: 100%; height: 100%; display: block; object-fit: contain; }
+/* The picked ring is drawn inside the tile, so the first tile's left edge is the column's. */
+.post-cover::after { content: ""; position: absolute; inset: 0; border: 2px solid transparent; border-radius: 8px; pointer-events: none; }
+.post-cover.on::after { border-color: var(--accent); }
+.post-cover:not(.on):hover::after { border-color: var(--white-a20); }
+.post-cover .post-letter { position: absolute; left: 5px; top: 5px; background: var(--black-a60); pointer-events: none; }
+.post-cover.on .post-letter { background: var(--accent); color: var(--gray-2); }
+.post-cover-x { position: absolute; right: 5px; top: 5px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: var(--black-a60); color: var(--gray-28); opacity: 0; }
+.post-cover:hover .post-cover-x, .post-cover-x:focus-visible { opacity: 1; }
+.post-cover-x:hover:not(:disabled) { background: var(--black-a80); }
+.post-cover-add { padding: 0; box-sizing: border-box; display: grid; place-items: center; border: 1px dashed var(--white-a14); border-radius: 8px; background: transparent; color: var(--gray-22); }
+.post-cover-add:hover:not(:disabled) { background: var(--white-a5); color: var(--gray-28); }
+
+/* ---------- Right column ---------- */
+.post-title { display: flex; align-items: center; gap: 10px; height: 34px; }
+.post-title + .post-title { margin-top: 8px; }
+.post-title-field { position: relative; flex: 1; min-width: 0; max-width: 640px; }
+.post-title-field .post-field { width: 100%; padding-right: 34px; }
+.post-title-x { position: absolute; right: 7px; top: 7px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--gray-21); opacity: 0; }
+.post-title:hover .post-title-x, .post-title-x:focus-visible { opacity: 1; }
+.post-title-x:hover:not(:disabled) { background: var(--white-a7); color: var(--gray-28); }
+.post-add-title { margin-top: 8px; padding: 0 8px 0 3px; }
+
+.post-acc { border: 1px solid var(--white-a8); border-radius: 10px; overflow: hidden; }
+.post-acc-row + .post-acc-row { border-top: 1px solid var(--white-a6); }
+.post-acc-head { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 12px 0 14px; cursor: pointer; outline: 0; }
+.post-acc-head:hover { background: var(--white-a3); }
+.post-acc-head:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.post-acc-name { font-size: 12.5px; font-weight: 550; color: var(--gray-28); white-space: nowrap; flex: none; }
+.post-acc-preview { flex: 1; min-width: 0; font-size: 12px; color: var(--gray-20); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.post-acc-chev { width: 12px; height: 12px; flex: none; color: var(--gray-21); transition: transform .15s; }
+.post-acc-row.open .post-acc-chev { transform: rotate(180deg); }
+.post-acc-row.off .post-acc-name, .post-acc-row.off .pack-pic { opacity: .45; }
+.post-acc-head .pack-badge { flex: none; }
+.post-acc-body { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px; align-items: start; padding: 4px 14px 16px 56px; }
+.post-acc-label { font-size: 12px; color: var(--gray-22); height: 34px; line-height: 34px; white-space: nowrap; }
+.post-acc-body .post-field { width: 100%; }
+.post-acc-body > div { display: flex; align-items: center; min-height: 34px; }
+.post-acc-text { flex-direction: column; align-items: stretch !important; gap: 4px; }
+.post-count { align-self: flex-end; font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.post-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 34px; padding: 3px; gap: 2px; background: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 8px; width: max-content; }
+.post-seg > button { height: 26px; padding: 0 10px; border: 0; border-radius: 5px; background: transparent; color: var(--gray-21); font-size: 12px; }
+.post-seg > button:hover:not(:disabled) { color: var(--gray-28); background: var(--white-a5); }
+.post-seg > button.on { background: var(--gray-12); color: var(--gray-29); }
+.post-remove-app { margin-left: -6px; }
+.post-row-actions { gap: 4px; margin-left: -6px; }
+.post-row-actions .post-remove-app { margin-left: 0; }
+.post-add-app { margin-top: 10px; width: max-content; }
+.post-acc + .post-add-app { margin-top: 10px; }
+
+/* Notes: one row to start, grows with its text (the page scrolls, not the box, so a line's menu is never cut off). */
+.post-notes { min-height: 46px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--gray-12); border-radius: 7px; background: var(--gray-5); cursor: text; }
+.post-notes:focus-within { border-color: var(--gray-20); }
+/* A text field, not a page: one ⋮⋮ handle (options, drag) inside the box at the end of the line; Enter adds a line. */
+.post-notes .page-gutter { left: auto; right: 0; z-index: 1; }
+.post-notes .page-handle-add { display: none; }
+.post-notes .page-body { padding-right: 28px; }
+/* Notes is the last section, by the right edge: a line's menu opens up and to the left of its handle. */
+.post-notes .page-block-menu { top: auto; bottom: calc(100% + 4px); left: auto; right: 0; }
+.post-notes .page-turn-into { left: auto; right: calc(100% + 6px); }
+/* With text, no empty "+ Add a block" row under it: Enter at the end adds a line, / opens the block menu. */
+.post-notes:not(.empty) .page-add-end { display: none; }
+/* Empty: the start button is the field's placeholder word. */
+.post-notes.empty .page-add-end { opacity: 1; display: block; width: 100%; height: 28px; margin: 0; padding: 0; text-align: left; font-size: 12.5px; line-height: 28px; color: var(--gray-19); cursor: text; }
+.post-notes.empty .page-add-end:hover { color: var(--gray-19); background: transparent; }
+
+/* ---------- Send box: bottom right, hugging its controls ---------- */
+/* The last grid row is a page-coloured strip stuck to the bottom, so scrolled content never shows beside or under the box. */
+.post-sendbar { position: sticky; bottom: 0; z-index: 5; grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: 16px; padding: 12px 0 16px; background: var(--gray-5); }
+.post-send-box { display: flex; align-items: center; gap: 8px; height: 56px; box-sizing: border-box; padding: 0 10px; background: var(--gray-6); border: 1px solid var(--white-a8); border-radius: 12px; }
+.post-go { min-width: 88px; justify-content: center; }
+
+/* Schedule popover: a month and a time. */
+.post-pop { padding: 14px; background: var(--gray-7); border: 1px solid var(--gray-12); border-radius: 10px; box-shadow: 0 14px 40px var(--black-a60); width: max-content; }
+.post-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 24px; margin-bottom: 8px; font-size: 12.5px; font-weight: 600; color: var(--gray-28); }
+.post-pop-nav { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--gray-22); border-radius: 6px; }
+.post-pop-nav:hover:not(:disabled) { background: var(--white-a7); }
+.post-cal { display: grid; grid-template-columns: repeat(7, 30px); gap: 2px; margin-bottom: 12px; font-size: 11.5px; text-align: center; }
+.post-cal span { height: 22px; line-height: 22px; color: var(--gray-20); }
+.post-cal button { height: 28px; padding: 0; border: 0; background: transparent; color: var(--gray-26); border-radius: 6px; font-size: 11.5px; }
+.post-cal button:hover:not(:disabled) { background: var(--white-a7); color: var(--gray-29); }
+.post-cal button.on { background: var(--accent); color: var(--gray-2); font-weight: 650; }
+.post-cal button:disabled { color: var(--gray-16); opacity: 1; }
+.post-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.post-time { width: 64px; height: 32px; padding: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.post-time[aria-invalid="true"] { border-color: var(--accent); }
+.post-pop-foot .post-button { height: 32px; }
+
+/* ---------- Settings → Posting ---------- */
+.post-settings h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.post-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin-top: 10px; font-size: 12.5px; color: var(--gray-26); }
+.post-settings-label { display: block; margin: 18px 0 8px; height: 16px; line-height: 16px; font-size: 11px; color: var(--gray-20); font-weight: 500; }
+.post-settings-rows { border: 1px solid var(--white-a8); border-radius: 10px; overflow: hidden; }
+.post-settings-r { display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 12px 0 14px; }
+.post-settings-r + .post-settings-r { border-top: 1px solid var(--white-a6); }
+.post-settings-r .pack-pic, .post-settings-r .pub-logo, .post-settings-r .pub-icon { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+.post-settings-name { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 550; color: var(--gray-28); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.post-settings-conn { flex: none; font-size: 11.5px; color: var(--gray-20); white-space: nowrap; }
+.post-settings .post-settings-edit { height: 30px; padding: 0 12px; border: 1px solid var(--gray-12); background: var(--gray-8); border-radius: 7px; font-size: 12px; }
+.post-settings-add { position: relative; margin-top: 10px; width: max-content; }
+.post-settings .post-settings-add > button { position: relative; height: 30px; padding: 0 32px 0 10px; gap: 8px; border: 1px solid var(--gray-12); background: var(--gray-8); border-radius: 7px; font-size: 12px; color: var(--gray-28); }
+.post-settings .post-settings-add > button:hover:not(:disabled) { background: var(--gray-11); }
+.post-settings-chev { position: absolute; right: 11px; top: 50%; margin-top: -6px; color: var(--gray-22); }
+
+/* ---------- Layers on <body> (layer.tsx): dialogs over the whole window, menus above everything (Settings is 11000) ---------- */
+.modal-backdrop.layer-scrim { z-index: 1050; background: var(--black-a53); backdrop-filter: none; color-scheme: dark; color: var(--gray-28); --coral: var(--accent); --muted: var(--gray-22); --line: var(--white-a6); }
+.layer-pop { position: fixed; z-index: 11200; min-width: 0; font-size: 12.5px; color: var(--gray-28); color-scheme: dark; }
+.layer-pop button { min-height: 0; }
+
+/* Delete… confirm */
+.post-confirm { width: 380px; box-sizing: border-box; padding: 20px; background: var(--gray-6); border: 1px solid var(--white-a9); border-radius: 12px; box-shadow: 0 30px 100px var(--black-a67); }
+.post-confirm h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--gray-29); }
+.post-confirm p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--gray-24); }
+.post-confirm footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.post-confirm .post-button, .pack-frame-dialog .post-button { min-height: 0; }

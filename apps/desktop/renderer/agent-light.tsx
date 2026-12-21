@@ -72,10 +72,7 @@ export function AgentLightSetting() {
   return (
     <section className="nami-settings-section">
       <div className="nami-settings-row">
-        <div>
-          <h3>Agent light</h3>
-          <p>Show where each agent is reading and what it just changed, in its own colour</p>
-        </div>
+        <h3>Agent light</h3>
         <button className={`nami-settings-switch ${on ? "on" : ""}`} role="switch" aria-checked={on} aria-label="Agent light" onClick={() => setAgentLight(!on)} />
       </div>
     </section>

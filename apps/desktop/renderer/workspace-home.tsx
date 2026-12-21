@@ -1,17 +1,18 @@
 import React, { useRef, useState } from "react";
-import { STAGES } from "../../../packages/project-core/home-types";
+import { WORK_STAGES, type WorkStage } from "../../../packages/project-core/home-types";
+import type { PageApp } from "../../../packages/project-core/page";
 import { AgentLogo, agentOn, type AgentRow } from "./agents-ui";
-import "./publish-pack.css";
-import { AppIcon } from "./app-logos";
 import { ActionIcon, ProjectMenu, type MenuAnchor } from "./project-menu";
+import { HomePicture, type ProjectKind } from "./home-picture";
+import { HomePick, ViewSwitch, useHomeView } from "./home-toolbar";
+import { HomeBoard } from "./home-board";
+import { ChangeStageItem, StageChip, shortDate } from "./home-stage";
 export type ProjectRow = {
   id: string;
   name: string;
   updatedAt?: string;
   directory?: string;
   stage?: string;
-  clips?: number;
-  materials?: number;
   scenes?: number;
   takes?: number;
   sources?: number;
@@ -19,10 +20,18 @@ export type ProjectRow = {
   relative?: string;
   missingFolder?: boolean;
   hasPreview?: boolean;
-  exportCount?: number;
-  hasFinal?: boolean;
-  /** Derived from post records: Scheduled beats Posted. The stage itself never changes. */
-  publish?: { state: "Scheduled" | "Posted" | null; apps: { app: string; live: boolean }[] };
+  kind?: ProjectKind;
+  /** Set when someone picked the stage (it stays until Auto); absent = the stage moves on its own. */
+  stageSetBy?: "user" | "agent";
+  /** The soonest post still to go out (Ready cards on the Board). */
+  scheduledAt?: string;
+  waiting?: string;
+  waitingApps?: PageApp[];
+  waitingWhen?: string;
+  /** The exact sends the Board can approve. */
+  waitingApprovals?: { reviewId: string; approvalKey: string; when: string | null; destinations: { app: PageApp; label?: string }[] }[];
+  /** The picked Post cover: the project's picture (and its version). */
+  picture?: string;
   /** Why Move to Trash is off right now (recording, exporting or an agent editing). */
   blocked?: string;
 };
@@ -33,7 +42,6 @@ export function WorkspaceHome({
   busy,
   create,
   open,
-  chooseWorkspace, location, chooseLocation, clearLocation,
   rename,
   openFolder,
   send,
@@ -49,8 +57,6 @@ export function WorkspaceHome({
   busy: boolean;
   create: (intent: string) => void;
   open: (id: string) => void;
-  chooseWorkspace: () => void;
-  location: string; chooseLocation: () => void; clearLocation: () => void;
   rename: (id: string, name: string) => Promise<any>;
   openFolder: (id?: string) => void;
   send: (m: string, a?: any) => Promise<any>;
@@ -62,14 +68,36 @@ export function WorkspaceHome({
   clearFolder: () => void;
 }) {
   const [menu, setMenu] = useState<{ project: ProjectRow; anchor: MenuAnchor } | null>(null);
-  const [search, setSearch] = useState(""),
-    [view, setView] = useState("grid"),
-    [sort, setSort] = useState("recent"),
+  const [view, setView] = useHomeView();
+  const [sort, setSort] = useState("recent"),
     [editing, setEditing] = useState(""),
     [name, setName] = useState("");
   const [removed, setRemoved] = useState<ProjectRow[]>([]);
   const lastRemoved = removed[removed.length - 1];
+  /** A stage picked in a menu or by a Board drag; "Auto" hands it back. The list reloads with the result. */
+  async function setProjectStage(id: string, next: WorkStage | "Auto") {
+    await send("projectStage", { id, stage: next });
+    await send("projects");
+  }
+  /** Mark posted: a by-hand post record, so the project moves to Posted with no connection set up. */
+  async function markPosted(id: string) {
+    await send("markPosted", { id });
+    await send("projects");
+  }
+  /** The Board's Approve: approves this project's waiting posts in the Posts queue. */
+  async function approveWaiting(id: string) {
+    const items = projects.find((p) => p.id === id)?.waitingApprovals?.map(({ reviewId, approvalKey }) => ({ reviewId, approvalKey })) ?? [];
+    await send("reviewApprove", { items });
+    await send("projects");
+  }
   const pending = useRef(new Set<string>());
+  // A single click on a title opens the project; a double-click renames it instead.
+  const opening = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const startRename = (p: ProjectRow) => {
+    clearTimeout(opening.current);
+    setName(p.name);
+    setEditing(p.id);
+  };
   async function changeDismissal(project: ProjectRow, undo = false) {
     if (pending.current.has(project.id)) return;
     pending.current.add(project.id);
@@ -85,13 +113,15 @@ export function WorkspaceHome({
       pending.current.delete(project.id);
     }
   }
+  // Archived shows as a list; the Board is for the stages.
+  const board = view === "board" && stage !== "Archived";
+  const shownView = view === "board" && !board ? "grid" : view;
   const rows = projects
     .filter(
       (p) =>
-        p.name.toLowerCase().includes(search.toLowerCase()) &&
         (!folder || stage === "Archived" || folder.projectIds.includes(p.id)) &&
-        // Archived projects only show under the Archived filter.
-        (stage === "All stages" ? p.stage !== "Archived" : stage === "Scheduled" || stage === "Posted" ? p.publish?.state === stage && p.stage !== "Archived" : p.stage === stage),
+        // Archived projects only show under the Archived filter. The Board shows every stage.
+        (stage === "Archived" ? p.stage === "Archived" : p.stage !== "Archived" && (board || stage === "All stages" || p.stage === stage)),
     )
     .sort((a, b) =>
       sort === "name"
@@ -101,23 +131,7 @@ export function WorkspaceHome({
   return (
     <main className="workspace-home">
       <div className="workspace-home-heading">
-        <div>
-          <h1>Your videos</h1>
-          <p className="file-path" title={workspace}>
-            {workspace || "Choose where your projects live."}
-          </p>
-          {location && (
-            <p className="file-path home-location" title={location}>
-              New projects go to {location} · <button onClick={clearLocation}>Use default</button>
-            </p>
-          )}
-        </div>
-        <div className="workspace-home-actions">
-          <button disabled={busy || !workspace} onClick={chooseLocation}>Choose project location…</button>
-          <button disabled={busy} onClick={chooseWorkspace}>
-            {workspace ? "Change workspace" : "Choose workspace"}
-          </button>
-        </div>
+        <h1>Your videos</h1>
       </div>
       <div className="home-start-actions start-cards">
         {([
@@ -143,50 +157,24 @@ export function WorkspaceHome({
           ) : stage === "Archived" ? "Archived" : "Projects"}
           <span className="count-pill">{rows.length}</span>
         </h2>
-        <button disabled={!workspace || busy} onClick={() => openFolder()}>
-          Open folder…
-        </button>
-        <input
-          aria-label="Search projects"
-          placeholder="Search projects…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select
-          aria-label="Filter stage"
+        {!board && <HomePick
+          label="Filter stage"
           value={stage}
-          onChange={(e) => setStage(e.target.value)}
-        >
-          <option>All stages</option>
-          {STAGES.filter((s) => s !== "Archived").map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-          <option>Scheduled</option>
-          <option>Posted</option>
-          <option>Archived</option>
-        </select>
-        <select
-          aria-label="Sort projects"
+          onPick={setStage}
+          shown={stage === "All stages" ? "Stage" : stage}
+          options={[
+            { value: "All stages", label: "All stages" },
+            ...WORK_STAGES.map((s, i) => ({ value: s as string, label: s as string, dot: s, divider: i === 0 })),
+            { value: "Archived", label: "Archived", divider: true },
+          ]}
+        />}
+        <HomePick
+          label="Sort projects"
           value={sort}
-          onChange={(e) => setSort(e.target.value)}
-        >
-          <option value="recent">Recently edited</option>
-          <option value="name">Name</option>
-        </select>
-        <button
-          aria-label="Grid view"
-          className={view === "grid" ? "active" : ""}
-          onClick={() => setView("grid")}
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" /></svg>
-        </button>
-        <button
-          aria-label="List view"
-          className={view === "list" ? "active" : ""}
-          onClick={() => setView("list")}
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>
-        </button>
+          onPick={setSort}
+          options={[{ value: "recent", label: "Recently edited" }, { value: "name", label: "Name" }]}
+        />
+        <ViewSwitch value={shownView} onPick={(v) => { setView(v); if (v === "board" && stage !== "All stages") setStage("All stages"); }} />
       </div>
       {lastRemoved && (
         <div className="home-dismiss-notice" role="status">
@@ -194,11 +182,17 @@ export function WorkspaceHome({
           <button disabled={busy} onClick={() => void changeDismissal(lastRemoved, true)}>Undo</button>
         </div>
       )}
-      <div className={`home-projects ${view}`}>
+      {board ? (
+        <HomeBoard rows={rows} busy={busy} menuId={menu?.project.id}
+          open={open} approve={(id) => void approveWaiting(id)}
+          setStage={setProjectStage} markPosted={markPosted}
+          onMenu={(project, anchor) => setMenu(menu?.project.id === project.id ? null : { project, anchor })} />
+      ) : (
+      <div className={`home-projects ${shownView}`}>
         {rows.map((p) => (
           <article className="home-project-card" key={p.id}
             onContextMenu={(e) => {
-              if (busy || p.missingFolder || (e.target as HTMLElement).closest("input")) return;
+              if (busy || (e.target as HTMLElement).closest("input")) return;
               e.preventDefault();
               setMenu({ project: p, anchor: { x: e.clientX, y: e.clientY } });
             }}>
@@ -208,14 +202,8 @@ export function WorkspaceHome({
               aria-label={`Open ${p.name}`}
               onClick={() => open(p.id)}
             >
-              {p.hasPreview ? (
-                <HomeCover id={p.id} />
-              ) : (
-                <span>▣</span>
-              )}
-              <span className={`home-stage-badge ${p.publish?.state ? "pub-" + p.publish.state.toLowerCase() : ""}`}>
-                {p.unavailable ? "Unavailable" : p.publish?.state || p.stage || "Planning"}
-              </span>
+              <HomePicture id={p.id} has={p.hasPreview && !p.unavailable} kind={p.kind} version={`${p.updatedAt ?? ""}|${p.picture ?? ""}`} />
+              <StageChip stage={p.stage} unavailable={!!p.unavailable} />
               {(() => {
                 const a = agentOn(agents, p.id);
                 return a ? (
@@ -227,78 +215,60 @@ export function WorkspaceHome({
               })()}
             </button>
             <div className="home-project-detail">
-              {editing === p.id ? (
-                <input
-                  aria-label="Rename project"
-                  autoFocus
-                  maxLength={120}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onBlur={() => setEditing("")}
-                  onFocus={(e) => e.target.select()}
-                  onKeyDown={async (e) => {
-                    if (e.key === "Escape") setEditing("");
-                    if (e.key === "Enter" && name.trim()) {
-                      if (await rename(p.id, name.trim())) setEditing("");
-                    }
-                  }}
-                />
-              ) : (
-                <div className={p.unavailable ? "home-project-name unavailable" : "home-project-name"}>
+              <div className={p.unavailable ? "home-project-name unavailable" : "home-project-name"}>
+                {editing === p.id ? (
+                  <input
+                    aria-label="Rename project"
+                    autoFocus
+                    maxLength={120}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onBlur={() => setEditing("")}
+                    onFocus={(e) => e.target.select()}
+                    onKeyDown={async (e) => {
+                      if (e.key === "Escape") setEditing("");
+                      if (e.key === "Enter" && name.trim()) {
+                        if (await rename(p.id, name.trim())) setEditing("");
+                      }
+                    }}
+                  />
+                ) : (
                   <button
+                    className="home-project-title"
                     disabled={busy || !!p.unavailable}
                     title={p.name}
-                    onClick={() => open(p.id)}
+                    onClick={(e) => {
+                      if (e.detail > 1) return;
+                      clearTimeout(opening.current);
+                      opening.current = setTimeout(() => open(p.id), 250);
+                    }}
+                    onDoubleClick={() => startRename(p)}
                   >
                     {p.name}
                   </button>
-                  {!p.missingFolder && <button
-                    className={`home-project-more ${menu?.project.id === p.id ? "on" : ""}`}
-                    aria-label={`More actions for ${p.name}`}
-                    aria-haspopup="menu"
-                    aria-expanded={menu?.project.id === p.id}
-                    title="More"
-                    disabled={busy}
-                    onClick={(e) => {
-                      if (menu?.project.id === p.id) return setMenu(null);
-                      setMenu({ project: p, anchor: { rect: e.currentTarget.getBoundingClientRect(), align: "right" } });
-                    }}
-                  >
-                    <ActionIcon name="more" size={16} />
-                  </button>}
-                </div>
-              )}
-              <p>
-                {p.unavailable
-                  ? (p.missingFolder ? "Folder missing from its saved location." : "NamiCut couldn’t read this project.")
-                  : `${p.clips || 0} clips · ${p.materials || 0} materials · ${p.hasFinal ? "Final selected" : p.exportCount ? `${p.exportCount} exports` : "No export yet"}`}
-              </p>
-              {!!p.publish?.apps.length && (
-                <span className="home-pub-apps" aria-label={`Sent to ${p.publish.apps.map((a) => a.app).join(", ")}`}>
-                  {p.publish.apps.map((a) => (
-                    <AppIcon key={a.app} app={a.app} className={a.live ? "live" : ""} title={`${a.app}${a.live ? " · live" : ""}`} />
-                  ))}
-                </span>
-              )}
-              {p.unavailable && (
-                <div className="home-unavailable-actions">
-                  <button disabled={busy} onClick={() => openFolder(p.id)}>Locate folder…</button>
-                  <button disabled={busy} onClick={() => void changeDismissal(p)}>Remove from list</button>
-                </div>
-              )}
-              {p.updatedAt && (
-                <small>
-                  Edited{" "}
-                  {new Date(p.updatedAt).toLocaleDateString(undefined, {
-                    month: "short",
-                    day: "numeric",
-                  })}
-                </small>
-              )}
+                )}
+                <button
+                  className={`home-project-more ${menu?.project.id === p.id ? "on" : ""}`}
+                  aria-label={`More actions for ${p.name}`}
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.project.id === p.id}
+                  title="More"
+                  disabled={busy}
+                  onClick={(e) => {
+                    if (menu?.project.id === p.id) return setMenu(null);
+                    setMenu({ project: p, anchor: { rect: e.currentTarget.getBoundingClientRect(), align: "right" } });
+                  }}
+                >
+                  <ActionIcon name="more" size={16} />
+                </button>
+              </div>
+              <span className="home-list-stage"><StageChip stage={p.stage} unavailable={!!p.unavailable} /></span>
+              <small>{p.updatedAt ? shortDate(p.updatedAt) : ""}</small>
             </div>
           </article>
         ))}
       </div>
+      )}
       {menu && (
         <ProjectMenu
           project={menu.project}
@@ -306,14 +276,24 @@ export function WorkspaceHome({
           busy={busy}
           send={send}
           onClose={() => setMenu(null)}
-          onRename={() => {
-            setName(menu.project.name);
-            setEditing(menu.project.id);
-          }}
+          onRename={() => startRename(menu.project)}
           onTrash={() => onTrash(menu.project)}
+          extra={menu.project.unavailable ? (
+            <>
+              <button role="menuitem" disabled={busy} onClick={() => { const row = menu.project; setMenu(null); openFolder(row.id); }}>
+                <ActionIcon name="folder" /><span>Locate folder…</span>
+              </button>
+              <button role="menuitem" disabled={busy} onClick={() => { const row = menu.project; setMenu(null); void changeDismissal(row); }}>
+                <ActionIcon name="close" /><span>Remove from list</span>
+              </button>
+            </>
+          ) : menu.project.stage !== "Archived" ? (
+            <ChangeStageItem picked={menu.project.stageSetBy ? menu.project.stage : undefined} disabled={busy}
+              onPick={(next) => { const row = menu.project; setMenu(null); void setProjectStage(row.id, next); }} />
+          ) : undefined}
         />
       )}
-      {!rows.length && (
+      {!rows.length && (!board || !projects.length) && (
         <div className="home-empty-state">
           <span>▣</span>
           <h2>
@@ -323,31 +303,11 @@ export function WorkspaceHome({
           </h2>
           <p>
             {projects.length
-              ? "Try a different name or stage."
+              ? "Try a different stage."
               : "Record something new or bring in your existing media."}
           </p>
         </div>
       )}
     </main>
   );
-}
-
-
-function HomeCover({ id }: { id: string }) {
-  const video = useRef<HTMLVideoElement>(null);
-  React.useEffect(() => {
-    const el = video.current!;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      el.src = "nami-media://thumbnail/" + encodeURIComponent(id) + "#t=0.1";
-      observer.disconnect();
-    });
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      el.removeAttribute("src");
-      el.load();
-    };
-  }, [id]);
-  return <video ref={video} muted preload="metadata" />;
 }

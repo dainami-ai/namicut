@@ -203,6 +203,18 @@ export async function setFinalExport(
     return manifest;
   });
 }
+/** Forgets an export (its file is moved to the Trash by the caller). If it was the Final, no export is Final. */
+export async function removeExport(projectDirectory: string, id: string): Promise<DeliveryManifest> {
+  return serialize(projectDirectory, async (dir) => {
+    const manifest = await readDelivery(dir);
+    if (!manifest.exports.some((item) => item.id === id)) throw new Error("Export not found in this project");
+    manifest.exports = manifest.exports.filter((item) => item.id !== id);
+    if (manifest.finalExportId === id) manifest.finalExportId = null;
+    validate(manifest);
+    await atomic(path.join(dir, FILE), manifest);
+    return manifest;
+  });
+}
 export async function resolveExportPath(
   projectDirectory: string,
   id: string,
