@@ -64,8 +64,12 @@ const ID = /^[a-zA-Z0-9_-]{1,64}$/;
 export function sentRows(posts: Post[], exportId: string | null): Map<string, Post> {
   const latest = new Map<string, Post>();
   if (!exportId) return latest;
-  for (const p of [...posts].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) if (p.exportId === exportId) latest.set(rowOf(p), p);
-  return new Map([...latest].filter(([, p]) => p.status !== "failed" && p.status !== "cancelled"));
+  for (const p of posts) {
+    if (p.exportId !== exportId || p.status === "failed" || p.status === "cancelled") continue;
+    const row = rowOf(p), previous = latest.get(row);
+    if (!previous || previous.updatedAt <= p.updatedAt) latest.set(row, p);
+  }
+  return latest;
 }
 /**
  * The record that locks a Post-tab row: one for its account (`to` = where a row without an account posts now), or,

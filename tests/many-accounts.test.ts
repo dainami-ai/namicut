@@ -70,6 +70,11 @@ test("locks are per account; an old record (no account) locks the row without on
   assert.equal(sentFor(sent, { app: "instagram", account: IG2 }), undefined, "posting to @a doesn't lock @b");
   assert.ok(sentFor(sent, { app: "instagram" }, IG1), "a plain row posting to @a is locked too");
   await recordPost(dir, ref("r2", [`instagram|${IG2}`]), { app: "instagram", account: IG2, status: "scheduled", scheduledAt: "2099-01-01T00:00:00.000Z" });
+  const retry = (id: string) => ({ ...ref(id, [`instagram|${IG1}`]), again: true });
+  await recordPost(dir, retry("failed"), { app: "instagram", account: IG1, status: "failed", error: "Provider did not accept it" });
+  await recordPost(dir, retry("cancelled"), { app: "instagram", account: IG1, status: "scheduled", scheduledAt: "2099-01-01T00:00:00.000Z" });
+  await recordPost(dir, retry("cancelled"), { app: "instagram", account: IG1, status: "cancelled" });
+  assert.equal(sentRows((await readPosts(dir)).posts, "e1").get(`instagram|${IG1}`)?.reviewId, "r1");
   await assert.rejects(recordPost(dir, ref("r3", [`instagram|${IG1}`]), { app: "instagram", account: IG1, status: "live" }), /already has a post/);
   // From before accounts: a record without one.
   await recordPost(dir, ref("old", ["tiktok"]), { app: "tiktok", status: "live" });

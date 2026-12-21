@@ -5,7 +5,7 @@ import {
   APP_RULES, COMMENT_MAX, LETTERS, addCover, applyPackOps, isEmptyPack, mergePack, packText, rowOf, shapeFrom, startPack,
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
-import { sentFor, sentRows, type Post } from "../../../packages/project-core/posts";
+import { sentFor, sentRows, type PayloadPost, type Post } from "../../../packages/project-core/posts";
 import { pendingApps, SCHEDULE_CHANGE_LEAD_MS, unrecordedRows } from "../../../packages/project-core/post-queue";
 import {
   addable, coverTile, dayText, defaultPostTime, exportChoices, lengthText, rowChannels, rowMissing, sizeText, stageBox, startRows,
@@ -379,7 +379,9 @@ function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch
             const preview = a.text.split("\n").find((l) => l.trim()) || title || "";
             const toggle = () => setOpen(isOpen ? null : id);
             const on = held ? held.apps.includes(id) : a.on;
-            const name = rowName(a, route);
+            const destination = held?.destinations?.get(id);
+            const label = destination?.accountName || destination?.account || held?.service;
+            const name = destination && label ? `${APP_RULES[a.app].label} · ${label}` : rowName(a, route);
             return (
               <div key={id} className={`post-acc-row ${on ? "" : "off"} ${isOpen ? "open" : ""}`}>
                 <div className="post-acc-head" role="button" tabIndex={0} aria-expanded={isOpen} onClick={toggle}
@@ -387,10 +389,10 @@ function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch
                   <Switch on={on} label={`Post to ${name}`} onChange={(v) => (held ? onHeldSwitch(id, v) : edit([{ op: "app.set", app: a.app, account: a.account ?? null, on: v }]))} />
                   <AppIcon app={a.app} />
                   <span className="post-acc-name">{name}</span>
-                  {!ch && !a.account && <span className="post-tag">By hand</span>}
+                  {!destination && !ch && !a.account && <span className="post-tag">By hand</span>}
                   <span className="post-acc-preview">{preview}</span>
-                  {rowMissing(a, route) ? <span className="pack-badge bad">Missing</span>
-                    : sentBadge(posts, pack.videoExportId, a, ch?.key) ?? (pending.has(id) && <span className="pack-badge warn">{whenText(pending.get(id)!)}</span>)}
+                  {!destination && rowMissing(a, route) ? <span className="pack-badge bad">Missing</span>
+                    : sentBadge(posts, pack.videoExportId, a, destination ? destination.account : ch?.key) ?? (pending.has(id) && <span className="pack-badge warn">{whenText(pending.get(id)!)}</span>)}
                   <Chev className="post-acc-chev" />
                 </div>
                 {isOpen && <AppBody a={a} pack={pack} route={route} edit={edit} />}
@@ -509,7 +511,7 @@ function SchedulePopover({ start, onSet, onClose, leadMs = 60_000 }: { start: Da
  * A post the send bar holds instead of the pack's own send: an agent's post waiting for approval, or (opened with
  * Edit on Posts) a post a service already scheduled and can still change.
  */
-type Held = { kind: "waiting" | "scheduled"; id: string; apps: string[]; when: string | null; status: string; service?: string; approvalKey?: string };
+type Held = { kind: "waiting" | "scheduled"; id: string; apps: string[]; when: string | null; status: string; service?: string; approvalKey?: string; destinations?: Map<string, PayloadPost> };
 const heldText = (h: Held) => `${names(h.apps)} · ${h.when ? whenText(h.when) : "Now"}`;
 
 /** ⋯ beside the Posts heading: the pack's text, and (while several posts wait for approval) which one the send box holds. */
@@ -687,7 +689,10 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   // the others one click away in ⋯. Edit on a scheduled post (Posts) puts it in scheduled mode instead.
   const waitingList: Held[] = publishing.reviews.filter((r) => (r.status === "waiting" || r.status === "stale") && !r.change)
     .sort((a, b) => (a.when ?? "").localeCompare(b.when ?? "") || a.createdAt.localeCompare(b.createdAt))
-    .map((r) => ({ kind: "waiting", id: r.id, apps: r.apps, when: r.when, status: r.status, approvalKey: r.approvalKey }));
+    .map((r) => ({
+      kind: "waiting", id: r.id, apps: r.apps, when: r.when, status: r.status, approvalKey: r.approvalKey,
+      service: r.senderName ?? r.agent ?? "Agent", destinations: new Map(r.payload.posts.map((p, index) => [r.apps[index], p])),
+    }));
   const [pickedWaiting, setPickedWaiting] = useState<string | null>(null);
   const [sched, setSched] = useState<AskedPost | null>(null);
   const schedId = sched?.id ?? null, setSchedId = (_: null) => setSched(null);

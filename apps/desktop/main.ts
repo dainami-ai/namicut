@@ -1032,7 +1032,7 @@ function reviewChanged(r: Review) {
   void queue.save();
 }
 /** Builds what a send would post from the pack as it is now (used when it opens and when a waiting one follows an edit). */
-async function freeze(directory: string, projectName: string, o: { id: string; sender?: Sender; apps?: string[]; when: string | null; again?: boolean; replacing?: string[]; destinations?: Map<string, string | null>; selectedSender?: boolean }) {
+async function freeze(directory: string, projectName: string, o: { id: string; sender?: Sender; apps?: string[]; when: string | null; again?: boolean; replacing?: string[]; destinations?: Map<string, string | null>; selectedSender?: boolean; allAccountsForApp?: boolean }) {
   const madeFor = (await readPage(directory)).madeFor;
   const { pack, migrated } = await readPack(directory, madeFor);
   const delivery = await readDelivery(directory);
@@ -1040,8 +1040,9 @@ async function freeze(directory: string, projectName: string, o: { id: string; s
   if (!pack.videoExportId) throw new Error("Pick the pack's video on the Post tab first");
   const videoPath = await resolveExportPath(directory, pack.videoExportId);
   const locked = sentRows((await readPosts(directory)).posts.filter((p) => p.status !== "scheduled" || !o.replacing?.includes(p.reviewId)), pack.videoExportId);
-  // apps: rows (app|account), or an app alone for every row of that app.
-  if (o.apps && (!Array.isArray(o.apps) || o.apps.some((x) => !pack.apps.some((a) => rowOf(a) === x || a.app === x)))) throw new Error("apps must be apps (or app|account rows) that are in the pack");
+  // The agent's initial request can select every row of an app. Prepared sends and edits select exact rows.
+  const matches = (a: Pack["apps"][number], x: string) => rowOf(a) === x || (o.allAccountsForApp && a.app === x);
+  if (o.apps && (!Array.isArray(o.apps) || o.apps.some((x) => !pack.apps.some((a) => matches(a, x))))) throw new Error("apps must be apps (or app|account rows) that are in the pack");
   const list = await channels();
   const selected = o.selectedSender ? o.sender?.id : undefined;
   const route = rowChannels(pack.apps, selected ? list.map((c) => ({ ...c, on: c.connectionId === selected })) : list);
@@ -1050,7 +1051,7 @@ async function freeze(directory: string, projectName: string, o: { id: string; s
   const to: Record<string, string> = {};
   for (const a of pack.apps) {
     const id = rowOf(a), ch = route.get(id);
-    if (o.apps && !o.apps.includes(id) && !o.apps.includes(a.app)) continue;
+    if (o.apps && !o.apps.some((x) => matches(a, x))) continue;
     if (o.destinations && o.destinations.get(id) !== (ch?.key ?? null)) throw new Error("The posting accounts changed. Check the Post tab and try again.");
     if (!a.on) skipped.push({ app: a.app, reason: "Off for this video" });
     else if (rowMissing(a, route)) skipped.push({ app: a.app, reason: "That account isn't connected any more" });
@@ -1075,7 +1076,8 @@ async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]
   if (o.prepared && o.prepared.projectId !== projectId) throw new Error("Project changed");
   const id = o.prepared?.id ?? uid();
   const when = o.when ? new Date(o.when).toISOString() : null;
-  const frozen = o.prepared?.frozen ?? await freeze(directory, s.project.name, { id, sender: o.sender, apps: o.apps, when, again: o.again, selectedSender: o.requestedBy === "agent" });
+  const frozen = o.prepared?.frozen ?? await freeze(directory, s.project.name, { id, sender: o.sender, apps: o.apps, when, again: o.again,
+    selectedSender: o.requestedBy === "agent", allAccountsForApp: o.requestedBy === "agent" });
   // An agent asking again for the same apps of this video replaces its earlier waiting send (never two of the same post).
   if (o.requestedBy === "agent")
     for (const r of queue.waiting()) if (!r.change && r.projectId === projectId && r.apps.some((x) => frozen.apps.includes(x))) { r.status = "skipped"; reviewChanged(r); }
@@ -1406,11 +1408,13 @@ const manager = postManager({
     // Each account's row: the one naming that account, else the app's row without one (it posted there).
     const apps: string[] = [], to: Record<string, string> = {};
     for (const p of posts) {
-      const row = pack.apps.find((a) => a.app === p.app && !!p.account && a.account === p.account) ?? pack.apps.find((a) => a.app === p.app && !a.account) ?? pack.apps.find((a) => a.app === p.app);
-      const id = row ? rowOf(row) : p.app;
-      if (apps.includes(id)) continue;
+      const row = pack.apps.find((a) => a.app === p.app && a.account === p.account)
+        ?? pack.apps.find((a) => a.app === p.app && !a.account)
+        ?? (!p.account ? pack.apps.find((a) => a.app === p.app) : undefined);
+      const id = row ? rowOf(row) : "";
+      if (!row || apps.includes(id)) throw new Error("Restore the scheduled accounts in the Post tab before editing this post.");
       apps.push(id);
-      if (row && !row.account && p.account) to[id] = p.account;
+      if (!row.account && p.account) to[id] = p.account;
     }
     return { payload: named(buildPayload(pack, { reviewId, project: projectName, when, apps, to, videoFile: path.basename(await resolveExportPath(directory, pack.videoExportId)) }), await channels()), packVersion: pack.version };
   },
@@ -1419,7 +1423,10 @@ const manager = postManager({
     const r = queue.reviews.get(reviewId);
     if (!r) return;
     if (c.when) { r.when = c.when; r.payload = { ...r.payload, when: c.when }; }
-    if (c.payload) r.payload = { ...c.payload, when: r.when };
+    if (c.posts) {
+      const confirmed = new Map(c.posts.map((p) => [rowOf(p), p]));
+      r.payload = { ...r.payload, posts: r.payload.posts.map((p) => confirmed.get(rowOf(p)) ?? p) };
+    }
     if (c.packVersion !== undefined) r.packVersion = c.packVersion;
     reviewChanged(r);
   },

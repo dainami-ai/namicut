@@ -270,6 +270,35 @@ test("Upload-Post: one PATCH per job, 409 in progress refused in plain words, a 
   await assert.rejects(listScheduled("upload-post", "k", ["me"], { base }), /error \(500\)/);
 });
 
+test("a partial schedule edit updates the queue for the account the provider changed", async (t) => {
+  const { postManager } = await import("../apps/desktop/post-manage-service");
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-partial-edit-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const { base } = await api(t, (_method, url) => url.endsWith("/j2")
+    ? { status: 409, body: { error: "Already publishing", error_code: "scheduled_post_in_progress" } }
+    : { body: { success: true } });
+  const before = process.env.NAMI_UPLOAD_POST_URL;
+  process.env.NAMI_UPLOAD_POST_URL = base;
+  t.after(() => { if (before === undefined) delete process.env.NAMI_UPLOAD_POST_URL; else process.env.NAMI_UPLOAD_POST_URL = before; });
+
+  const accounts = ["u1:instagram:first", "u1:instagram:second"];
+  const scheduledAt = new Date(Date.now() + 3600_000).toISOString();
+  const at = new Date(Date.now() + 7200_000).toISOString();
+  const ref: ReviewRef = { id: "r1", packVersion: 1, exportId: "e1", apps: accounts.map((a) => `instagram|${a}`), again: false, senderKind: "upload-post", senderName: "Upload-Post", senderId: "u1", by: "user" };
+  for (const [i, account] of accounts.entries()) {
+    await recordPost(dir, ref, { app: "instagram", account, status: "scheduled", scheduledAt, externalId: `job:j${i + 1}` });
+  }
+  const requested = { ...payload, posts: accounts.map((account) => ({ app: "instagram" as const, account, text: `New ${account}` })) };
+  const updates: unknown[] = [];
+  const m = postManager({
+    senders: { get: async () => ({ id: "u1", kind: "upload-post", name: "Upload-Post", url: "", authKind: "header", apps: ["instagram"] }), key: async () => "k", list: async () => [] },
+    emit: () => {}, payloadFor: async () => ({ payload: requested, packVersion: 2 }), sentText: () => undefined, updated: (_id, change) => updates.push(change),
+  });
+  await assert.rejects(m.edit(dir, "P", "Video", "r1", at), /already posting it/);
+  assert.deepEqual(updates, [{ posts: [requested.posts[0]] }]);
+  assert.deepEqual((await readPosts(dir)).posts.map((p) => p.scheduledAt), [at, scheduledAt]);
+});
+
 test("sync: a new time at the service shows, a post gone there is cancelled, foreign posts are ignored, a failed list changes nothing", async (t) => {
   const { postManager } = await import("../apps/desktop/post-manage-service");
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-sync-")));

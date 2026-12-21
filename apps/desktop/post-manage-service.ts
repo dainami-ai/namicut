@@ -5,8 +5,9 @@
  */
 import type { PageApp } from "../../packages/project-core/page";
 import { moveToDay, SCHEDULE_CHANGE_LEAD_MS, type Change } from "../../packages/project-core/post-queue";
-import type { Post, ReviewPayload, ReviewRef } from "../../packages/project-core/posts";
+import type { PayloadPost, Post, ReviewPayload, ReviewRef } from "../../packages/project-core/posts";
 import { readPosts, recordPost } from "../../packages/project-core/project-home";
+import { rowOf } from "../../packages/project-core/publish-pack";
 import type { Review } from "./post-queue";
 import { can, cancelScheduled, editScheduled, goneScheduled, listScheduled, managed, matchBlotato, moveScheduled, type Scheduled } from "./provider-manage";
 import { PROVIDER_NAME, targetFor, type ProviderKind, type ProviderSender } from "./providers";
@@ -22,7 +23,7 @@ export type ManageDeps = {
   /** The text a send went out with, when the queue still has it (helps find a Blotato schedule id). */
   sentText: (reviewId: string, app: PageApp, account?: string) => string | undefined;
   /** The queue's copy of a send changed (an edit or a new time): keep the review sheet in step. */
-  updated: (reviewId: string, change: { when?: string; payload?: ReviewPayload; packVersion?: number }) => void;
+  updated: (reviewId: string, change: { when?: string; posts?: PayloadPost[]; packVersion?: number }) => void;
 };
 
 const ref = (p: Post): ReviewRef => ({ id: p.reviewId, packVersion: p.packVersion, exportId: p.exportId, apps: [p.account ? `${p.app}|${p.account}` : p.app], again: true, senderKind: p.senderKind,
@@ -106,8 +107,10 @@ export function postManager(d: ManageDeps) {
     const { payload, packVersion } = approved ?? await d.payloadFor(directory, projectName, reviewId, posts.map((p) => ({ app: p.app, ...acct(p) })), at);
     const list = await ids(kind, sender, key, directory, posts);
     const r = await editScheduled(kind, asProvider(sender), key, list.map(({ post: _p, ...x }) => x), payload, when ? at : undefined);
-    if (when) for (const p of done(list, r.done)) await recordPost(directory, ref(p), { app: p.app, ...acct(p), status: "scheduled", scheduledAt: at });
-    if (r.done.length) d.updated(reviewId, { payload, packVersion, ...(when ? { when: at } : {}) });
+    const accepted = done(list, r.done);
+    if (when) for (const p of accepted) await recordPost(directory, ref(p), { app: p.app, ...acct(p), status: "scheduled", scheduledAt: at });
+    const confirmed = payload.posts.filter((p) => accepted.some((x) => rowOf(x) === rowOf(p)));
+    if (accepted.length) d.updated(reviewId, { posts: confirmed, ...(accepted.length === list.length ? { packVersion, ...(when ? { when: at } : {}) } : {}) });
     d.emit({ type: "posts", projectId });
     if (r.error) throw new Error(r.error);
     return { when: at, apps: posts.map((p) => p.app) };
