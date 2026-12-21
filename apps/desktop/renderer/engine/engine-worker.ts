@@ -416,13 +416,17 @@ function loop(now: number) {
 }
 
 async function prepare(time: number, r: number) {
+  // A short pause to annotate often leaves the exact frame decoded. Keep
+  // that run and its decoder, but rebuild on a jump or an incomplete seek.
+  const resume = !playing && !preparing && !scrubbing && target === time;
   const id = ++preparing;
   scrubbing = false;
   dropStills();
   rate = r;
   target = time;
   feeder?.clear();
-  replan(time, true);
+  const ready = resume && layersAt(time).every((l) => !l.wanted || (l.frame && l.fresh));
+  replan(time, !ready);
   const started = performance.now();
   while (id === preparing && performance.now() - started < 3000) {
     feeder?.service(time);

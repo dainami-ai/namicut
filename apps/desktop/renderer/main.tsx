@@ -7,6 +7,7 @@ import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../
 import { SceneLengthDialog } from "./scene-length-dialog";
 import {MotionBindings} from "./motion-bindings";
 import { graphicFootage, resolveMotion } from "../../../packages/project-core/motion-bindings";
+import { ReviewMarkers } from "./review-list";
 import { ReviewWorkspace } from "./review-ui";
 import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, usePainter, ClockDigits, cutTimes, cutAhead } from "./playback-clock";
 import { viewTime, scrollForTime, timeForScroll, outOfView, scrollRenderBucket, SCROLL_RENDER_STEP } from "./view-time";
@@ -549,7 +550,6 @@ function App() {
     [reviewTake, setReviewTake] = useState(""),
     [captureStatus, setCaptureStatus] = useState(""),
     [countdown, setCountdown] = useState(0),
-    [review, setReview] = useState(false),
     [words, setWords] = useState<string[]>([]),
     [zoom, setZoom] = useState(55);
   useEffect(() => {
@@ -591,11 +591,6 @@ function App() {
   const [takeoverNotice, setTakeoverNotice] = useState<TakeoverNoticeEvent | null>(null);
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
-  useEffect(() => {
-    const resize = () => setWindowWidth(window.innerWidth);
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
   const beside = state.beside;
   // While NamiCut sits beside a chat, its menu lives in the first row under the top bar (next to Review in Edit,
   // the page head on Page, the top of Publish), never in the top bar, so it can't cover Page / Edit / Publish.
@@ -632,6 +627,19 @@ function App() {
   useEffect(() => { if (!narrow) { setDrawer(false); setNarrowTranscript(false); setToolsMenu(false); setViewMenu(false); } }, [narrow]);
   const transcriptFolded = narrow ? !narrowTranscript : transcriptCollapsed;
   const openPanel = (id: string) => { setRight(id); if (narrow) { setDrawer(true); setNarrowTranscript(false); } if (expanded && expanded !== "panel") setExpanded(""); };
+  const review = right === "review" && (narrow ? drawer : layout.side) && expanded !== "viewer" && expanded !== "transcript" && !home && !overview;
+  useEffect(() => {
+    const resize = () => {
+      // Crossing the drawer breakpoint must not end a live pass.
+      if (review && !narrow && window.innerWidth < 1100) setDrawer(true);
+      if (review && narrow && window.innerWidth >= 1100) setLayout((l) => openSide(l));
+      setWindowWidth(window.innerWidth);
+    };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [review, narrow]);
+  const [reviewDrafts, setReviewDrafts] = useState<{time:number;text:string}[]>([]);
+  const reviewJump = useRef<((id: string) => void) | null>(null);
   const closePanels = () => { setDrawer(false); setNarrowTranscript(false); setExpanded(""); };
   // A box that is closed can't stay expanded.
   useEffect(() => {
@@ -909,7 +917,6 @@ function App() {
     // The lit icon again closes the side panel; any icon opens it on that panel.
     if (!narrow && railClick(layout, right, id).close) { closeSide(); return; }
     if (expanded && expanded !== "panel") setExpanded("");
-    setReview(false);
     if (id === "layout" && hasVisualClips) openLayout(selectedLayout || activeLayout, now());
     else if (id === "zoom") { setRight("zoom"); if (!selectedZoom) setSelected(""); }
     else setRight(id);
@@ -2270,7 +2277,7 @@ function App() {
                   row={onScreenAgent}
                   lastChange={lastChange?.author.kind === "agent" ? lastChange.summary : undefined}
                   onSeeChanges={() => openPanel("agent")}
-                  onReview={() => { setReview(true); setPlaying(false); setRight("review"); }}
+                  onReview={() => { setPlaying(false); openPanel("review"); }}
                   onStop={() => send("agentStop", { id: onScreenAgent.id })}
                   onPull={() => send("besidePull", { sessionId: onScreenAgent.id })}
                   beside={!!beside?.active && beside.sessionId === onScreenAgent.id}
@@ -2282,10 +2289,8 @@ function App() {
                   <button
                     className={review ? "selected-tool" : ""}
                     onClick={() => {
-                      setReview(!review);
                       setPlaying(false);
-                      setRight(review ? "media" : "review");
-                      if (narrow) { setDrawer(!review); setNarrowTranscript(false); }
+                      if (review) { setRight("media"); closePanels(); } else openPanel("review");
                     }}
                     disabled={!p}
                   >
@@ -2836,7 +2841,7 @@ function App() {
                 </div></Panel>
               )}
               </PanelExpand.Provider>
-              {p && <ReviewWorkspace key={p.id} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} clock={clock} playing={playing} enabled={review && right === "review" && !home && !overview} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
+              {p && <ReviewWorkspace key={p.id} showViewer={() => setExpanded("")} onSelectNotes={setReviewNotes} agents={state.agents || []} project={p} clock={clock} playing={playing} enabled={review} onPassNotes={setReviewDrafts} jump={reviewJump} seek={seek} agentEnabled={state.mcpEnabled} playRange={(start,end)=>{reviewPlaybackEnd.current=Math.min(total,end);setTime(Math.min(total,start));setPlaying(true);}}/>}
 
             </aside>
           </div>
@@ -2976,7 +2981,7 @@ function App() {
                 style={{ width: timelineWidth }}
               >
                 <div
-                  className="ruler"
+                  className="ruler" data-review={review || undefined}
                   onClick={(e) =>
                     seek(
                       ticks(
@@ -3002,7 +3007,7 @@ function App() {
                   ))}
                   <AgentLightRuler projectId={p?.id} zoom={zoom} rows={state.agents} />
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
-                  {p?.reviews?.map(n=><button key={n.id} className="review-marker" title={`${n.text} · ${n.status}`} aria-label={`Feedback: ${n.text}`} style={{left:144+seconds(n.current.time)*zoom}} onClick={e=>{e.stopPropagation();seek(n.current.time);setRight("review");setReview(true);}}/>)}
+                  {review && p && <ReviewMarkers drafts={reviewDrafts} notes={p.reviews ?? []} zoom={zoom} onJump={reviewJump} />}
                 </div>
                 {!!p?.captions?.length && (
                   <TimelineGroup id="captions" name="Captions" icon="text" zoom={zoom}

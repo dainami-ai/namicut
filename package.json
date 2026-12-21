@@ -115,7 +115,7 @@
       "icon": "build/icon.icns",
       "identity": null,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Record your microphone as an editable audio track.",
+        "NSMicrophoneUsageDescription": "Record a microphone track or dictate private review notes on this device.",
         "NSCameraUsageDescription": "Record your camera as a separate editable video track.",
         "NSScreenCaptureUsageDescription": "Record a selected screen, window or region."
       }

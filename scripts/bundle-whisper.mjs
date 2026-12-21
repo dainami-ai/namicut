@@ -32,6 +32,10 @@ for (const [from, name] of inputs) {
   await copyFile(await realpath(from), path.join(out, name));
   await chmod(path.join(out, name), 0o755);
 }
+execFileSync("clang++", ["-std=c++17", "-O2", "native/transcription/review-speech.cpp",
+  ...roots.flatMap(root => ["-I" + root + "/include", "-L" + root + "/lib"]),
+  "-lwhisper", "-lggml", "-o", path.join(out, "review-speech")]);
+inputs.push(["", "review-speech"]);
 for (const [, name] of inputs) {
   const file = path.join(out, name);
   const deps = execFileSync("otool", ["-L", file], { encoding: "utf8" })

@@ -22,7 +22,8 @@ export type ReviewCapture = {
   /** "composed": drawn in the background by the export engine; absent: captured from the editor. */
   renderer?: "editor" | "composed";
 };
-export type ReviewStatus = "open" | "prepared" | "needs-review" | "accepted";
+export type ReviewStatus = "open" | "prepared" | "needs-review" | "accepted" | "resolved";
+export const reviewDone = (n: ReviewNote) => n.status === "accepted" || n.status === "resolved";
 export type ReviewNote = {
   id: string;
   version: number;
@@ -52,6 +53,22 @@ export type ReviewNote = {
   >[];
   history: { revision: number; action: string; text?: string }[];
 };
+/** Reopening changes the instructions without replacing the image or edit version.
+ * Match both ways so undoing a request also invalidates a brief containing it. */
+export function matchesReviewBrief(sent: ReviewNote, current: ReviewNote) {
+  if (sent.id !== current.id || sent.evidence.id !== current.evidence.id || sent.version !== current.version)
+    return false;
+  const previous = sent.history.findLast(h => h.action === "open");
+  const latest = current.history.findLast(h => h.action === "open");
+  return previous?.revision === latest?.revision && previous?.text === latest?.text;
+}
+
+// Direct reports are still supported for feedback that never had a brief.
+// Once handed off, an agent must identify the instructions it is answering.
+export function requiresReviewPacket(note: ReviewNote) {
+  return note.status === "prepared" || note.history.some(h => h.action === "prepared");
+}
+
 export type ReviewReport = {
   outcome: "addressed" | "blocked" | "open";
   reason?: string;
@@ -60,6 +77,9 @@ export type ReviewReport = {
   revision: number;
 };
 export type ReviewCommand =
+  | { type: "reviewDeleteComment"; id:string }
+  | { type: "reviewBatch"; notes: ReviewNote[] }
+  | { type: "reviewDelete"; notes: { id: string; version: number }[] }
   | { type: "reviewSave"; note: ReviewNote }
   | {
       type: "reviewStatus";
@@ -182,7 +202,7 @@ export function validateReview(note: ReviewNote, p: Project) {
   );
   validateMarks(note.marks);
   check(
-    ["open", "prepared", "needs-review", "accepted"].includes(note.status),
+    ["open", "prepared", "needs-review", "accepted", "resolved"].includes(note.status),
     "Invalid review status",
   );
   check(
@@ -239,6 +259,33 @@ export function validateReview(note: ReviewNote, p: Project) {
 }
 export function applyReview(p: Project, command: ReviewCommand) {
   p.reviews ??= [];
+  if (command.type === "reviewDeleteComment") {
+    check(p.comments.some(c => c.id === command.id), "Earlier note not found");
+    p.comments = p.comments.filter(c => c.id !== command.id);
+    return;
+  }
+  if (command.type === "reviewBatch") {
+    const { notes } = command;
+    check(Array.isArray(notes) && notes.length > 0 && notes.length <= 100 &&
+      new Set(notes.map(n => n.id)).size === notes.length, "Save up to 100 distinct notes");
+    for (const note of notes) {
+      check(note.version === 1 && note.evidence.revision === p.revision, "Refresh the review pass first");
+      applyReview(p, {type:"reviewSave", note});
+    }
+    return;
+  }
+  if (command.type === "reviewDelete") {
+    const { notes } = command;
+    check(Array.isArray(notes) && notes.length > 0 && notes.length <= 100, "Select up to 100 notes");
+    const ids = new Set(notes.map(n => n.id));
+    check(ids.size === notes.length, "Select each note once");
+    for (const { id, version } of notes)
+      check(reviewId(id) && Number.isSafeInteger(version) && p.reviews.some(n => n.id === id && n.version === version),
+        "Feedback changed. Reload the notes before deleting.");
+    // Keep evidence on disk. Undo and immutable handoff packets still refer to it.
+    p.reviews = p.reviews.filter(n => !ids.has(n.id));
+    return;
+  }
   if (command.type === "reviewSave") {
     const next = structuredClone(command.note);
     const old = p.reviews.find((n) => n.id === next.id);
@@ -308,20 +355,21 @@ export function applyReview(p: Project, command: ReviewCommand) {
     check(
       Array.isArray(command.ids) &&
         command.ids.length > 0 &&
-        command.ids.length <= 100,
+        command.ids.length <= 100 && new Set(command.ids).size === command.ids.length,
       "Select feedback notes",
     );
     check(
-      ["open", "prepared", "needs-review", "accepted"].includes(command.status),
+      ["open", "prepared", "needs-review", "accepted", "resolved"].includes(command.status),
       "Invalid review status",
     );
     if (command.report) validateReport(command.report);
     for (const id of new Set(command.ids)) {
       const n = p.reviews.find((n) => n.id === id);
       check(n, "Review note not found");
+      if (reviewDone(n)) check(command.status === "open" && !command.report, "Reopen a done note first");
       if (command.status === "accepted")
         check(
-          n.status === "needs-review" && n.result && !n.current.issue,
+          n.status === "needs-review" && n.result && !n.stale && !n.current.issue && n.result.time === n.current.time,
           "Compare a current result before accepting",
         );
       if (command.status === "needs-review") {
@@ -337,7 +385,8 @@ export function applyReview(p: Project, command: ReviewCommand) {
         n.current.issue = undefined;
         delete n.stale;
       }
-      if (command.status === "open") delete n.stale;
+      if (command.status === "open" || command.status === "resolved") delete n.stale;
+      if (command.status === "open" && !command.report) delete n.report;
       if (command.report) n.report = { ...command.report, revision: p.revision + 1 };
       n.status = command.status;
       n.history.push({
@@ -348,31 +397,20 @@ export function applyReview(p: Project, command: ReviewCommand) {
     }
   }
 }
-const visual = (p: Project) =>
-  JSON.stringify([
-    p.canvas,
-    p.clips,
-    p.tracks,
-    p.layouts,
-    p.captions,
-    p.captionsEnabled,
-    p.assets,
-    p.transcript,
-  ]);
-function motionChanged(before: Project, after: Project) {
-  return (
-    before.motions.length !== after.motions.length ||
-    before.motions.some((m, i) => {
-      const n = after.motions[i];
-      return (
-        !n ||
-        m.id !== n.id ||
-        m.source !== n.source ||
-        m.duration !== n.duration ||
-        JSON.stringify(m.parameters) !== JSON.stringify(n.parameters)
-      );
-    })
-  );
+// Compare the composition over the *current* anchor range. Global settings and
+// timing curves with influence outside a single clip are conservative.
+const globalLook = (p: Project) => JSON.stringify([
+  p.canvas, p.layoutStyle, p.zoomStyle, p.zooms, p.cursorStyle, p.captionsEnabled,
+  p.transcript, p.scenes, p.takes, p.layouts, p.assets,
+]);
+function localLook(p: Project, start: number, end: number) {
+  const overlaps = (item: {start:number;duration:number}) =>
+    item.start < end && item.start + item.duration > start;
+  const clips = p.clips.filter(overlaps);
+  const tracks = new Set(clips.map(c => c.trackId));
+  const motions = new Set(clips.map(c => c.motionId));
+  return JSON.stringify([clips, p.tracks.filter(t => tracks.has(t.id)), p.captions?.filter(overlaps),
+    p.motions.filter(m=>motions.has(m.id)).map(m=>[m.id,m.revision,m.duration,m.parameters])]);
 }
 export function remapReviews(
   before: Project,
@@ -383,12 +421,22 @@ export function remapReviews(
   // No review work on ordinary projects; never stringify embedded HTML for every edit.
   if (
     !after.reviews?.length ||
+    command === "reviewDeleteComment" ||
+    command === "reviewBatch" ||
+    command === "reviewDelete" ||
     command === "reviewSave" ||
     command === "reviewStatus"
   )
     return;
-  if (visual(before) === visual(after) && !motionChanged(before, after)) return;
+  const globalChange = globalLook(before) !== globalLook(after) ||
+    before.motions.some(m => {
+      const next = after.motions.find(n => n.id === m.id);
+      return next && next.revision === m.revision && m.source !== next.source;
+    });
   for (const note of after.reviews ?? []) {
+    const start = note.current.time;
+    const end = start + (note.end === undefined ? 1 : note.end - note.time);
+    if (!globalChange && localLook(before, start, end) === localLook(after, start, end)) continue;
     note.current.issue = "content-changed";
     if (note.target.kind === "clip") {
       const target = note.target;

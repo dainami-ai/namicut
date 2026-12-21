@@ -5,6 +5,8 @@ import { atomic, confined, type ProjectStore } from "./store";
 import { uid, duration, type Project } from "./index";
 import {
   marksSVG,
+  matchesReviewBrief,
+  requiresReviewPacket,
   reviewId,
   validateReview,
   type ReviewCapture,
@@ -74,13 +76,23 @@ export async function evidenceImage(
     throw new Error("Review image exceeds the size limit");
   return fs.readFile(file);
 }
-export async function saveReview(
-  store: ProjectStore,
-  note: ReviewNote,
-  revision: number,
-) {
-  const p = store.snapshot(),
-    root = store.directory;
+export async function saveReview(store: ProjectStore, note: ReviewNote, revision: number) {
+  const p = store.snapshot(), directory = store.directory;
+  if (!p) throw Error("Open a project first");
+  const saved = await prepareNote(p, directory, note, revision);
+  return store.commit({type:"reviewSave", note:saved}, revision, {projectId:p.id, directory});
+}
+
+export async function saveReviewBatch(store: ProjectStore, notes: ReviewNote[], revision: number) {
+  const p = store.snapshot(), directory = store.directory;
+  if (!p || p.revision !== revision) throw Error("Project changed. Review the timestamps again.");
+  if (!Array.isArray(notes) || !notes.length || notes.length > 100) throw Error("Choose up to 100 notes");
+  const saved: ReviewNote[] = [];
+  for (const n of notes) saved.push(await prepareNote(p, directory, n, revision));
+  return store.commit({type:"reviewBatch", notes:saved}, revision, {projectId:p.id, directory});
+}
+
+async function prepareNote(p: Project, root: string, note: ReviewNote, revision: number) {
   if (!p || p.revision !== revision)
     throw new Error(
       "Project changed. Keep this draft and capture the current frame again.",
@@ -141,11 +153,7 @@ export async function saveReview(
       .toFile(path.join(dir, "crop.png"));
   }
   await atomic(path.join(dir, "capture.json"), nextCapture);
-  return store.commit(
-    { type: "reviewSave", note: { ...note, evidence: nextCapture } },
-    revision,
-    { projectId: p.id, directory: root },
-  );
+  return { ...note, evidence: nextCapture };
 }
 export async function importReviewReference(root: string, input: string) {
   if ((await fs.stat(input)).size > 25_000_000)
@@ -198,7 +206,7 @@ export async function prepareReviewPacket(
     return n;
   });
   for (const note of notes) {
-    if (note.status === "accepted")
+    if (note.status === "accepted" || note.status === "resolved")
       throw new Error("A done note can't be sent again. Reopen it first.");
     if (note.current.issue === "target-missing")
       throw new Error("Remap missing targets before preparing feedback");
@@ -271,7 +279,7 @@ export function packetBrief(p: ReviewPacket) {
     )
     .join(
       "\n\n",
-    )}\n\nMake editable changes through revision-checked NamiCut commands. Report the note IDs addressed. Request editor_review_frame to capture the result when the editor is available. The user accepts the result. Never mark feedback accepted yourself.\n`;
+    )}\n\nMake editable changes through revision-checked NamiCut commands. Read the latest revision and use editor_review_report with packetId ${p.id} and one outcome per note (addressed, blocked with a reason, or open). Addressed notes get a result frame automatically. Only the user may approve.\n`;
 }
 export async function readPacket(
   root: string,
@@ -288,4 +296,21 @@ export async function readPacket(
   if (p.id !== id || p.projectId !== projectId || !Array.isArray(p.notes))
     throw new Error("Packet does not belong to the current project");
   return p;
+}
+
+// Both ways an agent can mark a result Ready must answer the current instructions.
+export async function checkReviewBrief(root: string, project: Project, packetId: string | undefined, ids: string[]) {
+  const packet = packetId ? await readPacket(root, packetId, project.id) : undefined;
+  for (const id of ids) {
+    const note = project.reviews?.find(n => n.id === id);
+    if (!note) throw new Error("Review note not found: " + id);
+    if (!packet) {
+      if (requiresReviewPacket(note))
+        throw new Error("Include the current packet ID when reporting on prepared feedback.");
+      continue;
+    }
+    const sent = packet.notes.find(n => n.id === id);
+    if (!sent || !matchesReviewBrief(sent, note))
+      throw new Error("Feedback changed or is not in that packet. Request the current notes.");
+  }
 }

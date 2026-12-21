@@ -20,6 +20,7 @@ await Promise.all([
   // The new preview player: engine worker and audio worklet (see apps/desktop/renderer/engine).
   build({entryPoints:["apps/desktop/renderer/engine/engine-worker.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/engine-worker.js",sourcemap:true}),
   build({entryPoints:["apps/desktop/renderer/engine/audio-mixer.worklet.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/audio-mixer.js"}),
+  build({entryPoints:["apps/desktop/renderer/review-mic.worklet.ts"],bundle:true,platform:"browser",format:"iife",outfile:"dist/review-mic.js"}),
   build({
     define,
     entryPoints: ["apps/desktop/capture-preload.ts"],

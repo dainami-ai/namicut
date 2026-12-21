@@ -39,7 +39,7 @@ function run() {
   console.log("Desktop smoke passed on", process.platform, process.arch);
 }
 
-async function verifyRuntime(call, project) {
+async function verifyRuntime(call, project, evaluate) {
   const source = `<!doctype html><html><body style="margin:0">
     <main data-composition-id="main" data-duration="1" data-width="320" data-height="180">
     <div id="block" style="width:100vw;height:100vh"></div></main>
@@ -65,6 +65,23 @@ async function verifyRuntime(call, project) {
   assert.match(words.map(word => word.text).join(" "), /country/i);
   assert.ok(words.length > 5 && words.every(word => word.end > word.start && word.start >= 0));
   console.log("Speech verified", modelId, words.length, "timed words");
+
+  // Exercise the interactive IPC separately from long media transcription.
+  const audio = execFileSync(ffmpeg, ["-v", "error", "-i", process.env.NAMI_TEST_SPEECH,
+    "-ar", "16000", "-ac", "1", "-f", "s16le", "-"]);
+  const id = "desktop-review";
+  await call("reviewMic", { id, projectId: speech.project.id, model: modelId });
+  try {
+    const phrase = await evaluate(`window.nami.call("reviewSpeech", { id: "desktop-review",
+      audio: Uint8Array.from(atob("${audio.toString("base64")}"), c => c.charCodeAt(0)) })`);
+    assert.match(phrase.map(word => word.text).join(" "), /country/i);
+    assert.ok(phrase.length > 5 && phrase.every(word => word.end > word.start && word.start >= 0));
+    const silence = await evaluate('window.nami.call("reviewSpeech", { id: "desktop-review", audio: new Uint8Array(32000) })');
+    assert.deepEqual(silence, []);
+    console.log("Review voice verified", modelId, phrase.length, "timed words and silence");
+  } finally {
+    await call("reviewMicCancel", { id });
+  }
 }
 
 async function exercise(win) {
@@ -122,7 +139,7 @@ async function exercise(win) {
       ["-v", "error", "-i", result.file, "-vn", "-ac", "1", "-f", "s16le", "-"]);
     assert.ok(samples.some(byte => byte !== 0), "Exported audio is silent");
     console.log("Export verified", video.width, video.height, probe.format.duration, "seconds with audio");
-    if (process.env.TEST_RUNTIME) await verifyRuntime(call, project);
+    if (process.env.TEST_RUNTIME) await verifyRuntime(call, project, evaluate);
   }
   fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, phase + ".ok"), "passed");
   console.log("Editor verified", phase);
