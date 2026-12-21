@@ -126,6 +126,8 @@ function Month({ items, month, busy, onChip }: { items: PostItem[]; month: Date;
 function Week({ items, start, busy, onChip }: { items: PostItem[]; start: Date; busy: Set<string>; onChip: (e: React.PointerEvent<HTMLElement>, x: PostItem) => void }) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i)), today = new Date();
   const top = (d: Date) => Math.min(Math.max((d.getHours() + d.getMinutes() / 60 - H0) * RH, 0), (H1 - H0) * RH - 26) + 2;
+  /** Posts at the same time sit one under the other, never on top of each other. */
+  const stack = (day: PostItem[]) => { let last = -26; return [...day].sort((a, b) => +itemDate(a) - +itemDate(b)).map((x) => [x, (last = Math.max(top(itemDate(x)), last + 26))] as const); };
   return (
     <div className="posts-week">
       <div className="posts-dow" />
@@ -136,7 +138,7 @@ function Week({ items, start, busy, onChip }: { items: PostItem[]; start: Date; 
       {days.map((d) => (
         <div key={d.toISOString()} className="posts-wcol" data-day={d.toISOString()} style={{ height: (H1 - H0) * RH }}>
           {Array.from({ length: H1 - H0 }, (_, h) => <i key={h} className="posts-hl" style={{ top: h * RH }} />)}
-          {items.filter((x) => sameDay(itemDate(x), d)).map((x) => <Chip key={x.id} x={x} busy={busy.has(x.id)} style={{ top: top(itemDate(x)) }} onPointerDown={onChip} />)}
+          {stack(items.filter((x) => sameDay(itemDate(x), d))).map(([x, y]) => <Chip key={x.id} x={x} busy={busy.has(x.id)} style={{ top: y }} onPointerDown={onChip} />)}
         </div>
       ))}
     </div>

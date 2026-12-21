@@ -191,6 +191,7 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
       { job_id: "j1", scheduled_date: "2027-01-09T08:00:00Z", external_id: "r1" },
       { job_id: "foreign", scheduled_date: "2027-01-01T08:00:00Z", external_id: "someone-else" },
     ] } };
+    if (u === "/uploadposts/schedule/j3") return { body: { success: true, job_id: "j3", scheduled_date: "2027-01-04T10:00:00Z" } };
     return { status: 404 };
   });
   const before = process.env.NAMI_UPLOAD_POST_URL;
@@ -199,6 +200,8 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
   const ref = (id: string): ReviewRef => ({ id, packVersion: 1, exportId: "e1", apps: ["instagram", "tiktok"], again: true, senderKind: "upload-post", senderName: "Upload-Post", senderId: "u1", by: "user" });
   await recordPost(dir, ref("r1"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-02T10:00:00.000Z", externalId: "job:j1" });
   await recordPost(dir, ref("r2"), { app: "tiktok", status: "scheduled", scheduledAt: "2027-01-03T10:00:00.000Z", externalId: "job:j2" });
+  // j3 is missing from the list (a list can be cut short) but the service still has it when asked by id.
+  await recordPost(dir, ref("r3"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-04T10:00:00.000Z", externalId: "job:j3" });
   const events: any[] = [], updates: any[] = [];
   const m = postManager({
     senders: { get: async () => ({ id: "u1", kind: "upload-post", name: "Upload-Post", url: "", authKind: "header", apps: ["instagram", "tiktok"], profile: "me" }), key: async () => "k", list: async () => [] },
@@ -207,14 +210,15 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
   fail = true;
   const failed = await m.sync([{ id: "P", directory: dir }], Date.parse("2026-12-21T10:00:00Z"));
   assert.match(failed.error!, /503/);
-  assert.deepEqual((await readPosts(dir)).posts.map((p) => [p.status, p.scheduledAt]), [["scheduled", "2027-01-02T10:00:00.000Z"], ["scheduled", "2027-01-03T10:00:00.000Z"]], "nothing changed");
+  assert.deepEqual((await readPosts(dir)).posts.map((p) => [p.status, p.scheduledAt]), [["scheduled", "2027-01-02T10:00:00.000Z"], ["scheduled", "2027-01-03T10:00:00.000Z"], ["scheduled", "2027-01-04T10:00:00.000Z"]], "nothing changed");
   fail = false;
   const ok = await m.sync([{ id: "P", directory: dir }], Date.parse("2026-12-21T10:00:00Z"));
   assert.equal(ok.error, undefined);
   const after = (await readPosts(dir)).posts;
   assert.equal(after.find((p) => p.reviewId === "r1")!.scheduledAt, "2027-01-09T08:00:00.000Z");
   assert.equal(after.find((p) => p.reviewId === "r2")!.status, "cancelled");
-  assert.equal(after.length, 2, "the foreign post is never imported");
+  assert.equal(after.find((p) => p.reviewId === "r3")!.status, "scheduled", "missing from the list but still there by id: left alone");
+  assert.equal(after.length, 3, "the foreign post is never imported");
   assert.deepEqual(updates, [["r1", { when: "2027-01-09T08:00:00.000Z" }]]);
   assert.deepEqual(events, [{ type: "posts", projectId: "P" }]);
 });

@@ -86,6 +86,11 @@ export function matchBlotato(list: Scheduled[], want: { app: PageApp; accountId:
 }
 
 const path = (kind: ProviderKind, id: string) => (kind === "blotato" ? `/schedules/${encodeURIComponent(id)}` : `/uploadposts/schedule/${encodeURIComponent(id)}`);
+/** True only when the service itself says this schedule is gone (404). A list can be cut short; asking by id can't. */
+export async function goneScheduled(kind: ProviderKind, key: string, id: string, opts: Opts = {}): Promise<boolean> {
+  const r = await call((opts.base ?? providerBase(kind)) + path(kind, id), { headers: headers(kind, key) }, 15_000);
+  return r.res.status === 404;
+}
 async function each(kind: ProviderKind, ids: string[], one: (id: string) => Promise<Awaited<ReturnType<typeof call>>>): Promise<ManageResult> {
   const done: string[] = [];
   for (const id of [...new Set(ids)]) {

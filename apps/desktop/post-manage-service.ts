@@ -8,7 +8,7 @@ import { moveToDay, type Change } from "../../packages/project-core/post-queue";
 import type { Post, ReviewPayload, ReviewRef } from "../../packages/project-core/posts";
 import { readPosts, recordPost } from "../../packages/project-core/project-home";
 import type { Review } from "./post-queue";
-import { can, cancelScheduled, editScheduled, listScheduled, managed, matchBlotato, moveScheduled, type Scheduled } from "./provider-manage";
+import { can, cancelScheduled, editScheduled, goneScheduled, listScheduled, managed, matchBlotato, moveScheduled, type Scheduled } from "./provider-manage";
 import { PROVIDER_NAME, type ProviderKind, type ProviderSender } from "./providers";
 import type { Sender } from "./publishing";
 
@@ -119,7 +119,7 @@ export function postManager(d: ManageDeps) {
 
   /**
    * Sync: asks each manage-capable connection for its scheduled list and reconciles NamiCut's own records by id.
-   * A new time there shows here; one gone there (and not yet due) becomes cancelled; posts NamiCut didn't make are
+   * A new time there shows here; one the service says is gone (asked by id, and not yet due) becomes cancelled; posts NamiCut didn't make are
    * never touched. A connection whose list can't be read changes nothing.
    */
   async function sync(projects: { id: string; directory: string }[], now = Date.now()) {
@@ -128,14 +128,21 @@ export function postManager(d: ManageDeps) {
     const lists = new Map<string, Scheduled[]>();
     const all = await Promise.all(projects.map(async (p) => ({ ...p, posts: await readPosts(p.directory).then((f) => f.posts).catch(() => [] as Post[]) })));
     const used = new Set(all.flatMap((p) => p.posts.filter((x) => x.status === "scheduled" && x.senderId && managed(x.senderKind)).map((x) => x.senderId!)));
+    const keys = new Map<string, string>();
     for (const id of used) {
+      let name = "The posting service";
       try {
         const s = await d.senders.get(id);
+        name = s.name;
         if (!managed(s.kind)) continue;
         const key = await d.senders.key(s.id);
         if (!key) continue;
         lists.set(id, await listScheduled(s.kind, key, s.profile));
-      } catch (e) { errors.push(e instanceof Error ? e.message : String(e)); }
+        keys.set(id, key);
+      } catch (e: any) {
+        const said = e instanceof Error ? e.message : String(e);
+        errors.push(e?.name === "AbortError" ? `${name} didn't answer in time.` : /fetch failed/i.test(said) ? `Couldn't reach ${name}. Check your internet connection.` : said);
+      }
     }
     for (const p of all) {
       let touched = false;
@@ -160,6 +167,9 @@ export function postManager(d: ManageDeps) {
             adopt = { scheduleId: id };
           }
           if (!hit) {
+            // Missing from the list is not proof: only the service saying "no such post" for this id unschedules it here.
+            const id = kind === "upload-post" ? jobOf(x) : x.scheduleId;
+            if (!id || !(await goneScheduled(kind, keys.get(senderId)!, id).catch(() => false))) continue;
             await recordPost(p.directory, ref(x), { app: x.app, status: "cancelled", error: `Removed at ${PROVIDER_NAME[kind]}.` });
             touched = true;
           } else if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!) || adopt.externalId || adopt.scheduleId) {
