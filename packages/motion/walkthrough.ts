@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { apply, timelineTranscript, type Clip, type Command, type Motion, type Project } from "../project-core";
@@ -7,24 +7,69 @@ import { loadCursorTracks } from "../project-core/cursor-file";
 import type { ProjectStore } from "../project-core/store";
 import { checkGraphic, loadLibraryGraphic, pinLibraryStyle } from "./library-items";
 import { pinLibraryInstruction } from "./library-instructions";
-import { readPrivatePack, type Role } from "./private-pack";
+import { checkPlacement, readPrivatePack, type Role, type SceneRules } from "./private-pack";
 
 type Cue = { phrase: string } | { click: true } | { verifiedAt: number };
 export type Binding = {
-  sceneId: string; digest: string; clipId: string;
-  heading: { cue: Cue; values: Motion["parameters"] };
-  result: { cue: Cue; values: Motion["parameters"] };
+  sceneId: string; digest: string; clipId?: string;
+  intent?: "preview" | "apply";
+  evidence?: { name: string; at: number }[];
+  heading: { cue?: Cue; values: Motion["parameters"] };
+  result: { cue?: Cue; values: Motion["parameters"] };
 };
 
 const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const within = (c: Clip, t: number) => t >= c.start && t < c.start + c.duration;
 
-async function cueTime(p: Project, dir: string, clip: Clip, cue: Cue, role: Role) {
+// A review is usable only in the same running editor, project and agent session.
+const reviewKey = randomBytes(32);
+
+// Different MCP clients can serialize the same object keys in different orders.
+function orderedKeys(_key: string, value: unknown) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0))
+    : value;
+}
+
+function openingSpeech(p: Project, clip: Clip) {
+  const word = timelineTranscript(p, [clip.assetId!]).find(w => w.clipId === clip.id);
+  if (!word) throw new Error("Missing opening speech. Transcribe the audible picture clip before previewing.");
+  const speech = p.assets.find(a => a.id === clip.assetId)?.speech;
+  if (speech?.method === "silero-vad") {
+    const activity = speech.activity.find(a => a.end > clip.in && a.start < clip.in + clip.duration * (clip.speed ?? 1));
+    if (activity) {
+      const rate = clip.speed ?? 1;
+      const onset = clip.start + Math.round((Math.max(activity.start, clip.in) - clip.in) / rate);
+      // A word's end may straddle a long pause. Only use the independently
+      // measured onset when the recognizer agrees within 150 ms of source time.
+      if (Math.abs(onset - word.start) * rate <= 150000 && within(clip, onset)) return onset;
+    }
+    throw new Error("Opening speech and transcript disagree. Check the recording and realign the transcript.");
+  }
+  if (word.timingUncertain) throw new Error("Uncertain opening speech. Verify the transcript timing before placing.");
+  return word.start;
+}
+
+function checkEvidence(rules: SceneRules, proof: Binding["evidence"], cue: number, start: number) {
+  if (!Array.isArray(proof) || proof.length !== rules.requires.length ||
+      !rules.requires.every(name => proof.filter(entry => entry?.name === name &&
+        Number.isSafeInteger(entry.at) && entry.at >= cue && entry.at <= start).length === 1))
+    throw new Error("Verify each required observation once between the result cue and its entrance: " + rules.requires.join(", "));
+}
+
+async function cueTime(p: Project, dir: string, clip: Clip, cue: Cue | undefined, role: Role, rule?: SceneRules[Role]) {
+  if (rule === "speechStart" || rule === "click") {
+    if (cue !== undefined) throw new Error("Omit the " + role + " cue. The pack resolves " + rule + " from this recording.");
+    if (rule === "speechStart") return openingSpeech(p, clip);
+    cue = { click: true };
+  }
   const times: number[] = [];
   if (!cue || typeof cue !== "object" || Object.keys(cue).length !== 1)
     throw new Error("Supply one explicit cue for " + role + ".");
+  if ((rule === "phrase" && !("phrase" in cue)) || (rule === "visual" && !("verifiedAt" in cue)))
+    throw new Error("The saved " + role + " requires " + (rule === "phrase" ? "a unique phrase." : "a frame-verified event."));
   if ("phrase" in cue && typeof cue.phrase === "string" && normalize(cue.phrase)) {
-    const words = timelineTranscript(p).filter(w => within(clip, w.start)).flatMap(w =>
+    const words = timelineTranscript(p, [clip.assetId!]).filter(w => w.clipId === clip.id).flatMap(w =>
       normalize(w.text).split(" ").filter(Boolean).map(token => ({ token, start: w.start, uncertain: w.timingUncertain })));
     const wanted = normalize(cue.phrase).split(" ");
     words.forEach((word, i) => {
@@ -43,24 +88,30 @@ async function cueTime(p: Project, dir: string, clip: Clip, cue: Cue, role: Role
     times.push(cue.verifiedAt);
   }
   if (times.length !== 1)
-    throw new Error(`${role} cue ${times.length ? "is ambiguous" : "is missing"}. Inspect this recording and supply a unique phrase or verifiedAt timeline µs. Matches: ${times.slice(0, 8).join(", ") || "none"}.`);
+    throw new Error(`${role} cue ${times.length ? "is ambiguous" : "is missing"}. Check the recorded events and the selected shot. Matches: ${times.slice(0, 8).join(", ") || "none"}.`);
   return times[0];
 }
 
 type SceneCommand = Extract<Command, { type: "applyWalkthrough" }>;
 
 /** Resolve against the current cut, never the example project's source times. */
-export async function prepareWalkthrough(store: ProjectStore, p: Project, binding: Binding, destination: string, expectedReview?: string) {
+export async function prepareWalkthrough(store: ProjectStore, p: Project, binding: Binding, destination: string, expectedReview?: string, owner = "") {
   const workspace = store.root, directory = store.directory;
   const { pack, info } = await readPrivatePack(workspace, binding?.sceneId);
   if (binding.digest !== info.digest) throw new Error("Read the exact scene version with editor_library_get before using it.");
-  const clip = p.clips.find(c => c.id === binding.clipId);
-  if (!clip || clip.sourceStream === "audio" || !p.assets.some(a => a.id === clip.assetId && a.kind === "video") ||
-      p.tracks.find(t => t.id === clip.trackId)?.hidden)
-    throw new Error("Choose a visible video clip in the new project.");
+  if (binding.intent !== undefined && binding.intent !== "apply" && binding.intent !== "preview")
+    throw new Error("Choose preview or apply intent.");
+  if (expectedReview !== undefined && binding.intent !== "apply")
+    throw new Error("Preview only. Request a fresh placement preview after the user asks to apply.");
+  const candidates = p.clips.filter(c => (binding.clipId === undefined || c.id === binding.clipId) &&
+    c.sourceStream !== "audio" && p.assets.some(a => a.id === c.assetId && a.kind === "video") &&
+    !p.tracks.find(t => t.id === c.trackId)?.hidden);
+  if (candidates.length !== 1) throw new Error("Choose one visible video clip with clipId. Found " + candidates.length + ".");
+  const [clip] = candidates;
   const placements = [];
   for (const role of ["heading", "result"] as const) {
     const { slots, manifest, rect } = pack.graphics[role];
+    checkPlacement(rect);
     const input = binding[role];
     const values = input?.values;
     if (!values || typeof values !== "object" || Array.isArray(values) ||
@@ -68,8 +119,9 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
         Object.keys(values).some(key => !slots.includes(key)))
       throw new Error(`Supply fresh ${role} values for exactly these slots: ${slots.join(", ")}.`);
     validateSceneValues(manifest.parameters, values);
-    const cue = await cueTime(p, directory, clip, input.cue, role);
+    const cue = await cueTime(p, directory, clip, input.cue, role, pack.rules?.[role]);
     const start = cue + (role === "result" ? pack.delay : 0);
+    if (role === "result" && pack.rules) checkEvidence(pack.rules, binding.evidence, cue, start);
     const end = start + manifest.duration;
     if (end > clip.start + clip.duration) throw new Error(`The ${role} would run past its picture. Choose a longer shot or shorter graphic.`);
     if (p.clips.some(c => c.motionId && c.start < end && c.start + c.duration > start))
@@ -83,9 +135,10 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
   const effect: SceneCommand["effect"] = pack.effect && { type: "effectAdd", clipId: clip.id,
     effect: { type: pack.effect.type, params: pack.effect.params, from: sourceAt(result.start), to: sourceAt(result.end) } };
   const prefix = info.id.slice(0, info.id.lastIndexOf(":") + 1);
-  const summary = { sceneId: info.id, version: info.version, clipId: clip.id, placements, effect,
+  const summary = { intent: binding.intent ?? "preview", evidence: binding.evidence, sceneId: info.id, version: info.version, clipId: clip.id, placements, effect,
     replacesStyle: p.library?.style?.name, style: info.name, skill: info.name + " walkthrough" };
-  const review = createHash("sha256").update(JSON.stringify([p.id, p.revision, info.digest, summary])).digest("hex");
+  const review = binding.intent === "apply" ? createHmac("sha256", reviewKey)
+    .update(JSON.stringify([owner, directory, p.id, p.revision, info.digest, binding, summary], orderedKeys)).digest("hex") : undefined;
   if (expectedReview !== undefined && review !== expectedReview) throw new Error("The placement changed. Preview the scene again.");
   const graphics: SceneCommand["graphics"] = [];
   try {
@@ -103,6 +156,11 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
     const command: SceneCommand = { type: "applyWalkthrough", style, instructions, graphics, effect };
     if ((await readPrivatePack(workspace, info.id)).info.digest !== info.digest) throw new Error("The pack changed. Inspect it again.");
     const project = apply(p, command, p.revision);
+    // Only the scratch render gets this flag. Never persist it in the command.
+    if (expectedReview === undefined) {
+      project.motions = project.motions.map(m => graphics.some(g => g.motion.id === m.id)
+        ? { ...m, checkWalkthroughText: true } : m);
+    }
     return { command, project, summary, review };
   } catch (error) {
     await removeUnplacedGraphics(destination, graphics);
@@ -122,10 +180,10 @@ async function removeUnplacedGraphics(directory: string, graphics: SceneCommand[
     await fs.rm(path.join(directory, "motion-sources", motion.package.id), { force: true, recursive: true });
 }
 
-export async function applyWalkthrough(store: ProjectStore, revision: number, binding: Binding, review: string) {
+export async function applyWalkthrough(store: ProjectStore, revision: number, binding: Binding, review: string, owner = "") {
   const p = store.snapshot(), directory = store.directory;
   if (!p || revision !== p.revision || !review) throw new Error("Preview the walkthrough on the current revision first.");
-  const prepared = await prepareWalkthrough(store, p, binding, directory, review);
+  const prepared = await prepareWalkthrough(store, p, binding, directory, review, owner);
   const { command, summary } = prepared;
   let saved: Project;
   try {

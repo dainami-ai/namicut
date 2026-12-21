@@ -130,7 +130,35 @@ function assetResolver(m: Motion): string {
 let mediaRuntime = "", sharedRuntime = "";
 export function configureMotionRuntime(source:string) {sharedRuntime=source;}
 export function configureMediaRuntime(source:string) {mediaRuntime=source;}
-export function frameDocument(m: Motion, runtime?: string): string {
+// Runs inside the existing opaque composition frame, only in a walkthrough
+// preview. Check the hold, not masked entrances or rolling numeral tracks.
+const checkWalkthroughText = `
+  const checkText = (time, duration) => {
+    if (time < duration * .47 || time > duration * .53) return;
+    const root = document.querySelector('[data-composition-id]');
+    if (!root) return;
+    const clean = s => s.replace(/\\s+/g,' ').trim().toLowerCase();
+    const labels = new Set(Object.values(window.__hfVariables || {}).filter(v => typeof v === 'string' && v.trim()).map(clean));
+    const bounds = root.getBoundingClientRect();
+    for (const el of root.querySelectorAll('*')) {
+      if (!labels.has(clean(el.textContent)) || !el.getClientRects().length) continue;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const r = range.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      if (r.height < bounds.height * .014) throw Error('Walkthrough text became too small. Shorten the label or enlarge the type.');
+      for (let box = el; box; box = box.parentElement) {
+        const style = getComputedStyle(box), b = box === root ? bounds : box.getBoundingClientRect();
+        const x = box === root || style.overflowX === 'hidden' || style.overflowX === 'clip';
+        const y = box === root || style.overflowY === 'hidden' || style.overflowY === 'clip';
+        if ((x && (r.left < b.left-2 || r.right > b.right+2)) || (y && (r.top < b.top-2 || r.bottom > b.bottom+2)))
+          throw Error('Walkthrough text clips outside its box. Shorten the label or adjust the template.');
+        if (box === root) break;
+      }
+    }
+  };
+`;
+export function frameDocument(m: Motion & { checkWalkthroughText?: boolean }, runtime?: string): string {
   // This runs in an opaque iframe, without a preload or native bridge.
   // Keep host declarations in an IIFE: composition scripts own their global names.
   const resolvedParameters = Object.fromEntries(Object.entries(m.parameters).map(([key,value])=>[key,typeof value==="string" && m.package?.files.some(f=>f.path===value) ? `nami-motion://asset/${m.package.id}/${value.split("/").map(encodeURIComponent).join("/")}` : value]));
@@ -212,7 +240,7 @@ export function frameDocument(m: Motion, runtime?: string): string {
       }
       await paint();
     };
-    const fail=(error,requestId)=>parent.postMessage({kind:'nami:motion-error',message:String(error),requestId},'*');
+    ${m.checkWalkthroughText ? checkWalkthroughText : ""}const fail=(error,requestId)=>parent.postMessage({kind:'nami:motion-error',message:String(error),requestId},'*');
     window.addEventListener('message',async e=>{
       if(e.source!==parent)return;
       if(e.data?.kind==='nami:inspect-media'){
@@ -235,7 +263,7 @@ export function frameDocument(m: Motion, runtime?: string): string {
       try{
         window.__setParameters?.(resolveParameters(e.data.parameters||{}));
         await seek(e.data.time);
-        parent.postMessage({kind:'nami:frame',requestId:e.data.requestId,time:e.data.time},'*');
+        ${m.checkWalkthroughText ? "checkText(e.data.time, " + (m.duration / 1e6) + ");" : ""}parent.postMessage({kind:'nami:frame',requestId:e.data.requestId,time:e.data.time},'*');
       }catch(error){fail(error,e.data.requestId)}
     });
     const init=async()=>{

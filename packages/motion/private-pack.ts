@@ -14,12 +14,19 @@ const hash = (v: string | Buffer) => createHash("sha256").update(v).digest("hex"
 const roles = ["heading", "result"] as const;
 export type Role = typeof roles[number];
 type Component = { manifest: GraphicManifest; html: string; rect: Rect; slots: string[] };
+export type SceneRules = {
+  heading: "speechStart" | "phrase" | "visual";
+  result: "click" | "phrase" | "visual";
+  requires: string[];
+};
 type Pack = {
+  rules?: SceneRules;
   name: string; look: string; workflow: string; generation: number; series: string;
   delay: number; effect?: Pick<ClipEffect, "type" | "params">;
   graphics: Record<Role, Component>;
 };
 export type PackSpec = {
+  rules?: SceneRules;
   name?: string; look?: string; workflow?: string; headingClipId?: string; resultClipId?: string;
   effectId?: string; delay?: number; headingSize?: number; accent?: string;
 };
@@ -29,6 +36,25 @@ function prose(value: unknown, max = 4000) {
       /[\x00-\x08\x0b-\x1f]|file:\/\/|(?:^|\s)(?:\/(?:Users|home|private|Volumes)\/|[A-Za-z]:\\)/i.test(value))
     throw new Error("Provide reusable wording without local paths, up to " + max + " characters.");
   return value.trim();
+}
+
+function checkedRules(value?: SceneRules): SceneRules {
+  if (!value || !["speechStart", "phrase", "visual"].includes(value.heading) ||
+      !["click", "phrase", "visual"].includes(value.result) ||
+      Object.keys(value).some(k => !["heading", "result", "requires"].includes(k)) ||
+      !Array.isArray(value.requires) || !value.requires.length || value.requires.length > 8)
+    throw new Error("Set rules.heading (speechStart, phrase or visual), rules.result (click, phrase or visual) and 1–8 required observations in rules.requires.");
+  const requires = value.requires.map(key => prose(key, 100));
+  if (new Set(requires.map(k => k.toLowerCase())).size !== requires.length)
+    throw new Error("Name each required observation once.");
+  return { heading: value.heading, result: value.result, requires };
+}
+
+export function checkPlacement(rect: Rect) {
+  const { x, y, width, height } = rect;
+  if (![x,y,width,height].every(Number.isFinite) || width <= 0 || height <= 0 ||
+      x < 0 || y < 0 || x + width > 1.000001 || y + height > 1.000001)
+    throw new Error("The graphic extends outside the canvas. Fit its box inside the video before saving or placing.");
 }
 
 async function capture(project: Project, directory: string, clipId: string | undefined, role: Role): Promise<Component> {
@@ -72,22 +98,33 @@ async function capture(project: Project, directory: string, clipId: string | und
     parameters, variables: pkg.variables, files: [{ path: "index.html", hash: hash(bytes), bytes: bytes.length }],
     ...(pkg.provenance ? { provenance: pkg.provenance } : {}),
   };
+  checkPlacement(clip.rect);
   const { x, y, width: w, height: h } = clip.rect;
   return { manifest, html, rect: { x, y, width: w, height: h }, slots };
 }
 
 async function extract(project: Project, directory: string, spec: PackSpec): Promise<Pack> {
   const name = prose(spec.name, 80);
-  if (spec.headingClipId === spec.resultClipId) throw new Error("Choose separate heading and result graphics.");
+  const rules = checkedRules(spec.rules);
+  let { headingClipId, resultClipId } = spec;
+  if (headingClipId === undefined && resultClipId === undefined) {
+    const clips = project.clips.filter(c => c.motionId && !project.tracks.find(t => t.id === c.trackId)?.hidden)
+      .sort((a,b) => a.start - b.start);
+    if (clips.length !== 2 || clips[0].start + clips[0].duration > clips[1].start)
+      throw new Error("Choose an unambiguous headingClipId and resultClipId. Automatic selection needs exactly two sequential graphics.");
+    headingClipId = clips[0].id;
+    resultClipId = clips[1].id;
+  }
+  if (!headingClipId || !resultClipId || headingClipId === resultClipId) throw new Error("Choose separate heading and result graphics.");
   const graphics = {
-    heading: await capture(project, directory, spec.headingClipId, "heading"),
-    result: await capture(project, directory, spec.resultClipId, "result"),
+    heading: await capture(project, directory, headingClipId, "heading"),
+    result: await capture(project, directory, resultClipId, "result"),
   };
   const effect = project.clips.flatMap(c => c.effects ?? []).find(e => e.id === spec.effectId);
   if (spec.effectId && (!effect || !isBuiltIn(effect.type) || effect.keys?.length || effect.masks?.length))
     throw new Error("Choose an existing native effect without masks or keyframes, or omit it.");
   return {
-    name, series: hash(name.toLowerCase()).slice(0, 20), generation: 1,
+    name, rules, series: hash(name.toLowerCase()).slice(0, 20), generation: 1,
     look: prose(spec.look), workflow: prose(spec.workflow), delay: 0, graphics,
     ...(effect ? { effect: { type: effect.type, params: { ...effect.params } } } : {}),
   };
@@ -106,7 +143,7 @@ function contents(pack: Pack) {
   ].map(item => ({ ...item, version }));
   const scene = {
     schema: "namicut.scene/1", id: "demo", version, name: name + " demonstration",
-    media: "A video clip on the new timeline", delay, effect,
+    media: "A video clip on the new timeline", delay, effect, rules: pack.rules,
     graphics: roles.map(role => {
       const { manifest, slots, rect } = graphics[role];
       return { role, slots, rect, duration: manifest.duration, defaults: manifest.parameters, width: manifest.width, height: manifest.height };
@@ -128,6 +165,10 @@ function contents(pack: Pack) {
   // Exercise the same archive limits and format as a portable collection.
   const digest = hash(encodeCommunityArchive(files));
   return { files, info: { id: `private:${id}:demo`, name, version, digest, look, workflow, scene,
+    fields: roles.map(role => {
+      const { slots, manifest } = graphics[role];
+      return { role, inputs: slots.map(key => ({ key, type: manifest.variables.find(v => v.id === key)?.type })) };
+    }),
     includes: files.map(f => f.path), excludes: ["recordings", "episode control overrides", "crop", "source times", "reviews", "chat"],
     note: "Includes the two HTML templates with their original code and defaults. Review them for private content before saving." } };
 }
@@ -153,6 +194,7 @@ export async function readPrivatePack(workspace: string, ref: string) {
   }
   const pack: Pack = {
     name: JSON.parse(await text("style.json")).name, series: match[2], generation: Number(match[3]),
+    rules: scene.rules === undefined ? undefined : checkedRules(scene.rules),
     look: await text("STYLE.md"), workflow: await text("SKILL.md"), delay: scene.delay, effect: scene.effect,
     graphics: { heading: await component("heading"), result: await component("result") },
   };
@@ -171,7 +213,7 @@ export async function draftPack(store: ProjectStore, request: {
   }
   current();
   const { spec, sceneId } = request;
-  const fields = ["name", "look", "workflow", "headingClipId", "resultClipId", "effectId", "delay", "headingSize", "accent"];
+  const fields = ["rules", "name", "look", "workflow", "headingClipId", "resultClipId", "effectId", "delay", "headingSize", "accent"];
   if (!spec || typeof spec !== "object" || Array.isArray(spec) || Object.keys(spec).some(k => !fields.includes(k)))
     throw new Error("Provide the reusable setup using only " + fields.join(", ") + ".");
   if (sceneId && [spec.name, spec.headingClipId, spec.resultClipId, spec.effectId].some(v => v !== undefined))
@@ -181,6 +223,7 @@ export async function draftPack(store: ProjectStore, request: {
     if (!Object.keys(spec).length) throw new Error("Choose a design or guidance change for the next version.");
     pack.generation++;
   }
+  if (spec.rules !== undefined) pack.rules = checkedRules(spec.rules);
   if (spec.look !== undefined) pack.look = prose(spec.look);
   if (spec.workflow !== undefined) pack.workflow = prose(spec.workflow);
   if (spec.delay !== undefined) {

@@ -3562,7 +3562,7 @@ async function dispatch(
       if (a.action === "draft") return draftPack(store, a);
       ensureIdle(store, agent);
       if (a.action === "save") return draftPack(store, a, true);
-      if (a.action === "apply") return applyWalkthrough(store, a.revision, a.walkthrough, a.review);
+      if (a.action === "apply") return applyWalkthrough(store, a.revision, a.walkthrough, a.review, ctx.owner);
       throw new Error("Choose draft, save or apply.");
     }
     case "libraryItem": {
@@ -4294,12 +4294,14 @@ async function dispatch(
       try {
         let draft, walkthrough;
         if (temp && scene) {
-          const prepared = await prepareWalkthrough(store, snapshot, a.walkthrough, temp);
+          const prepared = await prepareWalkthrough(store, snapshot, a.walkthrough, temp, undefined, ctx.owner);
           const { placements } = prepared.summary;
           if (!Number.isSafeInteger(a.start) || !Number.isSafeInteger(a.end) ||
               a.start > placements[0].start || a.end < placements[1].end ||
               (a.show && !a.show.includes("frames") && !a.show.includes("video")))
             throw new Error("Include both graphics in a visual preview. Use the full demonstration range.");
+          if (prepared.review && !a.show?.includes("video"))
+            throw new Error("Include video in the placement preview to check animated text at playback size.");
           p = prepared.project;
           draft = { motionIds: prepared.command.graphics.map(g => g.motion.id), directory: temp };
           walkthrough = { ...prepared.summary, review: prepared.review };

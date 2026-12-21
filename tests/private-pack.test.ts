@@ -41,9 +41,16 @@ test("private walkthrough draft, second recording, selective update and offline 
   await commit({ type: "patch", id: resultClipId, value: { rect: { x: 0, y: .015, width: 1, height: 1 } } });
   await commit({ type: "effectAdd", clipId: first.id, effect: { id: "colour", type: "colour",
     from: ticks(3), to: ticks(5), params: { saturation: 1.08 } } });
+  const rules = { heading: "phrase", result: "phrase", requires: ["both previews", "measurement"] } as const;
+  const spec = { name: "Demo", rules: { ...rules, requires: [...rules.requires] },
+    look: "Keep the evidence visible", workflow: "Wait for the click", effectId: "colour", delay: 300000 };
+  await assert.rejects(draftPack(store, { revision: store.project!.revision, spec }), /outside the canvas/);
+  await commit({ type: "patch", id: resultClipId, value: { rect: { x: 0, y: .015, width: .97, height: .97 } } });
   const original = store.snapshot()!;
-  const request = { revision: original.revision, spec: { name: "Demo", headingClipId, resultClipId,
-    look: "Keep the evidence visible", workflow: "Wait for the click", effectId: "colour", delay: 300000 } };
+  const request = { revision: original.revision, spec };
+  await assert.rejects(draftPack(store, { ...request, spec: { ...spec, rules: undefined } }), /rules.heading/);
+  await assert.rejects(draftPack(store, { ...request, spec: { ...spec, rules: { ...spec.rules, requires: ["a","A"] } } }), /once/);
+  await assert.rejects(draftPack(store, { ...request, spec: { ...spec, headingClipId } }), /separate/);
   const draft = await draftPack(store, request);
   assert.equal(draft.saved, false);
   assert.doesNotMatch(JSON.stringify(draft), /Confidential|private-recording/);
@@ -58,38 +65,71 @@ test("private walkthrough draft, second recording, selective update and offline 
   assert.equal(scene.id, saved.id);
   const info = (await readPrivatePack(workspace, saved.id)).info;
   assert.equal(info.digest, saved.digest);
+  assert.deepEqual(info.scene.rules, rules);
+  assert.deepEqual(info.fields[0].inputs, [{ key: "label", type: "string" }]);
   const skills = await agentSkills(workspace, bundledSkills(path.resolve("assets/skills")));
-  assert.ok(skills.available.some(s => s.name === "Demo walkthrough" && s.source === "personal"));
+  assert.ok(skills.available.some(s => s.name === "Demo walkthrough" && s.source === "personal" && s.sceneId === scene.id));
   assert.ok(skills.available.some(s => s.name === "Pack author"));
   const second = await film("new-video");
   await commit({ type: "transcript", assetId: second.assetId!, words: ["Now", "save", "now", "compare"].map((text, i) =>
     ({ id: "w" + i, text, assetId: second.assetId!, start: ticks(i * 3 + 1), end: ticks(i * 3 + 1.4) })) });
   const p = store.snapshot()!;
-  const binding: Binding = { sceneId: scene.id, digest: info.digest, clipId: second.id,
+  const proof = (time: number) => rules.requires.map(name => ({ name, at: ticks(time) }));
+  const binding: Binding = { sceneId: scene.id, digest: info.digest, intent: "apply", evidence: proof(10.1),
     heading: { values: { label: "A different task" }, cue: { phrase: "now save" } },
     result: { values: { label: "New measurements" }, cue: { phrase: "compare" } } };
   const scratch = path.join(workspace, "scratch");
   await fs.mkdir(scratch);
   const prepare = (heading: Binding["heading"]) => prepareWalkthrough(store, p, { ...binding, heading }, scratch);
   await assert.rejects(prepare({ ...binding.heading, cue: { phrase: "Now" } }), /ambiguous/);
-  await assert.rejects(prepare({ ...binding.heading, cue: { click: true } }), /missing/);
+  await assert.rejects(prepare({ ...binding.heading, cue: { click: true } }), /unique phrase/);
   await assert.rejects(prepare({ ...binding.heading, values: {} }), /fresh heading/);
+  await assert.rejects(prepareWalkthrough(store, { ...p, clips: [...p.clips, { ...second, id: "second" }] }, binding, scratch), /one visible/);
+  for (const evidence of [undefined, proof(10.31), proof(9.99), proof(10).slice(1), [proof(10)[0],proof(10)[0]]])
+    await assert.rejects(prepareWalkthrough(store, p, { ...binding, evidence }, scratch), /observation/);
+  const only = { ...binding, intent: undefined };
+  assert.equal((await prepareWalkthrough(store, p, only, scratch)).review, undefined);
+  await assert.rejects(applyWalkthrough(store, p.revision, only, "anything"), /Preview only/);
   const cursorPath = "input-events.json";
   await fs.writeFile(path.join(store.directory, cursorPath), JSON.stringify({ version: 2, area: { x: 0, y: 0, width: 1920, height: 1080 },
     moves: [], clicks: [{ t: ticks(9.25), x: .25, y: .3 }], keys: [] }));
   const recorded = structuredClone(p);
   recorded.takes[0].capture = { clock: "host", cursor: { path: cursorPath, version: 2, baked: true },
     sources: [{ role: "screen", assetId: second.assetId!, startOffset: ticks(.25) }] };
-  const clicked = await prepareWalkthrough(store, recorded, { ...binding, result: { ...binding.result, cue: { click: true } } }, scratch);
+  const other = { revision: p.revision, spec: { rules: { ...spec.rules, heading: "speechStart" as const, result: "click" as const } }, sceneId: scene.id };
+  const proposal = await draftPack(store, other);
+  const automatic = await draftPack(store, { ...other, digest: proposal.review }, true);
+  const auto: Binding = { sceneId: automatic.id, digest: automatic.digest,
+    heading: { values: binding.heading.values }, result: { values: binding.result.values }, evidence: proof(9.1) };
+  const run = () => prepareWalkthrough(store, recorded, auto, scratch);
+  await assert.rejects(prepareWalkthrough(store, p, auto, scratch), /missing/);
+  await assert.rejects(prepareWalkthrough(store, recorded, { ...auto, heading: binding.heading }, scratch), /Omit/);
+  recorded.transcript[0].timingUncertain = true;
+  await assert.rejects(run(), /Uncertain/);
+  const speech = recorded.assets.find(a => a.id === second.assetId)!;
+  speech.speech = { method: "silero-vad", version: 1, duration: ticks(20), quiet: [], activity: [{ start: ticks(.5), end: ticks(2) }] };
+  await assert.rejects(run(), /disagree/);
+  speech.speech.activity[0].start = ticks(.98);
+  const clicked = await run();
+  assert.equal(clicked.summary.placements[0].start, ticks(.98));
+  const track = JSON.parse(await fs.readFile(path.join(store.directory, cursorPath), "utf8"));
+  track.clicks.push({ ...track.clicks[0], t: ticks(11.25) });
+  await fs.writeFile(path.join(store.directory, cursorPath), JSON.stringify(track));
+  await assert.rejects(run(), /ambiguous/);
   assert.equal(clicked.summary.placements[1].start, ticks(9.3));
   const preview = await prepare(binding.heading);
   assert.deepEqual(preview.summary.placements.map(g => g.start), [ticks(1), ticks(10.3)]);
   assert.deepEqual(store.snapshot(), p);
   await assert.rejects(applyWalkthrough(store, p.revision, binding, "invalid"), /Preview the scene/);
-  const placed = await applyWalkthrough(store, p.revision, binding, preview.review);
+  assert.ok(preview.review);
+  await assert.rejects(applyWalkthrough(store, p.revision, binding, preview.review, "another-session"), /changed/);
+  await assert.rejects(applyWalkthrough(store, p.revision, { ...binding, evidence: proof(10.2) }, preview.review), /changed/);
+  const reordered = Object.fromEntries(Object.entries(binding).reverse()) as Binding;
+  const placed = await applyWalkthrough(store, p.revision, reordered, preview.review);
   assert.equal(placed.revision, p.revision + 1);
   await assert.rejects(applyWalkthrough(store, p.revision, binding, preview.review), /current revision/);
   const out = store.snapshot()!;
+  assert.ok(out.motions.every(m => !("checkWalkthroughText" in m)));
   assert.equal(out.clips[0].crop, undefined);
   assert.equal(out.clips[0].effects![0].from, ticks(10.3));
   assert.equal(out.motions[0].parameters.label, "A different task");
@@ -99,10 +139,11 @@ test("private walkthrough draft, second recording, selective update and offline 
   assert.deepEqual(store.project!.clips, p.clips);
   await store.history("redo", store.project!.revision);
   assert.deepEqual(store.project!.clips, out.clips);
-  const update = { revision: store.project!.revision, spec: { headingSize: 78 }, sceneId: scene.id };
+  const update = { revision: store.project!.revision, spec: { headingSize: 78 }, sceneId: automatic.id };
   const change = await draftPack(store, update);
   const v2 = await draftPack(store, { ...update, digest: change.review }, true);
-  assert.equal(v2.version, "1.0.1");
+  assert.equal(v2.version, "1.0.2");
+  assert.deepEqual(v2.scene.rules, other.spec.rules);
   assert.equal(v2.scene.graphics[0].defaults.size, 78);
   assert.equal(v2.scene.graphics[1].defaults.size, 60);
   assert.equal((await readPrivatePack(workspace, saved.id)).info.digest, saved.digest);
@@ -110,7 +151,17 @@ test("private walkthrough draft, second recording, selective update and offline 
   await commit({ type: "motionUpdate", id: placed.graphics[0].motionId, clipId: placed.graphics[0].clipId, parameters: { size: 78 } });
   assert.equal(store.project!.motions[0].parameters.label, "A different task");
   assert.deepEqual(store.project!.motions[1], out.motions[1]);
-  await fs.rename(await privatePackDirectory(workspace), path.join(workspace, "offline"));
+  // Simulate an existing Stage 3 collection whose scene predates automatic cues.
+  const packs = await privatePackDirectory(workspace);
+  const oldPath = path.join(packs, scene.id.split(":")[1], "scene.json");
+  const legacy = JSON.parse(await fs.readFile(oldPath, "utf8"));
+  delete legacy.rules;
+  await fs.writeFile(oldPath, JSON.stringify(legacy, null, 2));
+  const old = await readPrivatePack(workspace, scene.id);
+  assert.equal(old.info.scene.rules, undefined);
+  const explicit = await prepareWalkthrough(store, p, { ...only, evidence: undefined, digest: old.info.digest }, scratch);
+  assert.equal(explicit.summary.placements[0].start, ticks(1));
+  await fs.rename(packs, path.join(workspace, "offline"));
   const context = await readProjectContext(store.project!, store.directory);
   assert.equal(context.style!.text, request.spec.look);
   assert.equal(context.instructions[0].text, request.spec.workflow);

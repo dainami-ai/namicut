@@ -10,6 +10,7 @@ export type LibraryItem = {
   id: string; rootId: string; collectionId: string; itemId: string; name: string;
   kind: ItemKind; version?: string; description: string; tags: string[]; path: string;
   styles: string[]; aspect?: string; width?: number; height?: number;
+  sceneId?: string;
   compatibility: string; native: boolean; contentPath?: string;
 };
 export type LibraryCollection = { community?: boolean; id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
@@ -139,6 +140,14 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             }
             if (entry.kind === "style") styles.push({ id: i.id, members: [...list(m.graphics,10000), ...list(m.scenes,10000), ...list(m.instructions,10000)] });
           } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
+        }
+        // Private walkthroughs have one companion scene in the same immutable collection.
+        // Keep the link even in the instruction-only scan, without loading graphic files.
+        if (root.id === "private" && !c.community && !c.issues.length && /^pack-[a-f0-9]{20}-v[1-9]\d{0,5}$/.test(index.id)) {
+          const skill = c.items.find(i => i.kind === "instruction" && i.itemId === "walkthrough");
+          const scenes = index.items.filter((row: any) => row.kind === "scene");
+          if (skill && scenes.length === 1 && scenes[0].id === "demo" && scenes[0].version === skill.version)
+            skill.sceneId = c.id + ":demo";
         }
         for (const s of styles) for (const i of c.items) if (s.members.includes(i.itemId)) i.styles.push(s.id);
       } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
