@@ -526,7 +526,6 @@
 }
 .review-body > textarea { width: 100%; }
 .review-body:has(> textarea) { padding-block: 6px; }
-.review-voice-actions:has(> :nth-child(2):last-child) { grid-template-columns: 1fr 32px; }
 
 fieldset.review-composer {
   margin: 0;
@@ -563,10 +562,28 @@ fieldset.review-composer {
 
 .review-overlay.is-preview { background: transparent; }
 .review-pass-note .review-row, .review-detail .review-row { flex-wrap: wrap; }
-.review-voice-actions { display: grid; grid-template-columns: 1fr 1fr 32px; gap: 4px; }
-.review-voice-actions button { padding: 4px; }
-.review-voice-actions button:last-child {
-  padding-inline: 0 !important;
+.review-draft-text { display: grid; gap: 7px; min-width: 0; }
+.review-draft-text .review-row { flex-wrap: wrap; }
+.review-draft-text .review-voice { width: 100%; }
+.review-voice-actions { display: flex; gap: 4px; align-items: center; }
+.review-voice-actions button { width: auto; white-space: nowrap; padding: 4px 8px; }
+.review-workspace .review-voice-actions :is(.review-mic, button:last-child) {
+  width: 32px;
+  min-width: 32px;
+  padding: 0 !important;
+  display: grid;
+  place-items: center;
+}
+.review-workspace .review-footer:has(.review-voice-actions) {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.review-footer .review-voice-actions { margin-right: auto; }
+.review-footer:has(.review-voice-actions) > .primary {
+  flex: 1;
+  padding-inline: 4px;
+  max-width: 120px;
   white-space: nowrap;
 }
 .review-voice { display: grid; gap: 8px; padding: 8px 0; min-width: 0; }
@@ -642,8 +659,6 @@ fieldset.review-composer {
     flex-wrap: wrap;
   }
   .review-footer:not(:has(textarea, .review-voice)) button { width: auto; min-width: 100px; }
-  .review-footer .review-voice-actions { margin-right: auto; }
-  .review-footer .review-voice-actions button:last-child { min-width: 32px; }
   .review-save-actions { justify-content: flex-end; }
   .review-save-actions button.primary { flex: 0 0 130px; }
 }

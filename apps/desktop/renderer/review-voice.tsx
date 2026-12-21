@@ -385,13 +385,34 @@ export function useReviewVoice(options: Options) {
       </div>
     ) : (
       <div className="review-voice-actions">
-        <button onClick={() => void start(false)} title="Dictate one note">
-          Dictate
+        <button
+          className="review-mic"
+          aria-label="Dictate"
+          title={
+            draft
+              ? "Dictate into this note"
+              : "Pause and dictate a note. Use Pin or Pen on the frame."
+          }
+          onClick={() => void start(false)}
+        >
+          <svg
+            aria-hidden="true"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          >
+            <rect x="9" y="2" width="6" height="13" rx="3" />
+            <path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6" />
+          </svg>
         </button>
         {!draft && (
           <button
             onClick={() => void start(true)}
-            title="Speak and point during playback"
+            title="Click the video to pin a note while speaking during playback"
           >
             Live pass
           </button>

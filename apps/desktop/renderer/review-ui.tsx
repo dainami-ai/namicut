@@ -1222,9 +1222,13 @@ export function ReviewWorkspace({
                   </label>
                 </div>
               )}
-              <label>
-                What should change?
+              <div className="review-draft-text">
+                <div className="review-row">
+                  <label htmlFor="review-feedback">What should change?</label>
+                  {voice.buttons(true)}
+                </div>
                 <textarea
+                  id="review-feedback"
                   autoFocus
                   autoComplete="off"
                   aria-label="Feedback details"
@@ -1234,7 +1238,7 @@ export function ReviewWorkspace({
                   placeholder="Make the phone metallic gold. Keep the logo as it is."
                   onChange={(e) => change({ text: e.target.value })}
                 />
-              </label>
+              </div>
               <div className="review-row">
                 <button
                   disabled={!!busy}
@@ -1260,7 +1264,6 @@ export function ReviewWorkspace({
                   src={imageURL(p.id, draft.reference, "reference")}
                 />
               )}
-              {!voice.busy && voice.buttons(true)}
               <button
                 className={needsLocation ? "primary" : "review-text-button"}
                 disabled={!!busy || !p.clips.length}
@@ -1810,6 +1813,7 @@ export function ReviewWorkspace({
             ) : (
               <button
                 className="primary"
+                title={stored ? "Resume draft" : "New feedback on this frame"}
                 disabled={!!busy || !p.clips.length}
                 onClick={() => {
                   if (!stored) return capture();
@@ -1817,7 +1821,7 @@ export function ReviewWorkspace({
                   setParked(false);
                 }}
               >
-                {stored ? "Resume draft" : "＋ New feedback"}
+                {stored ? "Resume draft" : "＋ Note"}
               </button>
             )}
           </div>
