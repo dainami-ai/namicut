@@ -20,7 +20,7 @@ import {
   fitTimelineZoom,
   visibleRulerTicks,
 } from "./timeline-viewport";
-import { recordingAudio, packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
+import { layoutDisplayEnd, recordingAudio, packTimelineRows, timelineWordIndex, timelineWordBlocks, timelineGroupForClip, extendWordSelection, type TimelineWord } from "./timeline-view";
 import { previewClips, motionPreviewTime } from "../../../packages/motion/preview-clips";
 import { MotionPlayer } from "./motion-player";
 import { experimentalMotionPlayer } from "../../../packages/motion/config";
@@ -67,7 +67,7 @@ import { EngineCanvas } from "./engine/engine-canvas";
 import { EnginePlayer, engineUnsupported } from "./engine/engine-player";
 import { playbackBands, playbackModel } from "../../../packages/project-core/playback-model";
 import { cursorTrack } from "../../../packages/project-core/zooms";
-import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSummary, usePreviewVersion } from "./preview-source";
+import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { EffectsLane, MaskFileLabel } from "./effects-lane";
 import { ClipLook, MaskHandles, maskOf } from "./clip-look";
@@ -125,11 +125,13 @@ import { Splitter, Waveform, TemplateCard } from "./workspace-ui";
 import { COMPACT_TIMELINE, DEFAULT_SIZES, SIDE_MIN, TRANSCRIPT_MIN, dragTimeline, dragWidth, loadLayout, openSide, railClick, resetPanels, saveLayout, toggleBig, type PanelLayout, type Panels } from "./editor-layout";
 import { FullscreenControls, fullScreenIcon } from "./fullscreen-view";
 import { useViewerZoom } from "./viewer-zoom";
+import { fitLaneSize, LANE_SIZES, showWordLine, speedBadge, type LaneKind, type LaneSize } from "./timeline-look";
+import "./timeline-look.css";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
 import { PublishingSettings } from "./publishing-settings";
-import { AgentGroupBar, AgentLightPicture, AgentLightRuler, AgentLightTimeline, agentsOnVideo } from "./agent-light";
+import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo } from "./agent-light";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 declare global {
@@ -332,8 +334,8 @@ function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onCho
       <div className="track-label">
         <button className="timeline-group-toggle" aria-expanded={!collapsed} aria-controls={`timeline-group-${id}`}
           aria-label={`${collapsed ? "Expand" : "Collapse"} ${name}`} onClick={onToggle}>
+          <Icon name={icon} size={14}/><span className="group-name">{name}</span>
           <span className="group-chevron"><Icon name="chevron" size={12}/></span>
-          <Icon name={icon} size={16}/><span className="group-name">{name}</span><span className="group-count">{items.length}</span>
         </button>
       </div>
       {markers}
@@ -373,7 +375,20 @@ function App() {
   const [transcriptCollapsed,setTranscriptCollapsed]=useState(false);
   const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [compactTimeline, setCompactTimeline] = useState(localStorage.getItem("compactTimeline") === "true");
+  const [laneSize, setLaneSizeState] = useState<LaneSize>(() => {
+    const saved = localStorage.getItem("laneSize");
+    return saved === "small" || saved === "large" ? saved : saved === "normal" ? "normal" : localStorage.getItem("compactTimeline") === "true" ? "small" : "normal";
+  });
+  const setLaneSize = (size: LaneSize) => { localStorage.setItem("laneSize", size); localStorage.removeItem("compactTimeline"); setLaneSizeState(size); };
+  const laneMenu = useRef<HTMLDetailsElement>(null);
+  /** Fit all lanes: the biggest lane size where every lane shows without scrolling. */
+  function fitLanes() {
+    const scroll = timelineScroll.current;
+    if (!scroll) return;
+    const lanes = [...scroll.querySelectorAll<HTMLElement>(".track[data-lane]")].map(t => t.dataset.lane as LaneKind);
+    const fixed = [...scroll.querySelectorAll<HTMLElement>(".ruler, .timeline-group-header, .track:not([data-lane])")].reduce((sum, el) => sum + el.offsetHeight, 0);
+    setLaneSize(fitLaneSize(lanes, scroll.clientHeight - fixed));
+  }
   const [previewRate, setPreviewRate] = useState(1);
   const [multi, setMulti] = useState<string[]>([]);
   const [selectedGap, setSelectedGap] = useState<(TimelineGap & { trackId: string }) | null>(null);
@@ -560,13 +575,6 @@ function App() {
   // Side by side with an agent's chat, the clips it just changed, and what the user points at.
   const [besideNotice, setBesideNotice] = useState<BesideNoticeEvent | null>(null);
   const [takeoverNotice, setTakeoverNotice] = useState<TakeoverNoticeEvent | null>(null);
-  const [glow, setGlow] = useState<{ projectId: string; ids: string[] } | null>(null);
-  const glowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const flash = (projectId: string, ids: string[]) => {
-    setGlow({ projectId, ids });
-    clearTimeout(glowTimer.current);
-    glowTimer.current = setTimeout(() => setGlow(null), 2200);
-  };
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
   useEffect(() => {
@@ -900,6 +908,7 @@ function App() {
     if (narrow) { setDrawer(true); setNarrowTranscript(false); }
   }
   const selectedLayout = p?.layouts?.find((l) => l.id === selected);
+  const layoutLaneEnd = useMemo(() => p ? layoutDisplayEnd(p, total) : 0, [p, total]);
   const glideMarks = useMemo(() => (p ? glideStarts(p, total) : []), [p, total]);
   /** A layout segment whose start or end carries a glide chip keeps its label clear of the chip. */
   const chipSides = (start: number, end: number) =>
@@ -2329,7 +2338,6 @@ function App() {
                       const box = evaluatedClip(p, owner, time).rect;
                       return <MaskHandles key={m.id} box={box} mask={m} onCommit={(b) => void edit({ type: "maskUpdate", id: m.id, value: { source: { ...(m.source as any), box: b } } })} />;
                     })()}
-                    <AgentLightPicture project={p} time={time} />
                   </div>
                 }</StageTime>) : (
                   <div className="welcome">
@@ -2725,7 +2733,7 @@ function App() {
               )}
               {right === "media" && p && (
                 <MediaPanel now={now} key={p.id} project={p} busy={busy} send={send} edit={edit} onRecord={openRecord} onSeek={seek}
-                  onSelectClip={setSelected} previewStatus={id => <PreviewCopyLine assetId={id} />} />
+                  onSelectClip={setSelected} />
               )}
               {right === "motion" && (
                 <Panel title="Graphics" className="graphics-panel">
@@ -2814,7 +2822,6 @@ function App() {
                     if (!p) return;
                     if (f.clipIds[0]) { setSelected(f.clipIds[0]); setMulti([]); setWords([]); }
                     if (f.start >= 0) seek(f.start);
-                    flash(p.id, f.clipIds);
                   }}
                 />
                 </div></Panel>
@@ -2844,7 +2851,7 @@ function App() {
             />
           )}
           <section
-            className={`timeline tool-${timelineTool} ${compactTimeline ? "timeline-compact" : ""}${layout.compact ? " tl-compact" : ""}`}
+            className={`timeline tool-${timelineTool} lanes-${laneSize}${layout.compact ? " tl-compact" : ""}`}
             ref={timelineRef}
             tabIndex={0}
             onMouseDownCapture={(e) => {
@@ -2924,9 +2931,19 @@ function App() {
                     onClick={() => setCollapsedGroups(Object.values(collapsedGroups).some(Boolean) ? {} : {visual:true,audio:true,captions:true})}>
                     <Icon name="layers" size={15}/>{Object.values(collapsedGroups).some(Boolean) ? "Expand" : "Collapse"}
                   </button>
-                  <button className="tb-btn" aria-pressed={compactTimeline} aria-label="Compact timeline" onClick={() => {
-                    setCompactTimeline(v => { localStorage.setItem("compactTimeline", String(!v)); return !v; });
-                  }}>Compact</button>
+                  <details className="lane-size" ref={laneMenu}>
+                    <summary className="tb-btn" aria-label="Lane height">Lanes</summary>
+                    <div className="lane-size-menu" role="menu">
+                      {LANE_SIZES.map(size => (
+                        <button key={size} role="menuitemradio" aria-checked={laneSize === size}
+                          onClick={() => { setLaneSize(size); laneMenu.current?.removeAttribute("open"); }}>
+                          {size[0].toUpperCase() + size.slice(1)}
+                        </button>
+                      ))}
+                      <i aria-hidden="true" />
+                      <button role="menuitem" onClick={() => { fitLanes(); laneMenu.current?.removeAttribute("open"); }}>Fit all lanes</button>
+                    </div>
+                  </details>
                 </div>
               </div>
             </div>
@@ -2976,7 +2993,7 @@ function App() {
                     items={p.captions.map(c => ({...c, name:c.text, kind:"caption"}))}
                     collapsed={!!collapsedGroups.captions} onToggle={() => toggleGroup("captions")}
                     onChoose={id => revealGroupedClip(id, "captions")}>
-                  <div className={"track track-captions" + (litTracks.has("captions") ? " lane-lit" : "")}>
+                  <div className={"track track-captions" + (litTracks.has("captions") ? " lane-lit" : "")} data-lane="caption">
                     <div className="track-label">CC Captions</div>
                     {p.captions.map((c) => (
                       <TimelineClip
@@ -3069,6 +3086,7 @@ function App() {
                       className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => attachedAudio.byPicture.has(c.id) || (c.sourceStream !== "picture" && p?.assets.some(a => a.id === c.assetId && a.hasAudio))) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
                       key={`${track.id}-${rowIndex}`}
                       data-track-id={track.id}
+                      data-lane={track.kind === "motion" ? "graphic" : track.kind === "audio" ? "sound" : row.some(c => attachedAudio.byPicture.has(c.id) || (c.sourceStream !== "picture" && p?.assets.some(a => a.id === c.assetId && a.hasAudio))) ? "speech" : "picture"}
                       onDragOver={(e) => {
                         if (![...e.dataTransfer.types].includes(MATERIAL_DRAG) || busy) return;
                         const landing = materialLanding(e, track, rowIndex);
@@ -3197,7 +3215,7 @@ function App() {
                           <TimelineClip
                             key={c.id}
                             clip={c}
-                            timelineWords={soundClip && timelineWordsByClip.get(soundClip.id)}
+                            timelineWords={soundClip && showWordLine(laneSize, zoom) ? timelineWordsByClip.get(soundClip.id) : undefined}
                             soundClip={soundClip}
                             soundAsset={soundAsset}
                             displayName={asset?.takeId ? takeNames.get(asset.takeId) : undefined}
@@ -3226,7 +3244,6 @@ function App() {
                             scrollLeft={timelineScrollLeft}
                             viewportWidth={timelineViewportWidth + SCROLL_RENDER_STEP}
                             soundMuted={p?.tracks.find(t => t.id === soundClip?.trackId)?.muted}
-                            glow={!!glow && glow.projectId === p?.id && glow.ids.includes(c.id)}
                             selected={
                               c.id === selected ||
                               multi.includes(c.id) ||
@@ -3369,7 +3386,7 @@ function App() {
                   </button>
                 </div>
                 {p &&
-                  layoutGaps(p, total).map((g) => (
+                  layoutGaps(p, layoutLaneEnd).map((g) => (
                     <DefaultLayoutClip key={g.start} range={rippleRange(g)} zoom={zoom} fps={p.canvas.fps} chips={chipSides(g.start, g.start + g.duration)}
                       label={p.layoutStyle?.auto ? autoLabel(p, g.start) : "Default layout"}
                       cutMode={timelineTool === "blade"} disabled={busy}
@@ -3797,13 +3814,6 @@ function layerKey(run: string, id: string, used: Set<string>) {
   used.add(key);
   return key;
 }
-/** Under a heavy video in Media: how far its light preview copy is. */
-function PreviewCopyLine({ assetId }: { assetId: string }) {
-  const row = usePreviewRow(assetId);
-  if (!row) return null;
-  const text = row.state === "ready" ? "Preview copy ready" : row.state === "making" ? `Preview copy ${Math.floor(row.progress * 100)}%` : row.state === "failed" ? "Copy failed · plays original" : "Preview copy soon";
-  return <small className={`asset-preview-copy is-${row.state}`} title={row.error || "A light copy for smooth preview. Export always uses the original."}>{text}</small>;
-}
 function PreviewCopyStatus() {
   const s = usePreviewSummary();
   if (!s.making) return null;
@@ -3946,7 +3956,6 @@ function TimelineClipBody({
   viewportWidth,
   soundMuted,
   selected,
-  glow = false,
   pinned = false,
   chips = "",
   ripple = false,
@@ -3958,7 +3967,6 @@ function TimelineClipBody({
   onSeek,
   onPatch,
 }: {
-  glow?: boolean;
   /** A graphic/overlay pinned to the footage under its start (it moves with those words). */
   pinned?: boolean;
   /** Layout lane: " chip-start" / " chip-end" when a glide chip sits on that edge. */
@@ -4094,14 +4102,17 @@ function TimelineClipBody({
   const clipLeftPx = seconds(startTime) * zoom;
   const clipWidthPx = Math.max(8, seconds(len) * zoom);
   const sound = soundClip && soundAsset;
-  const showFilm = asset && asset.kind !== "audio" && !sound && clip.sourceStream !== "audio";
+  const showFilm = asset && asset.kind !== "audio" && clip.sourceStream !== "audio";
   const name = displayName || clip.name;
   const audioStart = soundClip ? soundClip.in + Math.round((preview.start - soundClip.start) * (soundClip.speed ?? 1)) : 0;
   const waveStart = soundClip?.id === clip.id ? preview.in : audioStart;
   const showWordZone = wordBlocks.length > 0;
+  const speed = speedBadge(clip.speed);
+  // Footage shows no name (it is on hover); a sound-only clip keeps a small name over its waveform.
+  const audioOnly = asset?.kind === "audio" || clip.sourceStream === "audio";
   return (
     <div
-      className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound ? "has-namebar" : ""} ${selected ? "selected" : ""} ${glow ? "agent-glow" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
+      className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${sound && showFilm ? "with-waveform" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound && audioOnly ? "has-namebar" : ""} ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
       style={{
         left: 144 + clipLeftPx,
         width: clipWidthPx,
@@ -4143,6 +4154,7 @@ function TimelineClipBody({
         />
       )}
       <span className="trim left" onMouseDown={(e) => start(e, "left")} />
+      {showFilm && <ClipFilmstrip asset={asset} width={clipWidthPx} offset={(scrollLeft ?? 0) - clipLeftPx} viewport={viewportWidth ?? 1440} start={preview.in} zoom={zoom} rate={clip.speed ?? 1}/>}
       {sound && soundClip && (
         <Waveform
           key={JSON.stringify([sound.id,sound.path,sound.linked?.hash])}
@@ -4157,7 +4169,6 @@ function TimelineClipBody({
           viewportWidth={viewportWidth}
         />
       )}
-      {showFilm && <ClipFilmstrip asset={asset} width={clipWidthPx} offset={(scrollLeft ?? 0) - clipLeftPx} viewport={viewportWidth ?? 1440} start={preview.in} zoom={zoom} rate={clip.speed ?? 1}/>}
       {!!wordBlocks.length && <div className="timeline-word-strip" aria-label="Timed transcript">
         {wordBlocks.map(block => <button key={block.words[0].key}
           className={block.words.some(w => selectedWords.includes(w.key)) ? "chosen" : ""}
@@ -4170,18 +4181,11 @@ function TimelineClipBody({
           {block.text}
         </button>)}
       </div>}
-      {sound || showFilm ? (
-        // The file name sits on its own strip above the waveform, never on it. Full name on hover.
-        <div className="clip-namebar" aria-hidden="true">
-          <span>{name}{(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}</span>
-        </div>
-      ) : (
+      {speed && <b className="clip-speed" aria-label={`Speed ${speed}`}>{speed}</b>}
+      {sound || showFilm ? (audioOnly && <div className="clip-namebar" aria-hidden="true"><span>{name}</span></div>) : (
         <div className="clip-label">
           {pinned && <span className="clip-pin" title="Pinned to the words under its start"><Icon name="pin" size={12} /></span>}
-          <span className="clip-text">
-            {clip.name}
-            {(clip.speed ?? 1) !== 1 ? ` · ${clip.speed}×` : ""}
-          </span>
+          <span className="clip-text">{clip.name}</span>
           {clip.needsSync && seconds(len) * zoom >= SYNC_BADGE_MIN_PX && (
             <span className="clip-sync" role="img" aria-label="Needs sync" data-tip="A cut went through this graphic."
               data-more="Ask your agent to fix tagged graphics, or adjust its timing yourself.">

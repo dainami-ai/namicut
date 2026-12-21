@@ -108,7 +108,7 @@
 .media-pool [hidden] {
   display: none !important;
 }
-.media-pool :is(.pool-tools, .pool-caption, .pool-tabs, .pool-file-actions) {
+.media-pool :is(.pool-tools, .pool-caption, .pool-tabs) {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -239,42 +239,6 @@
   grid-template-columns: 54px 1fr;
   align-items: center;
   gap: 7px;
-}
-.pool-file-actions {
-  flex-wrap: wrap;
-  margin: 6px 0;
-}
-.pool-details {
-  display: grid;
-  gap: 7px;
-}
-.pool-details h3 {
-  margin: 0;
-}
-.pool-details small {
-  display: block;
-  overflow-wrap: anywhere;
-  color: var(--gray-24);
-}
-.pool-details details > div {
-  padding: 7px 0;
-}
-.pool-details summary {
-  cursor: pointer;
-}
-.pool-details .pool-back {
-  justify-self: start;
-}
-.pool-details strong {
-  display: block;
-  overflow-wrap: anywhere;
-}
-
-.editor-theme .timeline-compact .source-clip .timeline-word-strip {
-  top: 0;
-}
-.editor-theme .timeline-compact .source-clip.has-word-strip .real-waveform {
-  top: 25px;
 }
 .editor-theme .timeline-group-header:has(.part-segment):has(.group-scenes) {
   height: 54px;
