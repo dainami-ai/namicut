@@ -5,43 +5,40 @@ import { speechFailure, speechSources } from "../packages/project-core/speech-po
 import { TranscriptionQueue } from "../apps/desktop/transcription-queue";
 import { transcriptSources, sourceStatus } from "../apps/desktop/renderer/transcript-status";
 
-/** An agent-made video: voice, music bed and sound effects all on the default "Audio" lane. */
+/** An agent-made video: voice on the voice lane, music and sound effects imported with their lane role. */
 function agentProject() {
-  const p = createProject("Agent cut");
+  let p = createProject("Agent cut");
   const sound = (id: string, name: string, seconds: number) =>
     ({ id, name, kind: "audio" as const, path: `media/${id}.mp3`, duration: ticks(seconds), hasAudio: true });
-  return apply(p, { type: "import", assets: [
-    sound("voice", "Sabrina take.mp3", 42),
-    sound("music", "Background music.mp3", 60),
-    sound("bed", "Neon Drift bgm.mp3", 60),
-    sound("hit", "hit.wav", 0.4),
-    sound("swoosh", "swoosh.wav", 1.2),
-    sound("pop", "pop.mp3", 0.3),
-  ] }, p.revision);
+  p = apply(p, { type: "import", assets: [sound("voice", "Sabrina take.mp3", 42)] }, p.revision);
+  p = apply(p, { type: "import", role: "music", assets: [sound("music", "Background music.mp3", 60), sound("bed", "Neon Drift.mp3", 60)] }, p.revision);
+  return apply(p, { type: "import", role: "sfx", assets: [sound("hit", "hit.wav", 0.4), sound("swoosh", "swoosh.wav", 1.2), sound("pop", "pop.mp3", 0.3)] }, p.revision);
 }
 
-test("only the voice on a shared Audio lane is checked for speech", () => {
+test("speech checks use lane roles: voice is checked, music and sound effects are not", () => {
   const p = agentProject();
-  assert.ok(p.clips.every((c) => p.tracks.find((t) => t.id === c.trackId)?.name === "Audio"));
+  const role = (id: string) => p.tracks.find((t) => t.id === p.clips.find((c) => c.assetId === id)!.trackId)!;
+  assert.equal(role("voice").id, "audio");
+  assert.equal(role("music").role, "music");
+  assert.equal(role("bed").id, role("music").id);
+  assert.equal(role("hit").role, "sfx");
+  assert.equal(role("pop").name, "Sound effects");
   assert.deepEqual(speechSources(p), ["voice"]);
 });
 
-test("a voice still counts on a lane named Audio, and voice lanes keep short lines", () => {
+test("names and lengths never decide: a short line on a voice lane is speech, a lane set to music is not", () => {
   const p = agentProject();
-  p.assets = p.assets.filter((a) => a.id === "voice" || a.id === "pop");
-  p.clips = p.clips.filter((c) => c.assetId === "voice" || c.assetId === "pop");
-  assert.deepEqual(speechSources(p), ["voice"]);
-  // A short line on a lane named for voice is still speech; a music lane never is.
-  p.tracks.find((t) => t.id === "audio")!.name = "Voice";
+  p.clips.find((c) => c.assetId === "pop")!.trackId = "audio";
   assert.deepEqual(speechSources(p).sort(), ["pop", "voice"]);
-  p.tracks.find((t) => t.id === "audio")!.name = "Music 2";
-  assert.deepEqual(speechSources(p), []);
+  const voice = apply(p, { type: "track", id: "audio", value: { role: "music" } }, p.revision);
+  assert.deepEqual(speechSources(voice), []);
+  assert.throws(() => apply(p, { type: "track", id: "camera", value: { role: "voice" } }, p.revision), /Sound lanes/);
 });
 
 test("recordings and camera sound are speech whatever their length", () => {
   const p = agentProject();
-  const hit = p.assets.find((a) => a.id === "hit")!;
-  hit.takeId = "take";
+  p.clips.find((c) => c.assetId === "hit")!.trackId = "audio";
+  p.assets.find((a) => a.id === "hit")!.takeId = "take";
   assert.deepEqual(speechSources(p).sort(), ["hit", "voice"]);
 });
 
