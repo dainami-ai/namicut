@@ -7,8 +7,8 @@ assert(process.platform==="win32" && process.env.RUNNER_ENVIRONMENT==="github-ho
   process.env.GITHUB_REF==="refs/heads/codex/testingbot-qa" && process.env.GITHUB_REPOSITORY==="dainami-ai/namicut");
 const ffmpeg=path.resolve("native/windows-x64/media-tools/ffmpeg.exe");
 const generate=(filter,file)=>execFileSync(ffmpeg,["-v","error","-f","lavfi","-i",filter,"-t","40",file]);
-generate("color=black:s=320x240:r=30,drawbox=color=white:t=fill:enable='lt(mod(t,2),0.3)'","flash.y4m");
-generate("aevalsrc='if(lt(mod(t,2),0.3),0.45*sin(2*PI*880*t),0)':s=48000","cue.wav");
+generate("color=black:s=320x240:r=30,drawbox=color=white:t=fill:enable='lt(mod(t,2),0.3)'","fake-flash.y4m");
+generate("aevalsrc='if(lt(mod(t,2),0.3),0.45*sin(2*PI*880*t),0)':s=48000","fake-cue.wav");
 function patch(file, changes) {
   let text=fs.readFileSync(file,"utf8");
   for(const [from,to] of changes){
@@ -24,11 +24,12 @@ patch("scripts/test-desktop.cjs",[
  ['exercisePhase(phase, 90000)','exercisePhase(phase, 170000)'],
  ['app.commandLine.appendSwitch("use-fake-device-for-media-stream");',`{
     app.commandLine.appendSwitch("use-fake-device-for-media-stream");
-    app.commandLine.appendSwitch("use-file-for-fake-video-capture",path.resolve("flash.y4m"));
-    app.commandLine.appendSwitch("use-file-for-fake-audio-capture",path.resolve("cue.wav"));
+    app.commandLine.appendSwitch("use-file-for-fake-video-capture",path.resolve("fake-flash.y4m"));
+    app.commandLine.appendSwitch("use-file-for-fake-audio-capture",path.resolve("fake-cue.wav"));
   }`],
 ]);
 patch("scripts/test-windows-recording.cjs",[
+ ['const camera = sources.cameras.find', 'console.log("Synthetic media",sources.cameras.map(d=>path.basename(d.name)),sources.microphones.map(d=>path.basename(d.name))); const camera = sources.cameras.find'],
  ['width: 400, height: 300,','width: 400, height: 300, frame:false, center:true,'],
  ['<h1>Window test</h1>', '<div style="position:fixed;left:0;top:0;width:36%;height:100%;background:blue"></div>'],
  ['await delay(1300);','await delay(windowOnly ? 1300 : 15000);'],

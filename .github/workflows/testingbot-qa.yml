@@ -44,8 +44,8 @@ jobs:
           npm run build
       - name: Count available audio endpoints
         run: |
-          Get-CimInstance Win32_SoundDevice | Measure-Object | Select-Object Count
-          Get-Service Audiosrv | Select-Object Status
+          Write-Host "Audio controllers: $(@(Get-CimInstance Win32_SoundDevice).Count)"
+          Write-Host "Audio service: $((Get-Service Audiosrv).Status)"
       - name: Run generated window, display, crop and camera tests
         working-directory: product
         env:
