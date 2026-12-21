@@ -54,7 +54,7 @@ export function evaluatedClip(
   const role = clip.trackId === "camera" ? "camera" : clip.trackId === "video" ? "screen" : undefined;
   const zoom = role === "screen" && options.zoom !== false && !!p.zooms?.length;
   const full = { x: 0, y: 0, width: 1, height: 1 };
-  if (role) {
+  if (role && !clip.freePlacement) {
     const state = layoutStateAt(p, time, 0, options.effects !== false);
     if (state) {
       const placed = placeClip(p, clip, state.frame[role], role);
@@ -68,6 +68,7 @@ export function evaluatedClip(
   return legacyClip(p, clip, time);
 }
 function legacyClip(p: Project, clip: Clip, time: number): Clip & { layoutVisible?: boolean } {
+  if (clip.freePlacement) return clip;
   const layout = evaluateLayout(p, time),
     source =
       clip.trackId === "camera"

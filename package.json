@@ -38,6 +38,7 @@
     "electron-updater": "6.8.11",
     "linkedom": "0.18.15",
     "mediabunny": "1.66.7",
+    "onnxruntime-node": "1.31.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "sharp": "^0.35.5"
@@ -114,7 +115,7 @@
       "icon": "build/icon.icns",
       "identity": null,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Record your microphone as an editable audio track.",
+        "NSMicrophoneUsageDescription": "Record a microphone track or dictate private review notes on this device.",
         "NSCameraUsageDescription": "Record your camera as a separate editable video track.",
         "NSScreenCaptureUsageDescription": "Record a selected screen, window or region."
       }

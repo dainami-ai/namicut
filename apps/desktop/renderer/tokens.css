@@ -107,4 +107,14 @@
   --fill-pressed: var(--white-a10);
   --fill-selected: color-mix(in srgb, var(--accent) 14%, transparent);
   --border-selected: color-mix(in srgb, var(--accent) 45%, transparent);
+  /* Timeline: one clip colour per kind. */
+  --timeline-speech: #d2b85a;
+  --timeline-speech-ink: #251e0b;
+  --timeline-picture: #262626;
+  --timeline-graphic: #d96d58;
+  --timeline-graphic-ink: #21100b;
+  --timeline-sound: #286247;
+  --timeline-sound-ink: #effff3;
+  --timeline-caption: #c49a48;
+  --timeline-caption-ink: #21190c;
 }

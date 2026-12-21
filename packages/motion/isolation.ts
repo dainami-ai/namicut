@@ -30,6 +30,6 @@ export function allowMotionCaptureRequest(url:string, document:boolean, mainFram
  * preconnect, DNS prefetch and redirects, which CSP alone does not cover.
  * Local pack protocol requests remain subject to CSP and manifest confinement.
  */
-export function motionConnections(assetPrefix?:string) {
-  return assetPrefix ? `(${JSON.stringify(assetPrefix+"*")})` : "()";
+export function motionConnections(assetPrefix?:string, footage: string[] = []) {
+  return "(" + [...(assetPrefix ? [assetPrefix + "*"] : []), ...footage].map(v => JSON.stringify(v)).join(" ") + ")";
 }

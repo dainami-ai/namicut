@@ -124,7 +124,7 @@
 .editor-theme .inspector input.pc-range { border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0; outline: none; min-height: 0 !important; padding: 0 !important; }
 /* Canvas › Video format: six compact tiles, 3 per row, 52 tall (keeps Padding above the fold at 1100×760). */
 .inspector .pc-body .canvas-format-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.editor-theme .inspector .pc-body .canvas-format-grid button { box-sizing: border-box; height: 52px; min-height: 0 !important; padding: 4px 2px !important; gap: 2px; font-size: 11px; }
+.editor-theme .inspector .pc-body .canvas-format-grid button { box-sizing: border-box; height: auto; min-height: 52px !important; padding: 4px 2px !important; gap: 2px; font-size: 11px; }
 .inspector .pc-body .canvas-format-grid button small { font-size: 10px; }
 /* Preview toolbar: the video size is a label that opens Canvas (its one home). */
 .editor-theme .viewer-toolbar .size-label { box-sizing: border-box; height: 32px; min-height: 0; padding: 0 10px; border-radius: 7px; background: transparent; border: 1px solid var(--white-a10); color: var(--gray-25); font-size: 12px; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
@@ -221,7 +221,9 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { border-width: 1px !important; padding: 4px 2px !important; box-shadow: inset 0 0 0 1px var(--gray-27); }
 /* Kind tiles: thumbnails line up at the top; a two-line name starts on the same line as one-line names. */
 .inspector .pc-body .kind-tiles .kind-tile { justify-content: flex-start; }
-/* Canvas tiles fit 52 px: 14 px icon box, 14 px name, 12 px size. */
+/* Canvas tiles: 52 px holds a 14 px icon box, 14 px name and 12 px size; a tile grows rather than spill text,
+   and a narrow panel uses two columns so names and sizes stay on one line. */
+@container (max-width: 259px) { .inspector .pc-body .canvas-format-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .editor-theme .inspector .pc-body .canvas-format-grid button, .editor-theme .inspector .pc-body .canvas-format-grid button[aria-pressed="true"] { padding: 4px 2px 2px !important; gap: 2px; }
 .inspector .pc-body .canvas-format-grid .tile-icon { height: 14px; }
 .inspector .pc-body .canvas-format-grid .tile-icon i { transform: scale(.8); }
@@ -480,19 +482,12 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline .timeline-clip.has-word-strip > .clip-namebar { top: 24px; }
 .editor-theme .timeline .timeline-clip.has-word-strip.has-namebar .real-waveform { top: 39px !important; height: calc(100% - 41px) !important; }
 .editor-theme .timeline .track-with-words .timeline-word-strip button { padding: 0 8px; font-size: 12px; }
-/* Compact: no name strip; the words and waveform keep their places. */
-.editor-theme .timeline-compact .timeline-clip > .clip-namebar { display: none; }
-.editor-theme .timeline-compact .track.track-with-words { height: 56px; }
-.editor-theme .timeline-compact .track.track-with-words .timeline-clip { height: 50px; }
-.editor-theme .timeline-compact .timeline-clip.has-namebar .real-waveform { top: 2px !important; height: calc(100% - 4px) !important; }
-.editor-theme .timeline-compact .timeline-clip.has-word-strip.has-namebar .real-waveform { top: 25px !important; height: calc(100% - 27px) !important; }
 
 /* Back to playhead / current line: like "jump to latest". */
 .editor-theme .timeline-viewport, .transcript-expanded { position: relative; }
 .playhead-pill { position: absolute; z-index: 12; bottom: 12px; transform: translateX(-50%); box-sizing: border-box; height: 32px; margin: 0; padding: 0 14px 0 12px; border: 0; border-radius: 16px; display: inline-flex; align-items: center; gap: 8px; background: var(--gray-29); color: var(--gray-2); font: 600 13px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; box-shadow: 0 6px 18px var(--black-a60); cursor: pointer; }
 .editor-theme .playhead-pill:hover { background: var(--white); }
 .playhead-pill .keybox { background: var(--gray-27); border-color: var(--gray-25); color: var(--gray-9); }
-.transcript-pill { left: 50%; }
 /* Centred in the track area: right of the 144 px lane labels. */
 .timeline-pill { left: calc(144px + (100% - 144px) / 2); }
 
@@ -595,7 +590,7 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 }
 .reader-tools svg {margin-left:auto;flex:none}
 .reader-cc {border:1px solid currentColor;line-height:10px;font-size:9px;border-radius:3px;padding:0 1px}
-.reader-tools button>span,.speech-heading>span,.reader-source>span,.reader-menu>button>span:first-of-type,.reader-footer>span {
+.reader-tools button>span,.speech-heading>span,.reader-source>span:first-of-type,.reader-menu>button>span:first-of-type,.reader-footer>span {
   white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0;
 }
 .editor-theme .transcript-library .reader-footer {
@@ -620,7 +615,21 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .transcript-expanded .reader-sources,.transcript-expanded .reader-menu.reader-captions {top:78px;max-height:calc(100% - 88px)}
 .transcript-expanded .reader-sources {left:13px;width:232px}
 .transcript-expanded .reader-menu.reader-captions {width:273px}
-.transcript-expanded .reader-details {top:auto;bottom:43px;width:303px}
+/* It hugs its rows; in a narrow panel it grows left over the video rather than wrapping or cutting names. */
+.transcript-expanded .reader-menu.reader-details {top:auto;bottom:43px;width:max-content;min-width:0;max-width:calc(100vw - 24px)}
+/* Details: title row, then one group per timeline lane (section-label headers), one-line 34 px rows
+   indented so each dot sits under its lane name. The menu hugs its content. */
+.reader-details-head {display:flex;align-items:center;gap:12px;min-height:34px;margin-bottom:4px;padding:3px 8px 4px 9px}
+.reader-menu .reader-details-head h3 {padding:0;flex:1}
+.reader-menu.reader-details summary {list-style:none;display:flex;align-items:center;gap:6px;height:24px;margin:0 0 2px;padding:0 8px 0 9px;box-sizing:border-box;
+  font-size:11px;line-height:24px;font-weight:650;letter-spacing:.7px;color:var(--gray-21);text-transform:uppercase;white-space:nowrap}
+.reader-menu.reader-details summary::-webkit-details-marker {display:none}
+.reader-menu.reader-details details:not([open]) summary svg {transform:rotate(-90deg)}
+.reader-menu.reader-details summary>span:first-of-type {flex:1}
+.reader-menu.reader-details details + details {margin-top:6px}
+.reader-menu.reader-details details + details::before {content:"";display:block;height:1px;margin:0 3px 6px;background:var(--editor-border)}
+.reader-state {flex:none;font-size:12px;font-weight:400;color:var(--gray-23);white-space:nowrap;line-height:26px}
+.reader-menu.reader-details summary .reader-state {font:inherit;letter-spacing:inherit;color:inherit;line-height:24px}
 .reader-menu:not(.reader-captions) button>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reader-menu h3,.reader-menu summary {padding:7px 9px 8px;font-size:12px;font-weight:600;margin:0;color:var(--gray-24)}
 .reader-menu hr {margin:5px 3px;border:0;border-top:1px solid var(--gray-13)}
@@ -634,15 +643,16 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .transcript-library .reader-footer:hover {background:var(--gray-12)}
 .reader-menu svg {flex:none}
 .reader-menu .reader-action-icon {width:16px;height:16px;color:var(--gray-27)}
-.reader-menu small,.reader-empty small,.reader-source small,.reader-confirm small,.speech-preferences small {
+.reader-menu small,.reader-empty small,.reader-confirm small,.speech-preferences small {
   color:var(--gray-23);display:block;font-size:12px;font-weight:400;line-height:1.45;
 }
 .reader-check {margin-left:auto;color:color-mix(in oklab, var(--accent) 80%, var(--white))}
-.reader-source {display:flex;align-items:center;gap:9px;min-height:49px;padding:7px 8px}
-.reader-source>span {flex:1}
-.reader-source small {white-space:normal;overflow-wrap:anywhere}
-.editor-theme .reader-source button {font-size:12px;height:26px;padding:0 8px}
-.reader-pending {max-height:36%;overflow:auto;padding:0 6px 5px}
+.reader-source {display:flex;align-items:center;gap:9px;min-height:34px;padding:4px 8px 4px 27px;box-sizing:border-box}
+.reader-source>span:first-of-type {flex:1;min-width:0}
+.editor-theme :is(.reader-source,.reader-details-head,.reader-problem) button {font-size:12px;height:26px;padding:0 8px;flex:none}
+/* Speech tools broken: one footer line with Retry, not a menu toggle. */
+.editor-theme .transcript-library .reader-footer.reader-problem {cursor:default}
+.editor-theme .transcript-library .reader-footer.reader-problem:hover {background:transparent}
 .reader-empty {padding:18px;flex:1;min-height:0;display:flex;align-items:center;justify-content:safe center;gap:10px;flex-direction:column;text-align:center;overflow:auto;overflow-wrap:anywhere}
 .reader-empty progress {width:65%;height:5px;accent-color:color-mix(in oklab, var(--info) 75%, var(--white))}
 .reader-empty strong {font-size:15px}

@@ -46,6 +46,16 @@ export function timelineGroupForClip(project: Project, clip: Clip) {
   return project.tracks.find(t => t.id === clip.trackId)?.kind === "audio" ? "audio" : "visual";
 }
 
+/** A recording can end a fraction of a video frame after its last picture.
+ * Don't draw a minimum-width default layout over that audio padding. */
+export function layoutDisplayEnd(project: Project, total: number) {
+  const pictures = new Set(project.assets.filter(a => a.kind !== "audio").map(a => a.id));
+  const end = project.clips.reduce((last, c) =>
+    c.motionId || (c.assetId && c.sourceStream !== "audio" && pictures.has(c.assetId))
+      ? Math.max(last, c.start + c.duration) : last, 0);
+  return end > 0 && total - end < Math.round(1e6 / project.canvas.fps) ? end : total;
+}
+
 /** Pair synchronous, linked audio and picture for display. Stored media and edit identities stay independent. */
 export function recordingAudio(project: Project) {
   const groups = new Map<string, Clip[]>();
@@ -78,7 +88,9 @@ export function recordingAudio(project: Project) {
     if (!project.assets.some(a => a.id === voice.assetId && a.kind === "audio" && a.hasAudio)) continue;
     const picture = screen ?? camera;
     if (!picture || byPicture.has(picture.id) || clips.filter(c => c.trackId === picture.trackId).length !== 1) continue;
-    if (voice.start !== picture.start || voice.duration > picture.duration || (voice.speed ?? 1) !== (picture.speed ?? 1)) continue;
+    if (voice.start !== picture.start || (voice.speed ?? 1) !== (picture.speed ?? 1)) continue;
+    // Ignore sub-frame encoder padding only for display. Longer tails need their own editable lane.
+    if (voice.duration - picture.duration >= Math.round(1e6 / project.canvas.fps)) continue;
     if (picture.sourceStream !== "picture" && project.assets.some(a => a.id === picture.assetId && a.hasAudio)) continue;
     owner.set(voice.id, picture.id);
     byPicture.set(picture.id, voice);

@@ -30,9 +30,9 @@ export function decodeSpeechBoundaries(file:string, ffmpeg:string, signal?:Abort
 /** Local speech classification tolerates the background noise that defeats a
  * simple volume gate. CLI segment values are centiseconds (whisper.cpp 1.8.6). */
 export async function detectSpeech(
-  wav: string, ffmpeg: string, executable: string, model: string, signal: AbortSignal,
+  wav: string, ffmpeg: string, executable: string, model: string, signal: AbortSignal, durationUs?: number,
 ): Promise<SpeechAnalysis> {
-  const { duration } = await decodeSpeechBoundaries(wav, ffmpeg, signal);
+  const duration = durationUs ?? (await decodeSpeechBoundaries(wav, ffmpeg, signal)).duration;
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(executable, ["-f", wav, "-vm", model,
       "--vad-min-speech-duration-ms", "80", "--vad-min-silence-duration-ms", "200",

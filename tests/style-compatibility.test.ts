@@ -14,7 +14,8 @@ import { envelopeGain, resolvedGain } from "../packages/project-core/audio-envel
 import { linkedReference, resolveAssetFile, snapshotLinkedAssets } from "../packages/project-core/linked-media";
 import { resolveMotion } from "../packages/project-core/motion-bindings";
 import { compositionAudio } from "../packages/project-core/composition-media";
-import { punchScale } from "../packages/project-core/punch";
+import { evaluateEffects } from "../packages/project-core/effects";
+const punchScale = (c: Parameters<typeof evaluateEffects>[0], t: number) => evaluateEffects(c, t).zoom.scale;
 import vm from "node:vm";
 import {parseHTML} from "linkedom";
 

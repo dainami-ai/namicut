@@ -162,7 +162,7 @@ test("a corrected file-backed variable retries after a failed instance preparati
 
 test("quick graphics load ahead: every graphic starting within 2.5 s is warm (up to four), not just the next two", () => {
   let p = createProject("Quick");
-  for (const s of [0, 1, 2, 3, 4, 12]) p = apply(p, { type: "motion", motion: template("clear-title"), start: ticks(s) }, p.revision);
+  for (const s of [0, 1, 2, 3, 4, 12]) p = apply(p, { type: "motion", motion: template("clear-title"), start: ticks(s), trackId: "motion" }, p.revision);
   for (const c of p.clips) c.duration = ticks(1);
   assert.deepEqual(previewClips(p, ticks(0.5), true).map(c => c.start / 1e6), [0, 1, 2, 3]);
   assert.deepEqual(previewClips(p, ticks(5.5), true).map(c => c.start / 1e6), [4, 12], "far graphics: still the next one, plus the last one");

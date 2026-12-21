@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,8 +41,21 @@ test("preview copy of an alpha source keeps alpha", () => {
   assert.ok(!streamAlpha({ codec_name: "h264", pix_fmt: "yuv420p" }) && !streamAlpha({ codec_name: "vp9", pix_fmt: "yuv420p" }));
 });
 
-test("preview key follows the content, not the path", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-preview-key-"));
+// A later failure can retain the whole run. Release large media after its own test passes.
+function tempDir(t: TestContext, prefix: string) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const original = fs.lstatSync(dir);
+  t.after(() => {
+    if (!("passed" in t) || !t.passed) return;
+    const current = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (current?.isDirectory() && current.dev === original.dev && current.ino === original.ino)
+      fs.rmSync(dir, { recursive: true, maxRetries: 3 });
+  });
+  return dir;
+}
+
+test("preview key follows the content, not the path", async t => {
+  const dir = tempDir(t, "nami-preview-key-");
   const a = path.join(dir, "a.mp4"), b = path.join(dir, "elsewhere.mp4"), c = path.join(dir, "c.mp4");
   fs.writeFileSync(a, Buffer.alloc(3 << 20, 1));
   fs.copyFileSync(a, b);
@@ -74,14 +87,24 @@ function fakeEncoder() {
   };
   return { jobs, encode };
 }
-const settle = async (q: PreviewCopies) => { for (let i = 0; i < 50 && [...q.status.values()].some(s => s.state !== "ready" && s.state !== "failed"); i++) await new Promise(r => setTimeout(r, 5)); };
+// fixture() writes asset IDs, not media. Keep external FFprobe startup out of
+// queue tests. The codec and alpha tests provide their own probe inputs.
+function fixtureCopies(encode: PreviewEncoder) {
+  return new PreviewCopies(encode, async f => path.basename(f, ".mp4"), async () => "h264", async () => undefined);
+}
+async function untilReady(condition: () => boolean) {
+  const deadline = Date.now() + 3000;
+  while (!condition() && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+  assert.ok(condition(), "preview queue did not reach the expected state");
+}
+const settle = (q: PreviewCopies) => untilReady(() => [...q.status.values()].every(s => s.state === "ready" || s.state === "failed"));
 
 test("copies are made once per heavy video, timeline order first, and reused after a restart", async () => {
   const { dir, p, files } = fixture();
   let project: Project = apply(p, { type: "insert", assetId: "screen", start: 0 }, p.revision);
   project = apply(project, { type: "insert", assetId: "render", start: ticks(20) }, project.revision);
   const { jobs, encode } = fakeEncoder();
-  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  const q = fixtureCopies(encode);
   q.sync(project, dir, async id => files[id]);
   await settle(q);
   assert.deepEqual(jobs.map(j => j.assetId), ["screen"], "a library file not on the timeline gets no copy");
@@ -98,7 +121,7 @@ test("copies are made once per heavy video, timeline order first, and reused aft
   assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")).sort(), ["camera.mp4", "screen.mp4"]);
   // A fresh app finds the finished copies and makes nothing.
   const again = fakeEncoder();
-  const q2 = new PreviewCopies(again.encode, async f => path.basename(f, ".mp4"));
+  const q2 = fixtureCopies(again.encode);
   q2.sync(project, dir, async id => files[id]);
   await settle(q2);
   assert.equal(again.jobs.length, 0);
@@ -109,7 +132,7 @@ test("agent edits (cut, add graphic, layout, caption) start no copy jobs", async
   const { dir, p, files } = fixture();
   let project: Project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
   const { jobs, encode } = fakeEncoder();
-  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  const q = fixtureCopies(encode);
   const sync = () => q.sync(project, dir, async id => files[id]);
   sync();
   await settle(q);
@@ -141,7 +164,7 @@ test("a copy that is cut short is thrown away and redone; export pause holds the
     return { done: fail ? Promise.reject(new Error("boom")) : Promise.resolve() };
   };
   const placed = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
-  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  const q = fixtureCopies(encode);
   q.pause("export", true);
   q.sync(placed, dir, async id => files[id]);
   await new Promise(r => setTimeout(r, 30));
@@ -151,7 +174,7 @@ test("a copy that is cut short is thrown away and redone; export pause holds the
   assert.equal(q.status.get("camera")?.state, "failed");
   assert.deepEqual(fs.readdirSync(path.join(dir, ".cache", "previews")), [], "no partial copy is left");
   fail = false;
-  const q2 = new PreviewCopies(encode, async f => path.basename(f, ".mp4"));
+  const q2 = fixtureCopies(encode);
   q2.sync(placed, dir, async id => files[id]);
   await settle(q2);
   assert.equal(q2.status.get("camera")?.state, "ready");
@@ -179,14 +202,15 @@ test("preview plays the light copy and shows the sharp original when paused", as
   s.setPreviewRows([]);
 });
 
-test("stopping a hardware copy does not start a software copy in its place", async () => {
+test("stopping a hardware copy does not start a software copy in its place", async t => {
   const { ffmpegEncoder } = await import("../packages/project-core/preview-copies");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nami-preview-stop-"));
-  const input = path.join(dir, "in.mp4"), output = path.join(dir, "out.part.mp4");
   const ffmpeg = process.env.NAMI_FFMPEG || "/opt/homebrew/bin/ffmpeg";
-  if (!fs.existsSync(ffmpeg)) return;
+  if (!fs.existsSync(ffmpeg)) return t.skip("FFmpeg unavailable");
+  const dir = tempDir(t, "nami-preview-stop-");
+  const input = path.join(dir, "in.mp4"), output = path.join(dir, "out.part.mp4");
   const { spawnSync } = await import("node:child_process");
-  spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1440:r=60:d=30", "-c:v", "libx264", "-preset", "ultrafast", input]);
+  const generated = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1440:r=60:d=30", "-c:v", "libx264", "-preset", "ultrafast", input]);
+  assert.equal(generated.status, 0, generated.stderr?.toString());
   const job = ffmpegEncoder({ assetId: "a", input, output, duration: 30_000_000, width: 1920, height: 1080 }, () => {});
   for (let i = 0; i < 100 && !job.child; i++) await new Promise(r => setTimeout(r, 20));
   job.stop!();
@@ -201,11 +225,10 @@ test("copies preview can't play without (ProRes, or the decoder said no) go firs
   let project: Project = apply(p, { type: "insert", assetId: "camera", start: 0 }, p.revision);
   project = apply(project, { type: "insert", assetId: "render", start: ticks(20) }, project.revision);
   const { jobs, encode } = fakeEncoder();
-  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"), async f => (f.includes("render") ? "prores" : "h264"));
+  const q = new PreviewCopies(encode, async f => path.basename(f, ".mp4"), async f => (f.includes("render") ? "prores" : "h264"), async () => undefined);
   q.pause("playing", true);
   q.sync(project, dir, async id => files[id]);
-  await new Promise(r => setTimeout(r, 30));
-  for (let i = 0; i < 50 && q.status.get("render")?.state !== "ready"; i++) await new Promise(r => setTimeout(r, 5));
+  await untilReady(() => q.status.get("render")?.state === "ready");
   assert.deepEqual(jobs.map(j => j.assetId), ["render"], "while playing: only the ProRes video, whatever its size");
   assert.equal(q.mustCopy("render"), true);
   assert.deepEqual(q.wanted(project).map(a => a.id), ["render", "camera"], "the required copy is listed first");
@@ -237,7 +260,7 @@ test("seeking promotes visible work, required copies stay first and indexing can
     const first = apply(p, { type: "insert", assetId: "screen", start: 0 }, p.revision);
     const both = apply(first, { type: "insert", assetId: "camera", start: ticks(20) }, first.revision);
     const { jobs, encode } = fakeEncoder();
-    const q = new PreviewCopies(encode, async f => path.basename(f), async () => "h264");
+    const q = fixtureCopies(encode);
     const holds: boolean[] = [];
     q.onChange = () => holds.push(q.hasWork);
     q.pause("export", true);

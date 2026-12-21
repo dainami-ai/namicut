@@ -204,7 +204,7 @@
   border-radius: 5px;
 }
 .mat-panel.mat-panel button.mat-more,
-.film-row.film-row button.mat-more {
+.film-grid.film-grid button.mat-more {
   flex: none;
   width: 24px;
   height: 24px;
@@ -235,6 +235,18 @@
   z-index: 60;
   width: max-content;
   min-width: 0;
+}
+.page-popup.mat-menu:has(> hr) {
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.page-popup.mat-menu > :is(strong, small) {
+  max-width: min(240px, 80vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 8px;
+  color: var(--color-text-2);
 }
 .page-popup.mat-menu button {
   justify-content: flex-start;
@@ -427,106 +439,27 @@
 .media-pool .film-tools {
   position: relative;
 }
-.film-list {
-  flex: 1 1 auto;
+/* Film: the Materials card grid; the thumbnail is the button that jumps to the take. */
+.film-grid .mat-card { cursor: default; }
+.editor-theme .media-pool .film-grid button.film-card-thumb {
+  width: 100%;
+  height: auto;
   min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  padding: 0;
+  cursor: pointer;
 }
-.film-group {
-  margin: 10px 0 6px;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: var(--gray-20);
-}
-.film-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  margin-bottom: 6px;
-  border-radius: 7px;
-  background: var(--gray-7);
-  border: 1px solid var(--white-a6);
-}
-.film-row.is-selected {
+.film-grid .is-selected .film-card-thumb {
   border-color: color-mix(in srgb, color-mix(in oklab, var(--warning) 75%, var(--gray-24)) 50%, transparent);
 }
-.editor-theme .pc-fields .film-row button.film-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 9px;
-  height: auto;
-  min-height: 52px;
-  padding: 6px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-}
-.film-row-thumb {
-  position: relative;
-  flex: none;
-  width: 72px;
-  height: 40px;
-  border-radius: 4px;
-  overflow: hidden;
-  background: var(--gray-4);
-  display: grid;
-  place-items: center;
-}
-.film-row-thumb :is(img, video) {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.film-row-thumb .c {
+.film-card-thumb .c {
   inset: auto 5% 7% auto;
   width: 28%;
   height: 38%;
   border-radius: 3px;
 }
-.film-row-missing {
-  font-size: 9.5px;
-  color: var(--gray-24);
-}
-.film-row-text {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.film-row-text b {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--gray-28);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.film-row-text small {
-  font-size: 10.5px;
-  color: var(--gray-21);
-}
-.editor-theme .pc-fields .film-row button.film-row-more {
-  margin-right: 4px;
-}
-.film-row:hover .film-row-more {
-  opacity: 1;
-}
-.editor-theme .media-panel .pool-details {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
 
 .mat-panel.mat-panel button.mat-more:hover:not(:disabled),
-.film-row.film-row button.mat-more:hover:not(:disabled) {
+.film-grid.film-grid button.mat-more:hover:not(:disabled) {
   background: var(--white-a8);
   color: var(--white);
 }
@@ -574,10 +507,6 @@
   min-height: 0 !important;
   padding: 0 !important;
   font-size: 12px !important;
-}
-.editor-theme .inspector .media-pool .film-row button.film-row-main {
-  min-height: 52px !important;
-  padding: 6px !important;
 }
 /* The Materials card ends 20 px above the bottom; match the page padding so a short Page gets no scrollbar (no 6 px jump between tabs). */
 .project-home:has(.page-side.is-materials:not(.is-drawer-card)) {

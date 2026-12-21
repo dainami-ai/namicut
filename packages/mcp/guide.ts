@@ -48,12 +48,12 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Tastes: when the user states a lasting taste, ask before saving it; then editor_style_prefs {projectId,add:{note,expectedDigest}}.
 
 ## 3. Look at the result
-- editor_frame returns a PNG of one composed frame, drawn in the background; it never moves the user's playhead. An out-of-date revision is fine: it draws the latest version and says which revision. editor_review_frame records a result for a review note.
+- editor_frame returns a PNG of one composed frame, drawn in the background; it never moves the user's playhead. An out-of-date revision is fine: it draws the latest version and says which revision. editor_review_frame records a result for a review note. Include the current packetId for any previously prepared note.
 - editor_preview {start,end,show,mode?} checks up to 60 s at once: a frame grid with timecodes, sound facts (levels, silences, clipping, LUFS, jumps at cuts) and, when the user should watch it, a small video in Agents > Previews. Video mode defaults to auto: quick (up to 15 fps) during concurrent rendering or export, project-rate quality otherwise. Request mode "quality" to inspect motion at project fps, or "quick" for faster video with the same audio speed. The result reports the chosen mode and fps.
 
 ## 4. Review notes
 - editor_review_packet and editor_review_image read what the user asked for, with pictures. Reading a packet shows its notes as Working in NamiCut.
-- When you finish, call editor_review_report with every note: addressed (NamiCut draws the result), blocked with a reason, or open. A chat message saying "done" does not finish the notes.
+- When you finish, call editor_review_report with the current packetId and every note: addressed (NamiCut draws the result), blocked with a reason, or open. A chat message saying "done" does not finish the notes.
 - Only the user approves results. Never say a note is accepted.
 
 ## 5. The Page

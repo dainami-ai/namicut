@@ -132,8 +132,7 @@
 
 /* "⌖ Codex sees: …" in the timeline toolbar, and its popover. */
 
-/* Clips an agent just changed glow for a moment; playback is untouched. */
-.timeline-clip.agent-glow { box-shadow: 0 0 0 2px #fff, 0 0 18px 4px #e8c24a !important; transition: box-shadow .3s; z-index: 3; }
+
 
 /* Mini player: only the viewer (with the agent bar) stays. */
 .app.beside-mini .editor-rail,
