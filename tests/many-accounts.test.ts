@@ -147,3 +147,9 @@ test("one press to two Instagrams: Blotato gets one post per account with its ow
   assert.match(gone.posts[0].error!, /isn't ticked in Blotato/);
   assert.equal(gone.posts[1].status, "sending");
 });
+
+test("a new account row sits right under its app's other rows", () => {
+  let p = startPack("e1", [{ app: "instagram", account: IG1 }, { app: "tiktok" }]);
+  p = applyPackOps(p, [{ op: "app.set", app: "instagram", account: IG2, on: true }], user);
+  assert.deepEqual(p.apps.map(rowOf), [`instagram|${IG1}`, `instagram|${IG2}`, "tiktok"]);
+});

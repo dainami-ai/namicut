@@ -236,7 +236,10 @@ export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?:
           // A new row for an app that already has one starts as a copy of it: same text, title and settings.
           const like = next.apps.find((a) => a.app === app);
           const { account: _a, on: _on, ...copy } = like ?? ({} as Partial<PackApp>);
-          next.apps.push(mergeIn({ app, on: true, text: "", ...copy, ...(account ? { account } : {}) } as PackApp));
+          const row = mergeIn({ app, on: true, text: "", ...copy, ...(account ? { account } : {}) } as PackApp);
+          // It sits right under the app's other rows, so one app's accounts stay together.
+          const at = next.apps.map((a) => a.app).lastIndexOf(app);
+          next.apps.splice(at < 0 ? next.apps.length : at + 1, 0, row);
         }
         break;
       }
