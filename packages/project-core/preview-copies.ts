@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { setPriority } from "node:os";
 import path from "node:path";
-import { binary, run } from "./store";
+import { binary, projectCacheDirectory, run } from "./store";
 import { activeClips, uid, type Asset, type Project } from "./index";
 import { alphaDecoder } from "../motion/alpha-input";
 
@@ -185,8 +185,6 @@ export class PreviewCopies {
   private paused = new Set<string>();
   private keys = new Map<string, string>();
   private running = false;
-  /** Off until the editor says Fast is on; Full cancels all copy work except copies preview can't play without. */
-  private enabled = false;
   /** Videos the editor's decoder said it can't play (on top of the codecs known as unplayable). */
   required = new Set<string>();
   /** Copy jobs started since launch (for tests and agents). */
@@ -236,10 +234,9 @@ export class PreviewCopies {
     void this.pump();
   }
 
-  /** Copies to make now: in Fast every heavy or unplayable video; in Full only those preview can't play without. */
+  /** Copies to make: every heavy or unplayable video, those preview can't play without first. */
   wanted(project: Project | null | undefined) {
-    const all = project ? heavyAssets(project, this.codecs, this.required) : [];
-    const list = this.enabled ? all : all.filter(a => this.mustCopy(a.id));
+    const list = project ? heavyAssets(project, this.codecs, this.required) : [];
     return [...list.filter(a => this.mustCopy(a.id)), ...list.filter(a => !this.mustCopy(a.id))];
   }
   /** The original can't be played by the preview's decoder. */
@@ -247,7 +244,7 @@ export class PreviewCopies {
     const codec = this.codecs.get(assetId);
     return this.required.has(assetId) || (!!codec && !PLAYABLE_CODECS.has(codec));
   }
-  /** The editor's decoder can't play this video: make its copy first, in Full too. */
+  /** The editor's decoder can't play this video: make its copy first. */
   require(assetId: string) {
     if (this.required.has(assetId)) return;
     this.required.add(assetId);
@@ -291,21 +288,6 @@ export class PreviewCopies {
   get hasWork() {
     return this.running || this.queue.length > 0;
   }
-  /** Fast on: copy work may run (call sync next). Off (Full): the running copy is stopped and thrown away. */
-  setEnabled(on: boolean) {
-    if (on === this.enabled) return;
-    this.enabled = on;
-    this.signature = "";
-    if (!on) {
-      this.queue = [];
-      if (this.current && !this.mustCopy(this.current.assetId)) this.stopCurrent();
-      for (const [id, s] of this.status) if (s.state !== "ready" && !(this.mustCopy(id) && this.current?.assetId === id)) this.status.set(id, { state: "waiting", progress: 0 });
-    }
-    this.changed();
-  }
-  get isEnabled() {
-    return this.enabled;
-  }
   /** Ready copy for preview, or undefined (play the original). */
   file(assetId: string) {
     return this.ready.get(assetId);
@@ -330,18 +312,25 @@ export class PreviewCopies {
     const rows = [...this.status.values()];
     return { total: rows.length, ready: rows.filter(r => r.state === "ready").length, making: rows.findIndex(r => r.state === "making") >= 0, paused: this.isPaused };
   }
-  async bytes() {
-    return folderBytes(path.join(this.directory, ".cache", "previews"));
-  }
-  /** Removes this project's copies. They are made again next time the project opens or media is added. */
-  async clear() {
-    this.stop();
-    this.queue = [];
-    this.ready.clear();
-    this.status.clear();
-    if (this.directory) await fs.rm(path.join(this.directory, ".cache", "previews"), { recursive: true, force: true });
-    // The signature is kept, so nothing is remade until the project is opened again or its heavy videos change.
-    this.changed();
+  /** Deletes a project's copies (it was archived). If it is the open project, its copy work stops too and
+   * nothing is remade until it is opened again or its heavy videos change. */
+  async remove(directory: string) {
+    if (!directory) return;
+    if (directory === this.directory) {
+      this.stop();
+      this.ready.clear();
+      this.status.clear();
+      this.changed();
+    }
+    const cache = await projectCacheDirectory(directory);
+    if (!cache) return;
+    const copies = path.join(cache, "previews");
+    const info = await fs.lstat(copies).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return null;
+      throw e;
+    });
+    if (!info?.isDirectory() || await fs.realpath(copies) !== copies) return;
+    await fs.rm(copies, { recursive: true, force: true });
   }
   private generation = 0;
   stop() {
@@ -447,16 +436,6 @@ async function exists(file: string) {
     return false;
   }
 }
-async function folderBytes(folder: string) {
-  try {
-    let total = 0;
-    for (const name of await fs.readdir(folder)) total += (await fs.stat(path.join(folder, name)).catch(() => ({ size: 0 }))).size;
-    return total;
-  } catch {
-    return 0;
-  }
-}
-
 function firstUses(project?: Project | null) {
   const first = new Map<string, number>();
   for (const c of project?.clips ?? []) if (c.assetId) first.set(c.assetId, Math.min(first.get(c.assetId) ?? Infinity, c.start));

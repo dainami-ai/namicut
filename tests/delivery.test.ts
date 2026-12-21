@@ -16,6 +16,7 @@ import {
   readDelivery,
   recordExport,
   setFinalExport,
+  removeExport,
   resolveExportPath,
   type NewExport,
 } from "../packages/project-core/delivery";
@@ -190,4 +191,21 @@ test("malformed delivery history is surfaced rather than silently replaced", asy
     JSON.parse(await readFile(manifestFile, "utf8")).finalExportId,
     "missing",
   );
+});
+
+test("deleting an export removes its record, and deleting the Final leaves no Final", async (t) => {
+  const { dir } = await fixture(t);
+  let manifest = await recordExport(dir, data(await file(dir)));
+  const one = manifest.exports[0].id;
+  manifest = await recordExport(dir, data(await file(dir, "two.mp4"), 18));
+  const two = manifest.exports.find((x) => x.id !== one)!.id;
+  await setFinalExport(dir, one);
+  manifest = await removeExport(dir, two);
+  assert.deepEqual(manifest.exports.map((x) => x.id), [one]);
+  assert.equal(manifest.finalExportId, one);
+  manifest = await removeExport(dir, one);
+  assert.deepEqual(manifest.exports, []);
+  assert.equal(manifest.finalExportId, null);
+  assert.deepEqual(await readDelivery(dir), manifest);
+  await assert.rejects(removeExport(dir, one), /not found/);
 });

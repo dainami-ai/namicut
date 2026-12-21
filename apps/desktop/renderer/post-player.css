@@ -1,0 +1,21 @@
+/* The Post tab's player (post-player.tsx): one bar with play, time and a scrubber. Also in the frame picker and the Posts review sheet. */
+.post-play { display: contents; }
+.post-play video { background: var(--black-a40); }
+.post-player { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 4px; box-sizing: border-box;
+  background: var(--black-a60); border-radius: 8px; color: var(--gray-28); font-size: 11px; font-variant-numeric: tabular-nums; }
+.post-player button { width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--gray-29); border-radius: 6px; flex: none; }
+.post-player button:hover:not(:disabled) { background: var(--white-a12); color: var(--white); }
+.post-tc { flex: none; white-space: nowrap; }
+.post-bar { position: relative; flex: 1; min-width: 24px; height: 4px; border-radius: 2px; background: var(--white-a20); cursor: pointer; touch-action: none; }
+.post-bar::before { content: ""; position: absolute; inset: -10px 0; }
+.post-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--gray-29); }
+.post-bar b { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--white); }
+
+/* Frame picker: the bar sits under the picture (it never covers the frame), with ‹ › frame steps and a taller grip. */
+.post-play.frames { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.post-play.frames video { display: block; border-radius: 8px; object-fit: contain; }
+.post-play.frames .post-player { position: static; width: 100%; height: 36px; gap: 6px; background: var(--gray-8); border: 1px solid var(--white-a6); }
+.post-play.frames .post-tc { margin: 0 6px; }
+.post-play.frames .post-bar { height: 6px; border-radius: 3px; }
+.post-play.frames .post-bar::before { inset: -12px 0; }
+.post-play.frames .post-bar b { width: 14px; height: 14px; margin: -7px 0 0 -7px; }

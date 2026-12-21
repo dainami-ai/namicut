@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { ProjectStore } from "../packages/project-core/store";
 import { savePage } from "../packages/project-core/project-home";
-import { discoverLocations } from "../packages/project-core/project-locations";
+import { discoverLocations, registerLocation } from "../packages/project-core/project-locations";
 import {
   isEmptyDraft,
   markDraft,
@@ -73,11 +73,13 @@ test("the Trash guard only accepts a project's own folder", async () => {
   // A content folder that holds a project in a subfolder is refused too.
   const content = path.join(root, "Client work");
   await fs.mkdir(content);
-  await store.create("Untitled video", content);
-  const nested = store.project!.id;
+  await store.create("Untitled video");
+  const nested = store.project!.id, inside = path.join(content, "NamiCut Project");
+  await fs.rename(store.directory, inside);
+  await registerLocation(root, nested, inside, true);
   const all = await discoverLocations(root);
   await assert.rejects(trashableFolder(root, content, nested, all));
-  assert.equal(await trashableFolder(root, store.directory, nested, all), store.directory);
+  assert.equal(await trashableFolder(root, inside, nested, all), inside);
 });
 
 test("a project moved to the Trash is hidden and shows again once put back", async () => {

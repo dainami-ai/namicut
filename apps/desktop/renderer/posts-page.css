@@ -1,0 +1,105 @@
+/* Posts page: list, week and month, post chips and the review sheet. Sizes follow the v2 prototype. */
+.posts-head { display: flex; align-items: center; gap: 8px; margin-bottom: 20px; }
+.posts-head h1 { margin: 0 auto 0 0; font-size: 28px; font-weight: 550; letter-spacing: -0.8px; line-height: 34px; }
+.posts-page .home-error { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.posts-page .home-error button { margin-left: auto; }
+
+.posts-button { height: 34px; min-height: 0; padding: 0 14px; border-radius: 8px; font-size: 12.5px; white-space: nowrap; flex: none; }
+.posts-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 8px; flex: none; color: var(--gray-24); }
+.posts-switch { display: inline-flex; align-items: center; flex: none; box-sizing: border-box; height: 34px; padding: 3px; gap: 2px; border: 1px solid var(--white-a8); border-radius: 9px; background: var(--gray-4); }
+.posts-switch button { height: 26px; min-height: 0; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--gray-22); font-size: 12.5px; box-shadow: none; }
+.posts-switch button:hover { background: var(--white-a5); color: var(--gray-28); }
+.posts-switch button.on { background: var(--gray-12); color: var(--gray-29); }
+
+/* ---------- list ---------- */
+.posts-list section + section { margin-top: 26px; }
+.posts-list h2 { display: flex; align-items: center; height: 22px; margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--gray-27); }
+.posts-list h2 .count-pill { margin-left: 8px; }
+.posts-row { display: flex; align-items: center; gap: 14px; height: 56px; box-sizing: border-box; padding: 0 10px 0 8px; border: 1px solid var(--white-a6); border-radius: 10px; background: var(--gray-5); }
+.posts-row + .posts-row { margin-top: 6px; }
+.posts-row-pic { width: 64px; flex: none; border-radius: 5px; overflow: hidden; }
+.posts-row-pic .home-picture img.whole { top: 3px; height: calc(100% - 6px); border-radius: 3px; }
+.posts-row-pic .home-picture-icon { width: 18px; height: 18px; }
+.posts-row-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12.5px; font-weight: 550; color: var(--gray-28); }
+.posts-row-title > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.posts-tag { flex: none; height: 20px; line-height: 18px; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--white-a9); border-radius: 5px; font-size: 11px; font-weight: 500; color: var(--gray-22); }
+.posts-row-apps { display: flex; gap: 4px; width: 132px; flex: none; overflow: hidden; }
+.posts-row-apps .pack-pic { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+.posts-row-time { width: 128px; flex: none; font-size: 12px; color: var(--gray-21); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.posts-row-acts { display: flex; justify-content: flex-end; gap: 8px; width: 152px; flex: none; }
+.posts-row-acts button { height: 30px; min-height: 0; padding: 0 12px; border-radius: 7px; font-size: 12px; }
+
+/* ---------- calendar ---------- */
+.posts-cal-head { display: flex; align-items: center; gap: 8px; height: 34px; margin-bottom: 12px; }
+.posts-cal-head strong { min-width: 132px; font-size: 15px; font-weight: 550; text-align: center; color: var(--gray-28); white-space: nowrap; }
+.posts-dow { height: 30px; line-height: 30px; padding: 0 10px; font-size: 11px; color: var(--gray-20); border-bottom: 1px solid var(--white-a7); background: var(--gray-4); }
+.posts-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--white-a7); border-radius: 10px; overflow: hidden; }
+.posts-day { position: relative; display: flex; flex-direction: column; gap: 3px; height: 112px; box-sizing: border-box; padding: 6px 6px 0; overflow: hidden;
+  border-right: 1px solid var(--white-a6); border-bottom: 1px solid var(--white-a6); }
+.posts-day:nth-child(7n) { border-right: 0; }
+.posts-day.last-row { border-bottom: 0; }
+.posts-day-n { flex: none; width: max-content; height: 20px; line-height: 20px; padding: 0 4px; font-size: 11.5px; color: var(--gray-22); font-variant-numeric: tabular-nums; }
+.posts-day.out .posts-day-n { color: var(--gray-16); }
+.posts-day.today .posts-day-n { min-width: 12px; padding: 0 5px; border-radius: 10px; background: var(--accent); color: var(--gray-2); font-weight: 650; text-align: center; }
+.posts-day.drop, .posts-wcol.drop { background: var(--white-a4); box-shadow: inset 0 0 0 1px var(--white-a14); }
+.posts-week { display: grid; grid-template-columns: 52px repeat(7, minmax(0, 1fr)); border: 1px solid var(--white-a7); border-radius: 10px; overflow: hidden; }
+.posts-week .posts-dow { height: 34px; line-height: 34px; font-size: 11.5px; color: var(--gray-22); border-left: 1px solid var(--white-a6); }
+.posts-week .posts-dow:first-child { border-left: 0; }
+.posts-week .posts-dow b { font-weight: 600; color: var(--gray-27); }
+.posts-week .posts-dow.today b { color: var(--accent); }
+.posts-times { position: relative; }
+.posts-times span { position: absolute; right: 8px; transform: translateY(-50%); font-size: 10.5px; color: var(--gray-18); font-variant-numeric: tabular-nums; }
+.posts-wcol { position: relative; border-left: 1px solid var(--white-a6); }
+.posts-hl { position: absolute; left: 0; right: 0; height: 1px; background: var(--white-a5); }
+.posts-wcol .posts-chip { position: absolute; left: 4px; right: 4px; }
+
+/* A post chip: state dot, tiny picture, short title, up to 3 app icons then +N. */
+.posts-chip { display: flex; align-items: center; gap: 5px; flex: none; height: 24px; min-width: 0; box-sizing: border-box; padding: 0 5px 0 6px; border: 1px solid var(--white-a6); border-radius: 6px;
+  background: var(--gray-8); font-size: 11px; color: var(--gray-27); cursor: pointer; user-select: none; }
+.posts-chip.movable { cursor: grab; }
+.posts-chip:hover { border-color: var(--white-a16); background: var(--gray-10); }
+.posts-chip.lifted { opacity: 0.25; }
+.posts-chip.ghost { position: fixed; z-index: 900; pointer-events: none; box-shadow: 0 12px 30px var(--black-a60); }
+.posts-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--gray-20); }
+.posts-dot.waiting { background: var(--accent); }
+.posts-dot.posted { background: var(--stage-posted); }
+.posts-chip-pic { display: grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 4px; overflow: hidden; background: var(--gray-10); }
+.posts-chip-pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.posts-chip-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.posts-chip-apps { display: flex; gap: 2px; flex: none; }
+.posts-chip-apps .pack-pic { width: 13px; height: 13px; border-radius: 3px; }
+.posts-chip-more { flex: none; font-size: 10px; color: var(--gray-20); }
+
+/* ---------- review sheet ---------- */
+.modal-backdrop.posts-sheet-backdrop { z-index: 1050; background: var(--black-a53); backdrop-filter: none; }
+.posts-sheet { display: flex; flex-direction: column; width: 760px; max-width: calc(100vw - 48px); max-height: calc(100vh - 80px); overflow: hidden;
+  background: var(--gray-5); border: 1px solid var(--white-a12); border-radius: 14px; box-shadow: 0 20px 80px var(--black-a60); }
+.posts-sheet header { display: flex; align-items: center; gap: 10px; flex: none; height: 56px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--white-a6); }
+.posts-sheet header h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.posts-sheet-x { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--gray-22); border-radius: 7px; box-shadow: none; }
+.posts-sheet-x:hover { background: var(--white-a7); color: var(--gray-29); }
+.posts-sheet-body { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; padding: 20px; overflow: auto; }
+.posts-sheet-stage { position: relative; display: grid; place-items: center; width: 220px; height: 124px; overflow: hidden; border-radius: 10px; background: var(--gray-8); border: 1px solid var(--white-a6); box-sizing: border-box; }
+/* The whole video on the neutral surface, never cropped: the box is the stage, the picture fits inside it. */
+.posts-sheet-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.posts-sheet-stage .home-picture { width: 100%; }
+.posts-sheet h3 { height: 16px; margin: 0 0 8px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--gray-22); }
+.posts-sheet-block + .posts-sheet-block { margin-top: 18px; }
+.posts-sheet-cover { display: block; height: 80px; max-width: 200px; object-fit: contain; border-radius: 6px; background: var(--gray-8); }
+.posts-sheet-title { margin: 0; font-size: 13px; color: var(--gray-28); }
+.posts-cap { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 12.5px; line-height: 1.5; color: var(--gray-26); }
+.posts-cap + .posts-cap { margin-top: 10px; }
+.posts-cap .pack-pic { width: 22px; height: 22px; border-radius: 6px; }
+.posts-cap span { padding-top: 1px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.posts-cap-acct { display: block; font-weight: 600; color: var(--gray-28); }
+.posts-cap .posts-cap-detail { display: block; }
+.posts-app { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.posts-app small { font-size: 10.5px; line-height: 1; color: var(--gray-23); font-variant-numeric: tabular-nums; }
+.posts-chip-apps .posts-app small { font-size: 9px; }
+.posts-sheet-when { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--gray-26); }
+.posts-sheet-when svg { color: var(--gray-20); }
+.posts-sheet footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; height: 60px; padding: 0 16px; border-top: 1px solid var(--white-a6); }
+.posts-sheet footer button { height: 32px; min-height: 0; padding: 0 14px; border-radius: 8px; font-size: 12.5px; }
+
+/* A scheduled chip waiting for its service to confirm a move. */
+.posts-chip.busy { cursor: progress; opacity: 0.6; border-style: dashed; border-color: var(--white-a20); }

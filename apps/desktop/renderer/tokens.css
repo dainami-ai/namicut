@@ -61,6 +61,13 @@
   --info: #6faefe;
   --violet: #9383c3;
 
+  /* Project stages: 8 px dots on Home, the Board and the sidebar. Editing is the timeline's video amber. */
+  --stage-planning: var(--gray-20);
+  --stage-recording: var(--accent);
+  --stage-editing: #d2b85a;
+  --stage-ready: var(--info);
+  --stage-posted: var(--success);
+
   /* See-through white and black, for hovers, lines and shadows. */
   --white-a2: rgb(255 255 255 / 2%);
   --white-a3: rgb(255 255 255 / 3%);

@@ -240,6 +240,7 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_publish_review_status: "publishReviewStatus",
   editor_post_record: "postRecord",
   editor_posts: "posts",
+  editor_post_manage: "postManage",
   editor_source_frames: "sourceFrames",
   editor_source_search: "sourceSearch",
   editor_first_cut: "firstCut",
@@ -251,7 +252,7 @@ export const TOOL_METHODS: Record<string, string> = {
 export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
-  "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
+  "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
   "privatePack", "libraryGraphicAdd", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
   "agentPreview",
 ]);
@@ -376,13 +377,13 @@ export const TOOLS = [
   {
     name: "editor_publish_read",
     description:
-      "Read the project's Publishing pack: the video (an export id), up to 3 covers, up to 3 titles (A, B, C), one row per app (youtube, tiktok, instagram, facebook, linkedin, x, threads, pinterest) with its caption/description, privacy and settings, and More blocks (notes such as a pinned comment; `for` tags a block to apps). Also returns this project's video exports and madeFor. Read it before writing. Nothing here posts anything.",
+      "Read the project's Publishing pack: the video (an export id), up to 3 covers, up to 3 titles (A, B, C), one row per account (an app — youtube, tiktok, instagram, facebook, linkedin, x, threads, pinterest — and optionally `account`, a channel key, when the video posts to several accounts of one app) with its own caption/description, privacy and settings, and More blocks (notes such as a pinned comment; `for` tags a block to apps). Also returns `rows` (where each row posts), `accounts` (every account the user connected, by channel key), this project's video exports and madeFor. Read it before writing. Nothing here posts anything.",
     inputSchema: schema({ projectId }),
   },
   {
     name: "editor_publish_write",
     description:
-      "Edit the Publishing pack, all-or-nothing, with the version from editor_publish_read (a stale version is refused: read again and retry). ops: video {exportId|null} · cover.add {source: absolute image path in an approved folder} or {time: seconds into the pack's video, NamiCut saves that frame} · cover.pick {id} · cover.remove {id} · title.set {id?, text ≤100} (no id adds one, max 3) · title.remove {id} · app.set {app, on?, text?, titleId?, privacy?, account?, aiLabel?, extra?: {tags?, link?, comment?}} (adds the app if missing; comment = the first comment to post under the video, ≤2200, x ≤280, threads ≤500, none for pinterest; limits: youtube 5000, tiktok 2200, instagram 2200, facebook 5000, linkedin 3000, x 280, threads 500, pinterest 500; privacy: youtube Public|Unlisted|Private, tiktok Public|Friends|Only me) · app.remove {app} · for {id, apps} (tag a More block) · block edits like editor_page_write: add {block, after?} · update {id, patch} · move {id, after} · remove {id}. This only prepares the pack; it never posts.",
+      "Edit the Publishing pack, all-or-nothing, with the version from editor_publish_read (a stale version is refused: read again and retry). ops: video {exportId|null} · cover.add {source: absolute image path in an approved folder} or {time: seconds into the pack's video, NamiCut saves that frame} · cover.pick {id} · cover.remove {id} · title.set {id?, text ≤100} (no id adds one, max 3) · title.remove {id} · app.set {app, account?, on?, text?, titleId?, privacy?, aiLabel?, extra?: {tags?, link?, comment?}} (a row is app + account: account = a channel key from `accounts` names one account's row and adds it if missing, starting as a copy of that app's first row; account null = the app's row without an account; no account = every row of that app, or adds the app; comment = the first comment to post under the video, ≤2200, x ≤280, threads ≤500, none for pinterest; limits: youtube 5000, tiktok 2200, instagram 2200, facebook 5000, linkedin 3000, x 280, threads 500, pinterest 500; privacy: youtube Public|Unlisted|Private, tiktok Public|Friends|Only me) · app.remove {app, account?} (no account: every row of the app) · app.copy {app, account?, fromApp, fromAccount?} (copies another row's text, title and settings into this row) · for {id, apps} (tag a More block) · block edits like editor_page_write: add {block, after?} · update {id, patch} · move {id, after} · remove {id}. This only prepares the pack; it never posts. stage (optional, alone or with ops; no version needed alone) pins the project's Home stage: Planning, Recording, Editing, Ready or Posted; Auto lets it move on its own again.",
     inputSchema: schema(
       {
         projectId,
@@ -393,35 +394,40 @@ export const TOOLS = [
           maxItems: 200,
           items: { type: "object", properties: { op: { type: "string" } }, required: ["op"] },
         },
+        stage: { type: "string", enum: ["Auto", "Planning", "Recording", "Editing", "Ready", "Posted"] },
       },
-      ["version", "ops"],
     ),
   },
   {
     name: "editor_publish_send",
     description:
-      "Ask to send the Publishing pack. NamiCut opens Review and send on the user's screen and returns a reviewId; nothing is approved yet. sender picks who posts: you (\"agent\") or a saved sender by name (Your own API, Webhook, Upload-Post or Blotato; NamiCut posts after approval). apps (optional) limits which apps; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval.",
-    inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { type: "string", description: "\"agent\" (default: you post with your own tools) or the name of a sender the user saved in Settings → Publishing (NamiCut posts it after approval). editor_publish_read lists them." } }),
+      "Ask to post the Publishing pack. Returns a reviewId. With Settings → Posting \"Ask before posting\" on (the default), the post joins the user's Posts queue and a notification asks them; several posts can wait at once, and a new send for the same apps of this video replaces your earlier waiting one. With it off, it is approved at once (status approved) and goes out or is scheduled straight away. sender picks who posts: you (\"agent\") or a connection the user saved by name (Your own API, Webhook, Upload-Post or Blotato; NamiCut posts after approval). apps (optional) limits which rows: an app (every row of it) or a row id app|account from editor_publish_read; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval, and you can't approve.",
+    inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { type: "string", description: "\"agent\" (default: you post with your own tools) or the name of a connection the user saved in Settings → Posting (NamiCut posts it after approval). editor_publish_read lists them." } }),
   },
   {
     name: "editor_publish_review_status",
     description:
-      "Status of a review: waiting (user hasn't decided), approved, cancelled or stale (the pack changed; send again). When approved it returns the exact payload (per app: title, text, privacy, tags, comment, notes; when) and absolute file paths for the video and cover. Post exactly that with your own tools (e.g. Blotato), post `comment` as the first comment where your tools can, then call editor_post_record for each app.",
+      "Status of a post you sent: waiting (in the user's Posts queue; pack edits show up in it until it is approved), approved, skipped (the user skipped it; nothing was posted) or stale (its video or apps changed so it can't go out; send again). When approved it returns the exact payload (per app: title, text, privacy, tags, comment, notes; when) and absolute file paths for the video and cover. Post exactly that with your own tools (e.g. Blotato), post `comment` as the first comment where your tools can, then call editor_post_record for each app.",
     inputSchema: schema({ projectId, reviewId: string }, ["reviewId"]),
   },
   {
     name: "editor_post_record",
     description:
-      "Record what happened to one app of an approved review, so the user sees it on the Posted card: status scheduled (with scheduledAt), live (with url), sent (handed off, status unknown) or failed (with error in plain words). Call again to update the same app (e.g. scheduled → live). Only works for reviews the user approved.",
+      "Record what happened to one destination of an approved review: status scheduled (with scheduledAt), live (with url), sent (handed off, status unknown) or failed (with error in plain words). Use the exact account from the approved payload when present. It is required if the review has multiple accounts for the same app. Call again to update the same destination (e.g. scheduled → live). Only works for reviews the user approved.",
     inputSchema: schema(
-      { projectId, reviewId: string, app: { enum: ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest"] }, status: { enum: ["scheduled", "live", "sent", "failed", "sending"] }, scheduledAt: string, url: string, externalId: string, error: string },
+      { projectId, reviewId: string, app: { enum: ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest"] }, account: string, status: { enum: ["scheduled", "live", "sent", "failed", "sending"] }, scheduledAt: string, url: string, externalId: string, error: string },
       ["reviewId", "app", "status"],
     ),
   },
   {
     name: "editor_posts",
-    description: "List this video's post records (what was sent where and how it went) and any reviews that are waiting or approved for you to post.",
+    description: "List this video's post records (what was sent where and how it went: app, and the account (channel key) with its accountName) and any posts that are waiting in the queue or approved for you to post. Each record says canMove / canEdit / canCancel: whether its connection (Blotato, Upload-Post) can still change it with editor_post_manage.",
     inputSchema: schema({ projectId }),
+  },
+  {
+    name: "editor_post_manage",
+    description: "Change a post that Blotato or Upload-Post already scheduled: action move (when: new ISO time), edit (sends the pack's current text for its apps; when optional) or cancel (unschedule; the apps can be posted again). Give reviewId or postId from editor_posts, and check its canMove / canEdit / canCancel first. With Ask before posting on, the change waits in the user's Posts queue (status waiting) until they approve it; with it off it is done at once (status done). Webhook, own-API, by-hand and agent posts can't be changed here. A yes typed in chat is not an approval.",
+    inputSchema: schema({ projectId, reviewId: string, postId: string, action: { enum: ["move", "edit", "cancel"] }, when: string }, ["action"]),
   },
   {
     name: "editor_show",

@@ -51,6 +51,8 @@
 #root .app .sb .sb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #root .app .sb kbd { font: 11px system-ui, sans-serif; color: var(--gray-18); background: none; border: 0; padding: 0; }
 #root .app .sb .sb-new { font-weight: 550; color: var(--gray-29); }
+#root .app .sb :is(.sb-posts, .sb-home).on { background: var(--white-a8); color: var(--gray-29); }
+#root .app .sb .sb-posts .count-pill { margin-left: 0; }
 #root .app .sb-search {
   display: flex;
   align-items: center;
@@ -96,7 +98,7 @@
 #root .app .sb-row:hover .sb-more, #root .app .sb-row .sb-more:focus-visible, #root .app .sb-row.menu-open .sb-more { opacity: 1; }
 #root .app .sb-row .sb-more:hover { background: var(--white-a8); color: var(--gray-28); }
 #root .app .sb-row:hover .sb-proj .sb-text, #root .app .sb-row.menu-open .sb-proj .sb-text { padding-right: 22px; }
-#root .app .sb-proj-icon { display: inline-flex; flex: none; width: 16px; height: 16px; color: var(--gray-22); position: relative; }
+#root .app .sb-proj-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--gray-22); position: relative; }
 #root .app .sb-proj-icon.agent::after { content: ""; position: absolute; right: -2px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
 #root .app .sb-folder .count-pill { margin-left: 0; }
 #root .app .sb-row.nav-folder .sb-folder { padding-right: 19px; }
@@ -126,9 +128,8 @@
 #root .app .sb .sb-archived::before, #root .app .sb .sb-archived::after { content: ""; flex: 1; height: 1px; background: var(--white-a7); }
 #root .app .sb .sb-archived span { padding: 0 10px; }
 #root .app .sb .sb-archived:hover, #root .app .sb .sb-archived.on { color: var(--gray-28); }
-#root .app .sb-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex: none; padding-top: 8px; border-top: 1px solid var(--white-a5); }
-#root .app .sb .sb-prof { flex: 1; min-width: 0; width: auto; }
-#root .app .sb-foot > .sb-icon { margin-right: 5px; }
+#root .app .sb-foot { display: flex; align-items: center; flex: none; padding-top: 8px; border-top: 1px solid var(--white-a5); }
+#root .app .sb .sb-prof { flex: 1; min-width: 0; width: 100%; height: 44px; }
 #root .app .sb .sb-prof .nami-avatar-wrap { flex: none; display: inline-flex; }
 #root .app .sb .sb-prof .nami-avatar-wrap > :first-child { width: 24px; height: 24px; font-size: 11px; }
 

@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { Splitter } from "./workspace-ui";
 import { ProfileAvatar, useLocalProfile, UpdateDot } from "./settings-ui";
 import type { Catalog } from "../../../packages/project-core/catalog";
+import { StageDot } from "./home-stage";
 import { ActionIcon, ProjectMenu, type MenuProject } from "./project-menu";
 import { PillIcon, WindowPill } from "./topbar";
 import "./navigation-scenes.css";
@@ -27,10 +28,12 @@ function NavIcon({ name, size = 16 }: { name: string; size?: number }) {
         <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />
       ) : name === "search" ? (
         <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></>
+      ) : name === "grid" ? (
+        <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>
+      ) : name === "posts" ? (
+        <path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z" />
       ) : name === "close" ? (
         <path d="M6 6l12 12M18 6 6 18" />
-      ) : name === "gear" ? (
-        <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>
       ) : name === "record" ? (
         <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" /></>
       ) : name === "import" ? (
@@ -92,7 +95,7 @@ export function NewVideoMenu({ anchor, onPick, onClose }: {
 export function ProjectNavigation({
   workspace, projects, agents = [], current, busy, send, onOpen, onNew, onSettings,
   open: shown, overlay, onToggle, withPill, fullScreen, folderId, onFolder, archivedCount, archived, onArchived, onTrash,
-  newMenu, setNewMenu, searching, setSearching,
+  newMenu, setNewMenu, searching, setSearching, projectsOn, onProjects, postsOn, postsWaiting, onPosts,
 }: {
   workspace: string;
   projects: NavProject[];
@@ -121,6 +124,14 @@ export function ProjectNavigation({
   setNewMenu: (v: boolean) => void;
   searching: boolean;
   setSearching: (v: boolean) => void;
+  /** The Posts page is showing. */
+  /** Home shows every project (no folder, not Posts, not Archived). */
+  projectsOn: boolean;
+  onProjects: () => void;
+  postsOn: boolean;
+  /** Posts waiting for approval (the count on the Posts item). */
+  postsWaiting: number;
+  onPosts: () => void;
 }) {
   const profileName = useLocalProfile();
   const [width, setWidth] = useState(Math.max(220, Number(localStorage.getItem("projectsWidth")) || 248));
@@ -146,7 +157,7 @@ export function ProjectNavigation({
   useEffect(() => {
     if (!folderId) return;
     const f = catalog.folders.find((f) => f.id === folderId);
-    onFolder(f ? { id: f.id, name: f.name, projectIds: projects.filter((p) => catalog.projects[p.id] === f.id).map((p) => p.id) } : null);
+    onFolder(f ? { id: f.id, name: f.name, projectIds: folderProjects(f.id).map((p) => p.id) } : null);
   }, [catalog, projectIds]);
   useEffect(() => {
     if (!menu?.move) return;
@@ -251,15 +262,24 @@ export function ProjectNavigation({
     return projects.some((p) => catalog.projects[p.id] === id && matches(p)) ||
       catalog.folders.some((f) => f.parentId === id && folderHasMatch(f.id, depth + 1));
   }
+  /** A folder's projects, its subfolders' included. */
+  function folderProjects(id: string) {
+    const ids = new Set([id]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const f of catalog.folders) if (f.parentId && ids.has(f.parentId) && !ids.has(f.id)) { ids.add(f.id); grew = true; }
+    }
+    return projects.filter((p) => ids.has(catalog.projects[p.id] ?? ""));
+  }
   function folderCount(id: string) {
-    return projects.filter((p) => catalog.projects[p.id] === id).length;
+    return folderProjects(id).length;
   }
   function chooseFolder(id: string) {
     if (folderId === id) return onFolder(null);
     const f = catalog.folders.find((f) => f.id === id);
     if (!f) return;
     setOpenFolders((v) => ({ ...v, [id]: true }));
-    onFolder({ id, name: f.name, projectIds: projects.filter((p) => catalog.projects[p.id] === id).map((p) => p.id) });
+    onFolder({ id, name: f.name, projectIds: folderProjects(id).map((p) => p.id) });
   }
   function tree(folder: string | null, depth = 0): React.ReactNode {
     if (depth > 12) return null;
@@ -304,7 +324,7 @@ export function ProjectNavigation({
                   onClick={() => { if (overlay) onToggle(); onOpen(p.id); }}
                   onDoubleClick={() => setRename({ ...item, value: item.name })}>
                   <span className={`sb-proj-icon ${agent ? `agent ${agent.state}` : ""}`} title={agent ? `${agent.client} is on this video` : undefined}>
-                    <NavIcon name="video" />
+                    <StageDot stage={p.stage} />
                   </span>
                   <span className="sb-text">{p.name}</span>
                 </button>
@@ -356,6 +376,13 @@ export function ProjectNavigation({
               <NavIcon name="search" /><span className="sb-text">Search projects</span><kbd>⌘K</kbd>
             </button>
           )}
+          <button className={`sb-item sb-home ${projectsOn ? "on" : ""}`} aria-current={projectsOn ? "page" : undefined} onClick={onProjects} disabled={!workspace}>
+            <NavIcon name="grid" /><span className="sb-text">All projects</span>
+          </button>
+          <button className={`sb-item sb-posts ${postsOn ? "on" : ""}`} aria-current={postsOn ? "page" : undefined} onClick={onPosts} disabled={!workspace}>
+            <NavIcon name="posts" /><span className="sb-text">Posts</span>
+            {postsWaiting > 0 && <span className="count-pill" aria-label={`${postsWaiting} waiting`}>{postsWaiting}</span>}
+          </button>
         </div>
         <div className="sb-list">
           <div className={`sb-sec ${dropTarget === null ? "drop-target" : ""}`} {...dropProps(null)}>
@@ -391,11 +418,10 @@ export function ProjectNavigation({
           <span>Archived{archivedCount ? ` · ${archivedCount}` : ""}</span>
         </button>
         <div className="sb-foot">
-          <button className="sb-item sb-prof" title="Profile and settings" onClick={onSettings}>
+          <button className="sb-item sb-prof" title="Settings" onClick={onSettings}>
             <span className="nami-avatar-wrap"><ProfileAvatar name={profileName} /><UpdateDot /></span>
             <span className="sb-text">{profileName || "Local profile"}</span>
           </button>
-          <button className="sb-icon" aria-label="Settings" title="Settings" onClick={onSettings}><NavIcon name="gear" /></button>
         </div>
       </aside>
       {!overlay && (

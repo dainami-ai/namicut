@@ -33,6 +33,7 @@ import { ExportDialog } from "./export-dialog";
 import { TrashDialog } from "./project-menu";
 import { Brand, PillIcon, TopbarName, WindowPill } from "./topbar";
 import { WorkspaceHome, type ProjectRow } from "./workspace-home";
+import { WorkspaceStep } from "./workspace-step";
 import "./delivery-home.css";
 import { ProjectOverview } from "./project-overview";
 import type { DeliveryManifest } from "../../../packages/project-core/delivery";
@@ -52,6 +53,7 @@ const SEAM_HIT_PX = 8;
 /** The needs-sync badge hides on graphics too narrow to show it beside their name. */
 const SYNC_BADGE_MIN_PX = 64;
 import { ProjectNavigation } from "./project-navigation";
+import { PostsPage, usePostsWaiting } from "./posts-page";
 import { MediaPanel } from "./media-panel";
 
 import { sceneSpans, showTimelineSceneLabel } from "../../../packages/project-core/scenes";
@@ -68,7 +70,7 @@ import { EngineCanvas } from "./engine/engine-canvas";
 import { EnginePlayer, engineUnsupported } from "./engine/engine-player";
 import { playbackBands, playbackModel } from "../../../packages/project-core/playback-model";
 import { cursorTrack } from "../../../packages/project-core/zooms";
-import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewSummary, usePreviewVersion } from "./preview-source";
+import { previewURL, stillURL, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { EffectsLane, MaskFileLabel } from "./effects-lane";
 import { CompositePreview } from "./composite-preview";
@@ -132,7 +134,6 @@ import "./timeline-look.css";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
-import { PublishingSettings } from "./publishing-settings";
 import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo } from "./agent-light";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -378,14 +379,8 @@ function App() {
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [settingsPanel, setSettingsPanel] = useState<
-    "models" | "agents" | "publishing" | null
+    "models" | "agents" | null
   >(null);
-  // "Add a sender…" on the Send card opens Settings → Publishing.
-  useEffect(() => {
-    const open = (e: Event) => setSettingsPanel((e as CustomEvent).detail);
-    window.addEventListener("namicut:open-settings", open);
-    return () => window.removeEventListener("namicut:open-settings", open);
-  }, []);
   // Per project: folded by default when the project has a screen recording (set once the project is known, below).
   const [transcriptCollapsed,setTranscriptCollapsed]=useState(false);
   const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
@@ -441,6 +436,9 @@ function App() {
   );
   const [layoutCursor, setLayoutCursor] = useState(0);
   const [home, setHome] = useState(true);
+  // Home shows the Posts page instead of the projects (sidebar Posts); postShown = a post to open in its review sheet.
+  const [postsPage, setPostsPage] = useState(false), [postShown, setPostShown] = useState<string | null>(null);
+  const postsWaiting = usePostsWaiting();
   type ProjectTab = "edit" | "page" | "publish";
   const [projectTab, setProjectTab] = useState<ProjectTab>("edit");
   const tabMemory = useRef(new Map<string, ProjectTab>());
@@ -457,7 +455,7 @@ function App() {
   function enterProject(v: any) {
     if (!v?.project) return;
     const project = v.project;
-    showTab(v.waitingPublishReview ? "publish" : tabMemory.current.get(project.id) ?? (project.clips.length ? "edit" : "page"), project.id);
+    showTab(tabMemory.current.get(project.id) ?? (project.clips.length ? "edit" : "page"), project.id);
     setHome(false);
   }
   function openRecord(target = "") {
@@ -496,7 +494,6 @@ function App() {
   });
   const [showExport, setShowExport] = useState(false);
   const [exportQueueOpen, setExportQueueOpen] = useState(false);
-  const [projectParent, setProjectParent] = useState("");
   const [leftWidth, setLeftWidth] = useState(
     Number(localStorage.getItem("leftWidth")) || 332,
   );
@@ -1316,8 +1313,9 @@ function App() {
     window.addEventListener("focus", read);
     return () => { off(); window.removeEventListener("focus", read); };
   }, [p?.id]);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    void send("state");
+    void send("state").then(() => setLoaded(true));
     return window.nami.subscribe((e) => {
       if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
@@ -1344,9 +1342,13 @@ function App() {
         setState(e.state);
         setPreviewRows(e.state.previews);
       }
-      if (e.type === "review" && e.projectId === stateRef.current.project?.id && e.review.requestedBy === "agent" && e.review.status === "waiting") {
-        setHome(false); showTab("publish");
-      }
+      // Stages, posts and waiting sends change Home's cards (stage dots, the Board's Approve).
+      // A new picked cover is the project's picture.
+      if (e.type === "stage" || e.type === "posts" || e.type === "review" || e.type === "picture") void send("projects");
+      // An export was deleted (Post tab).
+      if (e.type === "delivery" && e.projectId === stateRef.current.project?.id) void window.nami.call("delivery").then(setDelivery).catch(() => {});
+      // The notification's Review (or an Approve that couldn't go): the post opens on the Posts page.
+      if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
       // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
       const mine = clipForWindow(recordMaterialRef.current, stateRef.current.project?.id, e);
@@ -1440,8 +1442,6 @@ function App() {
     setPreviewPlaying(previewRunning);
     void window.nami.call("previewPlaying", { playing: previewRunning }).catch(() => {});
   }, [previewRunning]);
-  const previewQuality = usePreviewQuality();
-  useEffect(() => { void window.nami.call("previewQuality", { quality: previewQuality }).catch(() => {}); }, [previewQuality]);
   useEffect(() => {
     (window as any).__namiPreviewOriginals = (on: boolean) => { setPreviewOriginals(on); return true; };
     return () => { delete (window as any).__namiPreviewOriginals; };
@@ -1828,20 +1828,16 @@ function App() {
   }, [home, state.workspace, p?.id, p?.name]);
   async function chooseWorkspace() {
     const v = await send("workspace");
-    if (v && v.workspace !== state.workspace) {
-      setProjects([]);
-      setProjectParent("");
-    }
+    if (v && v.workspace !== state.workspace) setProjects([]);
     return v;
   }
   async function beginNew(kind: string, folderId: string | null = null) {
     if (starting.current) return;
     starting.current = true;
     try {
-      if (!state.workspace && !(await chooseWorkspace())?.workspace) return;
-      const v = await send("create", { parent: projectParent || undefined });
+      if (!state.workspace) return;
+      const v = await send("create");
       if (!v?.project) return;
-      setProjectParent("");
       if (folderId) await send("organize", { type: "moveProject", id: v.project.id, parentId: folderId });
       showTab(kind === "page" ? "page" : "edit", v.project.id);
       setHome(false);
@@ -1904,6 +1900,7 @@ function App() {
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
+      {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {showSettings && (
         <SettingsDialog
           workspace={state.workspace}
@@ -1912,7 +1909,6 @@ function App() {
           onWorkspace={chooseWorkspace}
           onModels={() => setSettingsPanel("models")}
           onAgents={() => setSettingsPanel("agents")}
-          onPublishing={() => setSettingsPanel("publishing")}
         />
       )}
       {settingsPanel && (
@@ -1929,7 +1925,7 @@ function App() {
             aria-label={
               settingsPanel === "models"
                 ? "Transcription"
-                : settingsPanel === "publishing" ? "Publishing" : "Connect your agents"
+                : "Connect your agents"
             }
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -1946,7 +1942,7 @@ function App() {
               <h2>
                 {settingsPanel === "models"
                   ? "Transcription"
-                  : settingsPanel === "publishing" ? "Publishing" : "Connect your agents"}
+                  : "Connect your agents"}
               </h2>
               <button
                 aria-label="Close settings"
@@ -1957,8 +1953,6 @@ function App() {
             </div>
             {settingsPanel === "models" ? (
               <TranscriptionTools busy={busy} send={send} state={transcription} />
-            ) : settingsPanel === "publishing" ? (
-              <PublishingSettings />
             ) : (
               <ConnectAgents
                 enabled={state.mcpEnabled}
@@ -2005,7 +1999,7 @@ function App() {
           {home ? <Brand /> : p && (
             <div className="project-view-tabs">
               {(["page", "edit", "publish"] as const).map(t => <button key={t} className={projectTab === t ? "active" : ""} aria-pressed={projectTab === t} onClick={() => showTab(t)}>
-                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Publish"}{t === "publish" && delivery.exports.length > 0 && <small>{delivery.exports.length}</small>}
+                {t === "page" ? "Page" : t === "edit" ? "Edit" : "Post"}
               </button>)}
             </div>
           )}
@@ -2089,10 +2083,15 @@ function App() {
             withPill={home}
             fullScreen={!!state.fullScreen}
             folderId={homeFolder?.id ?? null}
-            onFolder={(folder) => { setHomeFolder(folder); if (folder && homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
+            projectsOn={home && !postsPage && !homeFolder && homeStage !== "Archived"}
+            onProjects={() => { setPostsPage(false); setHomeFolder(null); if (homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
+            postsOn={home && postsPage}
+            postsWaiting={postsWaiting}
+            onPosts={() => { setPostsPage(true); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
+            onFolder={(folder) => { setPostsPage(false); setHomeFolder(folder); if (folder && homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
             archivedCount={projects.filter((row) => row.stage === "Archived").length}
             archived={home && homeStage === "Archived"}
-            onArchived={() => { setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
+            onArchived={() => { setPostsPage(false); setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
             onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
             newMenu={newMenu}
             setNewMenu={setNewMenu}
@@ -2139,7 +2138,11 @@ function App() {
               </button>
             </div>
           )}
-          {home && (
+          {home && postsPage && (
+            <PostsPage key={state.workspace} busy={busy} shown={postShown} setShown={setPostShown}
+              edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
+          )}
+          {home && !postsPage && (
             <WorkspaceHome
               key={state.workspace}
               agents={state.agents || []}
@@ -2153,10 +2156,6 @@ function App() {
               workspace={state.workspace}
               projects={projects}
               busy={busy}
-              location={projectParent}
-              chooseLocation={async () => { const parent = await send("chooseProjectParent"); if (parent) setProjectParent(parent); }}
-              clearLocation={() => setProjectParent("")}
-              chooseWorkspace={chooseWorkspace}
               create={beginNew}
               open={async (id) => {
                 enterProject(await send("open", { id }));
@@ -2173,6 +2172,7 @@ function App() {
           {!home && overview && p && (
             <ProjectOverview
               project={p}
+              stage={projects.find((row) => row.id === p.id)?.stage}
               tab={projectTab === "publish" ? "publish" : "page"}
               beside={besideBox}
               send={send}
@@ -2193,7 +2193,6 @@ function App() {
                 setPlaying(true);
               }}
               onExport={exportVideo}
-              onReveal={(r) => void send("revealExport", { id: r.id })}
               onMarkFinal={async (id) => {
                 const v = await send("setFinalExport", { projectId: p.id, id });
                 if (v) {
@@ -2365,12 +2364,10 @@ function App() {
                     <p>A home for your recordings, edits and motion.</p>
                     <button
                       className="primary"
-                      onClick={state.workspace ? () => setHome(true) : chooseWorkspace}
+                      onClick={() => setHome(true)}
                     >
                       <Icon name="folder" />
-                      {state.workspace
-                        ? "Create or open a project"
-                        : "Choose a workspace"}
+                      Create or open a project
                     </button>
                     <small>Your files stay in a folder you choose.</small>
                   </div>

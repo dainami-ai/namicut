@@ -1,16 +1,13 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Which file the preview plays for each video: its light preview copy (Fast, once the copy is ready) or the
- * original (Full, or no copy yet). The choice only changes while paused, never mid-play. Picture and sound
- * use the same choice.
+ * Which file the preview plays for each video: its light preview copy once it is ready (4K and large videos),
+ * else the original. The choice only changes while paused, never mid-play. Picture and sound use the same
+ * choice. Export always reads the originals.
  */
-export type PreviewQuality = "fast" | "full";
-/** `required`: the preview's decoder can't play the original, so the copy plays in Full too. */
+/** `required`: the preview's decoder can't play the original, so only the copy can play. */
 export type PreviewRow = { assetId: string; state: "waiting" | "making" | "ready" | "failed"; progress: number; error?: string; required?: boolean };
 
-const KEY = "previewQuality";
-let quality: PreviewQuality = readQuality();
 let rows: PreviewRow[] = [];
 let paused = false;
 let playing = false;
@@ -22,17 +19,9 @@ const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 
-function readQuality(): PreviewQuality {
-  try {
-    return localStorage.getItem(KEY) === "full" ? "full" : "fast";
-  } catch {
-    return "fast";
-  }
-}
 function commit() {
   if (playing) return;
-  const all = quality === "fast" && !originals;
-  const next = new Set(rows.filter((r) => r.state === "ready" && (all || r.required)).map((r) => r.assetId));
+  const next = new Set(rows.filter((r) => r.state === "ready" && (!originals || r.required)).map((r) => r.assetId));
   const must = new Set(rows.filter((r) => r.required).map((r) => r.assetId));
   if (next.size === copies.size && [...next].every((id) => copies.has(id)) && must.size === required.size && [...must].every((id) => required.has(id))) return;
   copies = next;
@@ -59,14 +48,6 @@ export function setPreviewPlaying(value: boolean) {
   commit();
   notify();
 }
-export function setPreviewQuality(value: PreviewQuality) {
-  quality = value;
-  try {
-    localStorage.setItem(KEY, value);
-  } catch {}
-  commit();
-  notify();
-}
 /** Review captures read the originals; the editor is paused while they run. */
 export function setPreviewOriginals(value: boolean) {
   originals = value;
@@ -76,9 +57,6 @@ export function setPreviewOriginals(value: boolean) {
 
 export function usePreviewVersion() {
   return useSyncExternalStore(subscribe, previewSourceVersion);
-}
-export function usePreviewQuality() {
-  return useSyncExternalStore(subscribe, () => quality);
 }
 export function usePreviewRow(assetId: string) {
   return useSyncExternalStore(subscribe, () => rows.find((r) => r.assetId === assetId));
@@ -98,7 +76,7 @@ export function usePreviewSummary() {
 }
 
 /**
- * Sharp when paused: in Fast, a video playing from its copy also gets its original, and the player decodes the
+ * Sharp when paused: a video playing from its copy also gets its original, and the player decodes the
  * exact paused frame from it (the copy's frame shows until then, so there is never an empty picture).
  */
 export function stillURL(assetId: string) {

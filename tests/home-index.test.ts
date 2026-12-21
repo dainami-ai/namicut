@@ -16,10 +16,10 @@ test("Home restores only the last workspace's display fields and survives unavai
   };
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
   try {
-    const row = { id: "A", name: "Video", updatedAt: "today", clips: 1, materials: 3,
-      exportCount: 0, hasFinal: false, stage: "Planning",
-      publish: { state: "Scheduled" as const, apps: [{ app: "YT", live: false }] } };
-    rememberHome("/one", [{ ...row, directory: "/private", blocked: "busy", hasPreview: true },
+    const row = { id: "A", name: "Video", updatedAt: "today", stage: "Ready", hasPreview: true, kind: "import" as const,
+      stageSetBy: "user" as const, scheduledAt: "2026-12-22T09:00:00.000Z" };
+    // A waiting send is live state, never a first-paint hint.
+    rememberHome("/one", [{ ...row, directory: "/private", blocked: "busy", waiting: "r1,r2" },
       { ...row, id: "B", unavailable: "Missing" }]);
     assert.deepEqual(previousHome("/one"), [row]);
     assert.ok(!data.includes("/private"));

@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./settings-ui.css";
 import { AgentLightSetting } from "./agent-light";
-import { setPreviewQuality, setPreviewRows, usePreviewQuality } from "./preview-source";
+import { tidyPath, useHomeDir } from "./workspace-step";
+import { PostingSettings } from "./publishing-settings";
 const PROFILE_KEY = "namiProfileName";
 const PROFILE_EVENT = "nami-local-profile-changed";
 export function useLocalProfile() {
@@ -60,17 +61,16 @@ export function SettingsDialog({
   onWorkspace,
   onModels,
   onAgents,
-  onPublishing,
 }: {
   workspace: string;
   busy?: boolean;
   onClose: () => void;
-  onWorkspace: () => void;
+  onWorkspace: () => unknown;
   onModels: () => void;
   onAgents: () => void;
-  onPublishing: () => void;
 }) {
   const name = useLocalProfile();
+  const home = useHomeDir();
   const [draft, setDraft] = useState(name),
     [saved, setSaved] = useState(false),
     [error, setError] = useState("");
@@ -124,10 +124,7 @@ export function SettingsDialog({
         }}
       >
         <header className="nami-settings-header">
-          <div>
-            <h2 id="nami-settings-title">Settings</h2>
-            <p>Personalise your local workspace.</p>
-          </div>
+          <h2 id="nami-settings-title">Settings</h2>
           <button
             className="nami-settings-close"
             aria-label="Close settings"
@@ -150,10 +147,7 @@ export function SettingsDialog({
           <section className="nami-settings-profile">
             <div className="nami-profile-summary">
               <ProfileAvatar name={name} large />
-              <div>
-                <h3>{name || "Local profile"}</h3>
-                <p>Stored on this Mac</p>
-              </div>
+              <h3>{name || "Local profile"}</h3>
             </div>
             <form
               onSubmit={(e) => {
@@ -192,36 +186,24 @@ export function SettingsDialog({
                   {error}
                 </p>
               )}
-              <p className="nami-settings-note">
-                This profile stays on your device. It is not a cloud account.
-              </p>
             </form>
           </section>
           <section className="nami-settings-section">
-            <div className="nami-settings-row">
-              <div>
-                <h3>Workspace</h3>
-                <p className="nami-settings-path" title={workspace}>
-                  {workspace || "No workspace selected"}
-                </p>
-              </div>
-              <button disabled={busy} onClick={() => go(onWorkspace)}>
-                Choose folder
-              </button>
+            <div className="nami-settings-row nami-settings-workspace">
+              <h3>Workspace</h3>
+              <span className="nami-settings-path" title={workspace}>{tidyPath(workspace, home)}</span>
+              <button disabled={busy} onClick={() => void onWorkspace()}>Change…</button>
             </div>
           </section>
-          <PlaybackSettings />
           <AgentLightSetting />
+          <PostingSettings />
           <section className="nami-settings-section">
             <button
               className="nami-settings-link"
               disabled={busy}
               onClick={() => go(onModels)}
             >
-              <span>
-                <strong>Transcription</strong>
-                <span>Automatic transcription, language and local model</span>
-              </span>
+              <strong>Transcription</strong>
               <span aria-hidden="true">›</span>
             </button>
             <button
@@ -229,21 +211,7 @@ export function SettingsDialog({
               disabled={busy}
               onClick={() => go(onAgents)}
             >
-              <span>
-                <strong>Agent connections</strong>
-                <span>Connect your AI agent through MCP</span>
-              </span>
-              <span aria-hidden="true">›</span>
-            </button>
-            <button
-              className="nami-settings-link"
-              disabled={busy}
-              onClick={() => go(onPublishing)}
-            >
-              <span>
-                <strong>Publishing</strong>
-                <span>Where finished videos go: your API, a webhook, or your agent</span>
-              </span>
+              <strong>Agent connections</strong>
               <span aria-hidden="true">›</span>
             </button>
           </section>
@@ -252,50 +220,6 @@ export function SettingsDialog({
       </div>
     </div>,
     document.body,
-  );
-}
-
-const megabytes = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(bytes ? 1 : 0, Math.round(bytes / 1e6))} MB`);
-/** Settings → Playback: Fast plays light copies of videos over 1080p once they are ready; Full always plays originals. */
-function PlaybackSettings() {
-  const quality = usePreviewQuality();
-  const [info, setInfo] = useState<{ bytes: number; count: number } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const read = (r: any) => setInfo({ bytes: r?.bytes || 0, count: (r?.previews || []).length });
-  useEffect(() => { void window.nami.call("previewCopies", {}).then(read).catch(() => setInfo(null)); }, []);
-  return (
-    <section className="nami-settings-section nami-settings-playback">
-      <div className="nami-settings-row">
-        <div>
-          <h3>Preview quality</h3>
-          <p>{quality === "fast" ? "Fast: plays light copies of 4K and large videos. Export always uses the originals." : "Full: always plays the original files. Can stutter on 4K."}</p>
-        </div>
-        <div className="nami-settings-segmented" role="radiogroup" aria-label="Preview quality">
-          {(["fast", "full"] as const).map((q) => (
-            <button key={q} role="radio" aria-checked={quality === q} className={quality === q ? "is-on" : ""} onClick={() => setPreviewQuality(q)}>
-              {q === "fast" ? "Fast" : "Full"}
-            </button>
-          ))}
-        </div>
-      </div>
-      {info && (
-        <div className="nami-settings-row">
-          <div>
-            <h3>Preview copies</h3>
-            <p>{info.bytes ? `${megabytes(info.bytes)} in this project · made again when needed` : info.count ? "None yet in this project" : "No large videos in this project"}</p>
-          </div>
-          <button
-            disabled={busy || !info.bytes}
-            onClick={async () => {
-              setBusy(true);
-              try { const r = await window.nami.call("previewCopiesClear", {}); read(r); setPreviewRows((r as any)?.previews); } finally { setBusy(false); }
-            }}
-          >
-            Delete preview copies
-          </button>
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -376,10 +300,7 @@ function VersionSettings() {
       {error && <p className="nami-settings-error" role="alert">{error}</p>}
       {!unsupported && (
         <div className="nami-settings-row">
-          <div>
-            <h3>Check automatically</h3>
-            <p>When NamiCut opens and every 6 hours</p>
-          </div>
+          <h3>Check automatically</h3>
           <button
             className={`nami-settings-switch ${view?.auto !== false ? "on" : ""}`}
             role="switch"

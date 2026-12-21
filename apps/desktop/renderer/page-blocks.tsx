@@ -1217,10 +1217,12 @@ const who = (b: Block) => {
   return b.editedBy ? `${maker} · edited by ${name(b.editedBy)}` : maker;
 };
 
-export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, starters = true, onSeek, matchView = null, partForCell, partForBlock }: {
+export function PageEditor({ doc, compact = false, emptyHint, emptyLabel, extraMenu, badge, starters = true, onSeek, matchView = null, partForCell, partForBlock }: {
   doc: BlocksDoc;
   compact?: boolean;
   emptyHint?: React.ReactNode;
+  /** What an empty editor says where you click to start typing (the Post tab's Notes field says "Notes"). */
+  emptyLabel?: string;
   /** Extra block-menu items, e.g. "Move to Publish" or "Send to: YouTube". */
   extraMenu?: (b: Block) => MenuItem[];
   /** Something to show on the block, e.g. which apps a More block is for. */
@@ -1520,7 +1522,7 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
         </div>
       ))}
       <button className="page-add-end" onClick={() => (empty ? add(undefined, { type: "text", text: "" }) : add(blocks.at(-1)!.id, { type: "text", text: "" }, true))}>
-        {empty ? "Type / for blocks" : compact ? "+ Add" : "+ Add a block"}
+        {empty ? emptyLabel ?? "Type / for blocks" : compact ? "+ Add" : "+ Add a block"}
       </button>
       {empty && !compact && starters && (
         <div className="page-starters">
