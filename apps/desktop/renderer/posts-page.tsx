@@ -220,7 +220,9 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove, o
                   <span>{x.accountName && <b className="posts-cap-acct">{x.accountName}</b>}{x.text}</span></div>
               ))}
             </div>}
-            <div className="posts-sheet-block"><h3>Time</h3><span className="posts-sheet-when"><Clock />{timeText(item)}</span></div>
+            <div className="posts-sheet-block"><h3>{item.change?.action === "cancel" ? "Scheduled time" : "Time"}</h3>
+              <span className="posts-sheet-when"><Clock />{item.change?.action === "cancel" && item.change.from ? whenText(item.change.from) : timeText(item)}</span>
+            </div>
           </div>
         </div>
         <footer>

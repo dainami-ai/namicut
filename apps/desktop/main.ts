@@ -1149,6 +1149,11 @@ async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDeli
     }
     // An agent's change to a scheduled post: approving runs it at the service. A refusal leaves it waiting, with the reason.
     if (r.change) {
+      const { posts, change } = await manager.prepareChange(r.directory, r.change.target, r.change.action, r.change.to);
+      checkReviewApproval(r, seen);
+      if (change.from !== r.change.from || posts.map(rowOf).sort().join(",") !== [...r.apps].sort().join(",")) {
+        throw new Error("The schedule changed after this request. Ask for a new one.");
+      }
       const edit = r.change.action === "edit"
         ? { payload: { ...r.payload, reviewId: r.change.target }, packVersion: r.packVersion } : undefined;
       await manager.run(r.directory, r.projectId, r.projectName, r.change.target, r.change.action, r.change.to, edit);
@@ -2274,12 +2279,17 @@ async function dispatch(
       const id = uid();
       // The sheet shows the scheduled send's own video, cover and captions (a move or unschedule changes none of them).
       const orig = queue.reviews.get(target);
-      const shown = frozen?.payload ?? (orig ? { ...orig.payload, when: change.to ?? change.from } : null);
+      const when = change.to ?? change.from;
+      const shown = frozen?.payload ?? named({
+        ...(orig?.payload ?? { reviewId: id, project: store.project.name, video: { exportId: posts[0].exportId, file: "" }, cover: null }),
+        when,
+        posts: posts.map((p) => orig?.payload.posts.find((a) => rowOf(a) === rowOf(p)) ?? { app: p.app, ...acctOf(p), text: "" }),
+      }, await channels());
       const r: Review = {
         id, projectId: store.project.id, directory: store.directory, projectName: store.project.name, senderKind: posts[0].senderKind,
         ...(posts[0].senderId ? { senderId: posts[0].senderId, senderName: posts[0].senderName } : {}), by: "agent", agent: ctx.client || "Agent", requestedBy: "agent",
         apps: posts.map(rowOf), skipped: [], when: change.to ?? change.from, again: false, packVersion: frozen?.packVersion ?? 0, exportId: posts[0].exportId,
-        payload: shown ? { ...shown, reviewId: id } : { reviewId: id, project: store.project.name, when: change.to ?? change.from, video: { exportId: posts[0].exportId, file: "" }, cover: null, posts: [] },
+        payload: { ...shown, reviewId: id },
         videoPath: orig?.videoPath ?? "", coverPath: frozen?.payload.cover ? path.join(store.directory, frozen.payload.cover) : orig?.coverPath ?? null, status: "waiting", createdAt: new Date().toISOString(), change: { ...change, target },
       };
       // A newer change to the same post replaces the agent's earlier waiting one.
