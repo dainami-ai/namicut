@@ -7,7 +7,7 @@ import os from "node:os";
 import { readPost, sentApps, storedPost, validPost, type Post, type ReviewPayload, type ReviewRef } from "../packages/project-core/posts";
 import { postFacts } from "../packages/project-core/project-stage";
 import { readPosts, recordPost } from "../packages/project-core/project-home";
-import { groupItems, postItems } from "../packages/project-core/post-queue";
+import { groupItems, pendingApps, postItems } from "../packages/project-core/post-queue";
 import { blotatoDraft, can, cancelScheduled, editScheduled, listScheduled, manageOf, matchBlotato, moveScheduled, uploadPostPatch } from "../apps/desktop/provider-manage";
 import type { ProviderSender } from "../apps/desktop/providers";
 
@@ -75,6 +75,27 @@ test("Posts items: manage flags come from the contract, only for future schedule
   assert.equal(by("gone").state, "cancelled");
   assert.equal(by("c1").change?.action, "move");
   assert.deepEqual(groupItems(items, now).cancelled.map((x) => x.id), ["gone"]);
+});
+
+test("Posts items: an unscheduled send leaves the list once its apps are scheduled again", () => {
+  const now = Date.parse("2026-12-21T10:00:00Z");
+  const off = post({ id: "p1", reviewId: "old", status: "cancelled", createdAt: "2026-12-21T08:00:00.000Z" });
+  const ids = (posts: Post[]) => postItems([{ id: "A", name: "A", posts }], [], now, manageOf).map((x) => `${x.id}:${x.state}`);
+  assert.deepEqual(ids([off]), ["old:cancelled"], "still off: it shows");
+  assert.deepEqual(ids([off, post({ id: "p2", reviewId: "new", createdAt: "2026-12-21T09:00:00.000Z" })]), ["new:scheduled"], "scheduled again: one row, not two");
+  assert.deepEqual(ids([off, post({ id: "p2", reviewId: "new", app: "tiktok", createdAt: "2026-12-21T09:00:00.000Z" })]), ["old:cancelled", "new:scheduled"], "another app scheduled: the unscheduled one still shows");
+  assert.deepEqual(ids([off, post({ id: "p2", reviewId: "new", status: "cancelled", createdAt: "2026-12-21T09:00:00.000Z" })]), ["new:cancelled"], "unscheduled twice: only the latest shows");
+});
+
+test("a by-hand post already scheduled counts as scheduled, so Schedule never adds it twice", () => {
+  const now = Date.parse("2026-12-21T10:00:00Z");
+  const send = { id: "h1", projectId: "A", status: "approved", when: "2026-12-23T10:00:00.000Z", apps: ["linkedin" as const], exportId: "e1" };
+  assert.deepEqual([...pendingApps([send], "A", "e1", [], now)], [["linkedin", "2026-12-23T10:00:00.000Z"]]);
+  assert.equal(pendingApps([send], "B", "e1", [], now).size, 0, "another video");
+  assert.equal(pendingApps([send], "A", "e2", [], now).size, 0, "another export");
+  assert.equal(pendingApps([{ ...send, when: "2026-12-20T10:00:00.000Z" }], "A", "e1", [], now).size, 0, "its day has passed");
+  assert.equal(pendingApps([{ ...send, status: "waiting" }], "A", "e1", [], now).size, 0, "not approved yet");
+  assert.equal(pendingApps([send], "A", "e1", [{ reviewId: "h1" }], now).size, 0, "marked posted: the record takes over");
 });
 
 test("connection contract: Blotato and Upload-Post can do everything, webhook and own API only send, by hand and agent nothing", () => {

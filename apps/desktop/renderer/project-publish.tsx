@@ -6,6 +6,7 @@ import {
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
 import { sentApps, type Post } from "../../../packages/project-core/posts";
+import { pendingApps } from "../../../packages/project-core/post-queue";
 import { coverTile, dayText, defaultPostTime, exportChoices, lengthText, senderFor, sizeText, stageBox, type Channel, type ExportChoice } from "../../../packages/project-core/posting";
 import { PageEditor, PageNotices, useSaved, type DocKind, type MenuItem } from "./page-blocks";
 import { Dialog, Pop, useMenu } from "./layer";
@@ -322,8 +323,10 @@ function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: Edit }) {
   );
 }
 
-function Posts({ pack, channels, posts, edit, held, onHeldSwitch }: {
+function Posts({ pack, channels, posts, pending, edit, held, onHeldSwitch }: {
   pack: Pack; channels: Channel[]; posts: Post[]; edit: Edit;
+  /** By-hand apps already scheduled for this video (no record yet), with their time. */
+  pending: Map<PageApp, string>;
   /** A waiting or scheduled post this video's send bar shows: the switches show and change its apps. */
   held: Held | null; onHeldSwitch: (app: PageApp, on: boolean) => void;
 }) {
@@ -351,7 +354,7 @@ function Posts({ pack, channels, posts, edit, held, onHeldSwitch }: {
                   <span className="post-acc-name">{APP_RULES[a.app].label}{ch?.handle ? ` · ${ch.handle}` : ""}</span>
                   {!ch && <span className="post-tag">By hand</span>}
                   <span className="post-acc-preview">{preview}</span>
-                  {sentBadge(posts, pack.videoExportId, a.app)}
+                  {sentBadge(posts, pack.videoExportId, a.app) ?? (pending.has(a.app) && <span className="pack-badge warn">{whenText(pending.get(a.app)!)}</span>)}
                   <Chev className="post-acc-chev" />
                 </div>
                 {isOpen && <AppBody a={a} pack={pack} edit={edit} />}
@@ -473,8 +476,8 @@ const heldText = (h: Held) => `${h.apps.map((a) => APP_RULES[a].label).join(", "
  * The send bar. Normal: the switched-on apps, Now ▾ / a time, Post. While a post is held (waiting for approval, or a
  * scheduled one being edited): that post's apps and time, a coral Approve or Save, and Skip / Unschedule in the ⋯ menu.
  */
-function SendBar({ pack, project, posts, busy, held, others, onPick, onUnschedule, onLeave, empty, ensure, flush, onShow, onCopy, onCopyLast, setError }: {
-  pack: Pack; project: { id: string; name?: string }; posts: Post[]; busy: boolean; empty: boolean;
+function SendBar({ pack, project, posts, pending, busy, held, others, onPick, onUnschedule, onLeave, empty, ensure, flush, onShow, onCopy, onCopyLast, setError }: {
+  pack: Pack; project: { id: string; name?: string }; posts: Post[]; pending: Map<PageApp, string>; busy: boolean; empty: boolean;
   held: Held | null;
   /** Other posts waiting for this video (the bar shows one; ⋯ reaches the rest). */
   others: Held[]; onPick: (id: string) => void;
@@ -497,7 +500,7 @@ function SendBar({ pack, project, posts, busy, held, others, onPick, onUnschedul
   const on = pack.apps.filter((a) => a.on);
   const apps = held ? held.apps : on.map((a) => a.app);
   const sent = sentApps(posts, pack.videoExportId);
-  const again = !waiting && on.length > 0 && on.every((a) => sent.has(a.app));
+  const again = !waiting && on.length > 0 && on.every((a) => sent.has(a.app) || pending.has(a.app));
   const late = !!when && when.getTime() < Date.now() + 60_000;
   const run = async (fn: () => Promise<void>) => {
     setSending(true);
@@ -622,6 +625,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const publishing = usePublishing(project.id);
   const [showing, setShowing] = useState<string | null>(null);
   const shown = publishing.reviews.find((r) => r.id === showing && r.requestedBy === "user");
+  const pending = pendingApps(publishing.reviews, project.id, pack?.videoExportId ?? null, publishing.posts);
   // An agent's post for this video waiting for approval puts the send bar in waiting mode: the one that goes first,
   // the others one click away in ⋯. Edit on a scheduled post (Posts) puts it in scheduled mode instead.
   const waitingList: Held[] = publishing.reviews.filter((r) => (r.status === "waiting" || r.status === "stale") && !r.change)
@@ -702,13 +706,13 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           {pack && (
             <>
               <Titles pack={pack} edit={edit} />
-              <Posts key={project.id} pack={pack} channels={channels} posts={publishing.posts} edit={edit} held={held} onHeldSwitch={heldSwitch} />
+              <Posts key={project.id} pack={pack} channels={channels} posts={publishing.posts} pending={pending} edit={edit} held={held} onHeldSwitch={heldSwitch} />
               <Notes pack={pack} edit={edit} projectId={project.id} setError={doc.setError} />
             </>
           )}
         </div>
         {pack && (
-          <SendBar pack={pack} project={project} posts={publishing.posts} busy={busy} empty={empty}
+          <SendBar pack={pack} project={project} posts={publishing.posts} pending={pending} busy={busy} empty={empty}
             held={held} others={held?.kind === "waiting" ? waitingList.filter((h) => h.id !== held.id) : []} onPick={setPickedWaiting}
             onUnschedule={() => setUnscheduling(true)} onLeave={() => setSchedId(null)}
             ensure={ensure} flush={doc.flush} onShow={setShowing} onCopy={copyText} onCopyLast={copyLast} setError={doc.setError} />

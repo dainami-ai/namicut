@@ -59,6 +59,8 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
       // A send whose every app was unscheduled shows as cancelled; otherwise its cancelled apps drop out.
       const list = all.some((x) => x.status !== "cancelled") ? all.filter((x) => x.status !== "cancelled") : all;
       const cancelled = list.every((x) => x.status === "cancelled");
+      // An unscheduled send drops out once each of its apps was scheduled or posted again later: only what is still off shows.
+      if (cancelled && list.every((x) => p.posts.some((y) => y.reviewId !== x.reviewId && y.app === x.app && y.status !== "failed" && y.createdAt > x.createdAt))) continue;
       const scheduled = list.filter((x) => x.status === "scheduled" && x.scheduledAt);
       const times = (scheduled.length ? scheduled : list).map((x) => x.scheduledAt ?? x.createdAt).sort();
       const future = scheduled.length === list.length && scheduled.every((x) => Date.parse(x.scheduledAt!) > now + 60_000);
@@ -72,6 +74,21 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
     }
   }
   for (const x of out) { const pic = pictures.get(x.projectId); if (pic) x.picture = pic; }
+  return out;
+}
+
+/**
+ * Apps (with their time) of sends already approved for a time still to come, before any post record exists: a by-hand
+ * post waiting for its day. They count as scheduled, so pressing Schedule again never adds a second one.
+ */
+export function pendingApps(sends: { id: string; projectId: string; status: string; when: string | null; apps: PageApp[]; exportId?: string; change?: unknown }[],
+  projectId: string, exportId: string | null, posts: { reviewId: string }[], now = Date.now()): Map<PageApp, string> {
+  const out = new Map<PageApp, string>();
+  if (!exportId) return out;
+  const reported = new Set(posts.map((p) => p.reviewId));
+  for (const s of sends)
+    if (s.projectId === projectId && s.exportId === exportId && s.status === "approved" && !s.change && s.when && Date.parse(s.when) > now && !reported.has(s.id))
+      for (const app of s.apps) out.set(app, s.when);
   return out;
 }
 

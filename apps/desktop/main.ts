@@ -43,7 +43,7 @@ import { PostingStore } from "./posting";
 import { PostQueue, reviewView, type Review } from "./post-queue";
 import { postManager } from "./post-manage-service";
 import { manageOf } from "./provider-manage";
-import { postItems, moveToDay } from "../../packages/project-core/post-queue";
+import { pendingApps, postItems, moveToDay } from "../../packages/project-core/post-queue";
 import { channelList, sendGroups, setChannel } from "../../packages/project-core/posting";
 import { deliverProvider, pollProvider, nextCheck, previewRequest as providerPreview } from "./providers";
 import { buildPayload, sentApps, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
@@ -1182,8 +1182,11 @@ async function postsAll(s: ProjectStore) {
 async function postFromApp(s: ProjectStore, when: string | null, again: boolean, only?: PageApp[]) {
   if (!s.project) throw new Error("Open a project first");
   const { pack } = await readPack(s.directory, (await readPage(s.directory)).madeFor);
-  const locked = sentApps((await readPosts(s.directory)).posts, pack.videoExportId);
-  const apps = pack.apps.filter((x) => x.on && (again || !locked.has(x.app)) && (!only || only.includes(x.app))).map((x) => x.app);
+  const posts = (await readPosts(s.directory)).posts;
+  const locked = sentApps(posts, pack.videoExportId);
+  // A by-hand post already scheduled has no record yet: it is locked too, or every press would add another one.
+  const pending = pendingApps([...queue.reviews.values()], s.project.id, pack.videoExportId, posts);
+  const apps = pack.apps.filter((x) => x.on && (again || !(locked.has(x.app) || pending.has(x.app))) && (!only || only.includes(x.app))).map((x) => x.app);
   buildPayload(pack, { reviewId: "check", project: s.project.name, when, apps, videoFile: "check" });
   const list = await channels();
   const out: Review[] = [];
