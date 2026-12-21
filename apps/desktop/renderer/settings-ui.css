@@ -129,8 +129,19 @@
   background: var(--gray-4);
   color: var(--gray-27);
 }
-.nami-profile-name-row button {
+.nami-profile-name-row input,
+.nami-profile-name-row button,
+.nami-settings-row > button:not([role="switch"]),
+.nami-account-actions button {
+  box-sizing: border-box;
+  min-height: 36px;
+}
+.nami-profile-name-row button,
+.nami-settings-row > button:not([role="switch"]),
+.nami-account-actions button {
+  min-width: 88px;
   flex: none;
+  font-weight: 550;
 }
 .nami-settings-dialog .nami-settings-error {
   color: color-mix(in oklab, var(--accent) 55%, var(--gray-28));
@@ -146,7 +157,7 @@
   align-items: center;
   gap: 16px;
 }
-.nami-settings-row > div {
+.nami-settings-row > div:not(.nami-settings-segmented) {
   min-width: 0;
   flex: 1;
 }
@@ -235,7 +246,13 @@
 .editor-rail .rail-settings { position: relative; }
 .editor-rail .rail-settings > .nami-update-dot { top: 7px; right: 7px; }
 
-.nami-account .nami-account-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.nami-account-actions { display: flex; gap: 8px; flex: none; }
+.nami-account-actions button.nami-sign-in { background: var(--accent); color: var(--gray-0); }
+.nami-account-actions button.nami-sign-in:hover { background: color-mix(in oklab, var(--accent) 88%, var(--white)); }
+@media (max-width: 540px) {
+  .nami-account-actions { width: 100%; }
+  .nami-account-actions button { flex: 1; }
+}
 .nami-account p { overflow-wrap: anywhere; }
 .nami-account strong { color: var(--color-text); letter-spacing: 1px; }
 .nami-account p[role="alert"] { color: var(--warning); margin-top: 6px; }

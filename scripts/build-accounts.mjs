@@ -10,6 +10,7 @@ await build({
   define: {
     __NAMI_WORKER__: "true",
     NAMI_ACCOUNT_TOKENS: JSON.stringify(await readFile("apps/desktop/renderer/tokens.css", "utf8")),
+    NAMI_GOOGLE_MARK: JSON.stringify((await readFile("apps/accounts/google.png")).toString("base64")),
     NAMI_ACCOUNT_MARK: JSON.stringify(await readFile("build/brand-mark.svg", "utf8")),
   },
 });

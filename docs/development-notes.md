@@ -484,7 +484,9 @@ For browser-only QA use `npm run accounts:preview`. Never expose this preview th
 
 ### Cloudflare accounts
 
-Run `npm run accounts:build` to bundle `release/accounts/worker.mjs`. The Worker uses one SQLite-backed Durable Object for the initial deployment. See `apps/accounts/wrangler.jsonc`. Keep this separate from the marketing site. Public and preview routes default to off. The Worker accepts only `https://app.namicut.tech`. Confirm the v1 migration and ACCOUNTS binding before attaching that custom domain. Retain existing secrets on later updates. The Worker build removes the local test accounts.
+Run `npm run accounts:build` to bundle `release/accounts/worker.mjs`. The Worker uses one SQLite-backed Durable Object for the initial deployment. See `apps/accounts/wrangler.jsonc`. Keep this separate from the marketing site. Public and preview routes default to off. The Worker accepts only `https://app.namicut.tech`. Confirm the v1 migration and ACCOUNTS binding before attaching that custom domain. Set the encrypted TRIAL_EMAIL_HASH binding to the base64url SHA-256 digest of the lowercase invited email. Without it the Worker returns 503. The trial checks the address before sending email and after Google's verification, including on session resume. Retain existing secrets on later updates. The Worker build removes the local test accounts.
+
+The Google mark in apps/accounts/google.png comes from the 4× light web button in [Google’s sign-in assets](https://developers.google.com/identity/branding-guidelines). Keep it on a white background.
 
 Register a dedicated Google web client with the exact redirect `https://app.namicut.tech/callback`. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET only on the Worker. Access is limited to openid and email. The server checks verified email via Google UserInfo. Google identity is bound to the provider subject. Optional email codes use a separate sending-only RESEND_API_KEY restricted to mail.dainami.ai. Codes expire in ten minutes with five attempts. Email sign-in is a distinct identity. Never link different sign-in methods by matching an email string alone.
 

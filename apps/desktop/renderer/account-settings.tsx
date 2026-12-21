@@ -45,7 +45,7 @@ export function AccountSettings() {
             : view.email ? <>
               <button onClick={() => call(view.offline ? "accountState" : "accountManage")}>{view.offline ? "Retry" : "Devices"}</button>
               <button onClick={() => call("accountSignOut")}>Sign out</button>
-            </> : <button onClick={() => call("accountStart")}>Sign in</button>}
+            </> : <button className="nami-sign-in" onClick={() => call("accountStart")}>Sign in</button>}
         </span>
       </div>
       {(error || view.message) && <p role="alert">{error || view.message}</p>}

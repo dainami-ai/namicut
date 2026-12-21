@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { dashboard, form, page, emailForm, type Link, type Device } from "./dashboard";
+import { dashboard, form, page, emailForm, signIn, type Link, type Device } from "./dashboard";
 
 declare const __NAMI_WORKER__: boolean;
 export type SQL = (query: string, ...params: (string | number)[]) => Record<string, unknown>[];
 export type SendCode = (email: string, code: string) => Promise<void>;
-export type Options = {origin: string; styles: string; mark: string; preview?: boolean; provider?: Provider; sendCode?: SendCode};
+export type Options = {origin: string; styles: string; mark: string; preview?: boolean; trialEmailHash?: string; provider?: Provider; sendCode?: SendCode};
 export const random = () => randomBytes(32).toString("base64url");
 export const hash = (s: string) => createHash("sha256").update(s).digest("base64url");
 export type User = { id: string; email: string };
@@ -20,6 +20,7 @@ const invalid = () => page("Connection expired", '<p>Start again from NamiCut.</
 
 export function routes(sql: SQL, options: Options) {
   const {origin, provider, sendCode, styles, mark} = options;
+  const allowed = (email: string) => options.trialEmailHash === undefined || hash(email.toLowerCase()) === options.trialEmailHash;
   const preview = typeof __NAMI_WORKER__ === "undefined" && options.preview;
   if (preview ? !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) : !/^https:\/\/[a-z0-9.-]+$/.test(origin)) throw Error("Invalid account origin");
   const cookie = preview ? "nc_preview" : "__Host-namicut";
@@ -54,6 +55,7 @@ export function routes(sql: SQL, options: Options) {
       headers.set("Content-Type", type + "; charset=utf-8");
       return new Response(data, {status, headers});
     };
+    const restricted = () => send(403, page("Private preview", '<p>Use the invited account to sign in.</p><a href="/">Try again</a>'));
     const json = (status: number, data: unknown) => send(status, JSON.stringify(data), "application/json");
     const redirect = (location: string) => { headers.set("Location", location); return new Response(null, {status: 303, headers}); };
     try {
@@ -73,7 +75,7 @@ export function routes(sql: SQL, options: Options) {
         if (post && path === "/v1/token") {
           const code = input.get("code") || "", verifier = input.get("verifier") || "";
           const grant = get<{user: User; link: Link}>("code", code);
-          if (!grant || !pattern.test(verifier) || grant.link.challenge !== hash(verifier)) return json(401, {});
+          if (!grant || !allowed(grant.user.email) || !pattern.test(verifier) || grant.link.challenge !== hash(verifier)) return json(401, {});
           drop("code", code);
           const device: Device = {id: random(), linked: Date.now(), platform: grant.link.platform};
           const token = put("device", {device, email: grant.user.email}, 30 * 1440 * minute, grant.user.id);
@@ -81,7 +83,7 @@ export function routes(sql: SQL, options: Options) {
         }
         const token = request.headers.get("Authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1] || "";
         const device = get<{email: string}>("device", token);
-        if (!device) return json(401, {});
+        if (!device || !allowed(device.email)) return json(401, {});
         if (!post && path === "/v1/me") return json(200, {email: device.email});
         if (post && path === "/v1/logout") { drop("device", token); return json(200, {}); }
         return json(404, {});
@@ -99,7 +101,7 @@ export function routes(sql: SQL, options: Options) {
         const id = put("browser", next, ttl);
         headers.set("Set-Cookie", `${cookie}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ttl / 1000}${preview ? "" : "; Secure"}`);
       }
-      const {user} = session;
+      const user = session.user && allowed(session.user.email) ? session.user : undefined;
       const link = session.link && session.link.expires > Date.now() ? session.link : undefined;
       if (!post && path === "/connect") {
         const port = q.get("port") || "", platform = q.get("platform") || "";
@@ -119,6 +121,7 @@ export function routes(sql: SQL, options: Options) {
           const email = value.trim().toLowerCase();
           if (email.length > 254 || !/^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email))
             return send(400, page("Enter a valid email", emailForm(false)));
+          if (!allowed(email)) return restricted();
           if (!limit("mail-ip:" + client, 10 * minute, 5) || !limit("mail-address:" + email, 10 * minute, 3) ||
               !limit("mail-global", 60 * minute, 50)) return send(429, page("Too many requests", "<p>Try again later.</p>"));
           const salt = random(), code = randomBytes(4).readUInt32BE().toString().padStart(10, "0").slice(-8);
@@ -130,6 +133,7 @@ export function routes(sql: SQL, options: Options) {
         if (sendCode && post && path === "/verify") {
           const otp = session.otp;
           if (!otp || otp.expires <= Date.now() || !drop("browser", sid)) return send(400, invalid());
+          if (!allowed(otp.email)) return restricted();
           if (hash(otp.salt + value.trim()) !== otp.digest) {
             if (--otp.tries <= 0) return send(400, invalid());
             rotate({link, otp});
@@ -146,6 +150,7 @@ export function routes(sql: SQL, options: Options) {
         if (provider && !post && path === "/callback" && session.verifier && session.state &&
             session.state === q.get("state") && q.get("code") && drop("browser", sid)) {
           const verified = await provider.exchange(q.get("code")!, session.verifier);
+          if (!allowed(verified.email)) return restricted();
           rotate({link, user: verified});
           return redirect("/");
         }
@@ -153,7 +158,7 @@ export function routes(sql: SQL, options: Options) {
         if (sendCode && session.otp) return send(200, page("Check your email", emailForm(true)));
         return send(200, page("Sign in to NamiCut", typeof __NAMI_WORKER__ === "undefined" && preview
           ? '<p>Local preview · Choose a test account</p><div class="actions">' + form("/preview", "Studio", "studio", true) + form("/preview", "Guest", "guest") + "</div>"
-          : (provider ? form("/login", provider.label || "Continue with Google or email", "", true) : "") + (sendCode ? emailForm(false) : "")));
+          : signIn(provider ? provider.label || "Continue with Google or email" : undefined, !!sendCode)));
       }
       if (link && post && value === link.state && ["/allow", "/deny"].includes(path)) {
         rotate({user});

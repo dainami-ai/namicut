@@ -252,3 +252,41 @@ test("email codes: browser-bound, rate-limited, short-lived, single use and abse
   assert.equal((await visit("/verify", otp)).status, 400);
   assert.equal((await visit("/email", email)).status, 429);
 });
+
+test("private trial checks both sign-in methods and existing sessions against the invitation", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const origin = "https://app.namicut.tech";
+  const owner = "owner@example.test", other = "other@example.test";
+  const sql = (query: string, ...params: (string | number)[]) => db.prepare(query).all(...params);
+  const sent: string[] = [];
+  const trial = (email: string) => routes(sql, {
+    origin, styles: "", mark: "", trialEmailHash: hash(email),
+    sendCode: async to => { sent.push(to); },
+    provider: {
+      authorize: state => "https://issuer.example.test/?state=" + state,
+      exchange: async code => ({id: "verified", email: code}),
+    },
+  });
+  let handle = trial(owner), cookie = "";
+  async function visit(path: string, value?: string) {
+    const reply = await handle(new Request(origin + path, {
+      headers: {cookie, origin},
+      ...(value === undefined ? {} : {method: "POST", body: new URLSearchParams({value})}),
+    }), "test");
+    cookie = reply.headers.get("Set-Cookie")?.split(";")[0] || cookie;
+    return reply;
+  }
+  assert.equal((await visit("/email", other)).status, 403);
+  assert.equal((await visit("/email", owner.toUpperCase())).status, 303);
+  assert.deepEqual(sent, [owner]);
+  for (const email of [other, owner]) {
+    const login = await visit("/login", "");
+    const state = new URL(login.headers.get("Location")!).searchParams.get("state");
+    const callback = await visit("/callback?state=" + state + "&code=" + email);
+    assert.equal(callback.status, email === owner ? 303 : 403);
+  }
+  assert.match(await (await visit("/")).text(), /Your account/);
+  handle = trial(other);
+  assert.doesNotMatch(await (await visit("/")).text(), /owner@example.test/);
+});
