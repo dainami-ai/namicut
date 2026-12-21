@@ -245,6 +245,7 @@ const USER_SUMMARIES: Record<string, string> = {
   reviewStatus: "Updated a review note",
   placePart: "Placed a part",
   forgetAssets: "Cleaned up unused files",
+  adjustAdd: "Added an adjustment",
   effectAdd: "Added an effect",
   effectUpdate: "Changed an effect",
   effectRemove: "Removed an effect",

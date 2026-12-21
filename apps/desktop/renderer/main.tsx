@@ -1075,7 +1075,7 @@ function App() {
     : undefined;
   const clipIsVisual = !!clip && clip.sourceStream !== "audio" && (!!motion || p?.assets.find(a => a.id === clip.assetId)?.kind !== "audio");
   /** A video or picture clip: its Design page holds Background, Masks, Effects and Look. */
-  const clipIsPicture = clipIsVisual && !motion && !!clip?.assetId;
+  const clipIsPicture = clipIsVisual && !motion && !!(clip?.assetId || clip?.adjust);
   const sourceClipCount = motion?.package ? p!.clips.filter(c =>
     motionSourceKey(p!.motions.find(m => m.id === c.motionId)?.package) === motionSourceKey(motion.package),
   ).length : 0;
@@ -1083,7 +1083,7 @@ function App() {
   const layoutPlaced = !!clip && !motion && (clip.trackId === "video" || clip.trackId === "camera");
   const clipLayers = clip && p ? layerChoices(clip, lanesFrontToBack(p), p.assets.find(a => a.id === clip.assetId)?.kind) : null;
   const clipHasSound = !!clip && !!p && clipSettings(clip, p.assets, p.motions).sound;
-  useEffect(() => { setClipPane(motion ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
+  useEffect(() => { setClipPane(motion || clip?.adjust || clip?.effects?.some(e => e.type === "custom") ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
   // Right-click › Speed… / Transition…: Clip opens on Timing, scrolled so the section is fully in view (8 px under the
   // header), with a short soft highlight and the keyboard in the speed box / the In choice.
   const [clipJump, setClipJump] = useState<{ id: string; section: "speed" | "transitions" | "audio"; n: number; ready?: boolean } | null>(null);
@@ -3325,7 +3325,7 @@ function App() {
                       })}
                     </div>
                     {track.kind !== "audio" && <EffectsLane clips={row} zoom={zoom} selected={selected}
-                      onSelect={(c, _e, at) => { setSelectedGap(null); setMulti([]); setSelected(c.id); setRight("properties"); seek(at); }} />}
+                      onSelect={(c, _e, at) => { setClipPane("design"); setSelectedGap(null); setMulti([]); setSelected(c.id); setRight("properties"); seek(at); }} />}
                   </React.Fragment>)))}
                   </TimelineGroup>;
                 })}

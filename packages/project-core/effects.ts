@@ -318,7 +318,7 @@ export function applyEffectCommand(p: Project, command: EffectCommand, uid: () =
       const id = command.id || uid();
       if (p.clips.some((c) => c.id === id)) fail("A clip with this id exists");
       p.clips.push({ id, name: "Adjust", trackId: track.id, start: command.start, in: 0, duration: command.duration, speed: 1, adjust: true,
-        rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "cover" } as Clip);
+        rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "cover", volume: 0, muted: true });
       for (const effect of command.effects ?? []) applyEffectCommand(p, { type: "effectAdd", clipId: id, effect }, uid, fail);
       break;
     }
@@ -408,9 +408,9 @@ export function effectsGuide() {
     "maskUpdate {id,value}; maskRemove {id}. What shows = everything kept minus everything cut; no Keep mask = all kept. One mask file per clip. " +
     "A person cut-out: editor_cutout {assetId} makes '<name> · cut-out.webm' (see-through) once per source; use it as a file mask (Keep = the person). " +
     "Speaker popping out of a box: one clip, masks [cut-out file Keep, rounded box Keep]. " +
-    "No-limit effects: type custom with code = GLSL ES 3.0 that defines vec4 effect(vec2 uv) and may read image (sampler2D, the picture), resolution (px) and time (s since the effect started); " +
-    "declare each slider as `uniform float name; // @param min..max = default` (up to 8) and set them in params like any effect (keys, rampIn/rampOut work). " +
+    "Shader effects: type custom with code = GLSL ES 3.0 that defines vec4 effect(vec2 uv) and may read image (sampler2D, the picture), resolution (px) and time (s since the effect started); " +
+    "declare each slider as `uniform float name; // @param min..max = default` (up to 8) and set them in params like any effect (keys, rampIn/rampOut work). Only the last active custom effect runs on a clip. Use clip masks, not masks on a custom effect. " +
     "Example heat ripple: uniform float amount; // @param 0..0.05 = 0.01\\nuniform float speed; // @param 0..10 = 3\\nvec4 effect(vec2 uv){ return texture(image, uv + vec2(sin(uv.y*40.0+time*speed)*amount, 0.0)); } " +
-    "Adjust item: adjustAdd {trackId? (a graphics lane, default the top one),start,duration,effects:[{type:custom,from,to (µs from the item's start),params,code}]} changes everything below it for its time. " +
+    "Adjust item: adjustAdd {trackId? (a graphics lane, default the top one),start,duration,effects:[{type:custom,from,to (µs from the item's start),params,code}]} changes the layers below it. HTML graphics separate preview canvases, so keep Adjust and its footage within one canvas. " +
     "Code that does not compile shows the clip unchanged with one error on the effect. All of these batch.";
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Clip, Command, Project, Rect } from "../../../packages/project-core/index";
+import { customParams } from "../../../packages/project-core/custom-effect";
 import { MASKABLE, type ClipEffect } from "../../../packages/project-core/effects";
 import type { Mask, MaskShape } from "../../../packages/project-core/masks";
 import { BACKGROUND_BLUR, backdropOf, backgroundOf, cutoutOf, type BackgroundStyle } from "../../../packages/project-core/looks";
@@ -62,6 +63,12 @@ export function ClipLook({ project, clip, edit, focus, setFocus }: {
   const blur = tile === "blur" ? clip.effects!.find((e) => e.type === "blur")! : undefined;
   const shown = pending ?? (replacing ? "replace" : tile);
 
+  const effects = !!clip.effects?.length && (
+    <Section title="Effects">
+      {clip.effects.map((e) => <EffectRow key={e.id} project={project} effect={e} edit={edit} focus={focus} setFocus={setFocus} />)}
+    </Section>
+  );
+  if (clip.adjust) return effects;
   return <>
     <Section title="Background">
       <div className="bg-tiles" role="group" aria-label="Background">
@@ -100,11 +107,7 @@ export function ClipLook({ project, clip, edit, focus, setFocus }: {
         }}>+ Area</button>
       </div>
     </Section>
-    {!!clip.effects?.length && (
-      <Section title="Effects">
-        {clip.effects.map((e) => <EffectRow key={e.id} project={project} effect={e} edit={edit} focus={focus} setFocus={setFocus} />)}
-      </Section>
-    )}
+    {effects}
     <LookRow project={project} clip={clip} edit={edit} />
   </>;
 }
@@ -154,6 +157,14 @@ function EffectRow({ project, effect, edit, focus, setFocus }: { project: Projec
   return (
     <div className="effect-row">
       <div className="effect-name">{effectLabel(effect)}</div>
+      {effect.type === "custom" && effect.code && customParams(effect.code).map((param) => {
+        const { name, min, max } = param;
+        const step = 10 ** Math.floor(Math.log10((max - min) / 100));
+        return <NumberRow key={name} label={name} spec={{ min, max, step }}
+          value={Number(effect.params[name] ?? param.default)} def={param.default}
+          show={(v) => String(Number(v.toPrecision(6)))}
+          onCommit={(v) => edit({ type: "effectUpdate", id: effect.id, value: { params: { [name]: v } } })} />;
+      })}
       {MASKABLE.includes(effect.type) && <>
         <ToggleRow label="Only here" checked={here} onChange={async (on) => {
           if (!on) { setFocus(null); return edit({ type: "effectUpdate", id: effect.id, value: { masks: null as unknown as Mask[] } }); }

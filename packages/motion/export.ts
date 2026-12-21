@@ -6,6 +6,7 @@ import { zoomFilter, slideOffset, effectAlphaFilter, pictureEffects, clipMaskFil
 import { withCompositionAudio } from "../project-core/composition-media";
 import { shadeAdjustItems, shadeCustomClips } from "./shader-export";
 import { createWriteStream } from "node:fs";
+import { finished } from "node:stream/promises";
 import { alphaInputOptions } from "./alpha-input";
 import { packageAsset } from "./source-package";
 import { mediaResponse } from "../project-core/media-response";
@@ -284,13 +285,6 @@ export async function exportProject(
     outputDir = path.join(root, "exports");
   await fs.mkdir(cache, { recursive: true });
   await fs.mkdir(outputDir, { recursive: true });
-  // Clips with custom effects: drawn by their shader in a hidden window first, then placed like any clip.
-  p = await shadeAdjustItems(p, root, cache, { start: rangeStart, end: rangeEnd }, async (below, range, file) => {
-    const stream = createWriteStream(file);
-    await exportProject(below, root, () => {}, { ...options, output: file + ".unused", losslessVideoOnly: true, videoStream: stream, range, oneRun: undefined, videoFrames: undefined, captions: false, preparedCaptions: null, onPercent: undefined, onDetail: undefined });
-    await new Promise<void>((res, rej) => stream.end((e?: Error | null) => (e ? rej(e) : res())));
-  }, options.signal);
-  p = await shadeCustomClips(p, root, cache, { start: rangeStart, end: rangeEnd }, options.signal);
   const output =
       options.output ||
       path.join(outputDir, `export-r${p.revision}-${Date.now()}.mp4`),
@@ -342,6 +336,22 @@ export async function exportProject(
   };
   try {
     if (options.signal?.aborted) throw new Error("Export canceled");
+    // Clips with custom effects: drawn by their shader in a hidden window first, then placed like any clip.
+    p = await shadeAdjustItems(p, root, cache, { start: rangeStart, end: rangeEnd }, async (below, range, file) => {
+      const stream = createWriteStream(file);
+      const flushed = finished(stream);
+      void flushed.catch(() => {});
+      try {
+        await exportProject(below, root, () => {}, { ...options, output: file + ".unused", losslessVideoOnly: true,
+          videoStream: stream, range, oneRun: undefined, videoFrames: undefined, captions: false, preparedCaptions: null,
+          onPercent: undefined, onDetail: undefined });
+        stream.end();
+        await flushed;
+      } finally {
+        stream.destroy();
+      }
+    }, options.signal);
+    const shaded = await shadeCustomClips(p, root, cache, { start: rangeStart, end: rangeEnd }, options.signal);
     const boundaries = layoutBoundaries(p, rangeStart, rangeEnd);
     for (let i = 0; i < boundaries.length - 1; i++) {
       const start = boundaries[i],
@@ -438,12 +448,16 @@ export async function exportProject(
        * Each piece reads its own part of the file: one stream split between pieces made FFmpeg
        * decode ahead to the latest piece and hold every frame in between for the earlier ones.
        */
-      const openSource = async (readOffset: number, span?: { start: number; end: number }) => {
+      const shade = visible && shaded.get(original.id);
+      const openSource = async (readOffset: number, span?: { start: number; end: number }, soundOnly = false) => {
         const v = input++;
         let videoSeek: number | undefined,
           videoRead: number | undefined,
           videoTiming: ((start: number, end: number) => string) | undefined;
-        if (original.motionId) {
+        if (shade && !soundOnly) {
+          args.push("-i", shade.file);
+          videoTiming = (start, end) => `trim=start=${seconds(start - shade.start)}:duration=${seconds(end - start)},setpts=PTS-STARTPTS`;
+        } else if (original.motionId) {
           const motionOffset=Math.max(0,readOffset-(options.motionOffsets?.[original.id]||0));
           // Cached motion is sampled at a known FPS. Seeking between its frame timestamps
           // discards the containing frame and can leave the final output sample blank.
@@ -497,7 +511,7 @@ export async function exportProject(
         };
       };
       const main = await openSource(baseOffset, pieces.length ? { start: pieces[0].start, end: pieces[0].end } : undefined),
-        v = main.v;
+        v = shade && audible ? (await openSource(baseOffset, undefined, true)).v : main.v;
       if (visible) {
         for (let i = 0; i < pieces.length; i++) {
           const { start, end, clip: c } = pieces[i],

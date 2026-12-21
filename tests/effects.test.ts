@@ -219,6 +219,7 @@ test("custom effect: sliders come from @param lines, values check against them, 
   assert.throws(() => run(p, { type: "effectUpdate", id: "fx", value: { params: { amount: 0.5 } } }), /custom amount is 0..0.1/);
   assert.throws(() => run(p, { type: "effectUpdate", id: "fx", value: { params: { glow: 1 } } }), /custom has no "glow"/);
   assert.throws(() => run(project(), { type: "effectAdd", clipId: "c1", effect: { type: "custom", from: 0, to: ticks(1), params: {}, code: "void main(){}" } }), /must define vec4 effect/);
+  assert.throws(() => run(p, { type: "effectUpdate", id: "fx", value: { code: RIPPLE.replace("0..0.1", "1..0") } }), /min below max/);
   p = run(p, { type: "effectUpdate", id: "fx", value: { code: RIPPLE.replace("0.02", "0.03") } });
   assert.equal(evaluateEffects(clipOf(p), ticks(1)).custom!.values[0], 0.05);
   const lanes = playbackBands(p).flat(), plan = tablePlan(p, lanes), chunk = buildChunk(p, lanes, plan, 90, 1, 1, (id) => id);

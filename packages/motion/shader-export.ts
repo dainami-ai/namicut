@@ -1,16 +1,18 @@
+import { once } from "node:events";
+import { alphaInputOptions } from "./alpha-input";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { Asset, Clip, Project } from "../project-core/index";
 import { stackOrder, uid } from "../project-core/index";
 import { binary, confinedMedia } from "../project-core/store";
-import { effectWeight, paramAt, type ClipEffect } from "../project-core/effects";
+import { effectWeight, paramAt, sourceAt } from "../project-core/effects";
 import { CUSTOM_VERTEX, customCodeProblem, customParams, customShaderSource } from "../project-core/custom-effect";
 
 /**
  * Export side of custom effects: a clip's frames in the export range are drawn through the same GLSL
- * (customShaderSource) in a hidden window, written to a see-through file, and FFmpeg places that file where the clip
- * was (same layout, other effects, masks). The original clip keeps only its sound.
+ * (customShaderSource) in the bundled headless browser, written to a see-through file, and FFmpeg places that file where the clip
+ * was. Only the picture input changes. Layout, timing, masks, screen zooms and sound stay on the original clip.
  */
 const sec = (us: number) => us / 1e6;
 
@@ -32,111 +34,131 @@ gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,Uint8Array.fro
 values.forEach(([n,v])=>gl.uniform1f(u[n],v));gl.drawArrays(gl.TRIANGLE_STRIP,0,4);const px=new Uint8Array(W*H*4);gl.pixelStorei(gl.PACK_ALIGNMENT,1);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,px);return px.toBase64()};
 </script>`;
 
-type Shader = { shade(frame: Uint8Array, time: number, weight: number, values: [string, number][]): Promise<Uint8Array>; close(): void };
+type Shader = { shade(frame: Uint8Array, time: number, weight: number, values: [string, number][]): Promise<Uint8Array>; close(): Promise<void> };
 /** A hidden window that runs `code` on w×h frames. Throws the plain compiler message when the code does not compile. */
 async function openShader(code: string, w: number, h: number): Promise<Shader> {
   const problem = customCodeProblem(code);
   if (problem) throw new Error(problem);
-  const electron = await import("electron");
-  if (!electron.BrowserWindow) throw new Error("Custom effects export in the NamiCut app");
-  const win = new electron.BrowserWindow({ show: false, width: 64, height: 64, webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false, partition: `shader-${uid()}` } });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  win.webContents.session.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  // Both frame and export workers are plain Node. Use the same private browser as motion export.
+  const engine = await import("@hyperframes/engine");
+  const chromePath = process.env.NAMI_EXPORT_CHROME;
+  const args = engine.buildChromeArgs({ width: 64, height: 64, captureMode: "screenshot" }, { chromePath, browserGpuMode: "software" });
+  const lease = await engine.acquireBrowser(args, { chromePath, forceScreenshot: true, enableBrowserPool: false,
+    browserTimeout: 30_000, protocolTimeout: 30_000 });
   try {
-    await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(PAGE));
-    const names = ["image", "resolution", "time", "weight", ...customParams(code).map((p) => p.name)];
-    const error: string = await win.webContents.executeJavaScript(`setup(${JSON.stringify(CUSTOM_VERTEX)},${JSON.stringify(customShaderSource(code))},${JSON.stringify(names)},${w},${h})`);
-    if (error) throw new Error("Shader error: " + error.split("\n").map((l) => l.trim()).find(Boolean)?.replace(/^ERROR:\s*/, ""));
+    if (Number((await lease.browser.version()).match(/(?:Chrome|HeadlessChrome)\/(\d+)/)?.[1] || 0) < 152)
+      throw new Error("Secure graphics export requires Chromium 152 or newer");
+    const page = await lease.browser.newPage();
+    await page.setOfflineMode(true);
+    await page.setContent(PAGE);
+    const names = ["image", "resolution", "time", "weight", ...customParams(code).map(p => p.name)];
+    const error = await page.evaluate((...args) => (window as any).setup(...args) as string,
+      CUSTOM_VERTEX, customShaderSource(code), names, w, h);
+    if (error) throw new Error("Shader error: " + error.split("\n").map(l => l.trim()).find(Boolean)?.replace(/^ERROR:\s*/, ""));
+    return {
+      async shade(frame, time, weight, values) {
+        const input = Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).toString("base64");
+        const b64 = await page.evaluate((...args) => (window as any).shade(...args) as string, input, time, weight, values);
+        return Buffer.from(b64, "base64");
+      },
+      close: () => lease.release(),
+    };
   } catch (e) {
-    win.destroy();
+    await lease.release();
     throw e;
   }
-  return {
-    async shade(frame, time, weight, values) {
-      const b64: string = await win.webContents.executeJavaScript(`shade("${Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).toString("base64")}",${time},${weight},${JSON.stringify(values)})`);
-      return Buffer.from(b64, "base64");
-    },
-    close: () => win.destroy(),
-  };
 }
 
 const customOf = (c: Clip) => (c.effects ?? []).filter((e) => e.type === "custom" && e.code);
 
 /** Reads raw RGBA frames of exactly `size` bytes from a child's stdout. */
 async function* rawFrames(stream: NodeJS.ReadableStream, size: number) {
-  let held: Buffer = Buffer.alloc(0);
+  let frame = Buffer.allocUnsafe(size), used = 0;
   for await (const chunk of stream as AsyncIterable<Buffer>) {
-    held = held.length ? Buffer.concat([held, chunk]) : chunk;
-    while (held.length >= size) { yield held.subarray(0, size); held = held.subarray(size); }
+    for (let offset = 0; offset < chunk.length;) {
+      const n = chunk.copy(frame, used, offset);
+      used += n;
+      offset += n;
+      if (used === size) {
+        yield frame;
+        frame = Buffer.allocUnsafe(size);
+        used = 0;
+      }
+    }
+  }
+  if (used) throw new Error("Incomplete frame from FFmpeg");
+}
+
+/** Run one bounded piece, keeping a single shader browser alive as the playhead changes effects. */
+async function renderShader(clip: Clip, start: number, w: number, h: number, fps: number,
+  out: string, input: string[], signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const effects = customOf(clip).reverse();
+  const decode = spawn(binary("ffmpeg"), ["-v", "error", ...input, "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
+    { stdio: ["ignore", "pipe", "inherit"], signal });
+  const encode = spawn(binary("ffmpeg"), ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`,
+    "-r", String(fps), "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { stdio: ["pipe", "ignore", "inherit"], signal });
+  const closed = [once(decode, "close"), once(encode, "close")];
+  const done = Promise.all(closed);
+  void done.catch(() => {});
+  encode.stdin!.on("error", () => encode.kill());
+  let shader: Shader | undefined, code: string | undefined, frames = 0;
+  try {
+    for await (const raw of rawFrames(decode.stdout!, w * h * 4)) {
+      signal?.throwIfAborted();
+      const s = sourceAt(clip, start + Math.round((frames * 1e6) / fps));
+      let frame: Uint8Array = raw;
+      const e = effects.find(e => effectWeight(e, s) > 0);
+      if (e?.code) {
+        if (!shader || code !== e.code) {
+          await shader?.close();
+          shader = undefined;
+          code = e.code;
+          shader = await openShader(code, w, h);
+        }
+        const values = customParams(e.code).map((q): [string, number] => [q.name, paramAt(e, q.name, s)]);
+        frame = await shader.shade(raw, Math.max(0, s - e.from) / 1e6, effectWeight(e, s), values);
+      }
+      await new Promise<void>((resolve, reject) => encode.stdin!.write(frame, e => e ? reject(e) : resolve()));
+      frames++;
+    }
+    encode.stdin!.end();
+    if ((await done).some(([status]) => status !== 0) || !frames) throw new Error("Custom effect export failed");
+    return frames;
+  } catch (e) {
+    encode.stdin!.destroy();
+    decode.kill("SIGKILL");
+    encode.kill("SIGKILL");
+    await Promise.allSettled(closed);
+    throw new Error(`${clip.name}: ${(e as Error).message}`);
+  } finally {
+    await shader?.close();
   }
 }
 
-/**
- * Draws the custom effects of every clip that shows one in [start, end) and returns the project to export instead:
- * each such clip's picture becomes a shaded file (same place, same other effects); its sound stays on the original.
- */
-export async function shadeCustomClips(p: Project, root: string, cache: string, range: { start: number; end: number }, signal?: AbortSignal): Promise<Project> {
+/** The shaded file has the canvas clock. The caller still uses the original source clock for every other filter. */
+export async function shadeCustomClips(p: Project, root: string, cache: string, range: { start: number; end: number }, signal?: AbortSignal) {
   const fps = p.canvas.fps;
-  const targets = p.clips.filter((c) => customOf(c).length && c.assetId && !c.motionId && c.sourceStream !== "audio" &&
-    c.start < range.end && c.start + c.duration > range.start && p.assets.some((a) => a.id === c.assetId && a.kind === "video"));
-  if (!targets.length) return p;
-  p = structuredClone(p);
-  for (const target of targets) {
-    const clip = p.clips.find((c) => c.id === target.id)!, asset = p.assets.find((a) => a.id === clip.assetId)!;
+  const outputs = new Map<string, { file: string; start: number }>();
+  for (const clip of p.clips) {
+    if (!clip.assetId || clip.sourceStream === "audio" || !customOf(clip).length ||
+        clip.start >= range.end || clip.start + clip.duration <= range.start ||
+        p.tracks.some(t => t.id === clip.trackId && t.hidden)) continue;
+    const asset = p.assets.find((a) => a.id === clip.assetId);
+    if (!asset || asset.kind === "audio") continue;
     const speed = clip.speed ?? 1, w = asset.width ?? p.canvas.width, h = asset.height ?? p.canvas.height;
-    // Whole canvas frames of the clip inside the range.
-    const first = Math.max(0, Math.ceil(((Math.max(range.start, clip.start) - clip.start) * fps) / 1e6 - 1e-6));
-    const last = Math.ceil(((Math.min(range.end, clip.start + clip.duration) - clip.start) * fps) / 1e6 - 1e-6);
-    if (last <= first) continue;
-    const a = clip.start + Math.round((first * 1e6) / fps), b = Math.min(clip.start + clip.duration, clip.start + Math.round((last * 1e6) / fps));
+    const a = Math.max(range.start, clip.start), b = Math.min(range.end, clip.start + clip.duration);
+    const count = Math.ceil((b - a) * fps / 1e6 - 1e-6);
     const file = await confinedMedia(root, asset.path), out = path.join(cache, `shaded-${uid()}.mov`);
     await fs.mkdir(cache, { recursive: true });
-    const sourceStart = clip.in + (a - clip.start) * speed;
-    const decode = spawn(binary("ffmpeg"), ["-v", "error", "-ss", String(sec(sourceStart)), "-i", file, "-t", String(sec((b - a) * speed) + 1 / fps),
-      "-vf", `setpts=(PTS-STARTPTS)/${speed},fps=${fps}:start_time=0:round=near,scale=${w}:${h}`, "-frames:v", String(last - first), "-pix_fmt", "rgba", "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "inherit"], signal });
-    const encode = spawn(binary("ffmpeg"), ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`, "-r", String(fps), "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { stdio: ["pipe", "ignore", "inherit"], signal });
-    const encoded = new Promise<void>((res, rej) => encode.on("close", (code) => (code === 0 ? res() : rej(new Error("Custom effect export failed")))));
-    void encoded.catch(() => {});
-    const shaders = new Map<string, Shader>();
-    try {
-      let k = 0;
-      for await (const raw of rawFrames(decode.stdout!, w * h * 4)) {
-        const t = clip.start + Math.round(((first + k) * 1e6) / fps), s = clip.in + (t - clip.start) * speed;
-        let frame: Uint8Array = Buffer.from(raw);
-        // Custom effects in list order, each over the last one's result (preview: the showing one).
-        const showing = customOf(clip).filter((e) => effectWeight(e, s) > 0).slice(-1);
-        for (const e of showing) {
-          if (!shaders.has(e.code!)) shaders.set(e.code!, await openShader(e.code!, w, h));
-          frame = await shaders.get(e.code!)!.shade(frame, Math.max(0, s - e.from) / 1e6, effectWeight(e, s), customParams(e.code!).map((q) => [q.name, paramAt(e, q.name, s)]));
-        }
-        if (!encode.stdin!.write(frame)) await new Promise((r) => encode.stdin!.once("drain", r));
-        k++;
-      }
-    } catch (e) {
-      decode.kill();
-      encode.kill();
-      throw new Error(`${clip.name}: ${(e as Error).message}`);
-    } finally {
-      for (const s of shaders.values()) s.close();
-      encode.stdin!.end();
-    }
-    await encoded;
-    // The shaded picture: same place and layout, starting at `a`, its other effects moved to the new file's time.
-    const id = `shaded-${clip.id}`, map = (us: number) => Math.max(0, Math.round((us - clip.in) / speed + clip.start - a));
-    const shaded: Asset = { ...asset, id, name: asset.name, path: path.relative(root, out), hasAudio: false, duration: b - a } as Asset;
-    p.assets.push(shaded);
-    const moved = (e: ClipEffect): ClipEffect => ({ ...e, from: map(e.from), to: e.to >= Number.MAX_SAFE_INTEGER ? e.to : map(e.to),
-      params: { ...e.params, ...(typeof e.params.rampIn === "number" ? { rampIn: Math.round(e.params.rampIn / speed) } : {}), ...(typeof e.params.rampOut === "number" ? { rampOut: Math.round(e.params.rampOut / speed) } : {}) },
-      ...(e.keys ? { keys: e.keys.map((x) => ({ ...x, at: map(x.at) })) } : {}) });
-    const picture: Clip = { ...structuredClone(clip), id, assetId: id, start: a, in: 0, duration: b - a, speed: 1, sourceStream: "picture",
-      effects: (clip.effects ?? []).filter((e) => e.type !== "custom").map(moved) };
-    if (clip.punch) picture.punch = { ...clip.punch, at: map(clip.punch.at), ...(clip.punch.returnAt !== undefined ? { returnAt: map(clip.punch.returnAt) } : {}) };
-    if (!picture.effects!.length) delete picture.effects;
-    const index = p.clips.indexOf(clip);
-    if (asset.hasAudio) { clip.sourceStream = "audio"; p.clips.splice(index + 1, 0, picture); }
-    else p.clips.splice(index, 1, picture);
+    const input = asset.kind === "image" ? ["-loop", "1", "-framerate", String(fps)] :
+      [...await alphaInputOptions(file), "-ss", String(sec(sourceAt(clip, a)))];
+    await renderShader(clip, a, w, h, fps, out, [...input, "-i", file,
+      "-vf", `setpts=(PTS-STARTPTS)/${speed},fps=${fps}:start_time=0:round=near,scale=${w}:${h},tpad=stop_mode=clone:stop_duration=1`,
+      "-frames:v", String(count)], signal);
+    outputs.set(clip.id, { file: out, start: a });
   }
-  return p;
+  return outputs;
 }
 
 /** Renders `p` in `range` as raw yuv420p canvas frames into a file (the export's own lossless stream). */
@@ -147,7 +169,7 @@ export type RenderBelow = (p: Project, range: { start: number; end: number }, fi
  * in the hidden window, and placed back as one full-canvas picture in its place (covering what it was made from).
  */
 export async function shadeAdjustItems(p: Project, root: string, cache: string, range: { start: number; end: number }, renderBelow: RenderBelow, signal?: AbortSignal): Promise<Project> {
-  const items = p.clips.filter((c) => c.adjust && c.start < range.end && c.start + c.duration > range.start);
+  const items = p.clips.filter((c) => c.adjust && c.start < range.end && c.start + c.duration > range.start).sort(stackOrder(p));
   if (!items.length) return p;
   p = structuredClone(p);
   const { width: w, height: h, fps } = p.canvas;
@@ -158,40 +180,16 @@ export async function shadeAdjustItems(p: Project, root: string, cache: string, 
     const a = Math.max(range.start, item.start), b = Math.min(range.end, item.start + item.duration);
     const shown = customOf(item);
     const index = p.clips.findIndex((c) => c.id === item.id);
-    if (!shown.length) { p.clips.splice(index, 1); continue; }
+    if (!shown.length || p.tracks.some(t => t.id === item.trackId && t.hidden)) { p.clips.splice(index, 1); continue; }
     for (const e of shown) { const problem = customCodeProblem(e.code); if (problem) throw new Error(`Adjust: ${problem}`); }
     const yuv = path.join(cache, `below-${uid()}.yuv`), out = path.join(cache, `adjust-${uid()}.mov`);
     await renderBelow({ ...p, clips: below, captions: [], captionsEnabled: false }, { start: a, end: b }, yuv);
-    const decode = spawn(binary("ffmpeg"), ["-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", `${w}x${h}`, "-r", String(fps), "-i", yuv, "-pix_fmt", "rgba", "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "inherit"], signal });
-    const encode = spawn(binary("ffmpeg"), ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`, "-r", String(fps), "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { stdio: ["pipe", "ignore", "inherit"], signal });
-    const encoded = new Promise<void>((res, rej) => encode.on("close", (code) => (code === 0 ? res() : rej(new Error("Adjust export failed")))));
-    void encoded.catch(() => {});
-    const shaders = new Map<string, Shader>();
-    let frames = 0;
-    try {
-      for await (const raw of rawFrames(decode.stdout!, w * h * 4)) {
-        const t = a + Math.round((frames * 1e6) / fps), s = t - item.start;
-        let frame: Uint8Array = Buffer.from(raw);
-        for (const e of shown.filter((e) => effectWeight(e, s) > 0).slice(-1)) {
-          if (!shaders.has(e.code!)) shaders.set(e.code!, await openShader(e.code!, w, h));
-          frame = await shaders.get(e.code!)!.shade(frame, Math.max(0, s - e.from) / 1e6, effectWeight(e, s), customParams(e.code!).map((q) => [q.name, paramAt(e, q.name, s)]));
-        }
-        if (!encode.stdin!.write(frame)) await new Promise((r) => encode.stdin!.once("drain", r));
-        frames++;
-      }
-    } catch (e) {
-      decode.kill();
-      encode.kill();
-      throw new Error(`Adjust: ${(e as Error).message}`);
-    } finally {
-      for (const s of shaders.values()) s.close();
-      encode.stdin!.end();
-      await fs.rm(yuv, { force: true });
-    }
-    await encoded;
+    const frames = await renderShader(item, a, w, h, fps, out,
+      ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", `${w}x${h}`, "-r", String(fps), "-i", yuv], signal);
+    await fs.rm(yuv, { force: true });
     const id = `adjusted-${item.id}`, length = Math.round((frames * 1e6) / fps);
     p.assets.push({ id, name: "Adjust", path: path.relative(root, out), kind: "video", hasAudio: false, duration: length, width: w, height: h } as Asset);
-    p.clips.splice(index, 1, { id, name: "Adjust", trackId: item.trackId, start: a, in: 0, duration: Math.min(b - a, length), speed: 1, assetId: id, rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "cover", volume: 0, muted: true } as unknown as Clip);
+    p.clips.splice(index, 1, { id, name: "Adjust", trackId: item.trackId, start: a, in: 0, duration: Math.min(b - a, length), speed: 1, assetId: id, rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "cover", volume: 0, muted: true } );
   }
   return p;
 }

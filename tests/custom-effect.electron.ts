@@ -94,6 +94,26 @@ app.whenReady().then(async () => {
     assert.ok(diff(viaYuv(shown.pixels), frame) < 4, "preview = editor_frame");
     assert.ok(diff(frame, full) < 1, "editor_frame = export");
 
+    // The real frame worker runs as plain Node, with no Electron BrowserWindow API.
+    const sourcePath = path.join(root, "src.mov"), { size, mtimeMs } = await fs.stat(sourcePath);
+    const request = path.join(root, "frame-request.json"), output = path.join(root, "worker.png");
+    await fs.writeFile(request, JSON.stringify({
+      project: ripple, files: [{ source: sourcePath, target: "src.mov", size, mtimeMs }],
+      root: path.join(root, "frame"), time: at, output, cacheRoot: path.join(root, "cache"), sourceCache: path.join(root, "sources"),
+    }));
+    execFileSync(process.execPath, ["dist/frame-worker.cjs", "--namicut-frame-worker", request],
+      { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, timeout: 60_000 });
+    const worker = await sharp(output).ensureAlpha().raw().toBuffer();
+    assert.ok(diff(worker, full) < 1, "plain Node frame worker matches the full export");
+
+    // The same timed shader on a still must not fall back to the unmodified image.
+    const still = structuredClone(ripple);
+    still.assets[0].kind = "image";
+    still.assets[0].path = "src.png";
+    const imageFrame = (await exportFrames(still, root, frameRange(still, at), true))(0);
+    assert.ok(diff(frame, imageFrame) < 1, "shaded image matches shaded video");
+    await png(plain, "ripple-before.png");
+
     // 2. Bad shader code: the clip shows unchanged plus one error; export reports it.
     const bad = scene("src.mov", [{ id: "bad", type: "custom", from: 0, to: ticks(1), params: {}, code: BAD }]);
     const broken = await preview(win, bad, px, FRAME);

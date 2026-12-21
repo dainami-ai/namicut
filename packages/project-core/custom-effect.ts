@@ -8,7 +8,7 @@
 export type CustomParam = { name: string; min: number; max: number; default: number };
 
 const PARAM = /^\s*uniform\s+float\s+([A-Za-z_]\w*)\s*;\s*\/\/\s*@param\s+(-?[\d.]+(?:e-?\d+)?)\s*\.\.\s*(-?[\d.]+(?:e-?\d+)?)\s*(?:=\s*(-?[\d.]+(?:e-?\d+)?))?/;
-const RESERVED = new Set(["image", "resolution", "time", "weight"]);
+const RESERVED = new Set(["image", "resolution", "time", "weight", "easing", "rampIn", "rampOut", "__proto__"]);
 /** Most sliders one custom effect has (the preview sends them in the layer record). */
 export const CUSTOM_PARAMS = 8;
 export const CUSTOM_CODE_MAX = 20000;
@@ -51,7 +51,11 @@ export function customCodeProblem(code: unknown): string {
   if (code.length > CUSTOM_CODE_MAX) return `Custom effect code is up to ${CUSTOM_CODE_MAX} characters`;
   if (!/\bvec4\s+effect\s*\(\s*vec2\s+\w+\s*\)/.test(code)) return "Custom effect code must define vec4 effect(vec2 uv)";
   if (/#\s*version|\bvoid\s+main\s*\(/.test(code)) return "Custom effect code has no #version or main(): NamiCut adds them";
-  if (customParams(code).length > CUSTOM_PARAMS) return `A custom effect has up to ${CUSTOM_PARAMS} sliders`;
+  const params = customParams(code);
+  if (params.some(p => !(p.max > p.min) || !Number.isFinite(p.max - p.min) || !Number.isFinite(p.default)))
+    return "Each slider needs a finite range with min below max";
+  if (new Set(params.map(p => p.name)).size !== params.length) return "Each slider needs a different name";
+  if (params.length > CUSTOM_PARAMS) return `A custom effect has up to ${CUSTOM_PARAMS} sliders`;
   return "";
 }
 
@@ -81,7 +85,7 @@ export function compileCustom(gl: WebGL2RenderingContext, code: string): { progr
     gl.bindAttribLocation(program, 0, "p");
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || "");
-    const names = ["image", "resolution", "time", "weight", ...customParams(code).map((p) => p.name)];
+    const names = ["image", "resolution", "time", "weight", "easing", "rampIn", "rampOut", "__proto__", ...customParams(code).map((p) => p.name)];
     return { program, uniforms: Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(program, n)])) };
   } catch (e) {
     return { error: shaderError(String((e as Error).message)) };

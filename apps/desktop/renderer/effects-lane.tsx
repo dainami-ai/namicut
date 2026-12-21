@@ -16,7 +16,7 @@ export function effectSpan(clip: Clip, e: Pick<ClipEffect, "from" | "to">) {
   return { start, end: Math.min(end, clip.start + (e.to - clip.in) / speed) };
 }
 
-const NAMES: Record<string, string> = { zoom: "Zoom", slide: "Slide", crop: "Crop", blur: "Blur", colour: "Colour", fade: "Fade" };
+const NAMES: Record<string, string> = { zoom: "Zoom", slide: "Slide", crop: "Crop", blur: "Blur", colour: "Colour", fade: "Fade", custom: "Custom" };
 const round = (v: number) => Math.round(v * 100) / 100;
 /** Short block label: the kind and its main value ("Zoom 1.4×", "Slide ←", "Blur 20"). */
 export function effectLabel(e: ClipEffect) {
