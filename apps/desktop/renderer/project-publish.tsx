@@ -6,7 +6,7 @@ import {
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
 import { sentFor, sentRows, type Post } from "../../../packages/project-core/posts";
-import { pendingApps, SCHEDULE_CHANGE_LEAD_MS } from "../../../packages/project-core/post-queue";
+import { pendingApps, SCHEDULE_CHANGE_LEAD_MS, unrecordedRows } from "../../../packages/project-core/post-queue";
 import {
   addable, coverTile, dayText, defaultPostTime, exportChoices, lengthText, rowChannels, rowMissing, sizeText, stageBox, startRows,
   type Channel, type ExportChoice,
@@ -700,11 +700,11 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   // Every part of that post: what its services hold, and by-hand apps waiting for their day.
   const parts = sched ? {
     records: publishing.posts.filter((p) => sched.parts.includes(p.reviewId) && p.status === "scheduled"),
-    hand: publishing.reviews.filter((r) => sched.parts.includes(r.id) && r.senderKind === "manual" && r.status === "approved" && !!r.when && Date.parse(r.when) > Date.now() && !publishing.posts.some((p) => p.reviewId === r.id)),
+    hand: publishing.reviews.filter((r) => sched.parts.includes(r.id) && r.senderKind === "manual" && r.status === "approved" && !!r.when && Date.parse(r.when) > Date.now() && unrecordedRows(r, publishing.posts).length > 0),
   } : null;
   // A record's row: the one naming its account, else the app's row without one.
   const rowFor = (p: Post) => { const r = pack?.apps.find((a) => a.app === p.app && !!p.account && a.account === p.account) ?? pack?.apps.find((a) => a.app === p.app && !a.account); return r ? rowOf(r) : rowOf(p); };
-  const schedApps = parts ? [...parts.records.map(rowFor), ...parts.hand.flatMap((r) => r.apps)] : [];
+  const schedApps = parts ? [...parts.records.map(rowFor), ...parts.hand.flatMap((r) => unrecordedRows(r, publishing.posts))] : [];
   const schedServices = [...new Set((parts?.records ?? []).flatMap((p) => (p.senderName ? [p.senderName] : [])))];
   const scheduled: Held | null = schedApps.length
     ? { kind: "scheduled", id: schedId!, apps: (pack?.apps ?? []).map(rowOf).filter((x) => schedApps.includes(x)), status: "scheduled",

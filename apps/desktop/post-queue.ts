@@ -8,7 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { PageApp } from "../../packages/project-core/page";
 import type { Post, ReviewPayload, SenderKindAll } from "../../packages/project-core/posts";
 import { rowOf } from "../../packages/project-core/publish-pack";
-import type { Change } from "../../packages/project-core/post-queue";
+import { unrecordedRows, type Change } from "../../packages/project-core/post-queue";
 
 export type Review = {
   id: string; projectId: string; directory: string; projectName: string;
@@ -41,8 +41,8 @@ export function checkReviewApproval(r: Review, seen: string) {
 /** Any report ends the original send instruction for that account, including a failure that needs a new retry. */
 export function outstandingAgentPosts(r: Review, records: Post[]) {
   if (r.senderKind !== "agent" || r.status !== "approved") return [];
-  const recorded = new Set(records.filter((p) => p.reviewId === r.id).map(rowOf));
-  return r.payload.posts.filter((p) => !recorded.has(rowOf(p)) && !recorded.has(p.app));
+  const outstanding = new Set(unrecordedRows({ id: r.id, apps: r.payload.posts.map(rowOf) }, records));
+  return r.payload.posts.filter((p) => outstanding.has(rowOf(p)));
 }
 
 /** Approved and skipped sends are kept a week past their time (an agent may still ask how one went), waiting ones until decided. */

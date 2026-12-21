@@ -1,11 +1,12 @@
 /**
- * The Posts page: every post across the workspace, in groups (To approve · Scheduled · Posted · Unscheduled), plus the
+ * The Posts page: every post across the workspace, grouped by status, plus the
  * calendar maths for Week and Month. One press of Post or Schedule is one item, even when it went through several connections.
  */
 import { PAGE_APPS, type PageApp } from "./page";
-import type { Post } from "./posts";
+import type { Post, ReviewPayload } from "./posts";
+import { rowOf } from "./publish-pack";
 
-export type PostState = "waiting" | "scheduled" | "posted" | "cancelled";
+export type PostState = "waiting" | "scheduled" | "sending" | "unconfirmed" | "posted" | "cancelled";
 export const SCHEDULE_CHANGE_LEAD_MS = 120_000;
 /** What can still be done to a scheduled send at its service (from the connection contract). */
 export type Manage = { move: boolean; edit: boolean; cancel: boolean };
@@ -42,10 +43,23 @@ export type PostItem = {
   /** A waiting change to a scheduled send (from an agent). */
   change?: Change;
 };
-/** apps: the send's rows (app, or app|account). */
-export type WaitingSend = { id: string; projectId: string; projectName: string; apps: string[]; when: string | null; agent?: string; packVersion: number; approvalKey?: string; status: string; createdAt: string; change?: Change; senderKind?: string; batch?: string };
+/** apps are pack row IDs. The frozen payload also identifies the destination of a plain app row. */
+type SendRows = { id: string; apps: string[]; payload?: Pick<ReviewPayload, "posts"> };
+export type WaitingSend = SendRows & { projectId: string; projectName: string; when: string | null; agent?: string; packVersion: number; approvalKey?: string; status: string; createdAt: string; change?: Change; senderKind?: string; batch?: string; delivery?: { state: string } };
 type Raw = Omit<PostItem, "apps" | "counts"> & { batch?: string; rows: string[] };
 const appOf = (row: string) => row.split("|")[0] as PageApp;
+
+/** A record without an account can only complete a single row of that app. */
+export function unrecordedRows(send: SendRows, posts: Pick<Post, "reviewId" | "app" | "account">[]) {
+  const recorded = posts.filter((p) => p.reviewId === send.id);
+  return send.apps.filter((row, index) => {
+    const app = appOf(row);
+    const planned = send.payload?.posts[index];
+    const target = row === app && planned?.app === app ? rowOf(planned) : row;
+    const single = send.apps.filter((id) => appOf(id) === app).length === 1;
+    return !recorded.some((p) => rowOf(p) === target || (single && p.app === app && (!p.account || target === app)));
+  });
+}
 /** Apps in app order, and how many accounts each went to when that's more than one. */
 function appsOf(rows: string[]): Pick<PostItem, "apps" | "counts"> {
   const n = new Map<PageApp, Set<string>>();
@@ -84,19 +98,21 @@ function joined(items: Raw[]): PostItem[] {
 }
 
 /**
- * One item per post from post records (failed apps left out) and the queue: waiting sends, and approved ones with a
- * time still to come that no app has reported on yet (a by-hand post waiting for its day).
+ * One item per post from post records and the approval queue, including accounts still waiting for a result.
  */
 
 export function postItems(projects: { id: string; name: string; posts: Post[]; picture?: string }[], waiting: WaitingSend[], now = Date.now(),
   can: (kind: Post["senderKind"]) => Manage = () => ({ move: false, edit: false, cancel: false })): PostItem[] {
   const out: Raw[] = [];
   const pictures = new Map(projects.map((p) => [p.id, p.picture]));
-  const reported = new Set(projects.flatMap((p) => p.posts.map((x) => x.reviewId)));
-  const pending = waiting.filter((w) => w.status === "approved" && !w.change && w.when && Date.parse(w.when) > now && !reported.has(w.id));
+  const records = new Map(projects.map((p) => [p.id, p.posts]));
+  const pending = waiting.filter((w) => w.status === "approved" && !w.change && w.delivery?.state !== "failed" &&
+    (w.senderKind !== "manual" || (w.when && Date.parse(w.when) > now)))
+    .map((w) => ({ ...w, apps: unrecordedRows(w, records.get(w.projectId) ?? []) })).filter((w) => w.apps.length);
   for (const w of pending) {
     const hand = w.senderKind === "manual";
-    out.push({ id: w.id, projectId: w.projectId, projectName: w.projectName, state: "scheduled", when: w.when, rows: w.apps,
+    const state = hand ? "scheduled" : w.delivery?.state === "sending" || records.get(w.projectId)?.some((p) => p.reviewId === w.id && p.status === "sending") ? "sending" : "unconfirmed";
+    out.push({ id: w.id, projectId: w.projectId, projectName: w.projectName, state, when: w.when, rows: w.apps,
       ...(hand ? { byHand: true } : {}), ...(hand && Date.parse(w.when!) > now + 60_000 ? { manage: BY_HAND } : {}), ...(w.batch ? { batch: w.batch } : {}) });
   }
   for (const w of waiting)
@@ -108,19 +124,24 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
     const sends = new Map<string, Post[]>();
     for (const x of p.posts) if (x.status !== "failed") sends.set(x.reviewId, [...(sends.get(x.reviewId) ?? []), x]);
     for (const [id, all] of sends) {
+      if (pending.some((w) => w.id === id && w.projectId === p.id)) continue;
       // A send whose every app was unscheduled shows as cancelled; otherwise its cancelled apps drop out.
       const list = all.some((x) => x.status !== "cancelled") ? all.filter((x) => x.status !== "cancelled") : all;
       const cancelled = list.every((x) => x.status === "cancelled");
       // An unscheduled send drops out once each of its apps was scheduled or posted again later: only what is still off shows.
       const again = (x: Post) => p.posts.some((y) => y.reviewId !== x.reviewId && y.app === x.app && (y.account ?? "") === (x.account ?? "") && y.status !== "failed" && y.createdAt > x.createdAt)
-        || pending.some((w) => w.projectId === p.id && w.apps.some((r) => appOf(r) === x.app) && w.createdAt > x.createdAt);
+        || pending.some((w) => w.projectId === p.id && w.apps.includes(rowOf(x)) && w.createdAt > x.createdAt);
       if (cancelled && list.every(again)) continue;
       const scheduled = list.filter((x) => x.status === "scheduled" && x.scheduledAt);
       const times = (scheduled.length ? scheduled : list).map((x) => x.scheduledAt ?? x.createdAt).sort();
       const future = scheduled.length === list.length && scheduled.every((x) => Date.parse(x.scheduledAt!) > now + SCHEDULE_CHANGE_LEAD_MS);
       const m = can(list[0].senderKind);
+      const state = cancelled ? "cancelled" : list.some((x) => x.status === "sending") ? "sending"
+        : list.some((x) => x.status === "unknown" || x.status === "sent" ||
+          (x.status === "scheduled" && !(x.scheduledAt && Date.parse(x.scheduledAt) > now))) ? "unconfirmed"
+        : scheduled.length ? "scheduled" : "posted";
       out.push({
-        id, projectId: p.id, projectName: p.name, state: cancelled ? "cancelled" : scheduled.length ? "scheduled" : "posted",
+        id, projectId: p.id, projectName: p.name, state,
         when: scheduled.length ? times[0] : times.at(-1)!, rows: list.map((x) => (x.account ? `${x.app}|${x.account}` : x.app)),
         ...(list.every((x) => x.senderKind === "manual") ? { byHand: true } : {}),
         ...(future && (m.move || m.edit || m.cancel) ? { manage: m, ...(list[0].senderName ? { service: list[0].senderName } : {}) } : {}),
@@ -137,14 +158,13 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
  * Rows (with their time) of sends already approved for a time still to come, before any post record exists: a by-hand
  * post waiting for its day. They count as scheduled, so pressing Schedule again never adds a second one.
  */
-export function pendingApps(sends: { id: string; projectId: string; status: string; when: string | null; apps: string[]; exportId?: string; change?: unknown }[],
-  projectId: string, exportId: string | null, posts: { reviewId: string }[], now = Date.now()): Map<string, string> {
+export function pendingApps(sends: (SendRows & { projectId: string; status: string; when: string | null; exportId?: string; change?: unknown })[],
+  projectId: string, exportId: string | null, posts: Pick<Post, "reviewId" | "app" | "account">[], now = Date.now()): Map<string, string> {
   const out = new Map<string, string>();
   if (!exportId) return out;
-  const reported = new Set(posts.map((p) => p.reviewId));
   for (const s of sends)
-    if (s.projectId === projectId && s.exportId === exportId && s.status === "approved" && !s.change && s.when && Date.parse(s.when) > now && !reported.has(s.id))
-      for (const app of s.apps) out.set(app, s.when);
+    if (s.projectId === projectId && s.exportId === exportId && s.status === "approved" && !s.change && s.when && Date.parse(s.when) > now)
+      for (const app of unrecordedRows(s, posts)) out.set(app, s.when);
   return out;
 }
 
@@ -152,14 +172,13 @@ export function pendingApps(sends: { id: string; projectId: string; status: stri
  * Every part of one press of Schedule that is still to come, found from any of its sends: the records a service holds,
  * and by-hand sends waiting in the queue for their day. `posts` are the project's own records.
  */
-export function scheduledParts<S extends { id: string; projectId: string; status: string; when: string | null; change?: unknown; senderKind?: string; batch?: string }>(
+export function scheduledParts<S extends SendRows & { projectId: string; status: string; when: string | null; change?: unknown; senderKind?: string; batch?: string }>(
   posts: Post[], sends: S[], projectId: string, reviewId: string, now = Date.now()): { records: Post[]; hand: S[] } {
   const batch = posts.find((p) => p.reviewId === reviewId)?.batch ?? sends.find((s) => s.id === reviewId)?.batch;
   const mine = (id: string, b?: string) => id === reviewId || (!!batch && b === batch);
-  const reported = new Set(posts.map((p) => p.reviewId));
   return {
     records: posts.filter((p) => p.status === "scheduled" && mine(p.reviewId, p.batch)),
-    hand: sends.filter((s) => s.projectId === projectId && s.senderKind === "manual" && s.status === "approved" && !s.change && !!s.when && Date.parse(s.when) > now && !reported.has(s.id) && mine(s.id, s.batch)),
+    hand: sends.filter((s) => s.projectId === projectId && s.senderKind === "manual" && s.status === "approved" && !s.change && !!s.when && Date.parse(s.when) > now && mine(s.id, s.batch) && unrecordedRows(s, posts).length > 0),
   };
 }
 
@@ -170,6 +189,8 @@ export function groupItems(items: PostItem[], now = Date.now()) {
   return {
     waiting: by("waiting").sort((a, b) => at(a, now) - at(b, now)),
     scheduled: by("scheduled").sort((a, b) => at(a, now) - at(b, now)),
+    sending: by("sending").sort((a, b) => at(b, now) - at(a, now)),
+    unconfirmed: by("unconfirmed").sort((a, b) => at(b, now) - at(a, now)),
     posted: by("posted").sort((a, b) => at(b, now) - at(a, now)),
     cancelled: by("cancelled").sort((a, b) => at(b, now) - at(a, now)),
   };

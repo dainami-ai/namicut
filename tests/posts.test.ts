@@ -78,8 +78,10 @@ test("stage facts come from post records: posted once any app went out; the soon
   const sooner = { ...base, id: "c", app: "x" as const, status: "scheduled" as const, scheduledAt: "2026-06-02T09:00:00Z" };
   assert.deepEqual(postFacts([later, sooner], now), { posted: false, scheduledAt: "2026-06-02T09:00:00Z" });
   assert.deepEqual(postFacts([{ ...base, id: "a", app: "youtube", status: "live" }, later], now), { posted: true, scheduledAt: "2026-07-01T00:00:00Z" });
-  assert.equal(postFacts([later], Date.parse("2026-08-01T00:00:00Z")).posted, true, "a schedule in the past counts as posted");
-  assert.equal(postFacts([{ ...base, id: "s", app: "youtube", status: "sending" }], now).posted, false, "still sending is not posted");
+  assert.equal(postFacts([later], Date.parse("2026-08-01T00:00:00Z")).posted, false, "passing the scheduled time does not confirm delivery");
+  for (const status of ["sending", "sent", "unknown"] as const) {
+    assert.equal(postFacts([{ ...base, id: "s", app: "youtube", status }], now).posted, false);
+  }
 });
 
 test("send tools: agents ask, poll and record; the guide says chat yeses don't count", () => {

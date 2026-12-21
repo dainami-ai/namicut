@@ -400,7 +400,7 @@ export const TOOLS = [
   {
     name: "editor_post_record",
     description:
-      "Record what happened to one app (one account) of an approved review, so the user sees it on the Posted card: status scheduled (with scheduledAt), live (with url), sent (handed off, status unknown) or failed (with error in plain words). account: the payload post's account, when it has one. Call again to update the same app (e.g. scheduled → live). Only works for reviews the user approved.",
+      "Record what happened to one destination of an approved review: status scheduled (with scheduledAt), live (with url), sent (handed off, status unknown) or failed (with error in plain words). Use the exact account from the approved payload when present. It is required if the review has multiple accounts for the same app. Call again to update the same destination (e.g. scheduled → live). Only works for reviews the user approved.",
     inputSchema: schema(
       { projectId, reviewId: string, app: { enum: ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest"] }, account: string, status: { enum: ["scheduled", "live", "sent", "failed", "sending"] }, scheduledAt: string, url: string, externalId: string, error: string },
       ["reviewId", "app", "status"],

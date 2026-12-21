@@ -41,7 +41,7 @@ const Clock = () => (
 );
 const timeText = (x: PostItem) => x.change
   ? (x.change.action === "cancel" ? "Unschedule" : `${x.change.from ? whenText(x.change.from) : "?"} → ${x.change.to ? whenText(x.change.to) : "?"}`)
-  : x.when ? whenText(x.when) : "On approval";
+  : x.when ? whenText(x.when) : x.state === "sending" ? "Sending" : x.state === "unconfirmed" ? "Awaiting confirmation" : "On approval";
 /** The list row's narrow time column: a change shows only where it goes. */
 const rowTime = (x: PostItem) => x.change?.action === "move" && x.change.to ? `→ ${whenText(x.change.to)}`
   : x.change?.action === "edit" ? "Edit" : timeText(x);
@@ -174,6 +174,8 @@ function List({ items, busy, onOpen, onApprove }: { items: PostItem[]; busy: boo
     <div className="posts-list">
       {section("To approve", g.waiting)}
       {section("Scheduled", g.scheduled)}
+      {section("Sending", g.sending)}
+      {section("Awaiting confirmation", g.unconfirmed)}
       {section("Posted", g.posted)}
       {section("Unscheduled", g.cancelled)}
     </div>
@@ -217,7 +219,7 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove, o
               {(p?.posts ?? item.apps.map((app): PayloadPost => ({ app, text: "" }))).map((x) => (
                 <div className="posts-cap" key={`${x.app}|${x.account ?? ""}`}><AppIcon app={x.app} title={APP_RULES[x.app].label} />
                   <span>
-                    <b className="posts-cap-acct">{APP_RULES[x.app].label}{x.accountName && ` · ${x.accountName}`}</b>
+                    <b className="posts-cap-acct">{APP_RULES[x.app].label}{(x.accountName || x.account) && ` · ${x.accountName || x.account}`}</b>
                     {x.title && <span className="posts-cap-detail"><strong>Title</strong> {x.title}</span>}
                     {x.text && <span className="posts-cap-detail">{x.text}</span>}
                     {x.privacy && <span className="posts-cap-detail"><strong>Privacy</strong> {x.privacy}</span>}

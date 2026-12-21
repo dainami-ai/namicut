@@ -20,7 +20,7 @@ test("Posts: one item per send, waiting ones from the queue, failed apps left ou
       post({ reviewId: "f1", app: "x", status: "failed" }),
     ] },
     { id: "B", name: "Video B", posts: [post({ reviewId: "h1", app: "linkedin", senderKind: "manual", createdAt: "2026-12-02T09:00:00.000Z" })] },
-  ], [wait({ id: "w1" }), wait({ id: "w2", projectId: "B", status: "stale" }), wait({ id: "w3", status: "skipped" }), wait({ id: "w4", status: "approved" })]);
+  ], [wait({ id: "w1" }), wait({ id: "w2", projectId: "B", status: "stale" }), wait({ id: "w3", status: "skipped" }), wait({ id: "w4", status: "approved", senderKind: "manual" })], Date.parse("2026-12-21T00:00:00Z"));
   const by = Object.fromEntries(items.map((x) => [x.id, x]));
   assert.deepEqual(Object.keys(by).sort(), ["h1", "s1", "w1", "w2"], "skipped/approved sends aren't waiting; an all-failed send isn't shown");
   assert.equal(by.s1.state, "scheduled");
@@ -33,15 +33,23 @@ test("Posts: one item per send, waiting ones from the queue, failed apps left ou
   assert.equal(by.w2.stale, true);
 });
 
-test("Posts: an approved send shows as Scheduled until its apps report back", () => {
+test("Posts: pending or uncertain delivery stays out of Posted", () => {
   const now = Date.parse("2026-12-21T00:00:00Z");
-  const items = postItems([{ id: "A", name: "A", posts: [post({ reviewId: "done" })] }], [
-    wait({ id: "ok", status: "approved", when: "2026-12-22T01:00:00.000Z" }),
-    wait({ id: "done", status: "approved", when: "2026-12-22T01:00:00.000Z" }),
-    wait({ id: "now", status: "approved", when: null }),
-    wait({ id: "past", status: "approved", when: "2026-12-20T01:00:00.000Z" }),
+  const items = postItems([{ id: "A", name: "A", posts: [
+    post({ reviewId: "done" }),
+    post({ reviewId: "sending", status: "sending" }),
+    post({ reviewId: "sent", status: "sent" }),
+    post({ reviewId: "unknown", status: "unknown" }),
+    post({ reviewId: "overdue", status: "scheduled", scheduledAt: "2026-12-20T01:00:00.000Z" }),
+  ] }], [
+    wait({ id: "ok", status: "approved", senderKind: "manual", when: "2026-12-22T01:00:00.000Z" }),
+    wait({ id: "done", status: "approved", senderKind: "agent" }),
+    wait({ id: "now", status: "approved", senderKind: "agent" }),
+    wait({ id: "past", status: "approved", senderKind: "manual", when: "2026-12-20T01:00:00.000Z" }),
   ], now);
-  assert.deepEqual(items.map((x) => `${x.id}:${x.state}`).sort(), ["done:posted", "ok:scheduled"]);
+  assert.deepEqual(items.map((x) => `${x.id}:${x.state}`).sort(), [
+    "done:posted", "now:unconfirmed", "ok:scheduled", "overdue:unconfirmed", "sending:sending", "sent:unconfirmed", "unknown:unconfirmed",
+  ]);
 });
 
 test("Posts list: To approve and Scheduled soonest first, Posted newest first", () => {
@@ -95,6 +103,7 @@ test("the queue is kept on disk: waiting posts survive a restart, old decided on
       { app: "instagram", account: "first", text: "One" }, { app: "instagram", account: "second", text: "Two" },
     ] } };
     const recorded = post({ reviewId: agentSend.id, app: "instagram", account: "first" });
+    assert.equal(outstandingAgentPosts(agentSend, [{ ...recorded, account: undefined }]).length, 2);
     assert.deepEqual(outstandingAgentPosts(agentSend, [recorded]).map((p) => p.account), ["second"]);
     assert.deepEqual(outstandingAgentPosts(agentSend, [recorded, { ...recorded, account: "second", status: "failed" }]), []);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }

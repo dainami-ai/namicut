@@ -48,7 +48,7 @@ import { PostingStore } from "./posting";
 import { checkReviewApproval, outstandingAgentPosts, PostQueue, reviewApprovalKey, reviewView, type Review } from "./post-queue";
 import { postManager } from "./post-manage-service";
 import { manageOf, managed } from "./provider-manage";
-import { pendingApps, postItems, moveToDay, scheduledParts, SCHEDULE_CHANGE_LEAD_MS } from "../../packages/project-core/post-queue";
+import { pendingApps, postItems, moveToDay, scheduledParts, SCHEDULE_CHANGE_LEAD_MS, unrecordedRows } from "../../packages/project-core/post-queue";
 import { channelList, rowChannels, rowMissing, sameAccount, sendGroups, setChannel, type Channel } from "../../packages/project-core/posting";
 import { connect as connectProvider, deliverProvider, missing as missingProviderFields, pollProvider, nextCheck, previewRequest as providerPreview, targetFor } from "./providers";
 import { buildPayload, sentFor, sentRows, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
@@ -1032,7 +1032,7 @@ function reviewChanged(r: Review) {
   void queue.save();
 }
 /** Builds what a send would post from the pack as it is now (used when it opens and when a waiting one follows an edit). */
-async function freeze(directory: string, projectName: string, o: { id: string; sender?: Sender; apps?: string[]; when: string | null; again?: boolean; replacing?: string[]; destinations?: Map<string, string | null> }) {
+async function freeze(directory: string, projectName: string, o: { id: string; sender?: Sender; apps?: string[]; when: string | null; again?: boolean; replacing?: string[]; destinations?: Map<string, string | null>; selectedSender?: boolean }) {
   const madeFor = (await readPage(directory)).madeFor;
   const { pack, migrated } = await readPack(directory, madeFor);
   const delivery = await readDelivery(directory);
@@ -1042,7 +1042,9 @@ async function freeze(directory: string, projectName: string, o: { id: string; s
   const locked = sentRows((await readPosts(directory)).posts.filter((p) => p.status !== "scheduled" || !o.replacing?.includes(p.reviewId)), pack.videoExportId);
   // apps: rows (app|account), or an app alone for every row of that app.
   if (o.apps && (!Array.isArray(o.apps) || o.apps.some((x) => !pack.apps.some((a) => rowOf(a) === x || a.app === x)))) throw new Error("apps must be apps (or app|account rows) that are in the pack");
-  const route = rowChannels(pack.apps, await channels());
+  const list = await channels();
+  const selected = o.selectedSender ? o.sender?.id : undefined;
+  const route = rowChannels(pack.apps, selected ? list.map((c) => ({ ...c, on: c.connectionId === selected })) : list);
   const skipped: Review["skipped"] = [];
   const apps: string[] = [];
   const to: Record<string, string> = {};
@@ -1052,15 +1054,16 @@ async function freeze(directory: string, projectName: string, o: { id: string; s
     if (o.destinations && o.destinations.get(id) !== (ch?.key ?? null)) throw new Error("The posting accounts changed. Check the Post tab and try again.");
     if (!a.on) skipped.push({ app: a.app, reason: "Off for this video" });
     else if (rowMissing(a, route)) skipped.push({ app: a.app, reason: "That account isn't connected any more" });
-    else if (o.sender && (a.account ? ch?.connectionId !== o.sender.id : !o.sender.apps.includes(a.app))) skipped.push({ app: a.app, reason: `Not set up in ${o.sender.name}` });
+    else if (o.sender && ch?.connectionId !== o.sender.id) skipped.push({ app: a.app, reason: `Not set up in ${o.sender.name}` });
+    else if (o.sender && isProvider(o.sender.kind) && !ch?.account) skipped.push({ app: a.app, reason: `No account in ${o.sender.name}` });
     else if (sentFor(locked, a, ch?.key) && !o.again) skipped.push({ app: a.app, reason: "Already sent for this video" });
     else {
       apps.push(id);
       // Where a row without an account posts: its channel's account (with a connection picked, only one of its own).
-      if (!a.account && ch?.account && (!o.sender || ch.connectionId === o.sender.id)) to[id] = ch.key;
+      if (!a.account && ch?.account) to[id] = ch.key;
     }
   }
-  const payload = named(buildPayload(pack, { reviewId: o.id, project: projectName, when: o.when, apps, to, videoFile: path.basename(videoPath) }), await channels());
+  const payload = named(buildPayload(pack, { reviewId: o.id, project: projectName, when: o.when, apps, to, videoFile: path.basename(videoPath) }), list);
   return { apps, skipped, payload, videoPath, packVersion: pack.version, exportId: pack.videoExportId,
     coverPath: payload.cover ? path.join(directory, payload.cover) : null };
 }
@@ -1072,7 +1075,7 @@ async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]
   if (o.prepared && o.prepared.projectId !== projectId) throw new Error("Project changed");
   const id = o.prepared?.id ?? uid();
   const when = o.when ? new Date(o.when).toISOString() : null;
-  const frozen = o.prepared?.frozen ?? await freeze(directory, s.project.name, { id, sender: o.sender, apps: o.apps, when, again: o.again });
+  const frozen = o.prepared?.frozen ?? await freeze(directory, s.project.name, { id, sender: o.sender, apps: o.apps, when, again: o.again, selectedSender: o.requestedBy === "agent" });
   // An agent asking again for the same apps of this video replaces its earlier waiting send (never two of the same post).
   if (o.requestedBy === "agent")
     for (const r of queue.waiting()) if (!r.change && r.projectId === projectId && r.apps.some((x) => frozen.apps.includes(x))) { r.status = "skipped"; reviewChanged(r); }
@@ -1096,7 +1099,7 @@ async function followPack(projectId: string) {
     try {
       const f = r.change
         ? await manager.payloadFor(r.directory, r.projectName, r.id, r.apps.map(rowParts), r.change.to ?? r.change.from ?? new Date(Date.now() + 3600e3).toISOString())
-        : await freeze(r.directory, r.projectName, { id: r.id, sender: r.senderId ? await senders.get(r.senderId) : undefined, apps: r.apps, when: r.when, again: r.again });
+        : await freeze(r.directory, r.projectName, { id: r.id, sender: r.senderId ? await senders.get(r.senderId) : undefined, apps: r.apps, when: r.when, again: r.again, selectedSender: r.requestedBy === "agent" });
       if (!current()) continue;
       if ("apps" in f && Array.isArray(f.apps) && !f.apps.length) throw new Error("Nothing left to send");
       Object.assign(r, f, { status: "waiting" });
@@ -1136,6 +1139,9 @@ function reviewFor(id: unknown, projectId?: string) {
  */
 async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDelivery = false) {
   checkReviewApproval(r, seen);
+  if (!r.change && isProvider(r.senderKind) && r.payload.posts.some((p) => !p.account)) {
+    throw new Error("This post doesn't show its destination account. Edit it and review the accounts before approving.");
+  }
   // A schedule can't be approved once its time has passed: the sender would post at a different time.
   if (!r.change && r.when && Date.parse(r.when) < Date.now() + 60_000) throw new Error("Its time has passed. Drag it to a new day, or Skip.");
   // A second click while this one is still checking must not approve (and send) again.
@@ -1220,11 +1226,13 @@ const whenShort = (iso: string) => {
 /** Why an export can't be deleted: a post waiting for approval, approved for later, or scheduled goes out with it. */
 async function exportInUse(dir: string, projectId: string, id: string) {
   await queueReady;
+  const posts = (await readPosts(dir)).posts;
   const now = Date.now();
   const queued = [...queue.reviews.values()].some((r) => r.projectId === projectId && r.exportId === id &&
-    (r.status === "waiting" || r.status === "stale" || (r.status === "approved" && r.when && Date.parse(r.when) > now)));
+    (r.status === "waiting" || r.status === "stale" || (r.status === "approved" &&
+      (r.delivery?.state === "sending" || ((r.senderKind === "agent" || (r.when && Date.parse(r.when) > now)) &&
+        unrecordedRows(r, posts).length)))));
   if (queued) return "A post waiting to go out uses this video. Approve or skip it on Posts first.";
-  const posts = await readPosts(dir).then((f) => f.posts).catch(() => []);
   if (posts.some((x) => x.exportId === id && x.status === "scheduled")) return "A scheduled post uses this video. It goes out with this file, so it can't be deleted.";
   return null;
 }
@@ -1336,12 +1344,14 @@ async function replaceSchedule(s: ProjectStore, reviewId: string, when: string, 
   }
   if (errors.length) throw new Error(`The original schedule was removed. The replacement draft is saved. Check Posts and your connection before you retry. ${errors[0]}`);
 }
-const reviewRef = (r: Review, agent?: string) => ({ id: r.id, packVersion: r.packVersion, exportId: r.exportId, apps: r.apps, again: r.again, senderKind: r.senderKind, ...(r.senderName ? { senderName: r.senderName, senderId: r.senderId } : {}), by: r.by, ...(agent || r.agent ? { agent: agent || r.agent } : {}), ...(r.batch ? { batch: r.batch } : {}) });
+const reviewRef = (r: Review, agent?: string) => ({ id: r.id, packVersion: r.packVersion, exportId: r.exportId, apps: r.payload.posts.map(rowOf), again: r.again, senderKind: r.senderKind, ...(r.senderName ? { senderName: r.senderName, senderId: r.senderId } : {}), by: r.by, ...(agent || r.agent ? { agent: agent || r.agent } : {}), ...(r.batch ? { batch: r.batch } : {}) });
 const approving = new Set<string>();
 /** A by-hand post waiting for its day lives only in NamiCut: a new time, the pack's text as it is now, or off the schedule. */
 async function changeByHand(r: Review, action: "postMove" | "postEdit" | "postCancel", day: Date | null, when: string | null) {
+  const remaining = unrecordedRows(r, (await readPosts(r.directory)).posts);
+  const isRemaining = (p: ReviewPayload["posts"][number]) => remaining.includes(rowOf(p));
   if (action === "postCancel") {
-    for (const p of r.payload.posts) await recordPost(r.directory, { ...reviewRef(r), again: true }, { app: p.app, ...acctOf(p), status: "cancelled", error: "Unscheduled in NamiCut.", ...(r.when ? { scheduledAt: r.when } : {}) });
+    for (const p of r.payload.posts.filter(isRemaining)) await recordPost(r.directory, { ...reviewRef(r), again: true }, { app: p.app, ...acctOf(p), status: "cancelled", error: "Unscheduled in NamiCut.", ...(r.when ? { scheduledAt: r.when } : {}) });
     r.status = "skipped";
     reviewChanged(r);
     emit({ type: "posts", projectId: r.projectId });
@@ -1349,7 +1359,14 @@ async function changeByHand(r: Review, action: "postMove" | "postEdit" | "postCa
   }
   const to = day ? moveToDay(r.when!, day) : when ?? r.when!;
   if (!(Date.parse(to) > Date.now() + 60_000)) throw new Error("Pick a time that's still to come.");
-  if (action === "postEdit") Object.assign(r, await freeze(r.directory, r.projectName, { id: r.id, apps: r.apps, when: to, again: r.again }));
+  if (action === "postEdit") {
+    const frozen = await freeze(r.directory, r.projectName, { id: r.id, apps: remaining, when: to, again: r.again });
+    if (frozen.exportId !== r.exportId || frozen.payload.posts.length !== remaining.length || frozen.payload.posts.some((p) => !isRemaining(p))) {
+      throw new Error("Unschedule the remaining accounts before replacing this post.");
+    }
+    const edited = new Map(frozen.payload.posts.map((p) => [rowOf(p), p]));
+    Object.assign(r, frozen, { apps: r.apps, payload: { ...frozen.payload, posts: r.payload.posts.map((p) => edited.get(rowOf(p)) ?? p) } });
+  }
   r.when = to;
   r.payload = { ...r.payload, when: to };
   reviewChanged(r);
@@ -1429,14 +1446,15 @@ const appsText = (rows: string[]) => {
 };
 /** After the user approves a review for Your own API or Webhook, NamiCut sends it, once, and records each app. */
 async function deliverReview(r: Review) {
-  const sender = await senders.get(r.senderId!);
   const ref = reviewRef(r);
   r.delivery = { state: "sending" };
   reviewChanged(r);
   for (const p of r.payload.posts) await recordPost(r.directory, ref, { app: p.app, ...acctOf(p), status: "sending" });
   emit({ type: "posts", projectId: r.projectId });
   let result: SendResult;
+  let sender: Sender | undefined;
   try {
+    sender = await senders.get(r.senderId!);
     if (sender.id !== r.senderId || sender.kind !== r.senderKind) throw new Error("The saved connection changed. Review the post again.");
     const key = await senders.key(sender.id);
     result = isProvider(sender.kind)
@@ -1451,9 +1469,9 @@ async function deliverReview(r: Review) {
   r.delivery = { state: result.ok ? "done" : "failed", status: result.status, ms: result.ms, ...(result.error ? { error: result.error } : {}) };
   reviewChanged(r);
   emit({ type: "posts", projectId: r.projectId });
-  if (result.statusUrl && result.posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status))) followStatus(r, sender, result.statusUrl);
-  if (isProvider(sender.kind)) followProvider(r.directory, r.projectId, r.id);
-  if (sender.kind === "blotato" && result.posts.some((p) => p.status === "scheduled")) void manager.learnIds(r.directory, r.id).catch(() => {});
+  if (sender && result.statusUrl && result.posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status))) followStatus(r, sender, result.statusUrl);
+  if (isProvider(r.senderKind)) followProvider(r.directory, r.projectId, r.id);
+  if (r.senderKind === "blotato" && result.posts.some((p) => p.status === "scheduled")) void manager.learnIds(r.directory, r.id).catch(() => {});
 }
 /**
  * Upload-Post / Blotato: while NamiCut is open, asks the provider about every app of a review that isn't finished yet
@@ -2237,7 +2255,7 @@ async function dispatch(
         const sender = r.senderId ? await senders.get(r.senderId) : undefined;
         const bad = (a.apps as string[]).map(String).find((x) => sender && !sender.apps.includes(rowApp(x)));
         if (bad) throw new Error(`${APP_RULES[rowApp(bad)]?.label ?? bad} isn't set up in ${sender!.name}`);
-        const f = await freeze(r.directory, r.projectName, { id: r.id, sender, apps: a.apps.map(String), when: r.when, again: r.again });
+        const f = await freeze(r.directory, r.projectName, { id: r.id, sender, apps: a.apps.map(String), when: r.when, again: r.again, selectedSender: r.requestedBy === "agent" });
         if (approving.has(r.id) || (r.status !== "waiting" && r.status !== "stale") || seen !== reviewApprovalKey(r)) throw new Error("This post changed. Check it again.");
         if (!f.apps.length) throw new Error("Keep at least one app, or Skip the post");
         Object.assign(r, f, { status: "waiting" });
@@ -2364,7 +2382,7 @@ async function dispatch(
         return saved
           ? { ...base, status: "approved", message: `Sent without waiting (Ask before posting is off). NamiCut ${r.when ? "schedules" : "posts"} it with ${saved.name}; follow it with editor_posts.` }
           : { ...base, status: "approved", payload: r.payload, files: { video: r.videoPath, cover: r.coverPath },
-            message: "Approved without waiting (Ask before posting is off). Post exactly this payload with your own tools, then call editor_post_record for every app." };
+            message: "Approved without waiting (Ask before posting is off). Post exactly this payload with your own tools, then report each account with editor_post_record." };
       }
       noticeWaiting(r);
       return {
@@ -2392,8 +2410,11 @@ async function dispatch(
       await queueReady;
       const r = reviewFor(a.reviewId, store.project?.id);
       if (r.status !== "approved" || r.senderKind !== "agent") throw new Error("Only an approved agent review can be recorded. Call editor_publish_send and wait for the user's approval.");
+      const approved = r.payload.posts.filter((p) => p.app === a.app);
+      const target = a.account === undefined && approved.length === 1 ? approved[0] : approved.find((p) => !!p.account && p.account === a.account);
+      if (!target) throw new Error("Use the exact account from the approved payload.");
       const post = await recordPost(r.directory, reviewRef(r, ctx.client || "Agent"), {
-        app: a.app, ...(a.account ? { account: String(a.account) } : {}), status: a.status, externalId: a.externalId, url: a.url, error: a.error, scheduledAt: a.scheduledAt ?? (a.status === "scheduled" ? r.when ?? undefined : undefined),
+        app: target.app, ...acctOf(target), status: a.status, externalId: a.externalId, url: a.url, error: a.error, scheduledAt: a.scheduledAt ?? (a.status === "scheduled" ? r.when ?? undefined : undefined),
       });
       emit({ type: "posts", projectId: r.projectId });
       return { postId: post.id, app: post.app, ...(post.account ? { account: post.account } : {}), status: post.status };

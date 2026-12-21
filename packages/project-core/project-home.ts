@@ -337,6 +337,10 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
   return serial(dir + "#posts", async () => {
     if (!review.apps.some((r) => r.split("|")[0] === input.app)) throw new Error(`${input.app} isn't part of review ${review.id}`);
     if (input.account !== undefined && (typeof input.account !== "string" || !input.account || input.account.length > 300)) throw new Error("account must be a channel key");
+    const approved = review.apps.filter((r) => r.split("|")[0] === input.app);
+    if (!approved.includes(input.account ? `${input.app}|${input.account}` : input.app) && !approved.includes(input.app)) {
+      throw new Error("Use the account that was approved for this post.");
+    }
     if (!POST_STATUSES.includes(input.status)) throw new Error(`Status must be one of ${POST_STATUSES.join(", ")}`);
     const str = (v: unknown, max: number, what: string) => {
       if (v === undefined) return undefined;
@@ -351,7 +355,7 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
     const now = new Date().toISOString();
     // One record per account of a send; a record from before accounts is that send's only one for the app.
     const existing = file.posts.find((p) => p.reviewId === review.id && p.app === input.app && (p.account ?? "") === (input.account ?? ""))
-      ?? (input.account ? file.posts.find((p) => p.reviewId === review.id && p.app === input.app && !p.account && !file.posts.some((q) => q !== p && q.reviewId === review.id && q.app === input.app)) : undefined);
+      ?? (input.account && approved.length === 1 ? file.posts.find((p) => p.reviewId === review.id && p.app === input.app && !p.account && !file.posts.some((q) => q !== p && q.reviewId === review.id && q.app === input.app)) : undefined);
     if (!existing && !review.again) {
       const other = sentFor(sentRows(file.posts, review.exportId), { app: input.app, account: input.account });
       if (other && other.reviewId !== review.id) throw new Error(`${input.app} already has a post for this video. Use "Post again" for a second one.`);
@@ -366,7 +370,7 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
     };
     let post: Post;
     if (existing) {
-      post = { ...existing, ...fields, updatedAt: now };
+      post = { ...existing, ...(input.account ? { account: input.account } : {}), ...fields, updatedAt: now };
       if (input.status !== "failed" && input.status !== "cancelled") delete post.error;
       delete post.storedStatus;
       file.posts = file.posts.map((p) => (p === existing ? post : p));

@@ -121,7 +121,7 @@ test("Posts items: one press of Schedule is one post, however many connections i
 
 test("every part of one press is found from any of its sends", () => {
   const now = Date.parse("2026-12-21T10:00:00Z");
-  const hand = { id: "h1", projectId: "A", status: "approved", when: "2027-01-02T10:00:00.000Z", senderKind: "manual", batch: "b1" };
+  const hand = { id: "h1", projectId: "A", status: "approved", apps: ["linkedin"], when: "2027-01-02T10:00:00.000Z", senderKind: "manual", batch: "b1" };
   const posts = [
     post({ id: "p1", reviewId: "r1", batch: "b1" }),
     post({ id: "p2", reviewId: "r2", app: "instagram", senderKind: "upload-post", batch: "b1" }),
@@ -155,7 +155,16 @@ test("a by-hand post already scheduled counts as scheduled, so Schedule never ad
   assert.equal(pendingApps([send], "A", "e2", [], now).size, 0, "another export");
   assert.equal(pendingApps([{ ...send, when: "2026-12-20T10:00:00.000Z" }], "A", "e1", [], now).size, 0, "its day has passed");
   assert.equal(pendingApps([{ ...send, status: "waiting" }], "A", "e1", [], now).size, 0, "not approved yet");
-  assert.equal(pendingApps([send], "A", "e1", [{ reviewId: "h1" }], now).size, 0, "marked posted: the record takes over");
+  assert.equal(pendingApps([send], "A", "e1", [{ reviewId: "h1", app: "linkedin" }], now).size, 0, "marked posted: the record takes over");
+  const partial = { ...send, projectName: "A", packVersion: 1, createdAt: "2026-12-20T10:00:00Z", senderKind: "manual", apps: ["instagram|a", "instagram|b"] };
+  const records = [post({ reviewId: "h1", app: "instagram", account: "a", status: "live", senderKind: "manual" })];
+  assert.deepEqual([...pendingApps([partial], "A", "e1", records, now)], [["instagram|b", send.when]]);
+  const defaultAccount = { ...partial, apps: ["instagram", "instagram|b"], payload: { posts: [
+    { app: "instagram" as const, account: "a", text: "A" }, { app: "instagram" as const, account: "b", text: "B" },
+  ] } };
+  assert.deepEqual([...pendingApps([defaultAccount], "A", "e1", records, now)], [["instagram|b", send.when]]);
+  assert.deepEqual(scheduledParts(records, [partial], "A", "h1", now).hand, [partial]);
+  assert.deepEqual(postItems([{ id: "A", name: "A", posts: records }], [partial], now).map((x) => x.state), ["scheduled"]);
 });
 
 test("connection contract: Blotato and Upload-Post can do everything, webhook and own API only send, by hand and agent nothing", () => {

@@ -58,13 +58,13 @@ export async function readTimelineEdited(directory: string) {
 }
 
 /**
- * Posted once any app went out (live, sent, unknown, or a schedule whose time has come).
+ * Posted once any app confirms a live post.
  * scheduledAt is the soonest time still to come, for the Ready card.
  */
 export function postFacts(posts: Post[], now = Date.now()): { posted: boolean; scheduledAt?: string } {
   const latest = latestByApp(posts).filter((p) => p.status !== "failed" && p.status !== "cancelled");
   const due = (p: Post) => !!p.scheduledAt && Date.parse(p.scheduledAt) <= now;
-  const posted = latest.some((p) => ["live", "sent", "unknown"].includes(p.status) || (p.status === "scheduled" && due(p)));
+  const posted = latest.some((p) => p.status === "live");
   const upcoming = latest.filter((p) => p.status === "scheduled" && p.scheduledAt && !due(p)).map((p) => p.scheduledAt!).sort();
   return { posted, ...(upcoming.length ? { scheduledAt: upcoming[0] } : {}) };
 }
