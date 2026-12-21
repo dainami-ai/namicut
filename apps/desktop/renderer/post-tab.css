@@ -61,6 +61,8 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 
 /* ---------- Left column ---------- */
 .post-stage { position: relative; background: var(--post-surface); border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
+/* A 1 px edge (the cards' border) drawn over the picture, so a dark video still shows where the stage ends. */
+.post-stage::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--white-a8); border-radius: 10px; pointer-events: none; }
 .post-stage video { display: block; object-fit: contain; max-width: none; cursor: pointer; }
 .post-stage-empty { color: var(--gray-18); }
 

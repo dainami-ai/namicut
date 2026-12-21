@@ -50,7 +50,7 @@ const safeUploadUrl = (raw: unknown) => {
 
 const TIMEOUT = 60_000;
 const UPLOAD_TIMEOUT = 15 * 60_000;
-async function call(url: string, init: RequestInit, timeoutMs = TIMEOUT) {
+export async function call(url: string, init: RequestInit, timeoutMs = TIMEOUT) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -66,7 +66,7 @@ async function call(url: string, init: RequestInit, timeoutMs = TIMEOUT) {
 /** Did the request fail before anything reached the provider? Then nothing was sent and it's safe to say "failed". */
 const neverSent = (e: any) => /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|certificate|bad port/i.test(`${e?.cause?.code ?? ""} ${e?.cause?.message ?? ""} ${e?.message ?? ""}`);
 const sentence = (t: string) => (/[.!?)]$/.test(t) ? t : t + ".");
-const said = (body: any, text: string) => String(body?.message ?? body?.error ?? body?.errorMessage ?? text ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+export const said = (body: any, text: string) => String(body?.message ?? body?.error ?? body?.errorMessage ?? text ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
 
 /** The provider's error in plain words. Expired or revoked connections say where to reconnect. */
 export function plainError(kind: ProviderKind, app: PageApp | null, raw: string, code?: string): string {
@@ -80,7 +80,7 @@ export function plainError(kind: ProviderKind, app: PageApp | null, raw: string,
   if (code === "daily_cap_reached" || code === "instagram_publishing_limit_reached" || /daily limit/i.test(raw)) return `${p} says ${who} hit its daily posting limit. Try again tomorrow or schedule it.`;
   return `${p}: ${raw || "it failed but gave no reason"}`;
 }
-function httpError(kind: ProviderKind, status: number, body: any, text: string): string {
+export function httpError(kind: ProviderKind, status: number, body: any, text: string): string {
   const p = PROVIDER_NAME[kind];
   const msg = said(body, text);
   if (status === 401) return `${p} refused the key. Check it in Settings → Posting.`;

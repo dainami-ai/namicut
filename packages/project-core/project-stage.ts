@@ -62,7 +62,7 @@ export async function readTimelineEdited(directory: string) {
  * scheduledAt is the soonest time still to come, for the Ready card.
  */
 export function postFacts(posts: Post[], now = Date.now()): { posted: boolean; scheduledAt?: string } {
-  const latest = latestByApp(posts).filter((p) => p.status !== "failed");
+  const latest = latestByApp(posts).filter((p) => p.status !== "failed" && p.status !== "cancelled");
   const due = (p: Post) => !!p.scheduledAt && Date.parse(p.scheduledAt) <= now;
   const posted = latest.some((p) => ["live", "sent", "unknown"].includes(p.status) || (p.status === "scheduled" && due(p)));
   const upcoming = latest.filter((p) => p.status === "scheduled" && p.scheduledAt && !due(p)).map((p) => p.scheduledAt!).sort();

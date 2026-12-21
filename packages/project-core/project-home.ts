@@ -9,7 +9,7 @@ import { STORED_STAGES, WORK_STAGES, emptyDraft, stageChanges, type PublishDraft
 import { readDelivery } from "./delivery";
 import { validatePage, emptyPage, applyPageOps, alignRowIds, type Page, type PageOp, type PageApp, type Author } from "./page";
 import { validatePack, packFromDraft, applyPackOps, type Pack, type PackOp } from "./publish-pack";
-import { validPost, sentApps, POST_STATUSES, type Post, type PostsFile, type RecordInput, type ReviewRef } from "./posts";
+import { validPost, readPost, storedPost, sentApps, POST_STATUSES, type Post, type PostsFile, type RecordInput, type ReviewRef } from "./posts";
 export { STAGES, emptyDraft, type PublishDraft } from "./home-types";
 /**
  * A stage this build does not know (a newer build's) reads as Planning instead of failing the project.
@@ -323,7 +323,7 @@ export async function readPosts(dir: string): Promise<PostsFile> {
   try {
     const v = JSON.parse(await fs.readFile(await confined(dir, path.join(dir, "posts.nami.json")), "utf8"));
     if (v?.schemaVersion !== 1 || !Array.isArray(v.posts)) throw new Error("Invalid posts file");
-    return { schemaVersion: 1, posts: v.posts.map(validPost) };
+    return { schemaVersion: 1, posts: v.posts.map(readPost) };
   } catch (e: any) {
     if (e.code === "ENOENT") return { schemaVersion: 1, posts: [] };
     throw e;
@@ -357,13 +357,15 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
       status: input.status,
       ...(input.scheduledAt ? { scheduledAt: input.scheduledAt } : {}),
       ...(str(input.externalId, 200, "externalId") ? { externalId: input.externalId } : {}),
+      ...(str(input.scheduleId, 200, "scheduleId") ? { scheduleId: input.scheduleId } : {}),
       ...(url ? { url } : {}),
       ...(input.error ? { error: str(input.error, 500, "error") } : {}),
     };
     let post: Post;
     if (existing) {
       post = { ...existing, ...fields, updatedAt: now };
-      if (input.status !== "failed") delete post.error;
+      if (input.status !== "failed" && input.status !== "cancelled") delete post.error;
+      delete post.storedStatus;
       file.posts = file.posts.map((p) => (p === existing ? post : p));
     } else {
       post = validPost({
@@ -372,7 +374,7 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
       });
       file.posts.push(post);
     }
-    await atomic(path.join(dir, "posts.nami.json"), file);
+    await atomic(path.join(dir, "posts.nami.json"), { schemaVersion: 1, posts: file.posts.map(storedPost) });
     return post;
   });
 }

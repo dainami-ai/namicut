@@ -1,0 +1,220 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { readPost, sentApps, storedPost, validPost, type Post, type ReviewPayload, type ReviewRef } from "../packages/project-core/posts";
+import { postFacts } from "../packages/project-core/project-stage";
+import { readPosts, recordPost } from "../packages/project-core/project-home";
+import { groupItems, postItems } from "../packages/project-core/post-queue";
+import { blotatoDraft, can, cancelScheduled, editScheduled, listScheduled, manageOf, matchBlotato, moveScheduled, uploadPostPatch } from "../apps/desktop/provider-manage";
+import type { ProviderSender } from "../apps/desktop/providers";
+
+const post = (over: Partial<Post> = {}): Post => ({
+  id: "p1", app: "youtube", reviewId: "r1", packVersion: 1, exportId: "e1", senderKind: "blotato", senderName: "Blotato", senderId: "b1", by: "user",
+  status: "scheduled", scheduledAt: "2027-01-02T10:00:00.000Z", createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z", ...over,
+});
+/** The post check of the NamiCut version before this one (0.8.x): only these statuses existed. */
+const OLD_STATUSES = ["sending", "scheduled", "live", "failed", "sent", "unknown"];
+const oldValid = (p: any) => { validPost(p); if (!OLD_STATUSES.includes(p.status)) throw new Error("Invalid post record"); return p; };
+
+test("cancelled: stored so an older NamiCut still opens the posts file, and read back as cancelled", () => {
+  const stored = storedPost(post({ status: "cancelled", error: "Unscheduled at Blotato." }));
+  assert.equal(stored.status, "failed");
+  assert.equal(stored.cancelled, true);
+  assert.doesNotThrow(() => oldValid(stored), "an older version reads it (as failed, which also unlocks the app there)");
+  assert.equal(readPost(stored).status, "cancelled");
+  assert.equal(readPost(storedPost(post({ status: "cancelled" }))).error, "Unscheduled in NamiCut.", "an older version still has a reason to show");
+});
+
+test("a status from a newer NamiCut reads as unknown and is written back unchanged", () => {
+  const p = readPost({ ...post(), status: "archived-later" });
+  assert.equal(p.status, "unknown");
+  assert.equal(storedPost(p).status, "archived-later");
+  assert.throws(() => readPost({ ...post(), status: 7 }), /Invalid/);
+});
+
+test("unscheduling unlocks the app and the Board card leaves Ready's scheduled time", () => {
+  const now = Date.parse("2026-12-21T10:00:00Z");
+  assert.equal(sentApps([post()], "e1").has("youtube"), true);
+  assert.equal(sentApps([post({ status: "cancelled", updatedAt: "2026-12-21T10:00:00.000Z" })], "e1").has("youtube"), false);
+  assert.equal(postFacts([post()], now).scheduledAt, "2027-01-02T10:00:00.000Z");
+  assert.deepEqual(postFacts([post({ status: "cancelled" })], now), { posted: false });
+});
+
+test("recordPost saves cancelled in the stored form and keeps a Blotato schedule id", async (t) => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-manage-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const ref: ReviewRef = { id: "r1", packVersion: 1, exportId: "e1", apps: ["youtube"], again: false, senderKind: "blotato", senderName: "Blotato", senderId: "b1", by: "user" };
+  await recordPost(dir, ref, { app: "youtube", status: "scheduled", scheduledAt: "2027-01-02T10:00:00.000Z", externalId: "sub-1", scheduleId: "sch_1" });
+  await recordPost(dir, { ...ref, again: true }, { app: "youtube", status: "cancelled", error: "Unscheduled at Blotato." });
+  const raw = JSON.parse(await fs.readFile(path.join(dir, "posts.nami.json"), "utf8"));
+  assert.equal(raw.posts[0].status, "failed");
+  assert.equal(raw.posts[0].cancelled, true);
+  assert.doesNotThrow(() => raw.posts.map(oldValid));
+  const [p] = (await readPosts(dir)).posts;
+  assert.equal(p.status, "cancelled");
+  assert.equal(p.scheduleId, "sch_1");
+});
+
+test("Posts items: manage flags come from the contract, only for future scheduled sends; cancelled sends group apart", () => {
+  const now = Date.parse("2026-12-21T10:00:00Z");
+  const items = postItems([{ id: "A", name: "A", posts: [
+    post(),
+    post({ id: "p2", reviewId: "hook", senderKind: "webhook", senderName: "Zapier" }),
+    post({ id: "p3", reviewId: "gone", status: "cancelled" }),
+    post({ id: "p4", reviewId: "soon", scheduledAt: "2026-12-21T10:00:30.000Z" }),
+  ] }], [{ id: "c1", projectId: "A", projectName: "A", apps: ["youtube"], when: "2027-01-03T10:00:00.000Z", packVersion: 1, status: "waiting", createdAt: "x",
+    change: { action: "move", target: "r1", from: "2027-01-02T10:00:00.000Z", to: "2027-01-03T10:00:00.000Z" } }], now, manageOf);
+  const by = (id: string) => items.find((x) => x.id === id)!;
+  assert.deepEqual(by("r1").manage, { move: true, edit: true, cancel: true });
+  assert.equal(by("r1").service, "Blotato");
+  assert.equal(by("hook").manage, undefined, "a webhook post can't be changed after it's sent");
+  assert.equal(by("soon").manage, undefined, "one about to go out is left alone");
+  assert.equal(by("gone").state, "cancelled");
+  assert.equal(by("c1").change?.action, "move");
+  assert.deepEqual(groupItems(items, now).cancelled.map((x) => x.id), ["gone"]);
+});
+
+test("connection contract: Blotato and Upload-Post can do everything, webhook and own API only send, by hand and agent nothing", () => {
+  for (const k of ["blotato", "upload-post"] as const) for (const c of ["accounts", "send", "schedule", "status", "move", "edit", "cancel", "list"] as const) assert.equal(can(k, c), true, `${k} ${c}`);
+  for (const k of ["webhook", "custom"] as const) { assert.equal(can(k, "send"), true); assert.equal(can(k, "schedule"), true); assert.equal(can(k, "move"), false); assert.equal(can(k, "cancel"), false); }
+  for (const k of ["manual", "agent"] as const) assert.deepEqual(manageOf(k), { move: false, edit: false, cancel: false });
+});
+
+test("Blotato schedule ids: only a single match by account, platform, time and text counts", () => {
+  const list = [
+    { id: "sch_a", at: "2027-01-02T10:00:00.000Z", app: "youtube" as const, accountId: "yt1", text: "Hello" },
+    { id: "sch_b", at: "2027-01-02T10:00:00.000Z", app: "tiktok" as const, accountId: "tt1", text: "Hi" },
+    { id: "sch_c", at: "2027-01-05T10:00:00.000Z", app: "x" as const, accountId: "x1", text: "Same" },
+    { id: "sch_d", at: "2027-01-05T10:00:00.000Z", app: "x" as const, accountId: "x1", text: "Same" },
+  ];
+  const m = matchBlotato(list, [
+    { app: "youtube", accountId: "yt1", at: "2027-01-02T10:00:00Z", text: "Hello" },
+    { app: "tiktok", accountId: "tt1", at: "2027-01-02T10:00:00Z", text: "Other text" },
+    { app: "x", accountId: "x1", at: "2027-01-05T10:00:00Z" },
+  ]);
+  assert.equal(m.get("youtube"), "sch_a");
+  assert.equal(m.has("tiktok"), false, "a different text is a different post");
+  assert.equal(m.has("x"), false, "two look-alikes stay unresolved");
+});
+
+const sender: ProviderSender = { kind: "blotato", name: "Blotato", targets: { youtube: { account: "yt1", label: "@me" }, facebook: { account: "fb1", label: "Me", page: "pg1" } }, apps: ["youtube", "facebook"] };
+const payload: ReviewPayload = { reviewId: "r1", project: "P", when: "2027-01-02T10:00:00.000Z", video: { exportId: "e1", file: "v.mp4" }, cover: null,
+  posts: [{ app: "youtube", title: "New title", text: "New description", privacy: "Unlisted" }, { app: "facebook", text: "FB text" }] };
+
+test("edit bodies: Blotato gets the whole rebuilt draft with its own media; Upload-Post only the text fields", () => {
+  const d = blotatoDraft(sender, payload, "youtube", { accountId: "yt9", content: { text: "old", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "youtube" }, target: { targetType: "youtube" } });
+  assert.equal(d.accountId, "yt9", "the account Blotato holds is kept");
+  assert.deepEqual(d.content, { text: "New description", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "youtube" });
+  assert.equal(d.target.title, "New title");
+  assert.equal(d.target.privacyStatus, "unlisted");
+  assert.throws(() => blotatoDraft(sender, payload, "youtube", { content: { mediaUrls: [] } }), /no video/);
+  const up = uploadPostPatch({ ...sender, kind: "upload-post", profile: "me" }, payload, "2027-01-04T10:00:00Z");
+  assert.equal(up.scheduled_date, "2027-01-04T10:00:00.000Z");
+  assert.equal(up.fields.youtube_title, "New title");
+  assert.equal(up.fields.facebook_description, "FB text");
+  for (const k of ["user", "platform[]", "facebook_page_id", "scheduled_date", "external_id", "title"]) assert.equal(k in up.fields, false, k);
+});
+
+async function api(t: any, route: (m: string, u: string, json: any) => { status?: number; body?: unknown }) {
+  const seen: { method: string; url: string; json: any; headers: http.IncomingHttpHeaders }[] = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const c of req) raw += c;
+    const json = raw ? JSON.parse(raw) : null;
+    seen.push({ method: req.method!, url: req.url!, json, headers: req.headers });
+    const a = route(req.method!, req.url!, json);
+    res.writeHead(a.status ?? 200, { "content-type": "application/json" });
+    res.end(a.status === 204 ? undefined : JSON.stringify(a.body ?? {}));
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  t.after(() => new Promise((ok) => server.close(ok)));
+  return { base: `http://127.0.0.1:${(server.address() as any).port}`, seen };
+}
+
+test("Blotato: list pages, move, edit (GET then whole-draft PATCH) and cancel send the documented calls", async (t) => {
+  const draft = { accountId: "yt1", content: { text: "old", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "youtube" }, target: { targetType: "youtube" } };
+  const { base, seen } = await api(t, (m, u) => {
+    if (u === "/schedules?limit=50") return { body: { items: [{ id: "sch_1", scheduledAt: "2027-01-02T10:00:00.000Z", draft }], cursor: "c2", count: "2" } };
+    if (u === "/schedules?limit=50&cursor=c2") return { body: { items: [{ id: "sch_2", scheduledAt: "2027-01-03T10:00:00.000Z", draft }], count: "2" } };
+    if (m === "GET" && u === "/schedules/sch_1") return { body: { schedule: { id: "sch_1", draft } } };
+    if (u === "/schedules/sch_bad") return { status: 422, body: { message: "scheduled time past your plan's scheduling horizon" } };
+    return { status: 204 };
+  });
+  const list = await listScheduled("blotato", "k", undefined, { base });
+  assert.deepEqual(list.map((x) => [x.id, x.app, x.accountId]), [["sch_1", "youtube", "yt1"], ["sch_2", "youtube", "yt1"]]);
+  assert.deepEqual(await moveScheduled("blotato", "k", ["sch_1"], "2027-01-04T10:00:00Z", { base }), { done: ["sch_1"] });
+  assert.deepEqual(seen.at(-1)!.json, { patch: { scheduledTime: "2027-01-04T10:00:00.000Z" } });
+  assert.equal(seen.at(-1)!.headers["blotato-api-key"], "k");
+  await editScheduled("blotato", sender, "k", [{ app: "youtube", id: "sch_1" }], payload, undefined, { base });
+  assert.equal(seen.at(-1)!.method, "PATCH");
+  assert.equal(seen.at(-1)!.json.patch.draft.content.text, "New description");
+  assert.equal(seen.at(-1)!.json.patch.scheduledTime, undefined);
+  const bad = await moveScheduled("blotato", "k", ["sch_bad"], "2027-01-04T10:00:00Z", { base });
+  assert.equal(bad.done.length, 0);
+  assert.match(bad.error!, /refused the change: scheduled time past/);
+  assert.deepEqual(await cancelScheduled("blotato", "k", ["sch_1"], { base }), { done: ["sch_1"] });
+  assert.equal(seen.at(-1)!.method, "DELETE");
+});
+
+test("Upload-Post: one PATCH per job, 409 in progress refused in plain words, a failed list throws", async (t) => {
+  let fail = false;
+  const { base, seen } = await api(t, (m, u) => {
+    if (u.startsWith("/uploadposts/schedule?")) return fail ? { status: 500, body: { error: "down" } } : { body: { scheduled_posts: [{ job_id: "j1", scheduled_date: "2027-01-02T10:00:00Z", external_id: "r1" }], total: 1 } };
+    if (u === "/uploadposts/schedule/j9") return { status: 409, body: { success: false, error: "Post is being published", error_code: "scheduled_post_in_progress" } };
+    return { body: { success: true } };
+  });
+  const list = await listScheduled("upload-post", "k", "me", { base });
+  assert.deepEqual(list, [{ id: "j1", at: "2027-01-02T10:00:00.000Z", externalId: "r1" }]);
+  assert.equal(seen[0].url, "/uploadposts/schedule?profile_username=me");
+  const r = await moveScheduled("upload-post", "k", ["j1", "j1"], "2027-01-04T10:00:00Z", { base });
+  assert.deepEqual(r, { done: ["j1"] }, "two apps of one job: one call");
+  assert.deepEqual(seen.at(-1)!.json, { scheduled_date: "2027-01-04T10:00:00.000Z" });
+  assert.equal(seen.at(-1)!.headers.authorization, "Apikey k");
+  const busy = await moveScheduled("upload-post", "k", ["j9"], "2027-01-04T10:00:00Z", { base });
+  assert.equal(busy.status, 409);
+  assert.match(busy.error!, /already posting it/);
+  fail = true;
+  await assert.rejects(listScheduled("upload-post", "k", "me", { base }), /error \(500\)/);
+});
+
+test("sync: a new time at the service shows, a post gone there is cancelled, foreign posts are ignored, a failed list changes nothing", async (t) => {
+  const { postManager } = await import("../apps/desktop/post-manage-service");
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-sync-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let fail = false;
+  const { base } = await api(t, (_m, u) => {
+    if (fail) return { status: 503, body: { error: "maintenance" } };
+    if (u.startsWith("/uploadposts/schedule?")) return { body: { scheduled_posts: [
+      { job_id: "j1", scheduled_date: "2027-01-09T08:00:00Z", external_id: "r1" },
+      { job_id: "foreign", scheduled_date: "2027-01-01T08:00:00Z", external_id: "someone-else" },
+    ] } };
+    return { status: 404 };
+  });
+  const before = process.env.NAMI_UPLOAD_POST_URL;
+  process.env.NAMI_UPLOAD_POST_URL = base;
+  t.after(() => { if (before === undefined) delete process.env.NAMI_UPLOAD_POST_URL; else process.env.NAMI_UPLOAD_POST_URL = before; });
+  const ref = (id: string): ReviewRef => ({ id, packVersion: 1, exportId: "e1", apps: ["instagram", "tiktok"], again: true, senderKind: "upload-post", senderName: "Upload-Post", senderId: "u1", by: "user" });
+  await recordPost(dir, ref("r1"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-02T10:00:00.000Z", externalId: "job:j1" });
+  await recordPost(dir, ref("r2"), { app: "tiktok", status: "scheduled", scheduledAt: "2027-01-03T10:00:00.000Z", externalId: "job:j2" });
+  const events: any[] = [], updates: any[] = [];
+  const m = postManager({
+    senders: { get: async () => ({ id: "u1", kind: "upload-post", name: "Upload-Post", url: "", authKind: "header", apps: ["instagram", "tiktok"], profile: "me" }), key: async () => "k", list: async () => [] },
+    emit: (e) => events.push(e), payloadFor: async () => { throw new Error("unused"); }, sentText: () => undefined, updated: (id, c) => updates.push([id, c]),
+  });
+  fail = true;
+  const failed = await m.sync([{ id: "P", directory: dir }], Date.parse("2026-12-21T10:00:00Z"));
+  assert.match(failed.error!, /503/);
+  assert.deepEqual((await readPosts(dir)).posts.map((p) => [p.status, p.scheduledAt]), [["scheduled", "2027-01-02T10:00:00.000Z"], ["scheduled", "2027-01-03T10:00:00.000Z"]], "nothing changed");
+  fail = false;
+  const ok = await m.sync([{ id: "P", directory: dir }], Date.parse("2026-12-21T10:00:00Z"));
+  assert.equal(ok.error, undefined);
+  const after = (await readPosts(dir)).posts;
+  assert.equal(after.find((p) => p.reviewId === "r1")!.scheduledAt, "2027-01-09T08:00:00.000Z");
+  assert.equal(after.find((p) => p.reviewId === "r2")!.status, "cancelled");
+  assert.equal(after.length, 2, "the foreign post is never imported");
+  assert.deepEqual(updates, [["r1", { when: "2027-01-09T08:00:00.000Z" }]]);
+  assert.deepEqual(events, [{ type: "posts", projectId: "P" }]);
+});

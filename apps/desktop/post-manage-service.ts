@@ -1,0 +1,208 @@
+/**
+ * Managing posts a service already scheduled (Blotato, Upload-Post): move, edit, unschedule, and sync with what the
+ * service says. A person's action runs at once; an agent's waits in the Posts queue as a "change" when Ask before
+ * posting is on. What each connection can do comes from provider-manage.ts (the contract), never from its kind here.
+ */
+import type { PageApp } from "../../packages/project-core/page";
+import { moveToDay, type Change } from "../../packages/project-core/post-queue";
+import type { Post, ReviewPayload, ReviewRef } from "../../packages/project-core/posts";
+import { readPosts, recordPost } from "../../packages/project-core/project-home";
+import type { Review } from "./post-queue";
+import { can, cancelScheduled, editScheduled, listScheduled, managed, matchBlotato, moveScheduled, type Scheduled } from "./provider-manage";
+import { PROVIDER_NAME, type ProviderKind, type ProviderSender } from "./providers";
+import type { Sender } from "./publishing";
+
+export type ManageAction = Change["action"];
+export type ManageDeps = {
+  senders: { get(id: string): Promise<Sender>; key(id: string): Promise<string>; list(): Promise<Sender[]> };
+  emit: (e: any) => void;
+  /** The send as the pack has it now, for these apps (what an edit sends). */
+  payloadFor: (directory: string, projectName: string, reviewId: string, apps: PageApp[], when: string) => Promise<{ payload: ReviewPayload; packVersion: number }>;
+  /** The text a send went out with, when the queue still has it (helps find a Blotato schedule id). */
+  sentText: (reviewId: string, app: PageApp) => string | undefined;
+  /** The queue's copy of a send changed (an edit or a new time): keep the review sheet in step. */
+  updated: (reviewId: string, change: { when?: string; payload?: ReviewPayload; packVersion?: number }) => void;
+};
+
+const ref = (p: Post): ReviewRef => ({ id: p.reviewId, packVersion: p.packVersion, exportId: p.exportId, apps: [p.app], again: true, senderKind: p.senderKind,
+  ...(p.senderName ? { senderName: p.senderName, senderId: p.senderId } : {}), by: p.by, ...(p.agent ? { agent: p.agent } : {}) });
+const asProvider = (s: Sender): ProviderSender => ({ kind: s.kind as ProviderKind, name: s.name, profile: s.profile, targets: s.targets ?? {}, apps: s.apps });
+const jobOf = (p: Post) => (p.externalId?.startsWith("job:") ? p.externalId.slice(4) : null);
+/** A post still waiting at its service. Within the last 2 minutes it may be publishing, so it is left alone. */
+const upcoming = (p: Post, now = Date.now()) => p.status === "scheduled" && !!p.scheduledAt && Date.parse(p.scheduledAt) > now + 120_000;
+
+export function postManager(d: ManageDeps) {
+  /** The scheduled apps of one send. */
+  async function sendOf(directory: string, reviewId: string) {
+    const posts = (await readPosts(directory)).posts.filter((p) => p.reviewId === reviewId && p.status === "scheduled");
+    if (!posts.length) throw new Error("Nothing of this post is scheduled any more.");
+    return posts;
+  }
+  async function connection(posts: Post[], action: ManageAction) {
+    const kind = posts[0].senderKind;
+    if (!can(kind, action) || !managed(kind) || !posts[0].senderId) throw new Error(`${posts[0].senderName || "This connection"} can't ${action === "cancel" ? "unschedule" : action === "move" ? "move" : "change"} a post after it's scheduled.`);
+    if (!posts.every(upcoming)) throw new Error("It goes out within two minutes, so it can't be changed any more.");
+    const sender = await d.senders.get(posts[0].senderId);
+    const key = await d.senders.key(sender.id);
+    if (!key) throw new Error(`${sender.name} has no key. Add it in Settings → Posting.`);
+    return { sender, key, kind };
+  }
+  /** Each app's id at the service. Blotato ids are looked up in its schedule list once and saved on the record. */
+  async function ids(kind: ProviderKind, sender: Sender, key: string, directory: string, posts: Post[]) {
+    if (kind === "upload-post") {
+      const out = posts.map((p) => ({ app: p.app, id: jobOf(p) }));
+      if (out.some((x) => !x.id)) throw new Error("Upload-Post didn't give this post a job id, so NamiCut can't change it.");
+      return out as { app: PageApp; id: string }[];
+    }
+    const missing = posts.filter((p) => !p.scheduleId);
+    if (missing.length) {
+      const found = matchBlotato(await listScheduled(kind, key), missing.map((p) => ({ app: p.app, accountId: sender.targets?.[p.app]?.account ?? "", at: p.scheduledAt!, text: d.sentText(p.reviewId, p.app) })));
+      for (const p of missing) {
+        const id = found.get(p.app);
+        if (!id) throw new Error("Blotato doesn't show this post in its schedule. It may have gone out or been removed there.");
+        p.scheduleId = id;
+        await recordPost(directory, ref(p), { app: p.app, status: p.status, scheduleId: id });
+      }
+    }
+    return posts.map((p) => ({ app: p.app, id: p.scheduleId! }));
+  }
+  const done = (kind: ProviderKind, list: { app: PageApp; id: string }[], ok: string[]) => list.filter((x) => ok.includes(x.id)).map((x) => x.app);
+
+  /** Moves a scheduled send to a new time at its service, then records the new time. */
+  async function move(directory: string, projectId: string, reviewId: string, when: string) {
+    const posts = await sendOf(directory, reviewId);
+    if (!(Date.parse(when) > Date.now() + 120_000)) throw new Error("Pick a time that's still to come.");
+    const { sender, key, kind } = await connection(posts, "move");
+    const list = await ids(kind, sender, key, directory, posts);
+    const r = await moveScheduled(kind, key, list.map((x) => x.id), when);
+    for (const app of done(kind, list, r.done)) {
+      const p = posts.find((x) => x.app === app)!;
+      await recordPost(directory, ref(p), { app, status: "scheduled", scheduledAt: new Date(when).toISOString() });
+    }
+    if (r.done.length) d.updated(reviewId, { when: new Date(when).toISOString() });
+    d.emit({ type: "posts", projectId });
+    if (r.error) throw new Error(r.error);
+    return { when: new Date(when).toISOString(), apps: posts.map((p) => p.app) };
+  }
+  /** Calendar drag: the same time of day on another day. */
+  async function moveToDate(directory: string, projectId: string, reviewId: string, day: Date) {
+    const posts = await sendOf(directory, reviewId);
+    return move(directory, projectId, reviewId, moveToDay(posts[0].scheduledAt!, day));
+  }
+  /** Sends the pack's current text (and a new time, if given) to the scheduled posts. */
+  async function edit(directory: string, projectId: string, projectName: string, reviewId: string, when?: string | null) {
+    const posts = await sendOf(directory, reviewId);
+    if (when && !(Date.parse(when) > Date.now() + 120_000)) throw new Error("Pick a time that's still to come.");
+    const { sender, key, kind } = await connection(posts, "edit");
+    const at = when ? new Date(when).toISOString() : posts[0].scheduledAt!;
+    const { payload, packVersion } = await d.payloadFor(directory, projectName, reviewId, posts.map((p) => p.app), at);
+    const list = await ids(kind, sender, key, directory, posts);
+    const r = await editScheduled(kind, asProvider(sender), key, list, payload, when ? at : undefined);
+    if (when) for (const app of done(kind, list, r.done)) await recordPost(directory, ref(posts.find((x) => x.app === app)!), { app, status: "scheduled", scheduledAt: at });
+    if (r.done.length) d.updated(reviewId, { payload, packVersion, ...(when ? { when: at } : {}) });
+    d.emit({ type: "posts", projectId });
+    if (r.error) throw new Error(r.error);
+    return { when: at, apps: posts.map((p) => p.app) };
+  }
+  /** Unschedule: removed at the service, the records become cancelled and the apps can be posted again. */
+  async function cancel(directory: string, projectId: string, reviewId: string) {
+    const posts = await sendOf(directory, reviewId);
+    const { sender, key, kind } = await connection(posts, "cancel");
+    const list = await ids(kind, sender, key, directory, posts);
+    const r = await cancelScheduled(kind, key, list.map((x) => x.id));
+    for (const app of done(kind, list, r.done))
+      await recordPost(directory, ref(posts.find((x) => x.app === app)!), { app, status: "cancelled", error: `Unscheduled at ${PROVIDER_NAME[kind]}.` });
+    d.emit({ type: "posts", projectId });
+    if (r.error) throw new Error(r.error);
+    return { apps: posts.map((p) => p.app) };
+  }
+
+  /**
+   * Sync: asks each manage-capable connection for its scheduled list and reconciles NamiCut's own records by id.
+   * A new time there shows here; one gone there (and not yet due) becomes cancelled; posts NamiCut didn't make are
+   * never touched. A connection whose list can't be read changes nothing.
+   */
+  async function sync(projects: { id: string; directory: string }[], now = Date.now()) {
+    const errors: string[] = [];
+    let changed = 0;
+    const lists = new Map<string, Scheduled[]>();
+    const all = await Promise.all(projects.map(async (p) => ({ ...p, posts: await readPosts(p.directory).then((f) => f.posts).catch(() => [] as Post[]) })));
+    const used = new Set(all.flatMap((p) => p.posts.filter((x) => x.status === "scheduled" && x.senderId && managed(x.senderKind)).map((x) => x.senderId!)));
+    for (const id of used) {
+      try {
+        const s = await d.senders.get(id);
+        if (!managed(s.kind)) continue;
+        const key = await d.senders.key(s.id);
+        if (!key) continue;
+        lists.set(id, await listScheduled(s.kind, key, s.profile));
+      } catch (e) { errors.push(e instanceof Error ? e.message : String(e)); }
+    }
+    for (const p of all) {
+      let touched = false;
+      for (const [senderId, list] of lists) {
+        const mine = p.posts.filter((x) => x.senderId === senderId && upcoming(x, now));
+        if (!mine.length) continue;
+        const kind = mine[0].senderKind as ProviderKind;
+        const sender = await d.senders.get(senderId);
+        const taken = new Set(p.posts.map((x) => x.scheduleId).filter(Boolean) as string[]);
+        for (const x of mine) {
+          let hit: Scheduled | undefined, adopt: Partial<Post> = {};
+          if (kind === "upload-post") {
+            const job = jobOf(x);
+            hit = job ? list.find((y) => y.id === job) : list.find((y) => y.externalId === x.reviewId);
+            if (hit && !job) adopt = { externalId: `job:${hit.id}` };
+            if (!hit && !job) continue;
+          } else if (x.scheduleId) hit = list.find((y) => y.id === x.scheduleId);
+          else {
+            const id = matchBlotato(list, [{ app: x.app, accountId: sender.targets?.[x.app]?.account ?? "", at: x.scheduledAt!, text: d.sentText(x.reviewId, x.app) }], taken).get(x.app);
+            if (!id) continue; // not found yet: never cancel a post NamiCut can't tell apart
+            hit = list.find((y) => y.id === id);
+            adopt = { scheduleId: id };
+          }
+          if (!hit) {
+            await recordPost(p.directory, ref(x), { app: x.app, status: "cancelled", error: `Removed at ${PROVIDER_NAME[kind]}.` });
+            touched = true;
+          } else if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!) || adopt.externalId || adopt.scheduleId) {
+            await recordPost(p.directory, ref(x), { app: x.app, status: "scheduled", scheduledAt: hit.at, ...(adopt.externalId ? { externalId: adopt.externalId } : {}), ...(adopt.scheduleId ? { scheduleId: adopt.scheduleId } : {}) });
+            if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!)) d.updated(x.reviewId, { when: hit.at });
+            touched = true;
+          }
+        }
+      }
+      if (touched) { changed++; d.emit({ type: "posts", projectId: p.id }); }
+    }
+    return { changed, ...(errors.length ? { error: errors[0] } : {}) };
+  }
+
+  /** Runs one action (a person's, or an approved agent change). */
+  async function run(directory: string, projectId: string, projectName: string, reviewId: string, action: ManageAction, when?: string | null) {
+    if (action === "cancel") return cancel(directory, projectId, reviewId);
+    if (action === "move") {
+      if (!when) throw new Error("Say when to move it to (when: an ISO time).");
+      return move(directory, projectId, reviewId, when);
+    }
+    return edit(directory, projectId, projectName, reviewId, when);
+  }
+  /** A change an agent asked for: the target send's facts, checked before it waits in the queue. */
+  async function prepareChange(directory: string, reviewId: string, action: ManageAction, when?: string | null): Promise<{ posts: Post[]; change: Omit<Change, "target"> }> {
+    const posts = await sendOf(directory, reviewId);
+    if (!can(posts[0].senderKind, action)) throw new Error(`${posts[0].senderName || "This connection"} can't ${action === "cancel" ? "unschedule" : action} a post after it's scheduled.`);
+    if (!posts.every((p) => upcoming(p))) throw new Error("It goes out within two minutes, so it can't be changed any more.");
+    if (action === "move" && !when) throw new Error("Say when to move it to (when: an ISO time).");
+    const to = when ? new Date(when) : null;
+    if (to && (isNaN(to.getTime()) || to.getTime() < Date.now() + 120_000)) throw new Error("Pick a time that's still to come.");
+    return { posts, change: { action, from: posts[0].scheduledAt ?? null, to: action === "cancel" ? null : to ? to.toISOString() : posts[0].scheduledAt ?? null } };
+  }
+  /** Right after Blotato schedules a send: find and save each app's schedule id (a miss is retried by the next sync or action). */
+  async function learnIds(directory: string, reviewId: string) {
+    const posts = (await readPosts(directory)).posts.filter((p) => p.reviewId === reviewId && p.status === "scheduled" && p.senderKind === "blotato" && !p.scheduleId && p.senderId);
+    if (!posts.length) return;
+    const sender = await d.senders.get(posts[0].senderId!);
+    const key = await d.senders.key(sender.id);
+    if (key) await ids("blotato", sender, key, directory, posts).catch(() => {});
+  }
+  return { move, moveToDate, edit, cancel, sync, run, prepareChange, learnIds, payloadFor: d.payloadFor };
+}
+export type PostManager = ReturnType<typeof postManager>;
+/** Tells whether a queue item is an agent's change to a scheduled post (not a send). */
+export const isChange = (r: Review) => !!r.change;

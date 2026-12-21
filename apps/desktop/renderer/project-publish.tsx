@@ -12,6 +12,7 @@ import { Dialog, Pop, useMenu } from "./layer";
 import { Player } from "./post-player";
 import { usePublishing, PostResultDialog, sentBadge, whenText, type ReviewView } from "./publish-review";
 import { AppIcon } from "./app-logos";
+import { RescheduleDialog, UnscheduleDialog, takeScheduled } from "./post-manage-ui";
 import "./publish-pack.css";
 import "./post-tab.css";
 
@@ -321,7 +322,11 @@ function AppBody({ a, pack, edit }: { a: PackApp; pack: Pack; edit: Edit }) {
   );
 }
 
-function Posts({ pack, channels, posts, edit }: { pack: Pack; channels: Channel[]; posts: Post[]; edit: Edit }) {
+function Posts({ pack, channels, posts, edit, held, onHeldSwitch }: {
+  pack: Pack; channels: Channel[]; posts: Post[]; edit: Edit;
+  /** A waiting or scheduled post this video's send bar shows: the switches show and change its apps. */
+  held: Held | null; onHeldSwitch: (app: PageApp, on: boolean) => void;
+}) {
   const [open, setOpen] = useState<PageApp | null>(null);
   const add = useMenu();
   const rest = PAGE_APPS.filter((x) => !pack.apps.some((a) => a.app === x));
@@ -336,11 +341,12 @@ function Posts({ pack, channels, posts, edit }: { pack: Pack; channels: Channel[
             const title = pack.titles.find((t) => t.id === a.titleId)?.text;
             const preview = a.text.split("\n").find((l) => l.trim()) || title || "";
             const toggle = () => setOpen(isOpen ? null : a.app);
+            const on = held ? held.apps.includes(a.app) : a.on;
             return (
-              <div key={a.app} className={`post-acc-row ${a.on ? "" : "off"} ${isOpen ? "open" : ""}`}>
+              <div key={a.app} className={`post-acc-row ${on ? "" : "off"} ${isOpen ? "open" : ""}`}>
                 <div className="post-acc-head" role="button" tabIndex={0} aria-expanded={isOpen} onClick={toggle}
                   onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle())}>
-                  <Switch on={a.on} label={`Post to ${APP_RULES[a.app].label}`} onChange={(on) => edit([{ op: "app.set", app: a.app, on }])} />
+                  <Switch on={on} label={`Post to ${APP_RULES[a.app].label}`} onChange={(v) => (held ? onHeldSwitch(a.app, v) : edit([{ op: "app.set", app: a.app, on: v }]))} />
                   <AppIcon app={a.app} />
                   <span className="post-acc-name">{APP_RULES[a.app].label}{ch?.handle ? ` · ${ch.handle}` : ""}</span>
                   {!ch && <span className="post-tag">By hand</span>}
@@ -447,24 +453,39 @@ function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Da
 }
 
 /**
- * The send bar. Normal: the switched-on apps, Now ▾ / a time, Post. While an agent's post for this video waits for
- * approval: that post's apps and time (edited here), a coral Approve, and Skip in the ⋯ menu.
+ * A post the send bar holds instead of the pack's own send: an agent's post waiting for approval, or (opened with
+ * Edit on Posts) a post a service already scheduled and can still change.
  */
-function SendBar({ pack, project, posts, busy, waiting, empty, ensure, flush, onShow, onCopy, onCopyLast, setError }: {
-  pack: Pack; project: { id: string; name?: string }; posts: Post[]; busy: boolean; waiting: ReviewView | null; empty: boolean;
+type Held = { kind: "waiting" | "scheduled"; id: string; apps: PageApp[]; when: string | null; status: string; service?: string };
+const heldText = (h: Held) => `${h.apps.map((a) => APP_RULES[a].label).join(", ")} · ${h.when ? whenText(h.when) : "Now"}`;
+
+/**
+ * The send bar. Normal: the switched-on apps, Now ▾ / a time, Post. While a post is held (waiting for approval, or a
+ * scheduled one being edited): that post's apps and time, a coral Approve or Save, and Skip / Unschedule in the ⋯ menu.
+ */
+function SendBar({ pack, project, posts, busy, held, others, onPick, onUnschedule, onLeave, empty, ensure, flush, onShow, onCopy, onCopyLast, setError }: {
+  pack: Pack; project: { id: string; name?: string }; posts: Post[]; busy: boolean; empty: boolean;
+  held: Held | null;
+  /** Other posts waiting for this video (the bar shows one; ⋯ reaches the rest). */
+  others: Held[]; onPick: (id: string) => void;
+  onUnschedule: () => void; onLeave: () => void;
   /** Saves the pack (creating it from the empty layout first) before anything is sent. */
   ensure: () => Promise<void>; flush: () => Promise<void>;
   onShow: (id: string) => void; onCopy: (how: "copy" | "save") => void; onCopyLast: () => void; setError: (s: string) => void;
 }) {
   const [mine, setMine] = useState<Date | null>(null);
+  // Scheduled mode: a new time waits for Save.
+  const [moved, setMoved] = useState<Date | null>(null);
+  useEffect(() => setMoved(null), [held?.id]);
   const [sending, setSending] = useState(false);
   const whenMenu = useMenu();
   // The schedule popover opens from the same button as the time menu.
   const sched = { ...useMenu(), anchor: whenMenu.anchor };
   const more = useMenu();
-  const when = waiting ? (waiting.when ? new Date(waiting.when) : null) : mine;
+  const waiting = held?.kind === "waiting" ? held : null, scheduled = held?.kind === "scheduled" ? held : null;
+  const when = held ? (moved ?? (held.when ? new Date(held.when) : null)) : mine;
   const on = pack.apps.filter((a) => a.on);
-  const apps = waiting ? waiting.apps : on.map((a) => a.app);
+  const apps = held ? held.apps : on.map((a) => a.app);
   const sent = sentApps(posts, pack.videoExportId);
   const again = !waiting && on.length > 0 && on.every((a) => sent.has(a.app));
   const late = !!when && when.getTime() < Date.now() + 60_000;
@@ -473,6 +494,7 @@ function SendBar({ pack, project, posts, busy, waiting, empty, ensure, flush, on
     try { await fn(); } catch (e) { setError(clean(e)); } finally { setSending(false); }
   };
   const setWhen = (d: Date | null) => {
+    if (scheduled) return setMoved(d);
     if (!waiting) return setMine(d);
     void run(async () => { await window.nami.call("reviewEdit", { reviewId: waiting.id, when: d?.toISOString() ?? null }); });
   };
@@ -489,8 +511,14 @@ function SendBar({ pack, project, posts, busy, waiting, empty, ensure, flush, on
     if (out?.error) throw new Error(out.error);
   });
   const skip = () => run(async () => { await window.nami.call("reviewSkip", { reviewId: waiting!.id }); });
+  // Scheduled mode: the pack's text (and a new time) go to the service, one change per app.
+  const save = () => run(async () => {
+    await flush();
+    await window.nami.call("postEdit", { projectId: project.id, reviewId: scheduled!.id, when: moved?.toISOString() ?? null });
+    onLeave();
+  });
   return (
-    <div className={`post-sendbar ${waiting ? "waiting" : ""}`}>
+    <div className={`post-sendbar ${held ? held.kind : ""}`}>
       <span className="post-send-apps">{apps.map((a) => <AppIcon key={a} app={a} title={APP_RULES[a].label} />)}</span>
       <div className="post-menu-wrap" ref={more.anchor}>
         <button className="post-icon-button" aria-label="More" aria-haspopup="menu" aria-expanded={more.open} onClick={more.toggle}><More /></button>
@@ -500,11 +528,20 @@ function SendBar({ pack, project, posts, busy, waiting, empty, ensure, flush, on
           <button role="menuitem" onClick={() => { more.close(); onCopy("save"); }}>Save text file…</button>
           {waiting && <hr />}
           {waiting && <button role="menuitem" disabled={sending} onClick={() => { more.close(); void skip(); }}>Skip</button>}
+          {waiting && others.length > 0 && <hr />}
+          {waiting && [waiting, ...others].map((h) => (
+            <button key={h.id} role="menuitemradio" aria-checked={h.id === waiting.id} onClick={() => { more.close(); onPick(h.id); }}>
+              <span className="post-check">{h.id === waiting.id && <Check />}</span>{heldText(h)}
+            </button>
+          ))}
+          {scheduled && <hr />}
+          {scheduled && <button role="menuitem" disabled={sending} onClick={() => { more.close(); onUnschedule(); }}>Unschedule…</button>}
+          {scheduled && <button role="menuitem" disabled={sending} onClick={() => { more.close(); onLeave(); }}>Stop editing</button>}
         </Pop>
       </div>
       <div className="post-menu-wrap" ref={whenMenu.anchor}>
         <button className={`post-select ${late ? "warn" : ""}`} aria-haspopup="menu" aria-expanded={whenMenu.open} disabled={sending}
-          onClick={() => { sched.close(); whenMenu.toggle(); }}>
+          onClick={() => { if (scheduled) { whenMenu.close(); sched.setOpen(!sched.open); } else { sched.close(); whenMenu.toggle(); } }}>
           {when ? whenText(when.toISOString()) : "Now"}<Chev />
         </button>
         <Pop m={whenMenu} up right>
@@ -515,7 +552,11 @@ function SendBar({ pack, project, posts, busy, waiting, empty, ensure, flush, on
           <SchedulePopover start={when && !late ? when : defaultPostTime()} onSet={setWhen} onClose={sched.close} />
         </Pop>
       </div>
-      {waiting ? (
+      {scheduled ? (
+        <button className="post-button home-primary post-go" disabled={busy || sending || late} onClick={() => void save()}>
+          {sending ? "Saving…" : "Save"}
+        </button>
+      ) : waiting ? (
         <button className="post-button home-primary post-go" disabled={busy || sending || waiting.status !== "waiting" || !waiting.apps.length || late} onClick={() => void approve()}>
           {sending ? "Approving…" : "Approve"}
         </button>
@@ -571,8 +612,49 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const publishing = usePublishing(project.id);
   const [showing, setShowing] = useState<string | null>(null);
   const shown = publishing.reviews.find((r) => r.id === showing && r.requestedBy === "user");
-  // An agent's post for this video waiting for approval puts the send bar in waiting mode (the newest one).
-  const waiting = publishing.reviews.filter((r) => r.status === "waiting" || r.status === "stale").sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1) ?? null;
+  // An agent's post for this video waiting for approval puts the send bar in waiting mode: the one that goes first,
+  // the others one click away in ⋯. Edit on a scheduled post (Posts) puts it in scheduled mode instead.
+  const waitingList: Held[] = publishing.reviews.filter((r) => (r.status === "waiting" || r.status === "stale") && !r.change)
+    .sort((a, b) => (a.when ?? "").localeCompare(b.when ?? "") || a.createdAt.localeCompare(b.createdAt))
+    .map((r) => ({ kind: "waiting", id: r.id, apps: r.apps, when: r.when, status: r.status }));
+  const [pickedWaiting, setPickedWaiting] = useState<string | null>(null);
+  const [schedId, setSchedId] = useState<string | null>(null);
+  useEffect(() => {
+    setSchedId(takeScheduled(project.id));
+    const on = () => { const id = takeScheduled(project.id); if (id) setSchedId(id); };
+    window.addEventListener("namicut:scheduled", on);
+    return () => window.removeEventListener("namicut:scheduled", on);
+  }, [project.id]);
+  const schedPosts = schedId ? publishing.posts.filter((p) => p.reviewId === schedId && p.status === "scheduled") : [];
+  const scheduled: Held | null = schedPosts.length
+    ? { kind: "scheduled", id: schedId!, apps: PAGE_APPS.filter((x) => schedPosts.some((p) => p.app === x)), when: schedPosts[0].scheduledAt ?? null, status: "scheduled", service: schedPosts[0].senderName }
+    : null;
+  const waiting = waitingList.find((h) => h.id === pickedWaiting) ?? waitingList[0] ?? null;
+  const held = scheduled ?? waiting;
+  const [redo, setRedo] = useState<{ apps: PageApp[]; video?: string; app?: { app: PageApp; on: boolean } } | null>(null);
+  const [unscheduling, setUnscheduling] = useState(false);
+  const heldSwitch = (app: PageApp, on: boolean) => {
+    if (!held) return;
+    const apps = on ? [...held.apps, app] : held.apps.filter((x) => x !== app);
+    if (held.kind === "scheduled") return setRedo({ apps, app: { app, on } });
+    if (!apps.length) return doc.setError("Keep at least one app, or Skip the post");
+    // Waiting mode: the switch changes the waiting post and the pack.
+    void act(async () => {
+      if (pack?.apps.find((a) => a.app === app)?.on !== on) { edit([{ op: "app.set", app, on }]); await doc.flush(); }
+      await window.nami.call("reviewEdit", { reviewId: held.id, apps });
+    });
+  };
+  // Unschedule, then schedule again with the new apps or video, at the same time.
+  const reschedule = async () => {
+    if (!scheduled || !redo) return;
+    await window.nami.call("postCancel", { projectId: project.id, reviewId: scheduled.id });
+    if (redo.app) edit([{ op: "app.set", app: redo.app.app, on: redo.app.on }]);
+    if (redo.video) edit([{ op: "video", exportId: redo.video }]);
+    await ensure();
+    await window.nami.call("postSend", { projectId: project.id, when: scheduled.when, apps: redo.apps, again: false });
+    setRedo(null);
+    setSchedId(null);
+  };
   const vertical = shape.height > shape.width;
   const copyText = (how: "copy" | "save") => {
     if (!pack) return;
@@ -599,7 +681,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
         <div className="post-left">
           <Stage src={video ? previewURL(video) : null} width={shape.width} height={shape.height} />
           <ExportRow choices={choices} chosen={chosen} busy={busy} canExport={project.clips.length > 0}
-            onPick={(id) => (empty ? setLooking(id) : doc.edit([{ op: "video", exportId: id }]))}
+            onPick={(id) => (scheduled && id !== saved?.videoExportId ? setRedo({ apps: scheduled.apps, video: id }) : empty ? setLooking(id) : doc.edit([{ op: "video", exportId: id }]))}
             onExport={onExport} onMarkFinal={onMarkFinal} onDelete={deleteExport} act={act} />
           {pack && (
             <Covers pack={pack} projectId={project.id} tile={coverTile(shape.width, shape.height)} video={video} videoSrc={video ? previewURL(video) : null}
@@ -610,16 +692,26 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           {pack && (
             <>
               <Titles pack={pack} edit={edit} />
-              <Posts key={project.id} pack={pack} channels={channels} posts={publishing.posts} edit={edit} />
+              <Posts key={project.id} pack={pack} channels={channels} posts={publishing.posts} edit={edit} held={held} onHeldSwitch={heldSwitch} />
               <Notes pack={pack} edit={edit} projectId={project.id} setError={doc.setError} />
             </>
           )}
         </div>
         {pack && (
-          <SendBar pack={pack} project={project} posts={publishing.posts} busy={busy} waiting={waiting} empty={empty}
+          <SendBar pack={pack} project={project} posts={publishing.posts} busy={busy} empty={empty}
+            held={held} others={held?.kind === "waiting" ? waitingList.filter((h) => h.id !== held.id) : []} onPick={setPickedWaiting}
+            onUnschedule={() => setUnscheduling(true)} onLeave={() => setSchedId(null)}
             ensure={ensure} flush={doc.flush} onShow={setShowing} onCopy={copyText} onCopyLast={copyLast} setError={doc.setError} />
         )}
       </div>
+      {redo && scheduled && (
+        <RescheduleDialog service={scheduled.service ?? "The service"} from={scheduled.apps} to={redo.apps} when={scheduled.when} video={!!redo.video}
+          onClose={() => setRedo(null)} onConfirm={() => act(reschedule)} />
+      )}
+      {unscheduling && scheduled && (
+        <UnscheduleDialog service={scheduled.service ?? "The service"} apps={scheduled.apps} onClose={() => setUnscheduling(false)}
+          onConfirm={() => act(async () => { await window.nami.call("postCancel", { projectId: project.id, reviewId: scheduled.id }); setUnscheduling(false); setSchedId(null); })} />
+      )}
       {shown && <PostResultDialog review={shown} posts={publishing.posts} vertical={vertical} setError={doc.setError} onClose={() => setShowing(null)} />}
     </section>
   );

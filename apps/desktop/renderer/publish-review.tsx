@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { PageApp } from "../../../packages/project-core/page";
 import { APP_RULES, appName } from "../../../packages/project-core/publish-pack";
 import { type Post, type ReviewPayload } from "../../../packages/project-core/posts";
+import type { Change } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
 import { Layer } from "./layer";
 
@@ -13,6 +14,7 @@ export type ReviewView = {
   apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
   packVersion: number; exportId: string; payload: ReviewPayload;
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;
+  change?: Change;
 };
 
 /** Posts and reviews for one project, kept live from main-process events. */
@@ -54,6 +56,7 @@ export function sentBadge(posts: Post[], exportId: string | null, app: PageApp):
     ? <button className="pack-badge ok" onClick={(e) => { e.stopPropagation(); openLink(p.url!); }}>Posted ↗</button>
     : <span className="pack-badge ok">Posted</span>;
   if (p.status === "failed") return <span className="pack-badge bad" title={p.error}>Failed</span>;
+  if (p.status === "cancelled") return null;
   if (p.status === "scheduled") return <span className="pack-badge warn">{p.scheduledAt ? whenText(p.scheduledAt) : "Scheduled"}</span>;
   return <span className="pack-badge">{p.status === "sending" ? "Sending…" : "Sent"}</span>;
 }
@@ -124,7 +127,7 @@ export function PostResultDialog({ review, posts, vertical, onClose, setError }:
                       </span>
                     )
                   ) : rec ? (
-                    <span className={`pack-badge ${rec.status === "live" ? "ok" : rec.status === "failed" ? "bad" : rec.status === "scheduled" ? "warn" : ""}`}>{rec.status === "live" ? "Live" : rec.status === "scheduled" ? "Scheduled" : rec.status === "failed" ? "Failed" : rec.status === "unknown" ? "Unknown" : rec.status === "sending" ? "Sending…" : "Sent"}</span>
+                    <span className={`pack-badge ${rec.status === "live" ? "ok" : rec.status === "failed" ? "bad" : rec.status === "scheduled" ? "warn" : ""}`}>{rec.status === "live" ? "Live" : rec.status === "scheduled" ? "Scheduled" : rec.status === "failed" ? "Failed" : rec.status === "unknown" ? "Unknown" : rec.status === "sending" ? "Sending…" : rec.status === "cancelled" ? "Unscheduled" : "Sent"}</span>
                   ) : null}
                 </span>
               </div>

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { APP_RULES } from "../../../packages/project-core/publish-pack";
-import { addDays, groupItems, itemDate, monthDays, sameDay, weekStart, type PostItem } from "../../../packages/project-core/post-queue";
+import { addDays, groupItems, itemDate, monthDays, moveToDay, sameDay, weekStart, type PostItem } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
 import { HomePicture } from "./home-picture";
 import { Player } from "./post-player";
 import { whenText, type ReviewView } from "./publish-review";
+import { UnscheduleDialog, editScheduled } from "./post-manage-ui";
 import "./posts-page.css";
 
 type View = "list" | "week" | "month";
@@ -36,14 +37,21 @@ const Chev = ({ left }: { left?: boolean }) => (
 const Clock = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
 );
-const timeText = (x: PostItem) => (x.when ? whenText(x.when) : "On approval");
+const timeText = (x: PostItem) => x.change
+  ? (x.change.action === "cancel" ? "Unschedule" : `${x.change.from ? whenText(x.change.from) : "?"} → ${x.change.to ? whenText(x.change.to) : "?"}`)
+  : x.when ? whenText(x.when) : "On approval";
+/** The list row's narrow time column: a change shows only where it goes. */
+const rowTime = (x: PostItem) => x.change?.action === "move" && x.change.to ? `→ ${whenText(x.change.to)}`
+  : x.change?.action === "edit" ? "Edit" : timeText(x);
+/** A chip that can be dragged to another day: a send waiting for approval, or a scheduled one its service can move. */
+const movable = (x: PostItem) => (x.state === "waiting" && !x.change) || !!x.manage?.move;
 const appsLabel = (x: PostItem) => x.apps.map((a) => APP_RULES[a].label).join(", ");
 
 /** A post on the calendar: state dot, tiny picture, short title, up to 3 app icons then +N. */
-function Chip({ x, style, onPointerDown }: { x: PostItem; style?: React.CSSProperties; onPointerDown: (e: React.PointerEvent<HTMLElement>, x: PostItem) => void }) {
+function Chip({ x, style, busy, onPointerDown }: { x: PostItem; style?: React.CSSProperties; busy?: boolean; onPointerDown: (e: React.PointerEvent<HTMLElement>, x: PostItem) => void }) {
   const [pic, setPic] = useState(true);
   return (
-    <div className={`posts-chip ${x.state} ${x.state === "waiting" ? "movable" : ""}`} style={style} data-post={x.id} role="button" tabIndex={0}
+    <div className={`posts-chip ${x.state} ${movable(x) && !busy ? "movable" : ""} ${busy ? "busy" : ""}`} style={style} data-post={x.id} role="button" tabIndex={0} aria-busy={busy || undefined}
       aria-label={`${x.projectName}, ${appsLabel(x)}, ${timeText(x)}`} title={`${x.projectName} · ${timeText(x)}`}
       onPointerDown={(e) => onPointerDown(e, x)}>
       <i className={`posts-dot ${x.state}`} />
@@ -65,7 +73,7 @@ function useChipDrag(open: (x: PostItem) => void, move: (x: PostItem, day: Date)
     const r = el.getBoundingClientRect();
     const onMove = (ev: PointerEvent) => {
       const d = drag.current;
-      if (!d || d.x.state !== "waiting") return;
+      if (!d || !movable(d.x)) return;
       if (!d.ghost) {
         if (Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < 5) return;
         d.ghost = el.cloneNode(true) as HTMLElement;
@@ -99,7 +107,7 @@ function useChipDrag(open: (x: PostItem) => void, move: (x: PostItem, day: Date)
   };
 }
 
-function Month({ items, month, onChip }: { items: PostItem[]; month: Date; onChip: (e: React.PointerEvent<HTMLElement>, x: PostItem) => void }) {
+function Month({ items, month, busy, onChip }: { items: PostItem[]; month: Date; busy: Set<string>; onChip: (e: React.PointerEvent<HTMLElement>, x: PostItem) => void }) {
   const days = monthDays(month.getFullYear(), month.getMonth()), today = new Date(), last = days.length - 7;
   return (
     <div className="posts-month">
@@ -108,14 +116,14 @@ function Month({ items, month, onChip }: { items: PostItem[]; month: Date; onChi
         <div key={d.toISOString()} data-day={d.toISOString()}
           className={`posts-day ${d.getMonth() !== month.getMonth() ? "out" : ""} ${sameDay(d, today) ? "today" : ""} ${i >= last ? "last-row" : ""}`}>
           <span className="posts-day-n">{d.getDate()}</span>
-          {items.filter((x) => sameDay(itemDate(x), d)).sort((a, b) => +itemDate(a) - +itemDate(b)).map((x) => <Chip key={x.id} x={x} onPointerDown={onChip} />)}
+          {items.filter((x) => sameDay(itemDate(x), d)).sort((a, b) => +itemDate(a) - +itemDate(b)).map((x) => <Chip key={x.id} x={x} busy={busy.has(x.id)} onPointerDown={onChip} />)}
         </div>
       ))}
     </div>
   );
 }
 
-function Week({ items, start, onChip }: { items: PostItem[]; start: Date; onChip: (e: React.PointerEvent<HTMLElement>, x: PostItem) => void }) {
+function Week({ items, start, busy, onChip }: { items: PostItem[]; start: Date; busy: Set<string>; onChip: (e: React.PointerEvent<HTMLElement>, x: PostItem) => void }) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i)), today = new Date();
   const top = (d: Date) => Math.min(Math.max((d.getHours() + d.getMinutes() / 60 - H0) * RH, 0), (H1 - H0) * RH - 26) + 2;
   return (
@@ -128,7 +136,7 @@ function Week({ items, start, onChip }: { items: PostItem[]; start: Date; onChip
       {days.map((d) => (
         <div key={d.toISOString()} className="posts-wcol" data-day={d.toISOString()} style={{ height: (H1 - H0) * RH }}>
           {Array.from({ length: H1 - H0 }, (_, h) => <i key={h} className="posts-hl" style={{ top: h * RH }} />)}
-          {items.filter((x) => sameDay(itemDate(x), d)).map((x) => <Chip key={x.id} x={x} style={{ top: top(itemDate(x)) }} onPointerDown={onChip} />)}
+          {items.filter((x) => sameDay(itemDate(x), d)).map((x) => <Chip key={x.id} x={x} busy={busy.has(x.id)} style={{ top: top(itemDate(x)) }} onPointerDown={onChip} />)}
         </div>
       ))}
     </div>
@@ -143,9 +151,9 @@ function List({ items, busy, onOpen, onApprove }: { items: PostItem[]; busy: boo
       {list.map((x) => (
         <div className="posts-row" key={x.id} data-post={x.id}>
           <span className="posts-row-pic"><HomePicture id={x.projectId} has version={x.picture} /></span>
-          <span className="posts-row-title"><span>{x.projectName}</span>{x.byHand && <span className="posts-tag">By hand</span>}</span>
+          <span className="posts-row-title"><span>{x.projectName}</span>{x.byHand && <span className="posts-tag">By hand</span>}{x.change && <span className="posts-tag">Change</span>}</span>
           <span className="posts-row-apps">{x.apps.map((a) => <AppIcon key={a} app={a} title={APP_RULES[a].label} />)}</span>
-          <span className="posts-row-time">{timeText(x)}</span>
+          <span className="posts-row-time" title={timeText(x)}>{rowTime(x)}</span>
           <span className="posts-row-acts">
             <button disabled={busy} onClick={() => onOpen(x)}>Open</button>
             {x.state === "waiting" && <button className="home-primary" disabled={busy || x.stale} onClick={() => onApprove(x)}>Approve</button>}
@@ -159,14 +167,15 @@ function List({ items, busy, onOpen, onApprove }: { items: PostItem[]; busy: boo
       {section("To approve", g.waiting)}
       {section("Scheduled", g.scheduled)}
       {section("Posted", g.posted)}
+      {section("Unscheduled", g.cancelled)}
     </div>
   );
 }
 
 /** Review sheet: what goes out (video, cover, title, captions per app, time), with Skip · Edit · Approve while it waits. */
-function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove }: {
+function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove, onUnschedule }: {
   item: PostItem; review: ReviewView | null; busy: boolean;
-  onClose: () => void; onSkip: () => void; onEdit: () => void; onApprove: () => void;
+  onClose: () => void; onSkip: () => void; onEdit: () => void; onApprove: () => void; onUnschedule: () => void;
 }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -197,18 +206,19 @@ function ReviewSheet({ item, review, busy, onClose, onSkip, onEdit, onApprove }:
           <div className="posts-sheet-info">
             {p?.cover && <div className="posts-sheet-block"><h3>Cover</h3><img className="posts-sheet-cover" src={`nami-media://queue/${encodeURIComponent(review!.id)}/cover`} alt="" /></div>}
             {title && <div className="posts-sheet-block"><h3>Title</h3><p className="posts-sheet-title">{title}</p></div>}
-            <div className="posts-sheet-block">
+            {(!p || p.posts.length > 0) && <div className="posts-sheet-block">
               <h3>Captions</h3>
               {(p?.posts ?? item.apps.map((app) => ({ app, text: APP_RULES[app].label }))).map((x) => (
                 <div className="posts-cap" key={x.app}><AppIcon app={x.app} title={APP_RULES[x.app].label} /><span>{x.text}</span></div>
               ))}
-            </div>
+            </div>}
             <div className="posts-sheet-block"><h3>Time</h3><span className="posts-sheet-when"><Clock />{timeText(item)}</span></div>
           </div>
         </div>
         <footer>
           {waiting && <button disabled={busy} onClick={onSkip}>Skip</button>}
-          <button disabled={busy} onClick={onEdit}>Edit</button>
+          {item.manage?.cancel && <button disabled={busy} onClick={onUnschedule}>Unschedule</button>}
+          {!item.change && (!item.manage || item.manage.edit) && <button disabled={busy} onClick={onEdit}>Edit</button>}
           {waiting && <button className="home-primary" disabled={busy || item.stale} onClick={onApprove}>Approve</button>}
         </footer>
       </div>
@@ -233,13 +243,22 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
   const [view, setView] = useState<View>(() => (["list", "week", "month"].includes(localStorage.getItem("postsView") || "") ? localStorage.getItem("postsView") as View : "list"));
   const [anchor, setAnchor] = useState(() => new Date());
   const [review, setReview] = useState<ReviewView | null>(null);
+  // Scheduled chips dropped on another day, waiting for the service to confirm: shown there, busy.
+  const [moving, setMoving] = useState<Map<string, string>>(new Map());
+  const [unscheduling, setUnscheduling] = useState<PostItem | null>(null);
   const busy = appBusy || working;
   useEffect(() => {
     let on = true;
     const load = () => void window.nami.call("postsAll").then((v: PostItem[]) => on && setItems(v)).catch((e) => on && setError(clean(e)));
     load();
     const off = live(load);
-    return () => { on = false; off(); };
+    // What the services say about NamiCut's scheduled posts: on opening, then every 10 minutes while Posts is open.
+    // A failed sync changes nothing and shows its reason once.
+    let told = false;
+    const sync = () => void window.nami.call("postsSync").then((r: { error?: string }) => { if (on && r?.error && !told) { told = true; setError(r.error); } }).catch(() => {});
+    sync();
+    const timer = setInterval(sync, 10 * 60_000);
+    return () => { on = false; off(); clearInterval(timer); };
   }, []);
   const item = items.find((x) => x.id === shown) ?? null;
   useEffect(() => {
@@ -256,7 +275,17 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
   });
   const pick = (v: View) => { setView(v); localStorage.setItem("postsView", v); };
   const open = (x: PostItem) => setShown(x.id);
-  const onChip = useChipDrag(open, (x, day) => void act(() => window.nami.call("reviewMove", { reviewId: x.id, day: day.toISOString() })));
+  const moveScheduled = async (x: PostItem, day: Date) => {
+    const to = moveToDay(x.when!, day);
+    setMoving((m) => new Map(m).set(x.id, to));
+    setError("");
+    try { await window.nami.call("postMove", { projectId: x.projectId, reviewId: x.id, day: day.toISOString() }); }
+    catch (e) { setError(clean(e)); }
+    finally { setMoving((m) => { const n = new Map(m); n.delete(x.id); return n; }); }
+  };
+  const onChip = useChipDrag(open, (x, day) => x.state === "scheduled" ? void moveScheduled(x, day) : void act(() => window.nami.call("reviewMove", { reviewId: x.id, day: day.toISOString() })));
+  const shownItems = items.filter((x) => x.state !== "cancelled").map((x) => (moving.has(x.id) ? { ...x, when: moving.get(x.id)! } : x));
+  const busyIds = new Set(moving.keys());
   const waiting = items.filter((x) => x.state === "waiting" && !x.stale);
   const week = weekStart(anchor), month = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
   const step = (n: number) => setAnchor(view === "month" ? new Date(month.getFullYear(), month.getMonth() + n, 1) : addDays(week, 7 * n));
@@ -283,16 +312,22 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
         </div>
       )}
       {view === "list" ? <List items={items} busy={busy} onOpen={open} onApprove={(x) => void approve([x])} />
-        : view === "week" ? <Week items={items} start={week} onChip={onChip} />
-        : <Month items={items} month={month} onChip={onChip} />}
+        : view === "week" ? <Week items={shownItems} start={week} busy={busyIds} onChip={onChip} />
+        : <Month items={shownItems} month={month} busy={busyIds} onChip={onChip} />}
       {item && (
         <ReviewSheet item={item} review={review?.id === item.id ? review : null} busy={busy} onClose={() => setShown(null)}
           onSkip={() => void act(async () => { await window.nami.call("reviewSkip", { reviewId: item.id }); setShown(null); })}
-          onEdit={() => { setShown(null); void act(() => edit(item.projectId)); }}
+          onEdit={() => { setShown(null); if (item.manage?.edit) editScheduled(item.projectId, item.id); void act(() => edit(item.projectId)); }}
+          onUnschedule={() => setUnscheduling(item)}
           onApprove={() => void act(async () => {
             const out = await window.nami.call("reviewApprove", { items: [{ reviewId: item.id, packVersion: review?.packVersion ?? item.packVersion }] });
             if (out?.approved) setShown(null);
           })} />
+      )}
+      {unscheduling && (
+        <UnscheduleDialog service={review?.id === unscheduling.id && review.senderName ? review.senderName : unscheduling.service ?? "The service"} apps={unscheduling.apps}
+          onClose={() => setUnscheduling(null)}
+          onConfirm={() => act(async () => { await window.nami.call("postCancel", { projectId: unscheduling.projectId, reviewId: unscheduling.id }); setUnscheduling(null); setShown(null); })} />
       )}
     </main>
   );

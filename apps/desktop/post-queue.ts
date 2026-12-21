@@ -7,6 +7,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PageApp } from "../../packages/project-core/page";
 import type { ReviewPayload, SenderKindAll } from "../../packages/project-core/posts";
+import type { Change } from "../../packages/project-core/post-queue";
 
 export type Review = {
   id: string; projectId: string; directory: string; projectName: string;
@@ -17,6 +18,8 @@ export type Review = {
   packVersion: number; exportId: string; payload: ReviewPayload; videoPath: string; coverPath: string | null;
   /** waiting → approved, or skipped (nothing posted). stale = it can't go out as it is (its video or apps changed). */
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;
+  /** An agent's change to a scheduled send (move, edit or unschedule), not a send of its own. */
+  change?: Change;
 };
 /** What the screen gets: everything but absolute paths. */
 export const reviewView = ({ directory: _d, videoPath: _v, coverPath: _c, ...r }: Review) => r;

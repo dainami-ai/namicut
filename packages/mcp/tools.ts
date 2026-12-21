@@ -225,6 +225,7 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_publish_review_status: "publishReviewStatus",
   editor_post_record: "postRecord",
   editor_posts: "posts",
+  editor_post_manage: "postManage",
   editor_source_frames: "sourceFrames",
   editor_source_search: "sourceSearch",
   editor_first_cut: "firstCut",
@@ -236,7 +237,7 @@ export const TOOL_METHODS: Record<string, string> = {
 export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
-  "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts",
+  "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
   "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
   "agentPreview",
 ]);
@@ -405,8 +406,13 @@ export const TOOLS = [
   },
   {
     name: "editor_posts",
-    description: "List this video's post records (what was sent where and how it went) and any posts that are waiting in the queue or approved for you to post.",
+    description: "List this video's post records (what was sent where and how it went) and any posts that are waiting in the queue or approved for you to post. Each record says canMove / canEdit / canCancel: whether its connection (Blotato, Upload-Post) can still change it with editor_post_manage.",
     inputSchema: schema({ projectId }),
+  },
+  {
+    name: "editor_post_manage",
+    description: "Change a post that Blotato or Upload-Post already scheduled: action move (when: new ISO time), edit (sends the pack's current text for its apps; when optional) or cancel (unschedule; the apps can be posted again). Give reviewId or postId from editor_posts, and check its canMove / canEdit / canCancel first. With Ask before posting on, the change waits in the user's Posts queue (status waiting) until they approve it; with it off it is done at once (status done). Webhook, own-API, by-hand and agent posts can't be changed here. A yes typed in chat is not an approval.",
+    inputSchema: schema({ projectId, reviewId: string, postId: string, action: { enum: ["move", "edit", "cancel"] }, when: string }, ["action"]),
   },
   {
     name: "editor_show",

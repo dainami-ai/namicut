@@ -7,8 +7,13 @@ import { APP_RULES, type Pack } from "./publish-pack";
 
 export type SenderKindAll = "agent" | "manual" | "custom" | "webhook" | "upload-post" | "blotato";
 export const SENDER_KINDS: SenderKindAll[] = ["agent", "manual", "custom", "webhook", "upload-post", "blotato"];
-export const POST_STATUSES = ["sending", "scheduled", "live", "failed", "sent", "unknown"] as const;
+export const POST_STATUSES = ["sending", "scheduled", "live", "failed", "sent", "unknown", "cancelled"] as const;
 export type PostStatus = (typeof POST_STATUSES)[number];
+/**
+ * Statuses older NamiCut versions know. Anything newer is stored in a form they read: a cancelled post is written as
+ * failed + `cancelled: true` (an older version shows it as failed with its reason, which also unlocks the app there).
+ */
+const STORED_STATUSES: readonly string[] = ["sending", "scheduled", "live", "failed", "sent", "unknown"];
 export type Post = {
   id: string;
   app: PageApp;
@@ -24,10 +29,14 @@ export type Post = {
   status: PostStatus;
   scheduledAt?: string;
   externalId?: string;
+  /** Blotato: the schedule's own id (sch_…), which differs from the submission id in externalId. */
+  scheduleId?: string;
   url?: string;
   error?: string;
   createdAt: string;
   updatedAt: string;
+  /** A status from a newer NamiCut, kept as it was so saving this file never loses it (shown as unknown here). */
+  storedStatus?: string;
 };
 export type PostsFile = { schemaVersion: 1; posts: Post[] };
 
@@ -51,7 +60,7 @@ export function sentApps(posts: Post[], exportId: string | null): Map<PageApp, P
   const latest = new Map<PageApp, Post>();
   if (!exportId) return latest;
   for (const p of [...posts].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) if (p.exportId === exportId) latest.set(p.app, p);
-  return new Map([...latest].filter(([, p]) => p.status !== "failed"));
+  return new Map([...latest].filter(([, p]) => p.status !== "failed" && p.status !== "cancelled"));
 }
 /** The newest record for each app, for the Posted card. */
 export function latestByApp(posts: Post[]): Post[] {
@@ -89,8 +98,23 @@ export function buildPayload(pack: Pack, opts: {
 
 export function validPost(p: any): Post {
   if (!p || !ID.test(p.id) || !PAGE_APPS.includes(p.app) || !ID.test(p.reviewId) || !ID.test(p.exportId)) throw new Error("Invalid post record");
-  if (!POST_STATUSES.includes(p.status) || !SENDER_KINDS.includes(p.senderKind) || !["user", "agent"].includes(p.by)) throw new Error("Invalid post record");
+  if (typeof p.status !== "string" || !SENDER_KINDS.includes(p.senderKind) || !["user", "agent"].includes(p.by)) throw new Error("Invalid post record");
   return p;
 }
-export type RecordInput = { app: PageApp; status: PostStatus; externalId?: string; url?: string; error?: string; scheduledAt?: string };
+/** A record as read from posts.nami.json: cancelled comes back from its stored form; a status from a newer version reads as unknown. */
+export function readPost(raw: any): Post {
+  const p = validPost({ ...raw });
+  const { cancelled, ...rest } = p as Post & { cancelled?: boolean };
+  if (cancelled === true && rest.status === "failed") return { ...rest, status: "cancelled" };
+  if (!POST_STATUSES.includes(rest.status)) return { ...rest, status: "unknown", storedStatus: String(rest.status) };
+  return rest;
+}
+/** A record as written to posts.nami.json, in a form every NamiCut version reads. */
+export function storedPost(p: Post): Record<string, unknown> {
+  const { storedStatus, ...rest } = p;
+  if (rest.status === "cancelled") return { ...rest, status: "failed", cancelled: true, error: rest.error || "Unscheduled in NamiCut." };
+  if (storedStatus && rest.status === "unknown") return { ...rest, status: storedStatus };
+  return STORED_STATUSES.includes(rest.status) ? rest : { ...rest, status: "unknown" };
+}
+export type RecordInput = { app: PageApp; status: PostStatus; externalId?: string; scheduleId?: string; url?: string; error?: string; scheduledAt?: string };
 export type ReviewRef = { id: string; packVersion: number; exportId: string; apps: PageApp[]; again: boolean; senderKind: SenderKindAll; senderName?: string; senderId?: string; by: "user" | "agent"; agent?: string };

@@ -17,6 +17,7 @@ import "./home-calm.test";
 import "./stages-board.test";
 import "./posting.test";
 import "./post-queue.test";
+import "./post-manage.test";
 import "./lane-order.test";
 import "./compositor-alpha.test";
 

@@ -41,6 +41,8 @@ import { addCover, isEmptyPack, APP_RULES, type Pack } from "../../packages/proj
 import { SenderStore, deliver, checkStatus, isProvider, type Sender, type SendResult } from "./publishing";
 import { PostingStore } from "./posting";
 import { PostQueue, reviewView, type Review } from "./post-queue";
+import { postManager } from "./post-manage-service";
+import { manageOf } from "./provider-manage";
 import { postItems, moveToDay } from "../../packages/project-core/post-queue";
 import { channelList, sendGroups, setChannel } from "../../packages/project-core/posting";
 import { deliverProvider, pollProvider, nextCheck, previewRequest as providerPreview } from "./providers";
@@ -1029,7 +1031,7 @@ async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]
   const frozen = await freeze(directory, s.project.name, { id, sender: o.sender, apps: o.apps, when, again: o.again });
   // An agent asking again for the same apps of this video replaces its earlier waiting send (never two of the same post).
   if (o.requestedBy === "agent")
-    for (const r of queue.waiting()) if (r.projectId === projectId && r.apps.some((x) => frozen.apps.includes(x))) { r.status = "skipped"; reviewChanged(r); }
+    for (const r of queue.waiting()) if (!r.change && r.projectId === projectId && r.apps.some((x) => frozen.apps.includes(x))) { r.status = "skipped"; reviewChanged(r); }
   const r: Review = {
     id, projectId, directory, projectName: s.project.name, senderKind: o.senderKind, by: o.senderKind === "agent" ? "agent" : "user",
     ...(o.sender ? { senderId: o.sender.id, senderName: o.sender.name } : {}),
@@ -1043,6 +1045,14 @@ async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]
 /** A waiting send follows the pack: after an edit it shows (and posts) the new version. One that can't go out as it is turns stale. */
 async function followPack(projectId: string) {
   for (const r of queue.waiting().filter((x) => x.projectId === projectId)) {
+    // An agent's change: only an edit follows the pack (it sends the pack's text); a move or unschedule has nothing to follow.
+    if (r.change) {
+      if (r.change.action !== "edit") continue;
+      try { Object.assign(r, await manager.payloadFor(r.directory, r.projectName, r.id, r.apps, r.change.to ?? r.change.from ?? new Date(Date.now() + 3600e3).toISOString()), { status: "waiting" }); }
+      catch { r.status = "stale"; }
+      reviewChanged(r);
+      continue;
+    }
     try {
       const sender = r.senderId ? await senders.get(r.senderId) : undefined;
       const f = await freeze(r.directory, r.projectName, { id: r.id, sender, apps: r.apps, when: r.when, again: r.again });
@@ -1059,7 +1069,7 @@ async function followPack(projectId: string) {
 const pickedCover = (p: Pack | null | undefined) => p?.covers.find((c) => c.picked)?.path ?? "";
 async function followSwitches(projectId: string, before: Pack, after: Pack) {
   const on = (p: Pack, app: PageApp) => !!p.apps.find((a) => a.app === app)?.on;
-  for (const r of queue.waiting().filter((x) => x.projectId === projectId)) {
+  for (const r of queue.waiting().filter((x) => x.projectId === projectId && !x.change)) {
     const sender = r.senderId ? await senders.get(r.senderId).catch(() => undefined) : undefined;
     let apps = r.apps.filter((x) => after.apps.some((a) => a.app === x) && !(on(before, x) && !on(after, x)));
     for (const a of after.apps)
@@ -1082,16 +1092,27 @@ async function approveReview(r: Review, seen?: number) {
   if (r.status !== "waiting") throw new Error(r.status === "stale" ? "This post can't go out as it is: its video or apps changed. Edit it, or Skip." : `This post is ${r.status}`);
   if (seen !== undefined && seen !== r.packVersion) throw new Error("This post changed since you looked at it. Look again.");
   // A schedule can't be approved once its time has passed: the sender would post at a different time.
-  if (r.when && Date.parse(r.when) < Date.now() + 60_000) throw new Error("Its time has passed. Drag it to a new day, or Skip.");
+  if (!r.change && r.when && Date.parse(r.when) < Date.now() + 60_000) throw new Error("Its time has passed. Drag it to a new day, or Skip.");
   // A second click while this one is still checking must not approve (and send) again.
   if (approving.has(r.id)) throw new Error("Already approving");
   approving.add(r.id);
   try {
-    const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
-    if (r.status !== "waiting") throw new Error(`This post is ${r.status}`);
-    if (pack.version !== r.packVersion) { void followPack(r.projectId); throw new Error("This post changed since you looked at it. Look again."); }
+    // An edit (a send, or an agent's text change) goes out as the pack is: it must be the version the person saw.
+    if (!r.change || r.change.action === "edit") {
+      const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
+      if (r.status !== "waiting") throw new Error(`This post is ${r.status}`);
+      if (pack.version !== r.packVersion) { void followPack(r.projectId); throw new Error("This post changed since you looked at it. Look again."); }
+    }
+    // An agent's change to a scheduled post: approving runs it at the service. A refusal leaves it waiting, with the reason.
+    if (r.change) await manager.run(r.directory, r.projectId, r.projectName, r.change.target, r.change.action, r.change.to);
   } finally {
     approving.delete(r.id);
+  }
+  if (r.change) {
+    r.status = "approved";
+    r.approvedAt = new Date().toISOString();
+    reviewChanged(r);
+    return r;
   }
   r.status = "approved";
   r.approvedAt = new Date().toISOString();
@@ -1152,17 +1173,17 @@ async function postsAll(s: ProjectStore) {
   const rows = (await s.list()).filter((row: any) => !row.draft && !row.unavailable);
   const projects = await Promise.all(rows.map(async (row: any) => ({ id: row.id, name: row.name, picture: row.picture, posts: await readPosts(row.directory).then((f) => f.posts).catch(() => []) })));
   const known = new Set(rows.map((row: any) => row.id));
-  return postItems(projects, [...queue.reviews.values()].filter((r) => known.has(r.projectId)));
+  return postItems(projects, [...queue.reviews.values()].filter((r) => known.has(r.projectId)), Date.now(), manageOf);
 }
 /**
  * Post in the Post tab: pressing Post is the approval. Each switched-on app goes through the connection its channel names
  * in Settings → Posting, or by hand when none does. Everything is checked before anything is sent.
  */
-async function postFromApp(s: ProjectStore, when: string | null, again: boolean) {
+async function postFromApp(s: ProjectStore, when: string | null, again: boolean, only?: PageApp[]) {
   if (!s.project) throw new Error("Open a project first");
   const { pack } = await readPack(s.directory, (await readPage(s.directory)).madeFor);
   const locked = sentApps((await readPosts(s.directory)).posts, pack.videoExportId);
-  const apps = pack.apps.filter((x) => x.on && (again || !locked.has(x.app))).map((x) => x.app);
+  const apps = pack.apps.filter((x) => x.on && (again || !locked.has(x.app)) && (!only || only.includes(x.app))).map((x) => x.app);
   buildPayload(pack, { reviewId: "check", project: s.project.name, when, apps, videoFile: "check" });
   const list = await channels();
   const out: Review[] = [];
@@ -1183,6 +1204,33 @@ const senders = new SenderStore(app.getPath("userData"), {
 });
 /** Settings → Posting: "Ask before posting" and which connection sends each app. */
 const posting = new PostingStore(app.getPath("userData"));
+/** Move, edit, unschedule and sync posts Blotato or Upload-Post already scheduled. */
+const manager = postManager({
+  senders, emit,
+  payloadFor: async (directory, projectName, reviewId, apps, when) => {
+    const { pack } = await readPack(directory, (await readPage(directory)).madeFor);
+    if (!pack.videoExportId) throw new Error("Pick the pack's video on the Post tab first");
+    return { payload: buildPayload(pack, { reviewId, project: projectName, when, apps, videoFile: path.basename(await resolveExportPath(directory, pack.videoExportId)) }), packVersion: pack.version };
+  },
+  sentText: (reviewId, app) => queue.reviews.get(reviewId)?.payload.posts.find((x) => x.app === app)?.text,
+  updated: (reviewId, c) => {
+    const r = queue.reviews.get(reviewId);
+    if (!r) return;
+    if (c.when) { r.when = c.when; r.payload = { ...r.payload, when: c.when }; }
+    if (c.payload) r.payload = { ...c.payload, when: r.when };
+    if (c.packVersion !== undefined) r.packVersion = c.packVersion;
+    reviewChanged(r);
+  },
+});
+/** Workspace projects for a sync: every listed, available project. */
+const workspaceProjects = async (s: ProjectStore) => (await s.list()).filter((row: any) => !row.draft && !row.unavailable).map((row: any) => ({ id: row.id as string, directory: row.directory as string, name: row.name as string }));
+async function projectById(s: ProjectStore, projectId: unknown) {
+  const p = (await workspaceProjects(s)).find((x) => x.id === projectId);
+  if (!p) throw new Error("Project not found");
+  return p;
+}
+/** After a person's action: tell the screen, then sync that connection's list in the background. */
+const resync = (s: ProjectStore) => void workspaceProjects(s).then((list) => manager.sync(list)).catch(() => {});
 const channels = async () => channelList(await senders.list(), (await posting.read()).channels);
 /** After the user approves a review for Your own API or Webhook, NamiCut sends it, once, and records each app. */
 async function deliverReview(r: Review) {
@@ -1209,6 +1257,7 @@ async function deliverReview(r: Review) {
   emit({ type: "posts", projectId: r.projectId });
   if (result.statusUrl && result.posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status))) followStatus(r, sender, result.statusUrl);
   if (isProvider(sender.kind)) followProvider(r.directory, r.projectId, r.id);
+  if (sender.kind === "blotato" && result.posts.some((p) => p.status === "scheduled")) void manager.learnIds(r.directory, r.id).catch(() => {});
 }
 /**
  * Upload-Post / Blotato: while NamiCut is open, asks the provider about every app of a review that isn't finished yet
@@ -1803,7 +1852,7 @@ async function dispatch(
       // The Post button. Agents ask with editor_publish_send and wait for the user.
       if (agent) throw new Error("Agents send with editor_publish_send");
       if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
-      return (await postFromApp(store, a.when ? new Date(String(a.when)).toISOString() : null, !!a.again)).map(reviewView);
+      return (await postFromApp(store, a.when ? new Date(String(a.when)).toISOString() : null, !!a.again, Array.isArray(a.apps) ? a.apps : undefined)).map(reviewView);
     }
     case "publishingList":
       if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
@@ -1889,6 +1938,18 @@ async function dispatch(
       await queueReady;
       const r = reviewFor(a.reviewId);
       if (r.status !== "waiting" && r.status !== "stale") throw new Error(`This post is ${r.status}`);
+      if (r.change) throw new Error("This is a change to a scheduled post: approve or skip it");
+      // A switch in the Post tab's Posts list: the waiting post takes exactly these apps (its sender must post there).
+      if (Array.isArray(a.apps)) {
+        const sender = r.senderId ? await senders.get(r.senderId) : undefined;
+        const bad = (a.apps as PageApp[]).find((x) => sender && !sender.apps.includes(x));
+        if (bad) throw new Error(`${APP_RULES[bad]?.label ?? bad} isn't set up in ${sender!.name}`);
+        const f = await freeze(r.directory, r.projectName, { id: r.id, sender, apps: a.apps, when: r.when, again: r.again });
+        if (!f.apps.length) throw new Error("Keep at least one app, or Skip the post");
+        Object.assign(r, f, { status: "waiting" });
+        reviewChanged(r);
+        return reviewView(r);
+      }
       const when = a.when ? new Date(String(a.when)) : null;
       if (when && (isNaN(when.getTime()) || when.getTime() < Date.now() + 60_000)) throw new Error("Pick a time that's still to come");
       r.when = when ? when.toISOString() : null;
@@ -1901,7 +1962,7 @@ async function dispatch(
       if (agent) throw new Error("Only the user moves a post, in NamiCut");
       await queueReady;
       const r = reviewFor(a.reviewId);
-      if (r.status !== "waiting" && r.status !== "stale") throw new Error("Only a post that waits for approval can be moved. One already handed to its app keeps its time there.");
+      if ((r.status !== "waiting" && r.status !== "stale") || r.change) throw new Error("Only a post that waits for approval can be moved here.");
       const day = new Date(String(a.day || ""));
       if (isNaN(day.getTime())) throw new Error("Pick a day");
       const when = moveToDay(r.when ?? r.createdAt, day);
@@ -1910,6 +1971,57 @@ async function dispatch(
       r.payload = { ...r.payload, when };
       reviewChanged(r);
       return reviewView(r);
+    }
+    case "postMove":
+    case "postEdit":
+    case "postCancel": {
+      // A person's own change to a scheduled post: done at the service straight away (never waits).
+      if (agent) throw new Error("Agents change scheduled posts with editor_post_manage");
+      const p = await projectById(store, a.projectId);
+      const id = String(a.reviewId || "");
+      const out = method === "postCancel" ? await manager.cancel(p.directory, p.id, id)
+        : method === "postEdit" ? await manager.edit(p.directory, p.id, p.name, id, a.when ? new Date(String(a.when)).toISOString() : null)
+        : a.day ? await manager.moveToDate(p.directory, p.id, id, new Date(String(a.day))) : await manager.move(p.directory, p.id, id, new Date(String(a.when)).toISOString());
+      resync(store);
+      return out;
+    }
+    case "postsSync":
+      // Opening Posts (and every 10 minutes while it's open): what the services say about NamiCut's scheduled posts.
+      if (agent) throw new Error("Agents read posts with editor_posts");
+      return manager.sync(await workspaceProjects(store));
+    case "postManage": {
+      // editor_post_manage: an agent's move / edit / unschedule. With Ask before posting on, it waits for the user.
+      if (!agent) throw new Error("Agents only");
+      if (!store.project) throw new Error("Open a project first");
+      await queueReady;
+      const all = (await readPosts(store.directory)).posts;
+      const target = String(a.reviewId || all.find((p) => p.id === a.postId)?.reviewId || "");
+      if (!target) throw new Error("Give reviewId (or postId) of a scheduled post from editor_posts");
+      if (!["move", "edit", "cancel"].includes(a.action)) throw new Error("action must be move, edit or cancel");
+      const { posts, change } = await manager.prepareChange(store.directory, target, a.action, a.when ? String(a.when) : null);
+      if (!(await posting.read()).askBeforePosting) {
+        const done = await manager.run(store.directory, store.project.id, store.project.name, target, a.action, change.to);
+        resync(store);
+        return { status: "done", reviewId: target, ...done, message: "Done at once (Ask before posting is off)." };
+      }
+      const frozen = change.action === "edit" ? await manager.payloadFor(store.directory, store.project.name, uid(), posts.map((p) => p.app), change.to!) : null;
+      const id = uid();
+      // The sheet shows the scheduled send's own video, cover and captions (a move or unschedule changes none of them).
+      const orig = queue.reviews.get(target);
+      const shown = frozen?.payload ?? (orig ? { ...orig.payload, when: change.to ?? change.from } : null);
+      const r: Review = {
+        id, projectId: store.project.id, directory: store.directory, projectName: store.project.name, senderKind: posts[0].senderKind,
+        ...(posts[0].senderId ? { senderId: posts[0].senderId, senderName: posts[0].senderName } : {}), by: "agent", agent: ctx.client || "Agent", requestedBy: "agent",
+        apps: posts.map((p) => p.app), skipped: [], when: change.to ?? change.from, again: false, packVersion: frozen?.packVersion ?? 0, exportId: posts[0].exportId,
+        payload: shown ? { ...shown, reviewId: id } : { reviewId: id, project: store.project.name, when: change.to ?? change.from, video: { exportId: posts[0].exportId, file: "" }, cover: null, posts: [] },
+        videoPath: orig?.videoPath ?? "", coverPath: frozen?.payload.cover ? path.join(store.directory, frozen.payload.cover) : orig?.coverPath ?? null, status: "waiting", createdAt: new Date().toISOString(), change: { ...change, target },
+      };
+      // A newer change to the same post replaces the agent's earlier waiting one.
+      for (const x of queue.waiting()) if (x.change?.target === target) { x.status = "skipped"; reviewChanged(x); }
+      queue.reviews.set(id, r);
+      reviewChanged(r);
+      noticeWaiting(r);
+      return { status: "waiting", changeId: id, reviewId: target, message: "Waiting for the user to approve this change in NamiCut (Posts, or the notification). A yes typed in chat is not an approval." };
     }
     case "postManual": {
       // By hand: the user says they posted it (optionally with the link).
@@ -1927,7 +2039,12 @@ async function dispatch(
       if (!agent) { void resumeProviderPosts(store.directory, store.project.id).catch(() => {}); return posts; }
       await queueReady;
       const waiting = [...queue.reviews.values()].filter((r) => r.projectId === store.project!.id && (r.status === "waiting" || (r.status === "approved" && r.senderKind === "agent")));
-      return { projectId: store.project.id, posts, reviews: waiting.map((r) => ({ reviewId: r.id, status: r.status, apps: r.apps, when: r.when, requestedBy: r.requestedBy })) };
+      const now = Date.now();
+      return {
+        projectId: store.project.id,
+        posts: posts.map((p) => { const m = manageOf(p.senderKind), open = p.status === "scheduled" && !!p.scheduledAt && Date.parse(p.scheduledAt) > now + 120_000; return { ...p, canMove: open && m.move, canEdit: open && m.edit, canCancel: open && m.cancel }; }),
+        reviews: waiting.map((r) => ({ reviewId: r.id, status: r.status, apps: r.apps, when: r.when, requestedBy: r.requestedBy, ...(r.change ? { change: r.change } : {}) })),
+      };
     }
     case "publishSend": {
       if (!agent) throw new Error("Press Post in the app");
