@@ -12,6 +12,7 @@ import "./time-stretch.test";
 import "./caption-linkage.test";
 import "./transcript-editing.test";
 import "./first-cut.test";
+import "./agent-skills.test";
 import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";

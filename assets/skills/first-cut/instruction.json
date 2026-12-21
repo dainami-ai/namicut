@@ -4,6 +4,6 @@
   "name": "First Cut",
   "version": "1.0.0",
   "description": "Transcribe speech locally, trim dead air and remove false starts and repeated takes. Review the cut before adding effects.",
-  "tags": ["first cut", "cleanup", "pause", "audio gaps", "repeated words", "silence", "transcription", "speech", "skill"],
+  "tags": ["clean this up", "first cut", "cleanup", "pause", "audio gaps", "repeated words", "silence", "transcription", "speech", "skill"],
   "entry": "SKILL.md"
 }

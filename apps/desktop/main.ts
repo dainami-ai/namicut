@@ -1,3 +1,4 @@
+import { agentSkills } from "../../packages/motion/agent-skills";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
@@ -3820,9 +3821,10 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     if (checking && session.state !== "ready") agents.activity(session, before.state === "checking" ? "idle" : before.state, before.activity);
   }
 }
-function agentState(view: ProjectStore, session: AgentSession, note?: string, base?: any) {
-  return {
-    ...(base ?? state(view)),
+async function agentState(view: ProjectStore, session: AgentSession, note?: string, base = state(view)) {
+  // Snapshot session and project together before another request can switch projects.
+  const result = {
+    ...base,
     agent: {
       sessionId: session.id,
       client: session.client,
@@ -3838,6 +3840,7 @@ function agentState(view: ProjectStore, session: AgentSession, note?: string, ba
     onThisVideo: videoAgents(view, session.projectId),
     ...(note ? { note } : {}),
   };
+  return { skills: await agentSkills(view.root, defaultSkills, base.project?.library), ...result };
 }
 /** Agents on one video with their team, area and last 3 changes (by current owner). */
 function videoAgents(view: ProjectStore, projectId: string) {

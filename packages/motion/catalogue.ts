@@ -12,7 +12,7 @@ export type LibraryItem = {
   styles: string[]; aspect?: string; width?: number; height?: number;
   compatibility: string; native: boolean; contentPath?: string;
 };
-export type LibraryCollection = { id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
+export type LibraryCollection = { community?: boolean; id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
 export type LibraryListing = {
   roots: (LibraryRoot & { available: boolean; issue?: string })[];
   collections: (Omit<LibraryCollection, "items"> & { kinds: ItemKind[] })[];
@@ -95,31 +95,38 @@ function item(c: LibraryCollection, kind: ItemKind, itemPath: string, m: any = {
     native, compatibility: native ? "Editable graphic" : kind === "graphic" ? "Source only · import or adapt before adding" : kind === "scene" ? "Scene source" : kind === "instruction" ? "Instructions for your agent" : "Readable source" };
 }
 /** Discovery reads metadata only. HTML, scripts and instructions are never executed. */
-export async function discoverCollections(root: LibraryRoot): Promise<LibraryCollection[]> {
+export async function discoverCollections(root: LibraryRoot, options?: { instructionsOnly: true; signal: AbortSignal }): Promise<LibraryCollection[]> {
   await available(root);
   const collections: LibraryCollection[] = [];
   async function discover(directory: string) {
+    options?.signal.throwIfAborted();
     const c: LibraryCollection = { id: `${root.id}:${directory || "root"}`, rootId: root.id, path: directory, name: directory ? path.basename(directory) : root.name, description: "", tags: [], issues: [], items: [] };
     const indexPath = join(directory, "collection.json");
     if (await exists(root, indexPath)) {
       try {
         const index = await json(root, indexPath, 4_000_000);
         if (index.schema !== "namicut.collection/1" || typeof index.id !== "string" || !slug.test(index.id) || !Array.isArray(index.items) || index.items.length > 10000) throw new Error("Unsupported or invalid collection index");
+        if (/^[a-f0-9]{64}$/.test(index.community?.archiveHash)) c.community = true;
         c.id = `${root.id}:${index.id}`; c.name = String(index.name || index.id); c.description = String(index.description || ""); c.tags = list(index.tags);
         const ids = new Set<string>(), styles: { id: string; members: string[] }[] = [];
         for (const entry of index.items) {
+          options?.signal.throwIfAborted();
           try {
             if (!entry || typeof entry.id !== "string" || entry.id.length > 100 || !slug.test(entry.id) || ids.has(entry.id) || !kinds.includes(entry.kind) || typeof entry.version !== "string" || !/^\d+\.\d+\.\d+$/.test(entry.version)) throw new Error("Duplicate or invalid collection item");
             ids.add(entry.id);
+            if (options?.instructionsOnly && entry.kind !== "instruction") continue;
             const manifestPath = join(directory, relative(entry.manifest));
             const m = await json(root, manifestPath);
             if (m.id !== entry.id || m.version !== entry.version) throw new Error(`Item identity differs from index: ${entry.id}`);
+            if (options?.instructionsOnly && (m.schema !== "namicut.instruction/1" || typeof m.entry !== "string"))
+              throw new Error("Unsupported instruction manifest");
             const i = item(c, entry.kind, manifestPath, m, entry.id);
             if (m.schema !== `namicut.${entry.kind}/1`) { i.native = false; i.compatibility = "Unsupported format · files remain readable"; }
             if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
             c.items.push(i);
             const content = entry.kind === "instruction" ? m.entry : entry.kind === "style" ? m.guide : undefined;
             if (typeof content === "string") i.contentPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath), relative(content));
+            if (options?.instructionsOnly) continue;
             for (const material of Array.isArray(m.materials) ? m.materials.slice(0,1000) : []) {
               if (!material || typeof material.path !== "string") continue;
               const materialPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath),relative(material.path));
@@ -138,6 +145,7 @@ export async function discoverCollections(root: LibraryRoot): Promise<LibraryCol
       collections.push(c); return true;
     }
     for (const [file,kind] of [["graphic.json","graphic"],["template.json","graphic"],["STYLE.md","style"],["SKILL.md","instruction"]] as const) {
+      if (options?.instructionsOnly && kind !== "instruction") continue;
       const name = join(directory, file);
       if (!await exists(root, name)) continue;
       try { c.items.push(item(c, kind, name, file.endsWith(".json") ? await json(root, name) : { name:c.name })); }
