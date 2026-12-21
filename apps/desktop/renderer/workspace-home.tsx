@@ -261,7 +261,7 @@ export function WorkspaceHome({
                   <ActionIcon name="more" size={16} />
                 </button>
               </div>
-              <StageChip className="home-list-stage" stage={p.stage} unavailable={!!p.unavailable} />
+              <span className="home-list-stage"><StageChip stage={p.stage} unavailable={!!p.unavailable} /></span>
               <small>{p.updatedAt ? shortDate(p.updatedAt) : ""}</small>
             </div>
           </article>
