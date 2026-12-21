@@ -102,6 +102,7 @@ export async function readyCopies(project: Project, files: SnapshotFile[], direc
  * worker from a frozen copy, so editing goes on and the playhead never moves.
  */
 export async function makePreview(options: {
+  draft?: { motionId: string; directory: string };
   project: Project;
   directory: string;
   roots: AssetRoot[];
@@ -115,7 +116,7 @@ export async function makePreview(options: {
 }) {
   const p = options.project, t0 = Date.now();
   const plan = planPreview(p, options.args);
-  const snapshot = await planSnapshot(p, options.directory, options.roots, { start: plan.start, end: plan.end });
+  const snapshot = await planSnapshot(p, options.directory, options.roots, { start: plan.start, end: plan.end }, options.draft);
   const id = `pv_${Date.now().toString(36)}_${uid().replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 6)}`;
   const folder = previewFolder(options.directory), wantsVideo = plan.show.includes("video");
   if (wantsVideo) await fs.mkdir(folder, { recursive: true });

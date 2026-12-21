@@ -44,8 +44,8 @@ function validateManifest(m: GraphicManifest) {
 }
 
 /** Validate every enumerated dependency before compilation. Missing files never publish a partial item. */
-export async function readGraphic(folder: string): Promise<GraphicManifest> {
-  const file = await confined(folder, path.join(folder, "graphic.json"));
+export async function readGraphic(folder: string, filename = "graphic.json"): Promise<GraphicManifest> {
+  const file = await confined(folder, path.join(folder, filename));
   if ((await fs.stat(file)).size > 1_000_000) throw new Error("Graphic manifest exceeds 1 MB");
   const m: GraphicManifest = JSON.parse(await fs.readFile(file, "utf8"));
   validateManifest(m);
@@ -58,8 +58,8 @@ export async function readGraphic(folder: string): Promise<GraphicManifest> {
   return m;
 }
 
-export async function loadGraphic(folder: string, destination: string): Promise<Motion> {
-  const directory = await fs.realpath(folder), manifest = await readGraphic(directory);
+export async function loadGraphic(folder: string, destination: string, filename = "graphic.json"): Promise<Motion> {
+  const directory = await fs.realpath(folder), manifest = await readGraphic(directory, filename);
   // Compile only a verified copy of the enumerated files. Siblings in the library
   // are never visible to recursive dependency discovery.
   await fs.mkdir(destination, { recursive: true });

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Clip, Command, Project, Rect } from "../../../packages/project-core/index";
 import { customParams } from "../../../packages/project-core/custom-effect";
-import { MASKABLE, type ClipEffect } from "../../../packages/project-core/effects";
+import { EFFECTS, isBuiltIn, MASKABLE, type ClipEffect } from "../../../packages/project-core/effects";
 import { MAX_PATH_POINTS, type Mask, type MaskShape } from "../../../packages/project-core/masks";
 import { BACKGROUND_BLUR, backdropOf, backgroundOf, cutoutOf, type BackgroundStyle } from "../../../packages/project-core/looks";
 import type { CutoutJob } from "../../../packages/project-core/cutout";
@@ -72,7 +72,7 @@ export function ClipLook({ project, clip, edit, focus, setFocus }: {
 
   const effects = !!clip.effects?.length && (
     <Section title="Effects">
-      {clip.effects.map((e) => <EffectRow key={e.id} project={project} effect={e} edit={edit} focus={focus} setFocus={setFocus} />)}
+      {clip.effects.map((e) => <EffectRow backgroundBlur={e.id === blur?.id} key={e.id} project={project} effect={e} edit={edit} focus={focus} setFocus={setFocus} />)}
     </Section>
   );
   if (clip.adjust) return effects;
@@ -199,11 +199,21 @@ function MaskList({ project, masks, edit, focus, setFocus }: { project: Project;
   ))}</>;
 }
 
-function EffectRow({ project, effect, edit, focus, setFocus }: { project: Project; effect: ClipEffect; edit: Edit; focus: string | null; setFocus: (id: string | null) => void }) {
+function EffectRow({ project, effect, edit, focus, setFocus, backgroundBlur }: { backgroundBlur: boolean; project: Project; effect: ClipEffect; edit: Edit; focus: string | null; setFocus: (id: string | null) => void }) {
   const here = !!effect.masks?.length;
   return (
     <div className="effect-row">
       <div className="effect-name">{effectLabel(effect)}</div>
+      {!backgroundBlur && isBuiltIn(effect.type) && Object.entries(EFFECTS[effect.type]).map(([name, range]) => {
+        const pixels = effect.type === "blur";
+        const label = name[0].toUpperCase() + name.slice(1).replace(/([A-Z])/g, " $1");
+        const keyed = effect.keys?.some(k => Object.hasOwn(k.params, name));
+        return <NumberRow key={name} label={label} value={Number(effect.params[name] ?? range.default)}
+          def={range.default} scale={pixels ? 1 : 100} show={pixels ? v => String(v) : percent.show}
+          spec={{ min: range.min, max: range.max, step: pixels ? 1 : 0.01 }}
+          reason={keyed ? "Controlled by keyframes" : undefined}
+          onCommit={v => edit({ type: "effectUpdate", id: effect.id, value: { params: { [name]: v } } })} />;
+      })}
       {effect.type === "custom" && effect.code && customParams(effect.code).map((param) => {
         const { name, min, max } = param;
         const step = 10 ** Math.floor(Math.log10((max - min) / 100));

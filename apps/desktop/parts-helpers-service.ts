@@ -1,3 +1,4 @@
+import { checkGraphic } from "../../packages/motion/library-items";
 import path from "node:path";
 import {
   uid,
@@ -78,6 +79,9 @@ export type PlacePickInput = PartPick & {
 
 export type PlaceGraphicInput = {
   libraryId?: string;
+  digest?: string;
+  version?: string;
+  fitToCanvas?: boolean;
   templateId?: string;
   source?: string;
   name?: string;
@@ -122,8 +126,8 @@ export type PartsHelpersDeps = {
   emit: (event: unknown) => void;
   stopProjectSessions: (projectId: string) => string[];
   activeProjectHelpers: (projectId: string) => string[];
-  loadLibraryGraphic: (workspace: string, id: string, destination: string) => Promise<{ motion: Motion; item: { name: string } }>;
-  resolveLibraryGraphicId?: (workspace: string, idOrSlug: string, styleId?: string) => Promise<string>;
+  loadLibraryGraphic: (workspace: string, id: string, destination: string) => Promise<{ motion: Motion; item: { name: string; width?: number; height?: number }; digest?: string }>;
+  resolveLibraryGraphicId?: (workspace: string, idOrSlug: string, styleId?: string, collectionId?: string) => Promise<string>;
   readProjectContext: (project: Project, directory: string) => Promise<any>;
   prepareMotion: (motion: Motion, parameters: Record<string, any> | undefined, store: ProjectStore) => Promise<Motion>;
 };
@@ -367,12 +371,12 @@ export class PartsHelpersService {
       if (g.libraryId) {
         const styleId = project.library?.style?.ref.itemId;
         const resolvedId = this.d.resolveLibraryGraphicId
-          ? await this.d.resolveLibraryGraphicId(store.root, g.libraryId, styleId)
+          ? await this.d.resolveLibraryGraphicId(store.root, g.libraryId, styleId, project.library?.style?.ref.collectionId)
           : g.libraryId;
         const loaded = await this.d.loadLibraryGraphic(store.root, resolvedId, directory);
-        motion = loaded.motion;
+        motion = checkGraphic(loaded, g, project.canvas);
         if (g.name) motion = { ...motion, name: g.name };
-        motion = await this.d.prepareMotion(motion, g.parameters, store);
+        motion = await this.d.prepareMotion(motion, undefined, store);
       } else if (g.source) {
         motion = {
           id: uid(),

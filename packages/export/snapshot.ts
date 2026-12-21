@@ -18,6 +18,7 @@ export async function planSnapshot(
   dir: string,
   roots: AssetRoot[],
   range: ExportRange,
+  draft?: { motionId: string; directory: string },
 ) {
   const p = structuredClone(project),
     files: SnapshotFile[] = [];
@@ -61,8 +62,9 @@ export async function planSnapshot(
     if (m.package)
       for (const f of m.package.files) {
         const relative = `motion-sources/${m.package.id}/${f.path}`;
+        const sourceRoot = draft?.motionId === m.id ? draft.directory : dir;
         await pin(
-          await confined(dir, path.resolve(dir, relative)),
+          await confined(sourceRoot, path.resolve(sourceRoot, relative)),
           relative,
           f.hash,
         );

@@ -185,13 +185,36 @@ async function readableRoots(workspace: string, builtin?: LibraryRoot) {
   return builtin ? [builtin, ...roots.filter(root => root.id !== builtin.id)] : roots;
 }
 
-export async function listLibrary(workspace: string, query: { query?: string; kind?: string; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
+async function catalogue(workspace: string, builtin?: LibraryRoot) {
   const roots: LibraryListing["roots"] = [], collections: LibraryCollection[] = [];
   for (const root of await readableRoots(workspace, builtin)) {
     try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); if (root !== builtin) roots.push({...root,available:true}); }
     catch (error) { if (root === builtin) throw error; roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
   }
   const all = collections.flatMap(c=>c.items).sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+  return { roots, collections, all };
+}
+
+/** Parts may use a short name. A pinned style stores collection/item IDs without a local root. */
+export async function resolveLibraryGraphicId(workspace: string, ref: string, styleId?: string, collectionId?: string) {
+  if (typeof ref !== "string" || !ref.trim()) throw new Error("Choose a graphic ID from editor_library_list.");
+  if (ref.includes(":")) {
+    const { item } = await resolveLibraryItem(workspace, ref);
+    if (item.kind !== "graphic") throw new Error("Choose a graphic, not a style or scene.");
+    return item.id;
+  }
+  const { all } = await catalogue(workspace);
+  const matches = all.filter(i => i.kind === "graphic" &&
+    (i.itemId === ref || i.name.toLowerCase() === ref.toLowerCase()) &&
+    (!collectionId || i.collectionId === `${i.rootId}:${collectionId}`) &&
+    (!styleId || i.styles.some(id => id === styleId || id === `${i.collectionId}:${styleId}`)));
+  if (!matches.length) throw new Error(`No matching graphic "${ref}" in this selection. Choose a full ID from editor_library_list with kind "graphic".`);
+  if (matches.length > 1) throw new Error(`Ambiguous graphic "${ref}". Choose a full ID from editor_library_list, such as ${matches.slice(0, 4).map(i => i.id).join(", ")}.`);
+  return matches[0].id;
+}
+
+export async function listLibrary(workspace: string, query: { query?: string; kind?: string; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
+  const { roots, collections, all } = await catalogue(workspace, builtin);
   const search = String(query.query || "").toLocaleLowerCase();
   const matches = all.filter(i => (!search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search)) && (!query.kind || i.kind === query.kind) && (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) && (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
   const cursor = Number.isSafeInteger(query.cursor) && query.cursor! >= 0 ? query.cursor! : 0;

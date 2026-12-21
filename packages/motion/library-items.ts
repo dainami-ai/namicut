@@ -3,7 +3,9 @@ import path from "node:path";
 import { parseHTML } from "linkedom";
 import { createHash } from "node:crypto";
 import { atomic, confined } from "../project-core/store";
-import type { Motion } from "../project-core/index";
+import { validateVariables } from "./source-package";
+import { graphicControls, needsGraphicFit } from "./graphic-controls";
+import type { Project, Motion } from "../project-core/index";
 import { validateLibraryContext, type GuidancePin, type Requirement } from "../project-core/library-context";
 import { resolveLibraryItem } from "./catalogue";
 import { loadGraphic } from "./portable-graphic";
@@ -13,20 +15,76 @@ const relative=(v:unknown):string=>{
   if(typeof v!=="string"||!v||v.startsWith("/")||/[\\\x00-\x1f:]/.test(v)||v.split("/").some(p=>!p||p===".."||p==="."))throw new Error("Material must be inside the connected folder");
   return v;
 };
-export async function loadLibraryGraphic(workspace:string,id:string,destination:string) {
-  const {item,file,provenance}=await resolveLibraryItem(workspace,id);
-  if(item.kind!=="graphic"||!item.native)throw new Error("This source needs adaptation before it can be added as an editable graphic");
-  const manifest=await fs.readFile(file,"utf8"), digest=hash(manifest);
-  const folder=path.dirname(file);
-  const motion:Motion=path.basename(file)==="template.json"
-    ? await loadTemplate({id:item.id,name:item.name,description:item.description,directory:folder,version:item.version||"0.0.0"},destination)
-    : await loadGraphic(folder,destination);
-  if(motion.package&&Object.keys(provenance).length){motion.package={...motion.package,provenance:{...provenance,...motion.package.provenance}};await atomic(path.join(destination,"motion-sources",motion.package.id,"manifest.json"),motion.package);}
-  if(hash(await fs.readFile(file))!==digest)throw new Error("Graphic changed while loading. Retry its preview.");
-  const root=parseHTML(motion.source).document.querySelector("[data-composition-id]");
-  const width=Number(root?.getAttribute("data-width")||1920),height=Number(root?.getAttribute("data-height")||1080);
-  if(![width,height].every(n=>Number.isSafeInteger(n)&&n>0)||(item.width!==undefined&&item.width!==width)||(item.height!==undefined&&item.height!==height))throw new Error("Graphic dimensions differ from its source. Correct the package metadata, then retry.");
-  return {item:{...item,width,height,aspect:width===height?"square":width>height?"landscape":"portrait"},motion,digest};
+export async function loadLibraryGraphic(workspace: string, id: string, destination: string) {
+  const { item, file, provenance } = await resolveLibraryItem(workspace, id);
+  if (item.kind !== "graphic" || !item.native)
+    throw new Error("This source needs adaptation. Choose an editable graphic from the library.");
+  const manifest = await fs.readFile(file, "utf8");
+  const folder = path.dirname(file);
+  const legacy = path.basename(file) === "template.json" && JSON.parse(manifest).schema !== "namicut.graphic/1";
+  const motion: Motion = legacy
+    ? await loadTemplate({ id: item.id, name: item.name, description: item.description, directory: folder, version: item.version || "0.0.0" }, destination)
+    : await loadGraphic(folder, destination, path.basename(file));
+  try {
+    if (motion.package && Object.keys(provenance).length) {
+      motion.package = { ...motion.package, provenance: { ...provenance, ...motion.package.provenance } };
+      await atomic(path.join(destination, "motion-sources", motion.package.id, "manifest.json"), motion.package);
+    }
+    if (await fs.readFile(file, "utf8") !== manifest || (item.version && motion.templateVersion !== item.version))
+      throw new Error("Graphic changed while loading. Retry its preview.");
+    // Portable manifests hash every dependency. Legacy templates inline their dependencies at load time.
+    const digest = hash(JSON.stringify([item.id, manifest, motion.package ? null : motion.source]));
+    motion.templateId = item.id;
+    const root = parseHTML(motion.source).document.querySelector("[data-composition-id]");
+    const width = Number(root?.getAttribute("data-width") || 1920), height = Number(root?.getAttribute("data-height") || 1080);
+    if (![width, height].every(n => Number.isSafeInteger(n) && n > 0) ||
+        (item.width !== undefined && item.width !== width) || (item.height !== undefined && item.height !== height))
+      throw new Error("Graphic dimensions differ from its source. Correct the package metadata, then retry.");
+    return { item: { ...item, width, height, aspect: width === height ? "square" : width > height ? "landscape" : "portrait" }, motion, digest };
+  } catch (error) {
+    if (motion.package) await fs.rm(path.join(destination, "motion-sources", motion.package.id), { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function describeGraphic({ item, motion, digest }: Awaited<ReturnType<typeof loadLibraryGraphic>>) {
+  const { id, name, kind, width, height, aspect, compatibility, collectionId, styles } = item;
+  return {
+    item: { id, name, kind, collectionId, styles, width, height, aspect, compatibility, version: motion.templateVersion },
+    digest, duration: motion.duration, controls: graphicControls(motion), parameters: motion.parameters,
+    dependencies: motion.package?.files.map(({ path, hash, bytes }) => ({ path, hash, bytes })) ?? [],
+    fit: "Native aspect ratio. Set fitToCanvas:true for a different ratio to contain the graphic without cropping.",
+  };
+}
+
+export function graphicParameters(motion: Motion, overrides: Motion["parameters"] = {}) {
+  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) throw new Error("Supply graphic parameters as an object.");
+  const values = { ...motion.parameters, ...overrides };
+  try {
+    if (motion.package) validateVariables(motion.package.variables, values, { assetRefs: true });
+    else for (const [key, value] of Object.entries(overrides)) {
+      if (!Object.hasOwn(motion.parameters, key) || typeof value !== typeof motion.parameters[key] ||
+          (typeof value === "number" && !Number.isFinite(value))) throw new Error("Invalid graphic control: " + key);
+    }
+  } catch (error) {
+    const keys = graphicControls(motion).map(control => control.id);
+    throw new Error((error instanceof Error ? error.message : String(error)) +
+      (keys.length ? ". Available controls: " + keys.join(", ") : ". Choose a graphic with editable controls."));
+  }
+  return values;
+}
+
+export function checkGraphic(
+  loaded: { motion: Motion; item: { name: string; width?: number; height?: number }; digest?: string },
+  request: { digest?: string; version?: string; fitToCanvas?: boolean; parameters?: Motion["parameters"] },
+  canvas: Project["canvas"],
+) {
+  if ((request.digest !== undefined && request.digest !== loaded.digest) ||
+      (request.version !== undefined && request.version !== loaded.motion.templateVersion))
+    throw new Error("Graphic changed since preview. Reopen it or read editor_library_get again before adding.");
+  if (needsGraphicFit(loaded.item, canvas) && request.fitToCanvas !== true)
+    throw new Error("Graphic and video formats differ. Choose Fit to video (fitToCanvas:true) or a matching aspect ratio.");
+  return { ...loaded.motion, parameters: graphicParameters(loaded.motion, request.parameters) };
 }
 
 /** Optional style files beyond the guide. Their role names are stable; the pin stores them as ordinary files. */

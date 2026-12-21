@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { screenLookCommand } from "../../../packages/project-core/screen-look";
 import type { Motion, Project } from "../../../packages/project-core";
+import { graphicControls, needsGraphicFit } from "../../../packages/motion/graphic-controls";
 import type { LibraryItem } from "../../../packages/motion/catalogue";
 import type { PreviewStatus } from "../../../packages/motion/preview-session";
 import { MotionPlayer } from "./motion-player";
@@ -46,8 +47,8 @@ export function GraphicDetail({item,project,start,trackId,onAdded,onFile}:{item:
     try{const updated=await window.nami.call("libraryPreviewValues",{previewId:motion.id,parameters:{[key]:value}});setPreview(p=>p?{...p,motion:updated}:p);}catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   const dimensions=preview?.item.width&&preview.item.height?`${preview.item.width} × ${preview.item.height}`:"Source dimensions";
-  const mismatch=!!(project&&preview?.item.width&&preview.item.height&&Math.abs(preview.item.width/preview.item.height-project.canvas.width/project.canvas.height)>.01);
-  const variables=motion?.package?.variables||Object.entries(motion?.parameters||{}).map(([id,value])=>({id,type:typeof value,default:value,label:id}));
+  const mismatch=!!(project && preview && needsGraphicFit(preview.item,project.canvas));
+  const variables=motion ? graphicControls(motion) : [];
   return <div className="library-graphic-detail">
     <div className="library-preview-column"><div className="library-stage">{motion?<MotionPlayer key={attempt} motion={motion} time={time} playing={playing} rate={1} onStatus={setStatus}/>:<p>{error?"Preview unavailable":"Preparing animation…"}</p>}</div>
       <div className="library-playback"><button disabled={!motion||status.kind!=="ready"||busy} onClick={()=>{if(!playing&&time>=duration-1/30)setTime(0);setPlaying(v=>!v);}}>{playing?"Pause":"Play"}</button><input aria-label="Preview time" type="range" min={0} max={Math.max(0,duration-1/30)} step={1/30} value={time} disabled={!motion} onChange={e=>{setPlaying(false);setTime(Number(e.target.value));}}/><span>{time.toFixed(1)} / {duration.toFixed(1)}s</span></div>

@@ -409,6 +409,9 @@ Selected instructions are saved with each video alongside its style. **My Librar
 
 Agents use `editor_library_list`, `editor_library_get`, `editor_project_context` and `editor_select_guidance`. Context and selection require an explicit `projectId`; a different video on screen never redirects them. Context contains only selected pinned guides and declared materials, not arbitrary neighboring files. Metadata-free skills have no declared requirements; this does not mean their prose needs no external setup. There is still no in-app skill runner or provider connection wizard.
 
+For editable graphics, `editor_library_get` returns the full item identity, version, digest, dimensions, duration, controls and dependencies. `editor_preview` accepts a proposed graphic and a native effectAdd command at the current revision. NamiCut draws these over a copy of the video and marks saved previews as drafts. The timeline and source files stay unchanged. Place the reviewed graphic with `editor_graphic_add` and apply the effect with `editor_edit`. Parts also accepts the graphic digest and version. Short names must resolve uniquely within the chosen style. A changed digest requires a new inspection.
+
+Users can adjust text in Clip → Design, placement in Clip → Position and native effect values in the picture clip’s Design → Effects section. For timing changes, patch the graphic clip's start in timeline microseconds and update the effect’s from/to in source microseconds. Keep both existing IDs and send only the fields that changed.
 
 Community archives validate paths, sizes and checksums before atomic installation.
 Instructions and unsupported runtime sources remain readable without executing their
