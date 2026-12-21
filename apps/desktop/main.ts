@@ -356,6 +356,7 @@ function speechState(id:string) {
         for (const asset of state.pending) state.errors[asset] = "Interrupted";
         state.pending = [];
         transcriptionQueue.restoreErrors(id,state.errors);
+        state.errors = transcriptionQueue.status(id).errors;
         return state;
       });
     speechStates.set(id,value);

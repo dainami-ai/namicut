@@ -327,9 +327,6 @@
 @container (max-width: 300px) {
   .editor-theme .background-picker > .choice-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@container (max-width: 230px) {
-  .editor-theme .canvas-format-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 /* Preserve transcript labels and controls when its own panel is narrowed. */
 .editor-theme .transcript-library { container-type: inline-size; }
 @container (max-width: 300px) {
