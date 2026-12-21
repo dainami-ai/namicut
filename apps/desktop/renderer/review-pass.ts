@@ -185,3 +185,74 @@ export function mergePassNotes(previous: PassNote[], updates: PassNote[]) {
   }
   return notes;
 }
+
+export type Pass = { revision: number; notes: PassNote[] };
+
+// Capture and local transcription finish independently. A save request is
+// fulfilled only once both have completed and the final text is usable.
+export function queuedDraftReady(
+  draft: {
+    queued?: boolean;
+    pending?: boolean;
+    failure?: string;
+    text: string;
+  } | null,
+  voiceBusy: boolean,
+) {
+  return (
+    !!draft?.queued &&
+    !voiceBusy &&
+    !draft.pending &&
+    !draft.failure &&
+    !!draft.text.trim() &&
+    draft.text.length <= 10000
+  );
+}
+
+// If the window closed between committing a batch and updating its backup,
+// the project is authoritative for which note IDs are already saved.
+export function unsavedPass(pass: Pass, saved: { id: string }[]): Pass | null {
+  const ids = new Set(saved.map((n) => n.id));
+  const notes = pass.notes.filter((n) => !n.id || !ids.has(n.id));
+  return notes.length ? { ...pass, notes } : null;
+}
+
+export async function savePassBatches(
+  pass: Pass,
+  makeId: () => string,
+  commit: (
+    notes: (PassNote & { id: string })[],
+    revision: number,
+    offset: number,
+  ) => Promise<number>,
+  checkpoint: (pass: Pass | null) => void,
+) {
+  const notes = pass.notes.map((note) => ({
+    ...note,
+    id: note.id ?? makeId(),
+  }));
+  let revision = pass.revision;
+  checkpoint({ revision, notes });
+  for (let offset = 0; offset < notes.length; offset += 100) {
+    const batch = notes.slice(offset, offset + 100);
+    const next = await commit(batch, revision, offset);
+    const remaining = notes.slice(offset + batch.length);
+    // Each reviewBatch is one project command. Don't implicitly accept any
+    // unrelated edits between batches.
+    revision++;
+    checkpoint(remaining.length ? { revision, notes: remaining } : null);
+    if (remaining.length && next !== revision)
+      throw Error("Project changed. Check the remaining note times.");
+  }
+}
+
+export function retimePassNote(
+  notes: PassNote[],
+  index: number,
+  time: number,
+  max: number,
+) {
+  if (!notes[index] || !Number.isSafeInteger(time) || time < 0 || time > max)
+    return null;
+  return notes.map((note, i) => (i === index ? { ...note, time } : note));
+}

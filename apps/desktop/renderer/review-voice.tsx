@@ -5,6 +5,7 @@ import type { PlaybackClock } from "./playback-clock";
 import type { LocalModel } from "./transcription-ui";
 import {
   liveTranscript,
+  retimePassNote,
   wording,
   type ClockSample,
   type PassNote,
@@ -39,6 +40,7 @@ type Options = {
   canvas: { width: number; height: number };
   playing: boolean;
   lastFrame: number;
+  cancelSave: () => void;
   dictated: (text: string) => void;
   finish: (notes: PassNote[], revision: number) => void;
   revision: number;
@@ -66,9 +68,10 @@ export function useReviewVoice(options: Options) {
   const busy = phase !== "idle";
   const chosen = models.find((m) => m.id === model);
 
-  function cancel() {
+  function cancel(completed = false) {
     const job = active.current;
     if (job) {
+      if (!job.live && !completed) latest.current.cancelSave();
       active.current = null;
       job.release();
       void window.nami.call("reviewMicCancel", { id: job.id }).catch(() => {});
@@ -234,7 +237,7 @@ export function useReviewVoice(options: Options) {
           if (job.stopped) {
             if (!recognized && (!live || !job.totalPins))
               error("No speech heard. Type a note or try again.");
-            cancel();
+            cancel(recognized);
           }
         } catch {
           if (!current()) return;
@@ -352,7 +355,10 @@ export function useReviewVoice(options: Options) {
       {phase !== "download" && !(recording && live && stage) && (
         <div className="review-row">
           {recording && (
-            <button className="primary" onClick={() => active.current?.stop()}>
+            <button
+              className={live ? "primary" : undefined}
+              onClick={() => active.current?.stop()}
+            >
               Stop
             </button>
           )}
@@ -467,7 +473,17 @@ export function useReviewVoice(options: Options) {
         </button>
       </div>
     );
-  return { busy, controls, buttons, live, hearing: recording && !!cue };
+  return {
+    busy,
+    controls,
+    buttons,
+    live,
+    hearing: recording && !!cue,
+    dictating: recording && !live,
+    stopDictation: () => {
+      if (recording && !live) active.current?.stop();
+    },
+  };
 }
 
 export function PassEditor({
@@ -480,7 +496,7 @@ export function PassEditor({
   notes: PassNote[];
   live: boolean;
   change: (notes: PassNote[]) => void;
-  seek: (index: number) => void;
+  seek: (index: number, time?: number) => void;
   max: number;
 }) {
   const [retime, setRetime] = useState<number | null>(null);
@@ -562,8 +578,14 @@ export function PassEditor({
                   autoFocus
                   defaultValue={n.time / 1e6}
                   onChange={(e) => {
-                    if (e.target.validity.valid && e.target.value !== "")
-                      patch({ time: Math.round(e.target.valueAsNumber * 1e6) });
+                    if (!e.target.validity.valid || e.target.value === "")
+                      return;
+                    const time = Math.round(e.target.valueAsNumber * 1e6);
+                    const next = retimePassNote(notes, i, time, max);
+                    if (next) {
+                      change(next);
+                      seek(i, time);
+                    }
                   }}
                   onBlur={(e) => {
                     e.currentTarget.value = String(n.time / 1e6);
@@ -590,7 +612,7 @@ export function PassEditor({
             </button>
             <button
               role="menuitem"
-              disabled={notes.length >= 100 || n.text.trim().length < 2}
+              disabled={n.text.trim().length < 2}
               title="Split at the text cursor"
               onClick={() => {
                 const cursor = menu.anchor

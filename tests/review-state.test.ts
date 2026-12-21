@@ -10,6 +10,11 @@ import {
   reviewRows,
 } from "../apps/desktop/renderer/review-state";
 import {
+  queuedDraftReady,
+  retimePassNote,
+  savePassBatches,
+  unsavedPass,
+  type Pass,
   liveTranscript,
   mergePassNotes,
   passNotes,
@@ -425,4 +430,128 @@ test("several silent pins before speech keep the instruction together on the lat
   const { notes, pending } = liveTranscript(words, pins, pins, 4.8);
   assert.deepEqual(notes, [{ id: "2", time: 200, text: "Move this" }]);
   assert.deepEqual(pending, []);
+});
+
+test("queued feedback waits for both the voice and the frame, in either order", () => {
+  const draft = { queued: true, text: "First.", pending: true };
+  assert.equal(queuedDraftReady(draft, true), false);
+  assert.equal(queuedDraftReady(draft, false), false);
+  const captured = { ...draft, pending: false };
+  assert.equal(queuedDraftReady(captured, true), false);
+  assert.equal(
+    queuedDraftReady({ ...captured, text: "First. Move the title." }, false),
+    true,
+  );
+  assert.equal(queuedDraftReady({ ...captured, queued: false }, false), false);
+  assert.equal(
+    queuedDraftReady({ ...captured, failure: "capture failed" }, false),
+    false,
+  );
+  assert.equal(queuedDraftReady({ ...captured, text: " " }, false), false);
+});
+
+test("a mixed pass saves in revision order and retry only sends the unsaved remainder", async () => {
+  const pass: Pass = {
+    revision: 7,
+    notes: Array.from({ length: 205 }, (_, i) => ({
+      time: i * 1000,
+      text: String(i),
+      ...(i % 2 ? { id: "pin-" + i, point: { x: 0.2, y: 0.3 } } : {}),
+    })),
+  };
+  let serial = 0;
+  const makeId = () => "voice-" + ++serial;
+  const saved = new Set<string>();
+  const calls: number[][] = [];
+  const checkpoints: (Pass | null)[] = [];
+  const commit = async (
+    batch: (Pass["notes"][number] & { id: string })[],
+    revision: number,
+  ) => {
+    calls.push([revision, batch.length]);
+    if (calls.length === 2) throw Error("write failed");
+    for (const n of batch) {
+      assert(!saved.has(n.id));
+      saved.add(n.id);
+    }
+    return revision + 1;
+  };
+  await assert.rejects(
+    savePassBatches(pass, makeId, commit, (p) => checkpoints.push(p)),
+    /write failed/,
+  );
+  const remaining = checkpoints.at(-1)!;
+  assert.equal(remaining.notes.length, 105);
+  assert.equal(remaining.revision, 8);
+  assert.equal(remaining.notes[0].id, checkpoints[0]!.notes[100].id);
+  assert.equal(remaining.notes[1].id, "pin-101");
+  const restored = unsavedPass(
+    checkpoints[0]!,
+    Array.from(saved, (id) => ({ id })),
+  );
+  assert.deepEqual(restored?.notes, remaining.notes);
+  await savePassBatches(remaining, makeId, commit, (p) => checkpoints.push(p));
+  assert.deepEqual(calls, [
+    [7, 100],
+    [8, 100],
+    [8, 100],
+    [9, 5],
+  ]);
+  assert.equal(saved.size, 205);
+  assert.equal(checkpoints.at(-1), null);
+  assert.equal(
+    unsavedPass(
+      checkpoints[0]!,
+      Array.from(saved, (id) => ({ id })),
+    ),
+    null,
+  );
+});
+
+test("an unrelated edit between batches requires a new time check", async () => {
+  const pass = {
+    revision: 2,
+    notes: Array.from({ length: 101 }, (_, i) => ({
+      id: "note-" + i,
+      time: i,
+      text: "test",
+    })),
+  };
+  const snapshots: (Pass | null)[] = [];
+  await assert.rejects(
+    savePassBatches(
+      pass,
+      () => assert.fail(),
+      async () => 4,
+      (p) => snapshots.push(p),
+    ),
+    /Project changed/,
+  );
+  assert.deepEqual(snapshots.at(-1), {
+    revision: 3,
+    notes: pass.notes.slice(100),
+  });
+});
+
+test("retiming keeps the normalized drawing and rejects impossible preview frames", () => {
+  const marks = [
+    {
+      id: "pen",
+      tool: "pen" as const,
+      colour: "#ed756b",
+      width: 4,
+      points: [{ x: 0.3, y: 0.5 }],
+    },
+  ];
+  const notes = [
+    { time: 2100000, text: "Title", marks },
+    { time: 4300000, text: "Sun" },
+  ];
+  const next = retimePassNote(notes, 0, 8500000, 8999999)!;
+  assert.equal(next[0].time, 8500000);
+  assert.equal(next[0].marks, marks);
+  assert.equal(next[1], notes[1]);
+  assert.equal(notes[0].time, 2100000);
+  for (const time of [NaN, 1.5, -1, 9000000])
+    assert.equal(retimePassNote(notes, 0, time, 8999999), null);
 });

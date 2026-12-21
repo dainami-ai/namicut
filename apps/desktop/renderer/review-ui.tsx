@@ -26,7 +26,14 @@ import type { ReviewPacket } from "../../../packages/project-core/review-files";
 import { useDialogFocus } from "./dialog-focus";
 import { PassEditor, useReviewVoice } from "./review-voice";
 import { Glyph, PassOverlay } from "./review-live";
-import { mergePassNotes, type PassNote } from "./review-pass";
+import {
+  mergePassNotes,
+  queuedDraftReady,
+  savePassBatches,
+  unsavedPass,
+  type Pass,
+  type PassNote,
+} from "./review-pass";
 import { reviewRows } from "./review-state";
 import { Menu } from "./materials-grid";
 import type { AgentRow } from "./agents-ui";
@@ -158,7 +165,6 @@ export function ReviewWorkspace({
   );
   const current = rows.find((r) => r.note.id === viewId);
   const currentView = current?.note;
-  type Pass = { revision: number; notes: PassNote[] };
   const passKey = key + "-pass";
   const [pass, setPass] = useState<Pass | null>(() => {
     try {
@@ -168,7 +174,7 @@ export function ReviewWorkspace({
           if (n.marks) validateMarks(n.marks);
           return Number.isSafeInteger(n.time) && typeof n.text === "string";
         })
-        ? value
+        ? unsavedPass(value, p.reviews ?? [])
         : null;
     } catch {
       return null;
@@ -185,11 +191,10 @@ export function ReviewWorkspace({
     if (!enabled || !pass || playing) setPreviewIndex(null);
   }, [enabled, !!pass, playing]);
   useLayoutEffect(() => () => onPassNotes([]), [onPassNotes]);
-  function previewPass(index: number) {
-    const n = pass?.notes[index];
-    if (!n) return;
+  function previewPass(index: number, time = pass?.notes[index]?.time) {
+    if (time === undefined) return;
     showViewer();
-    seek(n.time);
+    seek(time);
     setPreviewIndex(index);
     panel.current
       ?.querySelectorAll(".review-pass-note")
@@ -224,6 +229,7 @@ export function ReviewWorkspace({
         seek(draft.capture.time);
       }
     },
+    cancelSave: () => change({ queued: false }),
     dictated: (text) =>
       setDraft((d) =>
         d ? { ...d, text: [d.text.trim(), text].filter(Boolean).join(" ") } : d,
@@ -235,16 +241,17 @@ export function ReviewWorkspace({
       }),
   });
   // Persist editable phrases and pending points, never raw microphone data.
-  useEffect(() => {
+  function backUpPass(value: Pass | null) {
     try {
-      if (pass) localStorage.setItem(passKey, JSON.stringify(pass));
+      if (value) localStorage.setItem(passKey, JSON.stringify(value));
       else localStorage.removeItem(passKey);
     } catch {
       setError(
         "Cannot back up this pass. Keep the editor open until you save.",
       );
     }
-  }, [pass, passKey]);
+  }
+  useEffect(() => backUpPass(pass), [pass, passKey]);
   useLayoutEffect(() => {
     if (!voice.busy || !pass || !enabled) return;
     const body = panel.current?.querySelector(".review-body");
@@ -319,7 +326,12 @@ export function ReviewWorkspace({
     const timer = setTimeout(() => {
       try {
         stored
-          ? localStorage.setItem(key, JSON.stringify(stored))
+          ? localStorage.setItem(
+              key,
+              JSON.stringify(
+                voice.busy ? { ...stored, queued: false } : stored,
+              ),
+            )
           : localStorage.removeItem(key);
       } catch {
         setError(
@@ -328,7 +340,7 @@ export function ReviewWorkspace({
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [stored, key]);
+  }, [stored, key, voice.busy]);
   useEffect(
     () =>
       window.nami.subscribe((e) => {
@@ -435,17 +447,27 @@ export function ReviewWorkspace({
     };
   }, [pending, p.id]);
   useEffect(() => {
-    if (!draft?.queued || draft.pending || busy || !enabled) return;
+    if (!draft?.queued || busy || !enabled) return;
+    if (!queuedDraftReady(draft, voice.busy)) {
+      if (!voice.busy && !draft.pending) change({ queued: false });
+      return;
+    }
     change({ queued: false });
     void save();
-  }, [draft?.queued, draft?.pending, busy, enabled]);
+  }, [draft, voice.busy, busy, enabled]);
   async function save() {
     if (!draft) return;
     if (draft.failure) return;
-    if (draft.pending) {
+    if (draft.pending || voice.busy) {
       try {
-        localStorage.setItem(key, JSON.stringify({ ...draft, queued: true }));
+        // A reload cannot recover in-flight audio. Restore it as an editable
+        // draft instead of automatically saving an incomplete transcript.
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ...draft, queued: !voice.busy }),
+        );
         change({ queued: true });
+        voice.stopDictation();
       } catch {
         setError("Cannot save a pending draft locally. Wait for the frame.");
       }
@@ -632,46 +654,68 @@ export function ReviewWorkspace({
     await perform("Preparing frames…", async () => {
       if (p.revision !== group.revision)
         throw Error("Project changed. Check the note times first.");
-      const notes: ReviewNote[] = [];
-      for (const [i, n] of group.notes.entries()) {
-        setBusy(
-          "Preparing frame " + (i + 1) + " of " + group.notes.length + "…",
-        );
-        const evidence: ReviewCapture = await window.nami.call(
-          "reviewCapture",
-          { projectId: p.id, revision: group.revision, time: n.time },
-        );
-        notes.push({
-          id: uid(),
-          version: 1,
-          time: n.time,
-          text: n.text.trim(),
-          evidence,
-          target: { kind: "frame" },
-          current: { time: n.time },
-          status: "open",
-          history: [],
-          marks:
-            n.marks ??
-            (n.point
-              ? [
-                  {
-                    id: uid(),
-                    tool: "pin",
-                    points: [n.point],
-                    colour,
-                    width: 4,
-                  },
-                ]
-              : []),
-        });
+      setPreviewIndex(null);
+      const count = group.notes.length;
+      const pending = unsavedPass(group, p.reviews ?? []);
+      if (!pending) {
+        setPass(null);
+        return;
       }
-      await window.nami.call("reviewSave", { notes, revision: group.revision });
-      setPass(null);
-      setDone(false);
-      setMessage(
-        notes.length === 1 ? "Note saved." : `Saved ${notes.length} notes.`,
+      await savePassBatches(
+        pending,
+        uid,
+        async (batch, revision, offset) => {
+          const notes: ReviewNote[] = [];
+          for (const [i, n] of batch.entries()) {
+            setBusy(
+              "Preparing frame " + (offset + i + 1) + " of " + count + "…",
+            );
+            const evidence: ReviewCapture = await window.nami.call(
+              "reviewCapture",
+              { projectId: p.id, revision, time: n.time },
+            );
+            notes.push({
+              id: n.id,
+              version: 1,
+              time: n.time,
+              text: n.text.trim(),
+              evidence,
+              target: { kind: "frame" },
+              current: { time: n.time },
+              status: "open",
+              history: [],
+              marks:
+                n.marks ??
+                (n.point
+                  ? [
+                      {
+                        id: uid(),
+                        tool: "pin",
+                        points: [n.point],
+                        colour,
+                        width: 4,
+                      },
+                    ]
+                  : []),
+            });
+          }
+          const result = await window.nami.call("reviewSave", {
+            notes,
+            revision,
+          });
+          if (result.project?.id !== p.id)
+            throw Error("Project changed while saving feedback.");
+          return result.project.revision;
+        },
+        (remaining) => {
+          setPass(remaining);
+          // Persist IDs before writing and checkpoint each committed batch
+          // synchronously, including when the panel is hidden.
+          backUpPass(remaining);
+        },
       );
+      setDone(false);
+      setMessage(count === 1 ? "Note saved." : `Saved ${count} notes.`);
     });
   }
   if (!enabled) return null;
@@ -1048,7 +1092,8 @@ export function ReviewWorkspace({
         {stage &&
           !playing &&
           previewIndex !== null &&
-          pass?.notes[previewIndex]?.marks &&
+          pass?.notes[previewIndex]?.time === clock.shown() &&
+          pass.notes[previewIndex].marks &&
           createPortal(
             <PassOverlay
               marks={pass.notes[previewIndex].marks!}
@@ -1148,6 +1193,7 @@ export function ReviewWorkspace({
                 </p>
               )}
               <PassEditor
+                key={pass.revision}
                 notes={pass.notes}
                 live={voice.busy}
                 change={(notes) => {
@@ -1727,47 +1773,51 @@ export function ReviewWorkspace({
             </div>
           )}
         </div>
-        {draft && !voice.busy && (
+        {draft && (!voice.busy || voice.dictating) && (
           <div className="review-row review-save-actions">
             <button
               className="primary"
               disabled={
                 !!busy ||
                 !!draft.failure ||
-                !!draft.queued ||
+                (!voice.dictating && !!draft.queued) ||
                 !!needsLocation ||
-                !draft.text.trim() ||
+                (!voice.dictating && !draft.text.trim()) ||
                 (draft.range &&
                   (!Number.isSafeInteger(draft.end) ||
                     draft.end <= draft.capture.time))
               }
               onClick={() => void save()}
             >
-              {draft.queued ? "Saving…" : "Save note"}
+              {draft.queued && !voice.dictating ? "Saving…" : "Save note"}
             </button>
-            <button
-              disabled={!!busy}
-              onClick={() => {
-                setDraft(null);
-                closeNote();
-                setRedo([]);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              title="Keep draft"
-              aria-label="Keep draft"
-              disabled={!!busy}
-              onClick={() => {
-                change({ queued: false });
-                setParked(true);
-                closeNote();
-              }}
-            >
-              <span>Keep draft</span>
-              <span aria-hidden="true">Keep</span>
-            </button>
+            {!voice.dictating && (
+              <>
+                <button
+                  disabled={!!busy}
+                  onClick={() => {
+                    setDraft(null);
+                    closeNote();
+                    setRedo([]);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  title="Keep draft"
+                  aria-label="Keep draft"
+                  disabled={!!busy}
+                  onClick={() => {
+                    change({ queued: false });
+                    setParked(true);
+                    closeNote();
+                  }}
+                >
+                  <span>Keep draft</span>
+                  <span aria-hidden="true">Keep</span>
+                </button>
+              </>
+            )}
           </div>
         )}
         {pass && !voice.busy && (
@@ -1782,7 +1832,6 @@ export function ReviewWorkspace({
               disabled={
                 !!busy ||
                 pass.revision !== p.revision ||
-                pass.notes.length > 100 ||
                 pass.notes.some(
                   (n) =>
                     n.time < 0 ||

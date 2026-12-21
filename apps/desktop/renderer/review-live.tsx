@@ -282,10 +282,6 @@ export function LiveDrawing({
             if (e.button !== 0 || !e.isPrimary || gesture.current) return;
             e.preventDefault();
             e.stopPropagation();
-            if (!held && job.totalPins >= 100) {
-              error("End this pass to review your notes.");
-              return;
-            }
             e.currentTarget.focus({ preventScroll: true });
             e.currentTarget.setPointerCapture(e.pointerId);
             gesture.current = {
