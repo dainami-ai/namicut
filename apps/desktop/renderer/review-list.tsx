@@ -44,9 +44,11 @@ export const ReviewCards = memo(function ReviewCards({
         <span className="review-copy">
           <span className="review-meta">
             <time>{stamp(n.current.time)}</time>
-            <span className="review-state" data-state={label}>
-              {label}
-            </span>
+            {label !== "Open" && (
+              <span className="review-state" data-state={label}>
+                {label}
+              </span>
+            )}
           </span>
           <span className="review-text">{n.text}</span>
           {worker && <small>{worker.client}</small>}

@@ -129,6 +129,21 @@ test("review markers cluster by visible pixels, omit done and detached notes", (
   assert.equal(markerGroups(notes, 100).length, 2);
 });
 
+test("frame-zero review markers clear the Tracks header without overlapping a second badge", () => {
+  const notes = [0, 10000, 270000, 280000, 700000].map((time, i) =>
+    note({ id: String(i), current: { time } }),
+  );
+  assert.equal(markerGroups(notes.slice(0, 1), 100)[0].left, 6);
+  assert.deepEqual(
+    markerGroups(notes, 100).map((g) => [g.left, g.notes.length]),
+    [
+      [12, 4],
+      [70, 1],
+    ],
+  );
+  assert.equal(notes[0].current.time, 0);
+});
+
 test("a pass uses explicit points, or the last displayed frame through pauses, speed changes and rewinds", () => {
   const samples = [
     { seconds: 0, time: 2000000 },

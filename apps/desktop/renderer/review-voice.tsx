@@ -11,6 +11,7 @@ import {
   type ReviewPin,
   type SpeechWord,
 } from "./review-pass";
+import { Menu } from "./materials-grid";
 import { stamp } from "./review-list";
 import { ReviewPhrases, type Phrase } from "./review-phrases";
 
@@ -471,6 +472,17 @@ export function PassEditor({
   max: number;
 }) {
   const [retime, setRetime] = useState<number | null>(null);
+  const [menu, setMenu] = useState<{
+    index: number;
+    anchor: HTMLButtonElement;
+  } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const body = menu.anchor.closest(".review-body");
+    const close = () => setMenu(null);
+    body?.addEventListener("scroll", close);
+    return () => body?.removeEventListener("scroll", close);
+  }, [menu]);
   return notes.map((n, i) => {
     const patch = (next: Partial<PassNote>) =>
       change(notes.map((row, j) => (j === i ? { ...row, ...next } : row)));
@@ -479,11 +491,30 @@ export function PassEditor({
         <div className="review-row">
           {retime !== i ? (
             <>
-              <button onClick={() => seek(n.time)}>
+              <button
+                className="review-time"
+                title="Go to frame"
+                onClick={() => seek(n.time)}
+              >
                 {stamp(n.time)}
-                {n.point ? " · Pin" : ""}
+                {n.point && <span>Pinned</span>}
               </button>
-              <button onClick={() => setRetime(i)}>Retime</button>
+              <button
+                className="review-options"
+                aria-label={"Note " + (i + 1) + " options"}
+                aria-haspopup="menu"
+                aria-expanded={menu?.index === i}
+                onClick={(e) => {
+                  setRetime(null);
+                  setMenu(
+                    menu?.index === i
+                      ? null
+                      : { index: i, anchor: e.currentTarget },
+                  );
+                }}
+              >
+                ⋯
+              </button>
             </>
           ) : (
             <>
@@ -512,61 +543,70 @@ export function PassEditor({
         </div>
         <textarea
           aria-label={"Pass note " + (i + 1)}
-          rows={3}
+          rows={4}
+          placeholder="Describe the change…"
           maxLength={10000}
           value={n.text}
           onChange={(e) => patch({ text: e.target.value })}
         />
-        <div className="review-row">
-          <button
-            disabled={notes.length >= 100 || n.text.trim().length < 2}
-            title="Split at the text cursor"
-            onClick={(e) => {
-              const cursor = e.currentTarget
-                .closest("article")!
-                .querySelector("textarea")!.selectionStart;
-              const target =
-                cursor && cursor < n.text.length
-                  ? cursor
-                  : Math.floor(n.text.length / 2);
-              const spaces = [...n.text.matchAll(/\s+/g)]
-                .map((m) => m.index!)
-                .filter((i) => i > 0 && i < n.text.trimEnd().length);
-              const at =
-                spaces.sort(
-                  (a, b) => Math.abs(a - target) - Math.abs(b - target),
-                )[0] ?? target;
-              change([
-                ...notes.slice(0, i),
-                { ...n, text: n.text.slice(0, at).trim() },
-                { time: n.time, text: n.text.slice(at).trim() },
-                ...notes.slice(i + 1),
-              ]);
-            }}
-          >
-            Split
-          </button>
-          {i > 0 && (
-            <button
-              title="Merge with previous note at its time"
-              onClick={() =>
-                change([
-                  ...notes.slice(0, i - 1),
-                  { ...notes[i - 1], text: notes[i - 1].text + " " + n.text },
-                  ...notes.slice(i + 1),
-                ])
-              }
-            >
-              Merge up
+        {menu?.index === i && (
+          <Menu anchor={menu.anchor} onClose={() => setMenu(null)}>
+            <button autoFocus role="menuitem" onClick={() => setRetime(i)}>
+              Retime
             </button>
-          )}
-          <button
-            disabled={notes.length === 1}
-            onClick={() => change(notes.filter((_, j) => i !== j))}
-          >
-            Remove
-          </button>
-        </div>
+            <button
+              role="menuitem"
+              disabled={notes.length >= 100 || n.text.trim().length < 2}
+              title="Split at the text cursor"
+              onClick={() => {
+                const cursor = menu.anchor
+                  .closest("article")!
+                  .querySelector("textarea")!.selectionStart;
+                const target =
+                  cursor && cursor < n.text.length
+                    ? cursor
+                    : Math.floor(n.text.length / 2);
+                const spaces = [...n.text.matchAll(/\s+/g)]
+                  .map((m) => m.index!)
+                  .filter((i) => i > 0 && i < n.text.trimEnd().length);
+                const at =
+                  spaces.sort(
+                    (a, b) => Math.abs(a - target) - Math.abs(b - target),
+                  )[0] ?? target;
+                change([
+                  ...notes.slice(0, i),
+                  { ...n, text: n.text.slice(0, at).trim() },
+                  { time: n.time, text: n.text.slice(at).trim() },
+                  ...notes.slice(i + 1),
+                ]);
+              }}
+            >
+              Split
+            </button>
+            {i > 0 && (
+              <button
+                role="menuitem"
+                title="Merge with previous note at its time"
+                onClick={() =>
+                  change([
+                    ...notes.slice(0, i - 1),
+                    { ...notes[i - 1], text: notes[i - 1].text + " " + n.text },
+                    ...notes.slice(i + 1),
+                  ])
+                }
+              >
+                Merge up
+              </button>
+            )}
+            <button
+              role="menuitem"
+              disabled={notes.length === 1}
+              onClick={() => change(notes.filter((_, j) => i !== j))}
+            >
+              Remove
+            </button>
+          </Menu>
+        )}
       </article>
     );
   });

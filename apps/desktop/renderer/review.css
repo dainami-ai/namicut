@@ -247,7 +247,7 @@
 .review-meta time { font-variant-numeric: tabular-nums; }
 .review-text, .review-copy small {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -481,8 +481,9 @@
 }
 .review-marker {
   position: absolute;
-  top: 17px;
-  z-index: 5;
+  bottom: 1px;
+  /* Scroll behind the sticky Tracks column (z-index 4). */
+  z-index: 3;
   width: 12px;
   height: 12px !important;
   min-height: 0 !important;
@@ -547,8 +548,9 @@ fieldset.review-composer {
 
 .review-marker:not(:empty) {
   width: 24px;
-  height: 19px !important;
-  top: 12px;
+  height: 17px !important;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   border-radius: 10px !important;
   color: var(--gray-1);
   font-size: 10px;
@@ -571,13 +573,43 @@ fieldset.review-composer {
 .review-workspace > .review-voice { margin: 0 12px; }
 .review-voice :is(select, meter) { width: 100%; min-width: 0; }
 .review-voice small { color: var(--gray-23); }
-.review-pass-note { display: grid; gap: 6px; min-width: 0; border-bottom: 1px solid var(--color-border); padding-bottom: 12px; }
-.review-pass-note textarea { width: 100%; min-width: 0; resize: vertical; }
+.review-pass-note { display: grid; gap: 6px; min-width: 0; }
+.review-pass-note + .review-pass-note { border-top: 1px solid var(--color-border); padding-top: 10px; }
+/* Separate editable copy from the editor's raised buttons. */
+.editor-theme .review-workspace :is(.review-composer, .review-body) textarea {
+  background: var(--gray-3);
+  color: var(--color-text);
+  font-size: 13px;
+  padding: 10px 12px;
+  field-sizing: content;
+  min-height: calc(4lh + 22px);
+  max-height: max(180px, 48cqh);
+}
+.editor-theme .review-workspace .review-pass-note .review-time,
+.editor-theme .review-workspace .review-pass-note .review-options,
+.editor-theme .review-workspace .review-footer .review-discard {
+  background: transparent;
+  border: none;
+  color: var(--color-text-2);
+  box-shadow: none;
+}
+.editor-theme .review-workspace .review-pass-note .review-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 600;
+  padding-left: 0;
+}
+.review-time span { color: var(--color-text-2); font-weight: 400; }
+.review-workspace .review-pass-note .review-options { width: 32px; font-size: 17px; }
+.editor-theme .review-workspace .review-pass-note .review-time:hover { text-decoration: underline; }
+.editor-theme .review-workspace .review-pass-note .review-options:is(:hover, [aria-expanded="true"]),
+.editor-theme .review-workspace .review-footer .review-discard:hover { background: var(--fill-hover); }
 .review-pass-note input { width: 84px; }
 .review-pass-note button { padding: 4px 6px; }
-.stage button.review-pin-layer, .stage button.review-pin-layer:hover {
+/* This button covers the picture. Never paint the generic button hover fill. */
+.stage button.review-pin-layer {
   position: absolute; inset: 0; width: 100%; height: 100%; z-index: 90;
-  display: block; padding: 0; border: 0; background: transparent; cursor: crosshair;
+  display: block; padding: 0; border: 0; background: transparent !important; cursor: crosshair;
 }
 .review-pin-layer span {
   position: absolute; transform: translate(-50%,-50%); background: var(--accent);

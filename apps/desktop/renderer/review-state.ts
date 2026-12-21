@@ -77,5 +77,22 @@ export function markerGroups(notes: ReviewNote[], zoom: number) {
     if (last && left - last.left < 26) last.notes.push(note);
     else groups.push({ left, notes: [note] });
   }
+  // A marker at frame zero must fit to the right of Tracks. A badge
+  // shifted right can cover the next group, so fold it in if needed.
+  const first = groups[0];
+  if (first) {
+    const radius = (count: number) => (count > 1 ? 12 : 6);
+    first.left = Math.max(first.left, radius(first.notes.length));
+    const next = groups[1];
+    if (
+      next &&
+      next.left - first.left <
+        radius(first.notes.length) + radius(next.notes.length) + 2
+    ) {
+      first.notes.push(...next.notes);
+      first.left = Math.max(first.left, radius(first.notes.length));
+      groups.splice(1, 1);
+    }
+  }
   return groups;
 }

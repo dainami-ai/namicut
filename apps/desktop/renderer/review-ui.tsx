@@ -218,7 +218,11 @@ export function ReviewWorkspace({
             duration(p),
           );
       } else if (!draft) capture();
-      else seek(clock.shown());
+      else {
+        showViewer();
+        setShowFrozen(true);
+        seek(draft.capture.time);
+      }
     },
     dictated: (text) =>
       setDraft((d) =>
@@ -552,13 +556,13 @@ export function ReviewWorkspace({
     change({ marks });
   }
   function undo() {
-    if (!draft || !past.length || busy || voice.busy) return;
+    if (!draft || !past.length || busy) return;
     setRedo((r) => [...r, draft.marks]);
     change({ marks: past.at(-1)! });
     setPast((r) => r.slice(0, -1));
   }
   function redoMark() {
-    if (!draft || !redo.length || busy || voice.busy) return;
+    if (!draft || !redo.length || busy) return;
     setPast((r) => [...r, draft.marks]);
     change({ marks: redo.at(-1)! });
     setRedo((r) => r.slice(0, -1));
@@ -708,7 +712,7 @@ export function ReviewWorkspace({
                 }
               }}
               onPointerDown={(e) => {
-                if (!draft || busy || voice.busy || e.button !== 0) return;
+                if (!draft || busy || e.button !== 0) return;
                 const at = point(e, false);
                 if (at.x < 0 || at.x > 1 || at.y < 0 || at.y > 1) return;
                 e.currentTarget.focus();
@@ -1737,6 +1741,7 @@ export function ReviewWorkspace({
               {pass.notes.length === 1 ? "note" : "notes"}
             </button>
             <button
+              className="review-discard"
               disabled={!!busy}
               onClick={() => {
                 setPass(null);
@@ -1825,7 +1830,6 @@ export function ReviewWorkspace({
       {frameLabel}
       {enabled &&
         draft &&
-        !voice.busy &&
         showFrozen &&
         well &&
         createPortal(
