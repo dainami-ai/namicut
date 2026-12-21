@@ -398,7 +398,14 @@ function Notes({ pack, edit, projectId, setError }: { pack: Pack; edit: Edit; pr
   return (
     <section className="post-sec">
       <h3>Notes</h3>
-      <div className={`post-notes ${pack.blocks.length ? "" : "empty"}`}>
+      <div className={`post-notes ${pack.blocks.length ? "" : "empty"}`}
+        // A click on the box's own padding types in the notes, like any text field.
+        onMouseDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          e.preventDefault();
+          const last = [...e.currentTarget.querySelectorAll<HTMLElement>(".page-add-end, .page-block .page-text")].filter((x) => x.getClientRects().length).at(-1);
+          if (last?.tagName === "TEXTAREA") last.focus(); else last?.click();
+        }}>
         <PageEditor doc={blocksDoc} starters={false} emptyLabel="Notes" extraMenu={menu} badge={badge} />
       </div>
     </section>
@@ -415,9 +422,11 @@ function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Da
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const lead = (month.getDay() + 6) % 7;
   const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const [h, m] = time.split(":").map(Number);
-  const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h || 0, m || 0);
-  const ok = Number.isFinite(at.getTime()) && at.getTime() > Date.now() + 60_000;
+  // 24-hour time typed as 17:00, 1700 or 17, like every time the app shows.
+  const hm = /^(\d{1,2})(?:[:.]?(\d{2}))?$/.exec(time.trim());
+  const [h, m] = hm ? [Number(hm[1]), Number(hm[2] ?? 0)] : [NaN, NaN];
+  const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
+  const ok = h < 24 && m < 60 && at.getTime() > Date.now() + 60_000;
   return (
     <>
       <div className="post-pop-head">
@@ -439,7 +448,8 @@ function SchedulePopover({ start, onSet, onClose }: { start: Date; onSet: (d: Da
         })}
       </div>
       <div className="post-pop-foot">
-        <input className="post-field post-time" type="time" value={time} aria-label="Time" onChange={(e) => setTime(e.target.value)} />
+        <input className="post-field post-time" inputMode="numeric" maxLength={5} placeholder="17:00" value={time} aria-label="Time" aria-invalid={!(h < 24 && m < 60)}
+          onChange={(e) => setTime(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && ok) { onSet(at); onClose(); } }} />
         <button className="post-button home-primary" disabled={!ok} onClick={() => { onSet(at); onClose(); }}>Set</button>
       </div>
     </>
@@ -521,7 +531,7 @@ function SendBar({ pack, project, posts, busy, waiting, empty, ensure, flush, on
         </button>
       ) : (
         <button className="post-button home-primary post-go" disabled={busy || sending || !pack.videoExportId || !on.length || late} onClick={() => void post()}>
-          {sending ? "Posting…" : again ? "Post again" : "Post"}
+          {mine ? (sending ? "Scheduling…" : again ? "Schedule again" : "Schedule") : sending ? "Posting…" : again ? "Post again" : "Post"}
         </button>
       )}
     </div>
