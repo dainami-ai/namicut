@@ -71,6 +71,7 @@ import { cursorTrack } from "../../../packages/project-core/zooms";
 import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { EffectsLane, MaskFileLabel } from "./effects-lane";
+import { ClipLook, MaskHandles, maskOf } from "./clip-look";
 import { CutoutStatus } from "./cutout-status";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
@@ -486,6 +487,8 @@ function App() {
   // Canvas › Padding while its slider is dragged: the preview follows before the edit is saved.
   const [paddingDraft, setPaddingDraft] = useState<number | null>(null);
   const [clipPane, setClipPane] = useState("design");
+  /** The mask whose handles show on the preview (picked in the clip's Masks list). */
+  const [maskFocus, setMaskFocus] = useState<string | null>(null);
   const [rangeIn, setRangeIn] = useState<number | null>(null);
   // O marks out; without it the range runs from I to the playhead (as before).
   const [rangeOut, setRangeOut] = useState<number | null>(null);
@@ -1052,6 +1055,8 @@ function App() {
     ? p?.motions.find((m) => m.id === clip.motionId)
     : undefined;
   const clipIsVisual = !!clip && clip.sourceStream !== "audio" && (!!motion || p?.assets.find(a => a.id === clip.assetId)?.kind !== "audio");
+  /** A video or picture clip: its Design page holds Background, Masks, Effects and Look. */
+  const clipIsPicture = clipIsVisual && !motion && !!clip?.assetId;
   const sourceClipCount = motion?.package ? p!.clips.filter(c =>
     motionSourceKey(p!.motions.find(m => m.id === c.motionId)?.package) === motionSourceKey(motion.package),
   ).length : 0;
@@ -2299,6 +2304,12 @@ function App() {
                         else if (c) openPanel("properties");
                       }}
                     />
+                    {!playing && !review && (() => {
+                      const owner = p.clips.find((c) => c.id === selected), m = maskOf(owner, maskFocus);
+                      if (!owner || m?.source.kind !== "shape" || m.source.shape === "path" || time < owner.start || time >= owner.start + owner.duration) return null;
+                      const box = evaluatedClip(p, owner, time).rect;
+                      return <MaskHandles key={m.id} box={box} mask={m} onCommit={(b) => void edit({ type: "maskUpdate", id: m.id, value: { source: { ...(m.source as any), box: b } } })} />;
+                    })()}
                     <AgentLightPicture project={p} time={time} />
                   </div>
                 }</StageTime>) : (
@@ -2495,11 +2506,16 @@ function App() {
                       </details>
                     </div>
                     <PageTabs label="Clip properties" value={clipPane} onPick={setClipPane} tabs={[
-                      ["design", <Icon name="motion" size={16}/>, "Design", motion ? undefined : "Only for graphics"],
+                      ["design", <Icon name="motion" size={16}/>, "Design", motion || clipIsPicture ? undefined : "Only for graphics"],
                       ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? "Set in Layout (⌘2)" : undefined],
                       ["timing", <Icon name="clock" size={16}/>, "Timing"],
                     ]} />
-                    {!motion && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
+                    {!motion && !clipIsPicture && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
+                    {clipIsPicture && p && (
+                      <section className="clip-property-page" hidden={clipPane!=="design"} aria-label="Design controls">
+                        <ClipLook project={p} clip={clip} edit={edit} focus={maskFocus} setFocus={setMaskFocus} />
+                      </section>
+                    )}
                     {!clipIsVisual && clipPane === "position" && <div className="pc-empty">Audio has no picture, so it has no position or size.</div>}
                     {motion && (
                       <section className="clip-property-page motion-controls" hidden={clipPane!=="design"} aria-label="Design controls"><div className="inspector-section-body">
