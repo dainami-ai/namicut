@@ -20,7 +20,7 @@ import {
   passNotes,
 } from "../apps/desktop/renderer/review-pass";
 import { ReviewFrames } from "../apps/desktop/review-capture";
-import { applyReview } from "../packages/project-core/review";
+import { applyReview, matchesReviewBrief } from "../packages/project-core/review";
 import { createProject } from "../packages/project-core/index";
 
 function note(overrides: Partial<ReviewNote> = {}): ReviewNote {
@@ -653,4 +653,20 @@ test("a second tap just after the last word remains available to the next phrase
   );
   assert.equal(late.notes[0].id, second.id);
   assert.deepEqual(late.pending, []);
+});
+
+test("a late report cannot answer a reopened note with the same version and image", () => {
+  const project = createProject("Review");
+  const sent = note();
+  const current = note({ status: "needs-review" });
+  project.reviews = [current];
+  assert.ok(matchesReviewBrief(sent, current));
+  applyReview(project, { type: "reviewStatus", ids: [current.id], status: "open", text: "Hold longer" });
+  assert.equal(matchesReviewBrief(sent, current), false);
+  const fresh = structuredClone(current);
+  applyReview(project, { type: "reviewStatus", ids: [current.id], status: "prepared" });
+  assert.ok(matchesReviewBrief(fresh, current));
+  assert.equal(matchesReviewBrief(sent, current), false);
+  assert.equal(matchesReviewBrief(fresh, sent), false);
+  assert.equal(matchesReviewBrief(fresh, { ...current, version: 2 }), false);
 });

@@ -53,6 +53,16 @@ export type ReviewNote = {
   >[];
   history: { revision: number; action: string; text?: string }[];
 };
+/** Reopening changes the instructions without replacing the image or edit version.
+ * Match both ways so undoing a request also invalidates a brief containing it. */
+export function matchesReviewBrief(sent: ReviewNote, current: ReviewNote) {
+  if (sent.id !== current.id || sent.evidence.id !== current.evidence.id || sent.version !== current.version)
+    return false;
+  const previous = sent.history.findLast(h => h.action === "open");
+  const latest = current.history.findLast(h => h.action === "open");
+  return previous?.revision === latest?.revision && previous?.text === latest?.text;
+}
+
 export type ReviewReport = {
   outcome: "addressed" | "blocked" | "open";
   reason?: string;

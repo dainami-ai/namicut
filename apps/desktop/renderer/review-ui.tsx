@@ -742,6 +742,22 @@ export function ReviewWorkspace({
       setMessage(count === 1 ? "Note saved." : `Saved ${count} notes.`);
     });
   }
+  const reader =
+    packet &&
+    agents.find(
+      (a) =>
+        !a.closed &&
+        !a.stopped &&
+        a.task?.packetId === packet.id &&
+        a.task.projectId === p.id,
+    );
+  // The assignment ends on report or disconnect, but the brief was still opened.
+  const [openedBrief, setOpenedBrief] = useState<{ id: string; client: string } | null>(null);
+  const packetId = packet?.id;
+  const readerName = reader?.client;
+  useEffect(() => {
+    if (packetId && readerName) setOpenedBrief({ id: packetId, client: readerName });
+  }, [packetId, readerName]);
   if (!enabled) return null;
   function closeNote() {
     setRequesting(false);
@@ -964,19 +980,42 @@ export function ReviewWorkspace({
   const briefs = chosen
     .filter((r) => r.action === "prepare")
     .map((r) => r.note.id);
-  const reader =
-    packet &&
-    agents.find(
-      (a) =>
-        !a.closed &&
-        !a.stopped &&
-        a.task?.packetId === packet.id &&
-        a.task.projectId === p.id,
-    );
   const menuRow = menu && shown.find((r) => r.note.id === menu.id);
   const missing = currentView?.current.issue === "target-missing";
   function detailActions(row: (typeof rows)[number]) {
     const ids = [row.note.id];
+    if (requesting)
+      return (
+        <>
+          <textarea
+            rows={2}
+            autoFocus
+            aria-label="Request another change"
+            value={request}
+            onChange={(e) => setRequest(e.target.value)}
+            placeholder="What still needs adjusting?"
+          />
+          <div className="review-row">
+            <button
+              disabled={!!busy}
+              onClick={() => {
+                setRequesting(false);
+                setRequest("");
+                setError("");
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              className="primary"
+              disabled={!!busy || !request.trim()}
+              onClick={() => void updateStatus(ids, "open", request.trim())}
+            >
+              Reopen
+            </button>
+          </div>
+        </>
+      );
     if (row.done)
       return (
         <button
@@ -1016,38 +1055,7 @@ export function ReviewWorkspace({
           {error ? "Retry" : "Refresh result"}
         </button>
       );
-    if (requesting)
-      return (
-        <>
-          <textarea
-            rows={2}
-            autoFocus
-            aria-label="Request another change"
-            value={request}
-            onChange={(e) => setRequest(e.target.value)}
-            placeholder="What still needs adjusting?"
-          />
-          <div className="review-row">
-            <button
-              disabled={!!busy}
-              onClick={() => {
-                setRequesting(false);
-                setRequest("");
-                setError("");
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              className="primary"
-              disabled={!!busy || !request.trim()}
-              onClick={() => void updateStatus(ids, "open", request.trim())}
-            >
-              Reopen
-            </button>
-          </div>
-        </>
-      );
+
     return (
       <>
         <button
@@ -1696,9 +1704,9 @@ export function ReviewWorkspace({
             <div className="review-packet">
               <div className="review-row">
                 <h4>
-                  {reader
-                    ? reader.client + " opened this brief"
-                    : "Prepared · Not sent"}
+                  {openedBrief?.id === packet.id
+                    ? openedBrief.client + " opened this brief"
+                    : "Brief prepared"}
                 </h4>
                 <button
                   onClick={() => {

@@ -28,7 +28,7 @@ import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project
 import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
-import { reviewDone } from "../../packages/project-core/review";
+import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/project-core/review";
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
@@ -1307,7 +1307,7 @@ async function dispatch(
         for (const {noteId} of answers) {
           const sent = packet.notes.find(n => n.id === noteId);
           const current = p.reviews?.find(n => n.id === noteId);
-          if (!sent || !current || sent.evidence.id !== current.evidence.id || sent.version !== current.version)
+          if (!sent || !current || !matchesReviewBrief(sent, current))
             throw new Error("Feedback changed or is not in that packet. Request the current notes.");
         }
       }
@@ -3810,8 +3810,8 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     }
     // Review progress: reading a packet starts Working; answering notes finishes it.
     if (method === "reviewPacket" && result?.notes) {
-      const active = result.notes.filter((sent: {id:string; evidence:{id:string}}) =>
-        view.project?.reviews?.some(n => n.id===sent.id && n.evidence.id === sent.evidence.id && n.status === "prepared"));
+      const active = result.notes.filter((sent: ReviewNote) =>
+        view.project?.reviews?.some(n => n.status === "prepared" && matchesReviewBrief(sent, n)));
       if (active.length) agents.takeTask(session, projectId, String(rest.packetId), active.map((n: { id: string }) => n.id));
     }
     if (method === "reviewResult") agents.answer(session, [String(rest.noteId)], 1);
