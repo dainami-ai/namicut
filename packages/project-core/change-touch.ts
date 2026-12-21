@@ -84,6 +84,7 @@ export function touches(before: Project, after: Project): Touches {
   const slid: { kind: string; a: Item; b: Item }[] = [];
   const relinked: { kind: string; a: Item; b: Item }[] = [];
   let wholeVideo = false;
+  let clipBoundaryChanged = false;
   const b = before as any, f = after as any;
   for (const key of new Set([...Object.keys(b), ...Object.keys(f)])) {
     if (IGNORED.has(key)) continue;
@@ -108,12 +109,14 @@ export function touches(before: Project, after: Project): Touches {
     for (const [id, a] of x) {
       const n = y.get(id);
       if (!n) {
+        if (key === "clips") clipBoundaryChanged = true;
         objects.push({ kind, id });
         const s = span(key, a);
         if (s) spans.push(s);
         continue;
       }
       if (a === n) continue;
+      if (key === "clips" && (a.in !== n.in || a.duration !== n.duration)) clipBoundaryChanged = true;
       const sa = JSON.stringify(a), sb = JSON.stringify(n);
       if (sa === sb) continue;
       if (key === "clips" && a.linkId !== n.linkId && JSON.stringify(unlinked(key, a)) === JSON.stringify(unlinked(key, n)))
@@ -127,6 +130,7 @@ export function touches(before: Project, after: Project): Touches {
     }
     for (const [id, n] of y) {
       if (x.has(id)) continue;
+      if (key === "clips") clipBoundaryChanged = true;
       objects.push({ kind, id });
       const s = span(key, n);
       if (s) spans.push(s);
@@ -138,10 +142,11 @@ export function touches(before: Project, after: Project): Touches {
       objects.push({ kind: "clip", id: r.a.id });
       spans.push(changedSpan(r.kind, r.a, r.b)!);
     }
-  // Items that only moved count as a ripple when something else really changed (a cut or an insert).
-  // A move on its own (dragging one clip) is a real change to that clip.
+  // A position change alongside an effect or other property edit is still an explicit move.
+  // Only infer a ripple with evidence of a cut, trim, insertion or restoration. Otherwise
+  // undo would shift every later clip, including ones the original edit left untouched.
   let ripple: Touches["ripple"];
-  if (slid.length && objects.some((o) => o.kind !== "setting")) {
+  if (slid.length && (clipBoundaryChanged || objects.some(o => o.kind === "removedMedia"))) {
     let at = Infinity, last = slid[0];
     for (const s of slid) {
       const field = TIMED[s.kind];
