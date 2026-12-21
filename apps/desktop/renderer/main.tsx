@@ -8,12 +8,11 @@ import { SceneLengthDialog } from "./scene-length-dialog";
 import {MotionBindings} from "./motion-bindings";
 import { resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewWorkspace } from "./review-ui";
-import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, ClockDigits, cutTimes, cutAhead } from "./playback-clock";
+import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, usePainter, ClockDigits, cutTimes, cutAhead } from "./playback-clock";
+import { viewTime, scrollForTime, timeForScroll, outOfView, scrollRenderBucket, SCROLL_RENDER_STEP } from "./view-time";
 import {
   anchoredZoom,
-  playheadOffscreen,
   PLAYHEAD_CLIP_LEFT,
-  followPage,
   isManualScroll,
   ZOOM_SLIDER_STEPS,
   zoomToSlider,
@@ -71,6 +70,7 @@ import { cursorTrack } from "../../../packages/project-core/zooms";
 import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
 import { EffectsLane, MaskFileLabel } from "./effects-lane";
+import { ClipLook, MaskHandles, maskOf } from "./clip-look";
 import { CutoutStatus } from "./cutout-status";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
@@ -185,17 +185,29 @@ const timecode = (t: number) => {
   const s = seconds(t);
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`;
 };
-/** The timeline playhead: moved by `transform` only (no layout), on every stored-time change (30 a second while
- * playing, like the panels) and after renders (zoom, scroll). */
-function TimelinePlayhead({ clock, zoom, scrollLeft }: { clock: PlaybackClock; zoom: number; scrollLeft: number }) {
+/** The timeline playhead: moved by `transform` only (no layout or render), on every painted frame, stored-time change
+ * and timeline scroll. */
+function TimelinePlayhead({ clock, view, scrolled }: { clock: PlaybackClock; view: { current: { zoom: number; scrollLeft: number } }; scrolled: Set<() => void> }) {
   const el = useRef<HTMLDivElement>(null), last = useRef("");
-  const write = () => {
-    const value = `translateX(${Math.round((144 + seconds(clock.get()) * zoom - scrollLeft) * 100) / 100}px)`;
+  const write = (t = clock.shown()) => {
+    const value = `translateX(${Math.round((144 + seconds(t) * view.current.zoom - view.current.scrollLeft) * 100) / 100}px)`;
     if (el.current && value !== last.current) el.current.style.transform = last.current = value;
   };
-  useLayoutEffect(write);
-  useLayoutEffect(() => clock.subscribe(write));
+  usePainter(clock, write);
+  useLayoutEffect(() => clock.subscribe(() => write()), [clock]);
+  useLayoutEffect(() => { const fn = () => write(); scrolled.add(fn); return () => { scrolled.delete(fn); }; }, [scrolled]);
   return <div ref={el} className="playhead timeline-playhead"><span /></div>;
+}
+/** One Back to playhead pill for the timeline and the transcript: shown while following is off. */
+function FollowPill({ clock, onBack }: { clock: PlaybackClock; onBack: () => void }) {
+  const [on, setOn] = useState(viewTime.following());
+  useEffect(() => viewTime.subscribeFollow(setOn), []);
+  if (on) return null;
+  return <LiveTime clock={clock}>{time => (
+    <button className="playhead-pill timeline-pill" onClick={onBack}>
+      Back to playhead · {shortTimecode(time)} <kbd className="keybox">F</kbd>
+    </button>
+  )}</LiveTime>;
 }
 const mediaURL = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
@@ -486,6 +498,8 @@ function App() {
   // Canvas › Padding while its slider is dragged: the preview follows before the edit is saved.
   const [paddingDraft, setPaddingDraft] = useState<number | null>(null);
   const [clipPane, setClipPane] = useState("design");
+  /** The mask whose handles show on the preview (picked in the clip's Masks list). */
+  const [maskFocus, setMaskFocus] = useState<string | null>(null);
   const [rangeIn, setRangeIn] = useState<number | null>(null);
   // O marks out; without it the range runs from I to the playhead (as before).
   const [rangeOut, setRangeOut] = useState<number | null>(null);
@@ -666,9 +680,16 @@ function App() {
     const a = p?.assets.find((x) => x.id === c.assetId);
     return a?.kind === "image" ? Infinity : a?.duration;
   };
+  // Pointer moves can come faster than frames: draw the latest one once per frame.
+  const trimFrame = useRef(0), trimNext = useRef<typeof rippleDrag>(null);
+  useEffect(() => () => cancelAnimationFrame(trimFrame.current), []);
   function trimDrag(c: Clip, mode: string, delta: number | null) {
     const span = delta === null || !p ? null : rippleSpan(c, mode, trimGesture(c, mode, delta, clipSourceDuration(c), true));
-    setRippleDrag(span && p ? { ids: new Set(linkedClips(p, c).map((v) => v.id)), mode, span } : null);
+    const last = trimNext.current;
+    if (span && last && last.mode === mode && last.span.at === span.at && last.span.shift === span.shift) return;
+    trimNext.current = span && p ? { ids: new Set(linkedClips(p, c).map((v) => v.id)), mode, span } : null;
+    if (!trimNext.current) { cancelAnimationFrame(trimFrame.current); trimFrame.current = 0; setRippleDrag(null); return; }
+    if (!trimFrame.current) trimFrame.current = requestAnimationFrame(() => { trimFrame.current = 0; setRippleDrag(trimNext.current); });
   }
   const rippleTailCuts = useMemo(() => rippleDrag && p ? rippleTails(p.clips, rippleDrag.span) : null, [rippleDrag, p]);
   const rippleShift = (c: { id: string; start: number }) =>
@@ -760,9 +781,10 @@ function App() {
   const hasVisualClips = !!p?.clips.some(c => c.motionId ||
     p.assets.some(a => a.id === c.assetId && a.kind !== "audio"));
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(900);
+  /** Scroll rounded down to SCROLL_RENDER_STEP: the virtualized parts render only when it changes (drawn one step wider). */
   const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
-  /** The timeline and transcript follow the playhead until the user scrolls by hand; play, F or the pill resume it. */
-  const followPlayhead = useRef(true);
+  const shownScrollBucket = useRef(0);
+  const timelineScrolled = useRef(new Set<() => void>()).current;
   useEffect(() => {
     const element = timelineScroll.current;
     if (!element || home || overview) return;
@@ -780,7 +802,7 @@ function App() {
       visibleRulerTicks({
         zoom,
         scrollLeft: timelineScrollLeft,
-        viewportWidth: timelineViewportWidth,
+        viewportWidth: timelineViewportWidth + SCROLL_RENDER_STEP,
         timelineWidth,
         fps: p?.canvas.fps || 30,
       }),
@@ -1052,6 +1074,8 @@ function App() {
     ? p?.motions.find((m) => m.id === clip.motionId)
     : undefined;
   const clipIsVisual = !!clip && clip.sourceStream !== "audio" && (!!motion || p?.assets.find(a => a.id === clip.assetId)?.kind !== "audio");
+  /** A video or picture clip: its Design page holds Background, Masks, Effects and Look. */
+  const clipIsPicture = clipIsVisual && !motion && !!clip?.assetId;
   const sourceClipCount = motion?.package ? p!.clips.filter(c =>
     motionSourceKey(p!.motions.find(m => m.id === c.motionId)?.package) === motionSourceKey(motion.package),
   ).length : 0;
@@ -1449,7 +1473,16 @@ function App() {
     if (layoutScroll.current) layoutScroll.current.scrollLeft = value;
     if (zoomScroll.current) zoomScroll.current.scrollLeft = value;
     timelineView.current.scrollLeft = value;
-    setTimelineScrollLeft(value);
+    // Same step: skip the call too (React may still run the editor once before it bails out).
+    const bucket = scrollRenderBucket(value);
+    if (bucket !== shownScrollBucket.current) setTimelineScrollLeft(shownScrollBucket.current = bucket);
+    for (const fn of timelineScrolled) fn();
+  }
+  /** A person scrolled the timeline: stop following and bring the transcript to the same time. */
+  function handScrollTimeline(left: number) {
+    viewTime.follow(false);
+    scrollTimeline(left);
+    viewTime.set(timeForScroll(timelineView.current.scrollLeft, timelineView.current.zoom), "timeline");
   }
   function zoomTimeline(value: number, pointerX?: number) {
     const current = timelineView.current;
@@ -1489,8 +1522,8 @@ function App() {
         // timeline (and stops following); the rest scrolls the lanes.
         const delta = event.shiftKey ? (event.deltaX || event.deltaY) : Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : 0;
         if (delta) {
-          event.preventDefault(); manualTimelineUntil.current = performance.now() + 1500; followPlayhead.current = false;
-          scrollTimeline(timelineView.current.scrollLeft + delta * (event.deltaMode === 1 ? 16 : 1));
+          event.preventDefault(); manualTimelineUntil.current = performance.now() + 1500;
+          handScrollTimeline(timelineView.current.scrollLeft + delta * (event.deltaMode === 1 ? 16 : 1));
           if (!event.shiftKey && timelineScroll.current) timelineScroll.current.scrollTop += event.deltaY;
         } else if (event.deltaX || (event.target as HTMLElement).closest(".timeline-layout-scroll")) {
           event.preventDefault(); if (timelineScroll.current) timelineScroll.current.scrollTop += event.deltaY;
@@ -1500,38 +1533,27 @@ function App() {
     viewport.addEventListener("wheel", wheel, {passive: false});
     return () => { viewport.removeEventListener("wheel", wheel); cancelAnimationFrame(frame); };
   }, [home, overview]);
-  /** A page turn while playing glides (280 ms); a manual scroll or zoom stops it. */
-  const followGlide = useRef(0);
-  function glideTimeline(to: number) {
-    cancelAnimationFrame(followGlide.current);
-    const from = timelineView.current.scrollLeft, start = performance.now();
-    const step = (now: number) => {
-      if (!followPlayhead.current || now < manualTimelineUntil.current) { followGlide.current = 0; return; }
-      const k = Math.min(1, (now - start) / 280);
-      scrollTimeline(from + (to - from) * (1 - (1 - k) ** 3));
-      followGlide.current = k < 1 ? requestAnimationFrame(step) : 0;
-    };
-    followGlide.current = requestAnimationFrame(step);
-  }
-  useEffect(() => () => cancelAnimationFrame(followGlide.current), []);
-  function followPlayheadPage() {
-    if (!timelineScroll.current || !followPlayhead.current || followGlide.current || performance.now() < manualTimelineUntil.current) return;
-    const to = followPage(144 + seconds(now()) * timelineView.current.zoom, timelineView.current.scrollLeft, timelineScroll.current.clientWidth);
-    if (to != null) playingRef.current ? glideTimeline(to) : scrollTimeline(to);
-  }
-  useClockEffect(clock, followPlayheadPage);
-  useEffect(followPlayheadPage, [playing]);
-  useEffect(() => { if (playing) backToPlayhead(false); }, [playing]);
-  /** Pill, F or play: follow again and bring the playhead (timeline) and current line (transcript) into view. */
-  function backToPlayhead(scroll = true) {
-    followPlayhead.current = true;
+  // One view time for the timeline and the transcript (view-time.ts). Playing: both keep the playhead at their anchor
+  // on every painted frame. Paused jumps: each side scrolls only if the time left its view.
+  useEffect(() => viewTime.subscribe((t, from) => {
+    const el = timelineScroll.current;
+    if (from === "timeline" || !el) return;
+    const { zoom, scrollLeft } = timelineView.current;
+    if (from === "seek" && !outOfView(144 + seconds(t) * zoom, scrollLeft, el.clientWidth)) return;
+    scrollTimeline(scrollForTime(t, zoom));
+  }), []);
+  const followsNow = () => viewTime.following() && performance.now() >= manualTimelineUntil.current;
+  useEffect(() => clock.onPaint(t => { if (playingRef.current && followsNow()) viewTime.set(t, "play"); }), [clock]);
+  useClockEffect(clock, t => { if (!playingRef.current && followsNow()) viewTime.set(t, "seek"); });
+  useEffect(() => { if (playing) backToPlayhead(); }, [playing]);
+  /** Pill, F or play: follow again and bring the playhead (timeline) and current word (transcript) to their anchor. */
+  function backToPlayhead() {
     manualTimelineUntil.current = 0;
-    const el = timelineScroll.current, to = el && followPage(144 + seconds(now()) * timelineView.current.zoom, timelineView.current.scrollLeft, el.clientWidth);
-    if (scroll && to != null) scrollTimeline(to);
-    window.dispatchEvent(new Event("nami:follow-playhead"));
+    viewTime.follow(true);
+    viewTime.set(now(), "play");
   }
   function seek(t: number) {
-    followPlayhead.current = true;
+    viewTime.follow(true);
     seekGeneration.current++;
     reviewPlaybackEnd.current=null;
     setPlaying(false);
@@ -1539,6 +1561,8 @@ function App() {
   }
   const seekRef = useRef(seek);
   seekRef.current = seek;
+  // QA: editor renders so far (a scroll or a trim must not render the editor once per event).
+  (window as any).__namiEditorRenders = ((window as any).__namiEditorRenders ?? 0) + 1;
   // QA: move the playhead from DevTools (µs), like a click on the timeline.
   useEffect(() => { (window as any).__namiSeek = (t: number) => { seekRef.current(t); return true; }; return () => { delete (window as any).__namiSeek; }; }, []);
   const frameSteps = useMemo(() => new FrameSteps((flush) => requestAnimationFrame(flush), (t) => seekRef.current(t)), []);
@@ -2299,6 +2323,12 @@ function App() {
                         else if (c) openPanel("properties");
                       }}
                     />
+                    {!playing && !review && (() => {
+                      const owner = p.clips.find((c) => c.id === selected), m = maskOf(owner, maskFocus);
+                      if (!owner || m?.source.kind !== "shape" || m.source.shape === "path" || time < owner.start || time >= owner.start + owner.duration) return null;
+                      const box = evaluatedClip(p, owner, time).rect;
+                      return <MaskHandles key={m.id} box={box} mask={m} onCommit={(b) => void edit({ type: "maskUpdate", id: m.id, value: { source: { ...(m.source as any), box: b } } })} />;
+                    })()}
                     <AgentLightPicture project={p} time={time} />
                   </div>
                 }</StageTime>) : (
@@ -2495,11 +2525,16 @@ function App() {
                       </details>
                     </div>
                     <PageTabs label="Clip properties" value={clipPane} onPick={setClipPane} tabs={[
-                      ["design", <Icon name="motion" size={16}/>, "Design", motion ? undefined : "Only for graphics"],
+                      ["design", <Icon name="motion" size={16}/>, "Design", motion || clipIsPicture ? undefined : "Only for graphics"],
                       ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? "Set in Layout (⌘2)" : undefined],
                       ["timing", <Icon name="clock" size={16}/>, "Timing"],
                     ]} />
-                    {!motion && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
+                    {!motion && !clipIsPicture && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
+                    {clipIsPicture && p && (
+                      <section className="clip-property-page" hidden={clipPane!=="design"} aria-label="Design controls">
+                        <ClipLook project={p} clip={clip} edit={edit} focus={maskFocus} setFocus={setMaskFocus} />
+                      </section>
+                    )}
                     {!clipIsVisual && clipPane === "position" && <div className="pc-empty">Audio has no picture, so it has no position or size.</div>}
                     {motion && (
                       <section className="clip-property-page motion-controls" hidden={clipPane!=="design"} aria-label="Design controls"><div className="inspector-section-body">
@@ -2900,10 +2935,7 @@ function App() {
               className="timeline-scroll"
               ref={timelineScroll}
               onScroll={(e) => {
-                if (isManualScroll(e.currentTarget.scrollLeft, timelineView.current.scrollLeft)) {
-                  followPlayhead.current = false;
-                  scrollTimeline(e.currentTarget.scrollLeft);
-                }
+                if (isManualScroll(e.currentTarget.scrollLeft, timelineView.current.scrollLeft)) handScrollTimeline(e.currentTarget.scrollLeft);
               }}
             >
               <div
@@ -3192,7 +3224,7 @@ function App() {
                               : rippleTailCuts?.has(c.id) ? { duration: rippleTailCuts.get(c.id) } : undefined}
                             zoom={zoom}
                             scrollLeft={timelineScrollLeft}
-                            viewportWidth={timelineViewportWidth}
+                            viewportWidth={timelineViewportWidth + SCROLL_RENDER_STEP}
                             soundMuted={p?.tracks.find(t => t.id === soundClip?.trackId)?.muted}
                             glow={!!glow && glow.projectId === p?.id && glow.ids.includes(c.id)}
                             selected={
@@ -3414,29 +3446,18 @@ function App() {
               </div>
             </div>}
             <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${PLAYHEAD_CLIP_LEFT}px)`, width: timelineViewportWidth}} aria-hidden="true">
-              <TimelinePlayhead clock={clock} zoom={zoom} scrollLeft={timelineScrollLeft} />
-              {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineScrollLeft - 1}} />}
+              <TimelinePlayhead clock={clock} view={timelineView} scrolled={timelineScrolled} />
+              {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineView.current.scrollLeft - 1}} />}
             </div>
             <AgentLightTimeline project={p} zoom={zoom} rows={state.agents} />
-            {p && <LiveTime clock={clock}>{time => {
-              const x = 144 + seconds(time) * zoom - timelineScrollLeft;
-              if (!playheadOffscreen(x, timelineViewportWidth)) return null;
-              const right = x > timelineViewportWidth;
-              return (
-                <button className="playhead-pill timeline-pill"
-                  onClick={() => backToPlayhead()}>
-                  {!right && "← "}Back to playhead · {shortTimecode(time)}{right && " →"} <kbd className="keybox">F</kbd>
-                </button>
-              );
-            }}</LiveTime>}
+            {p && <FollowPill clock={clock} onBack={backToPlayhead} />}
             </div>
             <div className="timeline-horizontal-scroll" ref={horizontalScroll} style={{width:timelineViewportWidth}}
               aria-label="Timeline horizontal scroll" onScroll={e => {
                 if (isManualScroll(e.currentTarget.scrollLeft, timelineView.current.scrollLeft)) {
                   manualTimelineUntil.current = performance.now() + 1500;
-                  followPlayhead.current = false;
-                }
-                scrollTimeline(e.currentTarget.scrollLeft);
+                  handScrollTimeline(e.currentTarget.scrollLeft);
+                } else scrollTimeline(e.currentTarget.scrollLeft);
               }}>
               <div style={{width:timelineWidth,height:1}} />
             </div>

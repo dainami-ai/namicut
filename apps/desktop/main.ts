@@ -15,6 +15,7 @@ import { exportRange } from "../../packages/export/types";
 import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
 import { effectsGuide } from "../../packages/project-core/effects";
+import { looksGuide } from "../../packages/project-core/looks";
 import { CutoutService } from "./cutout-service";
 import { parseHTML } from "linkedom";
 import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
@@ -849,13 +850,14 @@ function state(s: ProjectStore = store) {
       linkedEditing:
         "Recordings link sources by instance. Split, timing trims, moves, duplicate, speed and delete expand linked clips. link {ids,linked} groups or unlinks. wordText {id,text} corrects words without changing timing. cutWords accepts source word IDs or clipId-wordId occurrence keys.",
       trackControls:
-        "track {id,value:{name?,muted?,hidden?},index?}; moveTrack {id,by} moves a lane by places among picture lanes (or sound lanes), +1 = forward (in front of more); stored track order is back to front and the timeline lists picture lanes front first; removeTrack {id} removes an overlay lane and clips, preserving original sources.",
+        "track {id,value:{name?,muted?,hidden?,role?:voice|music|sfx (sound lanes)},index?}; moveTrack {id,by} moves a lane by places among picture lanes (or sound lanes), +1 = forward (in front of more); stored track order is back to front and the timeline lists picture lanes front first; removeTrack {id} removes an overlay lane and clips, preserving original sources.",
       appearance:
         "patch accepts appearance {shape:rectangle|circle|rounded,frame:none|window|browser|macbook|iphone|ipad|android,padding:0..0.2,shadow:0..1,cornerRadius:0..0.5} and transition {kind:fade|slide-left|slide-right|slide-up|slide-down|wipe-left|wipe-right,duration:microseconds}; these are entrance effects. canvas.backdrop:solid|dusk|sand|forest|graphite.",
       audioTracks:
         "microphone and system audio are separate synchronized lanes; patch fadeIn/fadeOut in microseconds; embedded media uses the same sound mix",
       zooms:"Zoom blocks are pinned to a screen recording's own (source) time in microseconds: {id,assetId,start,end,level:1.1..4,focus:{kind:cursor}|{kind:point,x,y 0..1 of the screen picture},animation:smooth|instant,origin:auto|manual}. zoomAdd {zoom:{assetId,start,end,level,focus,animation}}; zoomUpdate {id,value:{start?,end?,level?,focus?,animation?}} (any edit makes it manual); zoomRemove {id}; zoomSplit {id,at:source µs}; zoomApplyAll {id}; zoomAuto {range?:{start,end} timeline µs} makes zooms from the recording's clicks and typing and replaces only untouched auto zooms; zoomStyle {value:{follow:steady|balanced|snappy,shrinkCamera,hideCameraUnderCursor,autoNewRecordings (default false),defaultLevel}}; cursorStyle {value:{visible,size:24..128,smoothing:off|smooth,click:none|ring,hideWhenStill,removeShakes}|null}. Zooms on one recording never overlap.",
       effects: effectsGuide(),
+      looks: looksGuide(),
       finishing:"Screen punches were replaced by zooms (old screen punches open as manual zooms); old camera punches read as zoom effects. patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
     },
   };
