@@ -121,6 +121,7 @@ export function liveTranscript(
   const notes: PassNote[] = [];
   let index = 0;
   let taps: ReviewPin[] = [];
+  const unmatched = new Set<ReviewPin>();
   const flush = (stop: number) => {
     // Several taps before the first word are separate visual drafts. Use
     // the last tap as the subject instead of splitting a sentence by word.
@@ -129,7 +130,14 @@ export function liveTranscript(
         ? taps.findLastIndex((p) => p.seconds <= words[index].start)
         : -1;
     const anchors = lead > 0 ? taps.slice(lead) : taps;
-    for (const note of passNotes(words.slice(index, stop), samples, anchors)) {
+    const routed = passNotes(words.slice(index, stop), samples, anchors);
+    // passNotes consumes anchors in order and appends unused pins as empty
+    // drafts. A tap near the last word may belong to the next audio chunk.
+    if (stop === words.length && !anchors.some((a) => a.until !== undefined)) {
+      const used = routed.filter((note) => note.point && note.text).length;
+      for (const tap of anchors.slice(used)) unmatched.add(tap);
+    }
+    for (const note of routed) {
       // The gesture already owns its marks. Late speech must never restore undone ink.
       if (note.text)
         notes.push({ time: note.time, id: note.id, text: note.text });
@@ -161,7 +169,10 @@ export function liveTranscript(
   return {
     notes,
     pending: pins.filter(
-      (p) => p.seconds > through || (p.until !== undefined && p.until > end),
+      (p) =>
+        unmatched.has(p) ||
+        p.seconds > through ||
+        (p.until !== undefined && p.until > end),
     ),
   };
 }

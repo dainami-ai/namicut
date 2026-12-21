@@ -596,3 +596,47 @@ test("stopping the review microphone sends the last partial block before acknowl
     delete globals.AudioWorkletProcessor;
   }
 });
+
+test("a second tap just after the last word remains available to the next phrase", () => {
+  const first = {
+    id: "title",
+    seconds: 0.8,
+    time: 2800000,
+    point: { x: 0.3, y: 0.4 },
+  };
+  const second = {
+    id: "sun",
+    seconds: 2.11,
+    time: 4110000,
+    point: { x: 0.7, y: 0.4 },
+  };
+  const frames = [first, second, { seconds: 3.8, time: 5800000 }];
+  const one = liveTranscript(
+    [{ text: "Title.", start: 0.6, end: 2 }],
+    frames,
+    [first, second],
+    3.08,
+  );
+  assert.deepEqual(one.notes, [
+    { id: first.id, time: first.time, text: "Title." },
+  ]);
+  assert.deepEqual(one.pending, [second]);
+  const two = liveTranscript(
+    [{ text: "Sun.", start: 3.9, end: 5 }],
+    frames,
+    one.pending,
+    6,
+  );
+  assert.deepEqual(two.notes, [
+    { id: second.id, time: second.time, text: "Sun." },
+  ]);
+  assert.deepEqual(two.pending, []);
+  const late = liveTranscript(
+    [{ text: "Title.", start: 0.6, end: 2 }],
+    frames,
+    [second],
+    3.08,
+  );
+  assert.equal(late.notes[0].id, second.id);
+  assert.deepEqual(late.pending, []);
+});

@@ -1474,7 +1474,7 @@ export function ReviewWorkspace({
                 )}
                 {!missing && !current.worker && !current.done && (
                   <button
-                    disabled={!!busy}
+                    disabled={!!busy || requesting}
                     onClick={() => editNote(currentView)}
                   >
                     Edit note
@@ -1484,14 +1484,14 @@ export function ReviewWorkspace({
               <div className="review-row">
                 {current.action === "prepare" && (
                   <button
-                    disabled={!!busy}
+                    disabled={!!busy || requesting}
                     onClick={() => void prepare([currentView.id])}
                   >
                     Prepare brief
                   </button>
                 )}
                 <button
-                  disabled={!!busy}
+                  disabled={!!busy || requesting}
                   onClick={() => void deleteNotes([currentView])}
                 >
                   Delete
