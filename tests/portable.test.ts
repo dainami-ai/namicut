@@ -83,3 +83,4 @@ test("failed Windows tool replacement restores the previous tools and allows a r
     await rm(root, { recursive: true, force: true });
   }
 });
+import "./cutout.test";

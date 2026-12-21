@@ -15,6 +15,7 @@ import { exportRange } from "../../packages/export/types";
 import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
 import { effectsGuide } from "../../packages/project-core/effects";
+import { CutoutService } from "./cutout-service";
 import { parseHTML } from "linkedom";
 import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
 import { resolveMotion } from "../../packages/project-core/motion-bindings";
@@ -529,6 +530,10 @@ let capturing = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
+/** Make cut-out jobs (person model → see-through file), one at a time in a worker process. */
+const cutouts = new CutoutService({ executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
+  modelDir: path.join(app.getPath("userData"), "models"), scratch: path.join(app.getPath("temp"), "namicut-cutouts"),
+  onChange: () => emit({ type: "cutouts", jobs: cutouts.list() }) });
 const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources),()=>totalmem()>=24*1024**3 ? 2 : 1);
 const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
 
@@ -801,6 +806,7 @@ function state(s: ProjectStore = store) {
     exportJobs: exportJobs.list(store.root),
     /** Light copies the preview plays for videos over 1080p (export and stills always read the originals). */
     previews: previewRows(s),
+    cutouts: cutouts.list(s.project?.id),
     mcpEnabled: !!mcp,
     agents: agentRows(),
     beside: beside?.public() ?? null,
@@ -1410,6 +1416,14 @@ async function dispatch(
       if (a.files !== undefined && (!Array.isArray(a.files) || a.files.some((f: unknown) => typeof f !== "string" || !path.isAbsolute(f as string))))
         throw new Error("files is a list of absolute paths");
       return materials.addNow(String(a.projectId || ""), a.files);
+    }
+    case "cutout": {
+      // Make cut-out: starts (or returns) the job for one video; agents and the app use the same job.
+      if (!store.project) throw new Error("Open a project first");
+      const job = await cutouts.start(store, String(a.assetId || ""));
+      const result = job.resultId ? store.snapshot()?.assets.find((x) => x.id === job.resultId) : undefined;
+      return { job, ...(result ? { asset: { id: result.id, name: result.name } } : {}),
+        hint: job.state === "ready" ? "Use it as a mask file: maskAdd {target: clipId, mask: {mode: keep, softness: 0, grow: 0, source: {kind: file, assetId}}}" : "Call editor_cutout again to read the progress" };
     }
     case "materialsImport": {
       if (!agent) throw new Error("Add materials in the app");
