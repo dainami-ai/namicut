@@ -124,10 +124,7 @@ export function SettingsDialog({
         }}
       >
         <header className="nami-settings-header">
-          <div>
-            <h2 id="nami-settings-title">Settings</h2>
-            <p>Personalise your local workspace.</p>
-          </div>
+          <h2 id="nami-settings-title">Settings</h2>
           <button
             className="nami-settings-close"
             aria-label="Close settings"
@@ -150,10 +147,7 @@ export function SettingsDialog({
           <section className="nami-settings-profile">
             <div className="nami-profile-summary">
               <ProfileAvatar name={name} large />
-              <div>
-                <h3>{name || "Local profile"}</h3>
-                <p>Stored on this Mac</p>
-              </div>
+              <h3>{name || "Local profile"}</h3>
             </div>
             <form
               onSubmit={(e) => {
@@ -192,9 +186,6 @@ export function SettingsDialog({
                   {error}
                 </p>
               )}
-              <p className="nami-settings-note">
-                This profile stays on your device. It is not a cloud account.
-              </p>
             </form>
           </section>
           <section className="nami-settings-section">
@@ -212,10 +203,7 @@ export function SettingsDialog({
               disabled={busy}
               onClick={() => go(onModels)}
             >
-              <span>
-                <strong>Transcription</strong>
-                <span>Automatic transcription, language and local model</span>
-              </span>
+              <strong>Transcription</strong>
               <span aria-hidden="true">›</span>
             </button>
             <button
@@ -223,10 +211,7 @@ export function SettingsDialog({
               disabled={busy}
               onClick={() => go(onAgents)}
             >
-              <span>
-                <strong>Agent connections</strong>
-                <span>Connect your AI agent through MCP</span>
-              </span>
+              <strong>Agent connections</strong>
               <span aria-hidden="true">›</span>
             </button>
           </section>
@@ -315,10 +300,7 @@ function VersionSettings() {
       {error && <p className="nami-settings-error" role="alert">{error}</p>}
       {!unsupported && (
         <div className="nami-settings-row">
-          <div>
-            <h3>Check automatically</h3>
-            <p>When NamiCut opens and every 6 hours</p>
-          </div>
+          <h3>Check automatically</h3>
           <button
             className={`nami-settings-switch ${view?.auto !== false ? "on" : ""}`}
             role="switch"

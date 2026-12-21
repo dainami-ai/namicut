@@ -8,26 +8,27 @@ import { whenText } from "./publish-review";
 
 const names = (apps: PageApp[]) => apps.map((a) => APP_RULES[a].label).join(", ");
 
-/** Posts → Edit on a scheduled post: the Post tab opens in scheduled mode for that send. */
-let asked: { projectId: string; reviewId: string } | null = null;
-export function editScheduled(projectId: string, reviewId: string) {
-  asked = { projectId, reviewId };
+/** Posts → Edit on a scheduled post: the Post tab opens in scheduled mode for that post (every send it is made of). */
+export type AskedPost = { id: string; parts: string[] };
+let asked: (AskedPost & { projectId: string }) | null = null;
+export function editScheduled(projectId: string, id: string, parts: string[] = [id]) {
+  asked = { projectId, id, parts };
   window.dispatchEvent(new Event("namicut:scheduled"));
 }
-export function takeScheduled(projectId: string): string | null {
+export function takeScheduled(projectId: string): AskedPost | null {
   if (asked?.projectId !== projectId) return null;
-  const id = asked.reviewId;
+  const { id, parts } = asked;
   asked = null;
-  return id;
+  return { id, parts };
 }
 
-/** Unschedule: confirm, naming the service and the apps. */
-export function UnscheduleDialog({ service, apps, onClose, onConfirm }: { service: string; apps: PageApp[]; onClose: () => void; onConfirm: () => Promise<void> }) {
+/** Unschedule: confirm, naming the apps and the services that hold the post (none for a by-hand post, which only NamiCut knows). */
+export function UnscheduleDialog({ service, apps, onClose, onConfirm }: { service?: string; apps: PageApp[]; onClose: () => void; onConfirm: () => Promise<void> }) {
   const [working, setWorking] = useState(false);
   return (
     <Dialog label="Unschedule" className="post-confirm" onClose={onClose}>
       <h2>Unschedule this post?</h2>
-      <p>{service} removes it for {names(apps)}. You can post it again afterwards.</p>
+      <p>This takes it off the schedule for {names(apps)}{service ? `, and removes it at ${service}` : ""}. You can post it again afterwards.</p>
       <footer>
         <button className="post-button" onClick={onClose}>Cancel</button>
         <button className="post-button home-primary" disabled={working} onClick={() => void (async () => {

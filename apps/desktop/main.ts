@@ -42,8 +42,8 @@ import { SenderStore, deliver, checkStatus, isProvider, type Sender, type SendRe
 import { PostingStore } from "./posting";
 import { PostQueue, reviewView, type Review } from "./post-queue";
 import { postManager } from "./post-manage-service";
-import { manageOf } from "./provider-manage";
-import { pendingApps, postItems, moveToDay } from "../../packages/project-core/post-queue";
+import { manageOf, managed } from "./provider-manage";
+import { pendingApps, postItems, moveToDay, scheduledParts } from "../../packages/project-core/post-queue";
 import { channelList, sendGroups, setChannel } from "../../packages/project-core/posting";
 import { deliverProvider, pollProvider, nextCheck, previewRequest as providerPreview } from "./providers";
 import { buildPayload, sentApps, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
@@ -1022,7 +1022,7 @@ async function freeze(directory: string, projectName: string, o: { id: string; s
   return { apps, skipped, payload, videoPath, packVersion: pack.version, exportId: pack.videoExportId,
     coverPath: payload.cover ? path.join(directory, payload.cover) : null };
 }
-async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]; sender?: Sender; requestedBy: "user" | "agent"; agent?: string; apps?: PageApp[]; when?: string | null; again?: boolean }) {
+async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]; sender?: Sender; requestedBy: "user" | "agent"; agent?: string; apps?: PageApp[]; when?: string | null; again?: boolean; batch?: string }) {
   if (!s.project) throw new Error("Open a project first");
   await queueReady;
   const directory = s.directory, projectId = s.project.id;
@@ -1036,7 +1036,7 @@ async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]
     id, projectId, directory, projectName: s.project.name, senderKind: o.senderKind, by: o.senderKind === "agent" ? "agent" : "user",
     ...(o.sender ? { senderId: o.sender.id, senderName: o.sender.name } : {}),
     ...(o.agent ? { agent: o.agent } : {}), requestedBy: o.requestedBy, when, again: !!o.again, ...frozen,
-    status: "waiting", createdAt: new Date().toISOString(),
+    status: "waiting", createdAt: new Date().toISOString(), ...(o.batch ? { batch: o.batch } : {}),
   };
   queue.reviews.set(id, r);
   reviewChanged(r);
@@ -1190,15 +1190,34 @@ async function postFromApp(s: ProjectStore, when: string | null, again: boolean,
   buildPayload(pack, { reviewId: "check", project: s.project.name, when, apps, videoFile: "check" });
   const list = await channels();
   const out: Review[] = [];
+  // One press is one post on the Posts page, however many connections it goes through.
+  const batch = uid();
   for (const g of sendGroups(apps, list)) {
     const sender = g.connectionId ? await senders.get(g.connectionId) : undefined;
-    const r = await openReview(s, { senderKind: sender ? sender.kind : "manual", sender, requestedBy: "user", apps: g.apps, when, again });
+    const r = await openReview(s, { senderKind: sender ? sender.kind : "manual", sender, requestedBy: "user", apps: g.apps, when, again, batch });
     out.push(await approveReview(r));
   }
   return out;
 }
-const reviewRef = (r: Review, agent?: string) => ({ id: r.id, packVersion: r.packVersion, exportId: r.exportId, apps: r.apps, again: r.again, senderKind: r.senderKind, ...(r.senderName ? { senderName: r.senderName, senderId: r.senderId } : {}), by: r.by, ...(agent || r.agent ? { agent: agent || r.agent } : {}) });
+const reviewRef = (r: Review, agent?: string) => ({ id: r.id, packVersion: r.packVersion, exportId: r.exportId, apps: r.apps, again: r.again, senderKind: r.senderKind, ...(r.senderName ? { senderName: r.senderName, senderId: r.senderId } : {}), by: r.by, ...(agent || r.agent ? { agent: agent || r.agent } : {}), ...(r.batch ? { batch: r.batch } : {}) });
 const approving = new Set<string>();
+/** A by-hand post waiting for its day lives only in NamiCut: a new time, the pack's text as it is now, or off the schedule. */
+async function changeByHand(r: Review, action: "postMove" | "postEdit" | "postCancel", day: Date | null, when: string | null) {
+  if (action === "postCancel") {
+    for (const app of r.apps) await recordPost(r.directory, { ...reviewRef(r), again: true }, { app, status: "cancelled", error: "Unscheduled in NamiCut.", ...(r.when ? { scheduledAt: r.when } : {}) });
+    r.status = "skipped";
+    reviewChanged(r);
+    emit({ type: "posts", projectId: r.projectId });
+    return { apps: r.apps };
+  }
+  const to = day ? moveToDay(r.when!, day) : when ?? r.when!;
+  if (!(Date.parse(to) > Date.now() + 60_000)) throw new Error("Pick a time that's still to come.");
+  if (action === "postEdit") Object.assign(r, await freeze(r.directory, r.projectName, { id: r.id, apps: r.apps, when: to, again: r.again }));
+  r.when = to;
+  r.payload = { ...r.payload, when: to };
+  reviewChanged(r);
+  return { when: to, apps: r.apps };
+}
 /** Senders NamiCut runs itself. Keys are encrypted with the Mac keychain (safeStorage) in the app's user data. */
 const senders = new SenderStore(app.getPath("userData"), {
   available: () => safeStorage.isEncryptionAvailable(),
@@ -1981,11 +2000,24 @@ async function dispatch(
       // A person's own change to a scheduled post: done at the service straight away (never waits).
       if (agent) throw new Error("Agents change scheduled posts with editor_post_manage");
       const p = await projectById(store, a.projectId);
+      await queueReady;
       const id = String(a.reviewId || "");
-      const out = method === "postCancel" ? await manager.cancel(p.directory, p.id, id)
-        : method === "postEdit" ? await manager.edit(p.directory, p.id, p.name, id, a.when ? new Date(String(a.when)).toISOString() : null)
-        : a.day ? await manager.moveToDate(p.directory, p.id, id, new Date(String(a.day))) : await manager.move(p.directory, p.id, id, new Date(String(a.when)).toISOString());
+      const day = a.day ? new Date(String(a.day)) : null, when = a.when ? new Date(String(a.when)).toISOString() : null;
+      if (method === "postMove" && !day && !when) throw new Error("Pick a day");
+      // One press of Schedule can have several parts (one per connection, and by hand): the change goes to every part.
+      const parts = scheduledParts((await readPosts(p.directory)).posts, [...queue.reviews.values()], p.id, id);
+      const held = [...new Set(parts.records.filter((x) => x.reviewId === id || managed(x.senderKind)).map((x) => x.reviewId))];
+      if (!held.length && !parts.hand.length) throw new Error("Nothing of this post is scheduled any more.");
+      // A part that is refused doesn't stop the others; its reason is shown.
+      let out: unknown, error = "";
+      const each = async (fn: () => Promise<unknown>) => { try { out = await fn(); } catch (e) { error ||= e instanceof Error ? e.message : String(e); } };
+      for (const part of held)
+        await each(() => method === "postCancel" ? manager.cancel(p.directory, p.id, part)
+          : method === "postEdit" ? manager.edit(p.directory, p.id, p.name, part, when)
+          : day ? manager.moveToDate(p.directory, p.id, part, day) : manager.move(p.directory, p.id, part, when!));
+      for (const r of parts.hand) await each(() => changeByHand(r, method, day, when));
       resync(store);
+      if (error) throw new Error(error);
       return out;
     }
     case "postsSync":

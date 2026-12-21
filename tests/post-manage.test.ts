@@ -7,7 +7,7 @@ import os from "node:os";
 import { readPost, sentApps, storedPost, validPost, type Post, type ReviewPayload, type ReviewRef } from "../packages/project-core/posts";
 import { postFacts } from "../packages/project-core/project-stage";
 import { readPosts, recordPost } from "../packages/project-core/project-home";
-import { groupItems, pendingApps, postItems } from "../packages/project-core/post-queue";
+import { groupItems, pendingApps, postItems, scheduledParts } from "../packages/project-core/post-queue";
 import { blotatoDraft, can, cancelScheduled, editScheduled, listScheduled, manageOf, matchBlotato, moveScheduled, uploadPostPatch } from "../apps/desktop/provider-manage";
 import type { ProviderSender } from "../apps/desktop/providers";
 
@@ -85,6 +85,66 @@ test("Posts items: an unscheduled send leaves the list once its apps are schedul
   assert.deepEqual(ids([off, post({ id: "p2", reviewId: "new", createdAt: "2026-12-21T09:00:00.000Z" })]), ["new:scheduled"], "scheduled again: one row, not two");
   assert.deepEqual(ids([off, post({ id: "p2", reviewId: "new", app: "tiktok", createdAt: "2026-12-21T09:00:00.000Z" })]), ["old:cancelled", "new:scheduled"], "another app scheduled: the unscheduled one still shows");
   assert.deepEqual(ids([off, post({ id: "p2", reviewId: "new", status: "cancelled", createdAt: "2026-12-21T09:00:00.000Z" })]), ["new:cancelled"], "unscheduled twice: only the latest shows");
+});
+
+test("Posts items: one press of Schedule is one post, however many connections it goes through", () => {
+  const now = Date.parse("2026-12-21T10:00:00Z");
+  const at = "2027-01-02T10:00:00.000Z";
+  const hand = { id: "h1", projectId: "A", projectName: "A", apps: ["linkedin" as const], when: at, packVersion: 1, status: "approved", createdAt: "2026-12-20T10:00:00.000Z", senderKind: "manual", batch: "b1" };
+  const posts = [
+    post({ id: "p1", reviewId: "r1", app: "tiktok", batch: "b1" }),
+    post({ id: "p2", reviewId: "r1", app: "youtube", batch: "b1" }),
+    post({ id: "p3", reviewId: "r2", app: "instagram", senderKind: "upload-post", senderName: "Upload-Post", senderId: "u1", batch: "b1" }),
+    post({ id: "p4", reviewId: "r3", app: "x", senderKind: "webhook", senderName: "Zapier", senderId: "w1", batch: "b1" }),
+    post({ id: "p5", reviewId: "other", app: "youtube", exportId: "e2" }),
+  ];
+  const items = postItems([{ id: "A", name: "A", posts }], [hand], now, manageOf);
+  assert.deepEqual(items.map((x) => [x.id, x.parts ?? null, x.apps.join()]), [
+    ["h1", ["h1", "r1", "r2"], "youtube,tiktok,instagram,linkedin"],
+    ["r3", null, "x"],
+    ["other", null, "youtube"],
+  ], "the press is one row; the part no service can change stays its own row; another press is another row");
+  assert.deepEqual(items[0].manage, { move: true, edit: true, cancel: true });
+  assert.equal(items[0].service, "Blotato and Upload-Post");
+  assert.equal(items[0].byHand, undefined, "only partly by hand");
+  assert.equal(items[0].when, at);
+  assert.equal(items[1].manage, undefined);
+  // The same press once it's out: still one row.
+  const live = posts.slice(0, 3).map((x) => ({ ...x, status: "live" as const }));
+  assert.deepEqual(postItems([{ id: "A", name: "A", posts: live }], [], now, manageOf).map((x) => [x.state, x.parts, x.apps.join()]), [["posted", ["r1", "r2"], "youtube,tiktok,instagram"]]);
+  // Sends from before this version (no batch) stay one row per send.
+  assert.equal(postItems([{ id: "A", name: "A", posts: posts.map(({ batch: _b, ...x }) => x) }], [], now, manageOf).length, 4);
+  // A by-hand post alone can be moved, edited and unscheduled too (it lives only in NamiCut).
+  const alone = postItems([], [{ ...hand, batch: undefined }], now, manageOf)[0];
+  assert.deepEqual([alone.byHand, alone.manage, alone.service], [true, { move: true, edit: true, cancel: true }, undefined]);
+});
+
+test("every part of one press is found from any of its sends", () => {
+  const now = Date.parse("2026-12-21T10:00:00Z");
+  const hand = { id: "h1", projectId: "A", status: "approved", when: "2027-01-02T10:00:00.000Z", senderKind: "manual", batch: "b1" };
+  const posts = [
+    post({ id: "p1", reviewId: "r1", batch: "b1" }),
+    post({ id: "p2", reviewId: "r2", app: "instagram", senderKind: "upload-post", batch: "b1" }),
+    post({ id: "p3", reviewId: "r2", app: "tiktok", senderKind: "upload-post", status: "cancelled", batch: "b1" }),
+    post({ id: "p4", reviewId: "r9", app: "x", batch: "b2" }),
+  ];
+  const ids = (id: string, sends = [hand]) => { const p = scheduledParts(posts, sends, "A", id, now); return [p.records.map((x) => x.id).join(), p.hand.map((x) => x.id).join()]; };
+  assert.deepEqual(ids("r1"), ["p1,p2", "h1"]);
+  assert.deepEqual(ids("h1"), ["p1,p2", "h1"], "from the by-hand part too");
+  assert.deepEqual(ids("r9"), ["p4", ""], "another press");
+  assert.deepEqual(ids("r1", [{ ...hand, projectId: "B" }]), ["p1,p2", ""], "another video's send is never touched");
+  assert.deepEqual(ids("r1", [{ ...hand, when: "2026-12-20T10:00:00.000Z" }]), ["p1,p2", ""], "a by-hand part whose day has passed is left alone");
+  assert.deepEqual(scheduledParts([post({ reviewId: "old" })], [], "A", "old", now).records.length, 1, "a send from before this version is its own press");
+});
+
+test("Posts items: an unscheduled by-hand app leaves the list once it's scheduled by hand again", () => {
+  const now = Date.parse("2026-12-21T10:00:00Z");
+  const off = post({ id: "p1", reviewId: "h1", app: "linkedin", senderKind: "manual", senderName: undefined, senderId: undefined, status: "cancelled", createdAt: "2026-12-21T08:00:00.000Z" });
+  const again = { id: "h2", projectId: "A", projectName: "A", apps: ["linkedin"] as ("linkedin" | "x")[], when: "2026-12-23T10:00:00.000Z", packVersion: 1, status: "approved", createdAt: "2026-12-21T09:00:00.000Z", senderKind: "manual" };
+  const ids = (sends: typeof again[]) => postItems([{ id: "A", name: "A", posts: [off] }], sends, now, manageOf).map((x) => `${x.id}:${x.state}`);
+  assert.deepEqual(ids([]), ["h1:cancelled"]);
+  assert.deepEqual(ids([again]), ["h2:scheduled"], "one row, not two");
+  assert.deepEqual(ids([{ ...again, apps: ["x"] }]), ["h2:scheduled", "h1:cancelled"], "another app: the unscheduled one still shows");
 });
 
 test("a by-hand post already scheduled counts as scheduled, so Schedule never adds it twice", () => {

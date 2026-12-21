@@ -1,8 +1,8 @@
 /**
- * The Posts page: every post across the workspace as one item per send, in three groups
- * (To approve · Scheduled · Posted), plus the calendar maths for Week and Month.
+ * The Posts page: every post across the workspace, in groups (To approve · Scheduled · Posted · Unscheduled), plus the
+ * calendar maths for Week and Month. One press of Post or Schedule is one item, even when it went through several connections.
  */
-import type { PageApp } from "./page";
+import { PAGE_APPS, type PageApp } from "./page";
 import type { Post } from "./posts";
 
 export type PostState = "waiting" | "scheduled" | "posted" | "cancelled";
@@ -11,8 +11,10 @@ export type Manage = { move: boolean; edit: boolean; cancel: boolean };
 /** An agent's change to a scheduled send, waiting for approval: a new time (move / edit) or Unschedule. */
 export type Change = { action: "move" | "edit" | "cancel"; target: string; from: string | null; to: string | null };
 export type PostItem = {
-  /** The review (send) this item is: one per send, with all its apps. */
+  /** The review (send) this item is. A post that went through several connections carries its first send's id here. */
   id: string;
+  /** Every send of this post, when one press went through several connections. */
+  parts?: string[];
   projectId: string;
   projectName: string;
   state: PostState;
@@ -29,25 +31,61 @@ export type PostItem = {
   stale?: boolean;
   /** The project's picked cover (its picture's version), if any. */
   picture?: string;
-  /** A scheduled send NamiCut handed to a service that can still change it. */
+  /** A scheduled post that can still change: at its service, or here for a by-hand one waiting for its day. */
   manage?: Manage;
-  /** The connection's name (Blotato, Upload-Post) of a send it can still change. */
+  /** The connections (Blotato, "Blotato and Upload-Post") that hold it and can still change it. */
   service?: string;
   /** A waiting change to a scheduled send (from an agent). */
   change?: Change;
 };
-export type WaitingSend = { id: string; projectId: string; projectName: string; apps: PageApp[]; when: string | null; agent?: string; packVersion: number; status: string; createdAt: string; change?: Change };
+export type WaitingSend = { id: string; projectId: string; projectName: string; apps: PageApp[]; when: string | null; agent?: string; packVersion: number; status: string; createdAt: string; change?: Change; senderKind?: string; batch?: string };
+type Raw = PostItem & { batch?: string };
+/** A by-hand post waiting for its day lives only in NamiCut, so every change is possible. */
+const BY_HAND: Manage = { move: true, edit: true, cancel: true };
 
-/** One item per send from post records (failed apps left out) and the queue: waiting sends, and approved ones with a time still to come that no app has reported on yet. */
+/** Sends of one press (the same batch) in the same state become one item: all their apps, and only what every part can do. */
+function joined(items: Raw[]): PostItem[] {
+  const groups = new Map<string, Raw[]>(), order: Raw[][] = [];
+  for (const x of items) {
+    const key = x.batch && x.state !== "waiting" ? `${x.projectId}|${x.batch}|${x.state}|${x.manage ? 1 : 0}` : "";
+    const g = key ? groups.get(key) : undefined;
+    if (g) { g.push(x); continue; }
+    const fresh = [x];
+    if (key) groups.set(key, fresh);
+    order.push(fresh);
+  }
+  return order.map((g) => {
+    const { batch: _b, ...first } = g[0];
+    if (g.length === 1) return first;
+    const { byHand: _h, manage: _m, service: _s, ...rest } = first;
+    const times = g.flatMap((x) => (x.when ? [x.when] : [])).sort();
+    const apps = new Set(g.flatMap((x) => x.apps));
+    const services = [...new Set(g.flatMap((x) => (x.service ? [x.service] : [])))];
+    return {
+      ...rest, when: (first.state === "scheduled" ? times[0] : times.at(-1)) ?? null, apps: PAGE_APPS.filter((a) => apps.has(a)), parts: g.map((x) => x.id),
+      ...(g.every((x) => x.byHand) ? { byHand: true } : {}),
+      ...(g.every((x) => x.manage) ? { manage: { move: g.every((x) => x.manage!.move), edit: g.every((x) => x.manage!.edit), cancel: g.every((x) => x.manage!.cancel) } } : {}),
+      ...(services.length ? { service: services.join(" and ") } : {}),
+    };
+  });
+}
+
+/**
+ * One item per post from post records (failed apps left out) and the queue: waiting sends, and approved ones with a
+ * time still to come that no app has reported on yet (a by-hand post waiting for its day).
+ */
 
 export function postItems(projects: { id: string; name: string; posts: Post[]; picture?: string }[], waiting: WaitingSend[], now = Date.now(),
   can: (kind: Post["senderKind"]) => Manage = () => ({ move: false, edit: false, cancel: false })): PostItem[] {
-  const out: PostItem[] = [];
+  const out: Raw[] = [];
   const pictures = new Map(projects.map((p) => [p.id, p.picture]));
   const reported = new Set(projects.flatMap((p) => p.posts.map((x) => x.reviewId)));
-  for (const w of waiting)
-    if (w.status === "approved" && !w.change && w.when && Date.parse(w.when) > now && !reported.has(w.id))
-      out.push({ id: w.id, projectId: w.projectId, projectName: w.projectName, state: "scheduled", when: w.when, apps: w.apps });
+  const pending = waiting.filter((w) => w.status === "approved" && !w.change && w.when && Date.parse(w.when) > now && !reported.has(w.id));
+  for (const w of pending) {
+    const hand = w.senderKind === "manual";
+    out.push({ id: w.id, projectId: w.projectId, projectName: w.projectName, state: "scheduled", when: w.when, apps: w.apps,
+      ...(hand ? { byHand: true } : {}), ...(hand && Date.parse(w.when!) > now + 60_000 ? { manage: BY_HAND } : {}), ...(w.batch ? { batch: w.batch } : {}) });
+  }
   for (const w of waiting)
     if (w.status === "waiting" || w.status === "stale")
       out.push({ id: w.id, projectId: w.projectId, projectName: w.projectName, state: "waiting", when: w.when, apps: w.apps, packVersion: w.packVersion,
@@ -60,7 +98,9 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
       const list = all.some((x) => x.status !== "cancelled") ? all.filter((x) => x.status !== "cancelled") : all;
       const cancelled = list.every((x) => x.status === "cancelled");
       // An unscheduled send drops out once each of its apps was scheduled or posted again later: only what is still off shows.
-      if (cancelled && list.every((x) => p.posts.some((y) => y.reviewId !== x.reviewId && y.app === x.app && y.status !== "failed" && y.createdAt > x.createdAt))) continue;
+      const again = (x: Post) => p.posts.some((y) => y.reviewId !== x.reviewId && y.app === x.app && y.status !== "failed" && y.createdAt > x.createdAt)
+        || pending.some((w) => w.projectId === p.id && w.apps.includes(x.app) && w.createdAt > x.createdAt);
+      if (cancelled && list.every(again)) continue;
       const scheduled = list.filter((x) => x.status === "scheduled" && x.scheduledAt);
       const times = (scheduled.length ? scheduled : list).map((x) => x.scheduledAt ?? x.createdAt).sort();
       const future = scheduled.length === list.length && scheduled.every((x) => Date.parse(x.scheduledAt!) > now + 60_000);
@@ -70,11 +110,13 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
         when: scheduled.length ? times[0] : times.at(-1)!, apps: [...new Set(list.map((x) => x.app))],
         ...(list.every((x) => x.senderKind === "manual") ? { byHand: true } : {}),
         ...(future && (m.move || m.edit || m.cancel) ? { manage: m, ...(list[0].senderName ? { service: list[0].senderName } : {}) } : {}),
+        ...(list[0].batch ? { batch: list[0].batch } : {}),
       });
     }
   }
-  for (const x of out) { const pic = pictures.get(x.projectId); if (pic) x.picture = pic; }
-  return out;
+  const items = joined(out);
+  for (const x of items) { const pic = pictures.get(x.projectId); if (pic) x.picture = pic; }
+  return items;
 }
 
 /**
@@ -90,6 +132,21 @@ export function pendingApps(sends: { id: string; projectId: string; status: stri
     if (s.projectId === projectId && s.exportId === exportId && s.status === "approved" && !s.change && s.when && Date.parse(s.when) > now && !reported.has(s.id))
       for (const app of s.apps) out.set(app, s.when);
   return out;
+}
+
+/**
+ * Every part of one press of Schedule that is still to come, found from any of its sends: the records a service holds,
+ * and by-hand sends waiting in the queue for their day. `posts` are the project's own records.
+ */
+export function scheduledParts<S extends { id: string; projectId: string; status: string; when: string | null; change?: unknown; senderKind?: string; batch?: string }>(
+  posts: Post[], sends: S[], projectId: string, reviewId: string, now = Date.now()): { records: Post[]; hand: S[] } {
+  const batch = posts.find((p) => p.reviewId === reviewId)?.batch ?? sends.find((s) => s.id === reviewId)?.batch;
+  const mine = (id: string, b?: string) => id === reviewId || (!!batch && b === batch);
+  const reported = new Set(posts.map((p) => p.reviewId));
+  return {
+    records: posts.filter((p) => p.status === "scheduled" && mine(p.reviewId, p.batch)),
+    hand: sends.filter((s) => s.projectId === projectId && s.senderKind === "manual" && s.status === "approved" && !s.change && !!s.when && Date.parse(s.when) > now && !reported.has(s.id) && mine(s.id, s.batch)),
+  };
 }
 
 const at = (x: PostItem, now: number) => (x.when ? Date.parse(x.when) : now);

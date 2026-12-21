@@ -20,11 +20,13 @@ export type Review = {
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;
   /** An agent's change to a scheduled send (move, edit or unschedule), not a send of its own. */
   change?: Change;
+  /** The press of Post or Schedule this send came from (one press can make several sends, one per connection). */
+  batch?: string;
 };
 /** What the screen gets: everything but absolute paths. */
 export const reviewView = ({ directory: _d, videoPath: _v, coverPath: _c, ...r }: Review) => r;
 
-/** Approved and skipped sends are kept a week (an agent may still ask how one went), waiting ones until decided. */
+/** Approved and skipped sends are kept a week past their time (an agent may still ask how one went), waiting ones until decided. */
 const KEEP_MS = 7 * 24 * 3600e3;
 
 export class PostQueue {
@@ -45,7 +47,8 @@ export class PostQueue {
   save() {
     const now = Date.now();
     for (const [id, r] of this.reviews)
-      if (r.status !== "waiting" && r.status !== "stale" && now - Date.parse(r.approvedAt ?? r.createdAt) > KEEP_MS) this.reviews.delete(id);
+      // A by-hand post scheduled further out than a week stays until its day has come.
+      if (r.status !== "waiting" && r.status !== "stale" && now - Math.max(Date.parse(r.approvedAt ?? r.createdAt), r.when ? Date.parse(r.when) || 0 : 0) > KEEP_MS) this.reviews.delete(id);
     const body = JSON.stringify({ schemaVersion: 1, reviews: [...this.reviews.values()] }, null, 1);
     this.writing = this.writing.then(async () => {
       await fs.mkdir(this.dir, { recursive: true });

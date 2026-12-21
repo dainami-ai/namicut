@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { PAGE_APPS } from "../../../packages/project-core/page";
 import { APP_RULES } from "../../../packages/project-core/publish-pack";
 import { addDays, groupItems, itemDate, monthDays, moveToDay, sameDay, weekStart, type PostItem } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
@@ -244,7 +245,8 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
   const [items, setItems] = useState<PostItem[]>([]), [error, setError] = useState(""), [working, setWorking] = useState(false);
   const [view, setView] = useState<View>(() => (["list", "week", "month"].includes(localStorage.getItem("postsView") || "") ? localStorage.getItem("postsView") as View : "list"));
   const [anchor, setAnchor] = useState(() => new Date());
-  const [review, setReview] = useState<ReviewView | null>(null);
+  // What the open post sends: every part's captions in one view (a post can go through several connections).
+  const [review, setReview] = useState<{ of: string; view: ReviewView } | null>(null);
   // Scheduled chips dropped on another day, waiting for the service to confirm: shown there, busy.
   const [moving, setMoving] = useState<Map<string, string>>(new Map());
   const [unscheduling, setUnscheduling] = useState<PostItem | null>(null);
@@ -265,8 +267,15 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
   const item = items.find((x) => x.id === shown) ?? null;
   useEffect(() => {
     setReview(null);
-    if (shown) void window.nami.call("reviewGet", { reviewId: shown }).then(setReview).catch(() => {});
-  }, [shown, item?.packVersion]);
+    if (!shown) return;
+    let on = true;
+    void Promise.all((item?.parts ?? [shown]).map((id) => window.nami.call("reviewGet", { reviewId: id }).catch(() => null))).then((got: (ReviewView | null)[]) => {
+      const list = got.filter((r): r is ReviewView => !!r);
+      const posts = list.flatMap((r) => r.payload.posts);
+      if (on && list.length) setReview({ of: shown, view: { ...list[0], payload: { ...list[0].payload, posts: PAGE_APPS.flatMap((a) => posts.filter((x) => x.app === a)) } } });
+    });
+    return () => { on = false; };
+  }, [shown, item?.packVersion, item?.parts?.join()]);
   const act = async (fn: () => Promise<unknown>) => {
     setError(""); setWorking(true);
     try { await fn(); } catch (e) { setError(clean(e)); } finally { setWorking(false); }
@@ -317,17 +326,17 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
         : view === "week" ? <Week items={shownItems} start={week} busy={busyIds} onChip={onChip} />
         : <Month items={shownItems} month={month} busy={busyIds} onChip={onChip} />}
       {item && (
-        <ReviewSheet item={item} review={review?.id === item.id ? review : null} busy={busy} onClose={() => setShown(null)}
+        <ReviewSheet item={item} review={review?.of === item.id ? review.view : null} busy={busy} onClose={() => setShown(null)}
           onSkip={() => void act(async () => { await window.nami.call("reviewSkip", { reviewId: item.id }); setShown(null); })}
-          onEdit={() => { setShown(null); if (item.manage?.edit) editScheduled(item.projectId, item.id); void act(() => edit(item.projectId)); }}
+          onEdit={() => { setShown(null); if (item.manage?.edit) editScheduled(item.projectId, item.id, item.parts); void act(() => edit(item.projectId)); }}
           onUnschedule={() => setUnscheduling(item)}
           onApprove={() => void act(async () => {
-            const out = await window.nami.call("reviewApprove", { items: [{ reviewId: item.id, packVersion: review?.packVersion ?? item.packVersion }] });
+            const out = await window.nami.call("reviewApprove", { items: [{ reviewId: item.id, packVersion: (review?.of === item.id ? review.view.packVersion : undefined) ?? item.packVersion }] });
             if (out?.approved) setShown(null);
           })} />
       )}
       {unscheduling && (
-        <UnscheduleDialog service={review?.id === unscheduling.id && review.senderName ? review.senderName : unscheduling.service ?? "The service"} apps={unscheduling.apps}
+        <UnscheduleDialog service={unscheduling.service} apps={unscheduling.apps}
           onClose={() => setUnscheduling(null)}
           onConfirm={() => act(async () => { await window.nami.call("postCancel", { projectId: unscheduling.projectId, reviewId: unscheduling.id }); setUnscheduling(null); setShown(null); })} />
       )}

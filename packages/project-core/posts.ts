@@ -37,6 +37,8 @@ export type Post = {
   updatedAt: string;
   /** A status from a newer NamiCut, kept as it was so saving this file never loses it (shown as unknown here). */
   storedStatus?: string;
+  /** The press of Post or Schedule this came from. One press can go through several connections: Posts shows them as one post. */
+  batch?: string;
 };
 export type PostsFile = { schemaVersion: 1; posts: Post[] };
 
@@ -117,4 +119,4 @@ export function storedPost(p: Post): Record<string, unknown> {
   return STORED_STATUSES.includes(rest.status) ? rest : { ...rest, status: "unknown" };
 }
 export type RecordInput = { app: PageApp; status: PostStatus; externalId?: string; scheduleId?: string; url?: string; error?: string; scheduledAt?: string };
-export type ReviewRef = { id: string; packVersion: number; exportId: string; apps: PageApp[]; again: boolean; senderKind: SenderKindAll; senderName?: string; senderId?: string; by: "user" | "agent"; agent?: string };
+export type ReviewRef = { id: string; packVersion: number; exportId: string; apps: PageApp[]; again: boolean; senderKind: SenderKindAll; senderName?: string; senderId?: string; by: "user" | "agent"; agent?: string; batch?: string };

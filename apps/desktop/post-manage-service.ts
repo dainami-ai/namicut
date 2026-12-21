@@ -25,7 +25,7 @@ export type ManageDeps = {
 };
 
 const ref = (p: Post): ReviewRef => ({ id: p.reviewId, packVersion: p.packVersion, exportId: p.exportId, apps: [p.app], again: true, senderKind: p.senderKind,
-  ...(p.senderName ? { senderName: p.senderName, senderId: p.senderId } : {}), by: p.by, ...(p.agent ? { agent: p.agent } : {}) });
+  ...(p.senderName ? { senderName: p.senderName, senderId: p.senderId } : {}), by: p.by, ...(p.agent ? { agent: p.agent } : {}), ...(p.batch ? { batch: p.batch } : {}) });
 const asProvider = (s: Sender): ProviderSender => ({ kind: s.kind as ProviderKind, name: s.name, profile: s.profile, targets: s.targets ?? {}, apps: s.apps });
 const jobOf = (p: Post) => (p.externalId?.startsWith("job:") ? p.externalId.slice(4) : null);
 /** A post still waiting at its service. Within the last 2 minutes it may be publishing, so it is left alone. */

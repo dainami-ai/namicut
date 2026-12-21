@@ -14,7 +14,7 @@ export type ReviewView = {
   apps: PageApp[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
   packVersion: number; exportId: string; payload: ReviewPayload;
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;
-  change?: Change;
+  change?: Change; batch?: string;
 };
 
 /** Posts and reviews for one project, kept live from main-process events. */
