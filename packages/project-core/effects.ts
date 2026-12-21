@@ -114,7 +114,9 @@ export type EffectFrame = {
   opacity: number;
   blur: { id: string; amount: number; weight: number; masks: Mask[] } | null;
   colour: { id: string; brightness: number; contrast: number; saturation: number; weight: number; masks: Mask[] } | null;
-  /** The custom effect showing now (the later one wins): slider values in declared order, seconds since it started. */
+  /** Earlier passes, in order. A single pass stays in the packed layer record. */
+  prior?: NonNullable<EffectFrame["custom"]>[];
+  /** The final pass, with slider values in declared order and seconds since it started. */
   custom: { id: string; code: string; values: number[]; time: number; weight: number } | null;
 };
 
@@ -125,6 +127,7 @@ export function evaluateEffects(clip: Clip, time: number): EffectFrame {
   for (const e of drawn(clip)) {
     if (e.type === "custom" && e.code) {
       const w = effectWeight(e, s);
+      if (w > 0 && out.custom) (out.prior ??= []).push(out.custom);
       if (w > 0) out.custom = { id: e.id, code: e.code, values: customParams(e.code).map((p) => paramAt(e, p.name, s)), time: Math.max(0, s - e.from) / 1e6, weight: w };
       continue;
     }
@@ -409,8 +412,8 @@ export function effectsGuide() {
     "A person cut-out: editor_cutout {assetId} makes '<name> · cut-out.webm' (see-through) once per source; use it as a file mask (Keep = the person). " +
     "Speaker popping out of a box: one clip, masks [cut-out file Keep, rounded box Keep]. " +
     "Shader effects: type custom with code = GLSL ES 3.0 that defines vec4 effect(vec2 uv) and may read image (sampler2D, the picture), resolution (px) and time (s since the effect started); " +
-    "declare each slider as `uniform float name; // @param min..max = default` (up to 8) and set them in params like any effect (keys, rampIn/rampOut work). Only the last active custom effect runs on a clip. Use clip masks, not masks on a custom effect. " +
+    "declare each slider as `uniform float name; // @param min..max = default` (up to 8) and set them in params like any effect (keys, rampIn/rampOut work). Active shaders run in list order, each reading the previous result. Use clip masks, not masks on a custom effect. " +
     "Example heat ripple: uniform float amount; // @param 0..0.05 = 0.01\\nuniform float speed; // @param 0..10 = 3\\nvec4 effect(vec2 uv){ return texture(image, uv + vec2(sin(uv.y*40.0+time*speed)*amount, 0.0)); } " +
-    "Adjust item: adjustAdd {trackId? (a graphics lane, default the top one),start,duration,effects:[{type:custom,from,to (µs from the item's start),params,code}]} changes the layers below it. HTML graphics separate preview canvases, so keep Adjust and its footage within one canvas. " +
+    "Adjust item: adjustAdd {trackId? (a graphics lane, default the top one),start,duration,effects:[{type:custom,from,to (µs from the item's start),params,code}]} changes the layers below it. HTML graphics may show linked video using <video data-nami-clip=\"CLIP_ID\"></video> without src. The picture follows the source trim and speed. Sound stays on the timeline. " +
     "Code that does not compile shows the clip unchanged with one error on the effect. All of these batch.";
 }

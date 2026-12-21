@@ -190,7 +190,9 @@ function image(url: string): ImageBitmap | null {
 }
 
 /** Where each lane's picture goes at `time`, into `records`. */
+let sampledTime = 0;
 function sampleLayers(time: number, layers: ReturnType<typeof layersAt>) {
+  sampledTime = time;
   const S = LAYER.STRIDE;
   if (records.length !== lanes.length * S) records = new Float32Array(lanes.length * S);
   lanes.forEach((lane, i) => {
@@ -243,6 +245,7 @@ function draw(frames: (VideoFrame | ImageBitmap | null | "hold")[]) {
     const layers: DrawLayer[] = band.map(() => {
       const k = i++, o = k * LAYER.STRIDE, set = records[o + LAYER.maskSet];
       return { record: records, offset: o, picture: frames[k], alpha: alphaOf(frames[k], k), run: runIds[k], maskSet: set ? table.maskSets[set - 1] : null, ...maskOf(k),
+        prior: records[o + LAYER.custom] ? table.prior(lanes[k].id, sampledTime) : undefined,
         custom: records[o + LAYER.custom] ? table.customs[records[o + LAYER.custom] - 1] : undefined };
     });
     c?.draw(layers);

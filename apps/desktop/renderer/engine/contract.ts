@@ -111,6 +111,8 @@ export type LayerChunk = {
   maskSets?: MaskSetData[];
   /** Custom effect code (record field `custom` − 1 indexes this). */
   customs?: string[];
+  /** Additional passes indexed by the offset of that frame's layer record. */
+  prior?: Record<number, import("../../../../packages/project-core/effects").EffectFrame["prior"]>;
 };
 
 /** Frames per part of the layer table: small enough that building one part never holds the editor up. */

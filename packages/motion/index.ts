@@ -1,3 +1,4 @@
+import { graphicFootage } from "../project-core/motion-bindings";
 import { Motion, ticks, uid } from "../project-core/index";
 export const TEMPLATES = [
   {
@@ -49,7 +50,8 @@ export function motionCsp(m: Motion) {
   const id = m.package?.id;
   if (id && !/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid package identity");
   const assets = id ? `nami-motion://asset/${id}/` : "'none'";
-  return `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: ${id ? assets : ""}; font-src data: ${id ? assets : ""}; media-src ${assets}; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'`;
+  const media = [...(id ? [assets] : []), ...graphicFootage(m).map(ref => ref.url)].join(" ") || "'none'";
+  return `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: ${id ? assets : ""}; font-src data: ${id ? assets : ""}; media-src ${media}; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'`;
 }
 
 /** Media path -> pinned URL for a packaged composition. Script, style and data files are inlined by the compiler. */
@@ -154,10 +156,27 @@ export function frameDocument(m: Motion, runtime?: string): string {
   const bridge = `<script>(()=>{
     const mediaUrls=${JSON.stringify(mediaUrls).replace(/</g, "\\u003c")};
     const resolveParameters=p=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,typeof v==='string'&&Object.prototype.hasOwnProperty.call(mediaUrls,v)?mediaUrls[v]:v]));
+    const refs=${JSON.stringify(graphicFootage(m)).replace(/</g, "\\u003c")};
+    const live=[];
+    if(refs.length)for(const video of document.querySelectorAll("video[data-nami-clip]")){
+      const ref=refs.find(r=>r.id===video.dataset.namiClip);
+      if(!ref)continue;
+      video.muted=true;video.preload="auto";video.playsInline=true;
+      video.dataset.mediaStart=String(ref.start);video.dataset.duration=String(ref.duration);
+      video.dataset.playbackRate=String(ref.speed);video.src=ref.url;
+      live.push({video,ref});
+    }
+    function syncClips(time){
+      for(const {video,ref} of live){
+        const t=time-Number(video.dataset.start||0);
+        video.style.visibility=t<0||t>=ref.duration?'hidden':'';
+        if(t>=0&&t<ref.duration&&Math.abs(video.currentTime-ref.start-t*ref.speed)>0.00001) video.currentTime=ref.start+t*ref.speed;
+      }
+    }
     const expectedMedia=${JSON.stringify(m.package && m.media ? m.media.map(v=>`nami-motion://asset/${m.package!.id}/${v.path.split("/").map(encodeURIComponent).join("/")}`).sort() : null)};
     const checkMedia=()=>{
       if(!expectedMedia)return;
-      const actual=[...document.querySelectorAll('video,audio')].filter(v=>v.currentSrc || v.getAttribute('src')).map(v=>v.currentSrc || v.src).sort();
+      const actual=[...document.querySelectorAll('video,audio')].filter(v=>!live.some(l=>l.video===v)&&(v.currentSrc || v.getAttribute('src'))).map(v=>v.currentSrc || v.src).sort();
       if(JSON.stringify(actual)!==JSON.stringify(expectedMedia))throw new Error('Component changed its media after preparation. Use declared media variables and update the clip before playback.');
     };
     const timeline=()=>window.__timelines?.main||Object.values(window.__timelines||{})[0];
@@ -175,6 +194,7 @@ export function frameDocument(m: Motion, runtime?: string): string {
         if(typeof tl?.seek!=='function')throw new Error('Composition must register a seekable window.__timelines entry');
         tl.seek(time,false);
       }
+      syncClips(time);
       await document.fonts.ready;
       checkMedia();
       if(document.querySelectorAll){
@@ -185,7 +205,7 @@ export function frameDocument(m: Motion, runtime?: string): string {
         const media=[...document.querySelectorAll('video,audio')];
         for(const el of media)if(el.error)throw new Error('Composition media failed: '+el.currentSrc);
         const started=performance.now();
-        while(media.some(el=>el.tagName==='VIDEO' && el.currentSrc && (el.seeking || el.readyState<2))){
+        while(media.some(el=>el.tagName==='VIDEO' && (el.currentSrc || el.src) && (el.seeking || el.readyState<2))){
           if(performance.now()-started>8000)throw new Error('Composition video did not decode');
           await new Promise(r=>setTimeout(r,10));
         }

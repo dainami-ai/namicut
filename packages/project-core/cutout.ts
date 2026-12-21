@@ -19,6 +19,7 @@ export const CUTOUT_MODEL = {
 } as const;
 
 export type CutoutJob = {
+  fast?: boolean;
   projectId: string;
   assetId: string;
   progress: number;

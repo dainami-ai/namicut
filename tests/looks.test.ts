@@ -5,6 +5,9 @@ import { apply, createProject, fullRect, ticks, uid, validate, type Command, typ
 import { backgroundOf, cutoutOf, looksGuide, type BackgroundStyle } from "../packages/project-core/looks";
 import { touchedValues, touches, type Receipt } from "../packages/project-core/change-touch";
 import { takeBack } from "../packages/project-core/selective-undo";
+import { graphicFootage, resolveMotion } from "../packages/project-core/motion-bindings";
+import { compositeSpans } from "../packages/project-core/playback-model";
+import { evaluatedClip } from "../packages/project-core/layouts";
 import { template } from "../packages/motion/index";
 
 function project(): Project {
@@ -132,4 +135,61 @@ test("lanes by role: voice, music and sound effects land on their lane; graphics
   const q = run(run(p, { type: "remove", id: g3.id }), { type: "remove", id: hit.id });
   assert.deepEqual(q.tracks.map((t) => t.id), p.tracks.map((t) => t.id));
   assert.match(looksGuide(), /role:voice\|music\|sfx/);
+});
+
+test("changing background preserves unrelated footage with the same start and duration", () => {
+  const p = project();
+  const screen = { ...clipOf(p), trackId: "video", id: "screen", assetId: "cam2" };
+  p.clips.push(screen);
+  const result = run(p, bg("remove"));
+  assert.deepEqual(clipOf(result, "screen"), screen);
+  assert.equal(backgroundOf(result, clipOf(result)), "remove");
+});
+
+test("a free placement and fast cut-out look follow the new speaker, not the old source", () => {
+  let p = project();
+  for (const a of p.assets.filter(a => a.id.startsWith("cut")))
+    p.assets.push({ ...a, id: a.id + "-fast", path: a.path.replace("cut-outs/", "cut-outs/fast-") });
+  assert.equal(cutoutOf(p, "cam")?.id, "cut");
+  assert.equal(cutoutOf(p, "cam", true)?.id, "cut-fast");
+  const duplicate = structuredClone(p);
+  duplicate.assets.find(a => a.id === "cam2")!.name = "cam.mp4";
+  assert.equal(cutoutOf(duplicate, "cam"), undefined);
+  duplicate.assets.find(a => a.id === "cut")!.cutoutFor = "cam";
+  assert.equal(cutoutOf(duplicate, "cam")?.id, "cut");
+  assert.equal(cutoutOf(duplicate, "cam2"), undefined);
+  p = run(p, bg("remove", { cutoutId: "cut-fast" }));
+  const rect = { x: 0.35, y: 0.2, width: 0.5, height: 0.6 };
+  p = run(p, {type:"patch", id:"c1", value:{rect, freePlacement:true, appearance:{shadow:0.3}}});
+  p = run(p, {type:"lookSave", clipId:"c1", name:"Small"});
+  p = run(p, {type:"lookApply", name:"Small", clipIds:["c2"]});
+  const result = evaluatedClip(p, clipOf(p, "c2"), ticks(11));
+  assert.equal(result.freePlacement, true);
+  assert.deepEqual(result.rect, rect);
+  assert.equal(result.appearance?.shadow, 0.3);
+  assert.deepEqual(result.masks?.[0].source, {kind:"file",assetId:"cut2-fast"});
+});
+
+test("HTML footage follows source edits and mixed adjustments stop at the edge", () => {
+  const p = project(), m = template("clear-title");
+  m.source = '<video data-nami-clip="c1"></video>';
+  p.motions.push(m);
+  const g = { ...clipOf(p), trackId:"motion", assetId:undefined, motionId:m.id, id:"graphic" };
+  const adj = { ...g, motionId:undefined, adjust:true as const, id:"adjust" };
+  p.clips.push(g, adj);
+  const linked = () => resolveMotion(p, g);
+  const first = linked().motion!;
+  assert.equal(graphicFootage(first)[0].start, 10);
+  clipOf(p).in = ticks(12);
+  clipOf(p).speed = 1.5;
+  const next = linked().motion!;
+  assert.notEqual(first.source, next.source);
+  assert.equal(graphicFootage(next)[0].start, 12);
+  assert.equal(graphicFootage(next)[0].speed, 1.5);
+  assert.deepEqual(compositeSpans(p), [{start:0,end:ticks(6)},{start:ticks(6),end:ticks(10)}]);
+  p.clips = p.clips.filter(c => c !== g);
+  assert.deepEqual(compositeSpans(p), []);
+  m.source = '<video data-nami-clip="missing"></video>';
+  assert.match(linked().issues[0], /unavailable/);
+  assert.deepEqual(graphicFootage(linked().motion!), []);
 });

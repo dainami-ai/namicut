@@ -227,3 +227,26 @@ export function runAt(runs: VideoRun[], time: number) {
 export function sourceTime(run: { start: number; in: number; speed: number }, time: number) {
   return run.in + Math.round((time - run.start) * run.speed);
 }
+
+/** DOM graphics split WebGL into separate canvases, even between two graphics on the same lane.
+ * Only those adjustment spans need the export compositor in the editor. */
+export function compositeSpans(p: Project) {
+  if (!p.clips.some(c => c.adjust)) return [];
+  const visible = new Set(p.tracks.filter(t => !t.hidden).map(t => t.id));
+  const bands = playbackBands(p);
+  const ranges = p.clips.filter(c => c.adjust && visible.has(c.trackId) &&
+    (bands.slice(1).some(b => b.includes(c.trackId)) ||
+     p.clips.some(g => g.motionId && g.trackId === c.trackId && p.clips.indexOf(g) < p.clips.indexOf(c) &&
+       g.start < c.start + c.duration && g.start + g.duration > c.start)))
+    .map(c => ({ start: c.start, end: c.start + c.duration })).sort((a, b) => a.start - b.start);
+  const merged: typeof ranges = [];
+  for (const span of ranges) {
+    const prev = merged.at(-1);
+    if (prev && prev.end >= span.start) prev.end = Math.max(prev.end, span.end);
+    else merged.push(span);
+  }
+  const spans: typeof ranges = [];
+  for (const r of merged) for (let start = r.start; start < r.end; start += 6_000_000)
+    spans.push({ start, end: Math.min(start + 6_000_000, r.end) });
+  return spans;
+}

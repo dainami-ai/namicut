@@ -18,27 +18,46 @@ const sec = (us: number) => us / 1e6;
 
 /** The hidden page: one WebGL2 canvas; setup() compiles, shade() runs one RGBA frame (rows top first). */
 const PAGE = `<!doctype html><canvas></canvas><script>
-let gl,prog,u,tex,fbo,W,H;
-window.setup=(vs,fs,names,w,h)=>{W=w;H=h;const c=document.querySelector('canvas');c.width=w;c.height=h;
-gl=c.getContext('webgl2',{premultipliedAlpha:false,antialias:false});if(!gl)return'WebGL2 is not available';
+let gl,W,H;const programs=[],targets=[];
+window.setup=(vs,fs,names,w,h)=>{
+if(!gl){
+  W=w;H=h;const c=document.querySelector('canvas');c.width=w;c.height=h;
+  gl=c.getContext('webgl2',{premultipliedAlpha:false,antialias:false});if(!gl)return'WebGL2 is not available';
+  const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  for(let i=0;i<2;i++){
+    const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+    for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    const fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+    targets.push({tex,fbo});
+  }
+}
+let prog;
 const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x)||'');return x};
 try{prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,vs));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(prog,0,'p');gl.linkProgram(prog);
 if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog)||'')}catch(e){return String(e.message||e)||'Shader did not compile'}
-gl.useProgram(prog);u=Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(prog,n)]));
-const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-const t=()=>{const x=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,x);for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);return x};
-const out=t();gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,out,0);
-tex=t();gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);gl.viewport(0,0,w,h);gl.uniform1i(u.image,0);gl.uniform2f(u.resolution,w,h);return''};
-window.shade=(b64,time,weight,values)=>{gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
-gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,Uint8Array.fromBase64(b64));gl.uniform1f(u.time,time);gl.uniform1f(u.weight,weight);
-values.forEach(([n,v])=>gl.uniform1f(u[n],v));gl.drawArrays(gl.TRIANGLE_STRIP,0,4);const px=new Uint8Array(W*H*4);gl.pixelStorei(gl.PACK_ALIGNMENT,1);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,px);return px.toBase64()};
+gl.useProgram(prog);const u=Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(prog,n)]));
+gl.uniform1i(u.image,0);gl.uniform2f(u.resolution,w,h);programs.push({prog,u});return''};
+window.shade=(b64,passes)=>{
+gl.bindTexture(gl.TEXTURE_2D,targets[0].tex);
+gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,Uint8Array.fromBase64(b64));
+passes.forEach(({idx,time,weight,values},i)=>{
+  const {prog,u}=programs[idx];gl.useProgram(prog);
+  gl.bindTexture(gl.TEXTURE_2D,targets[i%2].tex);gl.bindFramebuffer(gl.FRAMEBUFFER,targets[1-i%2].fbo);
+  gl.uniform1f(u.time,time);gl.uniform1f(u.weight,weight);
+  values.forEach(([n,v])=>gl.uniform1f(u[n],v));gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+});
+const px=new Uint8Array(W*H*4);gl.pixelStorei(gl.PACK_ALIGNMENT,1);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,px);return px.toBase64()};
 </script>`;
 
-type Shader = { shade(frame: Uint8Array, time: number, weight: number, values: [string, number][]): Promise<Uint8Array>; close(): Promise<void> };
+type Pass = { idx: number; time: number; weight: number; values: [string, number][] };
+type Shader = { shade(frame: Uint8Array, passes: Pass[]): Promise<Uint8Array>; close(): Promise<void> };
 /** A hidden window that runs `code` on w×h frames. Throws the plain compiler message when the code does not compile. */
-async function openShader(code: string, w: number, h: number): Promise<Shader> {
-  const problem = customCodeProblem(code);
-  if (problem) throw new Error(problem);
+async function openShader(codes: string[], w: number, h: number): Promise<Shader> {
+  for (const code of codes) {
+    const problem = customCodeProblem(code);
+    if (problem) throw new Error(problem);
+  }
   // Both frame and export workers are plain Node. Use the same private browser as motion export.
   const engine = await import("@hyperframes/engine");
   const chromePath = process.env.NAMI_EXPORT_CHROME;
@@ -51,14 +70,16 @@ async function openShader(code: string, w: number, h: number): Promise<Shader> {
     const page = await lease.browser.newPage();
     await page.setOfflineMode(true);
     await page.setContent(PAGE);
-    const names = ["image", "resolution", "time", "weight", ...customParams(code).map(p => p.name)];
-    const error = await page.evaluate((...args) => (window as any).setup(...args) as string,
-      CUSTOM_VERTEX, customShaderSource(code), names, w, h);
-    if (error) throw new Error("Shader error: " + error.split("\n").map(l => l.trim()).find(Boolean)?.replace(/^ERROR:\s*/, ""));
+    for (const code of codes) {
+      const names = ["image", "resolution", "time", "weight", ...customParams(code).map(p => p.name)];
+      const error = await page.evaluate((...args) => (window as any).setup(...args) as string,
+        CUSTOM_VERTEX, customShaderSource(code), names, w, h);
+      if (error) throw new Error("Shader error: " + error.split("\n").map(l => l.trim()).find(Boolean)?.replace(/^ERROR:\s*/, ""));
+    }
     return {
-      async shade(frame, time, weight, values) {
+      async shade(frame, passes) {
         const input = Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).toString("base64");
-        const b64 = await page.evaluate((...args) => (window as any).shade(...args) as string, input, time, weight, values);
+        const b64 = await page.evaluate((...args) => (window as any).shade(...args) as string, input, passes);
         return Buffer.from(b64, "base64");
       },
       close: () => lease.release(),
@@ -93,7 +114,8 @@ async function* rawFrames(stream: NodeJS.ReadableStream, size: number) {
 async function renderShader(clip: Clip, start: number, w: number, h: number, fps: number,
   out: string, input: string[], signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const effects = customOf(clip).reverse();
+  const effects = customOf(clip);
+  const codes = [...new Set(effects.map(e => e.code!))];
   const decode = spawn(binary("ffmpeg"), ["-v", "error", ...input, "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
     { stdio: ["ignore", "pipe", "inherit"], signal });
   const encode = spawn(binary("ffmpeg"), ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`,
@@ -102,22 +124,21 @@ async function renderShader(clip: Clip, start: number, w: number, h: number, fps
   const done = Promise.all(closed);
   void done.catch(() => {});
   encode.stdin!.on("error", () => encode.kill());
-  let shader: Shader | undefined, code: string | undefined, frames = 0;
+  let shader: Shader | undefined, frames = 0;
   try {
     for await (const raw of rawFrames(decode.stdout!, w * h * 4)) {
       signal?.throwIfAborted();
       const s = sourceAt(clip, start + Math.round((frames * 1e6) / fps));
       let frame: Uint8Array = raw;
-      const e = effects.find(e => effectWeight(e, s) > 0);
-      if (e?.code) {
-        if (!shader || code !== e.code) {
-          await shader?.close();
-          shader = undefined;
-          code = e.code;
-          shader = await openShader(code, w, h);
-        }
+      const passes: Pass[] = [];
+      for (const e of effects) {
+        if (!e.code || effectWeight(e, s) <= 0) continue;
         const values = customParams(e.code).map((q): [string, number] => [q.name, paramAt(e, q.name, s)]);
-        frame = await shader.shade(raw, Math.max(0, s - e.from) / 1e6, effectWeight(e, s), values);
+        passes.push({ idx: codes.indexOf(e.code), time: Math.max(0, s - e.from) / 1e6, weight: effectWeight(e, s), values });
+      }
+      if (passes.length) {
+        shader ??= await openShader(codes, w, h);
+        frame = await shader.shade(frame, passes);
       }
       await new Promise<void>((resolve, reject) => encode.stdin!.write(frame, e => e ? reject(e) : resolve()));
       frames++;
@@ -184,9 +205,17 @@ export async function shadeAdjustItems(p: Project, root: string, cache: string, 
     for (const e of shown) { const problem = customCodeProblem(e.code); if (problem) throw new Error(`Adjust: ${problem}`); }
     const yuv = path.join(cache, `below-${uid()}.yuv`), out = path.join(cache, `adjust-${uid()}.mov`);
     await renderBelow({ ...p, clips: below, captions: [], captionsEnabled: false }, { start: a, end: b }, yuv);
+    // exportProject pads YUV to even dimensions. Strip that padding before the shader.
     const frames = await renderShader(item, a, w, h, fps, out,
-      ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", `${w}x${h}`, "-r", String(fps), "-i", yuv], signal);
+      ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", `${w + w % 2}x${h + h % 2}`, "-r", String(fps), "-i", yuv,
+        "-vf", `format=rgba,crop=${w}:${h}:0:0`], signal);
     await fs.rm(yuv, { force: true });
+    // A full-span Adjust is opaque. Its inputs already ran through their shaders in renderBelow.
+    // Leave timing, sound and clip references intact but avoid rendering those passes a second time.
+    if (a === range.start && b === range.end) {
+      for (const c of below) if (c.effects?.some(e => e.type === "custom"))
+        c.effects = c.effects.filter(e => e.type !== "custom");
+    }
     const id = `adjusted-${item.id}`, length = Math.round((frames * 1e6) / fps);
     p.assets.push({ id, name: "Adjust", path: path.relative(root, out), kind: "video", hasAudio: false, duration: length, width: w, height: h } as Asset);
     p.clips.splice(index, 1, { id, name: "Adjust", trackId: item.trackId, start: a, in: 0, duration: Math.min(b - a, length), speed: 1, assetId: id, rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "cover", volume: 0, muted: true } );

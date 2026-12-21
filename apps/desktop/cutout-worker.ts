@@ -10,10 +10,10 @@ import { CUTOUT_ENCODE, CUTOUT_MODEL } from "../../packages/project-core/cutout"
 
 /**
  * Make cut-out, in its own process (plain Node inside the NamiCut binary): reads the whole source at a constant
- * rate, runs the person model on every frame and writes a see-through VP9 file. Progress lines on stdout.
+ * rate, runs the person model on each sampled frame and writes a see-through VP9 file. Progress lines on stdout.
  * Request: { source, output, modelDir, ffmpeg, width, height, rate, frames, inMatrix }.
  */
-type Request = { source: string; output: string; modelDir: string; ffmpeg: string; width: number; height: number; rate: string; frames: number; inMatrix?: string };
+type Request = { source: string; output: string; modelDir: string; ffmpeg: string; width: number; height: number; rate: string; frames: number; fast?: boolean; inMatrix?: string };
 const idx = process.argv.indexOf("--namicut-cutout-worker"), requestFile = process.argv[idx + 1];
 const say = (v: unknown) => new Promise<void>((r) => process.stdout.write("NAMI_CUTOUT " + JSON.stringify(v) + "\n", () => r()));
 
@@ -61,17 +61,17 @@ async function main() {
   encoder.stderr.on("data", (d) => (errors = (errors + d).slice(-2000)));
   const ended = (p: ReturnType<typeof spawn>) => new Promise<number>((r) => p.on("close", (c) => r(c ?? 1)));
   const decoded = ended(decoder), encoded = ended(encoder);
-  let pending: Buffer = Buffer.alloc(0), n = 0, lastSay = 0;
+  let pending = Buffer.allocUnsafe(bytes), filled = 0, n = 0, lastSay = 0;
   const started = Date.now();
   /** One frame: person model on a small copy, mask scaled back, picture + mask as RGBA. */
-  const work = async (rgb: Buffer) => {
+  const segment = async (rgb: Buffer) => {
     const small = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(S, S, { kernel: "lanczos3", fit: "fill" }).raw().toBuffer();
     let max = 1;
     for (let i = 0; i < small.length; i++) if (small[i] > max) max = small[i];
     const input = new Float32Array(3 * P);
     for (let i = 0; i < P; i++)
       for (let k = 0; k < 3; k++) input[k * P + i] = (small[i * 3 + k] / max - CUTOUT_MODEL.mean[k]) / CUTOUT_MODEL.std[k];
-    const out = await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, S, S]) });
+    const out = await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, S, S]) }, [session.outputNames[0]]);
     const d = out[session.outputNames[0]].data as Float32Array;
     let lo = Infinity, hi = -Infinity;
     for (let i = 0; i < P; i++) { if (d[i] < lo) lo = d[i]; if (d[i] > hi) hi = d[i]; }
@@ -80,7 +80,12 @@ async function main() {
     // One channel out (sharp would otherwise widen a grey picture to three).
     const full = await sharp(mask, { raw: { width: S, height: S, channels: 1 } }).resize(W, H, { kernel: "lanczos3", fit: "fill" }).toColourspace("b-w").extractChannel(0).raw().toBuffer();
     if (full.length !== W * H) throw new Error("Unexpected mask size");
-    const rgba = Buffer.alloc(W * H * 4);
+    return full;
+  };
+  // Fast mode reuses only the matte. Every RGB frame keeps its original timestamp.
+  const composite = async (rgb: Buffer, matte: Promise<Buffer>) => {
+    const full = await matte;
+    const rgba = Buffer.allocUnsafe(W * H * 4);
     for (let i = 0, j = 0; i < W * H; i++, j += 4) { rgba[j] = rgb[i * 3]; rgba[j + 1] = rgb[i * 3 + 1]; rgba[j + 2] = rgb[i * 3 + 2]; rgba[j + 3] = full[i]; }
     return rgba;
   };
@@ -91,12 +96,19 @@ async function main() {
   };
   // Two frames in flight: the next frame is prepared while the model runs, written in order.
   const inflight: Promise<Buffer>[] = [];
+  let matte: Promise<Buffer> | undefined, index = 0;
   for await (const chunk of decoder.stdout as AsyncIterable<Buffer>) {
-    pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-    while (pending.length >= bytes) {
-      const rgb = Buffer.from(pending.subarray(0, bytes));
-      pending = pending.subarray(bytes);
-      const job = work(rgb);
+    for (let offset = 0; offset < chunk.length;) {
+      const copied = chunk.copy(pending, filled, offset, offset + bytes - filled);
+      offset += copied;
+      filled += copied;
+      if (filled < bytes) continue;
+      const rgb = pending;
+      pending = Buffer.allocUnsafe(bytes);
+      filled = 0;
+      if (!matte || !q.fast || index % 3 === 0) matte = segment(rgb);
+      index++;
+      const job = composite(rgb, matte);
       job.catch(() => {});
       inflight.push(job);
       if (inflight.length >= 2) await write(await inflight.shift()!);

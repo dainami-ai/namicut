@@ -26,6 +26,7 @@ import type { Mask } from "./masks";
 export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
+  cutoutFor?: string;
   recordingLayoutId?: string;
   id: string;
   name: string;
@@ -74,6 +75,9 @@ export type Clip = {
   motionId?: string;
   /** An Adjust item: no media, only `effects`, applied to the composite of every lane below it for its time range. */
   adjust?: true;
+  /** Only generated backgrounds may be removed by a background preset. */
+  backdropFor?: string;
+  freePlacement?: boolean;
   rect: Rect;
   fit: "contain" | "cover";
   speed?: number;
@@ -440,6 +444,7 @@ export type Command =
           | "muted"
           | "name"
           | "trackId"
+          | "freePlacement"
           | "appearance"
           | "transition"
           | "fadeIn"
@@ -938,6 +943,7 @@ export function validate(p: Project): void {
         (c.speed ?? 1) <= 4,
       "Speed must be 0.25× to 4×",
     );
+    assert(c.freePlacement == null || typeof c.freePlacement === "boolean", "Invalid placement");
     if (c.appearance) {
       assert([undefined,"all","top"].includes(c.appearance.corners),"Invalid corner mask");
       assert(
@@ -2248,6 +2254,7 @@ export function apply(
         "muted",
         "name",
         "trackId",
+        "freePlacement",
         "appearance",
         "transition",
         "fadeIn",

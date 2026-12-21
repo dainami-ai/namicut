@@ -11,9 +11,10 @@ export type BackgroundStyle = "none" | "blur" | "replace" | "remove";
 export const BACKGROUND_STYLES: BackgroundStyle[] = ["none", "blur", "replace", "remove"];
 export const BACKGROUND_BLUR = 20;
 
-export type Look = { name: string; masks?: Mask[]; effects?: ClipEffect[]; rect?: Rect; appearance?: Clip["appearance"] };
+export type Look = { name: string; masks?: Mask[]; effects?: ClipEffect[]; rect?: Rect; freePlacement?: boolean; appearance?: Clip["appearance"] };
 /** In a saved look, a file mask on the clip's own cut-out is stored as this id and resolves per clip. */
 export const OWN_CUTOUT = "@cut-out";
+const FAST_CUTOUT = "@fast-cut-out";
 /** Effects a look carries. Zoom, slide and fade are moments of one clip, not its look. */
 const LOOK_EFFECTS = ["blur", "colour", "crop"];
 
@@ -21,12 +22,17 @@ type Fail = (message: string) => never;
 const copy = <T>(v: T): T => structuredClone(v);
 
 /** The see-through copy made for this source (Make cut-out), newest first. */
-export function cutoutOf(p: Project, assetId?: string) {
+export function cutoutOf(p: Project, assetId?: string, fast = false) {
   const source = p.assets.find((a) => a.id === assetId);
   if (!source) return undefined;
   const dot = source.name.lastIndexOf(".");
   const name = `${dot > 0 ? source.name.slice(0, dot) : source.name} · cut-out.webm`;
-  return p.assets.filter((a) => a.path?.startsWith("media/cut-outs/") && a.name === name).at(-1);
+  const candidates = p.assets.filter(a => a.path?.startsWith("media/cut-outs/") && a.path.startsWith("media/cut-outs/fast-") === fast);
+  const exact = candidates.filter(a => a.cutoutFor === assetId).at(-1);
+  if (exact) return exact;
+  // Legacy files have no source id. A duplicate name cannot identify the right person.
+  if (p.assets.some(a => a.id !== assetId && a.name === source.name)) return undefined;
+  return candidates.filter(a => !a.cutoutFor && a.name === name).at(-1);
 }
 
 const isFileMask = (m: Mask, mode: Mask["mode"]) => m.source.kind === "file" && m.mode === mode && !m.softness && !m.grow;
@@ -34,10 +40,10 @@ const end = (c: Clip) => c.start + c.duration;
 /** Picture lanes behind `trackId`, nearest first (lanes are stored back to front). */
 const lanesBehind = (p: Project, trackId: string) =>
   p.tracks.slice(0, p.tracks.findIndex((t) => t.id === trackId)).filter((t) => t.kind !== "audio").reverse();
-/** The Replace backdrop: a clip on a lane behind with exactly this clip's span. */
+/** A matching span alone never identifies a generated backdrop. */
 export function backdropOf(p: Project, clip: Clip) {
   const behind = new Set(lanesBehind(p, clip.trackId).map((t) => t.id));
-  return p.clips.find((c) => c.id !== clip.id && behind.has(c.trackId) && c.start === clip.start && c.duration === clip.duration && !!c.assetId);
+  return p.clips.find((c) => c.backdropFor === clip.id && behind.has(c.trackId) && !!c.assetId);
 }
 
 /** Which Background tile this clip's data matches, or null when it was edited by hand. */
@@ -88,7 +94,7 @@ export function applyBackground(p: Project, clipId: string, style: BackgroundSty
       lane = uid();
       p.tracks.splice(p.tracks.findIndex((t) => t.id === clip.trackId), 0, { id: lane, name: "Background", kind: "video" });
     }
-    p.clips.push({ id: uid(), linkId: null, instanceId: uid(), trackId: lane!, assetId: media!.id, name: media!.name, start: clip.start, in: 0,
+    p.clips.push({ id: uid(), backdropFor: clip.id, linkId: null, instanceId: uid(), trackId: lane!, assetId: media!.id, name: media!.name, start: clip.start, in: 0,
       duration: media!.kind === "video" ? Math.min(clip.duration, media!.duration) : clip.duration,
       rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "cover", volume: 0, muted: true });
   }
@@ -99,11 +105,14 @@ export function lookSave(p: Project, clipId: string, name: string, fail: Fail) {
   const clip = p.clips.find((c) => c.id === clipId);
   if (!clip?.assetId || clip.motionId) fail("Save a look from a picture clip");
   if (!name?.trim() || name.length > 80) fail("Name the look");
-  const own = cutoutOf(p, clip.assetId)?.id;
-  const store = (m: Mask): Mask => (m.source.kind === "file" && m.source.assetId === own ? { ...copy(m), source: { ...m.source, assetId: OWN_CUTOUT } } : copy(m));
+  const own = cutoutOf(p, clip.assetId)?.id, fast = cutoutOf(p, clip.assetId, true)?.id;
+  const store = (m: Mask): Mask => {
+    if (m.source.kind !== "file" || (m.source.assetId !== own && m.source.assetId !== fast)) return copy(m);
+    return { ...copy(m), source: { ...m.source, assetId: m.source.assetId === fast ? FAST_CUTOUT : OWN_CUTOUT } };
+  };
   const effects = (clip.effects ?? []).filter((e) => LOOK_EFFECTS.includes(e.type))
     .map((e) => ({ ...copy(e), from: e.from - clip.in, to: e.to - clip.in, ...(e.masks ? { masks: e.masks.map(store) } : {}) }));
-  const look: Look = { name: name.trim(), rect: copy(clip.rect),
+  const look: Look = { name: name.trim(), rect: copy(clip.rect), ...(clip.freePlacement ? { freePlacement: true } : {}),
     ...(clip.masks?.length ? { masks: clip.masks.map(store) } : {}),
     ...(effects.length ? { effects } : {}),
     ...(clip.appearance ? { appearance: copy(clip.appearance) } : {}) };
@@ -122,8 +131,8 @@ export function lookApply(p: Project, name: string, target: { clipIds?: string[]
   for (const clip of clips) {
     if (!clip.assetId || clip.motionId) fail("Looks go on picture clips");
     const resolve = (m: Mask): Mask => {
-      if (m.source.kind !== "file" || m.source.assetId !== OWN_CUTOUT) return { ...copy(m), id: uid() };
-      const cut = cutoutOf(p, clip.assetId)?.id ?? fail("Make the cut-out first: editor_cutout {assetId}");
+      if (m.source.kind !== "file" || ![OWN_CUTOUT, FAST_CUTOUT].includes(m.source.assetId)) return { ...copy(m), id: uid() };
+      const cut = cutoutOf(p, clip.assetId, m.source.assetId === FAST_CUTOUT)?.id ?? fail("Make the cut-out first: editor_cutout {assetId}");
       return { ...copy(m), id: uid(), source: { ...m.source, assetId: cut } };
     };
     const kept = (clip.effects ?? []).filter((e) => !LOOK_EFFECTS.includes(e.type));
@@ -131,6 +140,7 @@ export function lookApply(p: Project, name: string, target: { clipIds?: string[]
     const effects = [...kept, ...added].sort((a, b) => a.from - b.from);
     if (effects.length) clip.effects = effects; else delete clip.effects;
     if (look.masks?.length) clip.masks = look.masks.map(resolve); else delete clip.masks;
+    if (look.freePlacement) clip.freePlacement = true; else delete clip.freePlacement;
     if (look.rect) clip.rect = copy(look.rect);
     if (look.appearance) clip.appearance = copy(look.appearance); else delete clip.appearance;
   }

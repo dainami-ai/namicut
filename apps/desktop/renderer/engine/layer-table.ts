@@ -94,6 +94,7 @@ export function tablePlan(project: Project, lanes: string[]) {
 export function buildChunk(project: Project, lanes: string[], plan: ReturnType<typeof tablePlan>, first: number, count: number, gen: number, imageUrl: (assetId: string) => string): LayerChunk {
   const fps = project.canvas.fps, S = LAYER.STRIDE, L = lanes.length;
   const data = new Float32Array(count * L * S);
+  const prior: NonNullable<LayerChunk["prior"]> = {};
   const cursor = lanes.map(() => 0);
   for (let i = 0; i < count; i++) {
     const t = Math.round(((first + i) * 1e6) / fps);
@@ -109,11 +110,12 @@ export function buildChunk(project: Project, lanes: string[], plan: ReturnType<t
       const asset = c.assetId ? plan.assets.get(c.assetId) : undefined;
       const g = layerFrame({ clip: c, time: t, hidden: c.layoutVisible === false, warm: false }, asset, project.canvas);
       const masks = plan.maskIndex.get(maskSetKey(clip.id, g.fx.blur?.id, g.fx.colour?.id)) ?? 0;
+      if (g.fx.prior) prior[(i * L + l) * S] = g.fx.prior;
       writeRecord(data, (i * L + l) * S, (plan.order.get(clip.id) ?? 0) + 1, g, clip.adjust ? -1 : asset?.kind === "image" ? plan.imageIndex.get(asset.id) ?? 0 : 0, masks,
         g.fx.custom ? plan.customs.indexOf(g.fx.custom.code) + 1 : 0);
     }
   }
-  return { gen, fps, first, count, lanes, data, images: plan.images.map(imageUrl), maskSets: plan.maskSets, customs: plan.customs };
+  return { gen, fps, first, count, lanes, data, images: plan.images.map(imageUrl), maskSets: plan.maskSets, customs: plan.customs, prior };
 }
 
 /**

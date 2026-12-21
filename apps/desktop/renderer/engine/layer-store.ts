@@ -49,6 +49,12 @@ export class LayerStore {
     if (l < 0) return null;
     return [c.data, ((frame - c.first) * c.lanes.length + l) * LAYER.STRIDE];
   }
+  prior(laneId: string, time: number) {
+    const c = this.find(time);
+    if (!c?.prior || c.gen !== this.gen) return;
+    const frame = frameAt(time, c.fps) - c.first, lane = c.lanes.indexOf(laneId);
+    return lane < 0 ? undefined : c.prior[(frame * c.lanes.length + lane) * LAYER.STRIDE];
+  }
   /** Writes lane `laneId`'s record at timeline `time` into `out` at `o`. False when that part has not arrived. */
   sample(laneId: string, time: number, out: Float32Array, o: number): boolean {
     const any = this.chunks.values().next().value as LayerChunk | undefined;

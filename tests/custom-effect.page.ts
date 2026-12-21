@@ -2,7 +2,7 @@
 import { Compositor, type DrawLayer } from "../apps/desktop/renderer/engine/compositor";
 import { LAYER } from "../apps/desktop/renderer/engine/contract";
 
-(window as any).previewFrame = async (input: { width: number; height: number; records: number[]; customs: string[]; lanes: number; source: string }) => {
+(window as any).previewFrame = async (input: { width: number; height: number; records: number[]; prior?: import("../apps/desktop/renderer/engine/contract").LayerChunk["prior"]; customs: string[]; lanes: number; source: string }) => {
   const { width, height } = input;
   const canvas = new OffscreenCanvas(width, height);
   const c = new Compositor(canvas);
@@ -13,7 +13,7 @@ import { LAYER } from "../apps/desktop/renderer/engine/contract";
   const record = Float32Array.from(input.records);
   const layers: DrawLayer[] = Array.from({ length: input.lanes }, (_, k) => {
     const o = k * LAYER.STRIDE, n = record[o + LAYER.custom];
-    return { record, offset: o, picture: record[o + LAYER.picture] === -1 ? null : bitmap, custom: n ? input.customs[n - 1] : undefined };
+    return { record, offset: o, prior: input.prior?.[o], picture: record[o + LAYER.picture] === -1 ? null : bitmap, custom: n ? input.customs[n - 1] : undefined };
   });
   c.draw(layers);
   const shot = canvas.transferToImageBitmap();

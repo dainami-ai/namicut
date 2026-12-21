@@ -64,7 +64,7 @@ async function exportFrames(p: Project, root: string, range: { start: number; en
 async function preview(win: BrowserWindow, p: Project, px: Buffer, frame: number) {
   const lanes = playbackBands(p).flat();
   const chunk = buildChunk(p, lanes, tablePlan(p, lanes), frame, 1, 1, (id) => id);
-  const r = await win.webContents.executeJavaScript(`previewFrame(${JSON.stringify({ width: W, height: H, records: [...chunk.data], customs: chunk.customs, lanes: lanes.length, source: px.toString("base64") })})`);
+  const r = await win.webContents.executeJavaScript(`previewFrame(${JSON.stringify({ width: W, height: H, records: [...chunk.data], customs: chunk.customs, prior: chunk.prior, lanes: lanes.length, source: px.toString("base64") })})`);
   return { pixels: Buffer.from(r.pixels, "base64"), errors: r.errors as string[] };
 }
 
@@ -114,6 +114,18 @@ app.whenReady().then(async () => {
     assert.ok(diff(frame, imageFrame) < 1, "shaded image matches shaded video");
     await png(plain, "ripple-before.png");
 
+    const stack = scene("src.mov", [
+      { id: "a", type: "custom", from: 0, to: ticks(1), params: { amount: 0.05, speed: 4 }, code: RIPPLE },
+      { id: "b", type: "custom", from: 0, to: ticks(1), params: { strength: 1 }, code: TINT },
+    ]);
+    const multi = await preview(win, stack, px, FRAME);
+    const rendered = (await exportFrames(stack, root, frameRange(stack, at), true))(0);
+    assert.deepEqual(multi.errors, []);
+    assert.ok(diff(multi.pixels, shown.pixels) > 8, "second shader is visible");
+    assert.ok(diff(viaYuv(multi.pixels), rendered) < 4, "stacked shaders match export");
+    await Promise.all([png(multi.pixels, "stack-preview.png"), png(rendered, "stack-export.png")]);
+    console.log("stacked shaders: preview vs export", diff(viaYuv(multi.pixels), rendered).toFixed(2));
+
     // 2. Bad shader code: the clip shows unchanged plus one error; export reports it.
     const bad = scene("src.mov", [{ id: "bad", type: "custom", from: 0, to: ticks(1), params: {}, code: BAD }]);
     const broken = await preview(win, bad, px, FRAME);
@@ -128,6 +140,7 @@ app.whenReady().then(async () => {
     adj = apply(adj, { type: "adjustAdd", id: "adj", start: 0, duration: ticks(1), effects: [{ type: "custom", from: 0, to: ticks(1), params: { strength: 1 }, code: TINT }] }, adj.revision);
     const adjusted = await preview(win, adj, px, FRAME);
     assert.deepEqual(adjusted.errors, []);
+    assert.ok(diff(multi.pixels, adjusted.pixels) > 5, "first shader is visible too");
     const adjFrame = (await exportFrames(adj, root, frameRange(adj, at), true))(0);
     await Promise.all([png(adjusted.pixels, "adjust-preview.png"), png(adjFrame, "adjust-export.png")]);
     console.log("adjust: preview vs export", diff(viaYuv(adjusted.pixels), adjFrame).toFixed(2), "vs no effect", diff(adjusted.pixels, plain).toFixed(2));

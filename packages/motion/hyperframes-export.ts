@@ -9,8 +9,8 @@ import { createHash } from "node:crypto";
 import { frameDocument } from "./index";
 import { packageAsset } from "./source-package";
 import { mediaResponse } from "../project-core/media-response";
-import { resolveMotion } from "../project-core/motion-bindings";
-import { binary } from "../project-core/store";
+import { graphicFootage, resolveMotion } from "../project-core/motion-bindings";
+import { binary, confinedMedia } from "../project-core/store";
 import { exportFrameCount } from "../project-core/frames";
 import { seconds, uid, type Project, type Clip } from "../project-core";
 import type { ExportProgress } from "../export/types";
@@ -38,6 +38,7 @@ export async function renderHyperframesMotion(
     doc = frameDocument(m, options.runtime),
     frames = exportFrameCount(capture, p.canvas.fps),
     report = options.report || (() => {});
+  const footage = graphicFootage(m);
   const key = createHash("sha256")
     .update(
       JSON.stringify([
@@ -122,7 +123,7 @@ export async function renderHyperframesMotion(
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
-          "Connection-Allowlist":motionConnections(m.package?`${origin}/${nonce}/asset/${m.package.id}/`:undefined),
+          "Connection-Allowlist":motionConnections(m.package?`${origin}/${nonce}/asset/${m.package.id}/`:undefined, footage.map(r => r.url.replace("nami-motion://asset/", `${origin}/${nonce}/asset/`))),
         });
         res.end(pageHTML);
         return;
@@ -135,7 +136,8 @@ export async function renderHyperframesMotion(
         .slice(`/${nonce}/asset/`.length)
         .split("/")
         .map(decodeURIComponent);
-      const file = await packageAsset(
+      const ref = id === "live-" + m.id && parts.length === 1 ? footage.find(v => v.id === parts[0]) : undefined;
+      const file = ref ? await confinedMedia(root, p.assets.find(a => a.id === ref.assetId)!.path) : await packageAsset(
         root,
         m.package ? [m.package] : [],
         id,
@@ -265,6 +267,7 @@ export async function renderHyperframesMotion(
       if(Number(browserVersion.match(/(?:Chrome|HeadlessChrome)\/(\d+)/)?.[1]||0)<152)throw new Error("Secure graphics export requires Chromium 152 or newer");
       local.signal.throwIfAborted();
       const assets = new Set(m.package?.files.map(f => `${url}/asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`) || []);
+      for (const ref of footage) assets.add(ref.url.replace("nami-motion://asset/", url + "/asset/"));
       await s.page.setRequestInterception(true);
       s.page.on("request", (req) => {
         const u = req.url();
