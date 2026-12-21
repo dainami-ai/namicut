@@ -30,7 +30,7 @@ export function appMenuTemplate(name: string, fullScreenVideo: () => void, isMac
         { role: "zoomIn" },
         { role: "zoomOut" },
         { type: "separator" },
-        { label: "Full screen video", accelerator: "Cmd+Ctrl+F", registerAccelerator: false, click: fullScreenVideo },
+        { label: "Full screen video", accelerator: isMac ? "Cmd+Ctrl+F" : "Ctrl+Shift+F", registerAccelerator: false, click: fullScreenVideo },
       ],
     },
     { role: "windowMenu" },

@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import { agentOn, type AgentRow } from "./agents-ui";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -332,7 +333,7 @@ export function ProjectNavigation({
         {withPill && (
           <div className="sb-head">
             <WindowPill fullScreen={fullScreen}>
-              <button className="pill-button" aria-label="Hide sidebar" data-tip="Hide sidebar" data-keys="⌘\" onClick={onToggle}>
+              <button className="pill-button" aria-label="Hide sidebar" data-tip="Hide sidebar" data-keys={shortcuts.label("\\")} onClick={onToggle}>
                 <PillIcon name="sidebar" />
               </button>
             </WindowPill>
@@ -341,7 +342,7 @@ export function ProjectNavigation({
         <div className="sb-main">
           <button ref={newButton} className="sb-item sb-new" disabled={busy || !workspace} aria-haspopup="menu" aria-expanded={newMenu}
             onClick={() => setNewMenu(!newMenu)}>
-            <NavIcon name="compose" /><span className="sb-text">New video</span><kbd>⌘N</kbd>
+            <NavIcon name="compose" /><span className="sb-text">New video</span><kbd>{shortcuts.label("N")}</kbd>
           </button>
           {searching ? (
             <div className="sb-search">
@@ -353,7 +354,7 @@ export function ProjectNavigation({
             </div>
           ) : (
             <button className="sb-item" onClick={() => setSearching(true)} disabled={!workspace}>
-              <NavIcon name="search" /><span className="sb-text">Search projects</span><kbd>⌘K</kbd>
+              <NavIcon name="search" /><span className="sb-text">Search projects</span><kbd>{shortcuts.label("K")}</kbd>
             </button>
           )}
         </div>

@@ -85,6 +85,25 @@ async function exercise(win) {
       const message = await evaluate('window.nami.call("sources", {}).then(() => "", e => e.message)');
       assert.match(message, /Recording currently requires macOS/);
     }
+    const mac = process.platform === "darwin";
+    const key = async (key, extra = {}) => {
+      const init = { key, bubbles: true, cancelable: true, [mac ? "metaKey" : "ctrlKey"]: true, ...extra };
+      return evaluate('!document.body.dispatchEvent(new KeyboardEvent("keydown", ' + JSON.stringify(init) + '))');
+    };
+    await waitFor('document.querySelector(".sb-new:not(:disabled)")');
+    assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".sb-main kbd"), k => k.textContent)'),
+      mac ? ["⌘N", "⌘K"] : ["Ctrl+N", "Ctrl+K"]);
+    assert.equal(await key("k", { altKey: true }), false);
+    assert.equal(await key("k"), true);
+    await waitFor('document.activeElement.matches(".sb-search input")');
+    await evaluate('document.querySelector(".sb-search button").click()');
+    await waitFor('!document.querySelector(".sb-search")');
+    assert.equal(await key("\\"), true);
+    await waitFor('!document.querySelector(".sb-main")');
+    assert.equal(await key("n"), true);
+    await waitFor('document.querySelector(".sb-new")?.ariaExpanded === "true"');
+    await evaluate('document.querySelector(".sb-new").click()');
+    console.log("Home shortcuts verified on", process.platform);
     ({ project } = await call("create", { name: "Portable edit" }));
     ({ project } = await call("import", { revision: project.revision, files: [process.env.TEST_CLIP], mode: "copy" }));
     const edit = async command => (await call("edit", { revision: project.revision, command })).project;

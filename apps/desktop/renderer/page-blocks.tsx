@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   applyPageOps, mergePage, blockText, starter, LIMITS, fitWidths, selectionArea, cellAt,
@@ -439,7 +440,7 @@ function BlockMenu({ block, first, last, who, onClose, run, extra = [] }: {
         </React.Fragment>
       ))}
       {extra.length > 0 && <hr />}
-      {item("dup", "Duplicate", "⌘D")}
+      {item("dup", "Duplicate", shortcuts.label("D"))}
       {item("up", "Move up", "", !first)}
       {item("down", "Move down", "", !last)}
       {item("link", "Copy link to block")}
@@ -1457,7 +1458,12 @@ export function PageEditor({ doc, compact = false, emptyHint, extraMenu, badge, 
             {menu === b.id && <BlockMenu block={b} who={who(b)} first={i === 0} last={i === blocks.length - 1} onClose={() => setMenu(null)} run={(a) => blockAction(b, a)} extra={extraMenu?.(b)} />}
           </div>
           {badge && <div className="page-badge-row">{badge(b)}</div>}
-          <div className="page-body" onKeyDown={(e) => { if (e.metaKey && e.key.toLowerCase() === "d") { e.preventDefault(); blockAction(b, "dup"); } }}>
+          <div className="page-body" onKeyDown={(e) => {
+            if (e.defaultPrevented || e.nativeEvent.isComposing || !shortcuts.primary(e) || e.key.toLowerCase() !== "d") return;
+            e.preventDefault();
+            e.stopPropagation();
+            blockAction(b, "dup");
+          }}>
             {firstHeadingId === b.id && matchView && (
               <div className="page-diff-bar page-diff-bar-heading">
                 <DiffSwitch mode={matchView.mode} onChange={matchView.onMode} />

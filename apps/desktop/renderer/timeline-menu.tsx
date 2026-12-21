@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Project,
@@ -154,7 +155,7 @@ export function TimelineMenu({
             role="menuitem"
             onClick={() => run({ type: "duplicate", id: clip.id })}
           >
-            Duplicate linked clips <kbd>⌘D</kbd>
+            Duplicate linked clips <kbd>{shortcuts.label("D")}</kbd>
           </button>
           <button
             role="menuitem"
