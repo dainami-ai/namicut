@@ -138,8 +138,11 @@ export async function pictureEffects(g: FxGraph, clip: Clip, input: string, rw: 
     if ((rin || rout) && e.params.easing === "power3.out")
       ramp = `,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*${weightExpr(e, sourceExpr(clip, elapsed, "T"))}'`;
     else {
-      if (rin) ramp += `,fade=t=in:st=${at(e.from)}:d=${rin / 1e6 / (clip.speed ?? 1)}:alpha=1`;
-      if (rout) ramp += `,fade=t=out:st=${at(e.to - rout)}:d=${rout / 1e6 / (clip.speed ?? 1)}:alpha=1`;
+      // fade takes no start before t = 0 (an effect that began before this piece): shift the clock while it fades.
+      const sIn = at(e.from), sOut = at(e.to - rout), shift = Math.max(0, -(rin ? sIn : 0), -(rout ? sOut : 0));
+      if (rin) ramp += `,fade=t=in:st=${sIn + shift}:d=${rin / 1e6 / (clip.speed ?? 1)}:alpha=1`;
+      if (rout) ramp += `,fade=t=out:st=${sOut + shift}:d=${rout / 1e6 / (clip.speed ?? 1)}:alpha=1`;
+      if (ramp && shift) ramp = `,setpts=PTS+${shift}/TB${ramp},setpts=PTS-${shift}/TB`;
     }
     g.filters.push(`[${changed}]null${ramp}[${t}w]`,
       `[${t}o][${t}w]overlay=format=rgb:eof_action=pass:enable='gte(${src},${e.from / 1e6})*lt(${src},${e.to / 1e6})',format=rgba[${t}d]`);

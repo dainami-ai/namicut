@@ -70,6 +70,8 @@ import { playbackBands, playbackModel } from "../../../packages/project-core/pla
 import { cursorTrack } from "../../../packages/project-core/zooms";
 import { previewURL, stillURL, usePreviewQuality, setPreviewOriginals, setPreviewPlaying, setPreviewRows, usePreviewRow, usePreviewSummary, usePreviewVersion } from "./preview-source";
 import { LayoutPanel, CanvasPanel } from "./layout-panel";
+import { EffectsLane, MaskFileLabel } from "./effects-lane";
+import { CutoutStatus } from "./cutout-status";
 import { ZoomPanel, ZoomLaneBlocks, ZoomIcon, CursorOverlay, useCursorTracks, zoomAtPlayhead } from "./zoom-panel";
 import { PartsLane, useParts } from "./parts-lane";
 import type { Page } from "../../../packages/project-core/page";
@@ -156,6 +158,7 @@ type State = {
   mcpEnabled: boolean;
   mcpCommand: string;
   agents?: AgentRow[];
+  cutouts?: import("../../../packages/project-core/cutout").CutoutJob[];
   beside?: import("./agents-ui").BesideState | null;
   libraries?: { path: string; guides: { name: string; text: string }[] }[];
   pythonPath?: string;
@@ -2273,6 +2276,7 @@ function App() {
                     }}
                   >
                     {engine && <EngineCanvas engine={engine} canvas={p.canvas} />}
+                    {engine && <MaskFileLabel engine={engine} />}
                     <Preview
                       engine={engine}
                       clock={clock}
@@ -3028,7 +3032,7 @@ function App() {
                       // A sound being dragged in shows its ghost on the Audio lane, even before it has clips.
                       dropGhost?.shownOn === track.id,
                   )
-                  .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (
+                  .flatMap((track) => (timelineRows.get(track.id) ?? [[]]).map((row, rowIndex) => (<React.Fragment key={`${track.id}-${rowIndex}`}>
                     <div
                       className={`track track-${track.kind}${track.id === mainLane && rowIndex === 0 ? " compact-main" : ""} ${rowIndex > 0 ? "track-overlap" : ""} ${row.some(c => attachedAudio.byPicture.has(c.id) || (c.sourceStream !== "picture" && p?.assets.some(a => a.id === c.assetId && a.hasAudio))) ? "track-with-words" : ""} ${litTracks.has(track.id) && (right !== "properties" || row.some(c => c.id === clip?.id)) ? "lane-lit" : ""}`}
                       key={`${track.id}-${rowIndex}`}
@@ -3288,7 +3292,9 @@ function App() {
                         );
                       })}
                     </div>
-                  )))}
+                    {track.kind !== "audio" && <EffectsLane clips={row} zoom={zoom} selected={selected}
+                      onSelect={(c, _e, at) => { setSelectedGap(null); setMulti([]); setSelected(c.id); setRight("properties"); seek(at); }} />}
+                  </React.Fragment>)))}
                   </TimelineGroup>;
                 })}
                 <div className="lane-filler" aria-hidden="true"><i /></div>
@@ -3452,6 +3458,7 @@ function App() {
             </span>
             <span className="status-right">
             <PreviewCopyStatus />
+            <CutoutStatus projectId={state.project?.id} initial={state.cutouts} />
             <button
               className={`agents-status ${state.mcpEnabled ? "on" : ""}`}
               onClick={() => { setHome(false); showTab("edit"); openPanel("agent"); }}

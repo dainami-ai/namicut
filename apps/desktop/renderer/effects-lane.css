@@ -1,0 +1,74 @@
+/* Effects lane: thin row under its picture lane. Same geometry as the Layout, Zoom and Parts lanes
+   (36px track, 144px sticky label, 26px blocks at top: 5px); blocks in the Layout lane blue. */
+
+.editor-theme .timeline .track.track-effects,
+.editor-theme .timeline-compact .track.track-effects {
+  height: 36px !important;
+  background: var(--gray-3);
+  border-bottom: 1px solid var(--gray-8);
+}
+
+.editor-theme .timeline .track.track-effects > .track-label {
+  background: var(--gray-5);
+  color: var(--gray-27);
+}
+
+.editor-theme .timeline .track.track-effects > .track-label > svg {
+  flex: none;
+}
+
+.editor-theme .timeline .track-effects button.effect-block {
+  position: absolute;
+  top: 5px;
+  height: 26px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0 8px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: var(--timeline-layout);
+  color: var(--gray-30);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.editor-theme .timeline .track-effects button.effect-block > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.editor-theme .timeline .track-effects button.effect-block:hover {
+  background: color-mix(in oklab, var(--timeline-layout) 80%, var(--white));
+}
+
+.editor-theme .timeline .track-effects button.effect-block.selected {
+  outline: 2px solid var(--gray-30);
+  outline-offset: -2px;
+}
+
+/* Over the preview, top left, when a mask file is missing or still loading. */
+.mask-file-label {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--black-a73);
+  color: var(--gray-29);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  pointer-events: none;
+  white-space: nowrap;
+}

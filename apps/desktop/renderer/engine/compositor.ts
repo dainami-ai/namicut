@@ -122,14 +122,16 @@ float maskValue(float target, vec2 p, vec2 uv) {
   }
   return clamp((keeps ? keep : 1.0) - cut, 0.0, 1.0);
 }
-// Gaussian blur of the picture (sigma in canvas px), 7×7 taps over ±2.25 sigma.
+// Gaussian blur of the picture (sigma in canvas px), 7×7 taps over ±2.25 sigma, read from a smaller copy of the
+// picture (mipmap) whose texels are about half a tap apart, so a big blur stays smooth instead of showing copies.
 vec4 blurred(vec2 c) {
   vec2 s = fxBlur.x / image.zw;
+  float lod = max(0.0, log2(0.5 * fxBlur.x * float(textureSize(tex, 0).x) / image.z));
   vec4 sum = vec4(0.0); float wsum = 0.0;
   for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
     vec2 o = vec2(float(x), float(y)) * 0.75;
     float w = exp(-0.5 * dot(o, o));
-    sum += texture(tex, clamp(c + o * s, 0.0, 1.0)) * w; wsum += w;
+    sum += textureLod(tex, clamp(c + o * s, 0.0, 1.0), lod) * w; wsum += w;
   }
   return sum / wsum;
 }
@@ -202,6 +204,8 @@ export class Compositor {
   private alphaTextures: WebGLTexture[] = [];
   /** Which picture each texture holds, to skip re-uploads. */
   private uploaded: (Picture | null)[] = [];
+  /** The picture each texture last made its smaller copies (mipmaps) from. */
+  private mipped: (Picture | null)[] = [];
   /** Picture size held by each texture, so a layer can be drawn again from it ("hold"). */
   private sizes: { w: number; h: number }[] = [];
   private alphaUploaded: (VideoFrame | null)[] = [];
@@ -303,6 +307,10 @@ export class Compositor {
       const tex0 = this.texture(i);
       if (picture !== "hold") { this.upload(tex0, picture, this.uploaded, this.sizes, i); this.pictureRun[i] = run; }
       else gl.bindTexture(gl.TEXTURE_2D, tex0);
+      // A blurred layer reads smaller copies of its picture: made once per picture, only while it blurs.
+      const blur = r[o + LAYER.blur + 1] > 0;
+      if (blur && this.mipped[i] !== this.uploaded[i]) { gl.generateMipmap(gl.TEXTURE_2D); this.mipped[i] = this.uploaded[i]; }
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, blur ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       // New textures bind on the active unit: make the alpha one only once unit 1 is active (unit 0 holds the picture).
       gl.activeTexture(gl.TEXTURE1);
       while (this.alphaTextures.length <= i) { this.alphaTextures.push(this.newTexture()); this.alphaUploaded.push(null); }
@@ -353,6 +361,7 @@ export class Compositor {
   forget(frame: VideoFrame) {
     this.uploaded = this.uploaded.map((f) => (f === frame ? null : f));
     this.maskUploaded = this.maskUploaded.map((f) => (f === frame ? null : f));
+    this.mipped = this.mipped.map((f) => (f === frame ? null : f));
   }
   /**
    * QA probe: the test clip draws its frame number as 16 black/white blocks across the top-left half of the
