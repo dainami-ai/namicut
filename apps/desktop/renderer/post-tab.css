@@ -1,11 +1,13 @@
 /* The Post tab and Settings → Posting. Tokens only; every button, select and menu hugs its content. */
 
 /* ---------- Layout: a fixed 360 px video column and the pack, sharing their top edge ---------- */
-.flat-page > .post-tab { max-width: none; }
+.flat-page > .post-tab { max-width: none; min-height: 100%; display: flex; flex-direction: column; }
 /* The stuck send bar sits 16 px above the page's padding edge, so the page has no bottom padding here: the bar's own 16 px margin + its cover fill the gap. */
 .flat-page:has(> .post-tab) { padding-bottom: 0; }
 .post-tab { --post-surface: var(--gray-8); }
-.post-grid { display: grid; grid-template-columns: 360px minmax(380px, 670px); gap: 0 32px; width: max-content; max-width: 100%; margin: 0 auto; align-items: start; }
+.post-grid { display: grid; grid-template-columns: 360px minmax(380px, 670px); gap: 0 32px; width: max-content; max-width: 100%; margin: 0 auto; align-items: start;
+  /* The send bar is the last row: it sits at the bottom of the window on a short page, and sticks there on a long one. */
+  flex: 1 1 auto; grid-template-rows: 1fr auto; }
 .post-left { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; }
 .post-right { min-width: 0; }
 .post-sec { margin-top: 28px; }
@@ -127,18 +129,28 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-add-app { margin-top: 10px; width: max-content; }
 .post-acc + .post-add-app { margin-top: 10px; }
 
-/* Notes: one row (44 px) to start, grows with its text to about 8 rows, then scrolls. */
-.post-notes { min-height: 44px; max-height: 260px; overflow-y: auto; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--gray-12); border-radius: 7px; background: var(--gray-5); }
+/* Notes: one row to start, grows with its text (the page scrolls, not the box, so a line's menu is never cut off). */
+.post-notes { min-height: 46px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--gray-12); border-radius: 7px; background: var(--gray-5); cursor: text; }
+.post-notes:focus-within { border-color: var(--gray-20); }
+/* A text field, not a page: one ⋮⋮ handle (options, drag) inside the box at the end of the line; Enter adds a line. */
+.post-notes .page-gutter { left: auto; right: 0; z-index: 1; }
+.post-notes .page-handle-add { display: none; }
+.post-notes .page-body { padding-right: 28px; }
+/* Notes is the last section, by the right edge: a line's menu opens up and to the left of its handle. */
+.post-notes .page-block-menu { top: auto; bottom: calc(100% + 4px); left: auto; right: 0; }
+.post-notes .page-turn-into { left: auto; right: calc(100% + 6px); }
 /* With text, no empty "+ Add a block" row under it: Enter at the end adds a line, / opens the block menu. */
 .post-notes:not(.empty) .page-add-end { display: none; }
 /* Empty: the start button is the field's placeholder word. */
-.post-notes.empty .page-add-end { opacity: 1; display: block; width: 100%; height: 26px; margin: 0; padding: 0; text-align: left; font-size: 12.5px; line-height: 26px; color: var(--gray-19); cursor: text; }
-.post-notes.empty .page-add-end:hover { color: var(--gray-19); }
+.post-notes.empty .page-add-end { opacity: 1; display: block; width: 100%; height: 28px; margin: 0; padding: 0; text-align: left; font-size: 12.5px; line-height: 28px; color: var(--gray-19); cursor: text; }
+.post-notes.empty .page-add-end:hover { color: var(--gray-19); background: transparent; }
 
 /* ---------- Send bar: across both columns, stuck to the bottom ---------- */
 .post-sendbar { position: sticky; bottom: 16px; z-index: 5; grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 56px; box-sizing: border-box; margin: 28px 0 16px; padding: 0 12px 0 14px;
-  background: var(--gray-6); border: 1px solid var(--white-a8); border-radius: 12px; box-shadow: 0 12px 36px var(--black-a53); }
-/* Covers the 16 px under the stuck bar so scrolled content never peeks out below it. */
+  background: var(--gray-6); border: 1px solid var(--white-a8); border-radius: 12px;
+  /* A hard page-coloured edge (no blur) so scrolled content never peeks out at the bar's round corners. */
+  box-shadow: 0 0 0 12px var(--gray-5); }
+/* Covers the 16 px under the stuck bar so scrolled content never peeks out below it. Same colour as the page, and the bar has no shadow, so no band shows. */
 .post-sendbar::after { content: ""; position: absolute; left: -1px; right: -1px; top: calc(100% + 1px); height: 16px; background: var(--gray-5); pointer-events: none; }
 .post-send-apps { display: flex; align-items: center; gap: 6px; margin-right: auto; min-width: 0; }
 .post-go { min-width: 88px; justify-content: center; }
@@ -155,7 +167,8 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-cal button.on { background: var(--accent); color: var(--gray-2); font-weight: 650; }
 .post-cal button:disabled { color: var(--gray-16); opacity: 1; }
 .post-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.post-time { width: 96px; height: 32px; color-scheme: dark; }
+.post-time { width: 64px; height: 32px; padding: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.post-time[aria-invalid="true"] { border-color: var(--accent); }
 .post-pop-foot .post-button { height: 32px; }
 
 /* ---------- Settings → Posting ---------- */
