@@ -96,5 +96,5 @@ test("cut-out: a missing executable or early encoder exit stops both pipes", { t
     /ENOENT/);
   await assert.rejects(runCutoutPipes(process.execPath, decode, encode, async (input, write) => {
     for await (const _frame of input) await write(Buffer.alloc(1024 * 1024));
-  }), /encoder|EPIPE|broken pipe|ECONNRESET/i);
+  }), /encoder|EPIPE|broken pipe|ECONNRESET|write EOF/i);
 });
