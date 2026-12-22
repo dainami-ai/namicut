@@ -2,8 +2,8 @@
   "schema": "namicut.instruction/1",
   "id": "first-cut",
   "name": "First Cut",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Transcribe speech locally, trim dead air and remove false starts and repeated takes. Review the cut before adding effects.",
-  "tags": ["clean this up", "first cut", "cleanup", "pause", "audio gaps", "repeated words", "silence", "transcription", "speech", "skill"],
+  "tags": ["clean this up", "first cut", "cleanup", "clean up a talking head", "false start", "retake", "pause", "audio gaps", "repeated words", "silence", "transcription", "speech", "skill"],
   "entry": "SKILL.md"
 }

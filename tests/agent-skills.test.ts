@@ -162,3 +162,36 @@ test("editing uses the verified project copy in place of a changed built-in guid
   const fresh = await editingGuidance(workspace, bundle, undefined, "review");
   assert.equal(fresh.skills[0].text, "Future version");
 });
+
+test("task searches suggest scoped skills without changing the project or resolving ties", async t => {
+  const { store, workspace } = await fixture(t);
+  const before = store.snapshot();
+  const find = (query: string, options = {}) => listLibrary(workspace, { query, ...options }, builtin);
+  for (const query of ["remove repeated words", "trim long pauses", "Cut silences. Keep the intro.", "fix my false starts"]) {
+    assert.deepEqual((await find(query)).items.map(i => i.name), ["First Cut"]);
+  }
+  for (const query of ["don't cut pauses", "no music please", "leave the pauses alone", "check the newsletter", "zooming slowly"]) {
+    assert.equal((await find(query)).total, 0);
+  }
+  assert.equal((await find("remove pauses", { kind: "graphic" })).total, 0);
+  assert.equal((await find("remove pauses", { styleId: "other" })).total, 0);
+  assert.equal((await find("remove pauses", { collectionId: "other" })).total, 0);
+  const page = await find("find a screen recording", { kind: "instruction", limit: 1 });
+  assert.equal(page.total, 2);
+  assert.equal(page.nextCursor, 1);
+  const last = await find("find a screen recording", { cursor: page.nextCursor, limit: 1 });
+  assert.notEqual(page.items[0].id, last.items[0].id);
+  assert.equal(last.nextCursor, undefined);
+  assert.deepEqual(store.snapshot(), before);
+});
+
+test("a literal library match takes precedence over task suggestions", async t => {
+  const { root, workspace } = await fixture(t);
+  const folder = path.join(root, "connected");
+  const personal = path.join(folder, "Remove pauses");
+  await fs.mkdir(personal, { recursive: true });
+  await fs.writeFile(path.join(personal, "SKILL.md"), "Private direction");
+  await connectRoot(workspace, folder);
+  const found = await listLibrary(workspace, { query: "remove pauses", kind: "instruction" }, builtin);
+  assert.deepEqual(found.items.map(i => i.name), ["Remove pauses"]);
+});

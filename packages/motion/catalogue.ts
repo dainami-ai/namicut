@@ -233,10 +233,32 @@ export async function resolveLibraryGraphicId(workspace: string, ref: string, st
   return matches[0].id;
 }
 
+// Only suggest instructions after a literal miss. Treat connected tags as data.
+function taskMatcher(search: string) {
+  const words = (s: string): string[] => s.normalize("NFKC").toLowerCase().replace(/[’']/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const requests = search.split(/[.,;!?\n]|\b(?:but|instead)\b/i).map(words)
+    .filter(tokens => !tokens.some(t => /^(no|not|dont|wont|never|without|skip|avoid|preserve|leave|disable|exclude)$/.test(t)))
+    .filter(tokens => !tokens.includes("keep") || tokens.at(-1) === "visible")
+    .map(tokens => " " + tokens.join(" ") + " ");
+  return (label: string) => {
+    const phrase = words(label).join(" ");
+    if (!phrase || phrase === "skill") return false;
+    return requests.some(request => request.includes(" " + phrase + " ") ||
+      (/[a-z]{4}$/.test(phrase) && !phrase.endsWith("s") && request.includes(" " + phrase + "s ")));
+  };
+}
+
 export async function listLibrary(workspace: string, query: { query?: string; kind?: string; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
   const { roots, collections, all } = await catalogue(workspace, builtin);
   const search = String(query.query || "").toLocaleLowerCase();
-  const matches = all.filter(i => (!search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search)) && (!query.kind || i.kind === query.kind) && (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) && (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
+  const scoped = all.filter(i => (!query.kind || i.kind === query.kind) &&
+    (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) &&
+    (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
+  let matches = scoped.filter(i => !search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search));
+  if (!matches.length && search && search.length <= 1000 && (!query.kind || query.kind === "instruction")) {
+    const mentions = taskMatcher(search);
+    matches = scoped.filter(i => i.kind === "instruction" && (mentions(i.name) || i.tags.some(mentions)));
+  }
   const cursor = Number.isSafeInteger(query.cursor) && query.cursor! >= 0 ? query.cursor! : 0;
   const limit = Number.isSafeInteger(query.limit) ? Math.min(200,Math.max(1,query.limit!)) : 50;
   return { roots, collections:collections.map(({items,...c})=>({...c,kinds:[...new Set(items.map(i=>i.kind))]})), items:matches.slice(cursor,cursor+limit), total:matches.length, nextCursor:cursor+limit<matches.length?cursor+limit:undefined, styles:all.filter(i=>i.kind==="style").map(i=>({id:i.id,name:i.name})) };

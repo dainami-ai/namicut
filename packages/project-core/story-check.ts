@@ -3,6 +3,7 @@ import { frameIndexAt, frameTime, type FrameRange } from "./frames";
 const roles = {
   build: ["problem", "input", "action", "result"],
   process: ["input", "action", "result"],
+  choice: ["input", "action", "result"],
   presenter: ["presenter"],
 } as const;
 
@@ -28,6 +29,11 @@ export function storySamples(plan: Story, range: FrameRange, fps: number) {
   if (plan.kind === "presenter" && (plan.source !== "recording" || plan.carryText !== undefined))
     throw new Error("Use the recorded presenter without a demonstration anchor.");
   if (plan.carryText !== undefined && !anchor(plan.carryText)) throw new Error("Choose a short visible identifier to follow.");
+  if (plan.kind === "choice") {
+    const labels = [plan.carryText, plan.steps[1].text, plan.steps[2].text];
+    if (!labels.every(anchor) || new Set(labels.map(label => normalize(label!))).size !== labels.length)
+      throw new Error("For a choice supply distinct visible phrases for the item (carryText), deciding detail (action.text) and outcome (result.text).");
+  }
   if (!Number.isSafeInteger(plan.through) || plan.through > range.end || plan.through <= range.start)
     throw new Error("Include the last explanatory word in the preview. Set through to its end in timeline µs.");
   let previous = -1;
@@ -39,7 +45,8 @@ export function storySamples(plan: Story, range: FrameRange, fps: number) {
     if (((step.text !== undefined || request) && !anchor(step.text)) || (request && normalize(step.text!).length < 3))
       throw new Error("Supply a short visible phrase from the actual request for " + step.role + ". A product name alone is insufficient.");
     previous = frame;
-    const words = [step.text, ...(["input","result"].includes(step.role) ? [plan.carryText] : [])];
+    const follow = plan.kind === "choice" || step.role === "input" || step.role === "result";
+    const words = [step.text, follow && step.text !== plan.carryText ? plan.carryText : undefined];
     return { role: step.role as Step["role"] | "hold", at: frameTime(range, fps, frame), frame,
       expect: step.expect, words: words.filter((s): s is string => !!s) };
   });
@@ -82,5 +89,6 @@ export function compareStory(plan: Story, samples: StorySample[], observed: Obse
   return { kind: plan.kind, subject: plan.subject, goal: plan.goal, source: plan.source, through: plan.through,
     status: issues.length ? "flagged" : unread ? "unverified" : "visual_review_required", issues, evidence,
     next: plan.kind === "presenter" ? "Watch the reaction and listen for a clean join. No demonstration is required." :
+      plan.kind === "choice" ? "Watch the operation and final hold. Check the deciding detail and outcome belong to the chosen item, even when the same words appear beside another option. Compare the alternative and resolve flags or report missing evidence." :
       "Inspect the video and sheet. Confirm the same subject, actual operation, legible result and final hold. Resolve flags or report the missing evidence. Text and frame changes cannot prove meaning." };
 }

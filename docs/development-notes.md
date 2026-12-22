@@ -638,6 +638,8 @@ By default previews return no placement review. For an explicit edit request, pr
 
 ## Editing guidance for connected agents
 
+Search by name or task with `editor_library_list` and `kind: "instruction"`. After a literal miss, short requests can suggest skills whose names or tags appear as whole phrases. This fallback handles some English plurals and skips common negative wording. It cannot interpret every constraint. Keep project selections and user exceptions, inspect relevant candidates with `editor_library_get`, and clarify conflicting choices before editing. The desktop library uses the same lookup.
+
 A plain `editor_project_context` call still returns the selected project context. A connected agent can add the optional `editing` field to read the relevant NamiCut Essentials instructions without a selection or timeline change.
 
 - `plan` loads Story direction. Identify the viewer's goal and the actual evidence before choosing a treatment.
@@ -697,6 +699,8 @@ Essentials proposes an internal plan for each key demonstration after the speech
 ```
 
 Use timeline microseconds. For a build, prepend a problem step and include a short phrase from the actual request in input.text. A presenter reaction needs only one presenter step. Where an illustration is appropriate, identify its source as illustration. Source declarations require independent verification. In a two-part walkthrough use `walkthrough.sameFields` to name the replacement slots that must agree across steps.
+
+For a labelled decision use `kind: "choice"` with input, action and result. Follow one visible item in `carryText` through all three steps and the hold. Give the deciding detail in `action.text` and the outcome in `result.text`. For example, follow shelf A12, show “Low stock” beside the alternative and finish on “Ordered”. Check that each label belongs to the right item. When evidence is visual only, use process and verify the action visually.
 
 The last image in the reply samples the encoded preview at each planned time and immediately before the end of the explanation. An optional text check looks for one visible line. The optional carryText repeats at input, result and final hold. On Mac the local text reader checks these phrases. Unsupported readers leave them unverified. A small visual difference between action or result and its preceding step raises a flag. Other movement might hide a missing action. Inspect the sequence and sound, including the intervals between samples.
 

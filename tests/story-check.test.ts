@@ -60,3 +60,30 @@ test("a price requires the full number, even when the currency sign is misread",
   assert.equal(check(["7130","1300"]).status,"flagged");
   assert.equal(check(["7130","₹130"]).status,"visual_review_required");
 });
+
+test("a choice follows the item, deciding detail and outcome through the last word", () => {
+  const choice: Story = { ...plan, kind: "choice", goal: "Show why this shelf is restocked",
+    steps: [
+      {role:"input", at:2_500_000, expect:"Compare shelves"},
+      {role:"action", at:4_500_000, expect:"Choose the shelf below its minimum", text:"Low stock"},
+      {role:"result", at:6_500_000, expect:"Order confirmed", text:"Ordered"},
+    ] };
+  const cues = storySamples(choice,range,15);
+  const frames = [{lines:["A12", "A13"]}, {changed:true, lines:["A12","Low stock"]},
+    {changed:true, lines:["A12","Ordered"]}, {lines:["A12","Ordered"]}];
+  const check = (action: string[]) => compareStory(choice,cues,[frames[0], {changed:true,lines:action}, ...frames.slice(2)]);
+  assert.equal(check(["A12","Low stock"]).status, "visual_review_required");
+  // Matching words can belong to different rows. No automatic approval.
+  const swapped = check(["A12 Full", "A13 Low stock"]);
+  assert.equal(swapped.status, "visual_review_required");
+  assert.match(swapped.next, /chosen item/);
+  assert.equal(check(["A13","Low stock"]).status, "flagged");
+  assert.deepEqual(check(["A12","2 shelves"]).issues.map(i => i.role), ["action"]);
+  assert.equal(compareStory(choice,cues,frames.map(({changed})=>({changed}))).status, "unverified");
+  assert.deepEqual(compareStory(choice,cues,[...frames.slice(0,3),{lines:["A12"]}]).issues.map(i=>i.role), ["hold"]);
+  assert.throws(()=>storySamples({...choice,carryText:undefined},range,15), /deciding detail/);
+  for (const [index,text] of [[1,undefined],[2,undefined],[1,"A12"],[2,"LOW-STOCK"]] as const) {
+    const steps = choice.steps.map((step,i)=>i===index ? {...step,text} : step);
+    assert.throws(()=>storySamples({...choice,steps},range,15), /deciding detail/);
+  }
+});
