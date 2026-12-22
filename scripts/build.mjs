@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { buildClaudeExtension } from "./claude-extension.mjs";
 import { mkdir, copyFile, cp, rm, readFile } from "node:fs/promises";
 const { version, build: packaging } = JSON.parse(await readFile("package.json", "utf8"));
 const define = {
@@ -52,12 +53,13 @@ await Promise.all([
   }),
   build({
     define,
+    metafile: true,
     entryPoints: ["packages/mcp/stdio.ts"],
     bundle: true,
     platform: "node",
     format: "cjs",
     outfile: "dist/mcp.cjs",
-  }),
+  }).then(result => buildClaudeExtension(version, result.metafile.inputs)),
   build({ define, entryPoints: ["packages/mcp/cli.ts"], bundle: true, platform: "node", format: "cjs", outfile: "dist/cli.cjs" }),
   build({
     define: {...define, "process.env.NODE_ENV": JSON.stringify(process.env.NAMI_REACT_DEV === "1" ? "development" : "production")},

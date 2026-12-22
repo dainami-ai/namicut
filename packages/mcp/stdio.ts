@@ -5,31 +5,43 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import path from "node:path";
 import { callEditor } from "./client";
+import { failure } from "./failures";
 import { TOOLS } from "./tools";
 declare const __NAMI_VERSION__: string | undefined; // set from package.json by scripts/build.mjs
 const index = process.argv.indexOf("--connection");
-if (index < 0 || !process.argv[index + 1])
+const desktop = process.argv[2] === "--claude-desktop";
+if (!desktop && (index < 0 || !process.argv[index + 1]))
   throw new Error(
     "Pass --connection with the path shown in NamiCut > Agents.",
   );
-const connectionFile = process.argv[index + 1];
+// Resolve the installed Electron profile on the recipient’s machine, never the builder’s.
+const connectionFile = desktop ? path.join(
+  process.platform === "win32" ? process.env.APPDATA || path.join(homedir(), "AppData", "Roaming")
+    : path.join(homedir(), "Library", "Application Support"),
+  "Nami Editor", "mcp-connection.json",
+) : process.argv[index + 1];
+const version = typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev";
 const server = new Server(
-  { name: "namicut", version: typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev" },
-  { capabilities: { tools: {} } },
+  { name: "namicut", version },
+  { capabilities: { tools: {} }, instructions: "Start with editor_discover to confirm access and target. Query editor_guide by topic. Use editor_state before editing." },
 );
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: [
-    ...TOOLS,
-  ],
-}));
+server.setRequestHandler(ListToolsRequestSchema, async () => {
+  // Let the editor retire its setup prompt without delaying tool discovery when offline.
+  if (!desktop && process.env.NAMICUT_SETUP_ID) void call("agent_loaded", {}).catch(() => {});
+  return { tools: [...TOOLS] };
+});
 /** Each connector process is one agent session; NamiCut pins it to a project and shows it by name. */
 const sessionId = randomUUID();
 function call(name: string, args: unknown) {
-  const client = server.getClientVersion()?.name || "";
+  const client = desktop ? "claude-desktop" : server.getClientVersion()?.name || "";
   return callEditor(connectionFile, name, args, {
     "x-namicut-session": sessionId,
-    "x-namicut-client": encodeURIComponent(client.slice(0, 80)),
+    "x-namicut-version": version,
+    "x-namicut-setup": desktop ? "" : process.env.NAMICUT_SETUP_ID || "",
+    "x-namicut-client": encodeURIComponent(Array.from(client.replace(/[\uD800-\uDFFF]/gu, "�")).slice(0, 80).join("")),
     // Lets NamiCut find the app this agent's chat is in (Terminal, the Codex app…) to sit beside it.
     "x-namicut-pid": String(process.pid),
   });
@@ -85,11 +97,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
     return { content: [{ type: "text", text: JSON.stringify(value) }] };
   } catch (e) {
+    const problem = failure(e);
     return {
       isError: true,
-      content: [
-        { type: "text", text: e instanceof Error ? e.message : String(e) },
-      ],
+      structuredContent: problem,
+      content: [{ type: "text", text: problem.error + " " + problem.recovery }],
     };
   }
 });

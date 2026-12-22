@@ -14,10 +14,12 @@ function run() {
   if (full) assert.ok(process.env.NAMI_TEST_SPEECH, "Supply the whisper.cpp jfk.wav sample");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "NamiCut editor "));
   console.log("Isolated desktop test folder", root);
-  const profile = path.join(root, "profile");
+  const appData = process.platform === "win32" ? path.join(root, "AppData", "Roaming")
+    : path.join(root, "Library", "Application Support");
+  const profile = path.join(appData, "Nami Editor");
   const workspace = path.join(root, "Test workspace");
   fs.mkdirSync(workspace);
-  fs.mkdirSync(profile);
+  fs.mkdirSync(profile, { recursive: true });
   const source = path.join(root, "test clip.mp4");
   execFileSync(ffmpeg, [
     "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2",
@@ -84,6 +86,243 @@ async function verifyRuntime(call, project, evaluate) {
   }
 }
 
+// Exercise all file adapters with disposable profiles. No agent CLI or login is needed.
+async function checkAgentConnection(call, id) {
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+  const relative = { kimi: ".kimi-code/mcp.json", muse: ".config/muse/settings.json", opencode: ".config/opencode/opencode.json" };
+  const file = path.join(process.env.NAMI_AGENT_HOME, relative[id]);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const row = async () => (await call("agentApps")).find(app => app.id === id);
+  const change = async (method) => {
+    const { workspace, mcpEnabled } = await call("state");
+    return call(method, { id, revision: (await row()).revision, workspace, enabled: mcpEnabled });
+  };
+  if (process.env.TEST_PHASE === "edit") {
+    if (id === "kimi") assert.equal((await call("state")).mcpEnabled, false);
+    await change("agentConnect");
+    assert.equal((await row()).restart, true, "a saved entry still needs to load in the client");
+  }
+  assert.equal((await call("state")).mcpEnabled, true);
+  assert.equal(await call("agentCheck"), true);
+  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  const local = config.mcp?.namicut;
+  const entry = id === "opencode"
+    ? { command: local.command[0], args: local.command.slice(1), env: local.environment }
+    : config.mcpServers.namicut;
+  const client = new Client({ name: id, version: "test" });
+  try {
+    await client.connect(new StdioClientTransport({ ...entry, stderr: "ignore" }));
+    await client.listTools();
+    // Discovery sends a best-effort acknowledgement independently of the tool list response.
+    for (let attempt = 0; attempt < 50 && (await row()).restart; attempt++)
+      await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal((await row()).restart, false, "the connector loaded this setup");
+    assert.equal((await row()).lastUsed, 0, "self-test and discovery cannot count as usage");
+    const failed = await client.callTool({ name: "editor_open", arguments: { id: "missing" } });
+    assert.ok(failed.isError);
+    assert.equal((await row()).lastUsed, 0);
+    const result = await client.callTool({ name: "editor_guide", arguments: {} });
+    assert.ok(!result.isError && (await row()).live);
+  } finally { await client.close(); }
+  if (id !== "kimi" && process.env.TEST_PHASE === "reopen") {
+    await change("agentDisconnect");
+    assert.equal((await row()).connected, false);
+  }
+  console.log("Isolated MCP connection verified", id, process.env.TEST_PHASE);
+}
+
+// Exercise the actual portable archive against a disposable editor profile, without launching Claude.
+async function checkDesktopExtension(call) {
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+  const AdmZip = require("adm-zip");
+  const root = path.dirname(process.env.TEST_CLIP);
+  const install = path.join(root, "Claude Extensions", "NamiCut");
+  const zip = new AdmZip(path.resolve("dist/NamiCut.mcpb"));
+  const manifest = JSON.parse(zip.readAsText("manifest.json"));
+  assert.equal(manifest.version, require("../package.json").version);
+  assert.ok(zip.getEntry(manifest.icon) && zip.getEntry("LICENSE"));
+  assert.ok(zip.getEntries().every(e => ["manifest.json", manifest.icon, "LICENSE", "NOTICE",
+    manifest.server.entry_point].includes(e.entryName) || e.entryName.startsWith("licenses/")));
+  assert.ok(!zip.readAsText(manifest.server.entry_point).includes(os.homedir()));
+  if (process.env.TEST_PHASE === "edit") zip.extractAllTo(install);
+  const config = manifest.server.mcp_config;
+  assert.equal(config.command, "node");
+  const client = new Client({ name: "Test host", version: "1" });
+  const desktop = async () => (await call("agentApps", { all: true })).find(a => a.name === "Claude Desktop");
+  try {
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: config.args.map(arg => arg.replace("${__dirname}", install)),
+      env: { HOME: root, USERPROFILE: root, APPDATA: path.dirname(process.env.NAMI_USER_DATA), ELECTRON_RUN_AS_NODE: "1" },
+      stderr: "ignore",
+    }));
+    await client.listTools();
+    assert.equal(await desktop(), undefined);
+    const guide = await client.callTool({ name: "editor_guide", arguments: {} });
+    assert.ok(!guide.isError && (await desktop())?.live);
+  } finally { await client.close(); }
+  if (process.env.TEST_PHASE === "reopen") fs.rmSync(install, { recursive: true });
+  console.log("Extracted Claude extension verified", process.env.TEST_PHASE);
+}
+
+// Legacy connectors send no session header. Retrying an unqualified undo must
+// return the same receipt, never undo the previous edit too.
+async function checkLegacyUndo(projectId) {
+  const { url, token } = JSON.parse(fs.readFileSync(path.join(process.env.NAMI_USER_DATA, "mcp-connection.json"), "utf8"));
+  const run = async (name, args = {}) => {
+    const response = await fetch(url, {
+      method: "POST", redirect: "error",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ name, args }),
+    });
+    const result = await response.json();
+    assert.ok(response.ok, result.error);
+    return result;
+  };
+  const { project } = await run("editor_open", { id: projectId });
+  const rename = (revision, name) => run("editor_edit", { revision, command: { type: "rename", name } });
+  const first = await rename(project.revision, "First legacy edit");
+  const second = await rename(first.project.revision, "Second legacy edit");
+  const undo = { direction: "undo", requestId: "legacy-undo" };
+  const original = await run("editor_history", undo);
+  const retry = await run("editor_history", undo);
+  const { project: current } = await run("editor_state");
+  assert.equal(current.name, first.project.name, "retry must preserve the earlier edit");
+  assert.equal(current.revision, original.revision);
+  assert.deepEqual(retry.undone, original.undone);
+  assert.ok(retry.repeatedRequest);
+  assert.ok(original.undone.includes(second.changeId));
+  await run("editor_history", { direction: "undo", requestId: "legacy-cleanup" });
+  assert.equal((await run("editor_state")).project.name, project.name);
+  await run("agent_release");
+  console.log("Legacy undo retry verified");
+}
+
+// A client with no preset reuses the same setup across launches, without a model account.
+async function checkManualConnection(call, project) {
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+  const file = path.join(process.env.NAMI_AGENT_HOME, "manual.json");
+  const edit = process.env.TEST_PHASE === "edit";
+  if (edit) fs.writeFileSync(file, await call("agentConfig", { client: "json" }));
+  const setup = JSON.parse(fs.readFileSync(file, "utf8")).mcpServers.namicut;
+  assert.deepEqual(Object.keys(setup.env).sort(), ["ELECTRON_RUN_AS_NODE", "NAMICUT_SETUP_ID"]);
+  const manual = async () => (await call("agentApps", { all: true })).filter(a => a.manual);
+  const client = new Client({ name: "Sample assistant", version: "1" });
+  const run = async (name, args = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  try {
+    await client.connect(new StdioClientTransport({ ...setup, stderr: "ignore" }));
+    await client.listTools();
+    assert.deepEqual(await manual(), []);
+    const initial = await run("editor_discover");
+    assert.equal(initial.target.id, project.id);
+    assert.equal(initial.target.pinned, false);
+    assert.equal(initial.connectorVersion, require("../package.json").version);
+    assert.equal(initial.editorVersion, initial.connectorVersion);
+    assert.equal(initial.access.mode, "shared");
+    assert.ok(!JSON.stringify(initial).includes(process.env.NAMI_USER_DATA));
+    const cli = (...args) => require("node:util").promisify(require("node:child_process").execFile)(
+      process.execPath, [path.resolve("dist/cli.cjs"), ...args], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
+    assert.deepEqual(JSON.parse((await cli("discover")).stdout), initial);
+    const detail = await run("editor_discover", { tool: "editor_first_cut" });
+    assert.deepEqual(JSON.parse((await cli("tools", "editor_first_cut")).stdout), detail);
+    const guide = await run("editor_guide", { topic: "first-cut" });
+    assert.equal((await cli("guide", "first-cut")).stdout.trim(), guide.guide);
+    const invalid = { action: "apply" };
+    const error = await client.callTool({ name: "editor_first_cut", arguments: invalid });
+    assert.ok(error.isError);
+    assert.equal(error.structuredContent.code, "invalid_input");
+    await assert.rejects(cli("call", "editor_first_cut", JSON.stringify(invalid)),
+      e => JSON.parse(e.stderr).code === error.structuredContent.code);
+    console.log("Discovery, topic and error parity verified", JSON.stringify(initial).length, "characters");
+    await run("editor_open", { id: project.id });
+    const [row] = await manual();
+    assert.equal(row.name, "Sample assistant");
+    assert.ok(row.live && row.lastUsed);
+    assert.equal((await run("editor_state")).project.id, project.id);
+    if (edit) {
+      await call("pointerSet", { projectId: project.id, clipIds: [project.clips[0].id] });
+      assert.equal((await run("editor_pointer")).clips[0].id, project.clips[0].id);
+      const pinned = await run("editor_discover");
+      assert.ok(pinned.target.pinned);
+      assert.deepEqual(pinned.selection.clipIds, [project.clips[0].id]);
+      const write = { requestId: "rename-once", revision: project.revision, command: { type: "rename", name: "Manual edit" } };
+      const changed = await run("editor_edit", write);
+      const again = await run("editor_edit", write);
+      assert.ok(again.repeatedRequest && again.changeId === changed.changeId);
+      const conflict = await client.callTool({ name: "editor_edit", arguments: { ...write, command: { type: "rename", name: "Other" } } });
+      assert.ok(conflict.isError);
+      assert.equal(conflict.structuredContent.code, "request_conflict");
+      const stale = await client.callTool({ name: "editor_edit", arguments: { revision: project.revision, command: { type: "rename", name: "Other" } } });
+      assert.equal(stale.structuredContent.code, "changed");
+      assert.ok(stale.structuredContent.changes.some(c => c.changeId === changed.changeId));
+      console.log("Request replay, conflict and stale edit verified");
+      assert.equal(changed.project.name, "Manual edit");
+      const undone = await run("editor_history", { revision: changed.project.revision, direction: "undo" });
+      assert.equal(undone.undone.length, 1);
+      const restored = (await run("editor_state")).project;
+      assert.equal(restored.name, project.name);
+      const transcript = path.join((await call("state")).workspace, "sample-words.json");
+      fs.writeFileSync(transcript, JSON.stringify([
+        { text: "first", start: 0.1, end: 0.2 },
+        { text: "removed", start: 0.6, end: 0.8 },
+        { text: "second", start: 1.2, end: 1.3 },
+      ]));
+      await run("editor_import_transcript", { revision: restored.revision, assetId: project.clips[0].assetId, path: transcript });
+      const range = { start: 0, end: 1500000, limit: 1 };
+      const first = await run("editor_transcript_range", range);
+      assert.equal(first.words[0].text, "first");
+      const next = await run("editor_transcript_range", { ...range, offset: first.nextOffset, revision: first.revision });
+      assert.deepEqual(next.words.map(w => [w.text, w.start]), [["second", 700000]]);
+      assert.equal(next.nextOffset, null);
+      const plan = await run("editor_first_cut", { action: "plan", assetId: project.clips[0].assetId });
+      assert.equal(plan.action, "plan");
+      assert.equal(plan.revision, first.revision);
+      assert.equal((await run("editor_discover")).target.revision, first.revision);
+      console.log("Timeline transcript paging and first cut plan verified", first.revision);
+    }
+  } finally { await client.close(); }
+  await checkDesktopExtension(call);
+  if (edit) await checkLegacyUndo(project.id);
+  if (!edit) {
+    const { workspace, mcpEnabled } = await call("state");
+    const kimi = (await call("agentApps")).find(a => a.id === "kimi");
+    await call("agentDisconnect", { id: "kimi", revision: kimi.revision, workspace, enabled: mcpEnabled });
+    assert.equal((await call("agentApps")).find(a => a.id === "kimi").connected, false);
+    await call("mcp", { enabled: false });
+    assert.deepEqual(await manual(), []);
+  }
+  console.log("Manual MCP connection verified", process.env.TEST_PHASE);
+}
+
+// Electron 44 clipboard writes return promises. Catch a false failure or an early success
+// without reading or overwriting the system clipboard.
+async function checkSetupCopy(call) {
+  const { clipboard } = require("electron");
+  const original = clipboard.writeText;
+  const { workspace } = await call("state");
+  const text = await call("agentConfig", { client: "json", workspace });
+  let copied;
+  const write = async value => {
+    await new Promise(resolve => setTimeout(resolve, 75));
+    copied = value;
+  };
+  try {
+    clipboard.writeText = write;
+    assert.equal(clipboard.writeText, write);
+    assert.equal(await call("agentCopy", { text, workspace }), true);
+    assert.equal(copied, text);
+    clipboard.writeText = async () => { throw Error("Clipboard unavailable"); };
+    await assert.rejects(call("agentCopy", { text, workspace }), /Clipboard unavailable/);
+  } finally { clipboard.writeText = original; }
+  console.log("Async setup copy verified");
+}
+
 async function exercise(win) {
   const evaluate = code => win.webContents.executeJavaScript(code);
   const call = (name, args = {}) => evaluate(`window.nami.call(${JSON.stringify(name)}, ${JSON.stringify(args)})`);
@@ -96,6 +335,8 @@ async function exercise(win) {
   };
   await waitFor('document.querySelector("#root button")');
   const phase = process.env.TEST_PHASE;
+  for (const id of ["kimi", "opencode", "muse"]) await checkAgentConnection(call, id);
+  if (phase === "edit") await checkSetupCopy(call);
   let { project } = await call("state");
   if (phase === "edit") {
     if (process.platform !== "darwin") {
@@ -111,6 +352,7 @@ async function exercise(win) {
     assert.equal((await call("history", { direction: "undo" })).project.clips.length, 1);
     ({ project } = await call("history", { direction: "redo" }));
   }
+  await checkManualConnection(call, project);
   assert.equal(project.name, "Portable edit");
   assert.ok(project.assets.some(asset => asset.kind === "video" && asset.hasAudio));
   assert.ok(project.assets.some(asset => asset.kind === "image"), "Missing default wallpaper");
@@ -154,6 +396,7 @@ async function exercise(win) {
 if (!process.versions.electron) run();
 else {
   const { app } = require("electron");
+  app.setAppPath(path.resolve(__dirname, ".."));
   const fail = error => { console.error(error); app.exit(1); };
   process.on("unhandledRejection", fail);
   app.once("browser-window-created", (_, win) => {

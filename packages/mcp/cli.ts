@@ -3,8 +3,11 @@ import { savePictures } from "./cli-pictures";
 import os from "node:os";
 import path from "node:path";
 import { callEditor } from "./client";
-import { AGENT_GUIDE } from "./guide";
+import { guide } from "./topics";
+import { describeTool } from "./contract";
+import { failure, ToolFailure } from "./failures";
 import { TOOLS } from "./tools";
+declare const __NAMI_VERSION__: string | undefined;
 
 /**
  * `namicut` for agents that can run commands but do not speak MCP. Same tools and rules as the
@@ -13,7 +16,9 @@ import { TOOLS } from "./tools";
  */
 const HELP = `namicut — let an agent edit videos in NamiCut (NamiCut must be open with agent access on).
 
-  namicut guide                 How to work in NamiCut. Read this first.
+  namicut discover [tool]       Live project, access and tools or a live tool contract.
+  namicut guide [topic]         Full guide or one topic, e.g. guide first-cut.
+  namicut tools <tool>          Schema, example, side effects and retry guidance.
   namicut tools                 Every tool with its inputs.
   namicut call <tool> [json]    Run one tool, e.g. namicut call editor_projects
                                 namicut call editor_state '{"projectId":"…"}'
@@ -30,10 +35,16 @@ function connectionFile() {
 }
 
 async function main(args: string[]) {
-  const [command, tool, json] = args.filter((a, i, all) => a !== "--connection" && all[i - 1] !== "--connection");
+  let [command, tool, json] = args.filter((a, i, all) => a !== "--connection" && all[i - 1] !== "--connection");
   if (!command || command === "help" || command === "--help") return console.log(HELP);
-  if (command === "guide") return console.log(AGENT_GUIDE);
+  if (command === "guide") return console.log(guide(tool));
+  if (command === "discover") {
+    json = tool ? JSON.stringify({ tool }) : "{}";
+    tool = "editor_discover";
+    command = "call";
+  }
   if (command === "tools") {
+    if (tool) return console.log(JSON.stringify(describeTool(tool), null, 2));
     for (const t of TOOLS) {
       const props = (t.inputSchema as any).properties || {};
       console.log(`${t.name} ${JSON.stringify(Object.keys(props))}\n  ${t.description}\n`);
@@ -41,15 +52,16 @@ async function main(args: string[]) {
     return;
   }
   if (command !== "call" || !tool) throw new Error("Unknown command. Run: namicut help");
-  if (!TOOLS.some((t) => t.name === tool)) throw new Error(`Unknown tool ${tool}. Run: namicut tools`);
+  if (!TOOLS.some((t) => t.name === tool)) throw new ToolFailure("unsupported", "Unknown tool. Run namicut tools.");
   let input: unknown = {};
   try {
     input = json ? JSON.parse(json) : {};
   } catch {
-    throw new Error("The tool input must be JSON, for example '{\"projectId\":\"…\"}'");
+    throw new ToolFailure("invalid_input", "The tool input must be JSON, for example '{\"projectId\":\"…\"}'");
   }
   const session = process.env.NAMICUT_SESSION?.trim();
   const headers = {
+    "x-namicut-version": typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev",
     "x-namicut-session": session ? `cli-${session.slice(0, 60)}` : `cli-${process.pid}-${Date.now()}`,
     "x-namicut-client": encodeURIComponent(process.env.NAMICUT_CLIENT?.trim().slice(0, 40) || "namicut-cli"),
   };
@@ -65,6 +77,6 @@ async function main(args: string[]) {
 }
 
 main(process.argv.slice(2)).catch((e) => {
-  console.error(e instanceof Error ? e.message : String(e));
+  console.error(JSON.stringify(failure(e)));
   process.exit(1);
 });
