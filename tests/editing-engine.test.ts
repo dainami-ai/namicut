@@ -157,3 +157,92 @@ test("one media slot handles failure and queued cancellation without starting ex
 test("a shortened state response cannot replace composition code", () => {
   assert.throws(()=>edit(fixture(),{type:"motionUpdate",id:"m",source:"[1137 characters; use editor_motion_source]"}),/full composition/);
 });
+
+import { gradeCode, readCube, tableData } from "../packages/project-core/colour-tables";
+import { gradeShader } from "../packages/project-core/grade";
+import { customCodeProblem } from "../packages/project-core/custom-effect";
+import { cutTransition } from "../packages/project-core/cut-transition";
+import { paramAt, paramExpr, type ClipEffect } from "../packages/project-core/effects";
+import { echoEstimate, echoFilter } from "../apps/desktop/echo";
+import { stabilizeMatte } from "../packages/project-core/cutout";
+import { trackCentres } from "../apps/desktop/track-mask";
+
+test("cube interpolation preserves RGB order, strength and pinning after reopening",()=>{
+  const identity="LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1";
+  const cube=readCube(identity);
+  const p=edit(fixture(),{type:"gradeSave",name:"Neutral",cube});
+  const q=edit(JSON.parse(JSON.stringify(p)),{type:"gradeApply",gradeId:p.grades![0].id,clipIds:["a"],strength:.6});
+  const effect=q.clips[0].effects![0];
+  assert.equal(customCodeProblem(effect.code),"");
+  const bytes=Buffer.from(tableData(effect.code!)!,"base64");
+  const i=3*(2+16*(9+16*13));
+  assert.deepEqual([...bytes.subarray(i,i+3)],[34,153,221]);
+  assert.equal(effect.params.strength,.6);
+  assert.throws(()=>readCube(identity+"\n0 0 0"));
+  assert.throws(()=>readCube(identity.slice(0,-6)));
+  assert.throws(()=>readCube("LUT_3D_SIZE 256"));
+  assert.throws(()=>readCube("DOMAIN_MIN -1 0 0\n"+identity));
+  assert.throws(()=>readCube(identity.replace("1 1 1","1 NaN 1")));
+  assert.throws(()=>gradeCode(gradeShader,{master:[[0,0],[.1,.1],[.1,.2],[1,1]]}));
+  assert.match(gradeCode(gradeShader,{master:[[0,0],[1,1]],blue:[[0,0],[1,.8]]}),/curve_blue/);
+});
+
+test("linked ramp stays sample-aligned at every seam and retains exactly one source span",()=>{
+  const p=fixture();
+  p.clips=[{...p.clips[0],fadeIn:0,linkId:"pair",speed:1}];
+  p.assets.push({...p.assets[0],id:"sound",kind:"audio"});
+  p.tracks.push({id:"stem",name:"Speech",kind:"audio"});
+  p.clips.push({...p.clips[0],id:"linked",trackId:"stem",assetId:"sound"});
+  const q=edit(p,{type:"speedRamp",id:"a",rates:[.5,2,1],steps:7});
+  assert.equal(q.revision,p.revision+1);
+  let t=0,s=ticks(2);
+  for(const c of q.clips.filter(v=>v.trackId==="video")){
+    assert.equal(c.start,t);assert.equal(c.in,s);
+    const partner=q.clips.find(v=>v.id!==c.id&&v.linkId===c.linkId)!;
+    assert.deepEqual([partner.in,partner.start,partner.speed],[s,t,c.speed]);
+    t+=c.duration;s+=Math.round(c.duration*c.speed!);
+  }
+  assert.equal(s,ticks(6));
+  assert.throws(()=>edit(p,{type:"speedRamp",id:"a",rates:[0,2]}));
+  p.clips.push({...p.clips[0],id:"c",linkId:null,start:ticks(4)});
+  assert.throws(()=>edit(p,{type:"speedRamp",id:"a",rates:[.5,.7]}),/overlap/);
+});
+
+test("key interpolation and two-sided transitions stay on source time",()=>{
+  const e:ClipEffect={id:"a",type:"zoom",from:0,to:1000,params:{},keys:[
+    {at:0,ease:"smooth",params:{scale:1}},{at:400,ease:"hold",params:{scale:2}},{at:800,params:{scale:3}}]};
+  assert.equal(paramAt(e,"scale",100),1.15625);
+  assert.equal(paramAt(e,"scale",799),2);
+  assert.equal(paramAt(e,"scale",800),3);
+  assert.match(paramExpr(e,"scale","t"),/3-2/);
+  const p=fixture(),q=edit(p,cutTransition(p,"a","b","dip",400000));
+  const next=edit(q,cutTransition(q,"a","b","flash",400000));
+  assert.equal(next.clips[0].effects!.length,1);
+  assert.equal(next.clips[0].effects![0].from,9600000);
+  assert.equal(next.clips[1].effects![0].from,10000000);
+  assert.throws(()=>cutTransition(q,"b","a","flash",400000));
+});
+
+test("delayed copy detection rejects silence and recovers a known reflection",()=>{
+  let seed=7;
+  const x=Float32Array.from({length:32000},()=>((seed=seed*16807%2147483647)/2147483647)-.5);
+  const y=x.map((v,i)=>v+.35*(x[i-1200]||0));
+  assert.equal(echoEstimate(y)?.delayMs,150);
+  assert.equal(echoEstimate(x),undefined);
+  assert.equal(echoEstimate(new Float32Array(8000)),undefined);
+  assert.throws(()=>echoFilter(-1,.5));
+  assert.match(echoFilter(100,.3),/adelay=4800S/);
+});
+
+test("stable pixels damp alpha noise and moving pixels retain their new matte",()=>{
+  const rgba=Uint8Array.of(12,12,12,100,90,40,30,100);
+  stabilizeMatte(rgba,Uint8Array.of(12,12,12,150,12,12,12,155));
+  assert.deepEqual([...rgba],[12,12,12,130,90,40,30,100]);
+  const raw=new Uint8Array(192*108*3);
+  const box={x:40/192,y:40/108,width:20/192,height:20/108};
+  assert.throws(()=>trackCentres(raw,box,0),/contrast/);
+  for(let n=0;n<3;n++) for(let y=40;y<60;y++) for(let x=40;x<60;x++)
+    raw[192*(108*n+y)+x+n*4]=(x*51+y*23)%256;
+  const keys=trackCentres(raw,box,100000);
+  assert.equal(keys[2].params.cx,58/192);assert.equal(keys[2].at,300000);
+});

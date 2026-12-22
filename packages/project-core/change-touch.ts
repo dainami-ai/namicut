@@ -227,6 +227,7 @@ const USER_SUMMARIES: Record<string, string> = {
   cutRange: "Cut a section",
   remove: "Removed a clip",
   patch: "Adjusted a clip",
+  speedRamp: "Speed ramp",
   speed: "Changed clip speed",
   duplicate: "Duplicated a clip",
   insert: "Added a clip",

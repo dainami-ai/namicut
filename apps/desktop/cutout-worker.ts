@@ -6,7 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import sharp from "sharp";
-import { CUTOUT_ENCODE, CUTOUT_MODEL, refineMatte } from "../../packages/project-core/cutout";
+import { CUTOUT_ENCODE, CUTOUT_MODEL, stabilizeMatte, refineMatte } from "../../packages/project-core/cutout";
 
 /**
  * Make cut-out, in its own process (plain Node inside the NamiCut binary): reads the whole source at a constant
@@ -95,7 +95,12 @@ async function render(q: Request, part: string, ort: typeof import("onnxruntime-
     return rgba;
   };
   await runCutoutPipes(q.ffmpeg, decode, encode, async (input, send) => {
+    let previous:Buffer|undefined;
     const write = async (rgba: Buffer) => {
+      if (!q.fast) {
+        if (previous) stabilizeMatte(rgba,previous);
+        previous=rgba;
+      }
       await send(rgba);
       n++;
       if (Date.now() - lastSay > 500) { lastSay = Date.now(); await say({ stage: "frames", progress: Math.min(0.99, n / q.frames), frames: n }); }

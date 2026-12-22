@@ -7,6 +7,7 @@ const NAMES: Record<string, string> = {
   gradeSave: "Save grade", gradeApply: "Apply grade", gradeRemove: "Remove grade", audioApply: "Use processed voice",
   background: "Background", lookSave: "Save look", lookApply: "Apply look",
   split: "Split clip", join: "Join clips", remove: "Delete clip", insert: "Add clip", duplicate: "Duplicate clip",
+  speedRamp: "Speed ramp",
   speed: "Change speed", rename: "Rename project", canvas: "Change canvas", link: "Link clips",
   separateAudio: "Separate audio", removeTrack: "Remove track", moveTrack: "Move track", overlayTrack: "Add overlay track",
   zoomAdd: "Add zoom", zoomUpdate: "Change zoom", zoomRemove: "Remove zoom", zoomSplit: "Split zoom",

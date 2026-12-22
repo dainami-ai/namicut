@@ -1,3 +1,4 @@
+import { tableData, uploadTable } from "../project-core/colour-tables";
 import { once } from "node:events";
 import { alphaInputOptions } from "./alpha-input";
 import { spawn } from "node:child_process";
@@ -19,7 +20,8 @@ const sec = (us: number) => us / 1e6;
 /** The hidden page: one WebGL2 canvas; setup() compiles, shade() runs one RGBA frame (rows top first). */
 const PAGE = `<!doctype html><canvas></canvas><script>
 let gl,W,H;const programs=[],targets=[];
-window.setup=(vs,fs,names,w,h)=>{
+const uploadTable=${uploadTable.toString()};
+window.setup=(vs,fs,names,w,h,table)=>{
 if(!gl){
   W=w;H=h;const c=document.querySelector('canvas');c.width=w;c.height=h;
   gl=c.getContext('webgl2',{premultipliedAlpha:false,antialias:false});if(!gl)return'WebGL2 is not available';
@@ -37,12 +39,15 @@ const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShade
 try{prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,vs));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(prog,0,'p');gl.linkProgram(prog);
 if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog)||'')}catch(e){return String(e.message||e)||'Shader did not compile'}
 gl.useProgram(prog);const u=Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(prog,n)]));
-gl.uniform1i(u.image,0);gl.uniform2f(u.resolution,w,h);programs.push({prog,u});return''};
+gl.uniform1i(u.image,0);gl.uniform2f(u.resolution,w,h);const cube=table?uploadTable(gl,table):null;
+if(cube)gl.uniform1i(gl.getUniformLocation(prog,'namiCube'),7);
+programs.push({prog,u,cube});return''};
 window.shade=(b64,passes)=>{
 gl.bindTexture(gl.TEXTURE_2D,targets[0].tex);
 gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,Uint8Array.fromBase64(b64));
 passes.forEach(({idx,time,weight,values},i)=>{
-  const {prog,u}=programs[idx];gl.useProgram(prog);
+  const {prog,u,cube}=programs[idx];gl.useProgram(prog);
+  if(cube){gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_3D,cube);gl.activeTexture(gl.TEXTURE0)}
   gl.bindTexture(gl.TEXTURE_2D,targets[i%2].tex);gl.bindFramebuffer(gl.FRAMEBUFFER,targets[1-i%2].fbo);
   gl.uniform1f(u.time,time);gl.uniform1f(u.weight,weight);
   values.forEach(([n,v])=>gl.uniform1f(u[n],v));gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
@@ -73,7 +78,7 @@ async function openShader(codes: string[], w: number, h: number): Promise<Shader
     for (const code of codes) {
       const names = ["image", "resolution", "time", "weight", ...customParams(code).map(p => p.name)];
       const error = await page.evaluate((...args) => (window as any).setup(...args) as string,
-        CUSTOM_VERTEX, customShaderSource(code), names, w, h);
+        CUSTOM_VERTEX, customShaderSource(code), names, w, h, tableData(code) ?? null);
       if (error) throw new Error("Shader error: " + error.split("\n").map(l => l.trim()).find(Boolean)?.replace(/^ERROR:\s*/, ""));
     }
     return {

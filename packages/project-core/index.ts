@@ -1,3 +1,4 @@
+import { retime, type Ramp } from "./retime";
 import { changeRecordingLayout, placeRecordingLayout, type RecordingStyle, type RecordingTemplate, type RecordingCommand } from "./recording-layout";
 import { validateLibraryContext, type LibraryContext, type GuidancePin } from "./library-context";
 import type { MotionBinding } from "./motion-bindings";
@@ -29,7 +30,7 @@ export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
   cutoutFor?: string;
   hdr?: boolean;
-  processed?: { sourceId: string; action: "denoise" | "separate" | "normalize"; targetLufs?: number; reductionDb?: number; humHz: number; stem: "voice" | "music"; run: string; fingerprint: string };
+  processed?: { sourceId: string; action: "denoise" | "separate" | "normalize" | "deecho" | "enhance"; echo?:{delayMs:number;gain:number}; detected?:{delayMs:number;gain:number}; targetLufs?: number; reductionDb?: number; humHz: number; stem: "voice" | "music"; run: string; fingerprint: string };
   recordingLayoutId?: string;
   id: string;
   name: string;
@@ -306,6 +307,7 @@ const ROLE_NAMES: Record<LaneRole, string> = { voice: "Voice", music: "Music", s
 /** A sound lane's role; picture and graphics lanes have none. */
 export const laneRole = (t: Pick<Project["tracks"][number], "kind" | "role">): LaneRole | undefined => t.kind === "audio" ? t.role ?? "voice" : undefined;
 export type Command =
+  | Ramp
   | GradeCommand
   | EffectCommand
   /** Background tile for one picture clip (looks.ts); one undo step. */
@@ -1414,7 +1416,7 @@ export function apply(
   }
   const p = upgradeProject(project);
   const beforeClips = copy(p.clips);
-  const followsFootage = ["patch", "speed", "moveTake", "split", "remove", "removeTrack", "join"].includes(command.type);
+  const followsFootage = ["patch", "speed", "speedRamp", "moveTake", "split", "remove", "removeTrack", "join"].includes(command.type);
   const beforePinned = followsFootage ? { clips: beforeClips, captions: copy(p.captions), layouts: copy(p.layouts) } : undefined;
   const captionLineage = new Map<string, string[]>();
   /** A ripple trim already moved captions, graphics and layouts (like a cut); the follow-up passes must not again. */
@@ -2034,6 +2036,12 @@ export function apply(
           if (appearance) c.appearance = copy(appearance);
         }
       break;
+    case "speedRamp": {
+      const clip=p.clips.find(c=>c.id===command.id);
+      assert(clip,"Clip not found");
+      retime(p,linkedClips(p,clip),command,uid,captionLineage);
+      break;
+    }
     case "speed": {
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");
@@ -2661,6 +2669,7 @@ export function apply(
       "remove",
       "removeTrack",
       "speed",
+      "speedRamp",
       "split",
       "moveTake",
       "duplicate",
@@ -2668,7 +2677,7 @@ export function apply(
   )
     remapSourceCaptions(p, beforeClips, captionLineage);
   if (beforePinned && !rippled) followFootage(beforePinned, p, captionLineage);
-  if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type) && !rippled)
+  if (["patch","speed","speedRamp","moveTake","split","remove","removeTrack"].includes(command.type) && !rippled)
     relocateDeletedJoins(p,beforeClips);
   remapReviews(project, p, captionLineage, command.type);
   p.revision++;

@@ -1015,3 +1015,26 @@ import "./project-trash.test";
 import "./undo-steps.test";
 import "./player-layers.test";
 import "./home-index.test";
+
+test("speech compressor measures the same true peaks as its 48 kHz render", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { binary } = await import("../packages/project-core/store");
+  const { speechFilters, loudnessGain } = await import("../apps/desktop/process-audio");
+  const ffmpeg = binary("ffmpeg");
+  const filters = speechFilters({action:"enhance",humHz:0,reductionDb:14}, 96000).join(",");
+  // A short, loud onset against a quieter sustained tone exercises the attack.
+  const source = ["-f","lavfi","-i","aevalsrc='sin(440*2*PI*t)*if(lt(mod(t,0.4),0.004),0.85,0.055)':s=48000:d=2"];
+  const { spawnSync } = await import("node:child_process");
+  function report(args: string[], input?:Buffer) {
+    const p = spawnSync(ffmpeg, ["-nostats",...args,"-f","null","-"], {input,encoding:"utf8"});
+    assert.equal(p.status,0,p.stderr);
+    return JSON.parse(p.stderr.slice(p.stderr.lastIndexOf("{"),p.stderr.lastIndexOf("}")+1));
+  }
+  const meter = "loudnorm=print_format=json";
+  const before = report([...source,"-af",filters+","+meter]);
+  const gain = loudnessGain(+before.input_i,+before.input_tp,-10);
+  const pcm = execFileSync(ffmpeg, ["-v","error",...source,"-af",filters+",volume="+gain.gainDb+"dB","-f","f32le","-"]);
+  assert.equal(pcm.length,96000*4);
+  const after = report(["-f","f32le","-ar","48000","-ac","1","-i","-","-af",meter],pcm);
+  assert.ok(Math.abs(+after.input_tp+1.5)<.05,after.input_tp);
+});

@@ -1,3 +1,6 @@
+import { trackMask } from "./track-mask";
+import { cutTransition } from "../../packages/project-core/cut-transition";
+import { readCube } from "../../packages/project-core/colour-tables";
 import { MediaSlots } from "./media-slots";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
@@ -3438,8 +3441,22 @@ async function dispatch(
         }
         if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
       }
+      if (a.command?.type === "gradeSave" && a.command.cubePath!==undefined) {
+        const file=await approvedFile(await assetRoots(store.root),a.command.cubePath);
+        if (path.extname(file).toLowerCase()!==".cube" || (await fs.stat(file)).size>12000000)
+          throw Error("Choose a .cube file up to 12 MB");
+        const {cubePath,...save}=a.command;
+        a.command={...save,cube:readCube(await fs.readFile(file,"utf8"))};
+      }
+      if (a.command?.type === "trackMask")
+        a.command = await slots.run(()=>trackMask(store,a.revision,a.command));
+      if (a.command?.type === "cutTransition") {
+        const {leftId,rightId,style,duration}=a.command;
+        if(store.project?.revision!==a.revision) throw Error("Refresh before changing a cut");
+        a.command=cutTransition(store.project!,leftId,rightId,style,duration);
+      }
       if (a.command?.type === "gradeMatch")
-        a.command = await matchShots(store, a.revision, a.command);
+        a.command = await slots.run(()=>matchShots(store, a.revision, a.command));
       if (a.command?.type === "zoomAuto" && store.project)
         a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
       const session = store.session!;

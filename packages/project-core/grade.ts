@@ -1,3 +1,4 @@
+import { gradeCode, type Curves } from "./colour-tables";
 import type { Project } from "./index";
 import { customParams } from "./custom-effect";
 
@@ -21,9 +22,9 @@ vec4 effect(vec2 uv) {
 
 export const matchedGradeShader = gradeShader + "\n// Shot match v1";
 
-export type Grade = { id: string; version: 1; name: string; params: Record<string, number> };
+export type Grade = { id: string; version: 1; curves?: Curves; cube?:string; name: string; params: Record<string, number> };
 export type GradeCommand =
-  | { type: "gradeSave"; name: string; params?: Grade["params"]; clipId?: string }
+  | { type: "gradeSave"; name: string; curves?: Curves; cube?:string; params?: Grade["params"]; clipId?: string }
   | { type: "gradeApply"; gradeId: string; clipIds: string[]; strength?: number }
   | { type: "gradeRemove"; gradeId: string; clipIds: string[] };
 
@@ -47,6 +48,7 @@ export function validateGrades(grades?: Grade[]) {
     if (!g || g.version !== 1 || typeof g.id !== "string" || !g.id || typeof g.name !== "string" || !g.name.trim() || g.name.length > 80)
       throw Error("Invalid primary grade");
     parameters(g.params);
+    gradeCode(gradeShader, g.curves, g.cube);
   }
 }
 
@@ -54,14 +56,16 @@ export function editGrade(p: Project, cmd: GradeCommand, uid: () => string) {
   if (cmd.type === "gradeSave") {
     if (typeof cmd.name !== "string" || !cmd.name.trim() || cmd.name.length > 80) throw Error("Name the grade (1–80 characters)");
     if (p.grades?.some(g => g.name === cmd.name.trim())) throw Error("Grade name already exists");
-    let values: unknown = cmd.params;
+    const extra = cmd.curves!==undefined || cmd.cube!==undefined;
+    if (extra && cmd.clipId!==undefined) throw Error("Choose either a source clip or a new curve or LUT");
+    let values: unknown = extra ? cmd.params ?? {} : cmd.params;
     if (cmd.clipId !== undefined) {
       const matching = p.clips.find(c => c.id === cmd.clipId)?.effects?.filter(e => e.code === gradeShader || e.code === matchedGradeShader);
       if (values !== undefined || matching?.length !== 1 || matching[0].keys?.length)
         throw Error("Choose one static primary grade or provide explicit parameters");
       values = matching[0].params;
     }
-    (p.grades ??= []).push({ id: uid(), version: 1, name: cmd.name.trim(), params: parameters(values) });
+    (p.grades ??= []).push({ id: uid(), version: 1, name: cmd.name.trim(), ...(extra ? {curves:structuredClone(cmd.curves),cube:cmd.cube} : {}), params: parameters(values) });
     return;
   }
   const grade = p.grades?.find(g => g.id === cmd.gradeId && g.version === 1);
@@ -81,7 +85,7 @@ export function editGrade(p: Project, cmd: GradeCommand, uid: () => string) {
     } else {
       const params = parameters(grade.params);
       if (cmd.strength !== undefined) params.strength = parameters({strength:cmd.strength}).strength;
-      (c.effects ??= []).push({id: uid(), gradeId: grade.id, type:"custom", code:gradeShader,
+      (c.effects ??= []).push({id: uid(), gradeId: grade.id, type:"custom", code:gradeCode(gradeShader,grade.curves,grade.cube),
         from:0, to:Math.max(a.duration, c.in + Math.round(c.duration * (c.speed ?? 1))), params});
     }
   }

@@ -182,8 +182,9 @@ const BASE_TOOLS = [
     },
     {
       name: "editor_process_audio",
-      description: "Process a full project source locally. Send {action:denoise|separate|normalize,assetId,revision}. Optional targetLufs -30..-10 on voice (normalize defaults to -16), limited by -1.5 dBTP. Denoise reduces steady hiss (reductionDb 1..30, default 14), optionally humHz 50,60,100,120. Separate needs configured offline Demucs and returns voice and music. Poll {action:status,jobId:id} or cancel by id. On ready read the new revision and editor_edit {type:audioApply,clipIds,voiceId}. This links the voice, mutes originals and preserves timing. Check sound and sync.",
-      inputSchema: schema({ action: {enum:["denoise","separate","normalize","status","cancel"]}, assetId:string, revision:number,
+      description: "Process a full project source locally. Send {action:denoise|separate|normalize|enhance|deecho,assetId,revision}. Optional targetLufs -30..-10 on voice (normalize defaults to -16), limited by -1.5 dBTP. Enhance combines denoise, speech EQ, compression and leveling. Deecho suppresses one strong delayed repeat (auto or echo:{delayMs,gain}). Denoise reduces steady hiss (reductionDb 1..30, default 14), optionally humHz 50,60,100,120. Separate needs configured offline Demucs and returns voice and music. Poll {action:status,jobId:id} or cancel by id. On ready read the new revision and editor_edit {type:audioApply,clipIds,voiceId}. This links the voice, mutes originals and preserves timing. Check sound and sync.",
+      inputSchema: schema({ action: {enum:["denoise","separate","normalize","enhance","deecho","status","cancel"]}, assetId:string, revision:number,
+        echo:schema({delayMs:number,gain:number},["delayMs","gain"]),
         targetLufs:{type:"number",minimum:-30,maximum:-10},reductionDb:{type:"number",minimum:1,maximum:30},
         humHz:{enum:[0,50,60,100,120]}, jobId:string },["action"]),
     },

@@ -100,3 +100,14 @@ export function refineMatte(alpha: Uint8Array, rgb: Uint8Array, w: number, h: nu
     }
   }
 }
+
+/** Damp small changes in the matte on still pixels only. Run in output order. */
+export function stabilizeMatte(rgba:Uint8Array,previous:Uint8Array) {
+  if(previous.length!==rgba.length) return;
+  for(let i=3;i<rgba.length;i+=4) {
+    const delta=Math.abs(rgba[i]-previous[i]);
+    if(delta<2||delta>72) continue;
+    const change=Math.max(Math.abs(rgba[i-1]-previous[i-1]),Math.abs(rgba[i-2]-previous[i-2]),Math.abs(rgba[i-3]-previous[i-3]));
+    if(change<12) rgba[i]=Math.round(rgba[i]+(previous[i]-rgba[i])*.6*(1-change/12));
+  }
+}
