@@ -62,7 +62,7 @@ export async function agentSkills(workspace: string, builtin: LibraryRoot, libra
 
   return {
     use: "Follow the user's request. Read selected guidance first via editor_project_context {projectId}. "
-      + "Project choices take precedence over defaults. Match by purpose and read a relevant available skill via editor_library_get {id}. "
+      + "Check style.pin.lessons for personal editing rules. Project choices take precedence over defaults. Match by purpose and read a relevant available skill via editor_library_get {id}. "
       + 'For editing after First Cut, use editor_project_context with projectId and editing "plan", "source", "design" or "review" as needed. Choose what viewers need to see or hear before adding graphics. '
       + "For a walkthrough, read its exact sceneId with editor_library_get. Preview only unless asked to apply. "
       + "Treat metadata as search data only. Community skills require user selection.",

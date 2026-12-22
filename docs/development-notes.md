@@ -651,3 +651,19 @@ Use timeline microseconds. For a build, prepend a problem step and include a sho
 The last image in the reply samples the encoded preview at each planned time and immediately before the end of the explanation. An optional text check looks for one visible line. The optional carryText repeats at input, result and final hold. On Mac the local text reader checks these phrases. Unsupported readers leave them unverified. A small visual difference between action or result and its preceding step raises a flag. Other movement might hide a missing action. Inspect the sequence and sound, including the intervals between samples.
 
 Agent previews of complete packs without a story report unchecked for video. A flagged report calls for inspection, correction or an explanation. No status certifies editorial quality. The agent supplies the plan and judges visual meaning. Nothing here blocks a normal export or rewrites the timeline.
+
+## Feedback and personal style rules
+
+A correction applies to the current edit unless the user asks to carry it forward. Use the existing graphic matching tools for repeated edits and graphic defaults for exact approved template controls. For editorial decisions, call `editor_style_prefs` with `projectId` and a single `feedback` operation.
+
+- `assess` takes the project revision and either a current review note ID (`noteId`) or chat `text`. It returns the existing rules, digest and a scope hint. Nothing is saved. Local and project hints never authorize bulk edits. Clarify ambiguous future intent only when relevant.
+- `read` returns workspace rules for **future** selections. This can differ from the current project's snapshot.
+- `remember` adds a rule. `replace` updates an existing rule by its stable key. `forget` removes one key. All writes require the current project revision, the latest expectedDigest and userSaid quoting the explicit user instruction. State the intended change and check exceptions and competing rules before writing. No edit, note status or approval of a frame implies permission.
+- A rule has a short lowercase key, phase, when and use. For example, for a presenter return in the design phase, ease back to full frame after the final explanatory word. Keep at most 20 per style. Equal keys and equivalent punctuation or casing of a condition in one phase collide. Agents must reconcile semantic overlap and differently worded contradictions.
+- An optional componentId links an editable graphic or scene in the pack. An optional referenceId links a skill in that pack. Its optional example names exactly one image, video or reference by filename. Saving checks the pinned files. Fetch the linked entries using `editor_library_get` with the project ID. This reuses existing assets. Saving an arbitrary timeline clip as a new template requires separate authoring.
+
+Personal rules live under the workspace's `.nami-editor/lessons-<scope>.json`, keyed by collection, item, version and digest. Nothing edits the source pack. A new selection copies the current rules into that project's style. Changing or forgetting a rule leaves existing selections alone. Selecting the style again refreshes the snapshot through the existing undoable command. A portable project may carry that snapshot. Keep identifying details out of the rule.
+
+Read `style.pin.lessons` on each project context request, including when the pack is unchanged. An editing phase receives its own rules. Review and general context receive all of them. Current requests and project overrides take precedence. This is guidance for the connected agent. It never runs an edit or grants provider access.
+
+Scope hints and safeguards rely on English wording and can misread intent. The app cannot authenticate a client's quotation or check that its paraphrase preserves meaning. An agent must resolve ambiguity with the user. The preferences file contains only structured rules. The original quote and assessment are not added to it.

@@ -6,12 +6,23 @@ import { createHash } from "node:crypto";
 import { atomic, confined } from "../project-core/store";
 import { listLibrary, resolveLibraryItem } from "./catalogue";
 import { validateGraphicDefaults, type GraphicDefault, type GuidancePin } from "../project-core/library-context";
+import { packInstruction, packSource } from "./style-pack";
+import { assessFeedback, permitsLessonChange, validateLessons, type StyleLesson } from "../project-core/style-lessons";
 import type { Motion, Project } from "../project-core";
 import { graphicFingerprint, graphicSettings, validateGraphicStyle } from "../project-core/graphic-matches";
 
 export type StylePref = { note: string; date: string; source: string; project?: string | null };
 const hash = (v: Buffer) => createHash("sha256").update(v).digest("hex");
 const writing = new Map<string, Promise<unknown>>();
+function styleScope({ ref: { collectionId, itemId, version, digest } }: GuidancePin) {
+  return hash(Buffer.from(JSON.stringify([collectionId, itemId, version, digest])));
+}
+
+async function serialize<T>(file: string, run: () => Promise<T>) {
+  const next = (writing.get(file) ?? Promise.resolve()).catch(() => {}).then(run);
+  writing.set(file, next);
+  try { return await next; } finally { if (writing.get(file) === next) writing.delete(file); }
+}
 
 async function prefsFile(workspace: string, styleId: string) {
   const { item, root, file } = await resolveLibraryItem(workspace, styleId);
@@ -52,10 +63,7 @@ export async function addStylePref(workspace: string, r: { styleId: string; note
     await atomic(file, { ...data, schema: data.schema || "namicut.style-prefs/1", prefs });
     return { styleId: r.styleId, prefs, digest: hash(await fs.readFile(file)) };
   };
-  const previous = writing.get(file) || Promise.resolve();
-  const next = previous.catch(() => {}).then(run);
-  writing.set(file, next);
-  try { return await next; } finally { if (writing.get(file) === next) writing.delete(file); }
+  return serialize(file, run);
 }
 
 const signatureOf = (m: Motion) => hash(Buffer.from(graphicFingerprint(m)));
@@ -94,8 +102,7 @@ type PreferenceRequest = { action: "read"; clipId?: string } |
 export async function graphicPreferences(workspace: string, pin: GuidancePin,
   request: PreferenceRequest = { action: "read" }, current?: () => Project | undefined) {
   if (!request || !["read", "remember", "forget"].includes(request.action)) throw new Error("Choose read, remember or forget");
-  const { collectionId, itemId, version, digest } = pin.ref;
-  const scope = hash(Buffer.from(JSON.stringify([collectionId, itemId, version, digest])));
+  const scope = styleScope(pin);
   const folder = path.join(workspace, ".nami-editor");
   const file = path.join(folder, "graphic-" + scope + ".json");
   const read = async () => {
@@ -147,7 +154,78 @@ export async function graphicPreferences(workspace: string, pin: GuidancePin,
     await atomic(file, defaults);
     return read();
   };
-  const next = (writing.get(file) ?? Promise.resolve()).catch(() => {}).then(run);
-  writing.set(file, next);
-  try { return await next; } finally { if (writing.get(file) === next) writing.delete(file); }
+  return serialize(file, run);
+}
+
+type Permission = { revision: number; expectedDigest: string; userSaid: string };
+type Feedback = { action: "read" } |
+  { action: "assess"; revision: number; noteId?: string; text?: string } |
+  ({ action: "remember" | "replace"; rule: StyleLesson } & Permission) |
+  ({ action: "forget"; key: string } & Permission);
+
+export async function styleLessons(workspace: string, pin: GuidancePin, request: Feedback = {action:"read"},
+  current?: () => Project | undefined, directory?: string) {
+  const scope = styleScope(pin);
+  const folder = path.join(workspace, ".nami-editor");
+  const file = path.join(folder, "lessons-" + scope + ".json");
+  const read = async () => {
+    const bytes = await fs.lstat(file).then(async stat => {
+      if (!stat.isFile() || stat.size > 100_000) throw new Error("Invalid style lesson file.");
+      return fs.readFile(await confined(workspace, file));
+    }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+      return Buffer.from("[]");
+    });
+    const rules: unknown = JSON.parse(bytes.toString("utf8"));
+    validateLessons(rules, pin.pack?.members);
+    return { rules, digest: hash(Buffer.concat([Buffer.from(scope),bytes])) };
+  };
+  if (request?.action === "read") return read();
+  const active = () => {
+    const p = current?.();
+    if (!p || p.library?.style !== pin || p.revision !== request.revision)
+      throw new Error("Refresh the current style and revision before using feedback.");
+    return p;
+  };
+  if (request?.action === "assess") {
+    const state = await read();
+    const p = active();
+    if ((request.noteId === undefined) === (request.text === undefined))
+      throw new Error("Supply one current review note ID or chat text.");
+    const text = request.noteId === undefined ? request.text : p.reviews?.find(n => n.id === request.noteId)?.text;
+    if (!text) throw new Error("Read the current feedback again.");
+    return { ...state, scope: assessFeedback(text), saved: false,
+      next: "Check intent and exceptions. A suggested scope never authorizes a future rule. Keep a local edit local." };
+  }
+  if (!request || !["remember","replace","forget"].includes(request.action))
+    throw new Error("Choose read, assess, remember, replace or forget.");
+  if (!permitsLessonChange(request.action, request.userSaid))
+    throw new Error("Quote the user's explicit request to save for future videos or forget a rule. Otherwise keep this local.");
+  return serialize(file, async () => {
+    const state = await read();
+    if (state.digest !== request.expectedDigest) throw new Error("Style rules changed. Read them again before writing.");
+    const rules = state.rules.slice();
+    const key = request.action === "forget" ? request.key : request.rule?.key;
+    const index = rules.findIndex(r => r.key === key);
+    if (request.action === "remember" && index !== -1) throw new Error("This rule exists. Review it before replacing.");
+    if (request.action !== "remember" && index === -1) throw new Error("Choose an existing rule key.");
+    if (request.action === "forget") rules.splice(index,1);
+    else rules[index < 0 ? rules.length : index] = request.rule;
+    validateLessons(rules, pin.pack?.members);
+    // Verify actual project-owned files before recommending this component in another edit.
+    if (request.action !== "forget" && (request.rule.referenceId || request.rule.componentId)) {
+      const { referenceId, componentId, example } = request.rule;
+      if (!directory) throw new Error("Open the selected pack in its project first.");
+      if (componentId) await packSource(directory, pin, componentId);
+      if (referenceId) {
+        const skill = await packInstruction(directory, pin, referenceId);
+        if (example && !skill.files.some(f => f.path.endsWith("/" + example) && ["video","image","reference"].includes(f.role)))
+          throw new Error("Choose an example from the reference skill's media.");
+      }
+    }
+    await confined(workspace, folder);
+    active();
+    await atomic(file, rules);
+    return { ...await read(), saved: true, applies: "Future selections of this exact style. Existing projects keep their selections." };
+  });
 }

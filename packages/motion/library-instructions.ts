@@ -29,11 +29,14 @@ export async function readProjectContext(project:Project,projectRoot:string) {
 
 // Project and renderer keep the full pin. Agents receive one material list and
 // can reuse an unchanged guide across phases without losing current overrides.
-export function agentContext(context: Awaited<ReturnType<typeof readProjectContext>>, knownPackDigest?: string) {
+export function agentContext(context: Awaited<ReturnType<typeof readProjectContext>>, knownPackDigest?: string, phase?: string) {
   const { style, pack, ...current } = context;
-  if (!style || !pack) return context;
+  if (!style) return context;
+  // The pack digest only identifies the source files. Personal choices can differ even on a cache hit.
+  const lessons = style.pin.lessons?.filter(r => !phase || phase === "review" || r.phase === phase);
+  if (!pack) return lessons ? { ...context, style: { ...style, pin: { ...style.pin, lessons } } } : context;
   const { ref, name, path, graphicDefaults, provenance } = style.pin;
-  const pin = { ref, name, path, graphicDefaults, provenance };
+  const pin = { ref, name, path, graphicDefaults, provenance, ...(lessons?.length ? { lessons } : {}) };
   const unchanged = knownPackDigest === ref.digest;
   return {
     ...current,

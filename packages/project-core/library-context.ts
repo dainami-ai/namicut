@@ -1,3 +1,5 @@
+import { validateLessons, type StyleLesson } from "./style-lessons";
+
 /** Project-owned library context. Source connections are never needed to read a pin. */
 export type Requirement = {
   id: string; kind: "file" | "font" | "runtime" | "external" | "capability" | "other";
@@ -13,6 +15,7 @@ export type GuidancePin = {
   pack?: { entry: string; members: PackMember[] };
   /** Local choices at selection time, separate from the immutable pack files. */
   graphicDefaults?: GraphicDefault[];
+  lessons?: StyleLesson[];
   provenance?: {author?:string;source?:string;license?:string};
   ref: { collectionId: string; itemId: string; version: string; digest: string };
   name: string; path: string; guide: string; manifestHash: string;
@@ -61,6 +64,7 @@ function validatePin(p: GuidancePin) {
     }
     if (!members.some(m => m.id === p.pack!.entry && m.kind === "instruction")) throw new Error("Missing pack entry instruction");
   }
+  if (p.lessons !== undefined) validateLessons(p.lessons, p.pack?.members);
   validateRequirements(p.requirements);
 }
 export function validateLibraryContext(value: LibraryContext | undefined) {

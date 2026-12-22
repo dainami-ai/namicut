@@ -9,7 +9,7 @@ import { grantInstructionDestination, planInstructionSave, saveInstruction, type
 import { draftPack, readPrivatePack } from "../../packages/motion/private-pack";
 import { applyWalkthrough, prepareWalkthrough } from "../../packages/motion/walkthrough";
 import { checkGraphic, describeGraphic, graphicParameters, loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
-import { addStylePref, graphicPreferences, readStylePrefs, styleIdForPin, withGraphicDefaults } from "../../packages/motion/style-prefs";
+import { addStylePref, graphicPreferences, styleLessons, readStylePrefs, styleIdForPin, withGraphicDefaults } from "../../packages/motion/style-prefs";
 import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
@@ -3612,7 +3612,7 @@ async function dispatch(
       const editing = a.editing === undefined ? {} : {
         editing: await editingGuidance(store.root, defaultSkills, project.library, a.editing),
       };
-      return { ...(agent ? agentContext(context, a.knownPackDigest) : context), ...editing, ...(storyPlan ? { storyPlan } : {}), media: await materials.summary(store).catch(() => undefined) };
+      return { ...(agent ? agentContext(context, a.knownPackDigest, a.editing) : context), ...editing, ...(storyPlan ? { storyPlan } : {}), media: await materials.summary(store).catch(() => undefined) };
     }
     case "selectGuidance": {
       ensureIdle(store,agent);
@@ -3646,8 +3646,11 @@ async function dispatch(
       const project=store.project;
       if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
       if(!project.library?.style)throw new Error("This video has no style selected");
+      if ([a.feedback, a.graphics, a.add].filter(v => v !== undefined).length > 1)
+        throw new Error("Use one preference operation at a time.");
+      if (a.feedback !== undefined)
+        return styleLessons(store.root, project.library.style, a.feedback, () => store.project ?? undefined, store.directory);
       if (a.graphics !== undefined) {
-        if (a.add !== undefined) throw new Error("Save a note separately from graphic defaults");
         return graphicPreferences(store.root, project.library.style, a.graphics, () => store.project ?? undefined);
       }
       const styleId=await styleIdForPin(store.root,project.library.style);

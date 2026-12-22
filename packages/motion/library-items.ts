@@ -3,7 +3,7 @@ import path from "node:path";
 import { parseHTML } from "linkedom";
 import { createHash } from "node:crypto";
 import { atomic, confined } from "../project-core/store";
-import { graphicPreferences, withGraphicDefaults } from "./style-prefs";
+import { graphicPreferences, styleLessons, withGraphicDefaults } from "./style-prefs";
 import { graphicSettings } from "../project-core/graphic-matches";
 import { validateVariables } from "./source-package";
 import { graphicControls, needsGraphicFit } from "./graphic-controls";
@@ -180,8 +180,10 @@ export async function pinLibraryStyle(workspace: string, id: string, projectRoot
   // Reusing a walkthrough in the same project keeps its snapshot, even after a preference changes.
   if (existing && existing.ref.collectionId === pin.ref.collectionId && existing.ref.itemId === pin.ref.itemId &&
       existing.ref.version === pin.ref.version && existing.ref.digest === pin.ref.digest) return existing;
-  const { defaults } = await graphicPreferences(workspace, pin);
-  return defaults.length ? { ...pin, graphicDefaults: defaults } : pin;
+  const [{ defaults }, { rules }] = await Promise.all([graphicPreferences(workspace, pin), styleLessons(workspace, pin)]);
+  if (defaults.length) pin.graphicDefaults = defaults;
+  if (rules.length) pin.lessons = rules;
+  return pin;
 }
 export async function pinGuidance(style: Pick<Awaited<ReturnType<typeof readLibraryStyle>>,"item"|"guide"|"text"|"files"> & {requirements?:Requirement[];pack?:GuidancePin["pack"]},projectRoot:string):Promise<GuidancePin> {
   const files=style.files.map(({source,...f})=>f);

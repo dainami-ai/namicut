@@ -15,6 +15,7 @@ import "./first-cut.test";
 import "./agent-skills.test";
 import "./graphic-discovery.test";
 import "./graphic-matches.test";
+import "./style-lessons.test";
 import "./private-pack.test";
 import "./story-check.test";
 import "./import-placement.test";

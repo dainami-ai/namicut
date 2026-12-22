@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { graphicPreferences } from "../packages/motion/style-prefs";
+import { graphicPreferences, styleLessons } from "../packages/motion/style-prefs";
 import { ProjectStore } from "../packages/project-core/store";
 import { ticks, type Command } from "../packages/project-core";
 import { loadSourcePackage } from "../packages/motion/source-package";
@@ -237,6 +237,16 @@ test("private walkthrough draft, second recording, selective update and offline 
   const reopened = store.snapshot()!;
   assert.deepEqual(reopened.library!.instructions, previous.library!.instructions);
   assert.deepEqual(reopened.library!.style, nightPin);
+  // A new selection of the same pack inherits the rule. Older snapshots and the source stay unchanged.
+  const lesson = { key:"comparison", phase:"plan" as const, when:"Comparing photo sizes", use:"Hold both sizes.",
+    componentId:scene.id, referenceId:"private:film:detail", example:"reference.mp4" };
+  const prefs = { action:"remember" as const, userSaid:"Use this for future videos", revision:reopened.revision,
+    expectedDigest:(await styleLessons(workspace,nightPin)).digest, rule:lesson };
+  const savedRule = await styleLessons(workspace,reopened.library!.style!,prefs,()=>reopened,store.directory);
+  const later = await pinLibraryStyle(workspace,id,store.directory,{expectedDigest:nightPreview.digest});
+  assert.deepEqual(later.lessons,[lesson]);
+  assert.equal(later.ref.digest,nightPin.ref.digest);
+  assert(!nightPin.lessons && !reopened.library!.style!.lessons);
   const oldPath = path.join(packs, scene.id.split(":")[1], "scene.json");
   const legacy = JSON.parse(await fs.readFile(oldPath, "utf8"));
   delete legacy.rules;
@@ -249,6 +259,10 @@ test("private walkthrough draft, second recording, selective update and offline 
   const context = await readProjectContext(store.project!, store.directory);
   assert.equal(context.style!.text, "Night look");
   assert.equal(context.pack!.direction.text, "Choose one sequence.");
+  const laterContext = await readProjectContext({...reopened,library:{style:later}},store.directory);
+  for (const phase of ["plan","review",undefined])
+    assert.deepEqual(agentContext(laterContext,nightPin.ref.digest,phase).style!.pin.lessons,[lesson]);
+  assert(!agentContext(laterContext,nightPin.ref.digest,"source").style!.pin.lessons);
   const followup = agentContext(context, nightPin.ref.digest);
   assert.doesNotMatch(JSON.stringify(followup), /Choose one sequence|Night look/);
   assert.deepEqual(followup.instructions,context.instructions);
@@ -271,6 +285,8 @@ test("private walkthrough draft, second recording, selective update and offline 
   assert.deepEqual(offline.project.library,reopened.library);
   await fs.writeFile(path.join(store.directory,video.path),"example bytex");
   await assert.rejects(packInstruction(store.directory,nightPin,"private:film:detail"), /changed/);
+  await assert.rejects(styleLessons(workspace,reopened.library!.style!,
+    {...prefs,action:"replace",expectedDigest:savedRule.digest},()=>reopened,store.directory), /changed/);
   assert.equal((await readProjectContext(reopened,store.directory)).pack!.direction.text, "Choose one sequence.");
   assert.equal((await readProjectContext(previous,store.directory)).style!.text, request.spec.look);
   assert.equal(context.instructions[0].text, request.spec.workflow);

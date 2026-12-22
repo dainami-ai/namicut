@@ -145,7 +145,8 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
     effect: { type: pack.effect.type, params: pack.effect.params, from: sourceAt(result.start), to: sourceAt(result.end) } };
   const prefix = info.id.slice(0, info.id.lastIndexOf(":") + 1);
   const style = linked ? selected! : await pinLibraryStyle(workspace, prefix + "look", destination, { existing: selected, standaloneScene: true });
-  const summary = { ...(style.graphicDefaults ? { graphicDefaults: style.graphicDefaults } : {}), intent: binding.intent ?? "preview", evidence: binding.evidence, sceneId: info.id, version: info.version, clipId: clip.id, placements, effect,
+  const summary = { ...(style.lessons ? { lessons: style.lessons } : {}),
+    ...(style.graphicDefaults ? { graphicDefaults: style.graphicDefaults } : {}), intent: binding.intent ?? "preview", evidence: binding.evidence, sceneId: info.id, version: info.version, clipId: clip.id, placements, effect,
     ...(linked ? { style: style.name, preservesGuidance: true } :
       { replacesStyle: selected?.name, style: info.name, skill: info.name + " walkthrough" }) };
   const review = binding.intent === "apply" ? createHmac("sha256", reviewKey)
