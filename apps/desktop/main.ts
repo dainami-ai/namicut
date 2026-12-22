@@ -2,6 +2,8 @@ import { trackMask } from "./track-mask";
 import { cutTransition } from "../../packages/project-core/cut-transition";
 import { readCube } from "../../packages/project-core/colour-tables";
 import { MediaSlots } from "./media-slots";
+import {reference} from "./reference";
+import {copyGrade} from "../../packages/project-core/grade";
 import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
@@ -3269,6 +3271,12 @@ async function dispatch(
       await materials.swapped(store,replacements.map(r=>({from:r.from,to:r.asset.id}))).catch(e=>console.warn("[materials] swap",e));
       return state(store);
     }
+    case "reference": {
+      ensureIdle(store,agent);
+      const id=store.project?.id;
+      if(!id)throw Error("Open a project first");
+      return slots.run(()=>reference(store,id,a));
+    }
     case "visualCheck": {
       ensureIdle(store,agent);
       const projectId=store.project?.id;
@@ -3493,6 +3501,14 @@ async function dispatch(
           a.command.media=next.media || [];
         }
         if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
+      }
+      if(a.command?.type==="gradeCopy"){
+        const key=a.command.sourceProjectId;
+        if(typeof key!=="string"||!key||key===context.projectId)throw Error("Choose a different source project in this workspace");
+        const source=(await store.load(key)).project;
+        if(!source||source.id!==key||context.projectId!==store.project?.id||store.project?.revision!==a.revision)
+          throw Error("Refresh both projects before copying this grade");
+        a.command=copyGrade(source,a.command);
       }
       if (a.command?.type === "gradeSave" && a.command.cubePath!==undefined) {
         const file=await approvedFile(await assetRoots(store.root),a.command.cubePath);

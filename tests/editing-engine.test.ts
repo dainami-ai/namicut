@@ -367,3 +367,89 @@ test("small tracking jitter is smoothed without delaying the first or final key 
   assert.deepEqual(cleaned.map(k=>k.params.cx),[.1,.13,.14,.5,.54]);
   assert.deepEqual(cleaned.map(k=>k.at),path.map(k=>k.at));
 });
+
+import {W,H,HZ,analysePicture,analyseRhythm,compareReference} from "../packages/project-core/reference";
+import {copyGrade} from "../packages/project-core/grade";
+import {reference} from "../apps/desktop/reference";
+
+test("reference identifies cuts, motion and representative times without inventing pacing for stills",()=>{
+  const size=W*H*3;
+  const frames=new Uint8Array(size*24);
+  frames.fill(218,size*8,size*16);
+  const p=analysePicture(frames,500000,3500000);
+  assert.deepEqual(p.cutTimes,[1500000,2500000]);
+  assert.equal(p.medianShotUs,1000000);
+  assert.equal(p.shots.length,3);
+  for(const shot of p.shots)assert.ok(shot.inspect>=shot.start&&shot.inspect<shot.end);
+  const still=analysePicture(frames.subarray(0,size),0,0,true);
+  assert.equal(still.medianShotUs,null);
+  assert.deepEqual(still.palette,Array(5).fill("#000000"));
+  assert.throws(()=>analysePicture(frames.subarray(1),0,10));
+  const slide=new Uint8Array(size*4);
+  for(let k=0;k<4;k++)for(let j=0;j<H*W;j++){
+    const x=j%W-k*2,y=Math.floor(j/W);
+    const v=Math.floor(125+46*Math.sin(.37*x+.21*y)+42*Math.sin(.8*x-.5*y));
+    slide.fill(v,k*size+3*j,k*size+3*j+3);
+  }
+  assert.equal(analysePicture(slide,0,500000).shots[0].motion,"right");
+});
+
+test("rhythm estimates a recurring pulse, keeps offsets and does not guess from silence",()=>{
+  const audio=new Int16Array(HZ*5);
+  assert.equal(analyseRhythm(audio,0)?.pulseBpm,null);
+  assert.equal(analyseRhythm(new Int16Array(3),0),null);
+  for(let i=HZ/4;i<audio.length;i+=HZ/2)audio.fill(24000,i,i+120);
+  const result=analyseRhythm(audio,2000000)!;
+  assert.equal(result.pulseBpm,120);
+  assert.equal(result.onsets[0],2250000);
+  assert.equal(result.onsets.length,10);
+});
+
+test("candidate minus reference, bounded creative curves and neutral self-comparison",()=>{
+  const still=(value:number)=>({picture:analysePicture(new Uint8Array(W*H*3).fill(value),0,0,true),start:0,end:0,still:true,audio:null});
+  const d=compareReference(still(40),still(175));
+  assert.equal(d.median,135);
+  assert.equal(d.shotUs,null);
+  assert.ok(d.hints?.length);
+  assert.deepEqual(compareReference(still(40),still(40)).hints,[]);
+  for(const pts of Object.values(d.suggestedCurves!)){
+    for(const [x,y] of pts)assert.ok(Math.abs(x-y)<.12);
+  }
+  const saved=edit(fixture(),{type:"gradeSave",name:"Test",curves:d.suggestedCurves});
+  validate(edit(saved,{type:"gradeApply",gradeId:saved.grades![0].id,clipIds:["a"]}));
+  assert.throws(()=>compareReference(still(40),{...still(40),picture:null}));
+});
+
+test("direction is portable data, source revision pinned, destination independent",async()=>{
+  const source=edit(fixture(),{type:"gradeSave",direction:"  Hold on breath.  ",name:"Warm",params:{temperature:.3}});
+  const g=source.grades![0],req={sourceRevision:source.revision,gradeId:g.id};
+  const response=await reference({project:source} as ProjectStore,source.id,{revision:source.revision,saved:true});
+  assert.equal(response.looks![0].direction,"Hold on breath.");
+  assert.equal(response.looks![0].copy.sourceProjectId,source.id);
+  const dest=fixture();
+  const copied=edit(dest,copyGrade(source,req));
+  assert.notEqual(copied.grades![0].id,g.id);
+  assert.deepEqual(copied.clips,dest.clips);
+  copied.grades![0].params.temperature=.1;
+  assert.equal(g.params.temperature,.3);
+  assert.throws(()=>edit(copied,copyGrade(source,req)),/exists/);
+  assert.throws(()=>copyGrade(source,{...req,sourceRevision:0}),/updated/);
+  assert.throws(()=>copyGrade(source,{...req,gradeId:"bogus"}),/not found/);
+  assert.throws(()=>edit(dest,{type:"gradeSave",name:"X",direction:"x".repeat(2001)}));
+  const notes=edit(dest,{type:"gradeSave",name:"X",direction:"Let the subject set the pace."});
+  validate(JSON.parse(JSON.stringify(notes)));
+  await assert.rejects(reference({project:source} as ProjectStore,source.id,{revision:0,saved:true}),/Refresh/);
+  await assert.rejects(reference({project:source} as ProjectStore,source.id,{revision:source.revision,assetId:"outside"}),/imported/);
+});
+
+test("cadence aligns relative windows, penalizes extra cuts, and patch errors explain the payload",()=>{
+  const rgb=new Uint8Array(W*H*3*16);
+  const video=(start:number)=>({start,end:start+2e6,still:false,audio:null,picture:analysePicture(rgb,start,start+2e6)});
+  rgb.fill(255,W*H*3*8);
+  const ref=video(5e6);
+  rgb.fill(255,0,W*H*3*4);
+  const candidate=video(0);
+  assert.deepEqual(compareReference(ref,candidate).cadence,{withinOneSample:1,missing:0,extra:1,medianOffsetUs:0});
+  assert.equal(compareReference(candidate,ref).cadence?.missing,1);
+  assert.throws(()=>edit(fixture(),{type:"patch",id:"a"} as Command),/value object/);
+});

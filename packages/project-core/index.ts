@@ -2287,6 +2287,7 @@ export function apply(
       break;
     }
     case "patch": {
+      assert(command.value && typeof command.value==="object" && !Array.isArray(command.value), "Use patch with a clip id and a value object, for example {type: \"patch\", id, value: {duration: 1000000}}");
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");
       const allowed = [

@@ -199,6 +199,11 @@ const BASE_TOOLS = [
       inputSchema: schema({action:{enum:["start","status"]},assetIds:{type:"array",items:string,minItems:1,maxItems:24},revision:number},["action"]),
     },
     {
+      name: "editor_reference",
+      description: "Read local creative references. Inspect imported image, video or audio assetId or current exportId. Compare against compareAssetId or exportId. Source microseconds, first 15 seconds by default, maximum 60. Omit times for images. Or saved:true for reusable directions. See creative-direction guide.",
+      inputSchema: schema({revision:number,assetId:string,compareAssetId:string,exportId:string,start:number,end:number,compareStart:number,compareEnd:number,saved:{type:"boolean"}},["revision"]),
+    },
+    {
       name: "editor_visual_check",
       description: "Read-only. Supply revision and clipIds (1–8) for original SDR shot brightness, clipping, noise, colour, suggested fill crop and correction. Optional referenceAssetId (image or video), strength and protection 0–1. Or supply revision and exportId to compare a registered video with composed previews at 1–6 export-relative times in microseconds. Sampling cannot certify the entire video.",
       inputSchema: schema({revision:number,clipIds:{type:"array",items:string,minItems:1,maxItems:8},referenceAssetId:string,strength:number,protection:number,exportId:string,times:{type:"array",items:number,minItems:1,maxItems:6}},["revision"]),
@@ -223,6 +228,7 @@ const BASE_TOOLS = [
 export const TOOL_METHODS: Record<string, string> = {
   editor_guide: "guide",
   editor_transcribe: "agentTranscription",
+  editor_reference: "reference",
   editor_visual_check: "visualCheck",
   editor_process_audio: "processAudio",
   editor_discover: "discover",
@@ -287,7 +293,7 @@ export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
-  "agentTranscription", "processAudio", "visualCheck", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
+  "agentTranscription", "processAudio", "reference", "visualCheck", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
   "agentPreview",
 ]);
 /** Operations that change a project. Many agents may run these on one project at once; each returns changeId. */

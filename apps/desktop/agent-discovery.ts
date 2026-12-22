@@ -9,7 +9,7 @@ import type { Pointer } from "./pointer";
 const validator = new AjvJsonSchemaValidator();
 // Validate against the advertised schema at the desktop boundary, including
 // requests from older connectors. Leave other legacy dispatchers unchanged.
-const checks = new Map(["editor_discover", "editor_guide", "editor_transcript_range", "editor_first_cut", "editor_frame", "editor_preview"]
+const checks = new Map(["editor_discover", "editor_guide", "editor_transcript_range", "editor_first_cut", "editor_frame", "editor_preview", "editor_reference"]
   .map(name => [name, validator.getValidator(describeTool(name).inputSchema)]));
 export function validateRequest(name: string, args: any) {
   const invalid = (message: string) => { throw new ToolFailure("invalid_input", message); };

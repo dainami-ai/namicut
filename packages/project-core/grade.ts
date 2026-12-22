@@ -23,9 +23,9 @@ vec4 effect(vec2 uv) {
 
 export const matchedGradeShader = gradeShader + "\n// Shot match v1";
 
-export type Grade = { id: string; version: 1; portrait?:boolean; curves?: Curves; cube?:string; name: string; params: Record<string, number> };
+export type Grade = { id: string; version: 1; direction?:string; portrait?:boolean; curves?: Curves; cube?:string; name: string; params: Record<string, number> };
 export type GradeCommand =
-  | { type: "gradeSave"; name: string; curves?: Curves; cube?:string; params?: Grade["params"]; clipId?: string }
+  | { type: "gradeSave"; direction?:string; portrait?:true; name: string; curves?: Curves; cube?:string; params?: Grade["params"]; clipId?: string }
   | { type: "gradeApply"; gradeId: string; clipIds: string[]; strength?: number }
   | { type: "gradeRemove"; gradeId: string; clipIds: string[] };
 
@@ -42,6 +42,22 @@ function parameters(input: unknown, portrait=false) {
   return params;
 }
 
+function direction(text:unknown){
+  if(text===undefined)return;
+  if(typeof text!=="string"||!text.trim()||text.length>2000)throw Error("Describe the creative direction in 1–2000 characters");
+  return text.trim();
+}
+
+// Only declarative, validated fields travel. Never copy clips, scripts or paths.
+export function copyGrade(source:Project,cmd:{sourceRevision:number;gradeId:string;name?:string}):GradeCommand{
+  if(source.revision!==cmd.sourceRevision)throw Error("Read the updated source grades first");
+  const g=source.grades?.find(g=>g.id===cmd.gradeId);
+  if(!g)throw Error("Saved grade not found");
+  validateGrades([g]);
+  return {type:"gradeSave",name:cmd.name??g.name,direction:g.direction,params:structuredClone(g.params),
+    curves:structuredClone(g.curves),cube:g.cube,...(g.portrait?{portrait:true}:{})};
+}
+
 export function validateGrades(grades?: Grade[]) {
   if (grades === undefined) return;
   if (!Array.isArray(grades) || new Set(grades.map(g => g?.id)).size !== grades.length) throw Error("Invalid grades");
@@ -49,6 +65,7 @@ export function validateGrades(grades?: Grade[]) {
     if (!g || g.version !== 1 || typeof g.id !== "string" || !g.id || typeof g.name !== "string" || !g.name.trim() || g.name.length > 80)
       throw Error("Invalid primary grade");
     if(g.portrait!==undefined && (g.portrait!==true || g.cube!==undefined || g.curves!==undefined)) throw Error("Invalid portrait grade");
+    direction(g.direction);
     parameters(g.params,g.portrait);
     gradeCode(gradeShader, g.curves, g.cube);
   }
@@ -60,8 +77,10 @@ export function editGrade(p: Project, cmd: GradeCommand, uid: () => string) {
     if (p.grades?.some(g => g.name === cmd.name.trim())) throw Error("Grade name already exists");
     const extra = cmd.curves!==undefined || cmd.cube!==undefined;
     if (extra && cmd.clipId!==undefined) throw Error("Choose either a source clip or a new curve or LUT");
-    let portrait=false;
-    let values: unknown = extra ? cmd.params ?? {} : cmd.params;
+    const note=direction(cmd.direction);
+    if(cmd.portrait!==undefined&&(cmd.portrait!==true||extra||cmd.clipId!==undefined))throw Error("Invalid portrait grade");
+    let portrait=!!cmd.portrait;
+    let values: unknown = extra||note&&cmd.clipId===undefined ? cmd.params ?? {} : cmd.params;
     if (cmd.clipId !== undefined) {
       const matching = p.clips.find(c => c.id === cmd.clipId)?.effects?.filter(e => e.code === gradeShader || e.code === matchedGradeShader || e.code === portraitShader);
       if (values !== undefined || matching?.length !== 1 || matching[0].keys?.length)
@@ -69,7 +88,7 @@ export function editGrade(p: Project, cmd: GradeCommand, uid: () => string) {
       portrait = matching[0].code === portraitShader;
       values = matching[0].params;
     }
-    (p.grades ??= []).push({ id: uid(), version: 1, name: cmd.name.trim(), ...(extra ? {curves:structuredClone(cmd.curves),cube:cmd.cube} : {}), ...(portrait?{portrait}:{}), params: parameters(values,portrait) });
+    (p.grades ??= []).push({ id: uid(), version: 1, name: cmd.name.trim(), ...(note?{direction:note}:{}), ...(extra ? {curves:structuredClone(cmd.curves),cube:cmd.cube} : {}), ...(portrait?{portrait}:{}), params: parameters(values,portrait) });
     return;
   }
   const grade = p.grades?.find(g => g.id === cmd.gradeId && g.version === 1);
