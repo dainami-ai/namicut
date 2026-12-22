@@ -195,11 +195,20 @@ and `editor_state`. Use `editor_guide {"topic":"start"}` for short instructions,
 `editor_discover {"tool":"editor_first_cut"}` for one live contract.
 `namicut tools editor_first_cut` shows the local CLI's copy offline.
 
+The live connector still uses shared workspace access. The restricted policy in
+`packages/mcp/permissions.ts` and temporary credential registry in
+`apps/desktop/agent-grants.ts` are under test and have no live setup path yet.
+Add a rule and a portable test for every new method and action, including nested
+commands and options that create files. A session ID, model name or setup label
+does not authenticate a grant. Scope lists and responses before returning them.
+Check the current grant before committing work and before delivering results.
+Partition retries by grant ID and version. Never enable restricted access alongside
+the shared credential.
+
 The desktop validates First Cut, frame, preview, guide, discovery and transcript
 range inputs against the schemas in `packages/mcp/tools.ts`. Add each operation's
 effects, example and result description in `packages/mcp/contract.ts`.
-These describe potential effects. Each connection still shares read and edit access
-across the workspace. Posting settings continue to apply. The portable catalogue
+These describe potential effects. Posting settings continue to apply. The portable catalogue
 test checks examples and matching routes. `editor_transcript_range` reads existing
 audible timeline words in [start, end) microseconds. It returns at most 200 words.
 For another page send the same range with the returned revision and nextOffset

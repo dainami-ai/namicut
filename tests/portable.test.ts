@@ -1,6 +1,7 @@
 // Also included by the full suite. Keep these tests independent of native helpers and media tools.
 import "./agent-apps.test";
 import "./mcp-discovery.test";
+import "./mcp-permissions.test";
 import "./editor-layout.test";
 import "./review-state.test";
 import "./timeline-view.test";
