@@ -10,6 +10,7 @@ import { graphicControls, needsGraphicFit } from "./graphic-controls";
 import type { Project, Motion } from "../project-core/index";
 import { validateLibraryContext, type GuidancePin, type Requirement } from "../project-core/library-context";
 import { resolveLibraryItem } from "./catalogue";
+import { collectPack, packSource, pinMetadata, verifiedFile, verifiedFolder } from "./style-pack";
 import { loadGraphic } from "./portable-graphic";
 import { loadTemplate } from "./library";
 const hash=(v:Buffer|string)=>createHash("sha256").update(v).digest("hex");
@@ -17,8 +18,9 @@ const relative=(v:unknown):string=>{
   if(typeof v!=="string"||!v||v.startsWith("/")||/[\\\x00-\x1f:]/.test(v)||v.split("/").some(p=>!p||p===".."||p==="."))throw new Error("Material must be inside the connected folder");
   return v;
 };
-export async function loadLibraryGraphic(workspace: string, id: string, destination: string) {
-  const { item, file, provenance } = await resolveLibraryItem(workspace, id);
+export async function loadLibraryGraphic(workspace: string, id: string, destination: string,
+    style?: GuidancePin, projectRoot = destination) {
+  const { item, file, provenance } = await packSource(projectRoot, style, id) ?? await resolveLibraryItem(workspace, id);
   if (item.kind !== "graphic" || !item.native)
     throw new Error("This source needs adaptation. Choose an editable graphic from the library.");
   const manifest = await fs.readFile(file, "utf8");
@@ -120,10 +122,11 @@ function soundList(value:any,listedAt:string):StyleSound[] {
 }
 
 /** Enumerate only a style's declared guide/materials, never a recursive folder copy. */
-export async function readLibraryStyle(workspace:string,id:string) {
+export async function readLibraryStyle(workspace:string,id:string, standaloneScene = false) {
   const {item,root,file}=await resolveLibraryItem(workspace,id);
   if(item.kind!=="style")throw new Error("Choose a style");
-  const indexed=file.endsWith(".json"), manifest=indexed?JSON.parse(await fs.readFile(file,"utf8")):undefined;
+  const indexed=file.endsWith(".json"), initial=indexed?await fs.readFile(file,"utf8"):undefined;
+  const manifest=indexed?JSON.parse(initial!):undefined;
   if(indexed&&manifest.schema!=="namicut.style/1")throw new Error("Unsupported style format");
   const base=path.posix.dirname(item.path),at=(v:unknown)=>path.posix.join(base,relative(v));
   const guide=indexed?at(manifest.guide):item.path;
@@ -156,27 +159,41 @@ export async function readLibraryStyle(workspace:string,id:string) {
     if(partName[entry.role])parts[partName[entry.role]]=parsePart(data,entry.path);
     files.push({...entry,hash:hash(data),bytes:data.length,source});
   }
-  return {item,guide,text,files,parts,sounds};
+  const bundle = standaloneScene ? undefined : await collectPack(workspace, item, manifest);
+  if (initial !== undefined && (files.find(f => f.path === item.path)?.hash !== hash(initial) || initial !== await fs.readFile(file, "utf8")))
+    throw new Error("Style changed while reading. Retry.");
+  if (!bundle) return {item,guide,text,files,parts,sounds,pack:undefined,digest:undefined};
+  const all = [...files, ...bundle.files];
+  if (all.length > 1000 || files.some(f => f.path.split("/").includes("pack-items")))
+    throw new Error("Pack exceeds 1,000 files or uses the reserved pack-items folder.");
+  const result = {item,guide,text,files:all,parts,sounds,pack:bundle.pack};
+  return {...result, digest:hash(pinMetadata({name:item.name, guide, files:all.map(({source,...f})=>f),
+    provenance:item.provenance, pack:bundle.pack}))};
 }
-export async function pinLibraryStyle(workspace: string, id: string, projectRoot: string, existing?: GuidancePin): Promise<GuidancePin> {
-  const pin = await pinGuidance(await readLibraryStyle(workspace, id), projectRoot);
+export async function pinLibraryStyle(workspace: string, id: string, projectRoot: string,
+    options: { expectedDigest?: string; standaloneScene?: boolean; existing?: GuidancePin } = {}): Promise<GuidancePin> {
+  const { existing, expectedDigest, standaloneScene } = options;
+  const selection = await readLibraryStyle(workspace, id, standaloneScene);
+  if (selection.digest !== expectedDigest)
+    throw new Error("Read the complete style with editor_library_get and supply the current styleDigest before selecting.");
+  const pin = await pinGuidance(selection, projectRoot);
   // Reusing a walkthrough in the same project keeps its snapshot, even after a preference changes.
   if (existing && existing.ref.collectionId === pin.ref.collectionId && existing.ref.itemId === pin.ref.itemId &&
       existing.ref.version === pin.ref.version && existing.ref.digest === pin.ref.digest) return existing;
   const { defaults } = await graphicPreferences(workspace, pin);
   return defaults.length ? { ...pin, graphicDefaults: defaults } : pin;
 }
-export async function pinGuidance(style: Pick<Awaited<ReturnType<typeof readLibraryStyle>>,"item"|"guide"|"text"|"files"> & {requirements?:Requirement[]},projectRoot:string):Promise<GuidancePin> {
+export async function pinGuidance(style: Pick<Awaited<ReturnType<typeof readLibraryStyle>>,"item"|"guide"|"text"|"files"> & {requirements?:Requirement[];pack?:GuidancePin["pack"]},projectRoot:string):Promise<GuidancePin> {
   const files=style.files.map(({source,...f})=>f);
-  const metadata=JSON.stringify({name:style.item.name,guide:style.guide,files,...(style.requirements?{requirements:style.requirements}:{}),...(style.item.provenance?{provenance:style.item.provenance}:{})});
+  const metadata = pinMetadata({name:style.item.name,guide:style.guide,files,requirements:style.requirements,provenance:style.item.provenance,pack:style.pack});
   const digest=hash(metadata), directory=`library-pins/${digest}`;
-  const pin:GuidancePin={ref:{collectionId:style.item.collectionId.slice(style.item.rootId.length+1),itemId:style.item.itemId,version:style.item.version||"0.0.0",digest},name:style.item.name,path:directory,guide:style.guide,manifestHash:hash(metadata),files,...(style.requirements?{requirements:style.requirements}:{}),...(style.item.provenance?{provenance:style.item.provenance}:{})};
+  const pin:GuidancePin={...(style.pack?{pack:style.pack}:{}),ref:{collectionId:style.item.collectionId.slice(style.item.rootId.length+1),itemId:style.item.itemId,version:style.item.version||"0.0.0",digest},name:style.item.name,path:directory,guide:style.guide,manifestHash:hash(metadata),files,...(style.requirements?{requirements:style.requirements}:{}),...(style.item.provenance?{provenance:style.item.provenance}:{})};
   validateLibraryContext({style:pin});
   const parent=path.join(projectRoot,"library-pins");await fs.mkdir(parent,{recursive:true});await confined(projectRoot,parent);
   const target=path.join(projectRoot,directory);
   let reserved=false,published=false;
   try {
-    try {await fs.mkdir(target);reserved=true;}catch(e:any){if(e.code!=="EEXIST")throw e;await readPinnedStyle(projectRoot,pin);return pin;}
+    try {await fs.mkdir(target);reserved=true;}catch(e:any){if(e.code!=="EEXIST")throw e;await readPinnedStyle(projectRoot,pin,true);return pin;}
     for(const f of style.files) {
       const out=path.join(target,f.path);await fs.mkdir(path.dirname(out),{recursive:true});
       await fs.copyFile(f.source,out,constants.COPYFILE_EXCL);
@@ -187,20 +204,20 @@ export async function pinGuidance(style: Pick<Awaited<ReturnType<typeof readLibr
     return pin;
   } finally {if(!published&&reserved)await fs.rm(target,{recursive:true,force:true}).catch(()=>{});}
 }
-export async function readPinnedStyle(projectRoot:string,pin:GuidancePin) {
-  validateLibraryContext({style:pin});
-  const folder=await confined(projectRoot,path.join(projectRoot,pin.path));
-  const metadata=await fs.readFile(await confined(folder,path.join(folder,"pin.json")),"utf8");
-  if(hash(metadata)!==pin.manifestHash||metadata!==JSON.stringify({name:pin.name,guide:pin.guide,files:pin.files,...(pin.requirements?{requirements:pin.requirements}:{}),...(pin.provenance?{provenance:pin.provenance}:{})}))throw new Error("Pinned style metadata changed");
+export async function readPinnedStyle(projectRoot:string,pin:GuidancePin,verifyAll=false) {
+  const folder = await verifiedFolder(projectRoot, pin);
   let text="";const parts:StyleParts={};let sounds:StyleSound[]=[];
   for(const f of pin.files) {
-    const file=await confined(folder,path.join(folder,f.path));
-    if((await fs.stat(file)).size!==f.bytes||f.bytes>64_000_000)throw new Error(`Pinned style file changed: ${f.path}`);
-    const data=await fs.readFile(file);
-    if(data.length!==f.bytes||hash(data)!==f.hash)throw new Error(`Pinned style file changed: ${f.path}`);
+    if (pin.pack && f.role === "pack" && !verifyAll) continue;
+    const data = await verifiedFile(folder, f);
     if(f.path===pin.guide)text=data.toString("utf8");
     if(partName[f.role])parts[partName[f.role]]=parsePart(data,f.path);
     if(f.role==="sounds")sounds=soundList(parts.sounds,f.path).filter(s=>pin.files.some(x=>x.path===s.path&&x.role==="audio")).map(s=>({...s,path:`${pin.path}/${s.path}`}));
+  }
+  if (pin.pack) {
+    const { pack, ...summary } = pin;
+    const files = pin.files.filter(f => f.role !== "pack");
+    return {pin:{...summary,files},text,files,parts,sounds};
   }
   return {pin,text,files:pin.files,parts,sounds};
 }

@@ -1,3 +1,4 @@
+import type { GuidancePin } from "../../packages/project-core/library-context";
 import { checkGraphic } from "../../packages/motion/library-items";
 import path from "node:path";
 import {
@@ -126,7 +127,7 @@ export type PartsHelpersDeps = {
   emit: (event: unknown) => void;
   stopProjectSessions: (projectId: string) => string[];
   activeProjectHelpers: (projectId: string) => string[];
-  loadLibraryGraphic: (workspace: string, id: string, destination: string) => Promise<{ motion: Motion; item: { name: string; width?: number; height?: number }; digest?: string }>;
+  loadLibraryGraphic: (workspace: string, id: string, destination: string, style?: GuidancePin) => Promise<{ motion: Motion; item: { name: string; width?: number; height?: number }; digest?: string }>;
   resolveLibraryGraphicId?: (workspace: string, idOrSlug: string, styleId?: string, collectionId?: string) => Promise<string>;
   readProjectContext: (project: Project, directory: string) => Promise<any>;
   prepareMotion: (motion: Motion, parameters: Record<string, any> | undefined, store: ProjectStore) => Promise<Motion>;
@@ -369,11 +370,14 @@ export class PartsHelpersService {
     for (const g of args.graphics || []) {
       let motion: Motion;
       if (g.libraryId) {
-        const styleId = project.library?.style?.ref.itemId;
-        const resolvedId = this.d.resolveLibraryGraphicId
-          ? await this.d.resolveLibraryGraphicId(store.root, g.libraryId, styleId, project.library?.style?.ref.collectionId)
-          : g.libraryId;
-        const loaded = await this.d.loadLibraryGraphic(store.root, resolvedId, directory);
+        const selected = project.library?.style, requested = g.libraryId;
+        const matches = selected?.pack?.members.filter(m => m.kind === "graphic" &&
+          (m.id === requested || (!requested.includes(":") && (m.id.endsWith(":" + requested) || m.name === requested)))) ?? [];
+        if (matches.length > 1) throw new Error("Choose a full graphic ID from the selected pack.");
+        const resolvedId = matches[0]?.id ?? (this.d.resolveLibraryGraphicId
+          ? await this.d.resolveLibraryGraphicId(store.root, requested, selected?.ref.itemId, selected?.ref.collectionId)
+          : g.libraryId);
+        const loaded = await this.d.loadLibraryGraphic(store.root, resolvedId, directory, selected);
         motion = checkGraphic(loaded, g, project.canvas, project.library?.style);
         if (g.name) motion = { ...motion, name: g.name };
         motion = await this.d.prepareMotion(motion, undefined, store);

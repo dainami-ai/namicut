@@ -4,7 +4,13 @@ export type Requirement = {
   label: string; required?: boolean; path?: string; provider?: string; runtime?: string;
 };
 export type GraphicDefault = { signature: string; parameters: Record<string, string | number | boolean> };
+export type PackMember = {
+  id: string; kind: "instruction" | "graphic" | "scene"; name: string; version: string;
+  description: string; path: string; files: string[];
+  provenance?: { author?: string; source?: string; license?: string };
+};
 export type GuidancePin = {
+  pack?: { entry: string; members: PackMember[] };
   /** Local choices at selection time, separate from the immutable pack files. */
   graphicDefaults?: GraphicDefault[];
   provenance?: {author?:string;source?:string;license?:string};
@@ -42,6 +48,19 @@ function validatePin(p: GuidancePin) {
     paths.add(f.path);
   }
   if(!paths.has(p.guide))throw new Error("Pinned guidance text is missing");
+  if (p.pack !== undefined) {
+    const members = p.pack?.members;
+    if (!Array.isArray(members) || !members.length || members.length > 100) throw new Error("Invalid pack members");
+    const ids = new Set<string>();
+    for (const m of members) {
+      if (!m || typeof m.id !== "string" || !/^[a-z0-9-]+:[a-z0-9-]+:[a-z0-9-]+$/.test(m.id) || ids.has(m.id) ||
+          !["instruction","graphic","scene"].includes(m.kind) || typeof m.name !== "string" || typeof m.description !== "string" ||
+          !/^\d+\.\d+\.\d+$/.test(m.version) || !Array.isArray(m.files) || m.files.length > 1000 || !m.files.includes(m.path) ||
+          m.files.some(file => !guidanceRelative(file) || !paths.has("pack-items/" + file))) throw new Error("Invalid pinned pack member");
+      ids.add(m.id);
+    }
+    if (!members.some(m => m.id === p.pack!.entry && m.kind === "instruction")) throw new Error("Missing pack entry instruction");
+  }
   validateRequirements(p.requirements);
 }
 export function validateLibraryContext(value: LibraryContext | undefined) {

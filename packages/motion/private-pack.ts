@@ -199,10 +199,10 @@ function contents(pack: Pack) {
 }
 
 /** Reconstruct only known files. No archive, user path or arbitrary scene script is accepted. */
-export async function readPrivatePack(workspace: string, ref: string) {
+export async function readPrivatePack(workspace: string, ref: string, pinnedRoot?: string) {
   const match = typeof ref === "string" && /^private:(pack-([a-f0-9]{20})-v([1-9]\d{0,5})):demo$/.exec(ref);
   if (!match) throw new Error("Choose the full private scene ID from editor_library_list.");
-  const root = await privatePackDirectory(workspace);
+  const root = pinnedRoot ?? await privatePackDirectory(workspace);
   const dir = await confined(root, path.join(root, match[1]));
   async function text(name: string) {
     const file = await confined(dir, path.join(dir, name));
@@ -229,7 +229,7 @@ export async function readPrivatePack(workspace: string, ref: string) {
   };
   const { info, files } = contents(pack);
   for (const f of files) if (await text(f.path) !== f.data.toString()) throw new Error("Pack files disagree. Restore the saved version.");
-  return { pack, info };
+  return { pack, info, files };
 }
 
 export async function draftPack(store: ProjectStore, request: {

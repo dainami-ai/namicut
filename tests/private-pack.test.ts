@@ -11,7 +11,9 @@ import { draftPack, readPrivatePack } from "../packages/motion/private-pack";
 import { applyWalkthrough, prepareWalkthrough, type Binding } from "../packages/motion/walkthrough";
 import { bundledSkills, listLibrary, privatePackDirectory } from "../packages/motion/catalogue";
 import { agentSkills } from "../packages/motion/agent-skills";
-import { readProjectContext } from "../packages/motion/library-instructions";
+import { packInstruction, packSource } from "../packages/motion/style-pack";
+import { pinLibraryStyle, readLibraryStyle, loadLibraryGraphic } from "../packages/motion/library-items";
+import { agentContext, readProjectContext } from "../packages/motion/library-instructions";
 
 test("private walkthrough draft, second recording, selective update and offline pins", async t => {
   const workspace = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "walkthrough-")));
@@ -189,6 +191,50 @@ test("private walkthrough draft, second recording, selective update and offline 
   assert.deepEqual(retimed.scene.rules, visualRule);
   // Simulate an existing Stage 3 collection whose scene predates automatic cues.
   const packs = await privatePackDirectory(workspace);
+  // A different style can carry this exact walkthrough without adopting its look.
+  const nativeStyle = scene.id.replace(/:demo$/, ":look");
+  const native = await readLibraryStyle(workspace,nativeStyle);
+  assert.equal(native.pack!.entry, scene.id.replace(/:demo$/, ":walkthrough"));
+  const nativePin = await pinLibraryStyle(workspace,nativeStyle,store.directory,{expectedDigest:native.digest});
+  const kit = path.join(packs, "film");
+  await fs.mkdir(kit);
+  const put = (name: string, body: unknown) => fs.writeFile(path.join(kit, name),
+    typeof body === "string" ? body : JSON.stringify(body));
+  const version = "1.0.0", id = "private:film:night";
+  const style = { schema: "namicut.style/1", id: "night", name: "Night", version, guide: "LOOK.md",
+    entryInstruction: "start", instructions: ["start", "detail"], scenes: [scene.id.slice("private:".length)] };
+  await put("collection.json", { schema: "namicut.collection/1", id: "film", items:
+    ["night","start","detail"].map(key => ({ id:key, version, kind:key==="night"?"style":"instruction", manifest:key+".json" })) });
+  await put("LOOK.md", "Night look");
+  await put("start.md", "Choose one sequence.");
+  await put("detail.md", "A private topic");
+  await put("reference.mp4", "example bytes");
+  await put("unlisted.md", "NOT SHARED");
+  for (const key of ["start","detail"]) await put(key+".json", { schema:"namicut.instruction/1", id:key,
+    name:key, version, entry:key+".md", materials:key==="detail"?[{path:"reference.mp4",role:"video"}]:[] });
+  await put("night.json", {...style,entryInstruction:"missing"});
+  await assert.rejects(readLibraryStyle(workspace,id), /entry/);
+  await put("night.json", {...style,graphics:["private:other:thing"]});
+  await assert.rejects(readLibraryStyle(workspace,id), /same library/);
+  await put("night.json", style);
+  const nightPreview = await readLibraryStyle(workspace,id);
+  await assert.rejects(pinLibraryStyle(workspace,id,store.directory), /styleDigest/);
+  await put("detail.md", "Changed since preview");
+  await assert.rejects(pinLibraryStyle(workspace,id,store.directory,{expectedDigest:nightPreview.digest}), /styleDigest/);
+  await put("detail.md", "A private topic");
+  const nightPin = await pinLibraryStyle(workspace,id,store.directory,{expectedDigest:nightPreview.digest});
+  assert.equal(nightPin.ref.digest, nightPreview.digest);
+  assert(!JSON.stringify(nightPin).includes("unlisted"));
+  const previous = store.snapshot()!;
+  await commit({type:"guidanceSelect", style:nightPin});
+  await store.history("undo", store.project!.revision);
+  assert.deepEqual(store.project!.library, previous.library);
+  await store.history("redo", store.project!.revision);
+  await store.open(original.id);
+  await store.open(previous.id);
+  const reopened = store.snapshot()!;
+  assert.deepEqual(reopened.library!.instructions, previous.library!.instructions);
+  assert.deepEqual(reopened.library!.style, nightPin);
   const oldPath = path.join(packs, scene.id.split(":")[1], "scene.json");
   const legacy = JSON.parse(await fs.readFile(oldPath, "utf8"));
   delete legacy.rules;
@@ -199,7 +245,32 @@ test("private walkthrough draft, second recording, selective update and offline 
   assert.equal(explicit.summary.placements[0].start, ticks(1));
   await fs.rename(packs, path.join(workspace, "offline"));
   const context = await readProjectContext(store.project!, store.directory);
-  assert.equal(context.style!.text, request.spec.look);
+  assert.equal(context.style!.text, "Night look");
+  assert.equal(context.pack!.direction.text, "Choose one sequence.");
+  const followup = agentContext(context, nightPin.ref.digest);
+  assert.doesNotMatch(JSON.stringify(followup), /Choose one sequence|Night look/);
+  assert.deepEqual(followup.instructions,context.instructions);
+  assert.match(JSON.stringify(agentContext(context,nativePin.ref.digest)), /Choose one sequence/);
+  assert(!agentContext(await readProjectContext(p,store.directory),nightPin.ref.digest).pack);
+  assert.doesNotMatch(JSON.stringify(context), /A private topic|reference.mp4|unlisted/);
+  const topic = await packInstruction(store.directory,nightPin,"private:film:detail");
+  assert.equal(topic.text,"A private topic");
+  const video = topic.files.find(f=>f.role==="video")!;
+  assert.equal(await fs.readFile(path.join(store.directory,video.path),"utf8"),"example bytes");
+  const source = await packSource(store.directory,nightPin,scene.id);
+  assert.equal((await readPrivatePack(workspace, scene.id, source!.root.path)).info.digest, info.digest);
+  const graphic = await loadLibraryGraphic(workspace, scene.id.replace(/:demo$/,":result"), scratch, nightPin, store.directory);
+  assert.equal(graphic.motion.templateVersion,version);
+  const nativeOffline = await prepareWalkthrough(store, {...p,library:{style:nativePin}}, binding, scratch);
+  assert.equal(nativeOffline.project.library!.style!.ref.digest,native.digest);
+  assert.equal(nativeOffline.project.motions.length,2);
+  const offline = await prepareWalkthrough(store, {...p,library:reopened.library}, binding, scratch);
+  assert.equal(offline.project.motions.length,2);
+  assert.deepEqual(offline.project.library,reopened.library);
+  await fs.writeFile(path.join(store.directory,video.path),"example bytex");
+  await assert.rejects(packInstruction(store.directory,nightPin,"private:film:detail"), /changed/);
+  assert.equal((await readProjectContext(reopened,store.directory)).pack!.direction.text, "Choose one sequence.");
+  assert.equal((await readProjectContext(previous,store.directory)).style!.text, request.spec.look);
   assert.equal(context.instructions[0].text, request.spec.workflow);
   await store.open(original.id);
   assert.deepEqual(store.snapshot(), original);

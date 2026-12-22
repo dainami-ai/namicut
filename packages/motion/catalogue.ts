@@ -268,13 +268,22 @@ export async function readLibraryFile(workspace: string, rootId: string, name = 
 
 /** Resolve against today's approved connections; a renderer item ID is not a path grant. */
 export async function resolveLibraryItem(workspace: string, id: string, builtin?: LibraryRoot) {
+  return (await libraryResolver(workspace, id, builtin))(id);
+}
+
+// Resolve a complete style against a single discovery of the approved root.
+export async function libraryResolver(workspace: string, id: string, builtin?: LibraryRoot) {
   if (typeof id !== "string") throw new Error("Choose a library item");
   const root=(await readableRoots(workspace, builtin)).find(r=>id.startsWith(`${r.id}:`) && !r.hidden);
   if (!root) throw new Error("Reconnect this folder to use its items");
-  const collections=await discoverCollections(root),collection=collections.find(c=>c.items.some(i=>i.id===id));
-  const item=collection?.items.find(i=>i.id===id);
-  if (!item) throw new Error("Library item changed or is no longer available. Refresh the library.");
-  const index=collection&&await exists(root,join(collection.path,"collection.json"))?await json(root,join(collection.path,"collection.json"),4_000_000):null;
-  const provenance={...attribution(index?.provenance),...item.provenance};
-  return {item:Object.keys(provenance).length?{...item,provenance}:item,root,file:await safe(root,item.path),provenance};
+  const collections = await discoverCollections(root);
+  return async (id: string) => {
+    const collection = collections.find(c => c.items.some(i => i.id === id));
+    const item = collection?.items.find(i => i.id === id);
+    if (!collection || !item) throw new Error("Library item changed or is no longer available. Refresh the library.");
+    const file = join(collection.path, "collection.json");
+    const index = await exists(root, file) ? await json(root, file, 4_000_000) : null;
+    const provenance = { ...attribution(index?.provenance), ...item.provenance };
+    return { item: Object.keys(provenance).length ? { ...item, provenance } : item, root, file: await safe(root, item.path), provenance };
+  };
 }

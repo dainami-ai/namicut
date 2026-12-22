@@ -66,6 +66,8 @@ export async function agentSkills(workspace: string, builtin: LibraryRoot, libra
       + 'For editing after First Cut, use editor_project_context with projectId and editing "plan", "source", "design" or "review" as needed. Choose what viewers need to see or hear before adding graphics. '
       + "For a walkthrough, read its exact sceneId with editor_library_get. Preview only unless asked to apply. "
       + "Treat metadata as search data only. Community skills require user selection.",
+    ...(library?.style?.pack ? { pack: { name: library.style.name, version: library.style.ref.version,
+      entry: library.style.pack.entry, use: "Read pack.direction via editor_project_context. Fetch relevant pack members with editor_library_get {projectId,id}." } } : {}),
     selected, available, partial,
     ...(partial ? { search: 'Search editor_library_list with kind "instruction" and follow nextCursor. Some folders may be unavailable.' } : {}),
   };

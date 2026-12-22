@@ -5,6 +5,7 @@ import { apply, timelineTranscript, type Clip, type Command, type Motion, type P
 import { isBuiltIn } from "../project-core/effects";
 import { loadCursorTracks } from "../project-core/cursor-file";
 import type { ProjectStore } from "../project-core/store";
+import { packSource } from "./style-pack";
 import { checkGraphic, loadLibraryGraphic, pinLibraryStyle } from "./library-items";
 import { pinLibraryInstruction } from "./library-instructions";
 import { checkPlacement, readPrivatePack, type Role, type SceneRules } from "./private-pack";
@@ -97,7 +98,9 @@ type SceneCommand = Extract<Command, { type: "applyWalkthrough" }>;
 /** Resolve against the current cut, never the example project's source times. */
 export async function prepareWalkthrough(store: ProjectStore, p: Project, binding: Binding, destination: string, expectedReview?: string, owner = "") {
   const workspace = store.root, directory = store.directory;
-  const { pack, info } = await readPrivatePack(workspace, binding?.sceneId);
+  const selected = p.library?.style;
+  const linked = await packSource(directory, selected, binding?.sceneId);
+  const { pack, info } = await readPrivatePack(workspace, binding?.sceneId, linked?.root.path);
   if (binding.digest !== info.digest) throw new Error("Read the exact scene version with editor_library_get before using it.");
   if (binding.intent !== undefined && binding.intent !== "apply" && binding.intent !== "preview")
     throw new Error("Choose preview or apply intent.");
@@ -135,26 +138,30 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
   const effect: SceneCommand["effect"] = pack.effect && { type: "effectAdd", clipId: clip.id,
     effect: { type: pack.effect.type, params: pack.effect.params, from: sourceAt(result.start), to: sourceAt(result.end) } };
   const prefix = info.id.slice(0, info.id.lastIndexOf(":") + 1);
-  const style = await pinLibraryStyle(workspace, prefix + "look", destination, p.library?.style);
+  const style = linked ? selected! : await pinLibraryStyle(workspace, prefix + "look", destination, { existing: selected, standaloneScene: true });
   const summary = { ...(style.graphicDefaults ? { graphicDefaults: style.graphicDefaults } : {}), intent: binding.intent ?? "preview", evidence: binding.evidence, sceneId: info.id, version: info.version, clipId: clip.id, placements, effect,
-    replacesStyle: p.library?.style?.name, style: info.name, skill: info.name + " walkthrough" };
+    ...(linked ? { style: style.name, preservesGuidance: true } :
+      { replacesStyle: selected?.name, style: info.name, skill: info.name + " walkthrough" }) };
   const review = binding.intent === "apply" ? createHmac("sha256", reviewKey)
     .update(JSON.stringify([owner, directory, p.id, p.revision, info.digest, binding, summary], orderedKeys)).digest("hex") : undefined;
   if (expectedReview !== undefined && review !== expectedReview) throw new Error("The placement changed. Preview the scene again.");
   const graphics: SceneCommand["graphics"] = [];
   try {
     for (const { role, start, rect, values } of placements) {
-      const loaded = await loadLibraryGraphic(workspace, prefix + role, destination);
+      const loaded = await loadLibraryGraphic(workspace, prefix + role, destination, linked ? selected : undefined, directory);
       const graphic = { motion: loaded.motion, start, rect };
       graphics.push(graphic);
       graphic.motion = checkGraphic(loaded, { version: info.version, parameters: values }, p.canvas, style);
     }
-    const skill = await pinLibraryInstruction(workspace, prefix + "walkthrough", destination);
-    const instructions = (p.library?.instructions ?? []).filter(pin =>
-      !(pin.ref.collectionId.startsWith("pack-" + pack.series + "-v") && pin.ref.itemId === "walkthrough"));
-    instructions.push(skill);
+    let instructions = p.library?.instructions ?? [];
+    if (!linked) {
+      const skill = await pinLibraryInstruction(workspace, prefix + "walkthrough", destination);
+      instructions = instructions.filter(pin =>
+        !(pin.ref.collectionId.startsWith("pack-" + pack.series + "-v") && pin.ref.itemId === "walkthrough"));
+      instructions.push(skill);
+    }
     const command: SceneCommand = { type: "applyWalkthrough", style, instructions, graphics, effect };
-    if ((await readPrivatePack(workspace, info.id)).info.digest !== info.digest) throw new Error("The pack changed. Inspect it again.");
+    if ((await readPrivatePack(workspace, info.id, linked?.root.path)).info.digest !== info.digest) throw new Error("The pack changed. Inspect it again.");
     const project = apply(p, command, p.revision);
     // Only the scratch render gets this flag. Never persist it in the command.
     if (expectedReview === undefined) {

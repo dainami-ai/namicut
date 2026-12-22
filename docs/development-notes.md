@@ -604,3 +604,24 @@ For one instance, keep using `motionUpdate` with `clipId`. For a repeated correc
 Supported controls are `accent` colour, private walkthrough `size`, `style_size` and `style_` enum, boolean or colour switches. Use separate templates for different purposes. Shared words, timestamps, numerical results, images and arbitrary parameters cannot be propagated. Bound clips, embedded media, different placements, hidden tracks, sync issues, other versions and divergent style settings require separate review. The agent must identify editorial exceptions such as the opener. A match cannot establish visual fit or the viewer's intent.
 
 Use `editor_style_prefs.graphics` separately for an explicit future choice. Read with a clip ID to get the signature and preference digest. Remember only approved keys from the current revision. Remember and forget require the client to quote the user’s instruction in `userSaid`. The editor cannot authenticate chat intent. The preference file omits the quote. Forget a signature or specific keys. Settings live under the workspace's `.nami-editor` directory. They are scoped to the selected style identity, version and digest, then matched to the graphic's template and dependencies. The workspace stores signatures and control values, with no footage, review text or project paths. Style selection copies defaults into project data. Explicit placement values take precedence. Later changes leave existing snapshots and installed pack files intact. Existing writable-pack notes remain separate.
+
+## Selecting a complete style pack
+
+A style can declare one starting skill with `entryInstruction`. Include its ID in `instructions`. Use short IDs within the collection or `collection:item` for reusable components in the same library root. A private walkthrough saved by NamiCut already has a verified entry. Other styles without an entry retain their previous behaviour.
+
+```json
+{
+  "schema": "namicut.style/1", "id": "studio", "name": "Studio", "version": "1.0.0",
+  "guide": "GUIDE.md", "entryInstruction": "direct",
+  "instructions": ["direct", "framing"], "graphics": ["shared:focus"],
+  "materials": [{"path": "art/ground.png", "role": "image"}]
+}
+```
+
+Use `scenes` for private walkthrough IDs within the private root. Each scene brings both editable components. Place a linked scene to preserve project guidance. Applying a standalone walkthrough can replace the look. Check the preview before applying.
+
+Inspect the style with `editor_library_get {id}`. Pass its ID as `style` and its digest as `styleDigest` to `editor_select_guidance` with the current project ID and revision. The existing style button uses the same selection. One undo restores the previous selection. Independent project instructions stay selected unless explicitly changed. Selecting a pack never runs a skill or grants provider access.
+
+The project stores declared files under `library-pins/<digest>`. Read `pack.direction` and the member list through `editor_project_context`. Supply both `projectId` and a member ID to `editor_library_get` for a verified project copy. Use the returned project-relative paths for reference clips. Omitting the project ID reads the workspace catalog. A client retaining the full response can pass `knownPackDigest` from `style.pin.ref.digest` on later phase reads. Reuse the cached pack only when `pack.unchanged` is true. Current overrides and phase skills still travel with each response.
+
+Files are copied locally per selection. Pack members are limited to 100, with 512 MB of member dependencies, 64 MB per file and 1,000 files across the whole selection. Existing per-style and per-skill limits also apply. Use portable editable graphics and native private walkthroughs. External services, unlisted files and other videos do not travel with a style. A damaged member fails when opened. Changing the source library requires a fresh explicit selection to affect a saved project.

@@ -3,7 +3,8 @@ import { agentSkills, editingGuidance } from "../../packages/motion/agent-skills
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
-import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
+import { packDirectory, packInstruction, packSource } from "../../packages/motion/style-pack";
+import { agentContext, readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
 import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
 import { draftPack, readPrivatePack } from "../../packages/motion/private-pack";
 import { applyWalkthrough, prepareWalkthrough } from "../../packages/motion/walkthrough";
@@ -506,7 +507,7 @@ async function prepareMotion(motion: Motion, parameters: Motion["parameters"] | 
 async function graphicCommand(request: any, view: ProjectStore, project: Project, destination: string) {
   if (!request || typeof request.id !== "string" || !request.digest || !Number.isSafeInteger(request.start) || request.start < 0)
     throw new Error("Use the full graphic ID and digest from editor_library_get and a start time in µs.");
-  const loaded = await loadLibraryGraphic(view.root, request.id, destination);
+  const loaded = await loadLibraryGraphic(view.root, request.id, destination, project.library?.style, view.directory);
   try {
     const checked = checkGraphic(loaded, request, project.canvas, project.library?.style);
     const motion = await prepareMotion(checked, undefined, view, destination);
@@ -3521,7 +3522,7 @@ async function dispatch(
       const workspace=store.root, cache=path.join(app.getPath("userData"),"graphic-previews");
       await fs.mkdir(cache,{recursive:true});const directory=await fs.mkdtemp(path.join(cache,"library-"));
       try {
-        const result=await loadLibraryGraphic(workspace,a.id,directory);
+        const result=await loadLibraryGraphic(workspace,a.id,directory,store.project?.library?.style,store.directory);
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen the library.");
         const defaults = store.project?.library?.style?.graphicDefaults;
         result.motion = withGraphicDefaults(result.motion, defaults);
@@ -3564,7 +3565,8 @@ async function dispatch(
     }
     case "libraryStyle": {
       const result=await readLibraryStyle(store.root,a.id);
-      return {...result,files:result.files.map(({source,...file})=>file)};
+      return {...result,pack:result.pack && packDirectory(result.pack),
+        files:result.files.filter(f=>f.role!=="pack").map(({source,...file})=>file)};
     }
     case "privatePack": {
       if (!agent) throw new Error("Use a connected agent to prepare a private pack.");
@@ -3575,11 +3577,18 @@ async function dispatch(
       throw new Error("Choose draft, save or apply.");
     }
     case "libraryItem": {
-      const {item}=await resolveLibraryItem(store.root,a.id,defaultSkills);
-      if (item.kind === "scene" && item.rootId === "private") return (await readPrivatePack(store.root, item.id)).info;
+      const style = ctx.store?.project?.library?.style;
+      const member = style?.pack?.members.find(m => m.id === a.id);
+      if (ctx.store && !member) throw new Error("Choose a selected pack member from editor_project_context or omit projectId to inspect the workspace library.");
+      if (member?.kind === "instruction") return packInstruction(store.directory, style!, a.id);
+      const item = member ?? (await resolveLibraryItem(store.root,a.id,defaultSkills)).item;
+      if (item.kind === "scene") {
+        const linked = await packSource(store.directory, style, item.id);
+        return (await readPrivatePack(store.root, item.id, linked?.root.path)).info;
+      }
       if (item.kind === "graphic") {
         const dir = await fs.mkdtemp(path.join(await fs.realpath(app.getPath("temp")), "nami-inspect-"));
-        try { return describeGraphic(await loadLibraryGraphic(store.root, item.id, dir)); }
+        try { return describeGraphic(await loadLibraryGraphic(store.root, item.id, dir, style, store.directory)); }
         finally { await fs.rm(dir, { recursive: true, force: true }); }
       }
       if(item.kind!=="style"&&item.kind!=="instruction")throw new Error("Choose a graphic, style or instruction.");
@@ -3596,14 +3605,14 @@ async function dispatch(
       const editing = a.editing === undefined ? {} : {
         editing: await editingGuidance(store.root, defaultSkills, project.library, a.editing),
       };
-      return { ...context, ...editing, media: await materials.summary(store).catch(() => undefined) };
+      return { ...(agent ? agentContext(context, a.knownPackDigest) : context), ...editing, media: await materials.summary(store).catch(() => undefined) };
     }
     case "selectGuidance": {
       ensureIdle(store,agent);
       const project=store.project,directory=store.directory;
       if(!project||(!agent&&a.projectId!==project.id)||a.revision!==project.revision)throw new Error("Project changed. Read current context and retry.");
       const command: Extract<Command,{type:"guidanceSelect"}>={type:"guidanceSelect"};
-      if(a.style!==undefined)command.style=a.style===null?null:await pinLibraryStyle(store.root,a.style,directory);
+      if(a.style!==undefined)command.style=a.style===null?null:await pinLibraryStyle(store.root,a.style,directory,{expectedDigest:a.styleDigest});
       if(a.instructions!==undefined) {
         if(!Array.isArray(a.instructions)||a.instructions.length>50)throw new Error("Select up to 50 instructions");
         command.instructions=[];
@@ -3620,7 +3629,7 @@ async function dispatch(
       }
       if(a.style===undefined&&a.instructions===undefined)throw new Error("Choose style or instructions to update");
       await store.commit(command,a.revision,{projectId:project.id,directory});
-      return agent?readProjectContext(store.project!,directory):state(store);
+      return agent ? agentContext(await readProjectContext(store.project!,directory)) : state(store);
     }
     case "graphicMatches": {
       if (!store.project) throw new Error("Open a project first");
@@ -4475,7 +4484,10 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   }
   if (method === "exportSubmit" || method === "export")
     return dispatch(method, { ...args, projectId: args.projectId || session.projectId || undefined }, true);
-  if (!PROJECT_METHODS.has(method)) return dispatch(method, args, true);
+  // Library browsing stays project-free. An explicit project requests an immutable member.
+  const projectMember = method === "libraryItem" && args.projectId !== undefined;
+  if (projectMember && (typeof args.projectId !== "string" || !args.projectId)) throw new Error("Choose a projectId.");
+  if (!PROJECT_METHODS.has(method) && !projectMember) return dispatch(method, args, true);
   const nameOf = (id: string) => `"${ui.sessions.find((s) => s.id === id)?.project.name || id}"`;
   const { projectId, pinnedNow } = agents.resolve(
     session,
@@ -4564,9 +4576,14 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   }
 }
 async function agentState(view: ProjectStore, session: AgentSession, note?: string, base = state(view)) {
+  // Give agents the selection and directory entry, not a second copy of the
+  // internal dependency index on every state read. Keep the renderer snapshot intact.
+  const project = base.project, style = project?.library?.style;
+  const visible = style?.pack ? { ...project, library: { ...project?.library,
+    style: { name: style.name, ref: style.ref, path: style.path } } } : project;
   // Snapshot session and project together before another request can switch projects.
   const result = {
-    ...base,
+    ...base, project: visible,
     agent: {
       sessionId: session.id,
       client: session.client,

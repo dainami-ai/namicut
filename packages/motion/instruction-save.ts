@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { atomic, confined } from "../project-core/store";
 import { connectRoot, libraryRoots } from "./catalogue";
-import { readLibraryInstruction } from "./library-instructions";
+import { readLibraryInstruction } from "./instruction-source";
 import { validateRequirements, type Requirement } from "../project-core/library-context";
 const hash=(v:string|Buffer)=>createHash("sha256").update(v).digest("hex");
 const canonical=(v:any):string=>JSON.stringify(v,(_,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
