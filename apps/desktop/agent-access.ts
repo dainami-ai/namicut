@@ -129,8 +129,17 @@ export class ConnectionActivity {
     if (!key) return false;
     const entry = this.usage.get(key);
     entry?.sessions.delete(session);
-    if (!entry?.setup) this.usage.delete(key);
+    if (!entry?.setup && !entry?.sessions.size) this.usage.delete(key);
     return this.sessions.delete(session);
+  }
+
+  // Removing setup does not revoke a running process. Retain only its live sessions.
+  removeSetup(setup: string | undefined, name: string) {
+    if (!setup) return;
+    const key = setup + ":" + name;
+    const entry = this.usage.get(key);
+    if (!entry?.sessions.size) this.usage.delete(key);
+    else entry.setup = "";
   }
 
   clear() { this.usage.clear(); this.sessions.clear(); }

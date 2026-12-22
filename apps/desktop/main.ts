@@ -32,7 +32,7 @@ import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
-import { agentDirectory } from "./agent-directory";
+import { agentDirectory, installLink } from "./agent-directory";
 import { ConnectionActivity, agentName, readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
@@ -731,23 +731,26 @@ function appDeps(): AppDeps {
   // Development checks point this at a throwaway folder so real agent settings are never touched.
   const home = process.env.NAMI_AGENT_HOME || homedir();
   const searchPath = async () => [
-    ...(await shellPath()).split(":"),
+    ...(process.platform === "win32" ? process.env.PATH || "" : await shellPath()).split(path.delimiter),
     path.join(home, ".local", "bin"), path.join(home, ".grok", "bin"), path.join(home, ".kimi-code", "bin"),
-    "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin",
+    ...(process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]),
   ].filter(Boolean);
   return {
     home,
+    openCodeDesktop: async () => (await desktopAgents()).some(host => host.name === "OpenCode"),
+    configHome: process.env.NAMI_AGENT_HOME ? undefined : process.env.XDG_CONFIG_HOME,
     codexHome: process.env.NAMI_AGENT_HOME ? undefined : process.env.CODEX_HOME,
     claudeDir: process.env.NAMI_AGENT_HOME ? undefined : process.env.CLAUDE_CONFIG_DIR,
     which: async (command) => {
       for (const dir of await searchPath()) {
-        const file = path.join(dir, command);
+        if (!path.isAbsolute(dir)) continue;
+        const file = path.join(dir, process.platform === "win32" ? command + ".exe" : command);
         if (await fs.access(file, fs.constants.X_OK).then(() => true, () => false)) return file;
       }
       return "";
     },
     run: async (command, args) => {
-      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: (await searchPath()).join(":") };
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: (await searchPath()).join(path.delimiter) };
       delete env.ELECTRON_RUN_AS_NODE;
       if (process.env.NAMI_AGENT_HOME) {
         delete env.CODEX_HOME;
@@ -3106,8 +3109,8 @@ async function dispatch(
     case "agentCopy":
       if (agent || !mcp || a.workspace !== store.root) throw new Error("Agent access changed.");
       if (!a.text || typeof a.text !== "string" || a.text.length > 40000) throw new Error("Invalid setup text.");
-      clipboard.writeText(a.text);
-      if (clipboard.readText() !== a.text) throw new Error("Couldn’t copy setup.");
+      // Electron resolves when the OS accepts the write. Never read the user's clipboard.
+      await clipboard.writeText(a.text);
       return true;
     case "agentConfig": {
       if (agent) throw new Error("Connection settings are local UI only");
@@ -4293,16 +4296,31 @@ async function dispatch(
     case "agentDirectory":
       if (agent) throw new Error("Not available to agents");
       return desktopAgents();
-    case "agentInstallClaude": {
-      if (agent || !store.root || !mcp || store.root !== a.workspace)
+    case "agentInstall": {
+      if (agent || !store.root || a.enabled !== !!mcp || store.root !== a.workspace || !a.installer)
         throw new Error("Check your workspace and agent access.");
-      const host = (await desktopAgents()).find(row => row.extension);
-      if (!host || host.installedExtension || !mcp || store.root !== a.workspace)
-        throw new Error("Check Claude Desktop and your workspace, then try again.");
-      const file = path.join(app.isPackaged ? process.resourcesPath : __dirname, "NamiCut.mcpb");
-      const error = await shell.openPath(file);
-      if (error) throw new Error("Couldn’t open the extension. Check that Claude Desktop handles MCPB files.");
-      return true;
+      const host = (await desktopAgents()).find(row => row.installer === a.installer);
+      if (!host?.installer || host.installedExtension || a.enabled !== !!mcp || store.root !== a.workspace)
+        throw new Error("Setup changed. Reopen Add agent and try again.");
+      if (host.installer === "claude") {
+        const file = path.join(app.isPackaged ? process.resourcesPath : __dirname, "NamiCut.mcpb");
+        const error = await shell.openPath(file);
+        if (error) throw new Error("Couldn’t open the extension. Check that Claude Desktop handles MCPB files.");
+      } else {
+        const c = agentConnector();
+        c.env.NAMICUT_SETUP_ID = randomUUID();
+        const url = installLink(host.installer, c);
+        try {
+          if (process.platform === "win32" && url.length > 2081) throw new Error();
+          await shell.openExternal(url);
+        } catch {
+          throw new Error("Couldn’t open " + host.name + ". Try Advanced setup.");
+        }
+      }
+      if (a.enabled !== !!mcp || store.root !== a.workspace)
+        throw new Error("Workspace or access changed. Check agent access.");
+      if (!mcp) return dispatch("mcp", { enabled: true, workspace: a.workspace });
+      return state(store);
     }
     case "agentApps": {
       if (agent) throw new Error("Not available to agents");
@@ -4317,7 +4335,7 @@ async function dispatch(
       if (agent || changingAgent) throw new Error("Agent settings are unavailable.");
       changingAgent = true;
       try {
-        const current = (await agentApps()).managed.find(row => row.id === a.id);
+        const current = (await listApps(appDeps(), agentConnector())).find(row => row.id === a.id);
         if (!current?.available || current.problem || current.revision !== a.revision || !store.root ||
             store.root !== a.workspace || a.enabled !== !!mcp)
           throw new Error("Settings changed. Refresh and try again.");
@@ -4331,6 +4349,8 @@ async function dispatch(
             throw new Error("Workspace or access changed. Check agent access.");
           if (!mcp) await dispatch("mcp", { enabled: true, workspace: a.workspace });
         }
+        connectionActivity.removeSetup(current.setupId, current.name);
+        emit({ type: "agentConnection" });
         return state(store);
       } finally { changingAgent = false; }
     }

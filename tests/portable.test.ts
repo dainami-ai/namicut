@@ -155,3 +155,21 @@ test("unlabelled clients appear only during their session and names are safe to 
   activity.release("s2");
   assert.deepEqual(activity.manual([], () => true), []);
 });
+
+test("removing setup keeps live sessions visible and never converts past activity into a manual setup", () => {
+  const id = "1220c23b-2d2b-4764-81fa-985584960175";
+  const activity = new ConnectionActivity();
+  const rows = () => activity.manual([], () => true);
+  activity.record(id, "one", "OpenCode");
+  activity.record(id, "two", "OpenCode");
+  activity.removeSetup(id, "OpenCode");
+  assert.deepEqual(rows()[0].sessions, ["one", "two"]);
+  activity.release("one");
+  assert.deepEqual(rows()[0].sessions, ["two"]);
+  activity.release("two");
+  assert.deepEqual(rows(), []);
+  activity.record(id, "closed", "Muse Code");
+  activity.release("closed");
+  activity.removeSetup(id, "Muse Code");
+  assert.deepEqual(rows(), []);
+});

@@ -319,7 +319,7 @@
 .agent-logo:has(.native-icon) { background: transparent; border: 0; }
 .connect-agents .agent-logo img.native-icon { width: 36px; height: 36px; }
 .connect-universal img { margin-inline: 3px; }
-.connect-sheet:has(.connect-universal) { width: min(426px,90vw); }
+.connect-sheet:has(.connect-help) { width: min(426px,90vw); }
 .connect-sheet .agents-row + .agents-row { border-top: 1px solid var(--gray-11); }
 
 .connect-pair, .connect-pair > span { display: flex; align-items: center; }
@@ -331,3 +331,17 @@
 .connect-retry { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .connect-retry button { flex: none; }
 .connect-retry .connect-error { margin: 0; color: var(--ag-text); }
+
+.connect-sheet:has(.connect-help) > .agents-row { min-height: 48px; }
+.connect-help { position: sticky; bottom: -20px; background: var(--color-panel); padding-bottom: 12px; margin-bottom: -12px; display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--gray-12); margin-top: 10px; padding-top: 12px; }
+.connect-agents .connect-help button { display: flex; align-items: center; gap: 8px; color: var(--ag-muted); border: 0; background: transparent; padding-inline: 10px; }
+.connect-agents .connect-help button:hover { color: var(--ag-text); background: var(--ag-field); }
+.connect-sheet:has(.connect-help) header { margin-bottom: 8px; }
+.connect-sheet:has(.connect-help) > p { margin: 6px 0; }
+.connect-sheet .connect-actions { flex-wrap: wrap; }
+.connect-agents > .connect-foot, .connect-agents > .connect-error { margin-bottom: 12px; }
+
+@media (max-height: 620px) {
+  .connect-sheet:has(.connect-help) > .agents-row { min-height: 40px; }
+  .connect-sheet:has(.connect-help) .agent-logo { width: 30px; height: 30px; }
+}

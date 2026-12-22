@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { manualSetup } from "./agent-formats";
+import { localServer, manualSetup } from "./agent-formats";
 import { validSetup, type Connector } from "./agent-access";
 
 /**
@@ -9,7 +9,7 @@ import { validSetup, type Connector } from "./agent-access";
  * change) adds NamiCut to an app's tool list, using that app's own `mcp add` command where it has
  * one. Nothing else in the app's settings is touched.
  */
-export type AgentAppId = "claude" | "codex" | "antigravity" | "grok" | "kimi";
+export type AgentAppId = "claude" | "codex" | "antigravity" | "grok" | "kimi" | "opencode" | "muse";
 export type AgentApp = {
   id: AgentAppId;
   name: string;
@@ -28,6 +28,8 @@ export type AppDeps = {
   home: string;
   codexHome?: string;
   claudeDir?: string;
+  configHome?: string;
+  openCodeDesktop?: () => Promise<boolean>;
   /** Absolute path of a command, or "" when not installed. */
   which: (command: string) => Promise<string>;
   run: (command: string, args: string[]) => Promise<void>;
@@ -78,11 +80,21 @@ const SPECS: Record<AgentAppId, Spec> = {
     command: "kimi",
     file: ".kimi-code/mcp.json", marker: ".kimi-code",
   },
+  opencode: {
+    name: "OpenCode", command: "opencode", file: "opencode/opencode.json", marker: "opencode",
+  },
+  muse: {
+    name: "Muse Code", command: "muse", file: "muse/settings.json", marker: "muse",
+  },
 };
 export const AGENT_APP_IDS = Object.keys(SPECS) as AgentAppId[];
 
 function location(id: AgentAppId, deps: AppDeps) {
   const spec = SPECS[id];
+  if (id === "opencode" || id === "muse") {
+    const dir = deps.configHome && path.isAbsolute(deps.configHome) ? deps.configHome : path.join(deps.home, ".config");
+    return { file: path.join(dir, spec.file), marker: path.join(dir, spec.marker) };
+  }
   const profile = id === "codex" ? deps.codexHome : id === "claude" ? deps.claudeDir : undefined;
   return profile
     ? { file: path.resolve(deps.home, profile, path.basename(spec.file)), marker: path.resolve(deps.home, profile) }
@@ -150,21 +162,76 @@ function toml(text: string) {
   };
 }
 
-function parse(file: string, text: string | null) {
+// After JSON validation, locate top-level members without reserializing unrelated values
+// (e.g. large numeric IDs). Reject ambiguous keys instead of guessing which one to edit.
+function members(text: string) {
+  const fields = new Map<string, {start: number; end: number; colon: number}>();
+  let depth = 0, start = 0, colon = 0;
+  for (const match of text.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\],:]/g)) {
+    const token = match[0], pos = match.index;
+    if (token === "{" || token === "[") {
+      if (++depth === 1) start = pos + 1;
+    } else if (depth === 1 && token === ":") colon = pos;
+    else if (depth === 1 && (token === "," || token === "}")) {
+      if (colon > start) {
+        const key = JSON.parse(text.slice(start, colon));
+        if (fields.has(key)) throw new Error(custom);
+        fields.set(key, { start, end: pos, colon });
+      }
+      start = pos + 1;
+    } else if (token === "}" || token === "]") depth--;
+  }
+  return fields;
+}
+
+function editField(text: string, key: string, value: string | null) {
+  const field = members(text).get(key);
+  if (field) {
+    if (value !== null) return text.slice(0, field.colon + 1) + " " + value + text.slice(field.end);
+    const next = text[field.end] === ",";
+    return text.slice(0, field.start - (!next && text[field.start - 1] === "," ? 1 : 0)) +
+      text.slice(field.end + (next ? 1 : 0));
+  }
+  if (value === null) return text;
+  const pos = text.indexOf("{") + 1;
+  return text.slice(0, pos) + JSON.stringify(key) + ": " + value +
+    (text.slice(pos).trimStart().startsWith("}") ? "" : ",") + text.slice(pos);
+}
+
+function parse(id: AgentAppId, file: string, text: string | null) {
   try {
     if (file.endsWith(".toml")) return toml(text ?? "");
-    const root = JSON.parse(text ?? "{}");
-    const servers = root.mcpServers === undefined ? {} : root.mcpServers;
+    const source = text ?? (id === "muse" ? '{"schema_version": 1}' : "{}");
+    const root = JSON.parse(source);
+    const key = id === "opencode" ? "mcp" : "mcpServers";
+    const servers = root[key] === undefined ? {} : root[key];
     if (![root, servers].every(v => v && typeof v === "object" && !Array.isArray(v))) throw new Error(custom);
+    if (id === "muse" && root.schema_version !== undefined && root.schema_version !== 1) throw new Error(custom);
+    const group = members(source).get(key);
+    const map = group ? source.slice(group.colon + 1, group.end) : "{}";
+    members(map);
+    let entry = servers[NAME];
+    if (id === "opencode" && entry !== undefined) {
+      if (entry?.type !== "local" || !Array.isArray(entry.command) ||
+          Object.keys(entry).some(k => !["type", "command", "environment"].includes(k))) throw new Error(custom);
+      entry = { command: entry.command[0], args: entry.command.slice(1), env: entry.environment };
+    }
     return {
-      entry: servers[NAME],
+      entry,
       replace(c: Connector | null) {
-        if (c) servers[NAME] = { ...servers[NAME], ...c };
-        else delete servers[NAME];
-        return JSON.stringify({ ...root, mcpServers: servers }, null, 2);
+        const value = c ? JSON.stringify(localServer(SPECS[id].name, c), null, 2) : null;
+        return editField(source, key, editField(map, NAME, value).trim());
       },
     };
   } catch { throw new Error(custom); }
+}
+
+async function readSettings(id: AgentAppId, file: string) {
+  if (id === "opencode" && await exists(file + "c"))
+    throw new Error("OpenCode uses a custom configuration. Your settings are unchanged.");
+  if ((id === "opencode" || id === "muse") && (await exists(file)) && !(await fs.lstat(file)).isFile())
+    throw new Error(custom);
+  return read(file);
 }
 
 function standard(entry: any) {
@@ -191,16 +258,16 @@ export async function listApps(deps: AppDeps, c: Connector): Promise<AgentApp[]>
     const { file, marker } = location(id, deps);
     const [binary, seen] = await Promise.all([deps.which(spec.command), exists(marker)]);
     let entry, problem;
-    try { entry = parse(file, await read(file)).entry; }
+    try { entry = parse(id, file, await readSettings(id, file)).entry; }
     catch (e) { problem = (e as Error).message; }
-    const available = id === "kimi" ? seen || !!binary : !!binary;
+    const available = !!binary || (!spec.add && (seen || (id === "opencode" && !!await deps.openCodeDesktop?.())));
     const connected = entry !== undefined;
     const outdated = connected && !matches(entry, c);
     if (connected && !standard(entry)) problem = custom;
     const setupId = entry?.env?.NAMICUT_SETUP_ID;
     const revision = entryRevision(file, entry, binary);
     return {
-      id, name: spec.name, installed: seen || !!binary || connected || !!problem,
+      id, name: spec.name, installed: available || seen || connected || !!problem,
       connected, available, outdated, revision, problem,
       setupId: !problem && !outdated && validSetup(setupId) ? setupId : undefined,
       file: file.startsWith(deps.home + path.sep) ? "~" + file.slice(deps.home.length) : file,
@@ -224,35 +291,39 @@ async function replace(file: string, original: string | null, text: string) {
 export async function connectApp(id: AgentAppId, deps: AppDeps, c: Connector, expected?: string) {
   const spec = SPECS[id];
   const { file } = location(id, deps);
-  const text = await read(file);
-  const config = parse(file, text);
+  const text = await readSettings(id, file);
+  const config = parse(id, file, text);
   const binary = await deps.which(spec.command);
   if (expected && entryRevision(file, config.entry, binary) !== expected) throw new Error(changed);
   if (config.entry !== undefined && !standard(config.entry)) throw new Error(custom);
-  if (id === "kimi" || config.entry !== undefined) {
+  if (!spec.add || config.entry !== undefined) {
     const candidate = config.replace(c);
-    if (!matches(parse(file, candidate).entry, c)) throw new Error(custom);
+    if (!matches(parse(id, file, candidate).entry, c)) throw new Error(custom);
     await replace(file, text, candidate);
     return;
   }
   if (!binary) throw new Error(`${spec.name} is not installed. Use “Connect via MCP” instead.`);
   if ((await read(file)) !== text) throw new Error(changed);
   await deps.run(binary, spec.add!(c));
-  if (!matches(parse(file, await read(file)).entry, c))
+  if (!matches(parse(id, file, await readSettings(id, file)).entry, c))
     throw new Error(`${spec.name} did not save NamiCut. Check its active profile.`);
 }
 
 export async function disconnectApp(id: AgentAppId, deps: AppDeps, expected?: string) {
   const spec = SPECS[id];
   const { file } = location(id, deps);
-  const text = await read(file);
-  const config = parse(file, text);
+  const text = await readSettings(id, file);
+  const config = parse(id, file, text);
   const binary = await deps.which(spec.command);
   if (expected && entryRevision(file, config.entry, binary) !== expected) throw new Error(changed);
   if (!standard(config.entry)) throw new Error(custom);
-  if (id === "kimi") return replace(file, text, config.replace(null));
+  if (!spec.remove) {
+    const candidate = config.replace(null);
+    if (parse(id, file, candidate).entry !== undefined) throw new Error(custom);
+    return replace(file, text, candidate);
+  }
   if (!binary) throw new Error(`Remove namicut in ${spec.name}’s settings.`);
   if ((await read(file)) !== text) throw new Error(changed);
   await deps.run(binary, spec.remove!);
-  if (parse(file, await read(file)).entry !== undefined) throw new Error(`${spec.name} still lists NamiCut. Remove it in its settings.`);
+  if (parse(id, file, await readSettings(id, file)).entry !== undefined) throw new Error(`${spec.name} still lists NamiCut. Remove it in its settings.`);
 }

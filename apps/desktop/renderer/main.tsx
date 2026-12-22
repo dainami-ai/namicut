@@ -1181,7 +1181,7 @@ function App() {
         )
       )
         return null;
-      if (["agentConnect", "agentInstallClaude", "agentDisconnect", "agentCheck", "agentConfig", "mcp"].includes(method)) throw e;
+      if (["agentConnect", "agentInstall", "agentDisconnect", "agentCheck", "agentConfig", "mcp"].includes(method)) throw e;
       setError(
         String(e).replace(
           /^Error: Error invoking remote method 'nami:call': Error: /,

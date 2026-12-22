@@ -86,36 +86,45 @@ async function verifyRuntime(call, project, evaluate) {
   }
 }
 
-// Only the disposable Kimi profile uses a file adapter. No agent CLI or login is needed.
-async function checkAgentConnection(call) {
+// Exercise all file adapters with disposable profiles. No agent CLI or login is needed.
+async function checkAgentConnection(call, id) {
   const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
   const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
-  const dir = path.join(process.env.NAMI_AGENT_HOME, ".kimi-code");
-  fs.mkdirSync(dir, { recursive: true });
-  const kimi = async () => (await call("agentApps")).find(row => row.id === "kimi");
+  const relative = { kimi: ".kimi-code/mcp.json", muse: ".config/muse/settings.json", opencode: ".config/opencode/opencode.json" };
+  const file = path.join(process.env.NAMI_AGENT_HOME, relative[id]);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const row = async () => (await call("agentApps")).find(app => app.id === id);
   const change = async (method) => {
     const { workspace, mcpEnabled } = await call("state");
-    return call(method, { id: "kimi", revision: (await kimi()).revision, workspace, enabled: mcpEnabled });
+    return call(method, { id, revision: (await row()).revision, workspace, enabled: mcpEnabled });
   };
   if (process.env.TEST_PHASE === "edit") {
-    assert.equal((await call("state")).mcpEnabled, false);
+    if (id === "kimi") assert.equal((await call("state")).mcpEnabled, false);
     await change("agentConnect");
   }
   assert.equal((await call("state")).mcpEnabled, true);
   assert.equal(await call("agentCheck"), true);
-  const entry = JSON.parse(fs.readFileSync(path.join(dir, "mcp.json"), "utf8")).mcpServers.namicut;
-  const client = new Client({ name: "kimi-code", version: "test" });
+  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  const local = config.mcp?.namicut;
+  const entry = id === "opencode"
+    ? { command: local.command[0], args: local.command.slice(1), env: local.environment }
+    : config.mcpServers.namicut;
+  const client = new Client({ name: id, version: "test" });
   try {
     await client.connect(new StdioClientTransport({ ...entry, stderr: "ignore" }));
     await client.listTools();
-    assert.equal((await kimi()).lastUsed, 0, "self-test and discovery cannot verify a client");
+    assert.equal((await row()).lastUsed, 0, "self-test and discovery cannot verify a client");
     const failed = await client.callTool({ name: "editor_open", arguments: { id: "missing" } });
     assert.ok(failed.isError);
-    assert.equal((await kimi()).lastUsed, 0);
+    assert.equal((await row()).lastUsed, 0);
     const result = await client.callTool({ name: "editor_guide", arguments: {} });
-    assert.ok(!result.isError && (await kimi()).live);
+    assert.ok(!result.isError && (await row()).live);
   } finally { await client.close(); }
-  console.log("Isolated MCP connection verified", process.env.TEST_PHASE);
+  if (id !== "kimi" && process.env.TEST_PHASE === "reopen") {
+    await change("agentDisconnect");
+    assert.equal((await row()).connected, false);
+  }
+  console.log("Isolated MCP connection verified", id, process.env.TEST_PHASE);
 }
 
 // Exercise the actual portable archive against a disposable editor profile, without launching Claude.
@@ -201,6 +210,29 @@ async function checkManualConnection(call, project) {
   console.log("Manual MCP connection verified", process.env.TEST_PHASE);
 }
 
+// Electron 44 clipboard writes return promises. Catch a false failure or an early success
+// without reading or overwriting the system clipboard.
+async function checkSetupCopy(call) {
+  const { clipboard } = require("electron");
+  const original = clipboard.writeText;
+  const { workspace } = await call("state");
+  const text = await call("agentConfig", { client: "json", workspace });
+  let copied;
+  const write = async value => {
+    await new Promise(resolve => setTimeout(resolve, 75));
+    copied = value;
+  };
+  try {
+    clipboard.writeText = write;
+    assert.equal(clipboard.writeText, write);
+    assert.equal(await call("agentCopy", { text, workspace }), true);
+    assert.equal(copied, text);
+    clipboard.writeText = async () => { throw Error("Clipboard unavailable"); };
+    await assert.rejects(call("agentCopy", { text, workspace }), /Clipboard unavailable/);
+  } finally { clipboard.writeText = original; }
+  console.log("Async setup copy verified");
+}
+
 async function exercise(win) {
   const evaluate = code => win.webContents.executeJavaScript(code);
   const call = (name, args = {}) => evaluate(`window.nami.call(${JSON.stringify(name)}, ${JSON.stringify(args)})`);
@@ -213,7 +245,8 @@ async function exercise(win) {
   };
   await waitFor('document.querySelector("#root button")');
   const phase = process.env.TEST_PHASE;
-  await checkAgentConnection(call);
+  for (const id of ["kimi", "opencode", "muse"]) await checkAgentConnection(call, id);
+  if (phase === "edit") await checkSetupCopy(call);
   let { project } = await call("state");
   if (phase === "edit") {
     if (process.platform !== "darwin") {

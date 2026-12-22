@@ -119,22 +119,31 @@ Layouts affect the selected timeline section (see "Layouts" below). Seven entran
 ## Agent connection
 
 Open Agents → Manage or Settings → Agent connections → Add agent.
-Choose an installed shortcut or **Connect via MCP** for a client that can launch
-a local stdio server. Review the workspace and setup change before confirming.
+Select your app and choose **Connect**. Review the workspace and proposed
+change before confirming. If the app is missing, install and open it, then
+choose **Can’t find your app? → Scan again**.
 All configured agents can read and edit videos in the chosen workspace when
 shared access is on. Their hosts may send text or pictures to an AI provider.
 NamiCut does not ask for their login. Keep NamiCut open.
 
-- **Connect** asks before changing a supported local configuration. **Set up**
-  copies settings for the selected app. Merge the NamiCut entry into existing
-  settings and reload the client. Copy again reuses the same setup.
-- For Claude Desktop, choose **Install → Open Claude** and confirm installation
+- **Claude Desktop** — choose **Open Claude** and confirm installation
   in Claude. Manage or remove the extension inside Claude. The local build
   creates `dist/NamiCut.mcpb` from the same connector as manual setup. It uses
-  the current user's standard editor profile on macOS or Windows. Custom
-  profiles use manual setup. The package contains no workspace credentials.
-
-- **Manual setup.** Add only the namicut entry to the client’s MCP settings.
+  the current user's standard editor profile on macOS or Windows. A practice
+  profile cannot open this installer. The package contains no credentials.
+- **VS Code and Cursor** — choose Open, review NamiCut in the receiving app
+  and approve installation there. These local links contain the launch paths
+  and a setup label. Never post them publicly. Manage the server in that app.
+- **Claude Code, Codex, Antigravity and Grok** — install their command-line
+  tools, confirm the change in NamiCut and restart the agent. Desktop-only
+  Codex and Antigravity installations can use **Set up** for manual setup.
+- **Kimi, Muse Code and OpenCode** — confirm the local settings change and
+  restart the agent. NamiCut adds one entry to the default JSON profile.
+  Custom configurations such as OpenCode JSONC stay untouched. Use the
+  connection’s options for the matching Advanced setup.
+- **Other local agents** — choose **Advanced → Connect via MCP**. This requires
+  support for starting a local stdio server. Add only the namicut entry
+  to the client’s MCP settings. Copy again reuses the same setup.
   Preserve other entries. For a form, expand Setup details and copy the command,
   arguments in order and both environment variables. Restart the client if needed.
   A client requiring a hosted URL cannot use this local setup.
@@ -150,8 +159,7 @@ NamiCut does not ask for their login. Keep NamiCut open.
 - Stop session ends that session. Remove setup removes a managed entry.
   Running sessions may continue after removal. Turn off Agent access to
   stop all clients. Per-client revocation is unavailable.
-- New installs use the host's own MCP command except Kimi, which uses a guarded
-  file replacement. Repair stages a supported entry before replacing it. NamiCut no
+- Kimi, OpenCode and Muse Code use a guarded file replacement. Repair stages a supported entry before replacing it. NamiCut no
   longer makes a persistent backup of Kimi's other MCP credentials. Old backups are
   untouched. Codex and Claude profile overrides apply when present in the desktop
   environment. Verify the file shown if your host uses multiple profiles.
