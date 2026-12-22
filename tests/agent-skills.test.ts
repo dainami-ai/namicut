@@ -196,3 +196,34 @@ test("a literal library match takes precedence over task suggestions", async t =
   const found = await listLibrary(workspace, { query: "remove pauses", kind: "instruction" }, builtin);
   assert.deepEqual(found.items.map(i => i.name), ["Remove pauses"]);
 });
+
+test("saved library IDs are filtered before pagination and never expand a folder grant", async t => {
+  const { workspace } = await fixture(t);
+  const items = (await listLibrary(workspace,{},builtin)).items;
+  const itemIds = ["missing", items[2].id, items[4].id];
+  const first = await listLibrary(workspace,{itemIds,limit:1},builtin);
+  assert.equal(first.total,2);
+  assert.equal(first.items[0].id,items[2].id);
+  assert.equal((await listLibrary(workspace,{itemIds,cursor:first.nextCursor},builtin)).items[0].id,items[4].id);
+  assert.equal((await listLibrary(workspace,{itemIds:[]},builtin)).total,0);
+});
+
+test("audio and other assets stay separate within a style and hidden sources disappear", async t => {
+  const { workspace, root } = await fixture(t);
+  const folder = path.join(root,"media");
+  await fs.mkdir(folder);
+  const entry = {id:"tour",version:"1.0.0"};
+  await fs.writeFile(path.join(folder,"collection.json"),JSON.stringify({
+    schema:"namicut.collection/1", id:"tour", items:[{...entry,kind:"style",manifest:"style.json"}],
+  }));
+  await fs.writeFile(path.join(folder,"style.json"),JSON.stringify({
+    schema:"namicut.style/1", ...entry, materials:[{path:"Intro.WAV"},{path:"Logo.png"},{path:"Outro.mp3"}],
+  }));
+  const connected = await connectRoot(workspace,folder);
+  const styleId = (await listLibrary(workspace,{kind:"style"})).items[0].id;
+  const sounds = await listLibrary(workspace,{styleId,audio:true});
+  assert.deepEqual(sounds.items.map(i=>i.name),["Intro.WAV","Outro.mp3"]);
+  assert.deepEqual((await listLibrary(workspace,{styleId,audio:false})).items.map(i=>i.name),["Logo.png"]);
+  await updateRoot(workspace,connected.id,"hide");
+  assert.equal((await listLibrary(workspace,{itemIds:sounds.items.map(i=>i.id)})).total,0);
+});

@@ -1,0 +1,138 @@
+import React, { useEffect, useRef, useState } from "react";
+import type { LibraryItem } from "../../../packages/motion/catalogue";
+import { LibraryCover } from "./library-visuals";
+
+const icons: Record<string,string> = {
+  "first-cut":"M8 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0M7 9l13 10M7 15L20 5",
+  "story-direction":"M3 5h18v14H3zM9 9l6 3-6 3z",
+  "quality-review":"M4 12l5 5L20 6",
+  "graphic-design":"M4 4h7v7H4zM14 4h6v7h-6zM4 14h7v6H4zM14 14h6v6h-6z",
+  "pack-author":"M3 17L16 4l4 4L7 21H3zM14 6l4 4",
+  "learn-reference":"M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z",
+  "source-material":"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
+  "motion-sound":"M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4",
+  "screen-framing":"M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6M8 8h8v8H8z",
+  skill:"M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3",
+  favorite:"M12 2l3 6.5 7 .9-5.1 5 1.3 7.1-6.2-3.4-6.2 3.4 1.3-7.1-5.1-5 7-.9z",
+};
+export function LibraryIcon({name,filled=false}:{name:string;filled?:boolean}) {
+  return <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill={filled?"currentColor":"none"} stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" strokeLinecap="round"><path d={icons[name] || icons.skill}/></svg>;
+}
+
+export function useFavorites(key:string) {
+  const [saved,setSaved]=useState<string[]>(()=>{
+    try {const list=JSON.parse(localStorage.getItem(key)||"[]");return Array.isArray(list)?list.filter(v=>typeof v==="string"):[];}
+    catch {return [];}
+  });
+  const toggle=(id:string)=>{
+    const next=saved.includes(id)?saved.filter(v=>v!==id):[...saved,id];
+    localStorage.setItem(key,JSON.stringify(next));
+    setSaved(next);
+  };
+  return {saved,toggle};
+}
+export function Favorite({id,name,book}:{id:string;name:string;book:ReturnType<typeof useFavorites>}) {
+  const active=book.saved.includes(id);
+  return <button className="lib-star" aria-pressed={active} aria-label={"Favorite "+name} title={active?"Remove from favorites":"Add to favorites"} onClick={()=>book.toggle(id)}>
+    <LibraryIcon name="favorite" filled={active}/>
+  </button>;
+}
+
+export function isAudio(item:LibraryItem) {
+  return item.kind==="material" && /\.(wav|mp3)$/i.test(item.path);
+}
+
+// Load connected media only as it enters the viewport. Keep large files on disk.
+function useMedia(item:LibraryItem) {
+  const ref=useRef<HTMLDivElement>(null);
+  const [url,setUrl]=useState<string>(),[problem,setProblem]=useState("");
+  useEffect(()=>{
+    let live=true;
+    const observer=new IntersectionObserver(([entry])=>{
+      if(!entry.isIntersecting)return;
+      observer.disconnect();
+      window.nami.call("libraryGet",{rootId:item.rootId,path:item.path}).then(file=>{
+        if(!live)return;
+        if(file.media)setUrl(file.media);
+        else setProblem(file.issue||"Preview unavailable");
+      }).catch(()=>{if(live)setProblem("File unavailable");});
+    });
+    if(ref.current)observer.observe(ref.current);
+    return ()=>{live=false;observer.disconnect();};
+  },[item.id]);
+  return {ref,url,problem};
+}
+function ImageCover({item}:{item:LibraryItem}){
+  const {ref,url,problem}=useMedia(item);
+  return <div ref={ref} className="library-cover">{url?<img src={url} alt=""/>:problem}</div>;
+}
+// The renderer permits blob media. Do not expand its content policy for data URLs.
+function mediaBytes(url:string) {
+  return Uint8Array.from(atob(url.slice(url.indexOf(",")+1)),c=>c.charCodeAt(0));
+}
+export function LocalMedia({url,video=false}:{url:string;video?:boolean}) {
+  const [src,setSrc]=useState<string>();
+  useEffect(()=>{
+    const next=URL.createObjectURL(new Blob([mediaBytes(url)],{type:url.slice(5,url.indexOf(";"))}));
+    setSrc(next);
+    return ()=>URL.revokeObjectURL(next);
+  },[url]);
+  return video?<video className="library-media" controls src={src}/>:<audio controls src={src}/>;
+}
+export function Waveform({item}:{item:LibraryItem}) {
+  const {ref,url,problem}=useMedia(item);
+  const audio=useRef<HTMLAudioElement>(null);
+  const [duration,setDuration]=useState(0);
+  const [bars,setBars]=useState<number[]>([]),[time,setTime]=useState(0),[playing,setPlaying]=useState(false),[failed,setFailed]=useState(false);
+  useEffect(()=>{
+    if(!url)return;
+    let live=true;
+    const bytes=mediaBytes(url);
+    const player=audio.current!;
+    const local=URL.createObjectURL(new Blob([bytes],{type:url.slice(5,url.indexOf(";"))}));
+    player.src=local;
+    async function decode(){
+      const samples=await new OfflineAudioContext(1,1,12000).decodeAudioData(bytes.buffer);
+      const levels=new Array(96).fill(0);
+      for(let channel=0;channel<samples.numberOfChannels;channel++){
+        const data=samples.getChannelData(channel);
+        for(let i=0;i<data.length;i++){
+          const index=Math.floor(i*levels.length/data.length);
+          levels[index]=Math.max(levels[index],Math.abs(data[i]));
+        }
+      }
+      const peak=Math.max(.001,...levels);
+      if(live)setBars(levels.map(v=>Math.max(1,v/peak*17)));
+    }
+    decode().catch(()=>{if(live)setFailed(true);});
+    return ()=>{live=false;player.pause();URL.revokeObjectURL(local);};
+  },[url]);
+  return <div ref={ref} className="lib-wave">
+    <audio ref={audio} onLoadedMetadata={e=>setDuration(e.currentTarget.duration)} preload="metadata" onError={()=>setFailed(true)}
+      onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onPause={()=>setPlaying(false)}
+      onPlay={e=>{document.querySelectorAll<HTMLAudioElement>(".lib-wave audio").forEach(v=>{if(v!==e.currentTarget)v.pause();});setPlaying(true);}}/>
+    {failed||problem?<span>{problem||"Preview unavailable"}</span>:<>
+      <button aria-label={(playing?"Pause ":"Play ")+item.name} disabled={!url} onClick={()=>playing?audio.current?.pause():audio.current?.play().catch(()=>setFailed(true))}>{playing?"Ⅱ":"▶"}</button>
+      <div className="lib-track">
+        <svg viewBox="0 0 288 36" preserveAspectRatio="none" aria-hidden="true">{bars.map((v,i)=><rect key={i} x={i*3} y={18-v} width="2" height={v*2} fill={i*duration<time*bars.length?"var(--accent)":"currentColor"}/>)}</svg>
+        <input type="range" aria-label={"Seek "+item.name} min={0} max={duration} value={time} step=".01" onChange={e=>{if(audio.current)audio.current.currentTime=Number(e.target.value);setTime(Number(e.target.value));}}/>
+      </div>
+      <span>{(time||duration).toFixed(1)}s</span>
+    </>}
+  </div>;
+}
+
+export function ItemCard({item,open,book,collection}:{collection?:string;item:LibraryItem;open:()=>void;book:ReturnType<typeof useFavorites>}){
+  const skill=item.kind==="instruction",audio=isAudio(item);
+  const builtins:Record<string,string>={"first-cut":"Transcribe and clean up takes","story-direction":"Plan what viewers need to see","quality-review":"Check the finished edit"};
+  const display=collection||(item.rootId==="builtin"&&builtins[item.itemId])||item.description||(item.kind==="graphic"&&item.width?item.width+" × "+item.height:item.compatibility);
+  return <article className={"lib-card"+(skill?" lib-skill":"")}>
+    {audio&&<Waveform item={item}/>}
+    <button className="lib-open" data-item={item.id} onClick={open} aria-label={item.name}>
+      {skill?<span className="lib-glyph"><LibraryIcon name={item.itemId}/></span>:
+        audio?null:item.kind==="material"&&/\.(png|jpe?g|webp)$/i.test(item.path)?<ImageCover item={item}/>:<LibraryCover item={item}/>}
+      <span className="lib-caption"><strong>{item.name}</strong><span title={display}>{display}</span></span>
+    </button>
+    <Favorite id={item.id} name={item.name} book={book}/>
+  </article>;
+}

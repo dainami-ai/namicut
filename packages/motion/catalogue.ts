@@ -248,10 +248,12 @@ function taskMatcher(search: string) {
   };
 }
 
-export async function listLibrary(workspace: string, query: { query?: string; kind?: string; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
+export async function listLibrary(workspace: string, query: { query?: string; kind?: string; itemIds?: string[]; audio?: boolean; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
   const { roots, collections, all } = await catalogue(workspace, builtin);
   const search = String(query.query || "").toLocaleLowerCase();
-  const scoped = all.filter(i => (!query.kind || i.kind === query.kind) &&
+  const included = Array.isArray(query.itemIds) ? new Set(query.itemIds) : undefined;
+  const scoped = all.filter(i => (!included || included.has(i.id)) &&
+    (query.audio === undefined || (i.kind === "material" && /\.(mp3|wav)$/i.test(i.path) === query.audio)) && (!query.kind || i.kind === query.kind) &&
     (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) &&
     (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
   let matches = scoped.filter(i => !search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search));
