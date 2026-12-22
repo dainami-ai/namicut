@@ -186,6 +186,27 @@ async function checkManualConnection(call, project) {
     await client.connect(new StdioClientTransport({ ...setup, stderr: "ignore" }));
     await client.listTools();
     assert.deepEqual(await manual(), []);
+    const initial = await run("editor_discover");
+    assert.equal(initial.target.id, project.id);
+    assert.equal(initial.target.pinned, false);
+    assert.equal(initial.connectorVersion, require("../package.json").version);
+    assert.equal(initial.editorVersion, initial.connectorVersion);
+    assert.equal(initial.access.mode, "shared");
+    assert.ok(!JSON.stringify(initial).includes(process.env.NAMI_USER_DATA));
+    const cli = (...args) => require("node:util").promisify(require("node:child_process").execFile)(
+      process.execPath, [path.resolve("dist/cli.cjs"), ...args], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
+    assert.deepEqual(JSON.parse((await cli("discover")).stdout), initial);
+    const detail = await run("editor_discover", { tool: "editor_first_cut" });
+    assert.deepEqual(JSON.parse((await cli("tools", "editor_first_cut")).stdout), detail);
+    const guide = await run("editor_guide", { topic: "first-cut" });
+    assert.equal((await cli("guide", "first-cut")).stdout.trim(), guide.guide);
+    const invalid = { action: "apply" };
+    const error = await client.callTool({ name: "editor_first_cut", arguments: invalid });
+    assert.ok(error.isError);
+    assert.equal(error.structuredContent.code, "invalid_input");
+    await assert.rejects(cli("call", "editor_first_cut", JSON.stringify(invalid)),
+      e => JSON.parse(e.stderr).code === error.structuredContent.code);
+    console.log("Discovery, topic and error parity verified", JSON.stringify(initial).length, "characters");
     await run("editor_open", { id: project.id });
     const [row] = await manual();
     assert.equal(row.name, "Sample assistant");
@@ -194,13 +215,43 @@ async function checkManualConnection(call, project) {
     if (edit) {
       await call("pointerSet", { projectId: project.id, clipIds: [project.clips[0].id] });
       assert.equal((await run("editor_pointer")).clips[0].id, project.clips[0].id);
-      const changed = await run("editor_edit", {
-        revision: project.revision, command: { type: "rename", name: "Manual edit" },
-      });
+      const pinned = await run("editor_discover");
+      assert.ok(pinned.target.pinned);
+      assert.deepEqual(pinned.selection.clipIds, [project.clips[0].id]);
+      const write = { requestId: "rename-once", revision: project.revision, command: { type: "rename", name: "Manual edit" } };
+      const changed = await run("editor_edit", write);
+      const again = await run("editor_edit", write);
+      assert.ok(again.repeatedRequest && again.changeId === changed.changeId);
+      const conflict = await client.callTool({ name: "editor_edit", arguments: { ...write, command: { type: "rename", name: "Other" } } });
+      assert.ok(conflict.isError);
+      assert.equal(conflict.structuredContent.code, "request_conflict");
+      const stale = await client.callTool({ name: "editor_edit", arguments: { revision: project.revision, command: { type: "rename", name: "Other" } } });
+      assert.equal(stale.structuredContent.code, "changed");
+      assert.ok(stale.structuredContent.changes.some(c => c.changeId === changed.changeId));
+      console.log("Request replay, conflict and stale edit verified");
       assert.equal(changed.project.name, "Manual edit");
       const undone = await run("editor_history", { revision: changed.project.revision, direction: "undo" });
       assert.equal(undone.undone.length, 1);
-      assert.equal((await run("editor_state")).project.name, project.name);
+      const restored = (await run("editor_state")).project;
+      assert.equal(restored.name, project.name);
+      const transcript = path.join((await call("state")).workspace, "sample-words.json");
+      fs.writeFileSync(transcript, JSON.stringify([
+        { text: "first", start: 0.1, end: 0.2 },
+        { text: "removed", start: 0.6, end: 0.8 },
+        { text: "second", start: 1.2, end: 1.3 },
+      ]));
+      await run("editor_import_transcript", { revision: restored.revision, assetId: project.clips[0].assetId, path: transcript });
+      const range = { start: 0, end: 1500000, limit: 1 };
+      const first = await run("editor_transcript_range", range);
+      assert.equal(first.words[0].text, "first");
+      const next = await run("editor_transcript_range", { ...range, offset: first.nextOffset, revision: first.revision });
+      assert.deepEqual(next.words.map(w => [w.text, w.start]), [["second", 700000]]);
+      assert.equal(next.nextOffset, null);
+      const plan = await run("editor_first_cut", { action: "plan", assetId: project.clips[0].assetId });
+      assert.equal(plan.action, "plan");
+      assert.equal(plan.revision, first.revision);
+      assert.equal((await run("editor_discover")).target.revision, first.revision);
+      console.log("Timeline transcript paging and first cut plan verified", first.revision);
     }
   } finally { await client.close(); }
   await checkDesktopExtension(call);

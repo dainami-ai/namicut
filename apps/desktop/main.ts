@@ -58,8 +58,13 @@ import { readPosts, recordPost, recordPostedByHand, setStage } from "../../packa
 import type { PageApp } from "../../packages/project-core/page";
 import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
-import { TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../../packages/mcp/tools";
+import { TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
+import { guide } from "../../packages/mcp/topics";
+import { describeTool, recordsEdit } from "../../packages/mcp/contract";
+import { failure, ToolFailure } from "../../packages/mcp/failures";
+import { discover, requestIdentity, transcriptRange, validateRequest } from "./agent-discovery";
+declare const __NAMI_VERSION__: string;
 import { readChanges, savedTakeovers } from "../../packages/project-core/change-log";
 import { ChangedError, ago as changeAgo, type ChangeOwner } from "../../packages/project-core/change-touch";
 import { UndoBlocked, ownerAfter, type UndoActor } from "../../packages/project-core/selective-undo";
@@ -4449,14 +4454,17 @@ async function dispatch(
 /** Write results by requestId for 10 minutes: a retried write (after a timeout) returns the first result. */
 const agentRequests = new RequestResults();
 /** One agent tool call: identify the session, pick its project, run it. Many agents may edit one project at once. */
-async function agentCall(sessionId: string, client: string, name: string, args: any, pid = 0) {
+async function agentCall(sessionId: string, client: string, name: string, args: any, pid: number, setup: string, version: string | null) {
+  const bridge = mcp;
   if (name === "agent_release") {
     agents.close(sessionId);
     return { ok: true };
   }
+  if (typeof name !== "string" || !Object.hasOwn(TOOL_METHODS, name))
+    throw new ToolFailure("unsupported", "Unknown tool.");
+  validateRequest(name, args);
   const method = TOOL_METHODS[name];
   if (["projectContext","selectGuidance","stylePrefs"].includes(method)&&typeof args.projectId!=="string")throw new Error("An explicit projectId is required");
-  if (!method) throw new Error("Unknown tool");
   const session = agents.touch(sessionId, client);
   if (pid > 0 && session.pid !== pid) {
     session.pid = pid;
@@ -4476,7 +4484,14 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
       callId,
     };
   };
-  if (method === "guide") return { guide: AGENT_GUIDE };
+  if (method === "guide") return { guide: guide(args.topic) };
+  if (method === "discover") {
+    if (args.tool !== undefined) return describeTool(args.tool);
+    // Discovery never opens a file or changes the session pin.
+    const id = session.projectId || ui.displayedId;
+    const project = ui.sessions.find(s => s.id === id)?.project;
+    return discover(__NAMI_VERSION__, version, session.projectId, ui.displayedId, project, pointers.get(id));
+  }
   if (method === "projects")
     return (await ui.list()).map((r) => ({
       ...r,
@@ -4505,6 +4520,9 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     nameOf,
   );
   const view = await ui.load(projectId, meta(args.summary));
+  if (!bridge || bridge !== mcp || agents.get(sessionId) !== session || session.stopped || session.closed)
+    throw new ToolFailure("denied", "Agent access changed.");
+  if (method === "transcriptRange") return transcriptRange(view.project!, args);
   if (method === "team" || method === "focus" || method === "takeover") return teamworkCall(method, view, session, args);
   // Showing a video means "let me see it": NamiCut opens it and comes beside this chat.
   if (method === "show" || method === "showBeside") {
@@ -4522,9 +4540,10 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const { projectId: _target, summary, requestId: rawRequest, ...rest } = args;
   const checking = method === "inspectFrame" || method === "reviewResult" || method === "agentPreview";
   const before = { state: session.state, activity: session.activity };
-  const writing = WRITE_METHODS.has(method) && !(method === "history" && rest.action === "status");
-  const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
-  const repeated = requestKey ? agentRequests.repeat(requestKey) : undefined;
+  const writing = recordsEdit(method, rest);
+  const request = writing && rawRequest && sessionId !== "legacy"
+    ? requestIdentity([sessionId, client, setup], projectId, name, args) : undefined;
+  const repeated = request && agentRequests.repeat(request.key, request.signature);
   if (repeated) return repeated;
   if (writing) {
     // A chat that ended without saying goodbye (killed, or a one-shot run) leaves the "editing" list.
@@ -4557,7 +4576,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
       : result;
   };
   try {
-    const result = await (requestKey ? agentRequests.remember(requestKey, run()) : run());
+    const result = await (request ? agentRequests.remember(request.key, run(), request.signature) : run());
     if (writing && view.project) {
       const ids = new Set(view.session?.changesFor(callId) ?? []);
       const targets = changedTargets((view.session?.receipts ?? []).filter((r) => ids.has(r.id)), lightBefore, view.project);
@@ -4741,7 +4760,10 @@ async function enableMcp() {
         }
         const result = client === "namicut-self-check" && name === "editor_guide"
           ? { guide: AGENT_GUIDE }
-          : await agentCall(sessionId, agentName(client), name, args || {}, pid);
+          : await agentCall(sessionId, agentName(client), name, args ?? {}, pid, setup,
+              String(req.headers["x-namicut-version"] || "").slice(0, 40) || null);
+        if (bridge !== mcp || (name !== "agent_release" && agents.get(sessionId)?.stopped))
+          throw new ToolFailure("denied", "Agent access changed.");
         // A successful tool response is evidence. Listing tools or starting a session is not.
         res.once("finish", () => {
           if (!bridge || bridge !== mcp || res.statusCode !== 200 || client === "namicut-self-check") return;
@@ -4756,12 +4778,10 @@ async function enableMcp() {
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
         // A refused out-of-date write also lists the clashing changes (code "changed").
-        const changed = e instanceof ChangedError ? { code: e.code, changes: e.changes }
-          : e instanceof UndoBlocked ? { code: e.code, blockers: e.blockers }
-          : e instanceof UndoRefused ? { code: e.code } : {};
-        res.end(
-          JSON.stringify({ error: e instanceof Error ? e.message : String(e), ...changed }),
-        );
+        const problem = e instanceof ChangedError ? new ToolFailure(e.code, e.message, { changes: e.changes })
+          : e instanceof UndoBlocked ? new ToolFailure(e.code, e.message, { blockers: e.blockers })
+          : e instanceof UndoRefused ? new ToolFailure(e.code, e.message) : e;
+        res.end(JSON.stringify(failure(problem)));
       }
     })();
   });
@@ -4778,6 +4798,7 @@ async function enableMcp() {
   });
 }
 async function disableMcp() {
+  agentRequests.clear();
   connectionActivity.clear();
   mcp?.close();
   mcp = null;
