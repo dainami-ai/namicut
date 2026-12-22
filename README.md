@@ -11,7 +11,10 @@
 </p>
 
 <p align="center">
+  <!-- Uncomment once repository is public:
   <a href="https://github.com/dainami-ai/namicut/releases/latest"><img src="https://img.shields.io/github/v/release/dainami-ai/namicut?style=flat&color=ef6461&labelColor=0c0c0d&label=release" alt="Latest release"></a>
+  -->
+  <a href="https://namicut.tech/docs"><img src="https://img.shields.io/badge/docs-namicut.tech-ef6461?style=flat&labelColor=0c0c0d" alt="NamiCut docs"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-ef6461?style=flat&labelColor=0c0c0d" alt="Apache 2.0 license"></a>
   <a href="#download"><img src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows-222226?style=flat&labelColor=0c0c0d" alt="macOS and Windows"></a>
 </p>
