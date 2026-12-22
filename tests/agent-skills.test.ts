@@ -87,5 +87,17 @@ test("skills: bound discovery and leave a search route for the rest", async t =>
   assert.ok(result.available.length <= 16);
   assert.equal(result.available[0].source, "builtin");
   assert.match(result.search!, /editor_library_list/);
-  assert.equal((await listLibrary(workspace, { kind: "instruction" }, builtin)).total, 23);
+  assert.equal((await listLibrary(workspace, { kind: "instruction" }, builtin)).total, 25);
+});
+
+test("skills: reference study and material sourcing are discoverable without assuming provider access", async t => {
+  const { workspace } = await fixture(t);
+  const skills = await agentSkills(workspace, builtin);
+  const read = (name: string) => readLibraryInstruction(workspace, skills.available.find(s => s.name === name)!.id, builtin);
+  const learn = await read("Learn from reference");
+  assert.match(learn.text, /editor_reference/);
+  const source = await read("Find missing material");
+  assert.match(source.text, /editor_source_search/);
+  assert.equal(source.checks.length, 3);
+  assert.ok(source.checks.every(r => r.required === false && r.status === "unknown"));
 });

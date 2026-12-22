@@ -1,0 +1,14 @@
+{
+  "schema": "namicut.instruction/1",
+  "id": "learn-reference",
+  "name": "Learn from reference",
+  "version": "1.0.0",
+  "description": "Learn a look from a project video or rebuild an editable scene with new footage.",
+  "tags": [
+    "match this style",
+    "reverse engineer",
+    "recreate this edit",
+    "reference video"
+  ],
+  "entry": "SKILL.md"
+}

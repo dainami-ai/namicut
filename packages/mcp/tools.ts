@@ -17,9 +17,10 @@ export const string = { type: "string" },
 const graphicFields = { id: string, digest: string, version: string, start: number, trackId: string, parameters: { type: "object" }, fitToCanvas: { type: "boolean" } };
 const graphicRequired = ["id", "digest", "start"];
 const cue = { oneOf: [schema({ phrase: string }, ["phrase"]), schema({ click: { const: true } }, ["click"]),
-  schema({ verifiedAt: number }, ["verifiedAt"])] };
+  schema({ verifiedAt: { ...number, description: "Timeline µs of the named action itself. The editor adds the delay. Give observation times separately." } }, ["verifiedAt"])] };
 const roleInput = schema({ cue, values: { type: "object" } }, ["values"]);
 const rules = schema({ heading: { enum: ["speechStart","phrase","visual"] }, result: { enum: ["click","phrase","visual"] },
+  triggers: { ...schema({ heading: string, result: string }), description: "For each visual role name the precise action that starts timing, distinct from later evidence." },
   requires: { type: "array", items: string, minItems: 1, maxItems: 8, uniqueItems: true } }, ["heading","result","requires"]);
 const walkthrough = schema({ intent: { enum: ["preview","apply"], description: "Default preview only. Use apply only for an explicit edit request." },
   evidence: { type: "array", items: schema({ name: string, at: number }, ["name","at"]), maxItems: 8 },
@@ -182,6 +183,7 @@ const BASE_TOOLS = [
     },    {name:"editor_export_status",description:"Get progress, stage, errors and completed file path for one export job in the current workspace.",inputSchema:schema({jobId:string},["jobId"])},
     {name:"editor_export_list",description:"List export jobs across projects in the current workspace, including finished and dismissed history.",inputSchema:schema({})},
     {name:"editor_export_cancel",description:"Cancel a queued or running export by job ID; editing is unaffected.",inputSchema:schema({jobId:string},["jobId"])},
+    {name:"editor_reference",description:"Read-only: measure a project video locally for a style study or editable scene. Source start/end in µs, up to 15s per call. Sample at 1–60 fps (default 30). Optional picture crop in fractions. Returns candidate picture changes and audio rises. Verify with editor_source_frames before assigning events.",inputSchema:schema({assetId:string,mode:{enum:["style","scene"]},start:number,end:number,fps:number,crop:schema({x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},["x","y","w","h"])},["assetId","mode"])},
     {name:"editor_source_frames",description:"Read-only: look at any source file of the project (the filmed video, a material, any asset) at given source times, without the timeline or edit lock. times: up to 24 source times in microseconds, or range {start,end,count} spread evenly (ends included). Optional crop {x,y,w,h} as fractions of the picture, maxEdge 160–1920 px. sheet:true returns one contact sheet with each tile labelled by its time; otherwise one PNG per time.",inputSchema:schema({assetId:string,times:{type:"array",items:number,maxItems:24},range:schema({start:number,end:number,count:number},["start","end","count"]),crop:schema({x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},["x","y","w","h"]),sheet:{type:"boolean"},maxEdge:number},["assetId"])},
     {name:"editor_source_search",description:"Read-only: search the project's Materials by on-screen text and speech (a local index built on this Mac). Returns ranked time ranges (source microseconds and m:ss) per file, the matching text, and thumbnails of the top results. Files still being indexed are listed under waiting; search again when they are ready. Check a hit with editor_source_frames before using it.",inputSchema:schema({query:string,assetIds:{type:"array",items:string},limit:number},["query"])},
     {name:"editor_first_cut",description:"Plan or apply a reversible, audio-measured first cut before any effects. Start with action:\"prepare\" to reuse words or start local transcription. While transcribing, poll action:\"status\" with the returned assetId until ready. Use the same assetId for plan and apply. The read-only action:\"plan\" measures the local audio floor (clean = floor+5 dB, soft = floor+9 dB, glued = do not cut), detects dead air, false starts, trailing fragments, repeated takes and name mishears without modifying the project. Show the plan and refine keeps/overrides/options (all editorial rules are soft defaults you can override with a stated reason) until gluedCount is 0. action:\"apply\" (requires current revision) commits one undo step per section through cutRange/wordText, protects intentional demo playback, leaves layouts alone unless Page notes specify them, writes a short First cut report onto the Page with clickable soft-boundary times, and stops for review with no effects added.",inputSchema:schema({action:{enum:["prepare","status","plan","apply"]},revision:number,assetId:string,writeReport:{type:"boolean"},options:{type:"object"}},["action"])},
@@ -245,6 +247,7 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_post_record: "postRecord",
   editor_posts: "posts",
   editor_post_manage: "postManage",
+  editor_reference: "reference",
   editor_source_frames: "sourceFrames",
   editor_source_search: "sourceSearch",
   editor_first_cut: "firstCut",
@@ -257,7 +260,7 @@ export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
-  "privatePack", "libraryGraphicAdd", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
+  "privatePack", "libraryGraphicAdd", "reference", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
   "agentPreview",
 ]);
 /** Operations that change a project. Many agents may run these on one project at once; each returns changeId. */

@@ -139,6 +139,7 @@ import {
 import { SourceIndexer } from "./source-indexer";
 import { ScreenText } from "./screen-text";
 import { MaterialsService } from "./materials-service";
+import { inspectReference } from "./reference";
 import { FirstCutService } from "./first-cut-service";
 import { PartsService } from "./parts-service";
 import { PartsHelpersService } from "./parts-helpers-service";
@@ -1968,6 +1969,8 @@ async function dispatch(
       if (method === "filmTranscribe") { void materials.transcribe(projectId, modelId).catch(() => {}); return { started: 1 }; }
       return method === "filmAdd" ? materials.addFilm(projectId, file, modelId) : materials.replaceFilm(projectId, file, modelId);
     }
+    case "reference":
+      return inspectReference(store, a);
     case "sourceFrames":
       if (!store.project) throw new Error("Open a project first");
       return materials.frames(store, a);

@@ -151,6 +151,23 @@ test("private walkthrough draft, second recording, selective update and offline 
   await commit({ type: "motionUpdate", id: placed.graphics[0].motionId, clipId: placed.graphics[0].clipId, parameters: { size: 78 } });
   assert.equal(store.project!.motions[0].parameters.label, "A different task");
   assert.deepEqual(store.project!.motions[1], out.motions[1]);
+  const rule = { ...spec.rules, result: "visual" as const };
+  const revise = (rules: typeof rule) => ({ revision: store.project!.revision, sceneId: v2.id, spec: { rules } });
+  await assert.rejects(draftPack(store, revise(rule)), /rules.triggers.result/);
+  const repeated = { ...rule, triggers: { result: "measurement" } };
+  await assert.rejects(draftPack(store, revise(repeated)), /separately/);
+  const visualRule = { ...rule, triggers: { result: "Press Compare" } };
+  const visual = revise(visualRule);
+  const visualDraft = await draftPack(store, visual);
+  const issued = await draftPack(store, { ...visual, digest: visualDraft.review }, true);
+  const reread = await readPrivatePack(workspace, issued.id);
+  assert.equal(reread.info.digest, issued.digest);
+  assert.match(reread.info.timing!, /Press Compare/);
+  assert.equal(reread.info.fallback, "stop");
+  const retimed = await draftPack(store, { revision: store.project!.revision, sceneId: issued.id, spec: { delay: 210000 } });
+  assert.match(retimed.timing!, /210000 µs once/);
+  assert.doesNotMatch(retimed.workflow, /## Visual timing/);
+  assert.deepEqual(retimed.scene.rules, visualRule);
   // Simulate an existing Stage 3 collection whose scene predates automatic cues.
   const packs = await privatePackDirectory(workspace);
   const oldPath = path.join(packs, scene.id.split(":")[1], "scene.json");

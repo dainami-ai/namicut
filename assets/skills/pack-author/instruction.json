@@ -2,7 +2,7 @@
   "schema": "namicut.instruction/1",
   "id": "pack-author",
   "name": "Pack author",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Save an approved look and editing workflow as a private walkthrough pack, reuse it on new footage, or update selected defaults.",
   "tags": ["save my style", "template", "use my usual look", "private pack", "walkthrough", "bigger heading", "save this setup"],
   "entry": "SKILL.md"

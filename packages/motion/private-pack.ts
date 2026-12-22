@@ -18,6 +18,7 @@ export type SceneRules = {
   heading: "speechStart" | "phrase" | "visual";
   result: "click" | "phrase" | "visual";
   requires: string[];
+  triggers?: Partial<Record<Role, string>>;
 };
 type Pack = {
   rules?: SceneRules;
@@ -38,16 +39,38 @@ function prose(value: unknown, max = 4000) {
   return value.trim();
 }
 
-function checkedRules(value?: SceneRules): SceneRules {
+function checkedRules(value?: SceneRules, legacy = false): SceneRules {
   if (!value || !["speechStart", "phrase", "visual"].includes(value.heading) ||
       !["click", "phrase", "visual"].includes(value.result) ||
-      Object.keys(value).some(k => !["heading", "result", "requires"].includes(k)) ||
+      Object.keys(value).some(k => !["heading", "result", "requires", "triggers"].includes(k)) ||
       !Array.isArray(value.requires) || !value.requires.length || value.requires.length > 8)
     throw new Error("Set rules.heading (speechStart, phrase or visual), rules.result (click, phrase or visual) and 1–8 required observations in rules.requires.");
   const requires = value.requires.map(key => prose(key, 100));
   if (new Set(requires.map(k => k.toLowerCase())).size !== requires.length)
     throw new Error("Name each required observation once.");
-  return { heading: value.heading, result: value.result, requires };
+  if (value.triggers !== undefined && (!value.triggers || typeof value.triggers !== "object" ||
+      Array.isArray(value.triggers) || Object.keys(value.triggers).some(k => !roles.includes(k as Role) || value[k as Role] !== "visual")))
+    throw new Error("Name triggers only for visual roles.");
+  const triggers: SceneRules["triggers"] = {};
+  for (const role of roles) if (value[role] === "visual") {
+    if (legacy && value.triggers === undefined) continue;
+    const action = value.triggers?.[role];
+    if (typeof action !== "string" || requires.some(r => r.toLowerCase() === action.trim().toLowerCase()))
+      throw new Error("Describe the precise action in rules.triggers." + role + " separately from the required observations.");
+    triggers[role] = prose(action, 160);
+  }
+  return { heading: value.heading, result: value.result, requires, ...(Object.keys(triggers).length ? { triggers } : {}) };
+}
+
+// Render from the structured fields every time, so a version update cannot keep an old delay.
+function timingInstructions(rules: SceneRules | undefined, delay: number) {
+  if (!rules?.triggers) return "";
+  const lines = roles.flatMap(role => rules.triggers?.[role] ? [role + " trigger — " + rules.triggers[role]] : []);
+  return ["", "", "## Visual timing", ...lines,
+    "Inspect consecutive frames around each action. Set verifiedAt to the action itself. NamiCut adds the result delay of " + delay + " µs once.",
+    "Check these separately by the result entrance — " + rules.requires.join(", ") + ".",
+    "Supply each observation time in evidence. Never use readiness as the trigger or add the delay yourself. Stop if the action is ambiguous or proof is missing."
+  ].join("\n");
 }
 
 export function checkPlacement(rect: Rect) {
@@ -155,7 +178,8 @@ function contents(pack: Pack) {
   add("STYLE.md", look);
   add("instruction.json", { schema: "namicut.instruction/1", id: "walkthrough", version, name: name + " walkthrough",
     description: "Edit a demonstration using this private pack. Inspect the demo scene and bind new footage and words.", entry: "SKILL.md" });
-  add("SKILL.md", workflow);
+  const timing = timingInstructions(pack.rules, delay);
+  add("SKILL.md", workflow + timing);
   add("scene.json", scene);
   for (const role of roles) {
     const { manifest, html } = graphics[role];
@@ -165,6 +189,7 @@ function contents(pack: Pack) {
   // Exercise the same archive limits and format as a portable collection.
   const digest = hash(encodeCommunityArchive(files));
   return { files, info: { id: `private:${id}:demo`, name, version, digest, look, workflow, scene,
+    ...(timing ? { timing: timing.trim(), fallback: "stop" } : {}),
     fields: roles.map(role => {
       const { slots, manifest } = graphics[role];
       return { role, inputs: slots.map(key => ({ key, type: manifest.variables.find(v => v.id === key)?.type })) };
@@ -192,10 +217,14 @@ export async function readPrivatePack(workspace: string, ref: string) {
     if (manifest.files.length !== 1 || manifest.files[0].hash !== hash(html)) throw new Error("Graphic changed. Restore this pack version.");
     return { manifest, html, rect, slots };
   }
+  const rules = scene.rules === undefined ? undefined : checkedRules(scene.rules, true);
+  const timing = timingInstructions(rules, scene.delay);
+  const instructions = await text("SKILL.md");
+  if (!instructions.endsWith(timing)) throw new Error("Scene and trigger instructions disagree. Restore this pack version.");
   const pack: Pack = {
     name: JSON.parse(await text("style.json")).name, series: match[2], generation: Number(match[3]),
-    rules: scene.rules === undefined ? undefined : checkedRules(scene.rules),
-    look: await text("STYLE.md"), workflow: await text("SKILL.md"), delay: scene.delay, effect: scene.effect,
+    rules,
+    look: await text("STYLE.md"), workflow: instructions.slice(0, instructions.length - timing.length), delay: scene.delay, effect: scene.effect,
     graphics: { heading: await component("heading"), result: await component("result") },
   };
   const { info, files } = contents(pack);
