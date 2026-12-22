@@ -1,0 +1,15 @@
+{
+  "schema": "namicut.instruction/1",
+  "id": "story-direction",
+  "name": "Story direction",
+  "version": "1.0.0",
+  "description": "Plan what to show or let viewers hear for each passage, using the actual recording and approved examples.",
+  "tags": [
+    "edit this video",
+    "walkthrough",
+    "roundup",
+    "which visual",
+    "show the result"
+  ],
+  "entry": "SKILL.md"
+}

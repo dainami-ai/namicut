@@ -585,3 +585,14 @@ Save `rules.heading` as speechStart, phrase or visual and `rules.result` as clic
 Preview the entire scene within one shot up to 60 seconds. Boxes must fit the canvas. During the middle of a rendered graphic the preview checks DOM text matching supplied labels for clipping and very small rendered height. Check animated entrances, exits, captions, other artwork, canvas-drawn text and picture clearance visually. Recheck all cues after manual footage changes.
 
 By default previews return no placement review. For an explicit edit request, preview the same scene with `walkthrough.intent` set to `apply` and include video. The returned review binds the proposal to the running editor, agent session, project revision and pack. An agent must respect the user's request when choosing intent. Applying pins the look, scene and skill with editable instances and an optional native picture effect in one undo step. Unrelated skills remain selected.
+
+## Editing guidance for connected agents
+
+A plain `editor_project_context` call still returns the selected project context. A connected agent can add the optional `editing` field to read the relevant NamiCut Essentials instructions without a selection or timeline change.
+
+- `plan` loads Story direction. Identify the viewer's goal and the actual evidence before choosing a treatment.
+- `source` loads Find missing material. Tool availability and capture or provider consent need separate checks.
+- `design` loads Graphic design, Screen capture and framing, and Motion and sound. Use only the treatments that apply.
+- `review` loads Quality review for a separate playback and source check.
+
+Selected instructions stay in `instructions`. When the matching item is pinned, the phase points to its digest instead of supplying a newer copy. Only the bundled collection can supply unselected defaults. First Cut and pack authoring stay separate. The connected agent interprets the footage and performs the checks. A context read cannot establish whether a claim is true or whether playback passed.

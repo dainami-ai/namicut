@@ -1,4 +1,4 @@
-import { agentSkills } from "../../packages/motion/agent-skills";
+import { agentSkills, editingGuidance } from "../../packages/motion/agent-skills";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
@@ -3586,7 +3586,11 @@ async function dispatch(
     case "projectContext": {
       const project=store.project;
       if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
-      return {...await readProjectContext(project,store.directory),media:await materials.summary(store).catch(()=>undefined)};
+      const context = await readProjectContext(project, store.directory);
+      const editing = a.editing === undefined ? {} : {
+        editing: await editingGuidance(store.root, defaultSkills, project.library, a.editing),
+      };
+      return { ...context, ...editing, media: await materials.summary(store).catch(() => undefined) };
     }
     case "selectGuidance": {
       ensureIdle(store,agent);

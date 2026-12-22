@@ -1,0 +1,14 @@
+{
+  "schema": "namicut.instruction/1",
+  "id": "motion-sound",
+  "name": "Motion and sound",
+  "version": "1.0.0",
+  "description": "Time movement, holds, transitions and audio around real actions, speech and intentional listening.",
+  "tags": [
+    "pacing",
+    "sound effects",
+    "music",
+    "animation"
+  ],
+  "entry": "SKILL.md"
+}

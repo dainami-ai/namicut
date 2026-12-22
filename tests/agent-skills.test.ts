@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { agentSkills } from "../packages/motion/agent-skills";
+import { agentSkills, editingGuidance } from "../packages/motion/agent-skills";
 import { bundledSkills, connectRoot, listLibrary, updateRoot } from "../packages/motion/catalogue";
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../packages/motion/library-instructions";
 import { ProjectStore } from "../packages/project-core/store";
+import { PROJECT_METHODS, TOOL_METHODS, TOOLS, WRITE_METHODS } from "../packages/mcp/tools";
 
 const builtin = bundledSkills(path.resolve("assets/skills"));
 async function fixture(t: test.TestContext) {
@@ -87,7 +88,7 @@ test("skills: bound discovery and leave a search route for the rest", async t =>
   assert.ok(result.available.length <= 16);
   assert.equal(result.available[0].source, "builtin");
   assert.match(result.search!, /editor_library_list/);
-  assert.equal((await listLibrary(workspace, { kind: "instruction" }, builtin)).total, 25);
+  assert.equal((await listLibrary(workspace, { kind: "instruction" }, builtin)).total, 30);
 });
 
 test("skills: reference study and material sourcing are discoverable without assuming provider access", async t => {
@@ -100,4 +101,64 @@ test("skills: reference study and material sourcing are discoverable without ass
   assert.match(source.text, /editor_source_search/);
   assert.equal(source.checks.length, 3);
   assert.ok(source.checks.every(r => r.required === false && r.status === "unknown"));
+});
+
+test("editing phases load only the requested built-in instructions without selecting or running them", async t => {
+  const { root, workspace, store } = await fixture(t);
+  const before = store.snapshot();
+  const method = TOOL_METHODS.editor_project_context;
+  assert.ok(PROJECT_METHODS.has(method) && !WRITE_METHODS.has(method));
+  const schema = TOOLS.find(tool => tool.name === "editor_project_context")!.inputSchema;
+  assert.deepEqual(schema.required, ["projectId"]);
+  const phases = { plan: ["story-direction"], source: ["source-material"], design: ["graphic-design", "screen-framing", "motion-sound"], review: ["quality-review"] };
+  assert.deepEqual(schema.properties.editing.enum, Object.keys(phases));
+
+  // A connected collection can use the same local names and item IDs.
+  const other = path.join(root, "other");
+  await fs.mkdir(other);
+  await fs.writeFile(path.join(other, "collection.json"), JSON.stringify({
+    schema: "namicut.collection/1", id: "namicut-editing", community: { archiveHash: "a".repeat(64) },
+    items: [{ id: "story-direction", manifest: "item.json", kind: "instruction", version: "2.0.0" }],
+  }));
+  await fs.writeFile(path.join(other, "item.json"), JSON.stringify({
+    schema: "namicut.instruction/1", id: "story-direction", name: "Story direction", version: "2.0.0", entry: "guide.md",
+  }));
+  await fs.writeFile(path.join(other, "guide.md"), "Unselected instruction");
+  await connectRoot(workspace, other);
+  const directory = await agentSkills(workspace, builtin);
+  assert.equal(directory.available.filter(s => s.name === "Story direction").length, 2);
+  for (const [phase, expected] of Object.entries(phases)) {
+    const result = await editingGuidance(workspace, builtin, { }, phase);
+    assert.deepEqual(result.skills.map(s => s.itemId), expected);
+    for (const skill of result.skills) {
+      assert.equal(skill.source, "builtin");
+      assert.ok(directory.available.some(s => s.source === "builtin" && s.id === skill.id));
+      const direct = await readLibraryInstruction(workspace, skill.id, builtin);
+      assert.equal(skill.digest, direct.digest);
+      assert.equal(skill.text, direct.text);
+      assert.deepEqual(skill.checks, direct.checks);
+    }
+    assert.doesNotMatch(JSON.stringify(result), /Unselected instruction|agent-skills-/);
+  }
+  for (const bad of ["__proto__", "first-cut", "plan/../review", ["design"], null])
+    await assert.rejects(editingGuidance(workspace, builtin, undefined, bad), /Choose plan/);
+  assert.deepEqual(store.snapshot(), before);
+});
+
+test("editing uses the verified project copy in place of a changed built-in guide", async t => {
+  const { root, workspace, store } = await fixture(t);
+  const folder = path.join(root, "bundled");
+  await fs.cp(builtin.path, folder, { recursive: true });
+  const bundle = bundledSkills(await fs.realpath(folder));
+  const id = "builtin:namicut-editing:quality-review";
+  const pin = await pinLibraryInstruction(workspace, id, store.directory, undefined, bundle);
+  const library = { instructions: [pin] };
+  const saved = await readProjectContext({ ...store.project!, library }, store.directory);
+  await fs.writeFile(path.join(folder, "quality-review/SKILL.md"), "Future version");
+  const context = await editingGuidance(workspace, bundle, library, "review");
+  assert.deepEqual(context.skills, [{ source: "selected", itemId: pin.ref.itemId, digest: pin.ref.digest, version: pin.ref.version }]);
+  assert.equal(context.skills[0].digest, saved.instructions[0].pin.ref.digest);
+  assert.doesNotMatch(saved.instructions[0].text, /Future version/);
+  const fresh = await editingGuidance(workspace, bundle, undefined, "review");
+  assert.equal(fresh.skills[0].text, "Future version");
 });
