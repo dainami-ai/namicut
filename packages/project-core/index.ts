@@ -424,6 +424,8 @@ export type Command =
   | { type: "replaceMedia"; replacements:{ from:string; asset:Asset }[]; transcript:"carry"|"clear" }
   | {
       type: "insert"; assetId: string; start?: number; asOverlay?: boolean;
+      /** Select a source span in microseconds before looking for a free spot. */
+      in?: number; duration?: number;
       /** Sound: land on this role's lane (made when missing). */
       role?: LaneRole;
       /** Lane to land on (drag to timeline). Must fit the file: audio on an audio lane, pictures on a video or overlay lane. */
@@ -2213,14 +2215,34 @@ export function apply(
         clip.fit = lane.id === "camera" ? "cover" : "contain";
       }
       const set = [clip];
-      const lead = p.assets.find(a => a.id === command.assetId)!.offset || 0;
+      const asset = p.assets.find(a => a.id === command.assetId)!;
+      const lead = asset.offset || 0;
+      const ranged = command.in !== undefined || command.duration !== undefined;
+      if (ranged) {
+        const from = command.in === undefined ? 0 : command.in;
+        assert(time(from) && (asset.kind === "image" ? from === 0 : from < asset.duration),
+          "Choose a source in point inside the file (zero for stills)");
+        const length = command.duration === undefined ? clip.duration - from : command.duration;
+        assert(time(length) && length > 0 && time(clip.start + length), "Use a positive duration in microseconds");
+        assert(asset.kind === "image" || length <= asset.duration - from, "Insert extends past the source");
+        clip.in = from;
+        clip.duration = length;
+      }
       for (const id of command.with ?? []) {
         assert(id !== command.assetId && p.assets.some(a => a.id === id), "A file of the set is missing");
         const a = p.assets.find(x => x.id === id)!;
         // Recorded sets keep each file's start on the shared clock (asset offsets), like a Record take.
         const member = assetClip(p, id, clip.start, a.kind === "video" && clip.trackId !== "camera" ? "camera" : undefined);
         const shift = (a.offset || 0) - lead;
-        if (shift >= 0) member.start += shift;
+        if (ranged) {
+          // Intersect the requested lead window with each recording on its shared clock.
+          const first = Math.max(clip.in, shift);
+          const end = Math.min(clip.in + clip.duration, shift + member.duration);
+          assert(end > first, "A linked file does not overlap this source range");
+          member.start += first - clip.in;
+          member.in = first - shift;
+          member.duration = end - first;
+        } else if (shift >= 0) member.start += shift;
         else { member.in = Math.min(-shift, Math.max(0, member.duration - 1)); member.duration -= member.in; }
         set.push(member);
       }

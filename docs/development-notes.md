@@ -3,6 +3,12 @@
 Detailed feature notes, limits and history for people working on the code. The short overview is in the
 [README](../README.md).
 
+## Agent production trials
+
+- `insert` accepts a source `in` and `duration` in microseconds. It validates the range before placing linked takes and searching for free space. Omit both to retain full-file placement.
+- A ready local audio job with a voice returns `placement` for the current project revision. Check the voice clip count and unmuted originals after `audioApply`, including on cached results and after undo. These counts cannot establish sync or sound quality.
+- During export, a single static SDR grade with independent RGB channels can use three 256-entry tables on the decoded frame. Eligibility requires the generated shader to match the saved grade. Luminance-dependent corrections, animation, portrait protection, LUTs and custom edits keep their shader path. Preview is unchanged. Compare decoded samples because rounding and encoding can differ.
+
 ## Implemented
 
 - Desktop display/window click selection and free-aspect area selection, followed by a live preview.

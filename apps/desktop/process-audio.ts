@@ -8,7 +8,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { binary, type ProjectStore } from "../../packages/project-core/store";
-import type { Asset } from "../../packages/project-core";
+import type { Asset, Project } from "../../packages/project-core";
 
 type Action = Method | "auto";
 type Echo = {delayMs:number; gain:number};
@@ -71,6 +71,22 @@ async function execute(bin: string, args: string[], cwd: string, signal: AbortSi
   return log;
 }
 
+// A completed job and an audible treatment are separate facts. Recompute the
+// placement from the current project, including after a trim, undo or retry.
+export function voicePlacement(p: Project, assetId: string, voiceId: string) {
+  const active = (c: Project["clips"][number]) => !c.muted && c.volume > 0 && c.sourceStream !== "picture" &&
+    !p.tracks.find(t => t.id === c.trackId)?.muted;
+  const clips = p.clips.filter(c => c.assetId === voiceId);
+  const originals = p.clips.filter(c => c.assetId === assetId && active(c));
+  const state = !p.assets.some(a => a.id === voiceId) ? "missing" :
+    !clips.length ? "unplaced" : clips.some(active) ? "placed" : "muted";
+  return { revision:p.revision, state, voiceClips:clips.length, unmutedOriginals:originals.length,
+    hint:state === "missing" ? "The result is no longer in Materials. Check history or process again." :
+      state === "unplaced" ? "Only in Materials. After placing the originals, use audioApply with the intended clipIds and voiceId. Verify the mix." :
+      state === "muted" ? "Check voice clip and lane levels before exporting." :
+      "Check sound across cuts. Confirm each intended take has the right voice and no duplicate audio." };
+}
+
 // One local worker. Only register derived assets here. Applying them is a separate revision-checked edit.
 export class AudioProcessing {
   constructor(private slots = new MediaSlots()) {}
@@ -88,7 +104,9 @@ export class AudioProcessing {
       const entry = this.jobs.get(req.jobId ?? "");
       if (!entry || entry.job.projectId !== p.id) throw Error("Audio job not found in this project");
       if (req.action === "cancel" && entry.job.stage !== "saving") entry.controller.abort();
-      return { ...entry.job };
+      const {job} = entry;
+      return { ...job, ...(job.state === "ready" && job.voiceId ?
+        {placement:voicePlacement(p,job.assetId,job.voiceId)} : {}) };
     }
     if (req.action !== "auto" && !methods.includes(req.action)) throw Error("Choose auto, denoise, level, normalize, enhance, deecho or separate");
     if (req.action!=="auto" && [req.policy,req.methods,req.compareOnly,req.sampleStartsUs].some(v=>v!==undefined))
@@ -129,7 +147,10 @@ export class AudioProcessing {
         if (!a) return true;
         try { return (await fs.stat(await store.assetPath(a.id))).size > 0; } catch { return false; }
       }));
-      if (present.every(Boolean)) return {state:"ready", voiceId:voice.id, musicId:music?.id, report:voice.processed?.automatic?.report};
+      const current = store.project;
+      if (!current || current.id !== p.id) throw Error("Open the original project again");
+      if (present.every(Boolean)) return {state:"ready", voiceId:voice.id, musicId:music?.id,
+        placement:voicePlacement(current,asset.id,voice.id), report:voice.processed?.automatic?.report};
     }
     if (req.action === "separate" && (!provider || !path.isAbsolute(provider) ||
         !await fs.stat(provider).then(s => s.isFile(), () => false)))

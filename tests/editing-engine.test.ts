@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createProject, fullRect, ticks, timelineTranscript, validate, type Command, type Project } from "../packages/project-core";
 import { refineMatte } from "../packages/project-core/cutout";
-import { cleanupFilter, loudnessGain, AudioProcessing } from "../apps/desktop/process-audio";
+import { cleanupFilter, loudnessGain, AudioProcessing, voicePlacement } from "../apps/desktop/process-audio";
 import { PROJECT_METHODS, TOOLS, TOOL_METHODS } from "../packages/mcp/tools";
 import type { ProjectStore } from "../packages/project-core/store";
 
@@ -474,4 +474,74 @@ test("reference audio compares total channel power across mono, centre-panned st
   assert.ok(Math.abs(analyseRhythm(stereo,0,2)!.rmsHighDb-expected)<.01);
   for(let i=0;i<stereo.length;i+=2)stereo[i]*=-1;
   assert.ok(Math.abs(analyseRhythm(stereo,0,2)!.rmsHighDb-expected)<.01);
+});
+
+import { staticGrade } from "../packages/motion/static-grade";
+
+test("static RGB grades preserve alpha and apply the editable instance after master and channel curves",()=>{
+  const saved=edit(fixture(),{type:"gradeSave",name:"RGB",curves:{master:[[0,0],[1,.5]],blue:[[0,.25],[1,.75]]}});
+  const p=edit(saved,{type:"gradeApply",gradeId:saved.grades![0].id,clipIds:["a"],strength:.8});
+  const c=p.clips[0],e=c.effects![0],raw=Uint8Array.of(200,100,0,13,0,0,200,255);
+  staticGrade(c,p.grades)!(raw);
+  assert.deepEqual([...raw],[120,60,51,13,0,0,131,255]);
+  e.params.strength=0;
+  const orig=raw.slice();
+  staticGrade(c,p.grades)!(raw);
+  assert.deepEqual(raw,orig);
+  e.params.strength=1;
+  e.params.temperature=1;
+  const white=Uint8Array.of(100,100,100,0);
+  staticGrade(c,p.grades)!(white);
+  assert.deepEqual([...white],[100,50,76,0]);
+  assert.equal(staticGrade(c),undefined);
+  const changes:Partial<typeof e>[] = [{code:e.code+" "},{from:c.in+1},{to:c.in+c.duration},
+    {params:{shadows:.2}},{params:{rampIn:200}},{keys:[{at:0,params:{strength:.5}}]}];
+  for(const change of changes){
+    assert.equal(staticGrade({...c,effects:[{...e,...change}]},p.grades),undefined);
+  }
+  assert.equal(staticGrade({...c,effects:[e,e]},p.grades),undefined);
+});
+
+test("a ranged insert places only the requested take, even with a linked offset and a free slot",()=>{
+  const p=fixture();
+  const cmd={type:"insert" as const,assetId:"v",trackId:"video",in:ticks(2),start:ticks(8),duration:ticks(1)};
+  const single=edit(p,cmd).clips.at(-1)!;
+  assert.equal(single.in,ticks(2));
+  assert.equal(single.duration,ticks(1));
+  assert.equal(edit(p,{...cmd,duration:undefined}).clips.at(-1)!.duration,ticks(18));
+  assert.throws(()=>edit(p,{...cmd,duration:0}),/duration/);
+  assert.throws(()=>edit(p,{...cmd,in:-1}),/source/);
+  assert.throws(()=>edit(p,{...cmd,in:ticks(20)}),/source/);
+  p.assets.push({id:"other",name:"Mic",kind:"audio",path:"media/mic.wav",hasAudio:true,offset:ticks(2.25),duration:ticks(10)});
+  const both=edit(p,{...cmd,start:ticks(4),free:true,with:["other"]}).clips.slice(-2);
+  assert.equal(both[0].start,ticks(8));
+  assert.equal(both[1].start,ticks(8.25));
+  assert.equal(both[1].duration,ticks(.75));
+  assert.equal(both[1].linkId,both[0].linkId);
+  const early=edit(p,{...cmd,with:["other"],in:ticks(5)}).clips.at(-1)!;
+  assert.equal(early.in,ticks(2.75));
+  assert.equal(early.duration,ticks(1));
+  assert.throws(()=>edit(p,{...cmd,with:["other"],in:0}),/overlap/);
+  p.assets.push({id:"photo",name:"Still",kind:"image",path:"media/p.png",hasAudio:false,duration:0});
+  const still={...cmd,assetId:"photo",in:0,duration:ticks(7)};
+  assert.equal(edit(p,still).clips.at(-1)!.duration,ticks(7));
+  assert.throws(()=>edit(p,{...still,in:1}),/stills/);
+  assert.throws(()=>edit(p,{...cmd,duration:ticks(19)}),/past the source/);
+  assert.equal(p.clips.length,2);
+});
+
+test("processing alone does not imply a voice is on the timeline, including after undo",()=>{
+  const p=fixture();
+  assert.equal(voicePlacement(p,"v","voice").state,"missing");
+  p.assets.push({id:"voice",name:"clean",kind:"audio",duration:ticks(20),path:"media/voice.wav",hasAudio:true,
+    processed:{sourceId:"v",stem:"voice",action:"level",run:"run",fingerprint:"v",humHz:0}});
+  assert.equal(voicePlacement(p,"v","voice").state,"unplaced");
+  const applied=edit(p,{type:"audioApply",clipIds:["a"],voiceId:"voice"});
+  const report=voicePlacement(applied,"v","voice");
+  assert.equal(report.state,"placed");
+  assert.equal(report.unmutedOriginals,1);
+  assert.equal(report.voiceClips,1);
+  applied.tracks.at(-1)!.muted=true;
+  assert.equal(voicePlacement(applied,"v","voice").state,"muted");
+  assert.equal(voicePlacement(p,"v","voice").state,"unplaced");
 });

@@ -1,3 +1,4 @@
+import { staticGrade } from "./static-grade";
 import { tableData, uploadTable } from "../project-core/colour-tables";
 import { once } from "node:events";
 import { alphaInputOptions } from "./alpha-input";
@@ -117,7 +118,7 @@ async function* rawFrames(stream: NodeJS.ReadableStream, size: number) {
 
 /** Run one bounded piece, keeping a single shader browser alive as the playhead changes effects. */
 async function renderShader(clip: Clip, start: number, w: number, h: number, fps: number,
-  out: string, input: string[], signal?: AbortSignal) {
+  out: string, input: string[], signal?: AbortSignal, lookup?: ReturnType<typeof staticGrade>) {
   signal?.throwIfAborted();
   const effects = customOf(clip);
   const codes = [...new Set(effects.map(e => e.code!))];
@@ -141,7 +142,9 @@ async function renderShader(clip: Clip, start: number, w: number, h: number, fps
         const values = customParams(e.code).map((q): [string, number] => [q.name, paramAt(e, q.name, s)]);
         passes.push({ idx: codes.indexOf(e.code), time: Math.max(0, s - e.from) / 1e6, weight: effectWeight(e, s), values });
       }
-      if (passes.length) {
+      if (lookup && passes.length) {
+        lookup(raw);
+      } else if (passes.length) {
         shader ??= await openShader(codes, w, h);
         frame = await shader.shade(frame, passes);
       }
@@ -189,7 +192,7 @@ export async function shadeCustomClips(p: Project, root: string, cache: string, 
       [...await alphaInputOptions(file), "-ss", String(sec(seek - lead))];
     await renderShader(clip, a, w, h, fps, out, [...input, "-i", file,
       "-vf", `${trim}setpts=(PTS-STARTPTS)/${speed},fps=${fps}:start_time=0:round=near,scale=${w}:${h},tpad=stop_mode=clone:stop_duration=1`,
-      "-frames:v", String(count)], signal);
+      "-frames:v", String(count)], signal, staticGrade(clip,p.grades));
     outputs.set(clip.id, { file: out, start: a });
   }
   return outputs;
