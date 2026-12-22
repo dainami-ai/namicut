@@ -40,15 +40,20 @@ export async function writeCutoutFile(file: string, write: (part: string) => Pro
   });
 }
 
-export function withCutoutSession<T>(
-  session: { release(): Promise<void> },
-  work: (inflight: Promise<Buffer>[]) => Promise<T>,
+export function writeCutoutVideo<T extends { release(): Promise<void> }>(
+  file: string,
+  createSession: () => Promise<T>,
+  render: (part: string, session: T, inflight: Promise<Buffer>[]) => Promise<void>,
 ) {
-  // A failed write can leave the next frame using the same native session.
-  const inflight: Promise<Buffer>[] = [];
-  return withCleanup(() => work(inflight), async () => {
-    await Promise.allSettled(inflight);
-    await session.release();
+  // Keep the previous cut-out until rendering and session cleanup both succeed.
+  return writeCutoutFile(file, async part => {
+    const session = await createSession();
+    const inflight: Promise<Buffer>[] = [];
+    await withCleanup(() => render(part, session, inflight), async () => {
+      // A failed write can leave the next frame using the same native session.
+      await Promise.allSettled(inflight);
+      await session.release();
+    });
   });
 }
 

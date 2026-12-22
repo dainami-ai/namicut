@@ -1,4 +1,4 @@
-import { runCutoutPipes, withCutoutSession, writeCutoutFile } from "./cutout-job";
+import { runCutoutPipes, writeCutoutFile, writeCutoutVideo } from "./cutout-job";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, promises as fs } from "node:fs";
 import { arch, platform } from "node:os";
@@ -47,14 +47,13 @@ async function main() {
   const ort = require("onnxruntime-node") as typeof import("onnxruntime-node");
   const file = await model(q.modelDir);
   const providers = platform() === "darwin" && arch() === "arm64" ? ["coreml", "cpu"] : ["cpu"];
-  const session = await ort.InferenceSession.create(file, { executionProviders: providers, graphOptimizationLevel: "all" })
+  const createSession = () => ort.InferenceSession.create(file, { executionProviders: providers, graphOptimizationLevel: "all" })
     .catch(() => ort.InferenceSession.create(file, { executionProviders: ["cpu"] }));
-  const started = Date.now();
   let n = 0;
-  await withCutoutSession(session, async (inflight) => {
-    await writeCutoutFile(q.output, async (part) => {
-      n = await render(q, part, ort, session, inflight);
-    });
+  let started = 0;
+  await writeCutoutVideo(q.output, createSession, async (part, session, inflight) => {
+    started = Date.now();
+    n = await render(q, part, ort, session, inflight);
   });
   await say({ done: true, frames: n, seconds: (Date.now() - started) / 1000, provider: providers[0] });
 }
