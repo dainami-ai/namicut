@@ -4,6 +4,14 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.9.2 — 2026-12-22 — Smoother sidebar folders
+
+1. Folder arrows in the sidebar now open and close every folder, including folders inside folders.
+2. Picking a folder opens it and the folders above it, then it stays the way you leave it.
+3. Sidebar rows now light up as one clean box when you point at them.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.9.2)
+
 ## 0.9.1 — 2026-12-22 — Background removal uses less disk space
 
 1. Background removal now frees temporary processing files when a job finishes or reports an error.
