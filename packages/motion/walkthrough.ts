@@ -12,6 +12,7 @@ import { checkPlacement, readPrivatePack, type Role, type SceneRules } from "./p
 
 type Cue = { phrase: string } | { click: true } | { verifiedAt: number };
 export type Binding = {
+  sameFields?: string[];
   sceneId: string; digest: string; clipId?: string;
   intent?: "preview" | "apply";
   evidence?: { name: string; at: number }[];
@@ -132,6 +133,11 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
     placements.push({ role, cue, start, end, rect, values });
   }
   const [heading, result] = placements;
+  const shared = binding.sameFields;
+  if (shared !== undefined && (!Array.isArray(shared) || shared.length > 20 ||
+      shared.some(key => typeof key !== "string" || !pack.graphics.heading.slots.includes(key) ||
+        !pack.graphics.result.slots.includes(key) || heading.values[key] !== result.values[key])))
+    throw new Error("Keep each sameFields value identical in both steps. Use only shared replacement slots.");
   if (heading.end > result.start) throw new Error("The heading must finish before the result. Check the cues or shorten the heading.");
   const sourceAt = (t: number) => clip.in + Math.round((t - clip.start) * (clip.speed ?? 1));
   if (pack.effect && !isBuiltIn(pack.effect.type)) throw new Error("Choose a native picture effect.");

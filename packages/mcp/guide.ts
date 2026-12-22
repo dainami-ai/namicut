@@ -36,6 +36,11 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Takeover: only when the user tells you in this chat to take over another agent's work. Call editor_takeover {from:"Claude Code", userSaid:"<the user's exact words>"}. Its changes on this video become yours (you can undo them), it is stopped if still connected, and the user sees a notice with Undo takeover. The user's own changes never move.
 - Times are integer microseconds. Never edit project files on disk.
 
+## Check a demonstration
+- Before composing a key demonstration, pass story and the current revision to editor_project_context. Use goal (what viewers must understand), subject (the same object throughout), source (recording or illustration), kind, steps and through (end of the final explanation). For a build show problem → input → action → result. For a process use input → action → result. A presenter aside can stay on camera with one presenter step.
+- Each step needs role, at (absolute timeline µs) and expect (what must be visible). Add text for a short visible phrase in one line. Build input needs actual request text. Use carryText for a stable identifier visible at input and result. For a walkthrough set walkthrough.sameFields to the shared slot names that must remain identical.
+- After composing, send that story with editor_preview, current revision, start, end and show ["video","sound"]. The last sheet shows the steps and final hold from the encoded video. Check the operation and subject visually, resolve flags, and rerun after changes. Missing proof stays unverified. Never treat a successful render as editorial approval.
+
 ## Selected styles and instructions
 - editor_open, editor_create and editor_state return skills. Match the user's request by purpose, even if they never name a skill. For example, “clean this up” on a spoken recording calls for First Cut. Resolve unclear intent before editing.
 - Read project selections with editor_project_context first. Respect the current user request and project-specific instructions over defaults. Use editor_library_get with the exact candidate ID for an applicable unpinned skill. Never substitute a newer library copy for a pin. Reading does not pin it.

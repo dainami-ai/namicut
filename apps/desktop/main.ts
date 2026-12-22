@@ -221,6 +221,8 @@ import {
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { homeThumbnail } from "../../packages/project-core/home-thumbnail";
 import { speechMatch } from "../../packages/project-core/replace-media";
+import { storySamples } from "../../packages/project-core/story-check";
+import { inspectStory } from "./story-check";
 import { makePreview, listPreviews, previewFile } from "./preview-service";
 // Development/review profiles can be isolated from the user's normal app.
 // Preserve the existing profile and model cache across the product rename.
@@ -3601,11 +3603,16 @@ async function dispatch(
     case "projectContext": {
       const project=store.project;
       if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
+      if (a.story !== undefined && a.revision !== project.revision) throw new Error("Refresh the story cues at the current revision.");
+      const storyPlan = a.story === undefined ? undefined : {
+        status: "planned", samples: storySamples(a.story, { start: 0, end: duration(project) }, project.canvas.fps),
+        next: "Use the same story with editor_preview and video after composing. Recheck cues after timing changes.",
+      };
       const context = await readProjectContext(project, store.directory);
       const editing = a.editing === undefined ? {} : {
         editing: await editingGuidance(store.root, defaultSkills, project.library, a.editing),
       };
-      return { ...(agent ? agentContext(context, a.knownPackDigest) : context), ...editing, media: await materials.summary(store).catch(() => undefined) };
+      return { ...(agent ? agentContext(context, a.knownPackDigest) : context), ...editing, ...(storyPlan ? { storyPlan } : {}), media: await materials.summary(store).catch(() => undefined) };
     }
     case "selectGuidance": {
       ensureIdle(store,agent);
@@ -4308,6 +4315,14 @@ async function dispatch(
       // editor_preview: drawn in the hidden worker from a frozen copy; the playhead never moves.
       const snapshot = store.snapshot();
       if (!snapshot || (a.projectId && a.projectId !== snapshot.id)) throw new Error("Open the requested video first");
+      const checkingStory = a.story !== undefined;
+      if (checkingStory) {
+        if (!agent || a.revision !== snapshot.revision || !Array.isArray(a.show) || !a.show.includes("video"))
+          throw new Error("Check a story with the current revision and show including video.");
+        if (!Number.isSafeInteger(a.start) || !Number.isSafeInteger(a.end)) throw new Error("Specify the story preview range in timeline µs.");
+        const fps = a.mode === "quality" ? snapshot.canvas.fps : Math.min(15, snapshot.canvas.fps);
+        storySamples(a.story, { start: a.start, end: Math.min(a.end, duration(snapshot)) }, fps);
+      }
       const scene = a.walkthrough !== undefined;
       if (scene && (!agent || a.graphic !== undefined || a.effect !== undefined))
         throw new Error("Preview the walkthrough separately from other proposals.");
@@ -4352,8 +4367,15 @@ async function dispatch(
           owner: ctx.owner || "", client: ctx.client || (agent ? "Agent" : "You"),
         });
         if (made.record) emit({ type: "agentPreviews", projectId: p.id });
+        const checked = checkingStory && made.record ? await inspectStory(a.story, made.record, helper()) : undefined;
+        if (checkingStory && (!checked || store.project?.id !== snapshot.id || store.project.revision !== snapshot.revision))
+          throw new Error("The story preview is stale. Recheck the current edit.");
+        const images = [made.sheet, checked?.sheet].flatMap(sheet => sheet ?
+          [{ type: "image", mimeType: "image/png", data: sheet.toString("base64") }] : []);
         return { ...made.response, revision: snapshot.revision, ...(proposal ? { draft: true } : {}), ...(walkthrough ? { walkthrough } : {}),
-          ...(made.sheet ? { image: { type: "image", mimeType: "image/png", data: made.sheet.toString("base64") } } : {}) };
+          ...(checked ? { story: checked.report } : snapshot.library?.style?.pack && made.record ?
+            { story: { status: "unchecked", next: "For demonstrations, check the intended steps with story before delivery." } } : {}),
+          ...(images.length > 1 ? { images } : images.length ? { image: images[0] } : {}) };
       } finally {
         if (temp) await fs.rm(temp, { recursive: true, force: true });
       }

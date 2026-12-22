@@ -83,6 +83,8 @@ test("private walkthrough draft, second recording, selective update and offline 
     result: { values: { label: "New measurements" }, cue: { phrase: "compare" } } };
   const scratch = path.join(workspace, "scratch");
   await fs.mkdir(scratch);
+  await assert.rejects(prepareWalkthrough(store, p, { ...binding, sameFields: ["label"] }, scratch), /identical/);
+  await assert.rejects(prepareWalkthrough(store, p, { ...binding, sameFields: ["absent"] }, scratch), /shared replacement/);
   const prepare = (heading: Binding["heading"]) => prepareWalkthrough(store, p, { ...binding, heading }, scratch);
   await assert.rejects(prepare({ ...binding.heading, cue: { phrase: "Now" } }), /ambiguous/);
   await assert.rejects(prepare({ ...binding.heading, cue: { click: true } }), /unique phrase/);

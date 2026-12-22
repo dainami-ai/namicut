@@ -2,7 +2,7 @@
   "schema": "namicut.instruction/1",
   "id": "quality-review",
   "name": "Quality review",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Review playback against the original request and sources. Check timing, readability, audio and exceptions before delivery.",
   "tags": [
     "check my edit",

@@ -8,3 +8,7 @@ Make a separate pass from the viewer's perspective. Begin with the request, curr
 4. State verified, failed and unverified findings separately. Give each issue a time, observation and smallest useful correction. Recheck changed moments and neighbouring joins against the new revision. If reviewing a prepared packet use its current IDs. Only the user accepts feedback.
 
 Report important exceptions succinctly. Never infer user approval, automatic fixes or a passed check from successful rendering.
+
+For each planned demonstration send the original story to editor_preview with the current revision, start, end and show ["video","sound"]. Include the last explanatory word. Inspect the last sheet against each expectation, then watch the motion with sound. Point to the actual request, action, same subject and held result. A label, credit or jump straight to the finished product is insufficient. A presenter reaction needs no mockup. Respect the selected style.
+
+An unchecked render supplies no story evidence. Investigate flagged text or static frames at the reported times using editor_frame and the source. Small type and non-English text can evade recognition. Correct an actual omission, then check again. Explain uncertainty if a check cannot be resolved. Never change the goal to fit the footage or claim verification from the status alone.

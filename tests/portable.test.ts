@@ -16,6 +16,7 @@ import "./agent-skills.test";
 import "./graphic-discovery.test";
 import "./graphic-matches.test";
 import "./private-pack.test";
+import "./story-check.test";
 import "./import-placement.test";
 import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";

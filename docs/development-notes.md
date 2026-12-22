@@ -625,3 +625,29 @@ Inspect the style with `editor_library_get {id}`. Pass its ID as `style` and its
 The project stores declared files under `library-pins/<digest>`. Read `pack.direction` and the member list through `editor_project_context`. Supply both `projectId` and a member ID to `editor_library_get` for a verified project copy. Use the returned project-relative paths for reference clips. Omitting the project ID reads the workspace catalog. A client retaining the full response can pass `knownPackDigest` from `style.pin.ref.digest` on later phase reads. Reuse the cached pack only when `pack.unchanged` is true. Current overrides and phase skills still travel with each response.
 
 Files are copied locally per selection. Pack members are limited to 100, with 512 MB of member dependencies, 64 MB per file and 1,000 files across the whole selection. Existing per-style and per-skill limits also apply. Use portable editable graphics and native private walkthroughs. External services, unlisted files and other videos do not travel with a style. A damaged member fails when opened. Changing the source library requires a fresh explicit selection to affect a saved project.
+
+## Checking the story against playback
+
+Essentials proposes an internal plan for each key demonstration after the speech edit. Send `story`, `projectId` and the current `revision` to `editor_project_context` to preflight the order and cue times. This read leaves the project unchanged. Keep the plan in the editing session. Submit the same story with `editor_preview`, the current revision, a range covering the passage and `show: ["video","sound"]`. Recheck cues when narration moves.
+
+```json
+{
+  "kind": "process",
+  "goal": "Show how a technician assigns a ticket",
+  "subject": "Ticket B42",
+  "source": "recording",
+  "carryText": "B42",
+  "steps": [
+    {"role":"input", "at":1200000, "expect":"Open ticket awaiting assignment"},
+    {"role":"action", "at":2400000, "expect":"Choose a technician"},
+    {"role":"result", "at":3600000, "expect":"Ticket now belongs to the technician", "text":"Assigned"}
+  ],
+  "through": 5000000
+}
+```
+
+Use timeline microseconds. For a build, prepend a problem step and include a short phrase from the actual request in input.text. A presenter reaction needs only one presenter step. Where an illustration is appropriate, identify its source as illustration. Source declarations require independent verification. In a two-part walkthrough use `walkthrough.sameFields` to name the replacement slots that must agree across steps.
+
+The last image in the reply samples the encoded preview at each planned time and immediately before the end of the explanation. An optional text check looks for one visible line. The optional carryText repeats at input, result and final hold. On Mac the local text reader checks these phrases. Unsupported readers leave them unverified. A small visual difference between action or result and its preceding step raises a flag. Other movement might hide a missing action. Inspect the sequence and sound, including the intervals between samples.
+
+Agent previews of complete packs without a story report unchecked for video. A flagged report calls for inspection, correction or an explanation. No status certifies editorial quality. The agent supplies the plan and judges visual meaning. Nothing here blocks a normal export or rewrites the timeline.
