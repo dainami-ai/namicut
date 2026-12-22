@@ -135,7 +135,8 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
   const effect: SceneCommand["effect"] = pack.effect && { type: "effectAdd", clipId: clip.id,
     effect: { type: pack.effect.type, params: pack.effect.params, from: sourceAt(result.start), to: sourceAt(result.end) } };
   const prefix = info.id.slice(0, info.id.lastIndexOf(":") + 1);
-  const summary = { intent: binding.intent ?? "preview", evidence: binding.evidence, sceneId: info.id, version: info.version, clipId: clip.id, placements, effect,
+  const style = await pinLibraryStyle(workspace, prefix + "look", destination, p.library?.style);
+  const summary = { ...(style.graphicDefaults ? { graphicDefaults: style.graphicDefaults } : {}), intent: binding.intent ?? "preview", evidence: binding.evidence, sceneId: info.id, version: info.version, clipId: clip.id, placements, effect,
     replacesStyle: p.library?.style?.name, style: info.name, skill: info.name + " walkthrough" };
   const review = binding.intent === "apply" ? createHmac("sha256", reviewKey)
     .update(JSON.stringify([owner, directory, p.id, p.revision, info.digest, binding, summary], orderedKeys)).digest("hex") : undefined;
@@ -146,9 +147,8 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
       const loaded = await loadLibraryGraphic(workspace, prefix + role, destination);
       const graphic = { motion: loaded.motion, start, rect };
       graphics.push(graphic);
-      graphic.motion = checkGraphic(loaded, { version: info.version, parameters: values }, p.canvas);
+      graphic.motion = checkGraphic(loaded, { version: info.version, parameters: values }, p.canvas, style);
     }
-    const style = await pinLibraryStyle(workspace, prefix + "look", destination);
     const skill = await pinLibraryInstruction(workspace, prefix + "walkthrough", destination);
     const instructions = (p.library?.instructions ?? []).filter(pin =>
       !(pin.ref.collectionId.startsWith("pack-" + pack.series + "-v") && pin.ref.itemId === "walkthrough"));

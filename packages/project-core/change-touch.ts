@@ -238,6 +238,7 @@ const USER_SUMMARIES: Record<string, string> = {
   insert: "Added a clip",
   import: "Imported media",
   motion: "Added a graphic",
+  graphicStyle: "Restyled matching graphics",
   motionUpdate: "Changed a graphic",
   motionSourceUpdate: "Updated a graphic's source",
   captions: "Made captions",
@@ -312,6 +313,7 @@ export class ChangedError extends Error {
  */
 export function rebase(project: Project, receipts: Receipt[], command: Command, revision: number, now = Date.now()): number {
   if (!Number.isInteger(revision) || revision >= project.revision) return revision;
+  if (command.type === "graphicStyle") throw new Error("Project changed. Check graphic matches again.");
   if (command.type === "applyWalkthrough") throw new Error("Project changed. Review the walkthrough cues again.");
   const since = receipts.filter((r) => r.revision > revision && r.revision <= project.revision);
   if (since.length !== project.revision - revision || new Set(since.map((r) => r.revision)).size !== since.length)

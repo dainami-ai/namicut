@@ -3,6 +3,8 @@ import path from "node:path";
 import { parseHTML } from "linkedom";
 import { createHash } from "node:crypto";
 import { atomic, confined } from "../project-core/store";
+import { graphicPreferences, withGraphicDefaults } from "./style-prefs";
+import { graphicSettings } from "../project-core/graphic-matches";
 import { validateVariables } from "./source-package";
 import { graphicControls, needsGraphicFit } from "./graphic-controls";
 import type { Project, Motion } from "../project-core/index";
@@ -77,14 +79,17 @@ export function graphicParameters(motion: Motion, overrides: Motion["parameters"
 export function checkGraphic(
   loaded: { motion: Motion; item: { name: string; width?: number; height?: number }; digest?: string },
   request: { digest?: string; version?: string; fitToCanvas?: boolean; parameters?: Motion["parameters"] },
-  canvas: Project["canvas"],
+  canvas: Project["canvas"], style?: GuidancePin,
 ) {
   if ((request.digest !== undefined && request.digest !== loaded.digest) ||
       (request.version !== undefined && request.version !== loaded.motion.templateVersion))
     throw new Error("Graphic changed since preview. Reopen it or read editor_library_get again before adding.");
   if (needsGraphicFit(loaded.item, canvas) && request.fitToCanvas !== true)
     throw new Error("Graphic and video formats differ. Choose Fit to video (fitToCanvas:true) or a matching aspect ratio.");
-  return { ...loaded.motion, parameters: graphicParameters(loaded.motion, request.parameters) };
+  const motion = withGraphicDefaults(loaded.motion, style?.graphicDefaults);
+  const base = motion.package && graphicSettings(motion);
+  return { ...motion, ...(base && Object.keys(base).length ? { graphicBase: base } : {}),
+    parameters: graphicParameters(motion, request.parameters) };
 }
 
 /** Optional style files beyond the guide. Their role names are stable; the pin stores them as ordinary files. */
@@ -153,8 +158,13 @@ export async function readLibraryStyle(workspace:string,id:string) {
   }
   return {item,guide,text,files,parts,sounds};
 }
-export async function pinLibraryStyle(workspace:string,id:string,projectRoot:string):Promise<GuidancePin> {
-  return pinGuidance(await readLibraryStyle(workspace,id),projectRoot);
+export async function pinLibraryStyle(workspace: string, id: string, projectRoot: string, existing?: GuidancePin): Promise<GuidancePin> {
+  const pin = await pinGuidance(await readLibraryStyle(workspace, id), projectRoot);
+  // Reusing a walkthrough in the same project keeps its snapshot, even after a preference changes.
+  if (existing && existing.ref.collectionId === pin.ref.collectionId && existing.ref.itemId === pin.ref.itemId &&
+      existing.ref.version === pin.ref.version && existing.ref.digest === pin.ref.digest) return existing;
+  const { defaults } = await graphicPreferences(workspace, pin);
+  return defaults.length ? { ...pin, graphicDefaults: defaults } : pin;
 }
 export async function pinGuidance(style: Pick<Awaited<ReturnType<typeof readLibraryStyle>>,"item"|"guide"|"text"|"files"> & {requirements?:Requirement[]},projectRoot:string):Promise<GuidancePin> {
   const files=style.files.map(({source,...f})=>f);

@@ -5,7 +5,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { atomic, confined } from "../project-core/store";
 import { listLibrary, resolveLibraryItem } from "./catalogue";
-import type { GuidancePin } from "../project-core/library-context";
+import { validateGraphicDefaults, type GraphicDefault, type GuidancePin } from "../project-core/library-context";
+import type { Motion, Project } from "../project-core";
+import { graphicFingerprint, graphicSettings, validateGraphicStyle } from "../project-core/graphic-matches";
 
 export type StylePref = { note: string; date: string; source: string; project?: string | null };
 const hash = (v: Buffer) => createHash("sha256").update(v).digest("hex");
@@ -52,6 +54,100 @@ export async function addStylePref(workspace: string, r: { styleId: string; note
   };
   const previous = writing.get(file) || Promise.resolve();
   const next = previous.catch(() => {}).then(run);
+  writing.set(file, next);
+  try { return await next; } finally { if (writing.get(file) === next) writing.delete(file); }
+}
+
+const signatureOf = (m: Motion) => hash(Buffer.from(graphicFingerprint(m)));
+type Remember = { clipId: string; keys: string[]; revision: number };
+
+export function graphicDefault(project: Project, request: Remember): GraphicDefault {
+  if (request.revision !== project.revision) throw new Error("Read the current graphic before saving its style");
+  const clip = project.clips.find(c => c.id === request.clipId);
+  const m = project.motions.find(m => m.id === clip?.motionId);
+  if (!m?.templateId || !m.templateVersion || !m.package?.sourceId || !m.package.files.length ||
+      m.media?.length || clip?.bindings?.length || clip?.needsSync?.length)
+    throw new Error("Choose an unbound pinned library graphic");
+  if (!Array.isArray(request.keys) || request.keys.some(k => typeof k !== "string"))
+    throw new Error("Specify the approved controls");
+  const settings = graphicSettings(m);
+  const parameters = Object.fromEntries(request.keys.map(k => [k, settings[k]]));
+  validateGraphicStyle(m, parameters);
+  return { signature: signatureOf(m), parameters };
+}
+
+export function withGraphicDefaults(m: Motion, preferences?: GraphicDefault[]): Motion {
+  if (!preferences?.length || !m.templateId || !m.templateVersion || !m.package?.files.length || m.media?.length) return m;
+  const signature = signatureOf(m);
+  const pref = preferences.find(p => p.signature === signature);
+  if (!pref) return m;
+  validateGraphicStyle(m, pref.parameters);
+  return { ...m, parameters: { ...m.parameters, ...pref.parameters } };
+}
+
+type PreferenceRequest = { action: "read"; clipId?: string } |
+  ({ action: "remember"; expectedDigest: string; userSaid: string } & Remember) |
+  { action: "forget"; expectedDigest: string; userSaid: string; signature: string; keys?: string[]; revision: number };
+
+// Private workspace data, never a write to an installed pack. The pin's immutable
+// identity scopes the defaults. Copy them into each project only at style selection.
+export async function graphicPreferences(workspace: string, pin: GuidancePin,
+  request: PreferenceRequest = { action: "read" }, current?: () => Project | undefined) {
+  if (!request || !["read", "remember", "forget"].includes(request.action)) throw new Error("Choose read, remember or forget");
+  const { collectionId, itemId, version, digest } = pin.ref;
+  const scope = hash(Buffer.from(JSON.stringify([collectionId, itemId, version, digest])));
+  const folder = path.join(workspace, ".nami-editor");
+  const file = path.join(folder, "graphic-" + scope + ".json");
+  const read = async () => {
+    const bytes = await fs.lstat(file).then(async stat => {
+      if (!stat.isFile() || stat.size > 1_000_000) throw new Error("Invalid graphic preferences file");
+      return fs.readFile(await confined(workspace, file));
+    }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+      return Buffer.from("[]");
+    });
+    const defaults: unknown = JSON.parse(bytes.toString("utf8"));
+    validateGraphicDefaults(defaults);
+    return { defaults, digest: hash(bytes) };
+  };
+  if (request.action === "read") {
+    const state = await read();
+    if (request.clipId === undefined) return state;
+    const project = current?.();
+    const clip = project?.clips.find(c => c.id === request.clipId);
+    const motion = project?.motions.find(m => m.id === clip?.motionId);
+    if (!motion?.package || project?.library?.style !== pin) throw new Error("Read the current library graphic again.");
+    return { ...state, selectedSignature: signatureOf(motion) };
+  }
+  // Require an explicit user instruction from the client. Never persist the quote.
+  if (typeof request.userSaid !== "string" || !request.userSaid.trim() || request.userSaid.length > 1000)
+    throw new Error("Quote the user's instruction to remember or forget this default. Otherwise keep the change in this video.");
+  const run = async () => {
+    const state = await read();
+    if (request.expectedDigest !== state.digest) throw new Error("Graphic defaults changed. Read them again.");
+    await confined(workspace, folder);
+    const project = current?.();
+    if (!project || project.library?.style !== pin || project.revision !== request.revision)
+      throw new Error("Read the current graphic and selected style again.");
+    const prior = state.defaults;
+    const saved = request.action === "remember" ? graphicDefault(project, request) : undefined;
+    const signature = request.action === "forget" ? request.signature : saved!.signature;
+    const parameters = { ...prior.find(d => d.signature === signature)?.parameters };
+    if (saved) Object.assign(parameters, saved.parameters);
+    else {
+      const keys = request.keys ?? Object.keys(parameters);
+      if (!Array.isArray(keys) || !keys.length || keys.some(k => typeof k !== "string" || !Object.hasOwn(parameters, k)))
+        throw new Error("Choose saved graphic controls to forget");
+      for (const key of keys) delete parameters[key];
+    }
+    const defaults = prior.filter(d => d.signature !== signature);
+    if (Object.keys(parameters).length) defaults.push({ signature, parameters });
+    validateGraphicDefaults(defaults);
+    if (Buffer.byteLength(JSON.stringify(defaults, null, 2)) > 1_000_000) throw new Error("Graphic preferences exceed 1 MB");
+    await atomic(file, defaults);
+    return read();
+  };
+  const next = (writing.get(file) ?? Promise.resolve()).catch(() => {}).then(run);
   writing.set(file, next);
   try { return await next; } finally { if (writing.get(file) === next) writing.delete(file); }
 }

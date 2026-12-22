@@ -1,3 +1,4 @@
+import { graphicMatches } from "../../packages/project-core/graphic-matches";
 import { agentSkills, editingGuidance } from "../../packages/motion/agent-skills";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
@@ -7,7 +8,7 @@ import { grantInstructionDestination, planInstructionSave, saveInstruction, type
 import { draftPack, readPrivatePack } from "../../packages/motion/private-pack";
 import { applyWalkthrough, prepareWalkthrough } from "../../packages/motion/walkthrough";
 import { checkGraphic, describeGraphic, graphicParameters, loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
-import { addStylePref, readStylePrefs, styleIdForPin } from "../../packages/motion/style-prefs";
+import { addStylePref, graphicPreferences, readStylePrefs, styleIdForPin, withGraphicDefaults } from "../../packages/motion/style-prefs";
 import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
@@ -237,7 +238,7 @@ async function communitySource(id:string) {
   const entry=(await communityEntries()).find(e=>e.id===id);if(!entry)throw new Error("Collection not found");
   return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
 }
-const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string }>();
+const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string; defaultsKey?: string }>();
 let preview: ChildProcessWithoutNullStreams | null = null;
 const captureSetup = new CaptureSetup();
 let previewGeneration = 0;
@@ -507,7 +508,7 @@ async function graphicCommand(request: any, view: ProjectStore, project: Project
     throw new Error("Use the full graphic ID and digest from editor_library_get and a start time in µs.");
   const loaded = await loadLibraryGraphic(view.root, request.id, destination);
   try {
-    const checked = checkGraphic(loaded, request, project.canvas);
+    const checked = checkGraphic(loaded, request, project.canvas, project.library?.style);
     const motion = await prepareMotion(checked, undefined, view, destination);
     return { type: "motion" as const, motion, start: request.start, trackId: request.trackId };
   } catch (error) {
@@ -3522,7 +3523,10 @@ async function dispatch(
       try {
         const result=await loadLibraryGraphic(workspace,a.id,directory);
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen the library.");
-        templatePreviews.set(result.motion.id,{motion:result.motion,directory,workspace,libraryItem:a.id,digest:result.digest});
+        const defaults = store.project?.library?.style?.graphicDefaults;
+        result.motion = withGraphicDefaults(result.motion, defaults);
+        templatePreviews.set(result.motion.id, { motion: result.motion, directory, workspace,
+          libraryItem: a.id, digest: result.digest, defaultsKey: JSON.stringify(defaults) });
         // Cards load only when visible. Keep cache bounded without touching project pins.
         if(templatePreviews.size>100){const key=templatePreviews.keys().next().value!,old=templatePreviews.get(key)!;templatePreviews.delete(key);await fs.rm(old.directory,{recursive:true,force:true});}
         return result;
@@ -3545,6 +3549,8 @@ async function dispatch(
       if (!agent) {
         const preview = templatePreviews.get(a.previewId);
         if (!preview?.libraryItem || preview.workspace !== workspace) throw new Error("Preview expired. Reopen the graphic.");
+        if (preview.defaultsKey !== JSON.stringify(project.library?.style?.graphicDefaults))
+          throw new Error("Graphic defaults changed. Reopen the preview before adding.");
         request = { ...a, id: preview.libraryItem, digest: preview.digest, parameters: preview.motion.parameters, start: a.start ?? 0 };
       }
       const command = await graphicCommand(request, store, project, directory);
@@ -3616,10 +3622,18 @@ async function dispatch(
       await store.commit(command,a.revision,{projectId:project.id,directory});
       return agent?readProjectContext(store.project!,directory):state(store);
     }
+    case "graphicMatches": {
+      if (!store.project) throw new Error("Open a project first");
+      return graphicMatches(store.project, a.clipId, a.parameters, a.exclude);
+    }
     case "stylePrefs": {
       const project=store.project;
       if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
       if(!project.library?.style)throw new Error("This video has no style selected");
+      if (a.graphics !== undefined) {
+        if (a.add !== undefined) throw new Error("Save a note separately from graphic defaults");
+        return graphicPreferences(store.root, project.library.style, a.graphics, () => store.project ?? undefined);
+      }
       const styleId=await styleIdForPin(store.root,project.library.style);
       if(!a.add)return readStylePrefs(store.root,styleId);
       return addStylePref(store.root,{styleId,note:a.add.note,expectedDigest:a.add.expectedDigest,project:project.name});
@@ -4288,10 +4302,13 @@ async function dispatch(
       const scene = a.walkthrough !== undefined;
       if (scene && (!agent || a.graphic !== undefined || a.effect !== undefined))
         throw new Error("Preview the walkthrough separately from other proposals.");
-      const proposal = scene || a.graphic !== undefined || a.effect !== undefined;
+      const correction = a.graphicStyle !== undefined;
+      if (correction && (a.graphicStyle?.type !== "graphicStyle" || scene || a.effect !== undefined || a.graphic !== undefined))
+        throw new Error("Preview the matching graphic command separately.");
+      const proposal = correction || scene || a.graphic !== undefined || a.effect !== undefined;
       if (proposal && a.revision !== snapshot.revision) throw new Error("Read editor_state and preview the proposal at the current revision.");
       const directory = store.directory;
-      let p = snapshot;
+      let p = correction ? apply(snapshot, a.graphicStyle, snapshot.revision) : snapshot;
       if (a.effect !== undefined) {
         if (a.effect?.type !== "effectAdd" || !isBuiltIn(a.effect.effect?.type))
           throw new Error("Preview a native effectAdd command on a picture clip. See capabilities.nativeEffects.");

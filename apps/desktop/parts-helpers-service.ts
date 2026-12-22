@@ -374,7 +374,7 @@ export class PartsHelpersService {
           ? await this.d.resolveLibraryGraphicId(store.root, g.libraryId, styleId, project.library?.style?.ref.collectionId)
           : g.libraryId;
         const loaded = await this.d.loadLibraryGraphic(store.root, resolvedId, directory);
-        motion = checkGraphic(loaded, g, project.canvas);
+        motion = checkGraphic(loaded, g, project.canvas, project.library?.style);
         if (g.name) motion = { ...motion, name: g.name };
         motion = await this.d.prepareMotion(motion, undefined, store);
       } else if (g.source) {

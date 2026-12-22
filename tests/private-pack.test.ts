@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { graphicPreferences } from "../packages/motion/style-prefs";
 import { ProjectStore } from "../packages/project-core/store";
 import { ticks, type Command } from "../packages/project-core";
 import { loadSourcePackage } from "../packages/motion/source-package";
@@ -124,6 +125,24 @@ test("private walkthrough draft, second recording, selective update and offline 
   assert.ok(preview.review);
   await assert.rejects(applyWalkthrough(store, p.revision, binding, preview.review, "another-session"), /changed/);
   await assert.rejects(applyWalkthrough(store, p.revision, { ...binding, evidence: proof(10.2) }, preview.review), /changed/);
+  // A preference saved after preview must never change what gets committed under that review.
+  const example = structuredClone(preview.project);
+  const pin = example.library!.style!;
+  example.motions[0].parameters.size = 81;
+  const taste = await graphicPreferences(workspace, pin, {
+    action: "remember", userSaid: "Remember this size for future demos", keys: ["size"], clipId: example.clips.find(c => c.motionId === example.motions[0].id)!.id,
+    revision: example.revision, expectedDigest: (await graphicPreferences(workspace, pin)).digest,
+  }, () => example);
+  await assert.rejects(applyWalkthrough(store, p.revision, binding, preview.review), /changed/);
+  const fresh = await prepare(binding.heading);
+  assert.equal(fresh.project.motions[0].parameters.size, 81);
+  assert.equal(fresh.project.motions[1].parameters.size, 60);
+  assert.equal(fresh.project.motions[0].parameters.label, "A different task");
+  const existing = await prepareWalkthrough(store, { ...p, library: { style: pin } }, binding, scratch);
+  assert.equal(existing.project.motions[0].parameters.size, 60);
+  await graphicPreferences(workspace, pin, {
+    action: "forget", userSaid: "Forget the saved size", signature: taste.defaults[0].signature, expectedDigest: taste.digest, revision: example.revision,
+  }, () => example);
   const reordered = Object.fromEntries(Object.entries(binding).reverse()) as Binding;
   const placed = await applyWalkthrough(store, p.revision, reordered, preview.review);
   assert.equal(placed.revision, p.revision + 1);

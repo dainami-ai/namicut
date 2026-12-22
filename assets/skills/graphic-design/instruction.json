@@ -2,7 +2,7 @@
   "schema": "namicut.instruction/1",
   "id": "graphic-design",
   "name": "Graphic design",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Choose and adapt an editable graphic or mockup to explain a point in the selected style.",
   "tags": [
     "illustrate",

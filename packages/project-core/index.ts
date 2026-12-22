@@ -1,3 +1,4 @@
+import { applyGraphicStyle, type GraphicStyle } from "./graphic-matches";
 import { changeRecordingLayout, placeRecordingLayout, type RecordingStyle, type RecordingTemplate, type RecordingCommand } from "./recording-layout";
 import { validateLibraryContext, type LibraryContext, type GuidancePin } from "./library-context";
 import type { MotionBinding } from "./motion-bindings";
@@ -50,6 +51,8 @@ export type MotionSource = {
 };
 export function motionSourceKey(source?:MotionSource){return source?.sourceId || source?.id;}
 export type Motion = {
+  /** Presentation values before instance-specific edits, for propagating an edited example. */
+  graphicBase?: Motion["parameters"];
   id: string;
   name: string;
   engine: "hyperframes/1";
@@ -302,6 +305,7 @@ const ROLE_NAMES: Record<LaneRole, string> = { voice: "Voice", music: "Music", s
 /** A sound lane's role; picture and graphics lanes have none. */
 export const laneRole = (t: Pick<Project["tracks"][number], "kind" | "role">): LaneRole | undefined => t.kind === "audio" ? t.role ?? "voice" : undefined;
 export type Command =
+  | GraphicStyle
   | EffectCommand
   /** Background tile for one picture clip (looks.ts); one undo step. */
   | { type: "background"; clipId: string; style: BackgroundStyle; amount?: number; mediaId?: string; cutoutId?: string }
@@ -2444,6 +2448,9 @@ export function apply(
       }
       break;
     }
+    case "graphicStyle":
+      applyGraphicStyle(p, command, uid);
+      break;
     case "motion":
       p.motions.push(copy(command.motion));
       p.clips.push({
