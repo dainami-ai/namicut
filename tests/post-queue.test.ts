@@ -57,7 +57,7 @@ test("Posts list: To approve and Scheduled soonest first, Posted newest first", 
   const items = postItems([{ id: "A", name: "A", posts: [
     post({ reviewId: "old", createdAt: "2026-12-01T10:00:00.000Z" }), post({ reviewId: "new", createdAt: "2026-12-10T10:00:00.000Z" }),
     post({ reviewId: "late", status: "scheduled", scheduledAt: "2026-12-30T10:00:00.000Z" }), post({ reviewId: "soon", status: "scheduled", scheduledAt: "2026-12-22T10:00:00.000Z" }),
-  ] }], [wait({ id: "later", when: "2026-12-25T09:00:00.000Z" }), wait({ id: "asap", when: null })]);
+  ] }], [wait({ id: "later", when: "2026-12-25T09:00:00.000Z" }), wait({ id: "asap", when: null })], now);
   const g = groupItems(items, now);
   assert.deepEqual(g.waiting.map((x) => x.id), ["asap", "later"], "one that goes on approval counts as now");
   assert.deepEqual(g.scheduled.map((x) => x.id), ["soon", "late"]);
