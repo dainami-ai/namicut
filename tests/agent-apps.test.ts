@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { connectApp, disconnectApp, listApps, type AppDeps } from "../apps/desktop/agent-apps";
+import { AgentSetup } from "../apps/desktop/agent-setup";
 import { agentDirectory, installLink } from "../apps/desktop/agent-directory";
 import { manualSetup } from "../apps/desktop/agent-formats";
 import { agentName, connector } from "../apps/desktop/agent-access";
@@ -304,4 +305,48 @@ test("Antigravity and Grok can write their active defaults but disabled entries 
     }
     assert.equal(calls.length, 0);
   } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("pending approvals survive relaunch and only matching discovery advances setup", async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "agent-progress-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, "agent-setup.json");
+  const setup = new AgentSetup(file);
+  const first = "31743c49-585a-488b-a344-620ba06571f7";
+  const second = "870b9069-503f-4e0e-865b-14973a9b4af0";
+  await setup.begin("video", "VS Code", first);
+  await setup.begin("video", "Kimi", second);
+  const next = new AgentSetup(file);
+  await next.restore();
+  assert.deepEqual(next.list("different"), []);
+  await next.loaded("video", "Kimi", first);
+  await next.loaded("video", "VS Code", second);
+  await next.loaded("different", "VS Code", first);
+  await next.dismiss("different", first);
+  assert.deepEqual(next.list("video").map(h => h.step), ["approval", "restart"]);
+  await Promise.all([next.loaded("video", "VS Code", first), next.loaded("video", "Kimi", second)]);
+  const saved = new AgentSetup(file);
+  await saved.restore();
+  assert.deepEqual(saved.list("video"), [{ name: "VS Code", id: first, step: "ready" }]);
+  await saved.begin("video", "VS Code", second);
+  await saved.dismiss("video", first);
+  assert.equal(saved.list("video")[0].step, "approval");
+  await saved.dismiss("video", second);
+  assert.deepEqual(saved.list("video"), []);
+});
+
+test("a damaged setup hint cannot invent an app, active connection or access grant", async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "agent-hints-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, "agent-setup.json");
+  const progress = new AgentSetup(file);
+  await writeFile(file, "{");
+  await progress.restore();
+  const id = "31743c49-585a-488b-a344-620ba06571f7";
+  await writeFile(file, JSON.stringify({ workspace: "sample", enabled: true, hints: [
+    { name: "VS Code", id, step: "connected" }, { name: "Cursor", id: "", step: "ready" },
+    { name: "Unknown", id, step: "approval" },
+  ] }));
+  await progress.restore();
+  assert.deepEqual(progress.list("sample"), []);
 });

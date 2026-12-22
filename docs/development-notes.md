@@ -147,10 +147,22 @@ NamiCut does not ask for their login. Keep NamiCut open.
   Preserve other entries. For a form, expand Setup details and copy the command,
   arguments in order and both environment variables. Restart the client if needed.
   A client requiring a hosted URL cannot use this local setup.
-- **Ready** means the managed configuration matches. **Connected** requires
-  a successful tool response and a recently active session. **Last used** means
+- **Awaiting approval** means the installer opened. Finish in the other app.
+  If the window closed, use **Options → Reopen installer** or **Dismiss**.
+  Dismiss hides the reminder. It does not remove a server or turn access off.
+  Claude Desktop shows **Installed** when its extension is detected.
+- **Open or restart** means the new settings are saved. Open your agent, or
+  restart it if it was already running. Ask it to list your NamiCut projects.
+  If the agent asks for permission, review the request in that app.
+- **Ready** means the managed setup matches or the external app loaded the
+  connector. NamiCut remembers the last confirmed load for VS Code and Cursor.
+  External removal may require dismissing that reminder in NamiCut.
+  **Connected** requires a successful tool response and a recently active session.
+  **Last used** means
   there are no live sessions for that setup. Advanced → Test connector checks
   local reachability. Copying, testing and listing tools never count as use.
+  Setup reminders in the local profile’s `agent-setup.json` contain the workspace,
+  app names, random setup labels and steps. They never grant access or store keys.
 - Manual clients appear on first use. Old unlabelled setups show session-only
   activity. Client names and setup labels are diagnostic and confer no access.
   Restarting NamiCut clears activity and preserves setup. **Configured** means

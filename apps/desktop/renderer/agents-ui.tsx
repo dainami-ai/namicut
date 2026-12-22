@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./agents.css";
+import type { SetupHint } from "../agent-setup";
 import type { AgentHost } from "../agent-directory";
 import type { Connector } from "../agent-access";
 import { manualSetup } from "../agent-formats";
@@ -58,6 +59,7 @@ export type BesideState = {
 export type BesideNoticeEvent = { text: string; undo?: boolean; backSessionId?: string; backLabel?: string };
 type AgentApp = Omit<import("../agent-apps").AgentApp, "setupId"> & {
   tracked: boolean;
+  restart: boolean;
   manual?: false;
 } & import("../agent-access").ConnectionStatus;
 type Connection = AgentApp | import("../agent-access").ManualConnection;
@@ -402,14 +404,18 @@ function mark(icon: keyof typeof connectionIcons) {
 
 function useConnections(listen: boolean, workspace = "") {
   const [apps, setApps] = useState<Connection[]>([]);
+  const [handoffs, setHandoffs] = useState<SetupHint[]>([]);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     if (!listen) return;
     let disposed = false, request = 0;
     const refresh = async () => {
       const id = ++request;
-      const rows = await window.nami.call("agentApps", { all: true }).catch(() => null);
-      if (!disposed && id === request) setApps(rows ?? []);
+      const rows = await window.nami.call("agentApps", { progress: true }).catch(() => null);
+      if (rows && !disposed && id === request) {
+        setApps([...rows.managed, ...rows.manual]);
+        setHandoffs(rows.handoffs);
+      }
     };
     void refresh();
     let update: ReturnType<typeof setTimeout> | undefined;
@@ -421,7 +427,7 @@ function useConnections(listen: boolean, workspace = "") {
     const timer = setInterval(refresh, 30000);
     return () => { disposed = true; clearTimeout(update); off(); window.removeEventListener("focus", refresh); clearInterval(timer); };
   }, [listen, reload, workspace]);
-  return { apps, refresh: () => setReload(x => x + 1) };
+  return { apps, handoffs, refresh: () => setReload(x => x + 1) };
 }
 
 type Sheet =
@@ -437,6 +443,7 @@ function statusFor(a: Connection, enabled: boolean) {
   if (!a.manual && !a.tracked) return "Configured";
   if (a.live) return "Connected";
   if (a.lastUsed) return "Last used " + ago(a.lastUsed);
+  if (!a.manual && a.restart) return "Open or restart";
   return "Ready";
 }
 
@@ -446,7 +453,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   send: Send;
   chooseWorkspace: () => void;
 }) {
-  const { apps, refresh } = useConnections(true, workspace);
+  const { apps, handoffs, refresh } = useConnections(true, workspace);
   const [hosts, setHosts] = useState<AgentHost[]>([]);
   const [retry, setRetry] = useState<{value: string; label: string}>();
   const [toast, setToast] = useState("");
@@ -462,7 +469,6 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [check, setCheck] = useState("");
-  const [pendingApp, setPendingApp] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   const label = workspace?.split(/[/\\]/).pop() || workspace;
@@ -470,16 +476,10 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   const installed = managed.filter(a => a.installed && !a.connected && !a.problem && a.available);
   const visible = apps.filter(a => a.manual || a.connected || a.problem);
   const nativeIcon = (name: string) => hosts.find(h => h.name === name)?.icon;
-  const availableHosts = hosts.filter(h => !h.installedExtension &&
+  const pending = handoffs.filter(h => !hosts.some(host => host.name === h.name && host.installedExtension));
+  const availableHosts = hosts.filter(h => !h.installedExtension && !pending.some(p => p.name === h.name) &&
     ![...visible, ...installed].some(a => a.name === h.name));
   const installedDesktop = hosts.find(h => h.installedExtension && !visible.some(a => a.name === h.name));
-  useEffect(() => {
-    if (!check || sheet) return;
-    const done = installedDesktop?.name === pendingApp || apps.some(a => a.name === pendingApp && a.lastUsed);
-    if (!enabled || done) { setCheck(""); return; }
-    const timer = window.setTimeout(() => setCheck(""), 7000);
-    return () => window.clearTimeout(timer);
-  }, [check, sheet, enabled, pendingApp, apps, installedDesktop]);
   const host = sheet && "host" in sheet ? sheet.host : undefined;
   const target = sheet && "app" in sheet ? sheet.app : undefined;
   const configured = managed.filter(a => a.connected && a.id !== target?.id).map(a => a.name);
@@ -488,6 +488,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   const install = action === "Open installer";
   const practice = action === "Practice profile";
   const availableCount = installed.length + availableHosts.length;
+  const waitingForClaude = pending.some(h => h.name === "Claude Desktop");
   useEffect(() => {
     let cancelled = false;
     const detect = async () => {
@@ -496,8 +497,9 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
     };
     void detect();
     window.addEventListener("focus", detect);
-    return () => { cancelled = true; window.removeEventListener("focus", detect); };
-  }, [action === "Add agent"]);
+    const timer = waitingForClaude ? setInterval(detect, 3000) : undefined;
+    return () => { cancelled = true; clearInterval(timer); window.removeEventListener("focus", detect); };
+  }, [action === "Add agent", waitingForClaude]);
   const open = (next?: Sheet) => { notify(""); setRetry(undefined); setCheck(""); setError(""); setSheet(next); };
   const close = () => { if (!working) open(); };
   const showing = !!sheet;
@@ -544,9 +546,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
         }
       }
       open();
-      setPendingApp(host?.name ?? target?.name ?? "");
-      if (install) setCheck("Approve NamiCut in " + host?.name + " to finish setup.");
-      else if (target && !remove) setCheck("Restart " + target.name + " to load NamiCut.");
+      setDetails("");
       add.current?.focus();
     });
   }
@@ -592,6 +592,29 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
           aria-label="Agent access" disabled={!workspace || working}
           onClick={() => enabled ? void run(async () => { await send("mcp", { enabled: false, workspace }); }) : open({ action: "Enable access" })} />
       </div>
+      {pending.map(h => {
+        const app = hosts.find(row => row.name === h.name);
+        const status = !enabled ? "Paused" : h.step === "ready" ? "Ready" : "Awaiting approval";
+        return <div className="connect-tile" key={h.id} data-handoff={h.name}>
+          <div className="agents-row">
+            <AgentLogo name={h.name} native={app?.icon} />
+            <strong title={h.name}>{h.name}</strong>
+            <small role="status" data-status={status}>{status}</small>
+            <button className="connect-more" aria-label={`Options for ${h.name}`} aria-expanded={details === h.id}
+              onClick={() => setDetails(details === h.id ? "" : h.id)}>•••</button>
+          </div>
+          {details === h.id && <div className="connect-details">
+            {enabled && <span>{h.step === "ready" ? "Ask " + h.name + " to list your NamiCut projects." :
+              "Approve NamiCut in " + h.name + ". If installed, ask it to list your projects."}</span>}
+            {app?.installer && h.step === "approval" && <button disabled={working}
+              onClick={() => open({ action: "Open installer", host: app })}>Reopen installer</button>}
+            <button disabled={working} onClick={() => void run(async () => {
+              await send("agentDismiss", { id: h.id, workspace });
+              setDetails("");
+            })}>Dismiss</button>
+          </div>}
+        </div>;
+      })}
       {installedDesktop && <div className="connect-tile"><div className="agents-row">
         <AgentLogo name={installedDesktop.name} native={installedDesktop.icon}/><strong>{installedDesktop.name}</strong>
         <small title="Manage the extension in Claude Desktop">{enabled ? "Installed" : "Paused"}</small>
@@ -605,8 +628,9 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
           <div className="agents-row">
             <AgentLogo name={a.name} native={nativeIcon(a.name)} />
             <strong title={name}>{name}{a.manual && managed.some(m => m.connected && m.name === a.name) ? " · Session" : ""}</strong>
-            <small className={status === "Connected" ? "connect-live" : ""} title={
+            <small role="status" data-status={status} title={
               status === "Configured" ? "Existing setup. Optional activity tracking is available in Options." :
+              status === "Open or restart" ? "Open " + a.name + " or restart it if already running." :
               status === "Ready" ? "Set up. Use NamiCut in your agent to connect." :
               status === "Connected" ? "Active session with a successful NamiCut tool call" : undefined}>{status}</small>
             {repair && <button disabled={working} onClick={() => open({action: "Repair", app: a})}>Repair</button>}
@@ -614,6 +638,8 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               onClick={() => setDetails(details === a.id ? "" : a.id)}>•••</button>
           </div>
           {details === a.id && <div className="connect-details">
+            {(status === "Open or restart" || status === "Ready") &&
+              <span>Ask {a.name} to list your NamiCut projects.</span>}
             {a.manual ? <span>{a.name === "Claude Desktop" ? "Manage this connection in Claude Desktop." : "Manage this connection in your agent’s MCP settings."}</span> :
               a.problem ? <>
                 <span>{a.problem}</span>

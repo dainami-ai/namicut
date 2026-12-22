@@ -101,6 +101,7 @@ async function checkAgentConnection(call, id) {
   if (process.env.TEST_PHASE === "edit") {
     if (id === "kimi") assert.equal((await call("state")).mcpEnabled, false);
     await change("agentConnect");
+    assert.equal((await row()).restart, true, "a saved entry still needs to load in the client");
   }
   assert.equal((await call("state")).mcpEnabled, true);
   assert.equal(await call("agentCheck"), true);
@@ -113,7 +114,11 @@ async function checkAgentConnection(call, id) {
   try {
     await client.connect(new StdioClientTransport({ ...entry, stderr: "ignore" }));
     await client.listTools();
-    assert.equal((await row()).lastUsed, 0, "self-test and discovery cannot verify a client");
+    // Discovery sends a best-effort acknowledgement independently of the tool list response.
+    for (let attempt = 0; attempt < 50 && (await row()).restart; attempt++)
+      await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal((await row()).restart, false, "the connector loaded this setup");
+    assert.equal((await row()).lastUsed, 0, "self-test and discovery cannot count as usage");
     const failed = await client.callTool({ name: "editor_open", arguments: { id: "missing" } });
     assert.ok(failed.isError);
     assert.equal((await row()).lastUsed, 0);

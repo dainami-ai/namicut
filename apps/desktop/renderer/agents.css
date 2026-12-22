@@ -66,8 +66,14 @@
 .connect-tile strong, .connect-sheet > .agents-row strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .connect-agents strong { font-size: 14px; font-weight: 550; }
 .connect-tile small { color: var(--gray-23); font-size: 13px; }
-.connect-tile .connect-live { display: inline-flex; align-items: center; gap: 10px; color: var(--gray-28); }
-.connect-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 4px color-mix(in srgb,var(--success) 12%,transparent); }
+.connect-tile [data-status="Connected"] { --signal: var(--success); }
+.connect-tile [data-status="Ready"] { --signal: var(--info); }
+.connect-tile :is([data-status="Awaiting approval"], [data-status="Open or restart"]) { --signal: var(--orange); }
+.connect-tile :is([data-status="Connected"], [data-status="Ready"], [data-status="Awaiting approval"], [data-status="Open or restart"]) {
+  display: inline-flex; flex: none; align-items: center; gap: 9px; color: var(--gray-28);
+  &::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 3px color-mix(in srgb,var(--signal) 12%,transparent); }
+}
+.connect-details > span { flex: 1 0 100%; }
 .connect-ok { color: var(--success); font-size: 11.5px; }
 .connect-agents button.connect-more, .connect-footer button { background: transparent; border: 0; color: var(--gray-24); }
 .connect-agents button.connect-more { width: 28px; padding: 0; letter-spacing: 2px; }

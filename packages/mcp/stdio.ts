@@ -26,11 +26,11 @@ const server = new Server(
   { name: "namicut", version: typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev" },
   { capabilities: { tools: {} } },
 );
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: [
-    ...TOOLS,
-  ],
-}));
+server.setRequestHandler(ListToolsRequestSchema, async () => {
+  // Let the editor retire its setup prompt without delaying tool discovery when offline.
+  if (!desktop && process.env.NAMICUT_SETUP_ID) void call("agent_loaded", {}).catch(() => {});
+  return { tools: [...TOOLS] };
+});
 /** Each connector process is one agent session; NamiCut pins it to a project and shows it by name. */
 const sessionId = randomUUID();
 function call(name: string, args: unknown) {

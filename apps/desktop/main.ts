@@ -32,6 +32,7 @@ import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
+import { AgentSetup } from "./agent-setup";
 import { agentDirectory, installLink } from "./agent-directory";
 import { ConnectionActivity, agentName, readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
@@ -714,6 +715,7 @@ store.onSessionChange = (session, change) => {
   emit({ type: "changes", projectId: session.id });
 };
 const connectionActivity = new ConnectionActivity();
+const setupProgress = new AgentSetup(path.join(app.getPath("userData"), "agent-setup.json"));
 let changingAgent = false;
 let loginPath: Promise<string> | undefined;
 /** Apps opened from Finder get a minimal PATH; agent CLIs live where the user's shell finds them. */
@@ -794,10 +796,15 @@ function activeSession(id: string) {
 }
 async function agentApps() {
   const apps = await listApps(appDeps(), agentConnector());
+  const hints = setupProgress.list(store.root);
   const managed = apps.map(({ setupId, ...a }) => ({
+    restart: hints.some(h => h.step === "restart" && h.name === a.name && h.id === setupId),
     ...a, ...connectionActivity.status(setupId, a.name, activeSession), tracked: !!setupId,
   }));
-  return { managed, manual: connectionActivity.manual(apps, activeSession) };
+  const manual = connectionActivity.manual(apps, activeSession);
+  const handoffs = hints.filter(h => h.step !== "restart" && !manual.some(a =>
+    a.id === "manual:" + h.id + ":" + h.name || (h.name === "Claude Desktop" && a.name === h.name)));
+  return { managed, manual, handoffs };
 }
 function agentRows() {
   return agents.rows().map((r) => {
@@ -4293,22 +4300,31 @@ async function dispatch(
         url: `nami-media://agent-preview/${r.projectId}/${r.id}.mp4`, thumb: `nami-media://agent-preview/${r.projectId}/${r.id}.jpg`,
       }));
     }
-    case "agentDirectory":
+    case "agentDirectory": {
       if (agent) throw new Error("Not available to agents");
-      return desktopAgents();
+      const hosts = await desktopAgents();
+      const installed = setupProgress.list(store.root).find(h =>
+        hosts.some(host => host.installedExtension && host.name === h.name));
+      if (installed) {
+        await setupProgress.dismiss(store.root, installed.id);
+        emit({ type: "agentConnection" });
+      }
+      return hosts;
+    }
     case "agentInstall": {
       if (agent || !store.root || a.enabled !== !!mcp || store.root !== a.workspace || !a.installer)
         throw new Error("Check your workspace and agent access.");
       const host = (await desktopAgents()).find(row => row.installer === a.installer);
       if (!host?.installer || host.installedExtension || a.enabled !== !!mcp || store.root !== a.workspace)
         throw new Error("Setup changed. Reopen Add agent and try again.");
+      const id = randomUUID();
       if (host.installer === "claude") {
         const file = path.join(app.isPackaged ? process.resourcesPath : __dirname, "NamiCut.mcpb");
         const error = await shell.openPath(file);
         if (error) throw new Error("Couldn’t open the extension. Check that Claude Desktop handles MCPB files.");
       } else {
         const c = agentConnector();
-        c.env.NAMICUT_SETUP_ID = randomUUID();
+        c.env.NAMICUT_SETUP_ID = id;
         const url = installLink(host.installer, c);
         try {
           if (process.platform === "win32" && url.length > 2081) throw new Error();
@@ -4319,12 +4335,21 @@ async function dispatch(
       }
       if (a.enabled !== !!mcp || store.root !== a.workspace)
         throw new Error("Workspace or access changed. Check agent access.");
-      if (!mcp) return dispatch("mcp", { enabled: true, workspace: a.workspace });
+      if (!mcp) await dispatch("mcp", { enabled: true, workspace: a.workspace });
+      await setupProgress.begin(a.workspace, host.name, id);
+      emit({ type: "agentConnection" });
       return state(store);
+    }
+    case "agentDismiss": {
+      if (agent || !store.root || a.workspace !== store.root) throw new Error("Workspace changed.");
+      await setupProgress.dismiss(store.root, a.id);
+      emit({ type: "agentConnection" });
+      return true;
     }
     case "agentApps": {
       if (agent) throw new Error("Not available to agents");
       const rows = await agentApps();
+      if (a.progress) return rows;
       return a.all ? [...rows.managed, ...rows.manual] : rows.managed;
     }
     case "agentCheck":
@@ -4341,6 +4366,7 @@ async function dispatch(
           throw new Error("Settings changed. Refresh and try again.");
         if (method === "agentDisconnect") {
           await disconnectApp(current.id, appDeps(), current.revision);
+          if (current.setupId) await setupProgress.dismiss(a.workspace, current.setupId);
         } else {
           const c = agentConnector();
           c.env.NAMICUT_SETUP_ID = randomUUID();
@@ -4348,6 +4374,7 @@ async function dispatch(
           if (store.root !== a.workspace || a.enabled !== !!mcp)
             throw new Error("Workspace or access changed. Check agent access.");
           if (!mcp) await dispatch("mcp", { enabled: true, workspace: a.workspace });
+          await setupProgress.begin(a.workspace, current.name, c.env.NAMICUT_SETUP_ID);
         }
         connectionActivity.removeSetup(current.setupId, current.name);
         emit({ type: "agentConnection" });
@@ -4704,12 +4731,21 @@ async function enableMcp() {
         const pid = Number(req.headers["x-namicut-pid"]) || 0;
         if (!bridge || bridge !== mcp) throw new Error("Agent access changed.");
         const setup = String(req.headers["x-namicut-setup"] || "");
+        if (name === "agent_loaded") {
+          // No session, usage history or tool access is created by discovery.
+          if (client !== "namicut-self-check" && setupProgress.loaded(store.root, agentName(client), setup))
+            emit({ type: "agentConnection" });
+          res.setHeader("content-type", "application/json");
+          res.end("{}");
+          return;
+        }
         const result = client === "namicut-self-check" && name === "editor_guide"
           ? { guide: AGENT_GUIDE }
           : await agentCall(sessionId, agentName(client), name, args || {}, pid);
         // A successful tool response is evidence. Listing tools or starting a session is not.
         res.once("finish", () => {
           if (!bridge || bridge !== mcp || res.statusCode !== 200 || client === "namicut-self-check") return;
+          if (name !== "agent_release") setupProgress.loaded(store.root, agentName(client), setup);
           const updated = name === "agent_release" ? connectionActivity.release(sessionId)
             : connectionActivity.record(setup, sessionId, agentName(client));
           if (updated) emit({ type: "agentConnection" });
@@ -4755,6 +4791,7 @@ app.on("will-quit", () => { drags.cancel(); frames.close(); indexer.stop(); prev
 process.on("exit", () => { indexer.stop(); previews.stop(); });
 let motionRuntime: string | undefined;
 app.whenReady().then(async () => {
+  await setupProgress.restore();
   await exportJobs.init();
   void drags.sweep();
   setInterval(() => void drags.sweep(), 3600000).unref();
