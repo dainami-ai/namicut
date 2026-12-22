@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { manualSetup } from "./agent-formats";
 import { validSetup, type Connector } from "./agent-access";
 
 /**
@@ -142,10 +143,8 @@ function toml(text: string) {
     entry: found ? entry : undefined,
     replace(c: Connector | null) {
       if (!c) throw new Error(custom);
-      const block = ["[mcp_servers.namicut]", "command = " + JSON.stringify(c.command),
-        "args = " + JSON.stringify(c.args), "[mcp_servers.namicut.env]",
-        ...Object.entries(c.env).map(([key, value]) => key + " = " + JSON.stringify(value))];
-      return lines.map((line, i) => i === managed[0] ? block.join("\n") : managed.includes(i) ? null : line)
+      const block = manualSetup("Codex", c).text;
+      return lines.map((line, i) => i === managed[0] ? block : managed.includes(i) ? null : line)
         .filter(line => line !== null).join("\n");
     },
   };

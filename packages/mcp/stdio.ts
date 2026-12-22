@@ -5,15 +5,23 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import path from "node:path";
 import { callEditor } from "./client";
 import { TOOLS } from "./tools";
 declare const __NAMI_VERSION__: string | undefined; // set from package.json by scripts/build.mjs
 const index = process.argv.indexOf("--connection");
-if (index < 0 || !process.argv[index + 1])
+const desktop = process.argv[2] === "--claude-desktop";
+if (!desktop && (index < 0 || !process.argv[index + 1]))
   throw new Error(
     "Pass --connection with the path shown in NamiCut > Agents.",
   );
-const connectionFile = process.argv[index + 1];
+// Resolve the installed Electron profile on the recipient’s machine, never the builder’s.
+const connectionFile = desktop ? path.join(
+  process.platform === "win32" ? process.env.APPDATA || path.join(homedir(), "AppData", "Roaming")
+    : path.join(homedir(), "Library", "Application Support"),
+  "Nami Editor", "mcp-connection.json",
+) : process.argv[index + 1];
 const server = new Server(
   { name: "namicut", version: typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev" },
   { capabilities: { tools: {} } },
@@ -26,10 +34,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 /** Each connector process is one agent session; NamiCut pins it to a project and shows it by name. */
 const sessionId = randomUUID();
 function call(name: string, args: unknown) {
-  const client = server.getClientVersion()?.name || "";
+  const client = desktop ? "claude-desktop" : server.getClientVersion()?.name || "";
   return callEditor(connectionFile, name, args, {
     "x-namicut-session": sessionId,
-    "x-namicut-setup": process.env.NAMICUT_SETUP_ID || "",
+    "x-namicut-setup": desktop ? "" : process.env.NAMICUT_SETUP_ID || "",
     "x-namicut-client": encodeURIComponent(Array.from(client.replace(/[\uD800-\uDFFF]/gu, "�")).slice(0, 80).join("")),
     // Lets NamiCut find the app this agent's chat is in (Terminal, the Codex app…) to sit beside it.
     "x-namicut-pid": String(process.pid),

@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { connectApp, disconnectApp, listApps, type AppDeps } from "../apps/desktop/agent-apps";
-import { connector } from "../apps/desktop/agent-access";
+import { agentDirectory } from "../apps/desktop/agent-directory";
+import { manualSetup } from "../apps/desktop/agent-formats";
+import { agentName, connector } from "../apps/desktop/agent-access";
 
 const c = connector("/Applications/NamiCut.app/Contents/MacOS/NamiCut", "/Applications/NamiCut.app/Contents/Resources/mcp.cjs", "/U/mcp-connection.json");
 
@@ -162,4 +164,51 @@ test("a missing command, an unreadable profile and a custom setup stay distinct"
     assert.equal(await readFile(file, "utf8"), text);
     assert.equal(calls.length, 0);
   } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("known hosts are discovered without running commands or enabling an installer for a custom profile", async () => {
+  const { home, deps, calls } = await fakeMac(["muse", "cursor", "opencode"]);
+  try {
+    const apps = path.join(home, "Applications");
+    for (const name of ["Claude", "Visual Studio Code", "Some Other App"])
+      await mkdir(path.join(apps, name + ".app"), { recursive: true });
+    const options = { platform: "darwin" as const, appData: home, systemApps: path.join(home, "system") };
+    const icon = async (file: string) => path.basename(file);
+    const custom = await agentDirectory(deps, icon, options);
+    assert.deepEqual(custom.map(h => h.name), ["Claude Desktop", "Cursor", "VS Code", "OpenCode", "Muse Code"]);
+    assert.equal(custom[0].icon, "Claude.app");
+    assert.ok(!custom[0].extension);
+    const normal = () => agentDirectory(deps, icon, { ...options, standardProfile: true });
+    const [first] = await normal();
+    assert.ok(first.extension && !first.installedExtension);
+    const folder = path.join(home, "Claude", "Claude Extensions", "local.mcpb.namicut.namicut");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "manifest.json"), "{}");
+    assert.ok((await normal())[0].installedExtension);
+    await rm(folder, { recursive: true });
+    assert.equal((await normal())[0].installedExtension, false);
+    await mkdir(path.join(home, "Programs", "Cursor"), { recursive: true });
+    await writeFile(path.join(home, "Programs", "Cursor", "Cursor.exe"), "");
+    const windows = await agentDirectory({home, which: async () => ""}, icon,
+      { platform: "win32", local: home, programs: home });
+    assert.deepEqual(windows, [{ name: "Cursor", icon: "Cursor.exe" }]);
+    assert.deepEqual(calls, []);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("manual setup keeps the same connector and activity label in each client's format", () => {
+  const entry = { ...c, env: { ...c.env, NAMICUT_SETUP_ID: "example" } };
+  const setup = (name: string) => manualSetup(name, entry).text;
+  assert.deepEqual(JSON.parse(setup("VS Code")).servers.namicut, { type: "stdio", ...entry });
+  assert.deepEqual(JSON.parse(setup("OpenCode")).mcp.namicut, {
+    type: "local", command: [entry.command, ...entry.args], environment: entry.env,
+  });
+  assert.match(setup("Codex"), /\[mcp_servers\.namicut\.env\][^]*NAMICUT_SETUP_ID = "example"/);
+  for (const client of ["Cursor", "Muse Code", "Antigravity", "Unlisted"])
+    assert.deepEqual(JSON.parse(setup(client)).mcpServers.namicut, entry);
+  assert.equal(agentName("claude-desktop"), "Claude Desktop");
+  assert.equal(agentName("claude-code"), "Claude Code");
+  assert.equal(agentName("cursor-vscode"), "Cursor");
+  assert.equal(agentName("muse-code"), "Muse Code");
+  assert.equal(agentName("Unlisted"), "Unlisted");
 });

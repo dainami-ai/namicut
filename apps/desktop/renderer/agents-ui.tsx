@@ -1,6 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./agents.css";
+import type { AgentHost } from "../agent-directory";
+import type { Connector } from "../agent-access";
+import { manualSetup } from "../agent-formats";
 
 /** One agent session as reported by the app. */
 export type AgentRow = {
@@ -63,6 +66,11 @@ type Send = (method: string, args?: any) => Promise<any>;
 const LOGOS: Record<string, string> = {
   "Claude Code": "claude",
   Claude: "claude",
+  "Claude Desktop": "claude",
+  "VS Code": "vscode",
+  "Muse Code": "meta",
+  OpenCode: "opencode",
+  Cursor: "cursor",
   Codex: "codex",
   Antigravity: "antigravity",
   Grok: "grok",
@@ -95,11 +103,11 @@ export function ago(time: number | string) {
 }
 
 /** The agent app's own logo; anything unknown gets a neutral agent mark. */
-export function AgentLogo({ name, size = "small" }: { name?: string; size?: "small" | "large" }) {
+export function AgentLogo({ name, native, size = "small" }: { name?: string; native?: string; size?: "small" | "large" }) {
   const logo = name && Object.hasOwn(LOGOS, name) ? LOGOS[name] : undefined;
   return (
     <span className={`agent-logo ${size}`} aria-hidden="true">
-      {logo ? (
+      {native ? <img className="native-icon" src={native} alt="" /> : logo ? (
         <img src={`./agents/${logo}.svg`} alt="" />
       ) : name === "You" ? (
         <b>You</b>
@@ -324,7 +332,7 @@ export function AgentsPanel({
         <span className="agents-dot editing" />
         <span>Access on</span>
         <span className="agents-logos">
-          {apps.filter(a => a.live).map(a => <AgentLogo key={a.id} name={a.manual ? undefined : a.name} />)}
+          {apps.filter(a => a.live).map(a => <AgentLogo key={a.id} name={a.name} />)}
         </span>
         <span className="agents-space" />
         <button onClick={onManage}>Manage</button>
@@ -379,7 +387,8 @@ export function AgentBar({
 
 const connectionIcons = {
   shield: "M12 2.4 20 5.5v6.1c0 4.7-3.4 8-8 10-4.6-2-8-5.3-8-10V5.5z M12 10v4",
-  plug: "M9 7l8 8 M10 8l-4 4a3.5 3.5 0 0 0 0 5l1 1a3.5 3.5 0 0 0 5 0l4-4 M8 16l-5 5 M12.5 10.5l6-6 M15.5 13.5l6-6",
+  copy: "M9 7h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM4 16a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1",
+  link: "M10 14l4-4M8 11l-2 2a4 4 0 0 0 6 6l2-2M16 13l2-2a4 4 0 0 0-6-6l-2 2",
   plus: "M5 12h14M12 5v14",
   next: "M9 5l7 7-7 7",
   close: "M6 6l12 12M18 6L6 18",
@@ -417,13 +426,15 @@ function useConnections(listen: boolean, workspace = "") {
 
 type Sheet =
   | { action: "Add agent" | "Advanced" | "Side by side" | "Enable access" | "Connect via MCP" }
-  | { action: "Connect" | "Repair" | "Remove setup"; app: AgentApp }
-  | { action: "MCP setup"; text: string };
+  | { action: "Connect" | "Repair" | "Track activity" | "Remove setup"; app: AgentApp }
+  | { action: "Install in Claude Desktop" | "Manual setup"; host: AgentHost }
+  | { action: "MCP setup"; text: string; file: string; config: Connector; host?: AgentHost };
 
 function statusFor(a: Connection, enabled: boolean) {
   if (!enabled) return "Paused";
-  if (!a.manual && (a.problem || a.outdated)) return "Needs repair";
-  if (!a.manual && !a.tracked) return "Unverified";
+  if (!a.manual && a.problem) return "Check settings";
+  if (!a.manual && a.outdated) return "Needs repair";
+  if (!a.manual && !a.tracked) return "Configured";
   if (a.live) return "Connected";
   if (a.lastUsed) return "Last used " + ago(a.lastUsed);
   return "Ready";
@@ -436,6 +447,16 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   chooseWorkspace: () => void;
 }) {
   const { apps, refresh } = useConnections(true, workspace);
+  const [hosts, setHosts] = useState<AgentHost[]>([]);
+  const [retry, setRetry] = useState<{value: string; label: string}>();
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
+  function notify(message: string) {
+    window.clearTimeout(toastTimer.current);
+    setToast(message);
+    if (message) toastTimer.current = window.setTimeout(() => setToast(""), 3000);
+  }
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   const [sheet, setSheet] = useState<Sheet>();
   const [details, setDetails] = useState("");
   const [working, setWorking] = useState(false);
@@ -447,11 +468,27 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   const managed = apps.filter((a): a is AgentApp => !a.manual);
   const installed = managed.filter(a => a.installed && !a.connected && !a.problem && a.available);
   const visible = apps.filter(a => a.manual || a.connected || a.problem);
+  const nativeIcon = (name: string) => hosts.find(h => h.name === name)?.icon;
+  const availableHosts = hosts.filter(h => !h.installedExtension &&
+    ![...visible, ...installed].some(a => a.name === h.name));
+  const installedDesktop = hosts.find(h => h.installedExtension && !visible.some(a => a.name === h.name));
+  const host = sheet && "host" in sheet ? sheet.host : undefined;
   const target = sheet && "app" in sheet ? sheet.app : undefined;
   const configured = managed.filter(a => a.connected && a.id !== target?.id).map(a => a.name);
   const action = sheet?.action;
   const remove = action === "Remove setup";
-  const open = (next?: Sheet) => { setCheck(""); setError(""); setSheet(next); };
+  const install = action === "Install in Claude Desktop";
+  useEffect(() => {
+    let cancelled = false;
+    const detect = async () => {
+      const result = await window.nami.call("agentDirectory", {}).catch(() => []);
+      if (!cancelled) setHosts(result);
+    };
+    void detect();
+    window.addEventListener("focus", detect);
+    return () => { cancelled = true; window.removeEventListener("focus", detect); };
+  }, [action === "Add agent"]);
+  const open = (next?: Sheet) => { notify(""); setRetry(undefined); setCheck(""); setError(""); setSheet(next); };
   const close = () => { if (!working) open(); };
   const showing = !!sheet;
   useLayoutEffect(() => {
@@ -466,6 +503,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
 
   async function run(task: () => Promise<void>) {
     setWorking(true);
+    notify("");
     setError("");
     try { await task(); }
     catch (e) {
@@ -484,9 +522,14 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
         setDetails("");
       } else {
         if (!enabled) await send("mcp", { enabled: true, workspace });
-        if (action === "Connect via MCP") {
-          const text = await send("agentConfig", { client: "json", workspace, copy: true });
-          open({ action: "MCP setup", text });
+        if (install) {
+          await send("agentInstallClaude", { workspace });
+        } else if (action === "Connect via MCP" || action === "Manual setup") {
+          const raw = await send("agentConfig", { client: "json", workspace });
+          const config: Connector = JSON.parse(raw).mcpServers.namicut;
+          const setup = manualSetup(host?.name ?? "", config);
+          open({ action: "MCP setup", ...setup, config, host });
+          await copy(setup.text, "Setup");
           return;
         }
       }
@@ -494,18 +537,33 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
       add.current?.focus();
     });
   }
-  const copy = (value: string, label: string) => run(async () => {
-    await window.nami.call("agentCopy", { text: value, workspace });
-    setCheck(label + " copied");
-  });
+  async function copy(value: string, label: string) {
+    try {
+      await window.nami.call("agentCopy", { text: value, workspace });
+      setRetry(undefined);
+      notify(label + " copied");
+    } catch {
+      setRetry({ value, label });
+      setError(label === "CLI command" ? "Couldn’t copy the command. Try again." :
+        "Couldn’t copy. Try again or select the text in Setup details.");
+    }
+  }
   const notice = error ? <p className="connect-error" role="alert">{error}</p> :
     check && <p className="connect-foot" role="status">{check}</p>;
   const field = (key: string, value: string) => <div className="connect-field" key={key}>
     <label>{key}<input readOnly value={value} onFocus={e => e.currentTarget.select()} /></label>
-    <button disabled={working} onClick={() => void copy(value, key)}>Copy</button>
+    <button disabled={working} onClick={() => void run(() => copy(value, key))}>Copy</button>
   </div>;
-  const config: import("../agent-access").Connector | undefined =
-    sheet?.action === "MCP setup" ? JSON.parse(sheet.text).mcpServers.namicut : undefined;
+  const config = sheet?.action === "MCP setup" ? sheet.config : undefined;
+  const title = target ? (remove ? "Remove setup for " : action === "Track activity" ? "Track activity for " : action + " ") + target.name + "?"
+    : action === "Manual setup" ? "Set up " + host?.name
+    : action === "MCP setup" ? (host?.name ?? "Connect via MCP") : action;
+  const installRow = (h: AgentHost) => <div key={h.name} data-host={h.name} className="agents-row">
+    <AgentLogo name={h.name} native={h.icon}/><strong>{h.name}</strong>
+    <button onClick={() => open({action: h.extension ? "Install in Claude Desktop" : "Manual setup", host:h})}>
+      {h.extension ? "Install" : "Set up"}
+    </button>
+  </div>;
   return (
     <div className="connect-agents">
       <div className="connect-access">
@@ -515,16 +573,21 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
           aria-label="Agent access" disabled={!workspace || working}
           onClick={() => enabled ? void run(async () => { await send("mcp", { enabled: false, workspace }); }) : open({ action: "Enable access" })} />
       </div>
+      {installedDesktop && <div className="connect-tile"><div className="agents-row">
+        <AgentLogo name={installedDesktop.name} native={installedDesktop.icon}/><strong>{installedDesktop.name}</strong>
+        <small title="Manage the extension in Claude Desktop">{enabled ? "Installed" : "Paused"}</small>
+      </div></div>}
       {visible.map(a => {
         const status = statusFor(a, enabled);
-        const namesakes = visible.filter(row => row.name === a.name);
+        const namesakes = visible.filter(row => row.name === a.name && !!row.manual === !!a.manual);
         const name = namesakes.length > 1 ? a.name + " " + (namesakes.indexOf(a) + 1) : a.name;
-        const repair = !a.manual && a.available && !a.problem && (a.outdated || !a.tracked);
+        const repair = !a.manual && a.available && !a.problem && a.outdated;
         return <div className="connect-tile" key={a.id} data-agent={a.manual ? "manual" : a.id}>
           <div className="agents-row">
-            <AgentLogo name={a.manual ? undefined : a.name} />
-            <strong title={name}>{name}</strong>
+            <AgentLogo name={a.name} native={nativeIcon(a.name)} />
+            <strong title={name}>{name}{a.manual && managed.some(m => m.connected && m.name === a.name) ? " · Session" : ""}</strong>
             <small className={status === "Connected" ? "connect-live" : ""} title={
+              status === "Configured" ? "Existing setup. Optional activity tracking is available in Options." :
               status === "Ready" ? "Set up. Use NamiCut in your agent to connect." :
               status === "Connected" ? "Active session with a successful NamiCut tool call" : undefined}>{status}</small>
             {repair && <button disabled={working} onClick={() => open({action: "Repair", app: a})}>Repair</button>}
@@ -532,9 +595,12 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               onClick={() => setDetails(details === a.id ? "" : a.id)}>•••</button>
           </div>
           {details === a.id && <div className="connect-details">
-            {a.manual ? <span>Manual setup. Remove NamiCut in your agent’s MCP settings.</span> :
+            {a.manual ? <span>{a.name === "Claude Desktop" ? "Manage this connection in Claude Desktop." : "Manage this connection in your agent’s MCP settings."}</span> :
               a.problem || (!a.available ? "Command unavailable. Check the app’s MCP settings." :
-                <button disabled={working} onClick={() => open({action: "Remove setup", app: a})}>Remove setup</button>)}
+                <>
+                  {!a.tracked && !a.outdated && <button disabled={working} onClick={() => open({action:"Track activity",app:a})}>Track activity</button>}
+                  <button disabled={working} onClick={() => open({action: "Remove setup", app: a})}>Remove setup</button>
+                </>)}
             {a.sessions.map((id, i) => <button key={id} disabled={working} onClick={() => void run(async () => {
               await send("agentStop", {id});
             })}>Stop session{a.sessions.length > 1 ? " " + (i + 1) : ""}</button>)}
@@ -551,15 +617,25 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
       </div>
       {sheet && <dialog ref={dialog} className="connect-sheet" aria-labelledby="connect-question"
         onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); close(); }}>
-        <header><h3 tabIndex={-1} id="connect-question">{target ? (remove ? "Remove setup for " : action + " ") + target.name + "?" : action}</h3>
+        <header><div>
+          {(install || config || action === "Connect via MCP" || action === "Manual setup") &&
+            <div className="connect-pair" aria-hidden="true">
+              <img src="./brand-mark.svg" alt="" />
+              <span>{mark("link")}</span>
+              {host ? <AgentLogo name={host.name} native={host.icon}/> : <img src="./agents/mcp.svg" alt="" />}
+            </div>}
+          <h3 tabIndex={-1} id="connect-question">{title}</h3>
+        </div>
           <button className="connect-more" aria-label="Close" disabled={working} onClick={close}>{mark("close")}</button></header>
         {action === "Add agent" ? <>
-          <button className="connect-universal" onClick={() => open({action:"Connect via MCP"})}>{mark("plug")}Connect via MCP{mark("next")}</button>
-          {installed.length > 0 && <p>Installed on this {/Mac/.test(navigator.platform) ? "Mac" : "computer"}</p>}
+          <button className="connect-universal" onClick={() => open({action:"Connect via MCP"})}><img alt="" src="./agents/mcp.svg" width="22" height="22" />Connect via MCP{mark("next")}</button>
+          {installed.length + availableHosts.length > 0 && <p>Found on this {/Mac/.test(navigator.platform) ? "Mac" : "computer"}</p>}
+          {availableHosts.filter(h => h.extension).map(installRow)}
           {installed.map(a => <div key={a.id} data-agent={a.id} className="agents-row">
-            <AgentLogo name={a.name}/><strong>{a.name}</strong>
+            <AgentLogo name={a.name} native={nativeIcon(a.name)}/><strong>{a.name}</strong>
             <button onClick={() => open({action:"Connect", app:a})}>Connect</button>
           </div>)}
+          {availableHosts.filter(h => !h.extension).map(installRow)}
         </> : action === "Side by side" ? <BesideSettings send={send}/> : action === "Advanced" ? <>
           <p>{label}</p>
           <div className="connect-actions">
@@ -568,24 +644,31 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               setCheck(await send("agentCheck") ? "Editor reachable" : "Test failed. Restart NamiCut and try again.");
             })}>Test connector</button>
             <button disabled={working || !enabled} onClick={() => void run(async () => {
-              const cli = await send("agentConfig", {client:"cli", workspace, copy:true});
-              if (cli) setCheck("CLI command copied");
+              const cli = await send("agentConfig", { client: "cli", workspace });
+              await copy(cli, "CLI command");
             })}>Copy CLI command</button>
           </div>
           {!enabled && <p>Turn on agent access to use these tools.</p>}
         </> : sheet.action === "MCP setup" && config ? <>
-          <p>Setup copied. Paste it into your agent’s local MCP settings, then restart the agent.</p>
-          <details><summary>Setup details</summary>
+          <p>{sheet.file ? <>Add the NamiCut entry to <strong>{sheet.file}</strong>. Keep your other settings.</> :
+            "Paste the setup into your agent’s local MCP settings."}</p>
+          {retry && <div className="connect-retry">{notice}
+            <button disabled={working} onClick={() => void run(() => copy(retry.value, retry.label))}>Retry copy</button>
+          </div>}
+          <details open={!!retry}><summary>Setup details</summary>
             {field("Command", config.command)}
             {config.args.map((v,i) => field("Argument " + (i+1),v))}
             <p>Environment variables</p>
             {Object.entries(config.env).map(([k,v]) => field(k,v))}
             <pre>{sheet.text}</pre>
           </details>
-          <div className="connect-actions"><button disabled={working} onClick={() => void copy(sheet.text,"Setup")}>Copy again</button>
+          <div className="connect-actions"><button disabled={working} onClick={() => void run(() => copy(sheet.text,"Setup"))}>{mark("copy")}Copy again</button>
             <button className="primary" onClick={close}>Done</button></div>
         </> : <>
-          {target && <p>{remove ? "Remove NamiCut from " : (action === "Repair" ? "Replace the NamiCut entry in " : "Add NamiCut to ")}{target.name}’s settings.</p>}
+          {install && <p>Claude Desktop will ask you to install the NamiCut extension.</p>}
+          {action === "Manual setup" && <p>Copy the local MCP configuration for {host?.name}.</p>}
+          {action === "Track activity" && <p>Add a non-secret label to the NamiCut entry in {target?.name}. Your existing setup works without it.</p>}
+          {target && action !== "Track activity" && <p>{remove ? "Remove NamiCut from " : (action === "Repair" ? "Replace the NamiCut entry in " : "Add NamiCut to ")}{target.name}’s settings.</p>}
           {action === "Connect via MCP" && <p>For agents that support a local MCP server (stdio). Paste the setup in your agent’s MCP settings.</p>}
           {remove ? <p>Running sessions can still use NamiCut. Turn off agent access to stop all sessions.</p> :
             <p>{!enabled && "Enable shared access. "}Agents can read and edit all videos in <strong>{label}</strong> and may send text or images to their AI provider.
@@ -593,10 +676,11 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
           {target && <details><summary>Setup details</summary><p>{target.file}</p><p>Entry · namicut</p></details>}
           <div className="connect-actions">
             <button disabled={working} onClick={close}>Cancel</button>
-            <button className="primary" disabled={working} onClick={confirm}>{working ? "Working…" : action === "Connect via MCP" ? "Copy setup" : action}</button>
+            <button className="primary" disabled={working} onClick={confirm}>{working ? "Working…" : install ? "Open Claude" : action === "Connect via MCP" || action === "Manual setup" ? "Copy setup" : action}</button>
           </div>
         </>}
-        {notice}
+        {!(retry && config) && notice}
+        <div role="status" aria-live="polite" className="connect-toast">{toast && <span>{mark("copy")}{toast}</span>}</div>
       </dialog>}
     </div>
   );

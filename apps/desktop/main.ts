@@ -32,7 +32,8 @@ import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
-import { ConnectionActivity, clientLabel, readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
+import { agentDirectory } from "./agent-directory";
+import { ConnectionActivity, agentName, readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
 import { planFrame } from "../../packages/export/frame";
@@ -158,6 +159,7 @@ import {
   protocol,
   shell,
   clipboard,
+  nativeImage,
   Notification,
   screen,
   systemPreferences,
@@ -711,20 +713,6 @@ store.onSessionChange = (session, change) => {
   }
   emit({ type: "changes", projectId: session.id });
 };
-/** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
-function agentName(raw: string) {
-  raw = clientLabel(raw);
-  const v = raw.toLowerCase();
-  // The Claude desktop app names its connections "local-agent-mode-<server>" (or "claude-ai").
-  if (v.startsWith("local-agent-mode") || v === "claude-ai") return "Claude";
-  if (/^claude(?:$|[-_ ])/.test(v)) return "Claude Code";
-  if (/^codex(?:$|[-_ ])/.test(v)) return "Codex";
-  if (/^antigravity(?:$|[-_ ])/.test(v) || v === "agy") return "Antigravity";
-  if (/^grok(?:$|[-_ ])/.test(v)) return "Grok";
-  if (/^kimi(?:$|[-_ ])/.test(v)) return "Kimi";
-  if (v === "namicut-cli") return "Command-line agent";
-  return raw;
-}
 const connectionActivity = new ConnectionActivity();
 let changingAgent = false;
 let loginPath: Promise<string> | undefined;
@@ -778,6 +766,24 @@ function appDeps(): AppDeps {
       });
     },
   };
+}
+const agentIcons = new Map<string, string>();
+async function desktopAgents() {
+  const appData = app.getPath("appData");
+  return agentDirectory(appDeps(), async file => {
+    const cached = agentIcons.get(file);
+    if (cached) return cached;
+    // getFileIcon returns the same generic macOS bundle image for every .app.
+    const bundle = path.basename(file);
+    const resource = bundle === "Claude.app" ? "electron.icns" : bundle === "Visual Studio Code.app" ? "Code.icns" : "icon.icns";
+    const icon = process.platform === "darwin"
+      ? await nativeImage.createThumbnailFromPath(path.join(file, "Contents", "Resources", resource), { width: 72, height: 72 })
+      : await app.getFileIcon(file, { size: "normal" });
+    if (icon.isEmpty()) return "";
+    const data = icon.toDataURL();
+    agentIcons.set(file, data);
+    return data;
+  }, { appData, standardProfile: app.getPath("userData") === path.join(appData, "Nami Editor") });
 }
 function activeSession(id: string) {
   const s = agents.get(id);
@@ -3099,7 +3105,9 @@ async function dispatch(
     }
     case "agentCopy":
       if (agent || !mcp || a.workspace !== store.root) throw new Error("Agent access changed.");
-      clipboard.writeText(String(a.text).slice(0, 40000));
+      if (!a.text || typeof a.text !== "string" || a.text.length > 40000) throw new Error("Invalid setup text.");
+      clipboard.writeText(a.text);
+      if (clipboard.readText() !== a.text) throw new Error("Couldn’t copy setup.");
       return true;
     case "agentConfig": {
       if (agent) throw new Error("Connection settings are local UI only");
@@ -3107,9 +3115,7 @@ async function dispatch(
       if (a.workspace && a.workspace !== store.root) throw new Error("Workspace changed.");
       const c = agentConnector();
       if (a.client === "json") c.env.NAMICUT_SETUP_ID = randomUUID();
-      const value = a.client === "cli" ? agentCommand() : setupText(a.client, c);
-      if (a.copy) clipboard.writeText(value);
-      return value;
+      return a.client === "cli" ? agentCommand() : setupText(a.client, c);
     }
     case "state":
       return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : [],
@@ -4283,6 +4289,20 @@ async function dispatch(
         id: r.id, start: r.start, end: r.end, createdAt: r.createdAt, client: r.client, label: r.label, revision: r.revision, mode: r.mode, fps: r.fps,
         url: `nami-media://agent-preview/${r.projectId}/${r.id}.mp4`, thumb: `nami-media://agent-preview/${r.projectId}/${r.id}.jpg`,
       }));
+    }
+    case "agentDirectory":
+      if (agent) throw new Error("Not available to agents");
+      return desktopAgents();
+    case "agentInstallClaude": {
+      if (agent || !store.root || !mcp || store.root !== a.workspace)
+        throw new Error("Check your workspace and agent access.");
+      const host = (await desktopAgents()).find(row => row.extension);
+      if (!host || host.installedExtension || !mcp || store.root !== a.workspace)
+        throw new Error("Check Claude Desktop and your workspace, then try again.");
+      const file = path.join(app.isPackaged ? process.resourcesPath : __dirname, "NamiCut.mcpb");
+      const error = await shell.openPath(file);
+      if (error) throw new Error("Couldn’t open the extension. Check that Claude Desktop handles MCPB files.");
+      return true;
     }
     case "agentApps": {
       if (agent) throw new Error("Not available to agents");

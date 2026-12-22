@@ -62,6 +62,7 @@ test("Windows private builds use staged resources and exclude the Mac update fee
   assert.equal(config.directories.output, "release/windows");
   assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
   assert.deepEqual(config.extraResources, [
+    { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),
     { from: "dist/mcp.cjs", to: "mcp.cjs" },
     { from: "dist/cli.cjs", to: "cli.cjs" },

@@ -125,6 +125,15 @@ All configured agents can read and edit videos in the chosen workspace when
 shared access is on. Their hosts may send text or pictures to an AI provider.
 NamiCut does not ask for their login. Keep NamiCut open.
 
+- **Connect** asks before changing a supported local configuration. **Set up**
+  copies settings for the selected app. Merge the NamiCut entry into existing
+  settings and reload the client. Copy again reuses the same setup.
+- For Claude Desktop, choose **Install → Open Claude** and confirm installation
+  in Claude. Manage or remove the extension inside Claude. The local build
+  creates `dist/NamiCut.mcpb` from the same connector as manual setup. It uses
+  the current user's standard editor profile on macOS or Windows. Custom
+  profiles use manual setup. The package contains no workspace credentials.
+
 - **Manual setup.** Add only the namicut entry to the client’s MCP settings.
   Preserve other entries. For a form, expand Setup details and copy the command,
   arguments in order and both environment variables. Restart the client if needed.
@@ -135,8 +144,9 @@ NamiCut does not ask for their login. Keep NamiCut open.
   local reachability. Copying, testing and listing tools never count as use.
 - Manual clients appear on first use. Old unlabelled setups show session-only
   activity. Client names and setup labels are diagnostic and confer no access.
-  Restarting NamiCut clears activity and preserves setup. Repair can add a
-  label to a managed entry or fix a moved app. Review custom entries manually.
+  Restarting NamiCut clears activity and preserves setup. **Configured** means
+  an older setup has no tracking label. Add one under Options → Track activity
+  if desired. Use Repair for a moved app. Review custom entries manually.
 - Stop session ends that session. Remove setup removes a managed entry.
   Running sessions may continue after removal. Turn off Agent access to
   stop all clients. Per-client revocation is unavailable.

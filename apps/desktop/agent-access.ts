@@ -83,6 +83,25 @@ export function clientLabel(value: string) {
   return Array.from(name).slice(0, 40).join("") || "Agent";
 }
 
+/** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
+export function agentName(raw: string) {
+  raw = clientLabel(raw);
+  const v = raw.toLowerCase();
+  // The Claude desktop app names its connections "local-agent-mode-<server>" (or "claude-ai").
+  if (v.startsWith("local-agent-mode") || v === "claude-ai" || v === "claude-desktop" || v === "claude desktop") return "Claude Desktop";
+  if (["cursor", "cursor-vscode", "cursor-mcp"].includes(v)) return "Cursor";
+  if (["code", "vscode", "vs code", "visual studio code", "visual studio code - insiders"].includes(v)) return "VS Code";
+  if (["muse", "muse-code", "muse code"].includes(v)) return "Muse Code";
+  if (v === "opencode") return "OpenCode";
+  if (/^claude(?:$|[-_ ])/.test(v)) return "Claude Code";
+  if (/^codex(?:$|[-_ ])/.test(v)) return "Codex";
+  if (/^antigravity(?:$|[-_ ])/.test(v) || v === "agy") return "Antigravity";
+  if (/^grok(?:$|[-_ ])/.test(v)) return "Grok";
+  if (/^kimi(?:$|[-_ ])/.test(v)) return "Kimi";
+  if (v === "namicut-cli") return "Command-line agent";
+  return raw;
+}
+
 type Usage = { name: string; setup: string; lastUsed: number; sessions: Set<string> };
 type Active = (session: string) => boolean;
 export type ConnectionStatus = { live: boolean; lastUsed: number; sessions: string[] };

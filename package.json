@@ -61,11 +61,13 @@
     "files": [
       "dist/**/*",
       "!dist/**/*.map",
+      "!dist/*.mcpb",
       "!dist/**/*.test.*",
       "build/icon.png",
       "package.json"
     ],
     "extraResources": [
+      { "from": "dist/NamiCut.mcpb", "to": "NamiCut.mcpb" },
       {
         "from": "native/clone-macos/bin/nami-clone",
         "to": "nami-clone"

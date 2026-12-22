@@ -14,10 +14,12 @@ function run() {
   if (full) assert.ok(process.env.NAMI_TEST_SPEECH, "Supply the whisper.cpp jfk.wav sample");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "NamiCut editor "));
   console.log("Isolated desktop test folder", root);
-  const profile = path.join(root, "profile");
+  const appData = process.platform === "win32" ? path.join(root, "AppData", "Roaming")
+    : path.join(root, "Library", "Application Support");
+  const profile = path.join(appData, "Nami Editor");
   const workspace = path.join(root, "Test workspace");
   fs.mkdirSync(workspace);
-  fs.mkdirSync(profile);
+  fs.mkdirSync(profile, { recursive: true });
   const source = path.join(root, "test clip.mp4");
   execFileSync(ffmpeg, [
     "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2",
@@ -116,6 +118,40 @@ async function checkAgentConnection(call) {
   console.log("Isolated MCP connection verified", process.env.TEST_PHASE);
 }
 
+// Exercise the actual portable archive against a disposable editor profile, without launching Claude.
+async function checkDesktopExtension(call) {
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+  const AdmZip = require("adm-zip");
+  const root = path.dirname(process.env.TEST_CLIP);
+  const install = path.join(root, "Claude Extensions", "NamiCut");
+  const zip = new AdmZip(path.resolve("dist/NamiCut.mcpb"));
+  const manifest = JSON.parse(zip.readAsText("manifest.json"));
+  assert.equal(manifest.version, require("../package.json").version);
+  assert.ok(zip.getEntry(manifest.icon) && zip.getEntry("LICENSE"));
+  assert.ok(zip.getEntries().every(e => ["manifest.json", manifest.icon, "LICENSE", "NOTICE",
+    manifest.server.entry_point].includes(e.entryName) || e.entryName.startsWith("licenses/")));
+  assert.ok(!zip.readAsText(manifest.server.entry_point).includes(os.homedir()));
+  if (process.env.TEST_PHASE === "edit") zip.extractAllTo(install);
+  const config = manifest.server.mcp_config;
+  assert.equal(config.command, "node");
+  const client = new Client({ name: "Test host", version: "1" });
+  const desktop = async () => (await call("agentApps", { all: true })).find(a => a.name === "Claude Desktop");
+  try {
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: config.args.map(arg => arg.replace("${__dirname}", install)),
+      env: { HOME: root, USERPROFILE: root, APPDATA: path.dirname(process.env.NAMI_USER_DATA), ELECTRON_RUN_AS_NODE: "1" },
+      stderr: "ignore",
+    }));
+    await client.listTools();
+    assert.equal(await desktop(), undefined);
+    const guide = await client.callTool({ name: "editor_guide", arguments: {} });
+    assert.ok(!guide.isError && (await desktop())?.live);
+  } finally { await client.close(); }
+  if (process.env.TEST_PHASE === "reopen") fs.rmSync(install, { recursive: true });
+  console.log("Extracted Claude extension verified", process.env.TEST_PHASE);
+}
+
 // A client with no preset reuses the same setup across launches, without a model account.
 async function checkManualConnection(call, project) {
   const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
@@ -153,6 +189,7 @@ async function checkManualConnection(call, project) {
       assert.equal((await run("editor_state")).project.name, project.name);
     }
   } finally { await client.close(); }
+  await checkDesktopExtension(call);
   if (!edit) {
     const { workspace, mcpEnabled } = await call("state");
     const kimi = (await call("agentApps")).find(a => a.id === "kimi");
