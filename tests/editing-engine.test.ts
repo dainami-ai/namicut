@@ -246,3 +246,53 @@ test("stable pixels damp alpha noise and moving pixels retain their new matte",(
   const keys=trackCentres(raw,box,100000);
   assert.equal(keys[2].params.cx,58/192);assert.equal(keys[2].at,300000);
 });
+
+import { candidates, compareSpeech, methods, sampleRanges, speechStats } from "../packages/project-core/speech-quality";
+import { autoOptions } from "../apps/desktop/speech-trial";
+
+test("speech sampling covers both ends without scanning the entire programme",()=>{
+  assert.deepEqual(sampleRanges(ticks(2400)).map(r=>[r.start,r.length]),[
+    [0,ticks(6)],[ticks(1197),ticks(6)],[ticks(2394),ticks(6)]]);
+  assert.deepEqual(sampleRanges(ticks(4)),[{start:0,length:ticks(4)}]);
+  assert.deepEqual(sampleRanges(ticks(30),[ticks(29)]),[{start:ticks(29),length:ticks(1)}]);
+  for(const v of [[-1],[NaN],[0,0],[1,2,3,4],[ticks(10)],[]]) assert.throws(()=>sampleRanges(ticks(10),v));
+});
+
+test("automatic speech policy allows overrides without weakening the preserve instruction",()=>{
+  const stats=speechStats(new Float32Array(8000));
+  assert.deepEqual(candidates(stats,"balanced",false),[]);
+  const noisy={...stats,high:-12,floorDb:-24,contrastDb:12};
+  assert.deepEqual(candidates(noisy,"balanced",false),["denoise","separate"]);
+  assert.deepEqual(candidates(noisy,"preserve",false),["denoise"]);
+  assert.deepEqual(candidates(noisy,"isolate",false),["separate"]);
+  assert.deepEqual(candidates(noisy,"balanced",false,["enhance","denoise"]),["enhance","denoise"]);
+  assert.throws(()=>autoOptions({methods:["separate"],policy:"preserve"},ticks(2)));
+  assert.throws(()=>autoOptions({methods:["denoise"],policy:"isolate"},ticks(2)));
+  assert.throws(()=>autoOptions({methods:[]},ticks(2)));
+  const schema=TOOLS.find(t=>t.name==="editor_process_audio")!.inputSchema.properties;
+  assert.deepEqual(new Set((schema.methods as {items:{enum:string[]}}).items.enum),new Set(methods));
+});
+
+test("active sound is protected against muting, gain-only changes and misalignment",()=>{
+  const voice=Float32Array.from({length:24000},(_,i)=> i%4000<1200 ? 0 : Math.sin(i*.29)*.25);
+  const noisy=voice.map((x,i)=>x+.03*Math.sin(2*Math.PI*120*i/8000));
+  assert.equal(speechStats(noisy).humHz,120);
+  assert.equal(compareSpeech(noisy,voice,"denoise","balanced").rejected,undefined);
+  assert.ok(compareSpeech(noisy,noisy.map(v=>v*.03),"denoise","balanced").rejected);
+  assert.ok(compareSpeech(noisy,new Float32Array(noisy.length),"separate","isolate").rejected);
+  assert.ok(compareSpeech(noisy,voice.subarray(300),"denoise","balanced").rejected);
+  const damaged=voice.slice();
+  damaged.fill(0,4000,12000);
+  assert.ok(compareSpeech(noisy,damaged,"denoise","balanced").rejected);
+  assert.match(cleanupFilter(0,14,-41),/nf=-41/);
+  assert.throws(()=>cleanupFilter(0,14,Infinity));
+});
+
+test("speech reports distinguish loudness correction from noise suppression",()=>{
+  const clean=Float32Array.from({length:48000},(_,i)=>i%4000<800 ? 0 : Math.sin(i*.2)*.18);
+  const varying=clean.map((x,i)=>i<16000?x*.1:x);
+  assert.deepEqual(candidates(speechStats(varying),"balanced",false,["level"]),["level"]);
+  const improved=compareSpeech(varying,clean,"level","balanced");
+  assert.ok(improved.rangeDropDb!>19 && improved.score!>0);
+  assert.ok(compareSpeech(varying,varying,"level","balanced").rejected);
+});

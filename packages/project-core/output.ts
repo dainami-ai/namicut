@@ -70,7 +70,7 @@ export function resolveOutput(p: Project, options: OutputOptions) {
     throw new Error("Choose WAV or M4A audio");
   const channels = options.channels ?? 2;
   if (channels !== 1 && channels !== 2)
-    throw new Error("Choose mono or stereo");
+    throw new Error("Choose channels 1 for mono or 2 for stereo");
   return {
     ...options,
     preset,

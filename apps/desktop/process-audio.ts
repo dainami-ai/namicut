@@ -1,3 +1,5 @@
+import { audition, autoOptions, checkRender, measureAudio, type AutoOptions, type AutoPlan } from "./speech-trial";
+import { methods, type Method, type SpeechReport } from "../../packages/project-core/speech-quality";
 import { echoEstimate, echoFilter } from "./echo";
 import { MediaSlots } from "./media-slots";
 import { spawn } from "node:child_process";
@@ -8,29 +10,32 @@ import path from "node:path";
 import { binary, type ProjectStore } from "../../packages/project-core/store";
 import type { Asset } from "../../packages/project-core";
 
-type Action = "denoise" | "separate" | "normalize" | "enhance" | "deecho";
+type Action = Method | "auto";
 type Echo = {delayMs:number; gain:number};
-type Request = { echo?:Echo; action: Action | "status" | "cancel"; jobId?: string; assetId?: string; revision?: number; humHz?: number; targetLufs?: number; reductionDb?: number };
+type Request = AutoOptions & { echo?:Echo; action: Action | "status" | "cancel"; jobId?: string; assetId?: string; revision?: number; humHz?: number; targetLufs?: number; reductionDb?: number };
 type Job = {
+  plan?:AutoPlan; report?:SpeechReport;
   id: string; projectId: string; assetId: string; action: Action; humHz: number; targetLufs?: number; reductionDb: number;
   echo?:Echo; detected?:Echo; gainDb?: number; inputLufs?: number; peakLimited?: boolean;
   state: "queued" | "running" | "ready" | "failed" | "cancelled";
   stage: string; error?: string; voiceId?: string; musicId?: string;
 };
 
-export function cleanupFilter(humHz: number, reductionDb = 14) {
+export function cleanupFilter(humHz: number, reductionDb = 14, floorDb = -28) {
+  if (!Number.isFinite(floorDb) || floorDb < -80 || floorDb > -20) throw Error("Invalid noise floor");
   if (!Number.isFinite(reductionDb) || reductionDb < 1 || reductionDb > 30) throw Error("reductionDb must be 1–30");
   if (![0,50,60,100,120].includes(humHz)) throw Error("humHz must be 0, 50, 60, 100 or 120");
   // At 48 kHz afftdn has 25 ms latency. Flush the tail before dropping the delayed prefix.
   return ["apad=pad_len=1200", ...(humHz ? [
     `bandreject=f=${humHz}:t=h:w=6`, `bandreject=f=${2*humHz}:t=h:w=8`,
-  ] : []), `afftdn=nr=${reductionDb}:nf=-28:gs=5`,"atrim=start_sample=1200","asetpts=PTS-STARTPTS"].join(",");
+  ] : []), `afftdn=nr=${reductionDb}:nf=${floorDb}:gs=5`,"atrim=start_sample=1200","asetpts=PTS-STARTPTS"].join(",");
 }
 
-export function speechFilters(job: Pick<Job, "action" | "humHz" | "reductionDb">, samples: number, echo?: Echo) {
+export function speechFilters(job: Pick<Job, "action" | "humHz" | "reductionDb">, samples: number, echo?: Echo, floorDb?: number) {
   return ["aresample=48000:first_pts=0",
     ...(echo ? [echoFilter(echo.delayMs,echo.gain)] : []),
-    ...(["denoise","enhance"].includes(job.action) ? [cleanupFilter(job.humHz,job.reductionDb)] : []),
+    ...(["denoise","enhance"].includes(job.action) ? [cleanupFilter(job.humHz,job.reductionDb,floorDb)] : []),
+    ...(job.action==="level" ? ["dynaudnorm=f=150:g=5:p=0.85:m=10:r=0.15:b=1"] : []),
     ...(job.action==="enhance" ? ["equalizer=f=3000:t=q:w=1:g=1","acompressor=threshold=0.12:ratio=2:attack=2:release=130"] : []),
     // Pin both passes. Otherwise loudnorm can negotiate 192 kHz through the
     // compressor and measure different transients from the final 48 kHz WAV.
@@ -85,10 +90,14 @@ export class AudioProcessing {
       if (req.action === "cancel" && entry.job.stage !== "saving") entry.controller.abort();
       return { ...entry.job };
     }
-    if (req.action !== "denoise" && req.action !== "separate" && req.action !== "normalize" && req.action !== "deecho" && req.action !== "enhance") throw Error("Choose denoise, normalize, enhance, deecho or separate");
+    if (req.action !== "auto" && !methods.includes(req.action)) throw Error("Choose auto, denoise, level, normalize, enhance, deecho or separate");
+    if (req.action!=="auto" && [req.policy,req.methods,req.compareOnly,req.sampleStartsUs].some(v=>v!==undefined))
+      throw Error("Use auto for comparisons, sampling and policy");
     if (p.revision !== req.revision) throw Error("Read the current project revision first");
     const asset = p.assets.find(a => a.id === req.assetId);
     if (!asset?.hasAudio) throw Error("Choose a source with audio");
+    const plan=req.action==="auto" ? autoOptions(req,asset.duration) : undefined;
+    const planKey=JSON.stringify(plan);
     const humHz = req.humHz ?? 0;
     const echo = req.echo && { delayMs:req.echo.delayMs, gain:req.echo.gain };
     if (echo!==undefined) {
@@ -97,6 +106,7 @@ export class AudioProcessing {
     }
     const echoKey=JSON.stringify(echo);
     const reductionDb = req.reductionDb ?? 14;
+    if(plan?.methods?.includes("normalize") && req.targetLufs===undefined) throw Error("Specify targetLufs to compare normalization");
     const targetLufs = req.targetLufs ?? (req.action === "normalize" || req.action === "enhance" ? -16 : undefined);
     if (targetLufs !== undefined && (!Number.isFinite(targetLufs) || targetLufs < -30 || targetLufs > -10))
       throw Error("targetLufs must be -30 to -10");
@@ -105,28 +115,32 @@ export class AudioProcessing {
     const provider = process.env.NAMI_DEMUCS ?? (process.platform === "win32" ? undefined : path.join(os.homedir(), ".local", "bin", "demucs"));
     const stat = await fs.stat(await store.assetPath(asset.id));
     const fingerprint = [asset.path, stat.size, stat.mtimeMs].join(":");
-    const saved = p.assets.filter(a => a.processed?.fingerprint === fingerprint &&
-      a.processed.sourceId === asset.id && a.processed.action === req.action && a.processed.humHz === humHz &&
-      (a.processed.reductionDb ?? 14) === reductionDb && a.processed.targetLufs === targetLufs && JSON.stringify(a.processed.echo)===echoKey);
+    const saved = p.assets.filter(a => {
+      const info=a.processed;
+      if(!info || info.fingerprint!==fingerprint || info.sourceId!==asset.id || info.targetLufs!==targetLufs) return false;
+      if(plan) return !plan.compareOnly && info.automatic?.key===planKey && !info.automatic.report.trials.some(t=>t.rejected && t.method==="separate");
+      return !info.automatic && info.action===req.action && info.humHz===humHz &&
+        (info.reductionDb ?? 14)===reductionDb && JSON.stringify(info.echo)===echoKey;
+    });
     const voice = saved.findLast(a => a.processed?.stem === "voice");
     const music = saved.find(a => a.processed?.stem === "music" && a.processed.run === voice?.processed?.run);
-    if (voice && (music || req.action !== "separate")) {
+    if (voice && (music || voice.processed?.action !== "separate")) {
       const present = await Promise.all([voice, music].map(async a => {
         if (!a) return true;
         try { return (await fs.stat(await store.assetPath(a.id))).size > 0; } catch { return false; }
       }));
-      if (present.every(Boolean)) return {state:"ready", voiceId:voice.id, musicId:music?.id};
+      if (present.every(Boolean)) return {state:"ready", voiceId:voice.id, musicId:music?.id, report:voice.processed?.automatic?.report};
     }
     if (req.action === "separate" && (!provider || !path.isAbsolute(provider) ||
         !await fs.stat(provider).then(s => s.isFile(), () => false)))
       throw Error("Music separation unavailable. Configure NAMI_DEMUCS with the local Demucs executable and cached HTDemucs model.");
     if (store.project?.revision !== req.revision) throw Error("Project changed while checking audio");
     for (const {job} of this.jobs.values()) {
-      if (job.projectId === p.id && job.assetId === asset.id && job.action === req.action && job.humHz === humHz &&
+      if (job.projectId === p.id && job.assetId === asset.id && job.action === req.action && JSON.stringify(job.plan)===planKey && job.humHz === humHz &&
           job.reductionDb === reductionDb && job.targetLufs === targetLufs && JSON.stringify(job.echo)===echoKey &&
           (job.state === "queued" || job.state === "running")) return {...job};
     }
-    const job: Job = {id:randomUUID(), projectId:p.id, assetId:asset.id, action:req.action, echo, humHz, targetLufs, reductionDb, state:"queued",stage:"waiting"};
+    const job: Job = {id:randomUUID(), projectId:p.id, assetId:asset.id, action:req.action, plan, echo, humHz, targetLufs, reductionDb, state:"queued",stage:"waiting"};
     const controller = new AbortController();
     for (const [id, entry] of this.jobs) {
       if (this.jobs.size < 100) break;
@@ -148,16 +162,66 @@ export class AudioProcessing {
     const directory = store.directory;
     const src = await store.assetPath(asset.id);
     const before = await fs.stat(src);
+    const verifySource=async ()=>{
+      const after=await fs.stat(src);
+      const current=store.project;
+      if (!current || current.id!==job.projectId || store.directory!==directory ||
+          !current.assets.some(a=>a.id===asset.id && a.path===asset.path && a.duration===asset.duration) ||
+          before.size!==after.size || before.mtimeMs!==after.mtimeMs || await store.assetPath(asset.id)!==src)
+        throw Error("Source changed while processing. Read the project again.");
+      signal.throwIfAborted();
+      return current;
+    };
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "namicut-speech-"));
     const assets: Asset[] = [];
     const ff = (...args: string[]) => execute(binary("ffmpeg"), ["-nostdin","-v","error","-threads","2","-filter_threads","1",...args], tmp, signal);
-    const separate = job.action === "separate";
+    const split = async (args:string[],folder:string) => {
+      if(!provider || !path.isAbsolute(provider) || !await fs.stat(provider).then(s=>s.isFile(),()=>false))
+        throw Error("Offline Demucs unavailable");
+      await ff("-y",...args,"-af","aresample=44100:first_pts=0","-ar","44100","-ac","2","input.wav");
+      await execute(provider, ["-n","hf://htdemucs","--two-stems","vocals","--device","cpu","--shifts","0","-o",folder,"input.wav"], tmp, signal);
+    };
     try {
       const input = ["-i",src,"-map","0:a:0","-vn"];
-      if (separate) {
-        await ff(...input,"-af","aresample=44100:first_pts=0","-ar","44100","-ac","2","input.wav");
-        job.stage = "separating";
-        await execute(provider!, ["-n","hf://htdemucs","--two-stems","vocals","--device","cpu","--shifts","0","-o","out","input.wav"], tmp, signal);
+      const samples = Math.round(asset.duration * 48000 / 1e6);
+      const plan=job.plan;
+      let method=job.action;
+      let reference:Float32Array|undefined;
+      let humHz=job.humHz;
+      let folder="out";
+      if (plan) {
+        job.stage="sampling";
+        const trial=await audition(ff,tmp,src,plan,job.targetLufs,async (choice,hum,floor,repeat,count)=>{
+          job.stage="comparing "+choice;
+          let args=["-i","probe.wav"];
+          if(choice==="separate"){
+            await split(args,"trial");
+            args=["-i","trial/htdemucs/input/vocals.wav"];
+          }
+          const filters=speechFilters({...job,action:choice,humHz:hum},count,choice==="deecho"?repeat:undefined,floor);
+          const file=choice+".wav";
+          await ff(...args,"-af",filters.join(","),"-c:a","pcm_f32le",file);
+          return file;
+        },signal);
+        signal.throwIfAborted();
+        job.report=trial.report;
+        if(plan.compareOnly || trial.report.selected==="original") {
+          await verifySource();
+          job.stage=plan.compareOnly?"compared":"unchanged";
+          job.state="ready";
+          return;
+        }
+        method=trial.report.selected;
+        reference=trial.sample;
+        if(method==="deecho") job.detected=trial.repeat;
+        if(method==="denoise" || method==="enhance") humHz=trial.report.humHz;
+        if(plan.ranges.length===1 && plan.ranges[0].length===asset.duration) folder="trial";
+      }
+      if(method==="auto") throw Error("Missing speech analysis");
+      const separate=method==="separate";
+      if(separate && folder!=="trial") {
+        job.stage="separating";
+        await split(input,folder);
       }
       if (job.action==="deecho" && !job.echo) {
         job.stage="finding echo";
@@ -166,41 +230,38 @@ export class AudioProcessing {
         job.detected=echoEstimate(new Float32Array(raw.buffer,raw.byteOffset,raw.byteLength/4));
         if (!job.detected) throw Error("No reliable single echo found in the first six seconds. Check the source or supply measured echo settings.");
       }
-      const samples = Math.round(asset.duration * 48000 / 1e6);
       for (const stem of (["voice","music"] as const)) {
         if (!separate && stem === "music") continue;
         const file = path.join(tmp, stem + ".wav");
         const stemName = stem === "voice" ? "vocals" : "no_vocals";
-        const args = separate ? ["-i", "out/htdemucs/input/"+stemName+".wav"] : input;
+        const args = separate ? ["-i", folder+"/htdemucs/input/"+stemName+".wav"] : input;
         const echo = job.echo ?? job.detected;
-        const filters = speechFilters(job, samples, echo);
-        if (job.targetLufs !== undefined && stem === "voice") {
+        const filters = speechFilters({...job,action:method,humHz}, samples, echo,job.report?.filterFloorDb);
+        if ((plan || job.targetLufs !== undefined) && stem === "voice") {
           job.stage = "measuring";
-          const log = await ff("-v","info","-nostats",...args,"-af",
-            [...filters,"loudnorm=print_format=json"].join(","),"-f","null","-");
-          const report = JSON.parse(log.slice(log.lastIndexOf("{"),log.lastIndexOf("}")+1));
-          const gain = loudnessGain(Number(report.input_i),Number(report.input_tp),job.targetLufs);
+          const {lufs,peak}=await measureAudio(ff,args,filters,false);
+          const maximum=plan ? Math.max(peak,(await measureAudio(ff,args,filters,true)).peak) : peak;
+          const gain=loudnessGain(lufs,maximum,job.targetLufs ?? lufs);
           Object.assign(job,gain);
           filters.push("volume="+gain.gainDb+"dB");
         }
         job.stage = job.action === "denoise" ? "denoising" : "aligning";
         await ff(...args,"-af",filters.join(","),"-c:a","pcm_s24le",file);
         signal.throwIfAborted();
+        if (plan && reference && job.report && stem==="voice") {
+          job.stage="verifying";
+          const metrics=await checkRender(ff,tmp,file,plan,reference,method,job.detected && job.detected.delayMs*8);
+          job.report.final={...metrics,samples};
+        }
         const made = await store.readMedia(file,{trusted:true,mode:"copy"});
         assets.push(made);
         if (!made.hasAudio || Math.abs(made.duration - asset.duration) > 22) throw Error("Audio duration mismatch");
         delete made.originalPath;
         made.duration = asset.duration;
-        made.name = asset.name + " · " + (separate ? stem : job.action === "denoise" ? "cleaned" : job.action) + ".wav";
-        made.processed = {sourceId:asset.id, action:job.action, echo:job.echo, detected:job.detected, humHz:job.humHz, reductionDb:job.reductionDb, targetLufs:job.targetLufs, stem, run:job.id, fingerprint:[asset.path, before.size, before.mtimeMs].join(":")};
+        made.name = asset.name + " · " + (separate ? stem : method === "denoise" ? "cleaned" : method) + ".wav";
+        made.processed = {sourceId:asset.id, action:method, automatic:plan && job.report ? {key:JSON.stringify(plan),report:job.report} : undefined, echo:job.echo, detected:job.detected, humHz, reductionDb:job.reductionDb, targetLufs:job.targetLufs, stem, run:job.id, fingerprint:[asset.path, before.size, before.mtimeMs].join(":")};
       }
-      const after = await fs.stat(src);
-      const current = store.project;
-      if (!current || current.id !== job.projectId || store.directory !== directory ||
-          !current.assets.some(a => a.id === asset.id && a.path === asset.path && a.duration === asset.duration) ||
-          before.size !== after.size || before.mtimeMs !== after.mtimeMs || await store.assetPath(asset.id) !== src)
-        throw Error("Source changed while processing. Read the project again.");
-      signal.throwIfAborted();
+      const current=await verifySource();
       job.stage = "saving";
       await store.commit({type:"import",assets,insert:false}, current.revision,{projectId:job.projectId,directory});
       job.voiceId = assets[0].id;

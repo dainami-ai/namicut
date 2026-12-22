@@ -30,7 +30,7 @@ export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
   cutoutFor?: string;
   hdr?: boolean;
-  processed?: { sourceId: string; action: "denoise" | "separate" | "normalize" | "deecho" | "enhance"; echo?:{delayMs:number;gain:number}; detected?:{delayMs:number;gain:number}; targetLufs?: number; reductionDb?: number; humHz: number; stem: "voice" | "music"; run: string; fingerprint: string };
+  processed?: { automatic?: {key:string;report:import("./speech-quality").SpeechReport}; sourceId: string; action: "denoise" | "separate" | "normalize" | "deecho" | "level" | "enhance"; echo?:{delayMs:number;gain:number}; detected?:{delayMs:number;gain:number}; targetLufs?: number; reductionDb?: number; humHz: number; stem: "voice" | "music"; run: string; fingerprint: string };
   recordingLayoutId?: string;
   id: string;
   name: string;
