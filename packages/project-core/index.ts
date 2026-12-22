@@ -47,7 +47,7 @@ export type MotionSource = {
   provenance?: {author?:string;source?:string;license?:string};
   id: string; sourceId?:string; entry: string; originalEntry: string; originalRoot: string; targetId?: string;
   variables: { id: string; type: string; label?: string; default?: string | number | boolean; options?: {value:string;label?:string}[] }[];
-  files: {path:string;hash:string;bytes:number}[]; scripts: Record<string,string>; skipped?: string[];
+  files: {path:string;hash:string;bytes:number;libraryHash?:string}[]; scripts: Record<string,string>; skipped?: string[];
 };
 export function motionSourceKey(source?:MotionSource){return source?.sourceId || source?.id;}
 export type Motion = {
@@ -884,7 +884,7 @@ export function validate(p: Project): void {
     for(const value of Object.values(m.parameters)) assert(["string","number","boolean"].includes(typeof value) && (typeof value!=="number" || Number.isFinite(value)),"Invalid motion parameter value");
     if(m.package) {
       assert(/^[a-zA-Z0-9-]+$/.test(m.package.id) && Array.isArray(m.package.files) && Array.isArray(m.package.variables),"Invalid motion package");
-      for(const f of m.package.files) assert(typeof f.path==="string" && !f.path.startsWith("/") && !f.path.split(/[\\/]/).includes("..") && /^[a-f0-9]{64}$/.test(f.hash) && time(f.bytes),"Invalid motion dependency");
+      for(const f of m.package.files) assert(typeof f.path==="string" && !f.path.startsWith("/") && !f.path.split(/[\\/]/).includes("..") && /^[a-f0-9]{64}$/.test(f.hash) && (f.libraryHash === undefined || /^[a-f0-9]{64}$/.test(f.libraryHash)) && time(f.bytes),"Invalid motion dependency");
       for(const [key,value] of Object.entries(m.parameters)) {
         const d=m.package.variables.find(d=>d.id===key);assert(d,"Unknown component variable: "+key);
         assert(d.type==="number" ? typeof value==="number" : d.type==="boolean" ? typeof value==="boolean" : typeof value==="string","Invalid variable type: "+key);

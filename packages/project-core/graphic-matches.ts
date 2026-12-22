@@ -27,7 +27,7 @@ export function graphicSettings(m: Motion) {
 export function graphicFingerprint(m: Motion) {
   const pkg = m.package!;
   return JSON.stringify([m.templateId, m.templateVersion, pkg.targetId, pkg.entry, pkg.scripts,
-    pkg.files.map(f => [f.path, f.hash]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), controls(m)]);
+    pkg.files.map(f => [f.path, f.libraryHash ?? f.hash]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), controls(m)]);
 }
 
 function placement(c: Clip) {

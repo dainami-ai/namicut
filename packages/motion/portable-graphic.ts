@@ -75,7 +75,14 @@ export async function loadGraphic(folder: string, destination: string, filename 
     motion = await loadSourcePackage({ entry: path.join(input, manifest.entry), projectRoot: input, destination,
       roots: [{ id: "graphic", name: manifest.name, path: input }], variables: manifest.parameters, duration: manifest.duration });
     if (JSON.stringify(motion.package!.variables) !== JSON.stringify(manifest.variables)) throw new Error("Graphic variable declarations differ from its manifest");
-    const pkg = { ...motion.package!, ...(manifest.provenance?{provenance:manifest.provenance}:{}), originalRoot: directory, originalEntry: path.join(directory, manifest.entry),
+    // Pinning rewrites relative URLs to include this import's unique package ID.
+    // Keep the verified library identity for matching, never for checking stored bytes.
+    const originals = new Map(manifest.files.map(f => [f.path, f.hash]));
+    const files = motion.package!.files.map(file => {
+      const libraryHash = originals.get(file.path);
+      return libraryHash && libraryHash !== file.hash ? { ...file, libraryHash } : file;
+    });
+    const pkg = { ...motion.package!, files, ...(manifest.provenance?{provenance:manifest.provenance}:{}), originalRoot: directory, originalEntry: path.join(directory, manifest.entry),
       sourceId: createHash("sha256").update(JSON.stringify([directory, manifest.entry])).digest("hex") };
     await atomic(path.join(destination, "motion-sources", pkg.id, "manifest.json"), pkg);
     return { ...motion, name: manifest.name, templateId: manifest.id, templateVersion: manifest.version, package: pkg };

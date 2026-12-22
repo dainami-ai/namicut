@@ -1,4 +1,6 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
+import { loadGraphic } from "../packages/motion/portable-graphic";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -154,4 +156,45 @@ test("local defaults require the selected style, a fresh digest and approved key
   await graphicPreferences(workspace, pin, { ...forget, expectedDigest: partial.digest }, () => p);
   assert.deepEqual((await read()).defaults, []);
   assert.deepEqual(p, before);
+});
+
+test("separate imports of one graphic with local art share its design, but changed art or markup stays separate", async t => {
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "graphic-assets-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  await fs.mkdir(source);
+  const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+  const variables = [{ id: "style_size", type: "number", default: 40 }];
+  const load = async (n: number, fill: string, title: string) => {
+    const files = [];
+    for (const [file, text] of Object.entries({
+      "icon.svg": `<svg xmlns="http://www.w3.org/2000/svg"><circle fill="${fill}" r="5"/></svg>`,
+      "index.html": `<html data-composition-variables='${JSON.stringify(variables)}'><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="2"><img src="icon.svg">${title}</main></body></html>`,
+    })) {
+      await fs.writeFile(path.join(source, file), text);
+      files.push({ path: file, hash: digest(text), bytes: Buffer.byteLength(text) });
+    }
+    await fs.writeFile(path.join(source, "graphic.json"), JSON.stringify({ schema: "namicut.graphic/1",
+      id: "store", name: "Store", version: "1.0.0", engine: "hyperframes/1", entry: "index.html",
+      width: 1920, height: 1080, duration: 2_000_000, variables, parameters: { style_size: 40 }, files }));
+    const dest = path.join(root, "project-" + n);
+    const motion = await loadGraphic(source, dest);
+    const pkg = motion.package!;
+    const entry = pkg.files.find(f => f.path === "index.html")!;
+    const bytes = await fs.readFile(path.join(dest, "motion-sources", pkg.id, entry.path));
+    assert.equal(digest(bytes), entry.hash);
+    assert.ok(bytes.includes(pkg.id));
+    return motion;
+  };
+  let p = createProject("Repeated interface");
+  for (const [i, [fill, text]] of [["red", "Hello"], ["red", "Hello"], ["blue", "Hello"], ["red", "Changed"]].entries()) {
+    const motion = await load(i, fill, text);
+    p = apply(p, { type: "motion", motion, start: i * motion.duration }, p.revision);
+  }
+  const clipId = p.clips[0].id;
+  const { command } = graphicMatches(p, clipId, { style_size: 44 });
+  assert.deepEqual(command.clipIds, [clipId, p.clips[1].id]);
+  const next = apply(p, command, p.revision);
+  const pref = graphicDefault(next, { clipId, revision: next.revision, keys: ["style_size"] });
+  assert.deepEqual(p.motions.map(m => withGraphicDefaults(m, [pref]).parameters.style_size), [44, 44, 40, 40]);
 });
