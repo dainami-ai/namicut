@@ -6,7 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import sharp from "sharp";
-import { CUTOUT_ENCODE, CUTOUT_MODEL, stabilizeMatte, refineMatte } from "../../packages/project-core/cutout";
+import { CUTOUT_ENCODE, CUTOUT_MODEL, stabilizeMatte, refineMatte, matteQuality, combineMattes } from "../../packages/project-core/cutout";
 
 /**
  * Make cut-out, in its own process (plain Node inside the NamiCut binary): reads the whole source at a constant
@@ -68,6 +68,7 @@ async function render(q: Request, part: string, ort: typeof import("onnxruntime-
     "-vf", "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p", ...CUTOUT_ENCODE, part];
   let pending = Buffer.allocUnsafe(bytes), filled = 0, n = 0, lastSay = 0;
   /** One frame: person model on a small copy, mask scaled back, picture + mask as RGBA. */
+  let priorShare:number|undefined;
   const segment = async (rgb: Buffer) => {
     const small = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(S, S, { kernel: "lanczos3", fit: "fill" }).raw().toBuffer();
     let max = 1;
@@ -75,12 +76,22 @@ async function render(q: Request, part: string, ort: typeof import("onnxruntime-
     const input = new Float32Array(3 * P);
     for (let i = 0; i < P; i++)
       for (let k = 0; k < 3; k++) input[k * P + i] = (small[i * 3 + k] / max - CUTOUT_MODEL.mean[k]) / CUTOUT_MODEL.std[k];
-    const out = await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, S, S]) }, [session.outputNames[0]]);
-    const d = out[session.outputNames[0]].data as Float32Array;
-    let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < P; i++) { if (d[i] < lo) lo = d[i]; if (d[i] > hi) hi = d[i]; }
-    const mask = Buffer.alloc(P), span = hi - lo || 1;
-    for (let i = 0; i < P; i++) mask[i] = Math.round(((d[i] - lo) / span) * 255);
+    const predict=async(flip:boolean)=>{
+      const mirror=(i:number)=>i+S-1-2*(i%S);
+      const data=flip?input.map((_,i)=>input[mirror(i)]):input;
+      const out=await session.run({[session.inputNames[0]]:new ort.Tensor("float32",data,[1,3,S,S])},[session.outputNames[0]]);
+      const d=out[session.outputNames[0]].data as Float32Array;
+      let lo=Infinity,hi=-Infinity;
+      for(const value of d){lo=Math.min(lo,value);hi=Math.max(hi,value);}
+      const result=Buffer.alloc(P),span=hi-lo||1;
+      for(let i=0;i<P;i++) result[i]=Math.round((d[flip?mirror(i):i]-lo)*255/span);
+      return result;
+    };
+    const mask=await predict(false);
+    if(!q.fast){
+      if(matteQuality(mask,priorShare).retry) combineMattes(mask,await predict(true),priorShare);
+      priorShare=matteQuality(mask).share;
+    }
     // One channel out (sharp would otherwise widen a grey picture to three).
     const full = await sharp(mask, { raw: { width: S, height: S, channels: 1 } }).resize(W, H, { kernel: "lanczos3", fit: "fill" }).toColourspace("b-w").extractChannel(0).raw().toBuffer();
     if (full.length !== W * H) throw new Error("Unexpected mask size");
@@ -105,7 +116,7 @@ async function render(q: Request, part: string, ort: typeof import("onnxruntime-
       n++;
       if (Date.now() - lastSay > 500) { lastSay = Date.now(); await say({ stage: "frames", progress: Math.min(0.99, n / q.frames), frames: n }); }
     };
-    // Two frames in flight: the next frame is prepared while the model runs, written in order.
+    // Full quality needs the previous silhouette before evaluating a retry.
     let matte: Promise<Buffer> | undefined, index = 0;
     for await (const chunk of input) {
       for (let offset = 0; offset < chunk.length;) {
@@ -121,7 +132,7 @@ async function render(q: Request, part: string, ort: typeof import("onnxruntime-
         const job = composite(rgb, matte);
         job.catch(() => {});
         inflight.push(job);
-        if (inflight.length >= 2) await write(await inflight.shift()!);
+        if (inflight.length >= (q.fast?2:1)) await write(await inflight.shift()!);
       }
     }
     while (inflight.length) await write(await inflight.shift()!);

@@ -111,3 +111,26 @@ export function stabilizeMatte(rgba:Uint8Array,previous:Uint8Array) {
     if(change<12) rgba[i]=Math.round(rgba[i]+(previous[i]-rgba[i])*.6*(1-change/12));
   }
 }
+
+/** A second view is useful on ambiguous edges or a sudden change in silhouette.
+ * Compare successive frames in decode order, even when model calls overlap. */
+export function matteQuality(mask:Uint8Array,previous?:number) {
+  let sum=0,uncertain=0;
+  for(const a of mask){sum+=a;if(a>40&&a<215) uncertain++;}
+  const share=sum/(255*mask.length),soft=uncertain/mask.length;
+  const jump=previous===undefined?0:Math.abs(share-previous);
+  const extreme=share<.008||share>.985;
+  return {share,retry:extreme||soft>.025||jump>.035,score:soft+jump+(extreme?1:0)};
+}
+
+export function combineMattes(first:Uint8Array,second:Uint8Array,previous?:number){
+  const a=matteQuality(first,previous),b=matteQuality(second,previous);
+  if(b.score>a.score+.08) return;
+  if(a.score>b.score+.08){first.set(second);return;}
+  // Avoid a double outline where the predictions strongly disagree.
+  for(let i=0;i<first.length;i++){
+    const x=first[i],y=second[i];
+    if(Math.abs(x-y)<128) first[i]=Math.round(.5*(x+y));
+    else if(b.score<a.score) first[i]=y;
+  }
+}

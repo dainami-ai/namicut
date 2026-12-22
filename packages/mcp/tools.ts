@@ -181,6 +181,11 @@ const BASE_TOOLS = [
       inputSchema: schema({action:{enum:["start","status"]},assetIds:{type:"array",items:string,minItems:1,maxItems:24},revision:number},["action"]),
     },
     {
+      name: "editor_visual_check",
+      description: "Read-only. Supply revision and clipIds (1–8) for original SDR shot brightness, clipping, noise, colour, suggested fill crop and correction. Optional referenceAssetId (image or video), strength and protection 0–1. Or supply revision and exportId to compare a registered video with composed previews at 1–6 export-relative times in microseconds. Sampling cannot certify the entire video.",
+      inputSchema: schema({revision:number,clipIds:{type:"array",items:string,minItems:1,maxItems:8},referenceAssetId:string,strength:number,protection:number,exportId:string,times:{type:"array",items:number,minItems:1,maxItems:6}},["revision"]),
+    },
+    {
       name: "editor_process_audio",
       description: "Process a full project source locally. Send {action:auto|denoise|level|separate|normalize|enhance|deecho,assetId,revision}. Auto compares local speech treatments. policy balanced (default), preserve (no stem separation) or isolate (requires Demucs). Optional compareOnly, methods list, sampleStartsUs (1–3). Read report.selected and trials. No voiceId means no edit. Manual actions override selection. Optional targetLufs -30..-10 on voice (normalize defaults to -16), limited by -1.5 dBTP. Level smooths uneven speech volume. Enhance combines denoise, speech EQ, compression and leveling. Deecho suppresses one strong delayed repeat (auto or echo:{delayMs,gain}). Denoise reduces steady hiss (reductionDb 1..30, default 14), optionally humHz 50,60,100,120. Separate needs configured offline Demucs and returns voice and music. Poll {action:status,jobId:id} or cancel by id. On ready read the new revision and editor_edit {type:audioApply,clipIds,voiceId}. This links the voice, mutes originals and preserves timing. Check sound and sync.",
       inputSchema: schema({ action: {enum:["auto","denoise","level","separate","normalize","enhance","deecho","status","cancel"]}, assetId:string, revision:number,
@@ -200,6 +205,7 @@ const BASE_TOOLS = [
 export const TOOL_METHODS: Record<string, string> = {
   editor_guide: "guide",
   editor_transcribe: "agentTranscription",
+  editor_visual_check: "visualCheck",
   editor_process_audio: "processAudio",
   editor_cutout: "cutout",
   editor_library_list: "libraryList",
@@ -260,7 +266,7 @@ export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
-  "agentTranscription", "processAudio", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
+  "agentTranscription", "processAudio", "visualCheck", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
   "agentPreview",
 ]);
 /** Operations that change a project. Many agents may run these on one project at once; each returns changeId. */

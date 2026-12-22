@@ -8,6 +8,7 @@ import "./playback-transport.test";
 import "./view-time.test";
 import "./frame-step.test";
 import "./player-engine.test";
+import "./editing-engine.test";
 import "./time-stretch.test";
 import "./caption-linkage.test";
 import "./transcript-editing.test";
@@ -94,4 +95,3 @@ test("failed Windows tool replacement restores the previous tools and allows a r
   }
 });
 import "./cutout.test";
-import "./editing-engine.test";

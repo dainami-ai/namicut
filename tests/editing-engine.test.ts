@@ -296,3 +296,74 @@ test("speech reports distinguish loudness correction from noise suppression",()=
   assert.ok(improved.rangeDropDb!>19 && improved.score!>0);
   assert.ok(compareSpeech(varying,varying,"level","balanced").rejected);
 });
+
+import { flags, pictureStats, whiteBalance, portraitShader, replaceLook, detailShader } from "../packages/project-core/picture";
+import { stabilizer } from "../apps/desktop/track-mask";
+import { combineMattes, matteQuality } from "../packages/project-core/cutout";
+
+test("picture measurements flag crushed and clipped frames without inventing a neutral",()=>{
+  const black=pictureStats(new Uint8Array(180),10);
+  assert.ok(flags(black).includes("near-black frame"));
+  assert.equal(whiteBalance(black,1).exposure,0);
+  const red=pictureStats(new Uint8Array(Array(60).fill([255,30,15]).flat()),10);
+  assert.equal(red.neutral,null);
+  assert.ok(flags(red).includes("channel clipping"));
+  const cool=pictureStats(new Uint8Array(Array(60).fill([128,135,151]).flat()),10);
+  assert.ok(whiteBalance(cool,1).temperature>0);
+  assert.throws(()=>pictureStats(new Uint8Array(8),3));
+  assert.equal(TOOL_METHODS.editor_visual_check,"visualCheck");
+  assert.ok(PROJECT_METHODS.has("visualCheck"));
+});
+
+test("editable portrait correction can be saved and reused without copying detail or compounding retries",()=>{
+  let p=fixture();
+  for(const code of [portraitShader,detailShader,portraitShader]){
+    const params:Record<string,number>=code===portraitShader?{protection:.37,strength:.65}:{denoise:.7,sharpen:.1};
+    p=edit(p,replaceLook(p,p.clips[0],code,params));
+  }
+  assert.equal(p.clips[0].effects?.length,2);
+  p=edit(p,{type:"gradeSave",clipId:"a",name:"Soft"});
+  p=edit(p,{type:"gradeApply",gradeId:p.grades![0].id,clipIds:["b"]});
+  validate(JSON.parse(JSON.stringify(p)));
+  assert.equal(p.clips[1].effects?.length,1);
+  assert.equal(p.clips[1].effects![0].code,portraitShader);
+  assert.equal(p.clips[1].effects![0].params.protection,.37);
+  p.clips[0].effects![0].keys=[{at:0,params:{protection:.5}}];
+  assert.throws(()=>replaceLook(p,p.clips[0],portraitShader,{}),/animated/);
+});
+
+test("matte retry rejects empty or unstable alternatives and mixes soft borders",()=>{
+  const mask=Uint8Array.of(0,80,255,255);
+  assert.ok(matteQuality(mask).retry);
+  combineMattes(mask,new Uint8Array(4));
+  assert.equal(mask[1],80);
+  combineMattes(mask,Uint8Array.of(0,100,255,255));
+  assert.deepEqual([...mask],[0,90,255,255]);
+  assert.equal(matteQuality(Uint8Array.of(0,0,255,255),.5).retry,false);
+  assert.equal(matteQuality(Uint8Array.of(0,0,255,255),.7).retry,true);
+});
+
+test("tracker recovers a fast jump, refuses disappearance and limits overscan",()=>{
+  const raw=new Uint8Array(192*108*3);
+  const box={x:40/192,y:40/108,width:20/192,height:20/108};
+  for(let n=0;n<2;n++)for(let y=40;y<60;y++)for(let x=40;x<60;x++)
+    raw[192*(108*n+y)+x+n*24]=(x*51+y*23)%256;
+  const keys=trackCentres(raw.subarray(0,192*108*2),box,20000,1e6/24);
+  assert.equal(keys[1].params.cx,74/192);
+  assert.equal(keys[1].at,61667);
+  assert.throws(()=>trackCentres(raw,box,0),/target/);
+  const smooth=stabilizer(keys);
+  assert.equal(smooth.margin,.0625);
+  assert.equal(smooth.keys[1].params.dx,.0625);
+  keys[1].params.cx=.9;
+  assert.throws(()=>stabilizer(keys),/shake/);
+});
+
+import { smoothTrack } from "../apps/desktop/track-mask";
+
+test("small tracking jitter is smoothed without delaying the first or final key or smearing jumps",()=>{
+  const path=[.1,.14,.14,.5,.54].map((cx,i)=>({at:i*100000,params:{cx,cy:.5}}));
+  const cleaned=smoothTrack(path);
+  assert.deepEqual(cleaned.map(k=>k.params.cx),[.1,.13,.14,.5,.54]);
+  assert.deepEqual(cleaned.map(k=>k.at),path.map(k=>k.at));
+});

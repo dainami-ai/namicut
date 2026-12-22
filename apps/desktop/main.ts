@@ -2,6 +2,7 @@ import { trackMask } from "./track-mask";
 import { cutTransition } from "../../packages/project-core/cut-transition";
 import { readCube } from "../../packages/project-core/colour-tables";
 import { MediaSlots } from "./media-slots";
+import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
@@ -3227,6 +3228,17 @@ async function dispatch(
       await materials.swapped(store,replacements.map(r=>({from:r.from,to:r.asset.id}))).catch(e=>console.warn("[materials] swap",e));
       return state(store);
     }
+    case "visualCheck": {
+      ensureIdle(store,agent);
+      const projectId=store.project?.id;
+      return slots.run(async()=>{
+        if(!projectId||store.project?.id!==projectId) throw Error("Refresh before checking a new project");
+        return visualCheck(store,a,async time=>{
+          const result=await backgroundFrame(store,time,a.revision,ctx.owner);
+          return evidenceImage(store.directory,result.id,"clean");
+        });
+      });
+    }
     case "inspectFrame": {
       ensureIdle(store, agent);
       // A frame is a read: an out-of-date (but known) revision draws the latest version and says which.
@@ -3454,6 +3466,12 @@ async function dispatch(
         const {leftId,rightId,style,duration}=a.command;
         if(store.project?.revision!==a.revision) throw Error("Refresh before changing a cut");
         a.command=cutTransition(store.project!,leftId,rightId,style,duration);
+      }
+      if (a.command?.type === "pictureFix")
+        a.command = await slots.run(()=>pictureFix(store,a.revision,a.command));
+      if (a.command?.type === "subjectBackground") {
+        if(!store.project || store.project.revision!==a.revision) throw Error("Refresh before changing the background");
+        a.command=subjectBackground(store.project,a.command);
       }
       if (a.command?.type === "gradeMatch")
         a.command = await slots.run(()=>matchShots(store, a.revision, a.command));
