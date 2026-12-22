@@ -20,6 +20,10 @@ function run() {
   const workspace = path.join(root, "Test workspace");
   fs.mkdirSync(workspace);
   fs.mkdirSync(profile, { recursive: true });
+  // Exercise compatibility with a previously configured workspace, then migrate it.
+  fs.writeFileSync(path.join(profile, "agent-access.json"), JSON.stringify({
+    schemaVersion: 1, enabled: false, workspace: fs.realpathSync(workspace), changedAt: new Date().toISOString()
+  }));
   const source = path.join(root, "test clip.mp4");
   execFileSync(ffmpeg, [
     "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2",
@@ -162,8 +166,96 @@ async function checkDesktopExtension(call) {
     const guide = await client.callTool({ name: "editor_guide", arguments: {} });
     assert.ok(!guide.isError && (await desktop())?.live);
   } finally { await client.close(); }
-  if (process.env.TEST_PHASE === "reopen") fs.rmSync(install, { recursive: true });
+
   console.log("Extracted Claude extension verified", process.env.TEST_PHASE);
+}
+
+// Shared workspace compatibility is exercised above. Upgrade the disposable
+// profile, then use the actual connector builds with no model or account.
+async function checkPermissions(call, project) {
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+  const profile = process.env.NAMI_USER_DATA;
+  const workspace = (await call("state")).workspace;
+  const read = () => call("agentApps", { progress: true });
+  const change = (action, fields) => call("agentPermissions", { workspace, action, ...fields });
+  const connect = async (name, config) => {
+    const client = new Client({ name, version: "1" });
+    await client.connect(new StdioClientTransport({ ...config, stderr: "ignore" }));
+    return client;
+  };
+  const slot = (name) => read().then(rows => rows.pending.find(r => r.slot === name));
+  const approve = async (name, role) => {
+    const row = await slot(name);
+    assert.ok(row, "permission request expected");
+    await change("approve", { id: row.id, role, projects: [project.id] });
+  };
+  const run = async (client, name, args = {}, refused = false) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(!!result.isError, refused, name);
+    assert.ok(!JSON.stringify(result).includes("mcp-connection.json"));
+    if (!refused) return JSON.parse(result.content[0].text);
+  };
+  const tools = async client => (await client.listTools()).tools.map(t => t.name);
+  const setup = JSON.parse(fs.readFileSync(path.join(process.env.NAMI_AGENT_HOME, "manual.json"))).mcpServers.namicut;
+  const manualSlot = setup.env.NAMICUT_SETUP_ID;
+  const connection = path.join(profile, "mcp-connection.json");
+  const shared = JSON.parse(fs.readFileSync(connection));
+  await change("switch", { confirm: true, enabled: true });
+  const endpoint = JSON.parse(fs.readFileSync(connection));
+  assert.ok(!endpoint.token && endpoint.enrollment);
+  const legacy = await fetch(endpoint.url, {
+    method: "POST", redirect: "error", headers: { authorization: "Bearer " + shared.token },
+    body: JSON.stringify({ name: "editor_projects" }),
+  });
+  assert.ok(!legacy.ok);
+  const manual = await connect("Test host", setup);
+  const root = path.dirname(process.env.TEST_CLIP);
+  const extension = path.join(root, "Claude Extensions", "NamiCut");
+  const config = JSON.parse(fs.readFileSync(path.join(extension, "manifest.json"))).server.mcp_config;
+  const desktop = await connect("Test host", {
+    command: process.execPath, args: config.args.map(a => a.replace("${__dirname}", extension)),
+    env: { HOME: root, USERPROFILE: root, APPDATA: path.dirname(profile), ELECTRON_RUN_AS_NODE: "1" },
+  });
+  const cli = (...args) => require("node:util").promisify(require("node:child_process").execFile)(
+    process.execPath, [path.resolve("dist/cli.cjs"), ...args],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NAMICUT_SETUP_ID: "" } });
+  try {
+    assert.deepEqual(await tools(manual), ["editor_discover"]);
+    assert.deepEqual(await tools(desktop), ["editor_discover"]);
+    await assert.rejects(cli("discover"), e => e.stderr.includes("denied"));
+    await approve("cli", "viewer");
+    assert.equal(JSON.parse((await cli("discover")).stdout).access.role, "viewer");
+    assert.ok(!(await cli("tools")).stdout.includes("editor_edit"));
+    await approve("desktop", "viewer");
+    await approve(manualSlot, "editor");
+    assert.ok(!(await tools(desktop)).includes("editor_edit"));
+    assert.ok((await tools(manual)).includes("editor_edit"));
+    const args = { id: project.id };
+    await run(desktop, "editor_open", args);
+    const state = await run(manual, "editor_open", args);
+    assert.ok(!state.project.assets && !state.workspace);
+    const edit = { revision: state.project.revision, requestId: "one", command: { type: "rename", name: "Scoped edit" } };
+    await run(desktop, "editor_edit", edit, true);
+    await run(desktop, "editor_preview", { start: 0, end: 500000, show: ["video"] }, true);
+    const frame = await desktop.callTool({ name: "editor_frame", arguments: { time: 0, revision: edit.revision } });
+    assert.equal(frame.content[1]?.type, "image");
+    await run(manual, "editor_edit", edit);
+    assert.ok((await run(manual, "editor_edit", edit)).repeatedRequest);
+    assert.equal((await run(desktop, "editor_state")).project.name, "Scoped edit");
+    await run(manual, "editor_history", { direction: "undo" });
+    const grant = (await read()).approvals.find(r => r.slot === manualSlot);
+    await change("approve", { id: grant.id, projects: [project.id], role: "viewer" });
+    await run(manual, "editor_edit", edit, true);
+    const revoked = (await read()).approvals.find(r => r.slot === "desktop");
+    await change("revoke", { id: revoked.id });
+    await run(desktop, "editor_projects", {}, true);
+    assert.equal((await run(manual, "editor_projects")).length, 1);
+    console.log("Restricted CLI, desktop extension, manual approval, composed frame, edit, downgrade and revoke verified");
+  } finally {
+    await Promise.all([manual.close(), desktop.close()]);
+    fs.rmSync(extension, { recursive: true, force: true });
+  }
 }
 
 // Legacy connectors send no session header. Retrying an unqualified undo must
@@ -294,6 +386,7 @@ async function checkManualConnection(call, project) {
     const kimi = (await call("agentApps")).find(a => a.id === "kimi");
     await call("agentDisconnect", { id: "kimi", revision: kimi.revision, workspace, enabled: mcpEnabled });
     assert.equal((await call("agentApps")).find(a => a.id === "kimi").connected, false);
+    await checkPermissions(call, project);
     await call("mcp", { enabled: false });
     assert.deepEqual(await manual(), []);
   }
@@ -353,6 +446,8 @@ async function exercise(win) {
     ({ project } = await call("history", { direction: "redo" }));
   }
   await checkManualConnection(call, project);
+  // The scoped rename and undo each advance the project revision.
+  if (phase === "reopen") ({ project } = await call("state"));
   assert.equal(project.name, "Portable edit");
   assert.ok(project.assets.some(asset => asset.kind === "video" && asset.hasAudio));
   assert.ok(project.assets.some(asset => asset.kind === "image"), "Missing default wallpaper");

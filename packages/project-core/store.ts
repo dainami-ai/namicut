@@ -284,7 +284,7 @@ export class ProjectSession {
     })());
     return change;
   }
-  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta) {
+  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta, beforeCommit?: () => void) {
     return this.exclusive(async () => {
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
@@ -293,6 +293,7 @@ export class ProjectSession {
       const next = apply(before, command, revision);
       // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
       if (next === before) return this.snapshot();
+      beforeCommit?.();
       const change = await this.save(next, { kind: "commit", command: command.type, revision: next.revision, meta });
       this.past.push(before);
       this.pastSteps.push(undoStep(command, before, next, meta));
@@ -411,12 +412,13 @@ export class ProjectSession {
    * Undo or redo exact changes by receipt, even with newer changes on top. The result is a new change
    * ("Undo: …") in the log, and a normal step in the plain history, so the top bar's Undo stays valid.
    */
-  async undoChanges(ids: string[] | undefined, action: "undo" | "redo", actor: UndoActor, meta?: ChangeMeta, isMe?: (o: ChangeOwner) => boolean) {
+  async undoChanges(ids: string[] | undefined, action: "undo" | "redo", actor: UndoActor, meta?: ChangeMeta, isMe?: (o: ChangeOwner) => boolean, beforeCommit?: () => void) {
     return this.exclusive(async () => {
       const list = ids?.length ? ids : [this.defaultTarget(actor, action)?.id].filter((x): x is string => !!x);
       const plan = await this.planUndo(list, action, actor, isMe);
       const before = this.project;
       const next = { ...plan.project, revision: before.revision + 1, updatedAt: new Date().toISOString() } as Project;
+      beforeCommit?.();
       const change = await this.save(next, {
         kind: "commit", command: action === "undo" ? "undoChanges" : "redoChanges", revision: next.revision,
         meta: { ...(meta ?? { author: { kind: "user" } }), summary: plan.summary }, action, targets: plan.targets,

@@ -169,41 +169,60 @@ NamiCut does not ask for their login. Keep NamiCut open.
   an older setup has no tracking label. Add one under Options → Track activity
   if desired. Use Repair for a moved app. Review custom entries manually.
 - Stop session ends that session. Remove setup removes a managed entry.
-  Running sessions may continue after removal. Turn off Agent access to
-  stop all clients. Per-client revocation is unavailable.
+  In shared mode running clients may continue until Agent access is turned off.
+  In per-app mode removal revokes that setup before modifying its configuration.
 - Kimi, OpenCode and Muse Code use a guarded file replacement. Repair stages a supported entry before replacing it. NamiCut no
   longer makes a persistent backup of Kimi's other MCP credentials. Old backups are
   untouched. Codex and Claude profile overrides apply when present in the desktop
   environment. Verify the file shown if your host uses multiple profiles.
 
-The connector runs inside the NamiCut binary in Node mode
-(`ELECTRON_RUN_AS_NODE=1`), so agents need no separate Node install; older `node … mcp.cjs`
-setups keep working. A private connection file contains the random loopback token. Never share it.
-Access you turn on is remembered for that workspace: each launch starts a fresh bridge with a new
-token and rewrites the same connection file, so configured agents reconnect without new setup.
-Quitting removes the file but keeps the choice. Turning access off, or switching workspace, keeps
-it off after restart. While NamiCut is closed, agents get "NamiCut isn't running" instead of a
-network error.
+### Connection permissions
 
-Start with `editor_discover {}` or `namicut discover`. This read reports the editor and
-connector versions, current shared workspace access, target and revision, the first 20
-shared IDs of each selection type, available tools and guide topics. It never pins a
-project. Confirm the intended ID before editing. With different builds, check the
-connector's tool list too. Older connectors can still use the full `editor_guide`
-and `editor_state`. Use `editor_guide {"topic":"start"}` for short instructions,
-`namicut guide graphics` for the graphics workflow and
-`editor_discover {"tool":"editor_first_cut"}` for one live contract.
-`namicut tools editor_first_cut` shows the local CLI's copy offline.
+New workspaces start with agent access off. Enabling access requires each local
+connection to request approval. In Agent connections choose **Review access**,
+pick one or more projects and leave **Viewer** selected for inspection. Choose
+**Editor** to allow supported timeline edits and undo of that session's work.
+**All current and future projects** explicitly includes future videos. A project
+selection sticks to its ID when the creator switches videos.
 
-The live connector still uses shared workspace access. The restricted policy in
-`packages/mcp/permissions.ts` and temporary credential registry in
-`apps/desktop/agent-grants.ts` are under test and have no live setup path yet.
-Add a rule and a portable test for every new method and action, including nested
-commands and options that create files. A session ID, model name or setup label
-does not authenticate a grant. Scope lists and responses before returning them.
-Check the current grant before committing work and before delivering results.
-Partition retries by grant ID and version. Never enable restricted access alongside
-the shared credential.
+Existing shared setups can use **Limit access by app**. The confirmation ends
+shared access permanently for that workspace. Older connectors may need the
+current extension or a fresh setup. Ask the agent to list projects, approve the
+request in NamiCut, then retry. Restart hosts that cache an older tool list.
+Each copied setup identifies one installation. Generate a separate setup for
+each app. The bundled Claude Desktop extension and the default local CLI each
+have a dedicated permission. All callers of the default CLI share its permission.
+Select the role to change access or revoke. Stopping a session keeps approval.
+Pausing access closes all sessions. Re-enabling restores only saved approvals.
+
+The local connector runs in Node mode. NamiCut stores project IDs, roles and
+setup metadata in local user data. It generates fresh random tokens on enable.
+Only private local bootstrap files contain the live bearer credentials. Do not
+copy those files into agent settings, logs or projects. The shared setup file
+in restricted mode can request approval only. Setup labels select the bootstrap
+file and cannot authenticate an HTTP call. A process with access to other
+apps' private files under the same OS account is outside this isolation boundary.
+No model provider key is needed.
+
+Use `editor_discover`, `editor_projects`, `editor_open` and `editor_state` in order.
+Restricted results omit raw source paths and unrelated workspace data. Viewer
+can inspect timeline words, frames and audio levels. Editor adds a subset of
+timeline edits. File import, saved video previews, export, publishing, library
+changes, team operations and other unreviewed routes are unavailable in this
+mode. Shared mode retains the full catalogue and existing posting settings.
+
+Add a rule in `packages/mcp/permissions.ts` and a portable test for every new
+method and action. Enabling a restricted route also requires an explicit entry
+in `packages/mcp/paired.ts`, a filtered response, and a desktop dispatch check.
+Recheck the current grant before commit and response delivery. Partition cached
+receipts by grant, version, session and project. Never allow the shared token
+as a fallback. The offline CLI reference describes the full build. Live discovery
+determines which tools are usable.
+
+In shared mode `editor_discover {}` reports versions, target, revision, selected
+IDs, tools and topics. It never pins a project. Use `editor_guide {"topic":"start"}`
+for short instructions and `editor_discover {"tool":"editor_first_cut"}` for one
+live contract.
 
 The desktop validates First Cut, frame, preview, guide, discovery and transcript
 range inputs against the schemas in `packages/mcp/tools.ts`. Add each operation's

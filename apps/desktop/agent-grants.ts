@@ -55,14 +55,16 @@ export class AgentGrants {
     this.active.clear();
   }
 
+  authenticate(authorization: string) {
+    if (typeof authorization !== "string" || !/^Bearer [0-9a-f]{64}$/.test(authorization)) denied();
+    return this.active.get(digest(authorization.slice(7))) ?? denied();
+  }
+
   // The caller supplies the current workspace and pin from the editor. Job
   // ownership must be looked up privately, never supplied by the remote client.
   authorize(authorization: string, context: { workspace: string; pinnedId?: string; job?: JobOwner },
             name: string, args: unknown) {
-    if (typeof authorization !== "string" || !/^Bearer [0-9a-f]{64}$/.test(authorization)) denied();
-    const key = digest(authorization.slice(7));
-    const grant = this.active.get(key);
-    if (!grant) denied();
+    const grant = this.authenticate(authorization);
     const target = authorizeTool(grant, context, name, args);
     // Restricted callers must use the current shape, even with cached MCP tools.
     const check = checks.get(name) ?? schemas.get(name)?.();
@@ -70,7 +72,7 @@ export class AgentGrants {
     checks.set(name, check);
     validateRequest(name, args);
     const assertCurrent = () => {
-      if (this.active.get(key) !== grant || context.workspace !== grant.workspace) denied();
+      if (this.authenticate(authorization) !== grant || context.workspace !== grant.workspace) denied();
     };
     // Call before commits and external effects and again before returning
     // any response, including a cache hit or a failure with private details.

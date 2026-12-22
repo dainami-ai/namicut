@@ -351,3 +351,22 @@
   .connect-sheet:has(.connect-help) > .agents-row { min-height: 40px; }
   .connect-sheet:has(.connect-help) .agent-logo { width: 30px; height: 30px; }
 }
+
+.connect-agents .permission-switch { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0 12px; height: 36px; margin-bottom: 12px; gap: 8px; }
+.connect-agents .agents-row button.permission-role { min-width: 72px; min-height: 29px; padding: 0 12px; }
+.connect-sheet h3:has(.agent-logo) { display: flex; gap: 10px; align-items: center; overflow-wrap: anywhere; }
+.connect-sheet header > div { min-width: 0; }
+.connect-sheet .agent-logo { flex: none; }
+.connect-sheet:has(.permission-picker) { max-height: 90vh; overflow: auto; }
+.permission-picker { display: grid; gap: 10px; }
+.permission-roles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.permission-roles button { display: grid; justify-content: start; text-align: left; align-content: center; padding: 10px 12px; gap: 3px; height: 60px; border-radius: 9px; border: 1px solid var(--color-border); }
+.permission-roles button[aria-pressed="true"] { background: var(--fill-selected); border-color: var(--border-selected); }
+.permission-picker small { color: var(--color-text-2); font-size: 12px; }
+.permission-picker label { display: flex; gap: 10px; align-items: center; min-height: 34px; padding: 0 10px; cursor: pointer; }
+.permission-picker input { width: 15px; height: 15px; margin: 0; flex: none; accent-color: var(--accent); }
+.permission-picker span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.permission-projects { max-height: min(220px, 28vh); overflow: auto; padding: 4px 0; background: var(--color-bg); border-radius: 8px; }
+.permission-projects label:hover { background: var(--color-hover); }
+.permission-projects small { display: block; padding: 10px; }
+.connect-actions .permission-revoke { margin-right: auto; color: var(--accent); }
