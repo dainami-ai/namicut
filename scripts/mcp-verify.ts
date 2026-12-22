@@ -21,22 +21,25 @@ export async function verifyMcp(
       arguments: {},
     });
     const before = JSON.parse(state.content[0].text);
+    const size = before.project.canvas.width === 800 ? 960 : 800;
     const result: any = await client.callTool({
       name: "editor_edit",
       arguments: {
         revision: before.project.revision,
-        command: { type: "canvas", value: { width: 800, height: 800 } },
+        command: { type: "canvas", value: { width: size, height: size } },
       },
     });
     if (result.isError) throw new Error(result.content[0].text);
+    // A rename can safely rebase over a resize. Exercise a conflicting canvas edit.
     const stale: any = await client.callTool({
       name: "editor_edit",
       arguments: {
         revision: before.project.revision,
-        command: { type: "rename", name: "Must not apply" },
+        command: { type: "canvas", value: { width: 640, height: 640 } },
       },
     });
-    if (!stale.isError) throw new Error("Stale agent mutation was accepted");
+    if (!stale.isError || !/changed since revision/.test(stale.content[0].text))
+      throw new Error("Expected a revision conflict for the second resize");
     const changed = JSON.parse(result.content[0].text);
     const undo: any = await client.callTool({
       name: "editor_history",
