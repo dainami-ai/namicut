@@ -19,14 +19,31 @@ export async function inspectStory(plan: Story, video: Pick<PreviewRecord,"start
     await run(binary("ffmpeg"), ["-v","error","-i",video.video,"-vf","select='" + select + "'",
       "-fps_mode","vfr","-frames:v",String(samples.length),path.join(work,"%d.png")]);
     const files = samples.map((_,i) => path.join(work, (i + 1) + ".png"));
-    const read = samples.filter(s => s.words.length);
-    const text = process.platform === "darwin" && read.length
-      ? await readScreenText(helper, files.filter((_,i) => samples[i].words.length), undefined, 15000) : [];
+    const read = files.filter((_,i) => samples[i].words.length);
+    const linesByFile = new Map<string,string[]>();
+    if (process.platform === "darwin" && read.length) {
+      // Small currency signs can merge with adjacent digits at preview size.
+      // Read the same pixels at a second scale, without loosening word boundaries.
+      const enlarged: string[] = [];
+      if (Math.max(video.width,video.height) < 1280) {
+        for (const file of read) {
+          const target = file + ".large.png";
+          await sharp(file).resize(1280,1280,{fit:"inside"}).toFile(target);
+          enlarged.push(target);
+        }
+      }
+      const results = await readScreenText(helper, [...read,...enlarged], undefined, 15000);
+      read.forEach((file,i) => {
+        const lines = results[i]?.lines;
+        const extra = results[i+read.length]?.lines;
+        if (lines || extra) linesByFile.set(file, [...(lines ?? []),...(extra ?? [])].map(line => line.text));
+      });
+    }
     const layout = sheetLayout(samples.length, video);
     const cells = await Promise.all(files.map(file => sharp(file).resize(layout.cellW,layout.cellH,{fit:"fill"})
       .removeAlpha().toColourspace("srgb").raw().toBuffer()));
     const observations = cells.map((cell,i) => {
-      const lines = samples[i].words.length ? text.shift()?.lines?.map(line => line.text) : undefined;
+      const lines = linesByFile.get(files[i]);
       if (!i) return { lines };
       // Ignore minor compression noise. Motion still requires visual confirmation.
       let pixels = 0;

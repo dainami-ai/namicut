@@ -53,3 +53,10 @@ test("presenter reactions require no graphics or text and a nonverbal process ne
   const process: Story = {...plan,kind:"process",carryText:undefined,steps:plan.steps.slice(1).map(s=>({...s,text:undefined}))};
   assert.equal(storySamples(process,range,30).length,4);
 });
+
+test("a price requires the full number, even when the currency sign is misread", () => {
+  const price = [{ ...samples[3], words: ["130"] }];
+  const check = (lines: string[]) => compareStory(plan,price,[{lines,changed:true}]);
+  assert.equal(check(["7130","1300"]).status,"flagged");
+  assert.equal(check(["7130","₹130"]).status,"visual_review_required");
+});
