@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ideas & Q&A (Discussions)
+    url: https://github.com/dainami-ai/namicut/discussions
+    about: Propose features, share workflows, or ask questions before opening a PR.
   - name: NamiCut Documentation
     url: https://namicut.tech/docs
     about: Step-by-step interactive guides for macOS, Windows, and AI agents.
