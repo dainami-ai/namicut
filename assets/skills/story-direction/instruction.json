@@ -2,7 +2,7 @@
   "schema": "namicut.instruction/1",
   "id": "story-direction",
   "name": "Story direction",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Plan what to show or let viewers hear for each passage, using the actual recording and approved examples.",
   "tags": [
     "edit this video",
