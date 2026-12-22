@@ -4365,7 +4365,7 @@ async function dispatch(
             store.root !== a.workspace || a.enabled !== !!mcp)
           throw new Error("Settings changed. Refresh and try again.");
         if (method === "agentDisconnect") {
-          await disconnectApp(current.id, appDeps(), current.revision);
+          await disconnectApp(current.id, appDeps(), agentConnector(), current.revision);
           if (current.setupId) await setupProgress.dismiss(a.workspace, current.setupId);
         } else {
           const c = agentConnector();

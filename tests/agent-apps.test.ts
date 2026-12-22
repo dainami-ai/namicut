@@ -72,7 +72,7 @@ test("Connect uses each app's own command with the no-Node connector, and Discon
     // NamiCut moved: the old entry is reported as outdated, and Connect refreshes it.
     const moved = connector("/Apps/NamiCut.app/Contents/MacOS/NamiCut", "/Apps/NamiCut.app/Contents/Resources/mcp.cjs", "/U/mcp-connection.json");
     assert.equal((await listApps(deps, moved)).find((a) => a.id === "claude")!.outdated, true);
-    await disconnectApp("codex", deps);
+    await disconnectApp("codex", deps, c);
     assert.match(await readFile(path.join(home, ".codex", "config.toml"), "utf8"), /mcp_servers\.other/, "other tools stay");
     apps = await listApps(deps, c);
     assert.equal(apps.find((a) => a.id === "codex")!.connected, false);
@@ -105,7 +105,7 @@ test("Kimi's settings file gains one entry, keeps everything else without duplic
     assert.equal(after.theme, "dark");
     await assert.rejects(readFile(file + ".before-namicut"), { code: "ENOENT" });
     assert.equal((await listApps(deps, c)).find((a) => a.id === "kimi")!.connected, true);
-    await disconnectApp("kimi", deps);
+    await disconnectApp("kimi", deps, c);
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), original);
     await writeFile(file, "[]");
     await assert.rejects(connectApp("kimi", deps, c), /left it unchanged/);
@@ -141,7 +141,7 @@ test("repair compares actual arguments and environment, checks the reviewed entr
     const refreshed = (await listApps(deps, c))[1];
     assert.equal(refreshed.outdated, false);
     assert.equal(refreshed.setupId, next.env.NAMICUT_SETUP_ID);
-    await assert.rejects(disconnectApp("codex", deps, row.revision), /changed/);
+    await assert.rejects(disconnectApp("codex", deps, c, row.revision), /changed/);
     assert.equal((await listApps(deps, c))[1].connected, true);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
@@ -163,7 +163,7 @@ test("a missing command, an unreadable profile and a custom setup stay distinct"
     assert.ok(app.problem);
     assert.doesNotMatch(JSON.stringify(app), /private-argument/);
     await assert.rejects(connectApp("claude", deps, c), /unchanged/);
-    await assert.rejects(disconnectApp("claude", deps), /unchanged/);
+    await assert.rejects(disconnectApp("claude", deps, c), /unchanged/);
     assert.equal(await readFile(file, "utf8"), text);
     assert.equal(calls.length, 0);
   } finally { await rm(home, { recursive: true, force: true }); }
@@ -253,11 +253,11 @@ test("OpenCode and Muse Code support fresh setup, repair and removal without tou
       const current = await row();
       assert.ok(current.connected && !current.outdated);
       assert.doesNotMatch(JSON.stringify(current), /fixture-only/);
-      const moved = { ...c, command: "New location" };
+      const moved = connector("/Apps/NamiCut.app/Contents/MacOS/NamiCut", "/Apps/NamiCut.app/Contents/Resources/mcp.cjs", c.args[2]);
       await connectApp(id, deps, moved, current.revision);
       assert.ok((await row()).outdated);
-      await assert.rejects(disconnectApp(id, deps, current.revision), /changed/);
-      await disconnectApp(id, deps, (await row()).revision);
+      await assert.rejects(disconnectApp(id, deps, c, current.revision), /changed/);
+      await disconnectApp(id, deps, c, (await row()).revision);
       assert.equal(await readFile(file, "utf8"), original);
       for (const text of ['{"' + key + '":{},"' + key + '":{}}', '{"' + key + '":{"namicut":{"custom":true}}}', "{"]) {
         await writeFile(file, text);
@@ -299,7 +299,7 @@ test("Antigravity and Grok can write their active defaults but disabled entries 
         assert.equal(!!row.problem, !enabled);
         if (!enabled) {
           await assert.rejects(connectApp(id, deps, c), /left it unchanged/);
-          await assert.rejects(disconnectApp(id, deps), /left it unchanged/);
+          await assert.rejects(disconnectApp(id, deps, c), /left it unchanged/);
         }
       }
     }
@@ -349,4 +349,67 @@ test("a damaged setup hint cannot invent an app, active connection or access gra
   ] }));
   await progress.restore();
   assert.deepEqual(progress.list("sample"), []);
+});
+
+test("setup never repairs or removes a custom wrapper, script or different editor profile", async t => {
+  const { home, deps, calls } = await fakeMac(["claude"]);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, ".claude.json");
+  for (const entry of [
+    { ...c, command: "/custom/wrapper" },
+    { ...c, command: "/other/NamiCut" },
+    { ...c, args: ["/custom/mcp.cjs", "--connection", c.args[2]] },
+    { ...c, args: [c.args[0], "--connection", "/other/mcp-connection.json"] },
+  ]) {
+    const text = JSON.stringify({ mcpServers: { namicut: entry } });
+    await writeFile(file, text);
+    const row = (await listApps(deps, c))[0];
+    assert.ok(row.problem, "custom setup must not offer repair");
+    await assert.rejects(connectApp("claude", deps, c, row.revision), /unchanged/);
+    await assert.rejects(disconnectApp("claude", deps, c, row.revision), /unchanged/);
+    assert.equal(await readFile(file, "utf8"), text);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("inline and dotted TOML servers never reach the add or remove command", async t => {
+  const { home, deps, calls } = await fakeMac(["codex", "grok"]);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  for (const id of ["codex", "grok"] as const) {
+    const file = path.join(home, "." + id, "config.toml");
+    await mkdir(path.dirname(file));
+    for (const text of [
+      '[mcp_servers]\nnamicut = { command = "mine" }',
+      '["mcp_servers"] # custom\n"namicut".command = "mine"',
+      "[mcp_servers]\n'namicut' = { command = 'mine' }",
+      'mcp_servers = { namicut = { command = "mine" } }',
+      '"mcp_servers"."namicut".command = "mine"',
+      '[mcp_servers]\n"nami\\u0063ut" = { command = "mine" }',
+    ]) {
+      await writeFile(file, text);
+      const row = (await listApps(deps, c)).find(a => a.id === id)!;
+      assert.ok(row.problem, "reserved name in " + text);
+      await assert.rejects(connectApp(id, deps, c, row.revision), /unchanged/);
+      await assert.rejects(disconnectApp(id, deps, c, row.revision), /unchanged/);
+      assert.equal(await readFile(file, "utf8"), text);
+      assert.deepEqual(calls, []);
+    }
+  }
+});
+
+test("a relocated Windows installation needs its paired resource and the same profile", async t => {
+  const { home, deps } = await fakeMac(["codex"]);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(path.join(home, ".codex"));
+  const file = path.join(home, ".codex/config.toml");
+  const windows = (dir: string) => connector(dir + "\\NamiCut.exe", dir + "\\resources\\mcp.cjs", "C:\\User\\mcp-connection.json");
+  const from = windows("C:\\Old"), to = windows("D:\\Apps");
+  const other = "[projects.'C:\\Users\\User']\ntrust_level = 'trusted'\n";
+  await writeFile(file, other + manualSetup("Codex", from).text);
+  const row = (await listApps(deps, to))[1];
+  assert.ok(row.outdated && !row.problem);
+  await connectApp("codex", deps, to, row.revision);
+  assert.equal(await readFile(file, "utf8"), other + manualSetup("Codex", to).text);
+  await writeFile(file, manualSetup("Codex", { ...from, args: to.args }).text);
+  assert.ok((await listApps(deps, to))[1].problem);
 });

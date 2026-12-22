@@ -127,6 +127,9 @@ function toml(text: string) {
       const key = header?.[1].trim();
       table = key === "mcp_servers.namicut" ? "base" : key === "mcp_servers.namicut.env" ? "env" : "";
       if (!table && /mcp_servers.*namicut/.test(line)) throw new Error(custom);
+      // Quoted keys can spell a reserved name with Unicode escapes.
+      if (!table && key && (key.startsWith('"') || key.includes("mcp_servers")) && /\\[uU]/.test(key))
+        throw new Error(custom);
       if (!table) continue;
       if (table === "base" && found) throw new Error(custom);
       found = true;
@@ -134,7 +137,11 @@ function toml(text: string) {
       continue;
     }
     if (!table) {
-      if (/^mcp_servers.*namicut\s*=/.test(line)) throw new Error(custom);
+      // Inline tables and dotted keys are not the CLI's editable form. Never
+      // pass an occupied server name to an add command, even in a parent table.
+      const key = line.split("=", 1)[0].trim();
+      if (/^["']?(?:mcp_servers|namicut)["']?(?:\s*\.|$)/.test(key)
+          || (key.startsWith('"') && /\\[uU]/.test(key))) throw new Error(custom);
       continue;
     }
     const field = line.match(/^(\w+)\s*=\s*(.*)$/);
@@ -234,10 +241,22 @@ async function readSettings(id: AgentAppId, file: string) {
   return read(file);
 }
 
-function standard(id: AgentAppId, entry: any) {
-  return entry && typeof entry.command === "string" && Array.isArray(entry.args)
-    && entry.args.length === 3 && entry.args[1] === "--connection"
-    && typeof entry.args[2] === "string" && /(^|[/\\])mcp\.cjs$/.test(entry.args[0])
+// An exact match also covers development builds. A moved installation must
+// still pair the NamiCut binary and its own resource in the same app bundle.
+function knownConnector(entry: any, c: Connector) {
+  const { command, args } = entry;
+  if (typeof command !== "string" || !Array.isArray(args) || args.length !== 3 ||
+      args[1] !== "--connection" || args[2] !== c.args[2]) return false;
+  if (command === c.command && args[0] === c.args[0]) return true;
+  if (/^\/(?:.*\/)?NamiCut\.app\/Contents\/MacOS\/NamiCut$/.test(command))
+    return args[0] === path.posix.join(path.posix.dirname(command), "../Resources/mcp.cjs");
+  if (/^[A-Za-z]:\\.*\\NamiCut\.exe$/i.test(command))
+    return args[0] === path.win32.join(path.win32.dirname(command), "resources", "mcp.cjs");
+  return false;
+}
+
+function standard(id: AgentAppId, entry: any, c: Connector) {
+  return entry && knownConnector(entry, c)
     // These CLIs add an explicit active flag. A disabled or customized server stays user-managed.
     && Object.keys(entry).every(key => ["type", "command", "args", "env"].includes(key)
       || (id === "antigravity" && key === "disabled" && entry.disabled === false)
@@ -266,7 +285,7 @@ export async function listApps(deps: AppDeps, c: Connector): Promise<AgentApp[]>
     const available = !!binary || (!spec.add && (seen || (id === "opencode" && !!await deps.openCodeDesktop?.())));
     const connected = entry !== undefined;
     const outdated = connected && !matches(entry, c);
-    if (connected && !standard(id, entry)) problem = custom;
+    if (connected && !standard(id, entry, c)) problem = custom;
     const setupId = entry?.env?.NAMICUT_SETUP_ID;
     const revision = entryRevision(file, entry, binary);
     return {
@@ -298,7 +317,7 @@ export async function connectApp(id: AgentAppId, deps: AppDeps, c: Connector, ex
   const config = parse(id, file, text);
   const binary = await deps.which(spec.command);
   if (expected && entryRevision(file, config.entry, binary) !== expected) throw new Error(changed);
-  if (config.entry !== undefined && !standard(id, config.entry)) throw new Error(custom);
+  if (config.entry !== undefined && !standard(id, config.entry, c)) throw new Error(custom);
   if (!spec.add || config.entry !== undefined) {
     const candidate = config.replace(c);
     if (!matches(parse(id, file, candidate).entry, c)) throw new Error(custom);
@@ -312,14 +331,14 @@ export async function connectApp(id: AgentAppId, deps: AppDeps, c: Connector, ex
     throw new Error(`${spec.name} did not save NamiCut. Check its active profile.`);
 }
 
-export async function disconnectApp(id: AgentAppId, deps: AppDeps, expected?: string) {
+export async function disconnectApp(id: AgentAppId, deps: AppDeps, c: Connector, expected?: string) {
   const spec = SPECS[id];
   const { file } = location(id, deps);
   const text = await readSettings(id, file);
   const config = parse(id, file, text);
   const binary = await deps.which(spec.command);
   if (expected && entryRevision(file, config.entry, binary) !== expected) throw new Error(changed);
-  if (!standard(id, config.entry)) throw new Error(custom);
+  if (!standard(id, config.entry, c)) throw new Error(custom);
   if (!spec.remove) {
     const candidate = config.replace(null);
     if (parse(id, file, candidate).entry !== undefined) throw new Error(custom);
