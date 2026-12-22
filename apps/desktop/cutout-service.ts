@@ -43,7 +43,7 @@ export class CutoutService {
       return running;
     }
     const file = await store.assetPath(assetId);
-    const key = (fast ? "fast-" : "") + sourceKey(asset, await fs.stat(file));
+    const key = (fast ? "fast-" : "edge2-") + sourceKey(asset, await fs.stat(file));
     const cached = cachedCutout(p, asset, key);
     if (cached) return this.done(id, { projectId: p.id, assetId, progress: 1, state: "ready", resultId: cached.id });
     const output = path.join(store.directory, cutoutPath(asset, key));

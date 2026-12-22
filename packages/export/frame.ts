@@ -160,6 +160,7 @@ export async function composeFrame(
       await flushed;
     } catch (e) {
       stream.destroy();
+      await flushed.catch(() => {});
       throw e;
     }
     const bytes = (await fs.stat(raw)).size;
@@ -179,6 +180,6 @@ export async function composeFrame(
     ], { signal: options.signal });
     return await fs.readFile(png);
   } finally {
-    await fs.rm(options.temp, { recursive: true, force: true });
+    await fs.rm(options.temp, { recursive: true, force: true, maxRetries: 3 });
   }
 }

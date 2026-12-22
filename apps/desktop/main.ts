@@ -17,6 +17,7 @@ import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
 import { effectsGuide } from "../../packages/project-core/effects";
 import { looksGuide } from "../../packages/project-core/looks";
+import { AudioProcessing } from "./process-audio";
 import { CutoutService } from "./cutout-service";
 import { parseHTML } from "linkedom";
 import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
@@ -548,7 +549,7 @@ async function backgroundFrame(target: ProjectStore, time: number, revision: num
   return writeCapture(directory, p, time, png, "composed");
 }
 // Projects being recorded or worked on by an agent stay loaded even when not on screen.
-store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id);
+store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id) || audioProcessing.active(s.id);
 /** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
 const ui = store;
 let win: BrowserWindow;
@@ -559,6 +560,7 @@ let capturing = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
+const audioProcessing = new AudioProcessing();
 /** Make cut-out jobs (person model → see-through file), one at a time in a worker process. */
 const cutouts = new CutoutService({ executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
   modelDir: path.join(app.getPath("userData"), "models"), scratch: path.join(app.getPath("temp"), "namicut-cutouts"),
@@ -1906,6 +1908,11 @@ async function dispatch(
       if (a.files !== undefined && (!Array.isArray(a.files) || a.files.some((f: unknown) => typeof f !== "string" || !path.isAbsolute(f as string))))
         throw new Error("files is a list of absolute paths");
       return materials.addNow(String(a.projectId || ""), a.files);
+    }
+    case "processAudio": {
+      if (!agent) throw Error("Use the connected agent tool");
+      if (a.action !== "status" && a.action !== "cancel") ensureIdle(store, true);
+      return audioProcessing.request(store, a);
     }
     case "cutout": {
       // Make cut-out: starts (or returns) the job for one video; agents and the app use the same job.
@@ -4406,7 +4413,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const { projectId: _target, summary, requestId: rawRequest, ...rest } = args;
   const checking = method === "inspectFrame" || method === "reviewResult" || method === "agentPreview";
   const before = { state: session.state, activity: session.activity };
-  const writing = WRITE_METHODS.has(method) && !(method === "history" && rest.action === "status");
+  const writing = WRITE_METHODS.has(method) && !(["processAudio", "history"].includes(method) && rest.action === "status");
   const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
   const repeated = requestKey ? agentRequests.repeat(requestKey) : undefined;
   if (repeated) return repeated;
@@ -4648,7 +4655,7 @@ async function disableMcp() {
   await fs.rm(mcpFile, { force: true });
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
-app.on("will-quit", () => { drags.cancel(); frames.close(); indexer.stop(); previews.stop(); });
+app.on("will-quit", () => { audioProcessing.stop(); drags.cancel(); frames.close(); indexer.stop(); previews.stop(); });
 // A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
 process.on("exit", () => { indexer.stop(); previews.stop(); });
 let motionRuntime: string | undefined;

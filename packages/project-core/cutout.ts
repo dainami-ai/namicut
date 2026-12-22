@@ -72,3 +72,31 @@ export const CUTOUT_ENCODE = [
   "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
   "-metadata:s:v:0", "alpha_mode=1",
 ];
+
+/** Joint bilateral upsampling. Use actual edge colours to steer uncertain alpha toward
+ * the matching side of the small model mask. Keep confident interiors and holes. */
+export function refineMatte(alpha: Uint8Array, rgb: Uint8Array, w: number, h: number,
+  matte: Uint8Array, guide: Uint8Array, side: number) {
+  for (let y = 0; y < h; y++) {
+    const v = (y + 0.5) * side / h - 0.5;
+    const cy = Math.round(v);
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, a = alpha[i];
+      if (a < 8 || a > 247) continue;
+      const u = (x + 0.5) * side / w - 0.5;
+      const cx = Math.round(u);
+      let sum = 0, weights = 0;
+      for (let yy = Math.max(cy-1,0); yy <= Math.min(cy+1,side-1); yy++) {
+        for (let xx = Math.max(cx-1,0); xx <= Math.min(cx+1,side-1); xx++) {
+          const j = yy * side + xx;
+          const dr = rgb[3*i] - guide[3*j], dg = rgb[3*i+1] - guide[3*j+1], db = rgb[3*i+2] - guide[3*j+2];
+          const distance = (dr*dr + dg*dg + db*db) / 1200;
+          const weight = 1 / ((1 + distance) ** 2 * (1 + (u-xx)**2 + (v-yy)**2));
+          sum += weight * matte[j];
+          weights += weight;
+        }
+      }
+      alpha[i] = Math.round((a + sum / weights) / 2);
+    }
+  }
+}

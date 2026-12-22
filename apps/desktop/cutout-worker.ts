@@ -6,7 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import sharp from "sharp";
-import { CUTOUT_ENCODE, CUTOUT_MODEL } from "../../packages/project-core/cutout";
+import { CUTOUT_ENCODE, CUTOUT_MODEL, refineMatte } from "../../packages/project-core/cutout";
 
 /**
  * Make cut-out, in its own process (plain Node inside the NamiCut binary): reads the whole source at a constant
@@ -84,6 +84,7 @@ async function render(q: Request, part: string, ort: typeof import("onnxruntime-
     // One channel out (sharp would otherwise widen a grey picture to three).
     const full = await sharp(mask, { raw: { width: S, height: S, channels: 1 } }).resize(W, H, { kernel: "lanczos3", fit: "fill" }).toColourspace("b-w").extractChannel(0).raw().toBuffer();
     if (full.length !== W * H) throw new Error("Unexpected mask size");
+    if (!q.fast) refineMatte(full, rgb, W, H, mask, small, S);
     return full;
   };
   // Fast mode reuses only the matte. Every RGB frame keeps its original timestamp.

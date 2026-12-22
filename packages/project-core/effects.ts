@@ -10,6 +10,7 @@ import { customCodeProblem, customParams } from "./custom-effect";
  */
 export type EffectParams = Record<string, number | string | boolean>;
 export type ClipEffect = {
+  gradeId?: string;
   id: string;
   type: string;
   /** Source µs of the clip's file, end exclusive. */

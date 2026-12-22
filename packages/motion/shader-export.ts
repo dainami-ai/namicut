@@ -144,7 +144,10 @@ async function renderShader(clip: Clip, start: number, w: number, h: number, fps
       frames++;
     }
     encode.stdin!.end();
-    if ((await done).some(([status]) => status !== 0) || !frames) throw new Error("Custom effect export failed");
+    const [read, write] = await done;
+    if (read[0] !== 0) throw Error("Could not decode the custom effect source");
+    if (!frames) throw Error("No source frame available for the custom effect");
+    if (write[0] !== 0) throw Error("Could not encode the custom effect");
     return frames;
   } catch (e) {
     encode.stdin!.destroy();
@@ -172,10 +175,15 @@ export async function shadeCustomClips(p: Project, root: string, cache: string, 
     const count = Math.ceil((b - a) * fps / 1e6 - 1e-6);
     const file = await confinedMedia(root, asset.path), out = path.join(cache, `shaded-${uid()}.mov`);
     await fs.mkdir(cache, { recursive: true });
+    // Seeking inside the final frame can discard the only picture that tpad could clone.
+    // Decode a short lead-in at the tail, pad before trimming, then start the effect clock.
+    const seek = sourceAt(clip, a);
+    const lead = asset.kind === "video" && asset.duration - seek < 1e6 ? Math.min(seek, 1e6) : 0;
+    const trim = lead ? `tpad=stop_mode=clone:stop_duration=1,trim=start=${sec(lead)},` : "";
     const input = asset.kind === "image" ? ["-loop", "1", "-framerate", String(fps)] :
-      [...await alphaInputOptions(file), "-ss", String(sec(sourceAt(clip, a)))];
+      [...await alphaInputOptions(file), "-ss", String(sec(seek - lead))];
     await renderShader(clip, a, w, h, fps, out, [...input, "-i", file,
-      "-vf", `setpts=(PTS-STARTPTS)/${speed},fps=${fps}:start_time=0:round=near,scale=${w}:${h},tpad=stop_mode=clone:stop_duration=1`,
+      "-vf", `${trim}setpts=(PTS-STARTPTS)/${speed},fps=${fps}:start_time=0:round=near,scale=${w}:${h},tpad=stop_mode=clone:stop_duration=1`,
       "-frames:v", String(count)], signal);
     outputs.set(clip.id, { file: out, start: a });
   }

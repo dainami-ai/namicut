@@ -173,6 +173,12 @@ const BASE_TOOLS = [
     {name:"editor_parts_read",description:"Read-only: read the project's Page parts matched to the filmed video (source and mapped timeline ranges in microseconds, Draft vs As filmed word diffs, repeated lines, new lines, status, helper, notes, picks, graphics, progress, stopped state, and any open Review notes routed to each part). No edit lock.",inputSchema:schema({})},
     {name:"editor_parts_write",description:"Write part statuses (waiting|working|placed|needs-user), helper name, notes, pick proposals ({assetId,in,out,crop?,speed?,zoom?,note?}) and graphic references, or propose parts on a free-form Page. Versioned with the version from editor_parts_read (refuses stale writes with \"Parts changed\": read again and retry). No edit lock — several helper sessions can write in parallel. Stops immediately if the user pressed Stop.",inputSchema:schema({version:number,ops:{type:"array",minItems:1,maxItems:200,items:{type:"object",properties:{op:{enum:["update","propose"]},id:string,name:string,section:string,source:{type:["object","null"]},status:{enum:["waiting","working","placed","needs-user"]},helper:{type:["string","null"]},notes:{type:"array",items:string},addNotes:{type:"array",items:string},picks:{type:"array",items:{type:"object"}},graphics:{type:"array",items:string}},required:["op"]}}},["version","ops"])},
     {name:"editor_part_place",description:"Lead-only: apply one part's proposal to the timeline in one undoable step — places picked source ranges (with crop, speed auto-fit to the spoken range or explicit, zoom), style-pack/library graphics (with parameters and project image variables), style sounds ({styleSound:id,at?,offset?,gain?}), optional layout segment, and/or the style's screenLook (true or value). Never mutates source media. Updates the part's status to placed (unless markPlaced:false) and records placed graphic IDs. Requires current revision.",inputSchema:schema({revision:number,partId:string,start:number,duration:number,picks:{type:"array",items:{type:"object"}},graphics:{type:"array",items:{type:"object"}},sounds:{type:"array",items:{type:"object"}},screenLook:{type:["boolean","object"]},layout:{type:"object"},markPlaced:{type:"boolean"},note:string},["revision","partId"])},
+    {
+      name: "editor_process_audio",
+      description: "Process a full project source locally. Send {action:denoise|separate,assetId,revision}. Denoise reduces steady hiss, optionally humHz 50,60,100,120. Separate needs configured offline Demucs and returns voice and music. Poll {action:status,jobId:id} or cancel by id. On ready read the new revision and editor_edit {type:audioApply,clipIds,voiceId}. This links the voice, mutes originals and preserves timing. Check sound and sync.",
+      inputSchema: schema({ action: {enum:["denoise","separate","status","cancel"]}, assetId:string, revision:number,
+        humHz:{enum:[0,50,60,100,120]}, jobId:string },["action"]),
+    },
     {name:"editor_cutout",description:"Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy \"<name> · cut-out.webm\" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; call again with the same assetId to read progress, and once ready it returns the cut-out's asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. First use downloads the model (176 MB).",inputSchema:schema({assetId:string},["assetId"])},
     {name:"editor_export_retry",description:"Retry a failed, cancelled or interrupted export using its frozen snapshot and settings. Returns a new job ID.",inputSchema:schema({jobId:string},["jobId"])},
 
@@ -181,6 +187,7 @@ const BASE_TOOLS = [
 /** Tool name → editor operation. */
 export const TOOL_METHODS: Record<string, string> = {
   editor_guide: "guide",
+  editor_process_audio: "processAudio",
   editor_cutout: "cutout",
   editor_library_list: "libraryList",
   editor_library_get: "libraryItem",
@@ -240,12 +247,12 @@ export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
-  "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
+  "processAudio", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
   "agentPreview",
 ]);
 /** Operations that change a project. Many agents may run these on one project at once; each returns changeId. */
 export const WRITE_METHODS = new Set([
-  "selectGuidance", "import", "materialsImport", "edit", "motion", "transcriptImport", "motionRefresh", "replaceMedia", "history", "reviewResult", "reviewReport", "firstCut", "partPlace",
+  "processAudio", "selectGuidance", "import", "materialsImport", "edit", "motion", "transcriptImport", "motionRefresh", "replaceMedia", "history", "reviewResult", "reviewReport", "firstCut", "partPlace",
 ]);
 const projectId = {
   type: "string",

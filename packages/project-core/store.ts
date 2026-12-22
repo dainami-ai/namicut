@@ -617,6 +617,7 @@ export class ProjectSession {
         ? ticks(5)
         : (options.duration ??
           ticks(Number(probe.format.duration || video?.duration || 0))),
+      ...(["smpte2084", "arib-std-b67"].includes(video?.color_transfer) ? {hdr:true} : {}),
       width: video?.width,
       height: video?.height,
       hasAudio: audio,

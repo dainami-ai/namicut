@@ -14,6 +14,9 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - When the user says "this", "here" or "fix this", call editor_pointer first: it returns the clips, time range, words and review notes they selected in NamiCut.
 
 ## 2. Read, then edit
+- For an embedded song use editor_process_audio {action:"separate",assetId,revision}. For steady hiss use action:"denoise", optionally humHz:50|60|100|120. Mute a separate music track directly. Poll {action:"status",jobId:id} until ready or failed. Read state again, then editor_edit {type:"audioApply",clipIds:[...],voiceId}. Check timing and sound. Separation can retain singing. Never claim success from volume alone.
+- Colour only, SDR: editor_edit {type:"gradeSave",name,params:{exposure:0,temperature:0,tint:0,shadows:0,highlights:0,blackPoint:0,whitePoint:1,strength:1}}. Use only needed sliders. Gain in stops (-3..3) then white balance (positive temperature warms, positive tint adds magenta), black (-0.25..0.25) and white (0.5..1.5), then shadows and highlights on display RGB. Other sliders -1..1 except strength 0..1. Read project.grades. Use {type:"gradeApply",gradeId,clipIds:[...],strength:0.5} or gradeRemove with the same IDs. Save a tuned static grade using gradeSave with clipId instead of params. Compare actual frames. Preserve manual corrections and excluded shots.
+- For a person foreground call editor_cutout {assetId} until ready, read the new revision, then use background {clipId,style:"remove"}. Use maskUpdate on existing masks to avoid replacing them. Optional softness 0..1 and grow -0.5..0.5 change the alpha threshold. Inspect hair, hands and motion.
 - editor_state returns the project, its revision and capabilities. Read it before editing.
 - Send the revision you last read with every edit. Several agents and the user may edit the same video at once; there is no lock.
 - If the video changed since your read, your edit still goes through when nothing since touched the same objects (clip, layout, zoom, graphic, caption, word, setting...) and no cut or insert moved the timeline at or before the seconds you edit.
@@ -22,6 +25,9 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Add requestId (any unique string) to a write you might retry after a timeout: the same requestId within 10 minutes returns the first result instead of editing twice.
 - Make small edits and give each one a summary the user will see, e.g. "Removed 3 long pauses". Small edits clash less.
 - Settings for the whole video (canvas, layout/zoom/cursor/caption style, background, style) clash with every other change to them; leave them to one agent.
+- For editor_edit send {revision, command, summary}. The revision, clips and assets are under editor_state.project.
+- To delete a timeline range use {type:"cutRange", start:2000000, end:3500000, ripple:true}. All three fields are required. Times are integer microseconds, start inclusive and end exclusive. Set ripple to true to close the gap across lanes or false to leave a gap. Apply disjoint cuts from right to left to preserve earlier times.
+- {type:"batch", commands:[...]} applies 1–200 commands as one undo step. Use it for cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch and effect/mask commands. Send captions and track changes separately with the new revision.
 - Cuts and inserts move everything after them, so out-of-date edits later in the video are refused after a cut. When several agents work, cut last or let one agent do the cuts.
 - Same app twice is fine: NamiCut names you "Codex", "Codex 2" ... in the order you joined the video.
 - Undo by receipt: editor_history {action:"undo", changeIds:[...]} takes back exactly those changes, even with newer changes on top. With no changeIds it undoes your own newest change; {action:"redo"} puts your newest undo back. {action:"status"} lists your (and your team's) changes and whether each can be undone now.
@@ -123,6 +129,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - The user may have saved connections in Settings → Posting (their own API, a webhook, Upload-Post or Blotato). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change connections.
 
 ## 8. Export
+- For the project canvas size use options {kind:"video",size:"original"}. Include projectId and revision. This renders at the canvas size and frame rate.
 - editor_export_submit starts a background export and returns a job ID; poll editor_export_status.
 
 ## If you are stopped

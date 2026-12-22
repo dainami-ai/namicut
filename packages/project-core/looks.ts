@@ -59,7 +59,7 @@ export function backgroundOf(p: Project, clip: Clip): BackgroundStyle | null {
  * Sets a clip's Background (mutates `p`, a working copy; one command = one undo step). Clears the clip's masks, its
  * blur effects and a Replace backdrop, then writes the preset. Blur, Remove and Replace need the source's cut-out.
  */
-export function applyBackground(p: Project, clipId: string, style: BackgroundStyle, opts: { amount?: number; mediaId?: string; cutoutId?: string }, uid: () => string, fail: Fail) {
+export function applyBackground(p: Project, clipId: string, style: BackgroundStyle, opts: { grow?: number; softness?: number; amount?: number; mediaId?: string; cutoutId?: string }, uid: () => string, fail: Fail) {
   const clip = p.clips.find((c) => c.id === clipId);
   if (!clip?.assetId || clip.motionId || clip.sourceStream === "audio") fail("Background goes on a picture clip");
   if (!BACKGROUND_STYLES.includes(style)) fail("Background is none, blur, replace or remove");
@@ -80,7 +80,7 @@ export function applyBackground(p: Project, clipId: string, style: BackgroundSty
   delete clip.masks;
   clip.effects = (clip.effects ?? []).filter((e) => e.type !== "blur");
   if (!clip.effects.length) delete clip.effects;
-  const file = (mode: Mask["mode"]): Mask => ({ id: uid(), mode, softness: 0, grow: 0, source: { kind: "file", assetId: cut } });
+  const file = (mode: Mask["mode"]): Mask => ({ id: uid(), mode, softness: opts.softness ?? 0, grow: opts.grow ?? 0, source: { kind: "file", assetId: cut } });
 
   if (style === "blur")
     (clip.effects ||= []).push({ id: uid(), type: "blur", from: 0, to: Math.max(source.duration, clip.in + 1), params: { amount }, masks: [file("cut")] });
@@ -147,7 +147,7 @@ export function lookApply(p: Project, name: string, target: { clipIds?: string[]
 }
 
 export function looksGuide() {
-  return "Background (one undo step, writes only effects and masks): {type:background, clipId, style:none|blur|replace|remove, amount?:0..100 (blur), mediaId? (replace: a picture or video placed on the lane just behind)}. " +
+  return "Background (one undo step, writes only effects and masks): {type:background, clipId, style:none|blur|replace|remove, amount?:0..100 (blur), softness?:0..1 (alpha transition), grow?:-0.5..0.5 (alpha bias), mediaId? (replace: a picture or video placed on the lane just behind)}. " +
     "Blur, Remove and Replace use the source's cut-out: run editor_cutout {assetId} first and wait for ready. " +
     "Saved looks: {type:lookSave, clipId, name} keeps the clip's masks, blur/colour/crop effects, box and shape; {type:lookApply, name, clipIds?:[…] | speakers:true} puts it on clips (a file mask on the clip's own cut-out follows each clip's source). " +
     "Lanes by role: sound lanes are voice, music or sfx. Import or insert sound with role:voice|music|sfx and it lands on that role's lane (made when missing). Only voice lanes and footage are checked for speech. " +

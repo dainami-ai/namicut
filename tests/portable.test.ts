@@ -94,3 +94,4 @@ test("failed Windows tool replacement restores the previous tools and allows a r
   }
 });
 import "./cutout.test";
+import "./editing-engine.test";

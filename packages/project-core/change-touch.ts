@@ -256,6 +256,10 @@ const USER_SUMMARIES: Record<string, string> = {
   maskUpdate: "Changed a mask",
   maskRemove: "Removed a mask",
   background: "Changed the background",
+  gradeSave: "Saved a grade",
+  gradeApply: "Applied a grade",
+  gradeRemove: "Removed a grade",
+  audioApply: "Used processed voice",
   lookSave: "Saved a look",
   lookApply: "Applied a look",
 };

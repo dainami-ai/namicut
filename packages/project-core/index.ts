@@ -20,6 +20,7 @@ export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
 import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
+import { editGrade, validateGrades, type GradeCommand, type Grade } from "./grade";
 import { applyBackground, lookApply, lookSave, type BackgroundStyle, type Look } from "./looks";
 import { applyEffectCommand, checkEffects, EFFECT_COMMANDS, type ClipEffect, type EffectCommand } from "./effects";
 import type { Mask } from "./masks";
@@ -27,6 +28,8 @@ export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
   cutoutFor?: string;
+  hdr?: boolean;
+  processed?: { sourceId: string; action: "denoise" | "separate"; humHz: number; stem: "voice" | "music"; run: string; fingerprint: string };
   recordingLayoutId?: string;
   id: string;
   name: string;
@@ -245,6 +248,7 @@ export type Project = {
   }[];
   /** Saved looks (looks.ts). */
   looks?: Look[];
+  grades?: Grade[];
   assets: Asset[];
   takes: Take[];
   scenes?: Scene[];
@@ -302,9 +306,10 @@ const ROLE_NAMES: Record<LaneRole, string> = { voice: "Voice", music: "Music", s
 /** A sound lane's role; picture and graphics lanes have none. */
 export const laneRole = (t: Pick<Project["tracks"][number], "kind" | "role">): LaneRole | undefined => t.kind === "audio" ? t.role ?? "voice" : undefined;
 export type Command =
+  | GradeCommand
   | EffectCommand
   /** Background tile for one picture clip (looks.ts); one undo step. */
-  | { type: "background"; clipId: string; style: BackgroundStyle; amount?: number; mediaId?: string; cutoutId?: string }
+  | { type: "background"; clipId: string; style: BackgroundStyle; grow?: number; softness?: number; amount?: number; mediaId?: string; cutoutId?: string }
   | { type: "lookSave"; clipId: string; name: string }
   | { type: "lookApply"; name: string; clipIds?: string[]; speakers?: boolean }
   | { type: "guidanceSelect"; style?: GuidancePin | null; instructions?: GuidancePin[] }
@@ -351,6 +356,7 @@ export type Command =
   | { type: "scenesSync"; board: SceneBoard }
   | { type: "teleprompter"; on?: boolean; wpm?: number; text?: string; source?: string }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
+  | { type: "audioApply"; clipIds: string[]; voiceId: string }
   | { type: "separateAudio"; id: string; sourceId: string }
   | { type: "link"; ids: string[]; linked: boolean }
   | {
@@ -676,8 +682,10 @@ function audioTrack(p: Project, a: Asset, role?: LaneRole) {
   return id;
 }
 export function timelineWords(p: Project, assetId: string) {
+  const sources = new Set([assetId, ...p.assets.filter(a => a.processed?.stem === "voice" &&
+    a.processed.sourceId === assetId).map(a => a.id)]);
   return p.clips
-    .filter((c) => c.assetId === assetId && c.sourceStream !== "picture")
+    .filter((c) => c.sourceStream !== "picture" && c.assetId && sources.has(c.assetId))
     .flatMap((c) =>
       p.transcript
         .filter((w) => w.assetId === assetId)
@@ -726,6 +734,7 @@ function unique(rows: { id: string }[]) {
   return new Set(rows.map((x) => x.id)).size === rows.length;
 }
 export function validate(p: Project): void {
+  validateGrades(p.grades);
   validateLibraryContext(p.library);
   validateLayouts(p);
   validateZooms(p);
@@ -1195,6 +1204,7 @@ function rippleTrim(p: Project, c: Clip, group: Clip[], edge: "start" | "end", d
 }
 function cut(p: Project, start: number, end: number, ripple: boolean) {
   assert(time(start) && time(end) && end > start, "Invalid cut range");
+  assert(typeof ripple === "boolean", "cutRange requires ripple. Use true to close the gap or false to leave it open.");
   // Graphics/overlays (and, in a ripple cut, layout sections) are pinned to their words: kept whole or shrunk to one
   // piece, never sliced. Bring back restores the ones a cut moved or shrank.
   const plans = new Map<string, Clip[]>();
@@ -1421,6 +1431,11 @@ export function apply(
       break;
     case "background":
       applyBackground(p, command.clipId, command.style, command, uid, (m) => assert(false, m) as never);
+      break;
+    case "gradeSave":
+    case "gradeApply":
+    case "gradeRemove":
+      editGrade(p, command, uid);
       break;
     case "lookSave":
       lookSave(p, command.clipId, command.name, (m) => assert(false, m) as never);
@@ -1669,6 +1684,26 @@ export function apply(
         if (c.instanceId === left.id) c.start += leftShift;
         else if (c.instanceId === right.id) c.start += rightShift;
       }
+      break;
+    }
+    case "audioApply": {
+      const voice = p.assets.find(a => a.id === command.voiceId);
+      assert(voice?.kind === "audio" && voice.processed?.stem === "voice", "Choose a processed voice asset");
+      assert(Array.isArray(command.clipIds) && command.clipIds.length, "Choose clips to clean");
+      const selected = new Set(command.clipIds);
+      const lane = { id: uid(), kind: "audio" as const, name: "Voice", role: "voice" as const };
+      for (const id of selected) {
+        const c = p.clips.find(v => v.id === id);
+        assert(c && c.assetId === voice.processed.sourceId && c.sourceStream !== "picture", "Voice belongs to another source");
+        assert(!c.muted && !p.tracks.find(t => t.id === c.trackId)?.muted, "Original is muted. Check for an existing voice first.");
+        const audio = assetClip(p, voice.id, c.start);
+        c.linkId ??= uid();
+        Object.assign(audio, {trackId:lane.id, in:c.in, duration:c.duration, speed:c.speed, linkId:c.linkId,
+          instanceId:c.instanceId, volume:c.volume, fadeIn:c.fadeIn, fadeOut:c.fadeOut});
+        c.muted = true;
+        p.clips.push(audio);
+      }
+      p.tracks.push(lane);
       break;
     }
     case "separateAudio": {
