@@ -1,3 +1,4 @@
+import { MediaSlots } from "./media-slots";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -6,43 +7,55 @@ import path from "node:path";
 import { binary, type ProjectStore } from "../../packages/project-core/store";
 import type { Asset } from "../../packages/project-core";
 
-type Action = "denoise" | "separate";
-type Request = { action: Action | "status" | "cancel"; jobId?: string; assetId?: string; revision?: number; humHz?: number };
+type Action = "denoise" | "separate" | "normalize";
+type Request = { action: Action | "status" | "cancel"; jobId?: string; assetId?: string; revision?: number; humHz?: number; targetLufs?: number; reductionDb?: number };
 type Job = {
-  id: string; projectId: string; assetId: string; action: Action; humHz: number;
+  id: string; projectId: string; assetId: string; action: Action; humHz: number; targetLufs?: number; reductionDb: number;
+  gainDb?: number; inputLufs?: number; peakLimited?: boolean;
   state: "queued" | "running" | "ready" | "failed" | "cancelled";
   stage: string; error?: string; voiceId?: string; musicId?: string;
 };
 
-export function cleanupFilter(humHz: number) {
+export function cleanupFilter(humHz: number, reductionDb = 14) {
+  if (!Number.isFinite(reductionDb) || reductionDb < 1 || reductionDb > 30) throw Error("reductionDb must be 1–30");
   if (![0,50,60,100,120].includes(humHz)) throw Error("humHz must be 0, 50, 60, 100 or 120");
   // At 48 kHz afftdn has 25 ms latency. Flush the tail before dropping the delayed prefix.
   return ["apad=pad_len=1200", ...(humHz ? [
     `bandreject=f=${humHz}:t=h:w=6`, `bandreject=f=${2*humHz}:t=h:w=8`,
-  ] : []), "afftdn=nr=14:nf=-28:gs=5","atrim=start_sample=1200","asetpts=PTS-STARTPTS"].join(",");
+  ] : []), `afftdn=nr=${reductionDb}:nf=-28:gs=5`,"atrim=start_sample=1200","asetpts=PTS-STARTPTS"].join(",");
+}
+
+// Preserve dynamics and timing. A peak-limited result may be quieter than requested.
+export function loudnessGain(inputLufs:number,peakDb:number,targetLufs:number) {
+  if (![inputLufs,peakDb,targetLufs].every(Number.isFinite)) throw Error("No measurable programme loudness");
+  const desired = targetLufs-inputLufs;
+  const gainDb = Math.min(desired,-1.5-peakDb);
+  return {inputLufs,gainDb,peakLimited:gainDb<desired};
 }
 
 async function execute(bin: string, args: string[], cwd: string, signal: AbortSignal) {
   signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
+  const log = await new Promise<string>((resolve, reject) => {
     const child = spawn(bin, args, { cwd, stdio: ["ignore","ignore","pipe"], windowsHide: true,
       env: { ...process.env, HF_HUB_OFFLINE: "1", OMP_NUM_THREADS:"2", MKL_NUM_THREADS:"2" } });
     const abort = () => { child.kill(); };
     signal.addEventListener("abort", abort, {once:true});
     let error = "";
-    child.stderr!.on("data", b => { error = (error + b).slice(-800); });
+    child.stderr!.on("data", b => { error = (error + b).slice(-4000); });
     child.on("error", reject);
     child.on("close", code => {
       signal.removeEventListener("abort", abort);
-      if (code === 0) resolve();
+      if (code === 0) resolve(error);
       else reject(Error(path.basename(bin) + " failed: " + error.trim().split("\n").pop()));
     });
   });
   signal.throwIfAborted();
+  return log;
 }
 
 // One local worker. Only register derived assets here. Applying them is a separate revision-checked edit.
 export class AudioProcessing {
+  constructor(private slots = new MediaSlots()) {}
   private jobs = new Map<string, { job: Job; controller: AbortController }>();
   private queue = Promise.resolve();
   active(projectId: string) {
@@ -59,21 +72,26 @@ export class AudioProcessing {
       if (req.action === "cancel" && entry.job.stage !== "saving") entry.controller.abort();
       return { ...entry.job };
     }
-    if (req.action !== "denoise" && req.action !== "separate") throw Error("Choose denoise or separate");
+    if (req.action !== "denoise" && req.action !== "separate" && req.action !== "normalize") throw Error("Choose denoise, normalize or separate");
     if (p.revision !== req.revision) throw Error("Read the current project revision first");
     const asset = p.assets.find(a => a.id === req.assetId);
     if (!asset?.hasAudio) throw Error("Choose a source with audio");
     const humHz = req.humHz ?? 0;
-    cleanupFilter(humHz);
-    if (req.action === "separate" && humHz) throw Error("humHz applies only to denoise");
+    const reductionDb = req.reductionDb ?? 14;
+    const targetLufs = req.targetLufs ?? (req.action === "normalize" ? -16 : undefined);
+    if (targetLufs !== undefined && (!Number.isFinite(targetLufs) || targetLufs < -30 || targetLufs > -10))
+      throw Error("targetLufs must be -30 to -10");
+    cleanupFilter(humHz,reductionDb);
+    if (req.action !== "denoise" && (humHz || req.reductionDb !== undefined)) throw Error("humHz and reductionDb apply only to denoise");
     const provider = process.env.NAMI_DEMUCS ?? (process.platform === "win32" ? undefined : path.join(os.homedir(), ".local", "bin", "demucs"));
     const stat = await fs.stat(await store.assetPath(asset.id));
     const fingerprint = [asset.path, stat.size, stat.mtimeMs].join(":");
     const saved = p.assets.filter(a => a.processed?.fingerprint === fingerprint &&
-      a.processed.sourceId === asset.id && a.processed.action === req.action && a.processed.humHz === humHz);
+      a.processed.sourceId === asset.id && a.processed.action === req.action && a.processed.humHz === humHz &&
+      (a.processed.reductionDb ?? 14) === reductionDb && a.processed.targetLufs === targetLufs);
     const voice = saved.findLast(a => a.processed?.stem === "voice");
     const music = saved.find(a => a.processed?.stem === "music" && a.processed.run === voice?.processed?.run);
-    if (voice && (music || req.action === "denoise")) {
+    if (voice && (music || req.action !== "separate")) {
       const present = await Promise.all([voice, music].map(async a => {
         if (!a) return true;
         try { return (await fs.stat(await store.assetPath(a.id))).size > 0; } catch { return false; }
@@ -86,9 +104,10 @@ export class AudioProcessing {
     if (store.project?.revision !== req.revision) throw Error("Project changed while checking audio");
     for (const {job} of this.jobs.values()) {
       if (job.projectId === p.id && job.assetId === asset.id && job.action === req.action && job.humHz === humHz &&
+          job.reductionDb === reductionDb && job.targetLufs === targetLufs &&
           (job.state === "queued" || job.state === "running")) return {...job};
     }
-    const job: Job = {id:randomUUID(), projectId:p.id, assetId:asset.id, action:req.action, humHz, state:"queued",stage:"waiting"};
+    const job: Job = {id:randomUUID(), projectId:p.id, assetId:asset.id, action:req.action, humHz, targetLufs, reductionDb, state:"queued",stage:"waiting"};
     const controller = new AbortController();
     for (const [id, entry] of this.jobs) {
       if (this.jobs.size < 100) break;
@@ -96,7 +115,7 @@ export class AudioProcessing {
     }
     if (this.jobs.size >= 100) throw Error("Audio queue full");
     this.jobs.set(job.id,{job,controller});
-    this.queue = this.queue.then(() => this.run(store, asset, job, controller.signal, provider)).catch(e => {
+    this.queue = this.queue.then(() => this.slots.run(() => this.run(store, asset, job, controller.signal, provider),controller.signal)).catch(e => {
       job.state = controller.signal.aborted ? "cancelled" : "failed";
       if (job.state === "failed") job.error = String(e?.message || e);
     });
@@ -127,9 +146,18 @@ export class AudioProcessing {
         const file = path.join(tmp, stem + ".wav");
         const stemName = stem === "voice" ? "vocals" : "no_vocals";
         const args = separate ? ["-i", "out/htdemucs/input/"+stemName+".wav"] : input;
-        const filters = ["aresample=48000:first_pts=0", ...(!separate ? [cleanupFilter(job.humHz)] : []),
+        const filters = ["aresample=48000:first_pts=0", ...(job.action === "denoise" ? [cleanupFilter(job.humHz,job.reductionDb)] : []),
           "apad=whole_len="+samples, "atrim=end_sample="+samples];
-        job.stage = separate ? "aligning" : "denoising";
+        if (job.targetLufs !== undefined && stem === "voice") {
+          job.stage = "measuring";
+          const log = await ff("-v","info","-nostats",...args,"-af",
+            [...filters,"loudnorm=print_format=json"].join(","),"-f","null","-");
+          const report = JSON.parse(log.slice(log.lastIndexOf("{"),log.lastIndexOf("}")+1));
+          const gain = loudnessGain(Number(report.input_i),Number(report.input_tp),job.targetLufs);
+          Object.assign(job,gain);
+          filters.push("volume="+gain.gainDb+"dB");
+        }
+        job.stage = job.action === "denoise" ? "denoising" : "aligning";
         await ff(...args,"-af",filters.join(","),"-c:a","pcm_s24le",file);
         signal.throwIfAborted();
         const made = await store.readMedia(file,{trusted:true,mode:"copy"});
@@ -137,8 +165,8 @@ export class AudioProcessing {
         if (!made.hasAudio || Math.abs(made.duration - asset.duration) > 22) throw Error("Audio duration mismatch");
         delete made.originalPath;
         made.duration = asset.duration;
-        made.name = asset.name + " · " + (separate ? stem : "cleaned") + ".wav";
-        made.processed = {sourceId:asset.id, action:job.action, humHz:job.humHz, stem, run:job.id, fingerprint:[asset.path, before.size, before.mtimeMs].join(":")};
+        made.name = asset.name + " · " + (separate ? stem : job.action === "denoise" ? "cleaned" : "normalized") + ".wav";
+        made.processed = {sourceId:asset.id, action:job.action, humHz:job.humHz, reductionDb:job.reductionDb, targetLufs:job.targetLufs, stem, run:job.id, fingerprint:[asset.path, before.size, before.mtimeMs].join(":")};
       }
       const after = await fs.stat(src);
       const current = store.project;

@@ -1,3 +1,6 @@
+import { MediaSlots } from "./media-slots";
+import { matchShots } from "./colour-match";
+import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
@@ -560,12 +563,19 @@ let capturing = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
-const audioProcessing = new AudioProcessing();
+const capacity = totalmem() >= 24*1024**3 ? 2 : 1;
+const slots = new MediaSlots(capacity, active => {
+  indexer.pause(active, "processing");
+  previews.pause("processing", active);
+});
+const audioProcessing = new AudioProcessing(slots);
 /** Make cut-out jobs (person model → see-through file), one at a time in a worker process. */
-const cutouts = new CutoutService({ executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
+const cutouts = new CutoutService({ slots, executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
   modelDir: path.join(app.getPath("userData"), "models"), scratch: path.join(app.getPath("temp"), "namicut-cutouts"),
   onChange: () => emit({ type: "cutouts", jobs: cutouts.list() }) });
-const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources),()=>totalmem()>=24*1024**3 ? 2 : 1);
+const runExport = desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources);
+const exportJobs = new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),
+  (request,signal,report) => slots.run(() => runExport(request,signal,report),signal), () => capacity);
 const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
 
 async function prepareDrag(key: string, source: DragSource) {
@@ -1908,6 +1918,25 @@ async function dispatch(
       if (a.files !== undefined && (!Array.isArray(a.files) || a.files.some((f: unknown) => typeof f !== "string" || !path.isAbsolute(f as string))))
         throw new Error("files is a list of absolute paths");
       return materials.addNow(String(a.projectId || ""), a.files);
+    }
+    case "agentTranscription": {
+      const p = store.project;
+      if (!agent || !p) throw Error("Open a project first");
+      await speechState(p.id);
+      if (a.action === "status") return transcriptionQueue.status(p.id);
+      ensureIdle(store, true);
+      if (a.action !== "start" || !Array.isArray(a.assetIds) || !a.assetIds.length || a.assetIds.length>24 ||
+          !a.assetIds.every((id:unknown) => p.assets.some(asset => asset.id===id && asset.hasAudio)))
+        throw Error("Select 1–24 project sources with audio");
+      const prefs = await readTranscriptionPrefs();
+      const speech = await speechState(p.id);
+      if (a.assetIds.some((id:string)=>speech.excluded.includes(id)))
+        throw Error("This source is excluded from transcription in the editor");
+      if (store.project?.id !== p.id || store.project.revision !== a.revision || p.revision !== a.revision)
+        throw Error("Refresh the project revision before transcription");
+      return transcriptionQueue.enqueue(p.id,a.assetIds,{
+        onlyMissing:true,modelId:prefs.model,language:prefs.language,
+      });
     }
     case "processAudio": {
       if (!agent) throw Error("Use the connected agent tool");
@@ -3409,6 +3438,8 @@ async function dispatch(
         }
         if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
       }
+      if (a.command?.type === "gradeMatch")
+        a.command = await matchShots(store, a.revision, a.command);
       if (a.command?.type === "zoomAuto" && store.project)
         a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
       const session = store.session!;
@@ -4047,6 +4078,16 @@ async function dispatch(
           snapshot = ["text", "subtitles"].includes(settings.kind)
             ? { project: structuredClone(p), files: [] }
             : await planSnapshot(p, d, roots, range);
+        if (settings.originalPicture) {
+          const asset = originalPicture(snapshot.project, range, settings.captions);
+          const source = snapshot.files.find(f => f.target === asset.path);
+          if (!source) throw Error("Missing original video");
+          const info = await inspectPicture(source.source, asset);
+          settings.width = settings.encodedWidth = asset.width!;
+          settings.height = settings.encodedHeight = asset.height!;
+          settings.fps = info.fps;
+          settings.size = "original";
+        }
         if (
           a.idempotencyKey !== undefined &&
           (typeof a.idempotencyKey !== "string" ||
@@ -4067,7 +4108,7 @@ async function dispatch(
               );
         if (
           name.length > 180 ||
-          !/^[-a-zA-Z0-9_]+\.(mp4|wav|m4a|srt|txt)$/.test(name) ||
+          !/^[-a-zA-Z0-9_]+\.(mp4|mov|wav|m4a|srt|txt)$/.test(name) ||
           path.extname(name) !== `.${settings.format}`
         )
           throw new Error("Invalid output filename");
@@ -4413,7 +4454,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const { projectId: _target, summary, requestId: rawRequest, ...rest } = args;
   const checking = method === "inspectFrame" || method === "reviewResult" || method === "agentPreview";
   const before = { state: session.state, activity: session.activity };
-  const writing = WRITE_METHODS.has(method) && !(["processAudio", "history"].includes(method) && rest.action === "status");
+  const writing = WRITE_METHODS.has(method) && !(["processAudio", "agentTranscription", "history"].includes(method) && rest.action === "status");
   const requestKey = writing && typeof rawRequest === "string" && rawRequest.trim() ? `${projectId}\n${rawRequest.trim().slice(0, 120)}` : "";
   const repeated = requestKey ? agentRequests.repeat(requestKey) : undefined;
   if (repeated) return repeated;

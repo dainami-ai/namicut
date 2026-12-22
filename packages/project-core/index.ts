@@ -29,7 +29,7 @@ export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
   cutoutFor?: string;
   hdr?: boolean;
-  processed?: { sourceId: string; action: "denoise" | "separate"; humHz: number; stem: "voice" | "music"; run: string; fingerprint: string };
+  processed?: { sourceId: string; action: "denoise" | "separate" | "normalize"; targetLufs?: number; reductionDb?: number; humHz: number; stem: "voice" | "music"; run: string; fingerprint: string };
   recordingLayoutId?: string;
   id: string;
   name: string;
@@ -2482,6 +2482,9 @@ export function apply(
       break;
     }
     case "motionUpdate": {
+      if (command.source !== undefined)
+        assert(!/^\[\d+ characters; use editor_motion_source\]$/.test(command.source.trim()),
+          "Read the full composition with editor_motion_source before editing");
       let m = p.motions.find((m) => m.id === command.id);
       assert(m, "Composition not found");
       if (command.clipId) {

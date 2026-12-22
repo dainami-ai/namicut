@@ -1,8 +1,12 @@
+import { MediaSlots } from "../apps/desktop/media-slots";
+import { correction, signature } from "../apps/desktop/colour-match";
+import { originalPicture } from "../packages/export/original-picture";
+import { resolveOutput } from "../packages/project-core/output";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createProject, fullRect, ticks, timelineTranscript, validate, type Command, type Project } from "../packages/project-core";
 import { refineMatte } from "../packages/project-core/cutout";
-import { cleanupFilter, AudioProcessing } from "../apps/desktop/process-audio";
+import { cleanupFilter, loudnessGain, AudioProcessing } from "../apps/desktop/process-audio";
 import { PROJECT_METHODS, TOOLS, TOOL_METHODS } from "../packages/mcp/tools";
 import type { ProjectStore } from "../packages/project-core/store";
 
@@ -61,7 +65,7 @@ test("applying speech follows trimmed and retimed clips, preserving transcript, 
 });
 
 test("pinned processing rejects stale revisions, unknown jobs and unsafe filter values", async () => {
-  for (const name of ["editor_cutout","editor_process_audio"]) {
+  for (const name of ["editor_cutout","editor_process_audio","editor_transcribe"]) {
     assert.ok(PROJECT_METHODS.has(TOOL_METHODS[name]));
     assert.ok("projectId" in TOOLS.find(t=>t.name===name)!.inputSchema.properties);
   }
@@ -88,4 +92,68 @@ test("primary grades reject tagged HDR and invalid saved parameters", () => {
   assert.throws(() => edit(p,{type:"gradeApply",gradeId:p.grades![0].id,clipIds:["a"]}),/SDR/);
   p.grades![0].params.strength = -1;
   assert.throws(() => validate(p),/strength/);
+});
+
+test("original picture requires full framing and the whole source with no visual edits", () => {
+  const p = fixture();
+  p.layoutStyle = {padding:0};
+  p.clips = [{...p.clips[0],in:0,duration:ticks(20),speed:1,muted:true}];
+  const range = {start:0,end:ticks(20)};
+  const request = {kind:"video" as const,originalPicture:true};
+  assert.equal(resolveOutput(p,request).format,"mov");
+  assert.equal(resolveOutput(p,{kind:"video",size:"original"}).format,"mp4");
+  assert.throws(()=>resolveOutput(p,{...request,fps:24}),/overrides/);
+  assert.throws(()=>resolveOutput(p,{...request,kind:"audio"}),/overrides/);
+  assert.equal(originalPicture(p,range,true).id,"v");
+  assert.throws(()=>originalPicture(p,{...range,start:1},false),/untrimmed/);
+  for (const change of [{speed:2},{in:1},{duration:6},{start:1},{crop:fullRect()},{appearance:{shadow:1}},
+      {effects:[{id:"grade",type:"colour" as const,from:0,to:10,params:{brightness:.1}}]}]) {
+    assert.throws(()=>originalPicture({...p,clips:[{...p.clips[0],...change}]},range,true));
+  }
+  assert.throws(()=>originalPicture({...p,clips:[...p.clips,{...p.clips[0],id:"overlay"}]},range,true));
+  const captioned = {...p,captions:[{id:"1",start:0,duration:10,text:"hello"}]};
+  assert.throws(()=>originalPicture(captioned,range,true));
+  assert.equal(originalPicture(captioned,range,false).id,"v");
+  assert.throws(()=>originalPicture({...p,layoutStyle:{padding:.1}},range,true));
+  assert.throws(()=>originalPicture({...p,canvas:{...p.canvas,width:1000}},range,true));
+});
+
+test("channel gains reverse a colour cast and preserve strength", () => {
+  const sample = (r:number,g:number,b:number) => signature(Uint8Array.of(0,0,0,r,g,b,255,255,255));
+  const {exposure,temperature,tint,strength} = correction(sample(100,100,100),sample(80,95,110),.7);
+  assert.equal(strength,.7);
+  for (const [v,gain] of [[80,exposure+temperature],[95,exposure-tint],[110,exposure-temperature]])
+    assert.ok(Math.abs(v*2**gain-100)<1e-6);
+  assert.throws(()=>signature(new Uint8Array(300)),/midtones/);
+});
+
+test("constant loudness gain respects peak headroom and rejects silence", () => {
+  assert.equal(loudnessGain(-23,-11,-16).gainDb,7);
+  assert.equal(loudnessGain(-23,-3,-16).gainDb,1.5);
+  assert.equal(loudnessGain(-14,-1,-16).gainDb,-2);
+  assert.throws(()=>loudnessGain(-Infinity,-Infinity,-16),/measurable/);
+  assert.throws(()=>cleanupFilter(60,0),/reductionDb/);
+  assert.match(cleanupFilter(0,8),/nr=8:/);
+});
+
+test("one media slot handles failure and queued cancellation without starting extra workers", async () => {
+  const events:boolean[] = [], slots = new MediaSlots(1,on=>events.push(on));
+  const abort = new AbortController();
+  let finish!: () => void;
+  const first = slots.run(()=>new Promise<void>(resolve=>{finish=resolve;}));
+  let started = false;
+  const second = slots.run(async()=>{started=true;},abort.signal);
+  const third = slots.run(async()=>{throw Error("worker failed");});
+  abort.abort();
+  await assert.rejects(second,/abort/i);
+  assert.deepEqual(events,[true]);
+  finish();
+  await first;
+  await assert.rejects(third,/worker failed/);
+  assert.equal(started,false);
+  assert.deepEqual(events,[true,false]);
+});
+
+test("a shortened state response cannot replace composition code", () => {
+  assert.throws(()=>edit(fixture(),{type:"motionUpdate",id:"m",source:"[1137 characters; use editor_motion_source]"}),/full composition/);
 });

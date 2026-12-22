@@ -113,7 +113,7 @@ const BASE_TOOLS = [
     {
       name: "editor_export",
       description:
-        "Export the edited project to a new version inside its exports folder. Default is native-size MP4. Optional video quality/size/FPS, WAV/M4A edited audio, SRT captions or TXT transcript. Requires current revision; returns only after completion. Never writes an external delivery copy.",
+        "Export the edited project to a new version inside its exports folder. Default is canvas-size MP4. For one untrimmed, unmodified picture with edited sound use {kind:'video',originalPicture:true} for lossless video copy and PCM in MOV. Optional video quality/size/FPS, WAV/M4A edited audio, SRT captions or TXT transcript. Requires current revision; returns only after completion. Never writes an external delivery copy.",
       inputSchema: schema(
         {
           revision: number,
@@ -131,6 +131,7 @@ const BASE_TOOLS = [
               format: { enum: ["wav", "m4a"] },
               channels: { enum: [1, 2] },
               captions: { type: "boolean" },
+              originalPicture: { type: "boolean" },
             },
             ["kind"],
           ),
@@ -140,7 +141,7 @@ const BASE_TOOLS = [
     },    {
       name: "editor_export_submit",
       description:
-        "Export the edited project to a new version inside its exports folder. Default is native-size MP4. Optional video quality/size/FPS, WAV/M4A edited audio, SRT captions or TXT transcript. Requires current revision. Returns a durable job ID immediately; poll editor_export_status. Rendering uses a frozen snapshot and does not block editing. projectId explicitly targets another project in the current workspace. range uses inclusive start/exclusive end microseconds. Never writes an external delivery copy.",
+        "Export the edited project to a new version inside its exports folder. Default is canvas-size MP4. For one untrimmed, unmodified picture with edited sound use {kind:'video',originalPicture:true} for lossless video copy and PCM in MOV. Optional video quality/size/FPS, WAV/M4A edited audio, SRT captions or TXT transcript. Requires current revision. Returns a durable job ID immediately; poll editor_export_status. Rendering uses a frozen snapshot and does not block editing. projectId explicitly targets another project in the current workspace. range uses inclusive start/exclusive end microseconds. Never writes an external delivery copy.",
       inputSchema: schema(
         {
           revision: number,
@@ -158,6 +159,7 @@ const BASE_TOOLS = [
               format: { enum: ["wav", "m4a"] },
               channels: { enum: [1, 2] },
               captions: { type: "boolean" },
+              originalPicture: { type: "boolean" },
             },
             ["kind"],
           ),
@@ -174,9 +176,15 @@ const BASE_TOOLS = [
     {name:"editor_parts_write",description:"Write part statuses (waiting|working|placed|needs-user), helper name, notes, pick proposals ({assetId,in,out,crop?,speed?,zoom?,note?}) and graphic references, or propose parts on a free-form Page. Versioned with the version from editor_parts_read (refuses stale writes with \"Parts changed\": read again and retry). No edit lock — several helper sessions can write in parallel. Stops immediately if the user pressed Stop.",inputSchema:schema({version:number,ops:{type:"array",minItems:1,maxItems:200,items:{type:"object",properties:{op:{enum:["update","propose"]},id:string,name:string,section:string,source:{type:["object","null"]},status:{enum:["waiting","working","placed","needs-user"]},helper:{type:["string","null"]},notes:{type:"array",items:string},addNotes:{type:"array",items:string},picks:{type:"array",items:{type:"object"}},graphics:{type:"array",items:string}},required:["op"]}}},["version","ops"])},
     {name:"editor_part_place",description:"Lead-only: apply one part's proposal to the timeline in one undoable step — places picked source ranges (with crop, speed auto-fit to the spoken range or explicit, zoom), style-pack/library graphics (with parameters and project image variables), style sounds ({styleSound:id,at?,offset?,gain?}), optional layout segment, and/or the style's screenLook (true or value). Never mutates source media. Updates the part's status to placed (unless markPlaced:false) and records placed graphic IDs. Requires current revision.",inputSchema:schema({revision:number,partId:string,start:number,duration:number,picks:{type:"array",items:{type:"object"}},graphics:{type:"array",items:{type:"object"}},sounds:{type:"array",items:{type:"object"}},screenLook:{type:["boolean","object"]},layout:{type:"object"},markPlaced:{type:"boolean"},note:string},["revision","partId"])},
     {
+      name: "editor_transcribe",
+      description: "Queue missing word timings for sources in this project using an installed local model. Send {action:start,assetIds,revision}, then poll {action:status}. Read state again for transcript and revision before captions. Skips existing words and never downloads a model.",
+      inputSchema: schema({action:{enum:["start","status"]},assetIds:{type:"array",items:string,minItems:1,maxItems:24},revision:number},["action"]),
+    },
+    {
       name: "editor_process_audio",
-      description: "Process a full project source locally. Send {action:denoise|separate,assetId,revision}. Denoise reduces steady hiss, optionally humHz 50,60,100,120. Separate needs configured offline Demucs and returns voice and music. Poll {action:status,jobId:id} or cancel by id. On ready read the new revision and editor_edit {type:audioApply,clipIds,voiceId}. This links the voice, mutes originals and preserves timing. Check sound and sync.",
-      inputSchema: schema({ action: {enum:["denoise","separate","status","cancel"]}, assetId:string, revision:number,
+      description: "Process a full project source locally. Send {action:denoise|separate|normalize,assetId,revision}. Optional targetLufs -30..-10 on voice (normalize defaults to -16), limited by -1.5 dBTP. Denoise reduces steady hiss (reductionDb 1..30, default 14), optionally humHz 50,60,100,120. Separate needs configured offline Demucs and returns voice and music. Poll {action:status,jobId:id} or cancel by id. On ready read the new revision and editor_edit {type:audioApply,clipIds,voiceId}. This links the voice, mutes originals and preserves timing. Check sound and sync.",
+      inputSchema: schema({ action: {enum:["denoise","separate","normalize","status","cancel"]}, assetId:string, revision:number,
+        targetLufs:{type:"number",minimum:-30,maximum:-10},reductionDb:{type:"number",minimum:1,maximum:30},
         humHz:{enum:[0,50,60,100,120]}, jobId:string },["action"]),
     },
     {name:"editor_cutout",description:"Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy \"<name> · cut-out.webm\" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; call again with the same assetId to read progress, and once ready it returns the cut-out's asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. First use downloads the model (176 MB).",inputSchema:schema({assetId:string},["assetId"])},
@@ -187,6 +195,7 @@ const BASE_TOOLS = [
 /** Tool name → editor operation. */
 export const TOOL_METHODS: Record<string, string> = {
   editor_guide: "guide",
+  editor_transcribe: "agentTranscription",
   editor_process_audio: "processAudio",
   editor_cutout: "cutout",
   editor_library_list: "libraryList",
@@ -247,12 +256,12 @@ export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
-  "processAudio", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
+  "agentTranscription", "processAudio", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
   "agentPreview",
 ]);
 /** Operations that change a project. Many agents may run these on one project at once; each returns changeId. */
 export const WRITE_METHODS = new Set([
-  "processAudio", "selectGuidance", "import", "materialsImport", "edit", "motion", "transcriptImport", "motionRefresh", "replaceMedia", "history", "reviewResult", "reviewReport", "firstCut", "partPlace",
+  "agentTranscription", "processAudio", "selectGuidance", "import", "materialsImport", "edit", "motion", "transcriptImport", "motionRefresh", "replaceMedia", "history", "reviewResult", "reviewReport", "firstCut", "partPlace",
 ]);
 const projectId = {
   type: "string",

@@ -19,6 +19,8 @@ vec4 effect(vec2 uv) {
   return vec4(mix(p.rgb, clamp(c, 0.0, 1.0), strength), p.a);
 }`;
 
+export const matchedGradeShader = gradeShader + "\n// Shot match v1";
+
 export type Grade = { id: string; version: 1; name: string; params: Record<string, number> };
 export type GradeCommand =
   | { type: "gradeSave"; name: string; params?: Grade["params"]; clipId?: string }
@@ -54,7 +56,7 @@ export function editGrade(p: Project, cmd: GradeCommand, uid: () => string) {
     if (p.grades?.some(g => g.name === cmd.name.trim())) throw Error("Grade name already exists");
     let values: unknown = cmd.params;
     if (cmd.clipId !== undefined) {
-      const matching = p.clips.find(c => c.id === cmd.clipId)?.effects?.filter(e => e.code === gradeShader);
+      const matching = p.clips.find(c => c.id === cmd.clipId)?.effects?.filter(e => e.code === gradeShader || e.code === matchedGradeShader);
       if (values !== undefined || matching?.length !== 1 || matching[0].keys?.length)
         throw Error("Choose one static primary grade or provide explicit parameters");
       values = matching[0].params;

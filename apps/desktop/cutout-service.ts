@@ -1,3 +1,4 @@
+import { MediaSlots } from "./media-slots";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -22,7 +23,7 @@ export type CutoutStore = {
 export class CutoutService {
   private jobs = new Map<string, CutoutJob>();
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(private o: { executable: string; workerPath: string; modelDir: string; scratch: string; onChange: () => void }) {}
+  constructor(private o: { slots?: MediaSlots; executable: string; workerPath: string; modelDir: string; scratch: string; onChange: () => void }) {}
   list(projectId?: string) {
     return [...this.jobs.values()].filter((j) => !projectId || j.projectId === projectId);
   }
@@ -52,7 +53,8 @@ export class CutoutService {
     const job: CutoutJob = { projectId: p.id, assetId, fast, progress: 0, state: "queued" };
     this.jobs.set(id, job);
     this.o.onChange();
-    this.queue = this.queue.then(() => this.run(store, job, asset, file, output)).catch(() => {});
+    const work = () => this.run(store, job, asset, file, output);
+    this.queue = this.queue.then(() => this.o.slots ? this.o.slots.run(work) : work()).catch(() => {});
     return job;
   }
   private done(id: string, job: CutoutJob) {
