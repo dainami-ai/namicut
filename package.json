@@ -33,7 +33,7 @@
     "@hyperframes/core": "0.9.65",
     "@hyperframes/engine": "0.9.70",
     "@hyperframes/parsers": "0.9.65",
-    "@hyperframes/player": "0.9.65",
+    "@hyperframes/player": "0.10.49",
     "@modelcontextprotocol/sdk": "1.32.0",
     "electron-updater": "6.8.11",
     "linkedom": "0.18.15",
