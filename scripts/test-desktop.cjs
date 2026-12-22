@@ -166,6 +166,39 @@ async function checkDesktopExtension(call) {
   console.log("Extracted Claude extension verified", process.env.TEST_PHASE);
 }
 
+// Legacy connectors send no session header. Retrying an unqualified undo must
+// return the same receipt, never undo the previous edit too.
+async function checkLegacyUndo(projectId) {
+  const { url, token } = JSON.parse(fs.readFileSync(path.join(process.env.NAMI_USER_DATA, "mcp-connection.json"), "utf8"));
+  const run = async (name, args = {}) => {
+    const response = await fetch(url, {
+      method: "POST", redirect: "error",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ name, args }),
+    });
+    const result = await response.json();
+    assert.ok(response.ok, result.error);
+    return result;
+  };
+  const { project } = await run("editor_open", { id: projectId });
+  const rename = (revision, name) => run("editor_edit", { revision, command: { type: "rename", name } });
+  const first = await rename(project.revision, "First legacy edit");
+  const second = await rename(first.project.revision, "Second legacy edit");
+  const undo = { direction: "undo", requestId: "legacy-undo" };
+  const original = await run("editor_history", undo);
+  const retry = await run("editor_history", undo);
+  const { project: current } = await run("editor_state");
+  assert.equal(current.name, first.project.name, "retry must preserve the earlier edit");
+  assert.equal(current.revision, original.revision);
+  assert.deepEqual(retry.undone, original.undone);
+  assert.ok(retry.repeatedRequest);
+  assert.ok(original.undone.includes(second.changeId));
+  await run("editor_history", { direction: "undo", requestId: "legacy-cleanup" });
+  assert.equal((await run("editor_state")).project.name, project.name);
+  await run("agent_release");
+  console.log("Legacy undo retry verified");
+}
+
 // A client with no preset reuses the same setup across launches, without a model account.
 async function checkManualConnection(call, project) {
   const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
@@ -255,6 +288,7 @@ async function checkManualConnection(call, project) {
     }
   } finally { await client.close(); }
   await checkDesktopExtension(call);
+  if (edit) await checkLegacyUndo(project.id);
   if (!edit) {
     const { workspace, mcpEnabled } = await call("state");
     const kimi = (await call("agentApps")).find(a => a.id === "kimi");

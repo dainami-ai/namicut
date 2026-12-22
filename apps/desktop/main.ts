@@ -4541,7 +4541,9 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   const checking = method === "inspectFrame" || method === "reviewResult" || method === "agentPreview";
   const before = { state: session.state, activity: session.activity };
   const writing = recordsEdit(method, rest);
-  const request = writing && rawRequest && sessionId !== "legacy"
+  // A missing session header maps to the shared legacy session. It still
+  // needs replay protection, especially for undo without explicit change IDs.
+  const request = writing && rawRequest
     ? requestIdentity([sessionId, client, setup], projectId, name, args) : undefined;
   const repeated = request && agentRequests.repeat(request.key, request.signature);
   if (repeated) return repeated;
