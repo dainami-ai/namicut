@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: NamiCut Documentation
+    url: https://namicut.tech/docs
+    about: Step-by-step interactive guides for macOS, Windows, and AI agents.
+  - name: Changelog
+    url: https://namicut.tech/changelog
+    about: Latest NamiCut releases and fixes.
