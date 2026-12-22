@@ -1,0 +1,4 @@
+# Activates GitHub's native ♥ Sponsor button once GitHub Sponsors is enrolled
+# for dainami-ai (https://github.com/sponsors/accounts) and Sponsorships is
+# enabled in repository Settings → General.
+github: [dainami-ai]
