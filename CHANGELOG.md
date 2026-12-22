@@ -4,6 +4,15 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.9.1 — 2026-12-22 — Background removal uses less disk space
+
+1. Background removal now frees temporary processing files when a job finishes or reports an error.
+2. Failed cut-outs and interrupted model downloads now clear incomplete files so you can retry.
+
+Known limits — Force quitting can still leave temporary files. This update leaves previously saved files alone.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.9.1)
+
 ## 0.9.0 — 2026-12-21 — Timeline, review and scheduling
 
 1. Layer clips and apply effects, masks and cutouts on the timeline.
