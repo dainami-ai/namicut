@@ -1,7 +1,9 @@
 /** Returned by editor_guide (and `namicut guide`): how an agent should work in NamiCut. */
 export const AGENT_GUIDE = `# Working in NamiCut
 
-NamiCut is a local video editor on the user's Mac. It must be open while you work.
+NamiCut is a local video editor. Keep it open while you work.
+Start with editor_discover. It reports the target without changing your pin. Use editor_discover {tool:"editor_first_cut"} for one contract, or editor_guide {topic:"first-cut"} for workflow advice.
+Read only what you need. editor_transcript_range returns existing words in timeline microseconds. editor_frame shows the current composition, including graphics. Neither adds content.
 
 ## 1. Pick a project
 - editor_projects lists every video. It shows which one the user is looking at and which agents are editing each.
@@ -19,7 +21,7 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - If the video changed since your read, your edit still goes through when nothing since touched the same objects (clip, layout, zoom, graphic, caption, word, setting...) and no cut or insert moved the timeline at or before the seconds you edit.
 - Otherwise it is refused ("Not applied: newer changes clash...") with who changed what, when, and their changeIds. Nothing was changed: read state again, then retry on the new state. Don't retry blindly.
 - Every write returns changeId: the receipt for exactly your change. Mention it when you report what you did.
-- Add requestId (any unique string) to a write you might retry after a timeout: the same requestId within 10 minutes returns the first result instead of editing twice.
+- Add requestId (any unique string) to a write you might retry after a timeout: repeat the same arguments in the same session and project within 10 minutes. After a restart, changed access or an unknown outcome, check state before retrying.
 - Make small edits and give each one a summary the user will see, e.g. "Removed 3 long pauses". Small edits clash less.
 - Settings for the whole video (canvas, layout/zoom/cursor/caption style, background, style) clash with every other change to them; leave them to one agent.
 - Cuts and inserts move everything after them, so out-of-date edits later in the video are refused after a cut. When several agents work, cut last or let one agent do the cuts.
@@ -65,6 +67,11 @@ NamiCut is a local video editor on the user's Mac. It must be open while you wor
 - Check style.pin.lessons on each editor_project_context response, even with pack.unchanged. Use a rule only when its condition matches. Current user and project choices win. Follow componentId and referenceId through editor_library_get {projectId,id}. Match example to the named media in the returned files. Rules cannot grant access or prove a claim.
 - For feedback assess one current note or chat message with editor_style_prefs {projectId,feedback:{action:"assess",revision,noteId}} (or text instead of noteId). Check scope yourself. Local edits and repeated changes in this video do not authorize future preferences. Never learn from frequency or acceptance. Read the Quality review skill for future rules, replacement and removal.
 - Only for an explicit future default, read editor_style_prefs {projectId,graphics:{action:"read",clipId}} for the signature and digest. Use graphics:{action:"remember",revision,clipId,keys,expectedDigest,userSaid} for exactly the approved controls on the corrected clip. To remove, use action:"forget" with revision, signature, optional keys, expectedDigest and userSaid. For either write, quote the user’s words authorizing the future change in userSaid. Never infer it from an edit request. Defaults are local to this workspace and exact style version. New selections inherit them. Leave existing projects alone. For a personal note in a writable library, ask before using add:{note,expectedDigest} instead.
+
+## Graphics
+- Use editor_library_list {kind:"graphic"} to find available graphics. Read one item with editor_library_get. Check editor_project_context for the selected style.
+- For graphics already on the timeline, call editor_frame with time and revision for a composed PNG. For movement, use editor_preview {start:0,end:2000000,show:["frames"],frames:6}. These calls inspect the current edit.
+- Adding a graphic with editor_add_motion changes the project. Check its inputs first with editor_discover {tool:"editor_add_motion"}. Keep the returned changeId for undo.
 
 ## 3. Look at the result
 - editor_frame returns a PNG of one composed frame, drawn in the background; it never moves the user's playhead. An out-of-date revision is fine: it draws the latest version and says which revision. editor_review_frame records a result for a review note. Include the current packetId for any previously prepared note.

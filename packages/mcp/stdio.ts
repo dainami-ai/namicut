@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 import { callEditor } from "./client";
+import { failure } from "./failures";
 import { TOOLS } from "./tools";
 declare const __NAMI_VERSION__: string | undefined; // set from package.json by scripts/build.mjs
 const index = process.argv.indexOf("--connection");
@@ -22,9 +23,10 @@ const connectionFile = desktop ? path.join(
     : path.join(homedir(), "Library", "Application Support"),
   "Nami Editor", "mcp-connection.json",
 ) : process.argv[index + 1];
+const version = typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev";
 const server = new Server(
-  { name: "namicut", version: typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev" },
-  { capabilities: { tools: {} } },
+  { name: "namicut", version },
+  { capabilities: { tools: {} }, instructions: "Start with editor_discover to confirm access and target. Query editor_guide by topic. Use editor_state before editing." },
 );
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   // Let the editor retire its setup prompt without delaying tool discovery when offline.
@@ -37,6 +39,7 @@ function call(name: string, args: unknown) {
   const client = desktop ? "claude-desktop" : server.getClientVersion()?.name || "";
   return callEditor(connectionFile, name, args, {
     "x-namicut-session": sessionId,
+    "x-namicut-version": version,
     "x-namicut-setup": desktop ? "" : process.env.NAMICUT_SETUP_ID || "",
     "x-namicut-client": encodeURIComponent(Array.from(client.replace(/[\uD800-\uDFFF]/gu, "�")).slice(0, 80).join("")),
     // Lets NamiCut find the app this agent's chat is in (Terminal, the Codex app…) to sit beside it.
@@ -94,11 +97,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
     return { content: [{ type: "text", text: JSON.stringify(value) }] };
   } catch (e) {
+    const problem = failure(e);
     return {
       isError: true,
-      content: [
-        { type: "text", text: e instanceof Error ? e.message : String(e) },
-      ],
+      structuredContent: problem,
+      content: [{ type: "text", text: problem.error + " " + problem.recovery }],
     };
   }
 });

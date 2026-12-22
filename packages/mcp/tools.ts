@@ -14,6 +14,20 @@ export const schema = (
 });
 export const string = { type: "string" },
   number = { type: "integer" };
+const timeUs = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+const sourceSpan = { startUs: timeUs, endUs: timeUs };
+const firstCutOptions = schema({
+  maxPauseUs: timeUs, targetPauseUs: timeUs, sectionDurationUs: { ...timeUs, minimum: 1 },
+  trimHeadTail: { type: "boolean" }, keepFinalTake: { type: "boolean" }, fixNames: { type: "boolean" },
+  nameFixes: { type: "array", items: schema({
+    from: string, to: string, caseSensitive: { type: "boolean" }, notAfter: { type: "array", items: string }, note: string,
+  }, ["from", "to"]) },
+  wordFixes: { type: "array", items: schema({ id: string, text: string, reason: string }, ["id", "text"]) },
+  preserve: { type: "array", items: schema(sourceSpan, ["startUs", "endUs"]) },
+  keeps: { type: "array", items: schema(sourceSpan, ["startUs", "endUs"]) },
+  overrides: { type: "array", items: schema({ ...sourceSpan, reason: string }, ["startUs", "endUs"]) },
+  reasons: { type: "object", additionalProperties: string },
+});
 const graphicFields = { id: string, digest: string, version: string, start: number, trackId: string, parameters: { type: "object" }, fitToCanvas: { type: "boolean" } };
 const graphicRequired = ["id", "digest", "start"];
 const cue = { oneOf: [schema({ phrase: string }, ["phrase"]), schema({ click: { const: true } }, ["click"]),
@@ -43,6 +57,11 @@ const walkthrough = schema({ sameFields: { type: "array", maxItems: 20, items: s
 const spec = schema({ rules, name: string, look: string, workflow: string, headingClipId: string, resultClipId: string,
   effectId: string, delay: number, headingSize: number, accent: string });
 const BASE_TOOLS = [
+  {
+    name: "editor_transcript_range",
+    description: "Read existing timeline words overlapping [start,end) in microseconds. No transcription or media transfer. Continue with nextOffset at the returned revision.",
+    inputSchema: schema({ start: timeUs, end: timeUs, offset: timeUs, limit: { type: "integer", minimum: 1, maximum: 200 }, revision: timeUs }, ["start", "end"]),
+  },
     {name:"editor_pack",description:"Save a private walkthrough or apply one after preview. Read the built-in Pack author skill. Draft new spec {name,look,workflow,rules} with triggers and required evidence. Two sequential graphics supply clip IDs automatically. For an update pass sceneId and changed spec fields. Show what transfers. Save with identical fields and digest from draft.review. Apply only after explicit approval with the same intent:apply walkthrough and its editor_preview review. Preview-only returns no review. Never publishes.",inputSchema:schema({action:{enum:["draft","save","apply"]},revision:number,spec,sceneId:string,digest:string,walkthrough,review:string},["action","revision"])},
     {name:"editor_graphic_matches",description:"Read matching graphic placements, current controls, exceptions and a proposed command for this revision. Set parameters to the desired presentation values. Pass excluded clip IDs in exclude. Review before editor_edit. No changes.",inputSchema:schema({clipId:string,parameters:{type:"object"},exclude:{type:"array",items:string}},["clipId","parameters"])},
     {name:"editor_graphic_add",description:"Place an editable library graphic at timeline start (µs). Use the exact id, digest and optional version from editor_library_get. Preview first using editor_preview.graphic. Returns clipId and motionId for later patches.",inputSchema:schema({...graphicFields,revision:number},[...graphicRequired,"revision"])},
@@ -129,8 +148,8 @@ const BASE_TOOLS = [
     {name:"editor_motion_source",description:"Read the pinned component entry and dependency manifest. Optional path reads a declared HTML/CSS/JS/JSON file; compiled:true explicitly retrieves the larger assembled document. Routine state omits source.",inputSchema:schema({id:string,path:string,compiled:{type:"boolean"}},["id"])},
     {name:"editor_update_motion_source",description:"Re-pin a file-backed source after an intentional source-file edit. Reads the file's declared length. If it differs from the scene's current length, nothing is committed and the result is {needsChoice,file,current,choices,clips,blocked?} (microseconds); call again with length \"file\" (adopt the file's length; full-length clips follow it) or \"clip\" (keep every clip as it is). Preserves variables; atomic and undoable.",inputSchema:schema({id:string,revision:number,length:{enum:["file","clip"]}},["id","revision"])},
     {name:"editor_replace_media",description:"Swap the file behind every clip that uses an asset (e.g. a re-recorded or re-exported speaker) without rebuilding cuts. Only assetId changes; timing, layout, audio settings and links stay. One undoable step for all replacements. Paths must be in approved folders. Checks kind and length; for audio with transcript words it compares the speech. With dryRun, or when the speech does not line up and transcript is omitted, returns {needsChoice?,checks:[{assetId,name,path,problems,speech?:{score,offset,same}}]} and commits nothing. transcript \"carry\" keeps the words (same IDs); \"clear\" removes them for re-transcription.",inputSchema:schema({revision:number,replacements:{type:"array",items:schema({assetId:string,path:string},["assetId","path"])},transcript:{enum:["carry","clear"]},dryRun:{type:"boolean"}},["revision","replacements"])},
-    {name:"editor_frame",description:"Inspect the composed frame as PNG without creating a review note or accepting feedback. Drawn in the background; never moves the user's playhead. Pass a recent revision and time in microseconds. Returns the revision drawn.",inputSchema:schema({time:number,revision:number},["time","revision"])},
-    {name:"editor_preview",description:"For editorial checks pass story, revision and show including video. Build requires problem/input/action/result with visible input text. Process uses input/action/result. Presenter needs one presenter step. Use timeline µs for at and through (end of explanation). Inspect returned frames. Read sceneId from the private skill. For walkthroughs fill the exact fields. Omit cues for speechStart and click. Supply evidence [{name,at}] in timeline µs. Defaults to preview only. Try a walkthrough scene or a graphic and/or a native effectAdd command together without editing (current revision required for proposals). Look at a stretch of the video without exporting: show \"frames\" = one PNG grid of 4-25 composed frames, each labelled with its timeline time; \"sound\" = per-track and mix levels every 0.5 s (dBFS), silent stretches, clipped samples, mix loudness (LUFS) and loud jumps at cuts; \"video\" = a small 480p mp4 with sound saved for the user in NamiCut > Agents > Previews (not an export; NamiCut keeps the last 10 per video). Default show: frames and sound. start/end in timeline microseconds, at most 60 s apart. Drawn in the background with the export engine from a copy of the current revision: the playhead never moves and it works while NamiCut shows another video. Returns how many seconds each part took. Returns the revision rendered even when the supplied revision is older. Video mode auto (default) uses quick under concurrent render or export load, quality otherwise. Quick caps at 15 fps; quality uses project fps. Video returns mode and fps. Use label to name the preview for the user.",inputSchema:schema({story,walkthrough,graphicStyle:{type:"object",description:"The graphicStyle command returned by editor_graphic_matches. Preview separately at its revision."},graphic:schema(graphicFields,graphicRequired),effect:{type:"object"},start:number,end:number,mode:{enum:["auto","quick","quality"]},show:{type:"array",items:{enum:["frames","sound","video"]},minItems:1,maxItems:3},frames:{type:"integer",minimum:4,maximum:25},revision:number,label:{type:"string",maxLength:80}},["start","end"])},
+    {name:"editor_frame",description:"Inspect the composed frame as PNG without creating a review note or accepting feedback. Drawn in the background; never moves the user's playhead. Pass a recent revision and time in microseconds. Returns the revision drawn.",inputSchema:schema({time:timeUs,revision:timeUs},["time","revision"])},
+    {name:"editor_preview",description:"For editorial checks pass story, revision and show including video. Build requires problem/input/action/result with visible input text. Process uses input/action/result. Presenter needs one presenter step. Use timeline µs for at and through (end of explanation). Inspect returned frames. Read sceneId from the private skill. For walkthroughs fill the exact fields. Omit cues for speechStart and click. Supply evidence [{name,at}] in timeline µs. Defaults to preview only. Try a walkthrough scene or a graphic and/or a native effectAdd command together without editing (current revision required for proposals). Look at a stretch of the video without exporting: show \"frames\" = one PNG grid of 4-25 composed frames, each labelled with its timeline time; \"sound\" = per-track and mix levels every 0.5 s (dBFS), silent stretches, clipped samples, mix loudness (LUFS) and loud jumps at cuts; \"video\" = a small 480p mp4 with sound saved for the user in NamiCut > Agents > Previews (not an export; NamiCut keeps the last 10 per video). Default show: frames and sound. start/end in timeline microseconds, at most 60 s apart. Drawn in the background with the export engine from a copy of the current revision: the playhead never moves and it works while NamiCut shows another video. Returns how many seconds each part took. Returns the revision rendered even when the supplied revision is older. Video mode auto (default) uses quick under concurrent render or export load, quality otherwise. Quick caps at 15 fps; quality uses project fps. Video returns mode and fps. Use label to name the preview for the user.",inputSchema:schema({story,walkthrough,graphicStyle:{type:"object",description:"The graphicStyle command returned by editor_graphic_matches. Preview separately at its revision."},graphic:schema(graphicFields,graphicRequired),effect:{type:"object"},start:timeUs,end:timeUs,mode:{enum:["auto","quick","quality"]},show:{type:"array",items:{enum:["frames","sound","video"]},minItems:1,maxItems:3},frames:{type:"integer",minimum:4,maximum:25},revision:number,label:{type:"string",maxLength:80}},["start","end"])},
     {
       name: "editor_history",
       description: "Undo or redo by receipt. action undo|redo with changeIds (from write results or status) takes back (or puts back) exactly those changes, even with newer changes on top, as long as nothing since touched what they changed; a cut or insert is undone only if nothing later touched the seconds after it. Without changeIds: your own newest change (redo: your newest undo). You may undo your own changes, your team's, and changes you took over; never the user's. A refused undo says who is in the way (code \"blocked\", blockers) or that it isn't yours (code \"notYours\"). The result is a new change (\"Undo: …\") with its changeId. action status lists your and your team's recent changes and whether each can be undone now. The older {revision, direction} form means your own newest change.",
@@ -201,7 +220,7 @@ const BASE_TOOLS = [
     {name:"editor_reference",description:"Read-only: measure a project video locally for a style study or editable scene. Source start/end in µs, up to 15s per call. Sample at 1–60 fps (default 30). Optional picture crop in fractions. Returns candidate picture changes and audio rises. Verify with editor_source_frames before assigning events.",inputSchema:schema({assetId:string,mode:{enum:["style","scene"]},start:number,end:number,fps:number,crop:schema({x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},["x","y","w","h"])},["assetId","mode"])},
     {name:"editor_source_frames",description:"Read-only: look at any source file of the project (the filmed video, a material, any asset) at given source times, without the timeline or edit lock. times: up to 24 source times in microseconds, or range {start,end,count} spread evenly (ends included). Optional crop {x,y,w,h} as fractions of the picture, maxEdge 160–1920 px. sheet:true returns one contact sheet with each tile labelled by its time; otherwise one PNG per time.",inputSchema:schema({assetId:string,times:{type:"array",items:number,maxItems:24},range:schema({start:number,end:number,count:number},["start","end","count"]),crop:schema({x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},["x","y","w","h"]),sheet:{type:"boolean"},maxEdge:number},["assetId"])},
     {name:"editor_source_search",description:"Read-only: search the project's Materials by on-screen text and speech (a local index built on this Mac). Returns ranked time ranges (source microseconds and m:ss) per file, the matching text, and thumbnails of the top results. Files still being indexed are listed under waiting; search again when they are ready. Check a hit with editor_source_frames before using it.",inputSchema:schema({query:string,assetIds:{type:"array",items:string},limit:number},["query"])},
-    {name:"editor_first_cut",description:"Plan or apply a reversible, audio-measured first cut before any effects. Start with action:\"prepare\" to reuse words or start local transcription. While transcribing, poll action:\"status\" with the returned assetId until ready. Use the same assetId for plan and apply. The read-only action:\"plan\" measures the local audio floor (clean = floor+5 dB, soft = floor+9 dB, glued = do not cut), detects dead air, false starts, trailing fragments, repeated takes and name mishears without modifying the project. Show the plan and refine keeps/overrides/options (all editorial rules are soft defaults you can override with a stated reason) until gluedCount is 0. action:\"apply\" (requires current revision) commits one undo step per section through cutRange/wordText, protects intentional demo playback, leaves layouts alone unless Page notes specify them, writes a short First cut report onto the Page with clickable soft-boundary times, and stops for review with no effects added.",inputSchema:schema({action:{enum:["prepare","status","plan","apply"]},revision:number,assetId:string,writeReport:{type:"boolean"},options:{type:"object"}},["action"])},
+    {name:"editor_first_cut",description:"Plan or apply a reversible, audio-measured first cut before any effects. Start with action:\"prepare\" to reuse words or start local transcription. While transcribing, poll action:\"status\" with the returned assetId until ready. Use the same assetId for plan and apply. The read-only action:\"plan\" measures the local audio floor (clean = floor+5 dB, soft = floor+9 dB, glued = do not cut), detects dead air, false starts, trailing fragments, repeated takes and name mishears without modifying the project. Show the plan and refine keeps/overrides/options (all editorial rules are soft defaults you can override with a stated reason) until gluedCount is 0. action:\"apply\" (requires current revision) commits one undo step per section through cutRange/wordText, protects intentional demo playback, leaves layouts alone unless Page notes specify them, writes a short First cut report onto the Page with clickable soft-boundary times, and stops for review with no effects added.",inputSchema:schema({action:{enum:["prepare","status","plan","apply"]},revision:timeUs,assetId:string,writeReport:{type:"boolean"},options:firstCutOptions},["action"])},
     {name:"editor_parts_read",description:"Read-only: read the project's Page parts matched to the filmed video (source and mapped timeline ranges in microseconds, Draft vs As filmed word diffs, repeated lines, new lines, status, helper, notes, picks, graphics, progress, stopped state, and any open Review notes routed to each part). No edit lock.",inputSchema:schema({})},
     {name:"editor_parts_write",description:"Write part statuses (waiting|working|placed|needs-user), helper name, notes, pick proposals ({assetId,in,out,crop?,speed?,zoom?,note?}) and graphic references, or propose parts on a free-form Page. Versioned with the version from editor_parts_read (refuses stale writes with \"Parts changed\": read again and retry). No edit lock — several helper sessions can write in parallel. Stops immediately if the user pressed Stop.",inputSchema:schema({version:number,ops:{type:"array",minItems:1,maxItems:200,items:{type:"object",properties:{op:{enum:["update","propose"]},id:string,name:string,section:string,source:{type:["object","null"]},status:{enum:["waiting","working","placed","needs-user"]},helper:{type:["string","null"]},notes:{type:"array",items:string},addNotes:{type:"array",items:string},picks:{type:"array",items:{type:"object"}},graphics:{type:"array",items:string}},required:["op"]}}},["version","ops"])},
     {name:"editor_part_place",description:"Lead-only: apply one part's proposal to the timeline in one undoable step — places picked source ranges (with crop, speed auto-fit to the spoken range or explicit, zoom), style-pack/library graphics (with parameters and project image variables), style sounds ({styleSound:id,at?,offset?,gain?}), optional layout segment, and/or the style's screenLook (true or value). Never mutates source media. Updates the part's status to placed (unless markPlaced:false) and records placed graphic IDs. Requires current revision.",inputSchema:schema({revision:number,partId:string,start:number,duration:number,picks:{type:"array",items:{type:"object"}},graphics:{type:"array",items:{type:"object"}},sounds:{type:"array",items:{type:"object"}},screenLook:{type:["boolean","object"]},layout:{type:"object"},markPlaced:{type:"boolean"},note:string},["revision","partId"])},
@@ -213,6 +232,8 @@ const BASE_TOOLS = [
 /** Tool name → editor operation. */
 export const TOOL_METHODS: Record<string, string> = {
   editor_guide: "guide",
+  editor_discover: "discover",
+  editor_transcript_range: "transcriptRange",
   editor_cutout: "cutout",
   editor_library_list: "libraryList",
   editor_pack: "privatePack",
@@ -273,6 +294,7 @@ export const TOOL_METHODS: Record<string, string> = {
 };
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
+  "transcriptRange",
   "graphicMatches", "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
@@ -290,7 +312,7 @@ const projectId = {
 const requestId = {
   type: "string",
   maxLength: 120,
-  description: "Optional id you choose for this write. Sending the same id again within 10 minutes returns the first result instead of editing twice (use it when retrying after a timeout).",
+  description: "Optional id you choose for this write. Repeat only with identical arguments in the same session and project within 10 minutes. Check state after reconnecting or restarting.",
 };
 const summary = {
   type: "string",
@@ -320,8 +342,13 @@ const block = {
 export const TOOLS = [
   {
     name: "editor_guide",
-    description: "Read first. How to work in NamiCut: pick a project, read state, make small revision-checked edits with a summary, inspect frames, answer review notes.",
-    inputSchema: schema({}),
+    description: "Use topic start for a short guide or a topic from editor_discover. Omit topic for the full guide.",
+    inputSchema: schema({ topic: string }),
+  },
+  {
+    name: "editor_discover",
+    description: "Start here. Read current access, project, revision, selection and available tools without pinning. Pass a tool name for its input, example, effects and recovery.",
+    inputSchema: schema({ tool: string }),
   },
   ...BASE_TOOLS.map((tool: any) => {
     const method = TOOL_METHODS[tool.name];
@@ -342,6 +369,7 @@ export const TOOLS = [
     inputSchema: schema(
       {
         projectId,
+        requestId,
         revision: number,
         packetId: { type: "string", description: "Required for any note previously prepared in a brief. Use the current packet containing every reported note." },
         notes: {

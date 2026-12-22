@@ -185,12 +185,32 @@ Quitting removes the file but keeps the choice. Turning access off, or switching
 it off after restart. While NamiCut is closed, agents get "NamiCut isn't running" instead of a
 network error.
 
+Start with `editor_discover {}` or `namicut discover`. This read reports the editor and
+connector versions, current shared workspace access, target and revision, the first 20
+shared IDs of each selection type, available tools and guide topics. It never pins a
+project. Confirm the intended ID before editing. With different builds, check the
+connector's tool list too. Older connectors can still use the full `editor_guide`
+and `editor_state`. Use `editor_guide {"topic":"start"}` for short instructions,
+`namicut guide graphics` for the graphics workflow and
+`editor_discover {"tool":"editor_first_cut"}` for one live contract.
+`namicut tools editor_first_cut` shows the local CLI's copy offline.
+
+The desktop validates First Cut, frame, preview, guide, discovery and transcript
+range inputs against the schemas in `packages/mcp/tools.ts`. Add each operation's
+effects, example and result description in `packages/mcp/contract.ts`.
+These describe potential effects. Each connection still shares read and edit access
+across the workspace. Posting settings continue to apply. The portable catalogue
+test checks examples and matching routes. `editor_transcript_range` reads existing
+audible timeline words in [start, end) microseconds. It returns at most 200 words.
+For another page send the same range with the returned revision and nextOffset
+as offset. Restart the read on revision conflict.
+
 Several agents can work at once. Each connector process is one agent session, named after the
 agent app (Claude Code, Codex, Antigravity, Grok, Kimi or the client's own name). `editor_open`
 and `editor_create` pin a session to a project without changing the user's screen; every project
 tool then targets that project even while the user looks at another one. Project tools accept
 an optional `projectId`; one that differs from the pin is refused instead of silently switching.
-A session that never names a project is pinned once to the project on screen at its first call.
+A session that never names a project is pinned once to the project on screen at its first project call.
 `editor_show` changes the screen and is meant only for when the user asks. There is no edit
 lock: many agents and the user edit one project at once, and writes still run one at a time per
 project. Every revision bump gets a receipt (`change-touch.ts`): the objects it touched by kind and
@@ -199,7 +219,13 @@ slid are not touched). A write made on an older revision is tried on the latest 
 unless a change since touched the same objects or rippled at or before its seconds; otherwise it
 is refused with who changed what and their changeIds (this covers the app's own edits too). A
 revision older than the kept receipts still gets "Project changed… read it again". Agent writes
-return `changeId`; an optional `requestId` returns the first result for 10 minutes. The same app
+return `changeId`. Where supported, use the same `requestId` with identical arguments in
+the same session and project for up to ten minutes. A different payload or operation
+returns `request_conflict`. One-shot CLI commands need a stable `NAMICUT_SESSION` to
+share this behavior. Access changes and restarts clear the cache. The connector
+does not automatically replay writes after a lost response. Check state or job
+status for `unknown_result`. Errors include recovery guidance and conflict details in
+MCP structuredContent and CLI stderr JSON. The same app
 twice is named "Codex", "Codex 2" per video, with a colour index (8, repeating). Edits may carry a
 one-sentence `summary`; NamiCut keeps a per-project change list (`.namicut/changes.json`, last
 500 entries, project file unchanged) with who changed what, the receipt, and which changes were
