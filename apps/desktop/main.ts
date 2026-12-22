@@ -32,7 +32,7 @@ import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
-import { ConnectionActivity, readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
+import { ConnectionActivity, clientLabel, readAccess, writeAccess, shouldRestore, connector, setupText } from "./agent-access";
 import { AgentSessions, RequestResults, type AgentSession } from "./agent-sessions";
 import { FrameService } from "./frame-service";
 import { planFrame } from "../../packages/export/frame";
@@ -713,16 +713,17 @@ store.onSessionChange = (session, change) => {
 };
 /** Display names for the agent apps NamiCut knows; anything else keeps its own name. */
 function agentName(raw: string) {
+  raw = clientLabel(raw);
   const v = raw.toLowerCase();
   // The Claude desktop app names its connections "local-agent-mode-<server>" (or "claude-ai").
   if (v.startsWith("local-agent-mode") || v === "claude-ai") return "Claude";
-  if (v.includes("claude")) return "Claude Code";
-  if (v.includes("codex")) return "Codex";
-  if (v.includes("antigravity") || v === "agy") return "Antigravity";
-  if (v.includes("grok")) return "Grok";
-  if (v.includes("kimi")) return "Kimi";
+  if (/^claude(?:$|[-_ ])/.test(v)) return "Claude Code";
+  if (/^codex(?:$|[-_ ])/.test(v)) return "Codex";
+  if (/^antigravity(?:$|[-_ ])/.test(v) || v === "agy") return "Antigravity";
+  if (/^grok(?:$|[-_ ])/.test(v)) return "Grok";
+  if (/^kimi(?:$|[-_ ])/.test(v)) return "Kimi";
   if (v === "namicut-cli") return "Command-line agent";
-  return raw.trim().slice(0, 40) || "Agent";
+  return raw;
 }
 const connectionActivity = new ConnectionActivity();
 let changingAgent = false;
@@ -778,16 +779,16 @@ function appDeps(): AppDeps {
     },
   };
 }
+function activeSession(id: string) {
+  const s = agents.get(id);
+  return !!s && !s.closed && !s.stopped && Date.now() - s.lastContact < agents.idleMs;
+}
 async function agentApps() {
   const apps = await listApps(appDeps(), agentConnector());
-  return apps.map(({ setupId, ...a }) => ({
-    ...a,
-    ...connectionActivity.status(setupId, a.name, id => {
-      const s = agents.get(id);
-      return !!s && !s.closed && !s.stopped && Date.now() - s.lastContact < agents.idleMs;
-    }),
-    tracked: !!setupId,
+  const managed = apps.map(({ setupId, ...a }) => ({
+    ...a, ...connectionActivity.status(setupId, a.name, activeSession), tracked: !!setupId,
   }));
+  return { managed, manual: connectionActivity.manual(apps, activeSession) };
 }
 function agentRows() {
   return agents.rows().map((r) => {
@@ -3096,10 +3097,17 @@ async function dispatch(
       if (store.root === workspace) libraries = await readLibraries(workspace);
       return state(store);
     }
+    case "agentCopy":
+      if (agent || !mcp || a.workspace !== store.root) throw new Error("Agent access changed.");
+      clipboard.writeText(String(a.text).slice(0, 40000));
+      return true;
     case "agentConfig": {
       if (agent) throw new Error("Connection settings are local UI only");
       if (!mcp) throw new Error("Enable agent access first");
-      const value = a.client === "cli" ? agentCommand() : setupText(a.client, agentConnector());
+      if (a.workspace && a.workspace !== store.root) throw new Error("Workspace changed.");
+      const c = agentConnector();
+      if (a.client === "json") c.env.NAMICUT_SETUP_ID = randomUUID();
+      const value = a.client === "cli" ? agentCommand() : setupText(a.client, c);
       if (a.copy) clipboard.writeText(value);
       return value;
     }
@@ -4221,6 +4229,8 @@ async function dispatch(
     case "agentStop":
       if (agent) throw new Error("Only the user can stop an agent");
       agents.stop(String(a.id));
+      connectionActivity.release(String(a.id));
+      emit({ type: "agentConnection" });
       frames.cancel(String(a.id));
       beside.sessionGone(String(a.id));
       return agentRows();
@@ -4274,9 +4284,11 @@ async function dispatch(
         url: `nami-media://agent-preview/${r.projectId}/${r.id}.mp4`, thumb: `nami-media://agent-preview/${r.projectId}/${r.id}.jpg`,
       }));
     }
-    case "agentApps":
+    case "agentApps": {
       if (agent) throw new Error("Not available to agents");
-      return agentApps();
+      const rows = await agentApps();
+      return a.all ? [...rows.managed, ...rows.manual] : rows.managed;
+    }
     case "agentCheck":
       if (agent || !mcp) throw new Error("Turn on agent access to test the connector.");
       return checkConnector(agentConnector());
@@ -4285,7 +4297,7 @@ async function dispatch(
       if (agent || changingAgent) throw new Error("Agent settings are unavailable.");
       changingAgent = true;
       try {
-        const current = (await agentApps()).find(row => row.id === a.id);
+        const current = (await agentApps()).managed.find(row => row.id === a.id);
         if (!current?.available || current.problem || current.revision !== a.revision || !store.root ||
             store.root !== a.workspace || a.enabled !== !!mcp)
           throw new Error("Settings changed. Refresh and try again.");
@@ -4619,6 +4631,7 @@ async function enableMcp() {
     throw new Error("Choose a workspace before connecting agents");
   const token = randomBytes(32).toString("hex");
   mcp = createServer((req, res) => {
+    const bridge = mcp;
     void (async () => {
       try {
         const provided = req.headers.authorization || "",
@@ -4648,14 +4661,14 @@ async function enableMcp() {
         let client = "";
         try { client = decodeURIComponent(String(req.headers["x-namicut-client"] || "")); } catch {}
         const pid = Number(req.headers["x-namicut-pid"]) || 0;
-        const bridge = mcp;
+        if (!bridge || bridge !== mcp) throw new Error("Agent access changed.");
         const setup = String(req.headers["x-namicut-setup"] || "");
         const result = client === "namicut-self-check" && name === "editor_guide"
           ? { guide: AGENT_GUIDE }
           : await agentCall(sessionId, agentName(client), name, args || {}, pid);
         // A successful tool response is evidence. Listing tools or starting a session is not.
         res.once("finish", () => {
-          if (!bridge || bridge !== mcp || res.statusCode !== 200) return;
+          if (!bridge || bridge !== mcp || res.statusCode !== 200 || client === "namicut-self-check") return;
           const updated = name === "agent_release" ? connectionActivity.release(sessionId)
             : connectionActivity.record(setup, sessionId, agentName(client));
           if (updated) emit({ type: "agentConnection" });

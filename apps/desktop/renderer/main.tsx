@@ -1926,12 +1926,12 @@ function App() {
             aria-label={
               settingsPanel === "models"
                 ? "Transcription"
-                : "Connect your agents"
+                : "Agent connections"
             }
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === "Escape") setSettingsPanel(null);
-              if (settingsPanel==="models" && e.key==="Tab") {
+              if (e.key==="Tab") {
                 const items=e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled");
                 const first=items[0],last=items[items.length-1];
                 if (e.shiftKey && e.target===first) { e.preventDefault(); last.focus(); }
@@ -1940,10 +1940,14 @@ function App() {
             }}
           >
             <div className="modal-heading">
+              {settingsPanel === "agents" && <button autoFocus aria-label="Back to settings" onClick={() => {
+                setSettingsPanel(null);
+                setShowSettings(true);
+              }}><PillIcon name="back" /></button>}
               <h2>
                 {settingsPanel === "models"
                   ? "Transcription"
-                  : "Connect your agents"}
+                  : "Agent connections"}
               </h2>
               <button
                 aria-label="Close settings"
@@ -1956,19 +1960,14 @@ function App() {
               <TranscriptionTools busy={busy} send={send} state={transcription} />
             ) : (
               <ConnectAgents
+                key={state.workspace}
+                chooseWorkspace={chooseWorkspace}
                 enabled={state.mcpEnabled}
                 workspace={state.workspace}
                 send={send}
               />
             )}
-            {settingsPanel==="models" ? <footer><button autoFocus onClick={()=>setSettingsPanel(null)}>Done</button></footer> : <button
-              onClick={() => {
-                setSettingsPanel(null);
-                setShowSettings(true);
-              }}
-            >
-              Back to settings
-            </button>}
+            {settingsPanel==="models" && <footer><button autoFocus onClick={()=>setSettingsPanel(null)}>Done</button></footer>}
           </section>
         </div>
       )}

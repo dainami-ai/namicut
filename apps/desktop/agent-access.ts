@@ -73,28 +73,66 @@ export function setupText(client: string, c: Connector) {
   return JSON.stringify({ mcpServers: { namicut: c } }, null, 2);
 }
 
-// A setup label correlates a successful response with an installation. It is
-// deliberately not a credential. Only the bridge authorizes access.
+// Labels correlate activity, never authorize it. Older clients only have a session.
+export function validSetup(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
+}
+
+export function clientLabel(value: string) {
+  const name = value.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().replace(/\s+/gu, " ");
+  return Array.from(name).slice(0, 40).join("") || "Agent";
+}
+
+type Usage = { name: string; setup: string; lastUsed: number; sessions: Set<string> };
+type Active = (session: string) => boolean;
+export type ConnectionStatus = { live: boolean; lastUsed: number; sessions: string[] };
+export type ManualConnection = ConnectionStatus & { id: string; name: string; manual: true };
+
 export class ConnectionActivity {
-  private successes = new Map<string, number>();
+  private usage = new Map<string, Usage>();
   private sessions = new Map<string, string>();
 
-  record(setup: string, session: string, client: string) {
-    if (!/^[a-f0-9-]{36}$/.test(setup)) return false;
-    const key = setup + client;
-    this.successes.set(key, Date.now());
+  record(setup: string, session: string, name: string) {
+    if (!session || session === "legacy") return false;
+    const label = validSetup(setup) ? setup : "";
+    const key = label ? label + ":" + name : "session:" + session;
+    if (this.sessions.get(session) !== key) this.release(session);
+    const entry = this.usage.get(key) ?? { name, setup: label, lastUsed: 0, sessions: new Set<string>() };
+    entry.lastUsed = Date.now();
+    entry.sessions.add(session);
+    this.usage.set(key, entry);
     this.sessions.set(session, key);
     return true;
   }
 
-  release(session: string) { return this.sessions.delete(session); }
-  clear() { this.successes.clear(); this.sessions.clear(); }
+  release(session: string) {
+    const key = this.sessions.get(session);
+    if (!key) return false;
+    const entry = this.usage.get(key);
+    entry?.sessions.delete(session);
+    if (!entry?.setup) this.usage.delete(key);
+    return this.sessions.delete(session);
+  }
 
-  status(setup: string | undefined, name: string, active: (id: string) => boolean) {
-    const key = setup && setup + name;
-    const lastUsed = key && this.successes.get(key);
-    if (!lastUsed) return { lastUsed: 0, live: false };
-    const live = [...this.sessions].some(([id, label]) => key === label && active(id));
-    return { lastUsed, live };
+  clear() { this.usage.clear(); this.sessions.clear(); }
+
+  private read(entry: Usage | undefined, active: Active): ConnectionStatus {
+    const sessions = entry ? [...entry.sessions].filter(active) : [];
+    return { lastUsed: entry?.lastUsed ?? 0, live: sessions.length > 0, sessions };
+  }
+
+  status(setup: string | undefined, name: string, active: Active) {
+    return this.read(setup ? this.usage.get(setup + ":" + name) : undefined, active);
+  }
+
+  manual(managed: { setupId?: string; name: string }[], active: Active) {
+    const rows: ManualConnection[] = [];
+    for (const [key, entry] of this.usage) {
+      if (entry.setup && managed.some(a => a.setupId === entry.setup && a.name === entry.name)) continue;
+      const status = this.read(entry, active);
+      if (entry.setup || status.live)
+        rows.push({ id: "manual:" + key, manual: true, name: entry.name, ...status });
+    }
+    return rows;
   }
 }

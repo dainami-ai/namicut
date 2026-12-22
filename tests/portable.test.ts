@@ -30,7 +30,7 @@ import "./timeline-look.test";
 import "./effects.test";
 import "./looks.test";
 
-import { ConnectionActivity } from "../apps/desktop/agent-access";
+import { ConnectionActivity, clientLabel } from "../apps/desktop/agent-access";
 import test from "node:test";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
@@ -100,9 +100,9 @@ import "./cutout.test";
 test("agent verification needs a successful call tied to this setup, client and workspace", () => {
   const activity = new ConnectionActivity();
   const setup = "31743c49-585a-488b-a344-620ba06571f7";
-  const idle = { lastUsed: 0, live: false };
+  const idle = { lastUsed: 0, live: false, sessions: [] };
   const live = () => true;
-  assert.equal(activity.record("", "unknown", "Kimi"), false);
+  assert.equal(activity.record("", "unknown", "Kimi"), true);
   assert.deepEqual(activity.status(setup, "Kimi", live), idle);
   activity.record(setup, "a", "Kimi");
   activity.record(setup, "b", "Kimi");
@@ -117,4 +117,40 @@ test("agent verification needs a successful call tied to this setup, client and 
   assert.ok(!last.live && last.lastUsed > 0);
   activity.clear();
   assert.deepEqual(activity.status(setup, "Kimi", live), idle);
+});
+
+test("manual MCP sessions survive sibling releases and stay separate from presets and namesakes", () => {
+  const activity = new ConnectionActivity();
+  const id = "31743c49-585a-488b-a344-620ba06571f7";
+  const other = "31743c49-585a-488b-a344-620ba06571f8";
+  const managed = [{ setupId: id, name: "Kimi" }];
+  const rows = () => activity.manual(managed, () => true);
+  activity.record(id, "a", "Helper");
+  activity.record(id, "b", "Helper");
+  activity.record(other, "c", "Helper");
+  activity.record(id, "d", "Kimi");
+  assert.deepEqual(rows().map(r => r.sessions), [["a", "b"], ["c"]]);
+  assert.deepEqual(activity.status(id, "Kimi", () => true).sessions, ["d"]);
+  activity.release("a");
+  assert.deepEqual(rows()[0].sessions, ["b"]);
+  activity.release("b");
+  assert.equal(rows()[0].live, false);
+  assert.ok(rows()[0].lastUsed);
+  assert.ok(activity.manual(managed, () => false).every(r => !r.live));
+  activity.clear();
+  assert.deepEqual(rows(), []);
+});
+
+test("unlabelled clients appear only during their session and names are safe to display", () => {
+  const activity = new ConnectionActivity();
+  assert.equal(clientLabel("  Test\n   Agent\u202e  "), "Test Agent");
+  assert.equal(clientLabel("\u0000"), "Agent");
+  assert.equal(clientLabel("🎬".repeat(50)), "🎬".repeat(40));
+  for (const session of ["s1", "s2"]) activity.record("bad-label", session, "Test Agent");
+  assert.equal(activity.manual([], () => true).length, 2);
+  activity.release("s1");
+  assert.deepEqual(activity.manual([], () => true).map(r => r.sessions), [["s2"]]);
+  assert.deepEqual(activity.manual([], () => false), []);
+  activity.release("s2");
+  assert.deepEqual(activity.manual([], () => true), []);
 });

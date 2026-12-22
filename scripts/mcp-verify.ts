@@ -42,7 +42,8 @@ export async function verifyMcp(
       name: "editor_history",
       arguments: { revision: changed.project.revision, direction: "undo" },
     });
-    const after = JSON.parse(undo.content[0].text);
+    if (undo.isError) throw new Error(undo.content[0].text);
+    const after = JSON.parse(((await client.callTool({ name: "editor_state", arguments: {} })) as any).content[0].text);
     if (after.project.canvas.width !== before.project.canvas.width)
       throw new Error("Agent undo failed");
     // layoutStyle.padding: works, is reported in capabilities, out of range is rejected, padded still works; one undo step each.
@@ -60,7 +61,9 @@ export async function verifyMcp(
     if (old.isError) throw new Error(old.content[0].text);
     const p2 = JSON.parse(old.content[0].text).project;
     if (p2.layoutStyle.padded !== false || p2.layoutStyle.padding !== undefined) throw new Error("padded:false did not apply");
-    const back = JSON.parse(((await client.callTool({ name: "editor_history", arguments: { revision: p2.revision, direction: "undo" } })) as any).content[0].text).project;
+    const restored: any = await client.callTool({ name: "editor_history", arguments: { revision: p2.revision, direction: "undo" } });
+    if (restored.isError) throw new Error(restored.content[0].text);
+    const back = JSON.parse(((await client.callTool({ name: "editor_state", arguments: {} })) as any).content[0].text).project;
     if (back.layoutStyle.padding !== 0.12) throw new Error("padding undo is not one step");
     await fs.writeFile(
       output,

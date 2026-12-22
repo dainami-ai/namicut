@@ -118,30 +118,33 @@ Layouts affect the selected timeline section (see "Layouts" below). Seven entran
 
 ## Agent connection
 
-Open Agents → Manage or Settings → Agent connections. Choose Connect for Claude Code,
-Codex, Antigravity, Grok or Kimi. Review the target settings file and workspace before
-confirming. This can also turn on shared access for all previously configured clients.
-All connected agents can read and edit videos in the chosen workspace. Their hosts may
-send returned text or pictures to an AI provider. NamiCut does not ask for their login.
-Keep NamiCut open. Hosted chat clients cannot use this local connection yet.
+Open Agents → Manage or Settings → Agent connections → Add agent.
+Choose an installed shortcut or **Connect via MCP** for a client that can launch
+a local stdio server. Review the workspace and setup change before confirming.
+All configured agents can read and edit videos in the chosen workspace when
+shared access is on. Their hosts may send text or pictures to an AI provider.
+NamiCut does not ask for their login. Keep NamiCut open.
 
-- Start a new chat and try the suggested prompt. If tools are missing, restart the agent.
-  Test connector runs the bundled stdio connector and reads the editor guide without
-  opening a video. It only checks local reachability.
-- Verified means a successful tool response for that setup and reported client during
-  this run. Active indicates a recently used session still open. Labels are diagnostic,
-  never authorization. Restarting NamiCut clears activity and preserves setup.
-- Older unlabelled setups keep working. Repair can add a fresh correlation ID or fix
-  a moved app. Confirm before changing any entry. Unsupported custom entries need
-  manual review. Disconnect removes setup. Existing sessions may continue until
-  closed. Turn off Agent access to stop all clients.
+- **Manual setup.** Add only the namicut entry to the client’s MCP settings.
+  Preserve other entries. For a form, expand Setup details and copy the command,
+  arguments in order and both environment variables. Restart the client if needed.
+  A client requiring a hosted URL cannot use this local setup.
+- **Ready** means the managed configuration matches. **Connected** requires
+  a successful tool response and a recently active session. **Last used** means
+  there are no live sessions for that setup. Advanced → Test connector checks
+  local reachability. Copying, testing and listing tools never count as use.
+- Manual clients appear on first use. Old unlabelled setups show session-only
+  activity. Client names and setup labels are diagnostic and confer no access.
+  Restarting NamiCut clears activity and preserves setup. Repair can add a
+  label to a managed entry or fix a moved app. Review custom entries manually.
+- Stop session ends that session. Remove setup removes a managed entry.
+  Running sessions may continue after removal. Turn off Agent access to
+  stop all clients. Per-client revocation is unavailable.
 - New installs use the host's own MCP command except Kimi, which uses a guarded
   file replacement. Repair stages a supported entry before replacing it. NamiCut no
   longer makes a persistent backup of Kimi's other MCP credentials. Old backups are
   untouched. Codex and Claude profile overrides apply when present in the desktop
   environment. Verify the file shown if your host uses multiple profiles.
-- Any other agent provides manual MCP JSON and CLI setup. Manual connections do
-  not have per-installation verification badges.
 
 The connector runs inside the NamiCut binary in Node mode
 (`ELECTRON_RUN_AS_NODE=1`), so agents need no separate Node install; older `node … mcp.cjs`
@@ -175,8 +178,7 @@ redo receipts are kept in memory only, so after a reopen a write from before an 
 Some tools still need the exact current revision (first cut, frames, review frames, history). The Agents tab lists only agents' changes (newest five, "Show all" for the rest), and offers Undo only when the newest change is an agent's, because undo always takes back the newest change. `editor_guide` returns the working rules.
 
 Agents that can run commands but do not speak MCP can use the `namicut` command
-(`NamiCut.app/Contents/Resources/bin/namicut`; the Connect window's "Any other agent" shows the
-exact path): `namicut guide`, `namicut tools`, `namicut call <tool> '<json>'`. It runs with the
+(`NamiCut.app/Contents/Resources/bin/namicut`; Advanced → Copy CLI command copies the local command): `namicut guide`, `namicut tools`, `namicut call <tool> '<json>'`. It runs with the
 app's own Node runtime and uses the same tools and pins. Each call is its own session
 unless `NAMICUT_SESSION` is set (`NAMICUT_CLIENT` sets the name shown in NamiCut), so pass `projectId` on every project call; frame pictures are
 written to a temporary PNG file and its path is printed.

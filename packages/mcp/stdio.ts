@@ -30,7 +30,7 @@ function call(name: string, args: unknown) {
   return callEditor(connectionFile, name, args, {
     "x-namicut-session": sessionId,
     "x-namicut-setup": process.env.NAMICUT_SETUP_ID || "",
-    "x-namicut-client": encodeURIComponent(client.slice(0, 80)),
+    "x-namicut-client": encodeURIComponent(Array.from(client.replace(/[\uD800-\uDFFF]/gu, "�")).slice(0, 80).join("")),
     // Lets NamiCut find the app this agent's chat is in (Terminal, the Codex app…) to sit beside it.
     "x-namicut-pid": String(process.pid),
   });

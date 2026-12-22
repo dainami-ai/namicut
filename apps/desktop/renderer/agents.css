@@ -1,7 +1,7 @@
 /* Agents tab, agent bar, project badges and the Connect window. They also appear outside the
    editor (home page, settings), so they carry their own palette. */
 :root { --ag-bg: var(--gray-3); --ag-panel: var(--gray-5); --ag-field: var(--gray-7); --ag-text: var(--gray-29); --ag-muted: var(--gray-22); --ag-border: var(--gray-11); }
-.settings-tools-modal:has(.connect-agents) { width: 760px; }
+.settings-tools-modal:has(.connect-agents) { width: 484px; border-radius: 18px; }
 .agent-logo { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; border-radius: 6px; background: var(--ag-field); border: 1px solid var(--ag-border); }
 .agent-logo img { width: 13px; height: 13px; }
 .agent-logo svg { width: 14px; height: 14px; fill: none; stroke: var(--ag-muted); stroke-width: 1.5; stroke-linecap: round; }
@@ -48,34 +48,49 @@
 .nav-project-dot.agent.ready { background: var(--info); border-color: var(--info); }
 .statusbar .agents-status { cursor: pointer; background: none; border: 0; color: inherit; font: inherit; padding: 0; }
 .statusbar .agents-status.on { color: var(--success); }
-.connect-agents { position: relative; display: flex; flex-direction: column; gap: 12px; }
+.settings-tools-modal:has(.connect-agents) h2 { flex: 1; font-size: 20px; }
+.settings-tools-modal:has(.connect-agents) .modal-heading button { padding: 0; width: 24px; color: var(--gray-24); }
+.connect-agents { position: relative; color: var(--gray-30); }
 .connect-foot { margin: 0; color: var(--ag-muted); font-size: 12.5px; }
-.connect-access { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--ag-field); border: 1px solid var(--ag-border); }
+.connect-access { display: flex; align-items: center; gap: 13px; padding: 14px; margin-bottom: 12px; border-radius: 12px; background: var(--gray-8); border: 1px solid var(--color-border); }
 .connect-access div { min-width: 0; display: flex; flex-direction: column; flex: 1; }
-.connect-access small { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--ag-muted); }
+.connect-access small { font-size: 12px; margin-top: 3px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--ag-muted); }
 .connect-toggle { width: 36px; height: 20px; border-radius: 10px; background: var(--gray-15) !important; border: 0 !important; position: relative; padding: 0 !important; flex: none; }
 .connect-toggle::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--white); transition: left .15s; }
-.connect-toggle.on { background: color-mix(in oklab, var(--success) 80%, var(--gray-2)) !important; }
+.connect-toggle.on { background: var(--success) !important; }
 .connect-toggle.on::after { left: 18px; }
-.connect-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; }
-.connect-tile { padding: 12px; border-radius: 10px; background: var(--ag-field); border: 1px solid var(--ag-border); }
-.connect-tile.other { border-style: dashed; background: transparent; }
-.connect-name { min-width: 0; display: grid; gap: 3px; flex: 1; }
-.connect-tile small { color: var(--ag-muted); font-size: 11.5px; }
-.connect-ok, .connect-tile .connect-ok { color: var(--success); font-size: 11.5px; }
-.connect-more { padding: 0 6px !important; background: transparent !important; border: 0 !important; }
-.connect-details { display: flex; gap: 6px; justify-content: flex-end; padding-top: 8px; font-size: 12px; color: var(--ag-muted); }
-.connect-starter { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 4px 0; }
-.connect-starter button { flex: none; }
-.connect-starter p { user-select: text; margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--ag-muted); }
+.connect-tile { border-bottom: 1px solid var(--gray-11); }
+.connect-tile .agents-row, .connect-sheet > .agents-row { min-height: 58px; gap: 12px; }
+.connect-tile .agent-logo, .connect-sheet .agent-logo { width: 34px; height: 34px; border-radius: 10px; background: var(--gray-9); border-color: var(--gray-13); }
+.connect-tile .agent-logo :is(img,svg), .connect-sheet .agent-logo img { width: 21px; height: 21px; }
+.connect-tile strong, .connect-sheet > .agents-row strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.connect-agents strong { font-size: 14px; font-weight: 550; }
+.connect-tile small { color: var(--gray-23); font-size: 13px; }
+.connect-tile .connect-live { display: inline-flex; align-items: center; gap: 10px; color: var(--gray-28); }
+.connect-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 4px color-mix(in srgb,var(--success) 12%,transparent); }
+.connect-ok { color: var(--success); font-size: 11.5px; }
+.connect-agents button.connect-more, .connect-footer button { background: transparent; border: 0; color: var(--gray-24); }
+.connect-agents button.connect-more { width: 28px; padding: 0; letter-spacing: 2px; }
+.connect-details { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; padding: 0 0 12px; font-size: 12px; color: var(--gray-24); }
+.connect-agents .connect-add, .connect-agents .connect-universal, .connect-footer button { display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+.connect-agents .connect-add { width: 100%; height: 36px; justify-content: center; margin: 16px 0; font-size: 14px; }
+.connect-footer { display: flex; justify-content: space-between; border-top: 1px solid var(--gray-12); padding-top: 10px; margin: 0 -8px; }
+.connect-footer button:last-child { margin-left: auto; }
+.connect-agents .connect-universal { font-size: 14px; width: 100%; height: 56px; border-radius: 11px; gap: 12px; padding: 0 14px; }
+.connect-universal svg:last-child { margin-left: auto; }
+.connect-sheet header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.connect-sheet h3 { margin: 0; font-size: 18px; outline: none; }
+.connect-sheet summary { cursor: pointer; color: var(--gray-26); }
+.connect-sheet .connect-actions { margin-top: 18px; }
+.connect-field { display: flex; gap: 8px; align-items: flex-end; margin: 8px 0; font-size: 12px; }
+.connect-field label { flex: 1; min-width: 0; }
+.connect-field input { display: block; width: 100%; margin-top: 4px; }
 .connect-error { margin: 0; color: color-mix(in oklab, var(--accent) 80%, var(--white)); font-size: 12px; }
-.connect-sheet { color: var(--ag-text); width: min(430px, 90vw); padding: 20px; border-radius: 12px; background: var(--ag-panel); border: 1px solid var(--ag-border); font-size: 13px; }
+.connect-sheet { color: var(--ag-text); width: min(392px, 90vw); padding: 20px; border-radius: 16px; background: var(--color-panel); border: 1px solid var(--ag-border); font-size: 13px; }
 .connect-sheet::backdrop { background: var(--black-a73); }
-.connect-sheet > strong { font-size: 15px; }
 .connect-sheet p { margin: 12px 0; line-height: 1.5; color: var(--ag-muted); overflow-wrap: anywhere; }
 .connect-sheet pre { max-height: 180px; overflow: auto; padding: 8px; border-radius: 7px; background: var(--ag-bg); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .connect-actions { display: flex; gap: 8px; justify-content: flex-end; }
-@media (max-width: 710px) { .connect-tiles { grid-template-columns: 1fr; } }
 .agents-other .agents-state { margin: 0; }
 .home-agent-badge.idle { color: var(--success); border: 1px solid color-mix(in srgb, var(--success) 33%, transparent); }
 .nav-project-dot.agent.idle { background: var(--success); border-color: var(--success); }

@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import type { Connector } from "./agent-access";
+import { validSetup, type Connector } from "./agent-access";
 
 /**
  * Agent apps NamiCut can connect to. Only an explicit Connect (after the user confirms the exact
@@ -203,7 +203,7 @@ export async function listApps(deps: AppDeps, c: Connector): Promise<AgentApp[]>
     return {
       id, name: spec.name, installed: seen || !!binary || connected || !!problem,
       connected, available, outdated, revision, problem,
-      setupId: !problem && !outdated && typeof setupId === "string" && /^[a-f0-9-]{36}$/.test(setupId) ? setupId : undefined,
+      setupId: !problem && !outdated && validSetup(setupId) ? setupId : undefined,
       file: file.startsWith(deps.home + path.sep) ? "~" + file.slice(deps.home.length) : file,
     };
   }));
@@ -236,7 +236,7 @@ export async function connectApp(id: AgentAppId, deps: AppDeps, c: Connector, ex
     await replace(file, text, candidate);
     return;
   }
-  if (!binary) throw new Error(`${spec.name} is not installed. Use “Any other agent” instead.`);
+  if (!binary) throw new Error(`${spec.name} is not installed. Use “Connect via MCP” instead.`);
   if ((await read(file)) !== text) throw new Error(changed);
   await deps.run(binary, spec.add!(c));
   if (!matches(parse(file, await read(file)).entry, c))

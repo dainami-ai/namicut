@@ -113,12 +113,55 @@ async function checkAgentConnection(call) {
     const result = await client.callTool({ name: "editor_guide", arguments: {} });
     assert.ok(!result.isError && (await kimi()).live);
   } finally { await client.close(); }
-  if (process.env.TEST_PHASE === "reopen") {
-    await change("agentDisconnect");
-    assert.equal((await kimi()).connected, false);
-    await call("mcp", { enabled: false });
-  }
   console.log("Isolated MCP connection verified", process.env.TEST_PHASE);
+}
+
+// A client with no preset reuses the same setup across launches, without a model account.
+async function checkManualConnection(call, project) {
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+  const file = path.join(process.env.NAMI_AGENT_HOME, "manual.json");
+  const edit = process.env.TEST_PHASE === "edit";
+  if (edit) fs.writeFileSync(file, await call("agentConfig", { client: "json" }));
+  const setup = JSON.parse(fs.readFileSync(file, "utf8")).mcpServers.namicut;
+  assert.deepEqual(Object.keys(setup.env).sort(), ["ELECTRON_RUN_AS_NODE", "NAMICUT_SETUP_ID"]);
+  const manual = async () => (await call("agentApps", { all: true })).filter(a => a.manual);
+  const client = new Client({ name: "Sample assistant", version: "1" });
+  const run = async (name, args = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  try {
+    await client.connect(new StdioClientTransport({ ...setup, stderr: "ignore" }));
+    await client.listTools();
+    assert.deepEqual(await manual(), []);
+    await run("editor_open", { id: project.id });
+    const [row] = await manual();
+    assert.equal(row.name, "Sample assistant");
+    assert.ok(row.live && row.lastUsed);
+    assert.equal((await run("editor_state")).project.id, project.id);
+    if (edit) {
+      await call("pointerSet", { projectId: project.id, clipIds: [project.clips[0].id] });
+      assert.equal((await run("editor_pointer")).clips[0].id, project.clips[0].id);
+      const changed = await run("editor_edit", {
+        revision: project.revision, command: { type: "rename", name: "Manual edit" },
+      });
+      assert.equal(changed.project.name, "Manual edit");
+      const undone = await run("editor_history", { revision: changed.project.revision, direction: "undo" });
+      assert.equal(undone.undone.length, 1);
+      assert.equal((await run("editor_state")).project.name, project.name);
+    }
+  } finally { await client.close(); }
+  if (!edit) {
+    const { workspace, mcpEnabled } = await call("state");
+    const kimi = (await call("agentApps")).find(a => a.id === "kimi");
+    await call("agentDisconnect", { id: "kimi", revision: kimi.revision, workspace, enabled: mcpEnabled });
+    assert.equal((await call("agentApps")).find(a => a.id === "kimi").connected, false);
+    await call("mcp", { enabled: false });
+    assert.deepEqual(await manual(), []);
+  }
+  console.log("Manual MCP connection verified", process.env.TEST_PHASE);
 }
 
 async function exercise(win) {
@@ -149,6 +192,7 @@ async function exercise(win) {
     assert.equal((await call("history", { direction: "undo" })).project.clips.length, 1);
     ({ project } = await call("history", { direction: "redo" }));
   }
+  await checkManualConnection(call, project);
   assert.equal(project.name, "Portable edit");
   assert.ok(project.assets.some(asset => asset.kind === "video" && asset.hasAudio));
   assert.ok(project.assets.some(asset => asset.kind === "image"), "Missing default wallpaper");
