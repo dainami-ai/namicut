@@ -5,3 +5,5 @@ Agent app logos shown on NamiCut's Connect screen, from the Iconify collections:
 - kimi.svg: "Simple Icons", CC0 1.0 (simple-icons:kimi)
 The icon files are freely licensed. The names and marks belong to their owners and are shown
 only to identify the apps NamiCut connects to.
+- cursor.svg, opencode.svg, mcp.svg: Simple Icons (cursor, opencode, modelcontextprotocol), CC0 1.0, https://simpleicons.org/
+- vscode.svg, meta.svg: SVG Logos (visual-studio-code, meta-icon) by Gil Barbara, CC0 1.0, https://github.com/gilbarbara/logos
