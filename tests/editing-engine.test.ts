@@ -453,3 +453,25 @@ test("cadence aligns relative windows, penalizes extra cuts, and patch errors ex
   assert.equal(compareReference(candidate,ref).cadence?.missing,1);
   assert.throws(()=>edit(fixture(),{type:"patch",id:"a"} as Command),/value object/);
 });
+
+test("agent canvas and layout mistakes explain the nested fields and cannot consume a revision",()=>{
+  const p=fixture();
+  for(const [bad,pattern] of [
+    [{type:"canvas",width:640,height:360,fps:24},/value.*width/],
+    [{type:"layoutStyle",padding:0},/value.*padding/],
+    [{type:"layoutAdd",kind:"camera"},/layout.*start/],
+    [{type:"gradeSave",name:"Violet",params:{saturation:1.1}},/colour effect/]
+  ] as const)assert.throws(()=>edit(p,bad as unknown as Command),pattern);
+  const sized=edit(p,{type:"canvas",value:{width:640,height:360,fps:24}});
+  assert.equal(sized.canvas.width,640);
+  assert.equal(sized.revision,p.revision+1);
+});
+
+test("reference audio compares total channel power across mono, centre-panned stereo and opposing polarity",()=>{
+  const mono=new Int16Array(HZ).fill(12000);
+  const stereo=new Int16Array(HZ*2).fill(Math.round(12000/Math.SQRT2));
+  const expected=analyseRhythm(mono,0)!.rmsHighDb;
+  assert.ok(Math.abs(analyseRhythm(stereo,0,2)!.rmsHighDb-expected)<.01);
+  for(let i=0;i<stereo.length;i+=2)stereo[i]*=-1;
+  assert.ok(Math.abs(analyseRhythm(stereo,0,2)!.rmsHighDb-expected)<.01);
+});

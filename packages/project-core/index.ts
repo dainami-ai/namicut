@@ -1869,6 +1869,7 @@ export function apply(
       break;
     }
     case "layoutAdd": {
+      assert(command.layout && typeof command.layout === "object" && !Array.isArray(command.layout), "Use layoutAdd with layout containing start, duration and kind");
       const layout = {
         ...copy(command.layout),
         id: command.layout.id || uid(),
@@ -1960,6 +1961,7 @@ export function apply(
       break;
     }
     case "layoutStyle": {
+      assert(command.value && typeof command.value === "object" && !Array.isArray(command.value), "Use layoutStyle with value containing style settings such as padding");
       const value = copy(command.value);
       // Padding is a number now; `padded` (older builds, agents) is still accepted. Writing padding also
       // writes padded so older builds show roughly the right look; writing only padded clears padding.
@@ -2018,6 +2020,7 @@ export function apply(
       p.layouts = p.layouts!.filter((l) => l.id !== command.id);
       break;
     case "canvas":
+      assert(command.value && typeof command.value === "object" && !Array.isArray(command.value), "Use canvas with value containing width, height or fps");
       p.canvas = { ...p.canvas, ...command.value };
       break;
     case "layout":

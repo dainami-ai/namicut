@@ -104,19 +104,20 @@ export function analysePicture(rgb:Uint8Array,start:number,end:number,still=fals
     shots:shots.slice(0,32),moreShots:Math.max(0,shots.length-32)};
 }
 
-export function analyseRhythm(audio:Int16Array,start:number){
-  const block=HZ/100; // 10 ms transients, including attacks between picture samples
+export function analyseRhythm(audio:Int16Array,start:number,channels:1|2=1){
+  const block=channels*HZ/100; // 10 ms transients, including attacks between picture samples
   if(audio.length<block*2)return null;
   const db:number[]=[],flux:number[]=[];
-  let previous=0;
+  // Sum channel energies before comparison. Downmixing can cancel opposing
+  // channels or make a centre-panned mono source seem 3 dB quieter.
   for(let i=0;i+block<=audio.length;i+=block){
     let sum=0,high=0;
     for(let k=i;k<i+block;k++){
       const x=audio[k]/32768;
-      sum+=x*x;high+=(x-previous)**2;previous=x;
+      sum+=x*x;high+=(x-(k<channels?0:audio[k-channels]/32768))**2;
     }
-    db.push(10*Math.log10(1e-10+sum/block));
-    flux.push(Math.sqrt(sum/block)+Math.sqrt(high/block));
+    db.push(10*Math.log10(1e-10+sum*channels/block));
+    flux.push(Math.sqrt(sum*channels/block)+Math.sqrt(high*channels/block));
   }
   const times:number[]=[];
   for(let i=2;i<flux.length-1;i++){
@@ -139,7 +140,7 @@ export function analyseRhythm(audio:Int16Array,start:number){
     if(score>best){period=lag;best=score;}
   }
   const levels=db.sort((a,b)=>a-b);
-  return {rmsMedianDb:round(pct(levels,.5)),rmsHighDb:round(pct(levels,.9)),
+  return {channels,rmsMedianDb:round(pct(levels,.5)),rmsHighDb:round(pct(levels,.9)),
     onsets:times.slice(0,96).map(i=>start+i*10000),moreOnsets:Math.max(0,times.length-96),
     pulseBpm:best>=.55?Math.round(6000/period):null,repeatShare:round(best)};
 }

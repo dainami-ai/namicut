@@ -3,9 +3,9 @@ import {analysePicture,analyseRhythm} from "../../packages/project-core/referenc
 
 // Even a short reference can mean millions of pixel comparisons. Keep the
 // editor responsive and release the sample buffers when this job ends.
-const {rgb,pcm,start,end,still}=workerData;
+const {rgb,pcm,channels,start,end,still}=workerData;
 parentPort!.postMessage({
   start,end,still,
   picture:rgb?analysePicture(rgb,start,end,still):null,
-  audio:pcm?analyseRhythm(pcm,start):null
+  audio:pcm?analyseRhythm(pcm,start,channels):null
 });

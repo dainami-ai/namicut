@@ -34,6 +34,8 @@ function parameters(input: unknown, portrait=false) {
   const sliders = customParams(portrait?portraitShader:gradeShader);
   const params: Grade["params"] = {};
   for (const [key,value] of Object.entries(input)) {
+    if (key === "contrast" || key === "saturation")
+      throw Error("Use a colour effect for contrast and saturation, or save RGB curves with gradeSave");
     const slider = sliders.find(s => s.name === key);
     if (!slider || !Number.isFinite(value) || value < slider.min || value > slider.max)
       throw Error(slider ? key + " must be " + slider.min + ".." + slider.max : "Unknown grade slider: " + key);
