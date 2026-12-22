@@ -4464,6 +4464,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
         ? await ui.load(String(args.id || ""), meta())
         : await ui.createHidden(String(args.name || "Untitled video"), meta());
     agents.pin(session, view.project!.id);
+    if (method === "create") emit({ type: "projectsChanged" });
     return agentState(view, session, `Pinned to "${view.project!.name}". The user's screen did not change.`);
   }
   if (method === "exportSubmit" || method === "export")

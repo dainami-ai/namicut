@@ -1318,6 +1318,7 @@ function App() {
   useEffect(() => {
     void send("state").then(() => setLoaded(true));
     return window.nami.subscribe((e) => {
+      if (e.type === "projectsChanged") void send("projects");
       if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
       if (e.type === "beside") {

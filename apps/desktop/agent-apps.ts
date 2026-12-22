@@ -234,11 +234,14 @@ async function readSettings(id: AgentAppId, file: string) {
   return read(file);
 }
 
-function standard(entry: any) {
+function standard(id: AgentAppId, entry: any) {
   return entry && typeof entry.command === "string" && Array.isArray(entry.args)
     && entry.args.length === 3 && entry.args[1] === "--connection"
     && typeof entry.args[2] === "string" && /(^|[/\\])mcp\.cjs$/.test(entry.args[0])
-    && Object.keys(entry).every(key => ["type", "command", "args", "env"].includes(key))
+    // These CLIs add an explicit active flag. A disabled or customized server stays user-managed.
+    && Object.keys(entry).every(key => ["type", "command", "args", "env"].includes(key)
+      || (id === "antigravity" && key === "disabled" && entry.disabled === false)
+      || (id === "grok" && key === "enabled" && entry.enabled === true))
     && (!entry.type || entry.type === "stdio")
     && Object.keys(entry.env ?? {}).every(k => k === "ELECTRON_RUN_AS_NODE" || k === "NAMICUT_SETUP_ID");
 }
@@ -263,7 +266,7 @@ export async function listApps(deps: AppDeps, c: Connector): Promise<AgentApp[]>
     const available = !!binary || (!spec.add && (seen || (id === "opencode" && !!await deps.openCodeDesktop?.())));
     const connected = entry !== undefined;
     const outdated = connected && !matches(entry, c);
-    if (connected && !standard(entry)) problem = custom;
+    if (connected && !standard(id, entry)) problem = custom;
     const setupId = entry?.env?.NAMICUT_SETUP_ID;
     const revision = entryRevision(file, entry, binary);
     return {
@@ -295,7 +298,7 @@ export async function connectApp(id: AgentAppId, deps: AppDeps, c: Connector, ex
   const config = parse(id, file, text);
   const binary = await deps.which(spec.command);
   if (expected && entryRevision(file, config.entry, binary) !== expected) throw new Error(changed);
-  if (config.entry !== undefined && !standard(config.entry)) throw new Error(custom);
+  if (config.entry !== undefined && !standard(id, config.entry)) throw new Error(custom);
   if (!spec.add || config.entry !== undefined) {
     const candidate = config.replace(c);
     if (!matches(parse(id, file, candidate).entry, c)) throw new Error(custom);
@@ -316,7 +319,7 @@ export async function disconnectApp(id: AgentAppId, deps: AppDeps, expected?: st
   const config = parse(id, file, text);
   const binary = await deps.which(spec.command);
   if (expected && entryRevision(file, config.entry, binary) !== expected) throw new Error(changed);
-  if (!standard(config.entry)) throw new Error(custom);
+  if (!standard(id, config.entry)) throw new Error(custom);
   if (!spec.remove) {
     const candidate = config.replace(null);
     if (parse(id, file, candidate).entry !== undefined) throw new Error(custom);

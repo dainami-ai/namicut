@@ -273,3 +273,35 @@ test("OpenCode and Muse Code support fresh setup, repair and removal without tou
     assert.deepEqual(calls, []);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test("Antigravity and Grok can write their active defaults but disabled entries stay protected", async () => {
+  const { home, deps, calls } = await fakeMac(["agy", "grok"]);
+  try {
+    const agy = path.join(home, ".gemini", "config", "mcp_config.json");
+    const grok = path.join(home, ".grok", "config.toml");
+    await mkdir(path.dirname(agy), { recursive: true });
+    await mkdir(path.dirname(grok), { recursive: true });
+    const setup = "31743c49-585a-488b-a344-620ba06571f7";
+    const entry = { ...c, env: { ...c.env, NAMICUT_SETUP_ID: setup } };
+    for (const enabled of [true, false]) {
+      await writeFile(agy, JSON.stringify({ mcpServers: { namicut: { ...entry, disabled: !enabled } } }));
+      await writeFile(grok, [
+        "[mcp_servers.namicut]", "command = " + JSON.stringify(c.command), "args = [",
+        ...c.args.map(value => "  " + JSON.stringify(value) + ","), "]", "enabled = " + enabled,
+        "[mcp_servers.namicut.env]", 'ELECTRON_RUN_AS_NODE = "1"', 'NAMICUT_SETUP_ID = "' + setup + '"',
+      ].join("\n"));
+      const rows = await listApps(deps, c);
+      for (const id of ["antigravity", "grok"] as const) {
+        const row = rows.find(candidate => candidate.id === id)!;
+        assert.equal(row.outdated, false);
+        assert.equal(row.setupId, enabled ? setup : undefined, id);
+        assert.equal(!!row.problem, !enabled);
+        if (!enabled) {
+          await assert.rejects(connectApp(id, deps, c), /left it unchanged/);
+          await assert.rejects(disconnectApp(id, deps), /left it unchanged/);
+        }
+      }
+    }
+    assert.equal(calls.length, 0);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
