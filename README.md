@@ -48,7 +48,7 @@ NamiCut puts people and agents on one non-destructive timeline with shared undo/
 <summary>More views: Page to timeline & frame review</summary>
 <br>
 <p align="center">
-  <img src=".github/readme/page-to-timeline.webp" alt="Page script and Materials turned into an editable timeline by an AI agent" width="100%">
+  <img src=".github/readme/page-to-edit.webp" alt="Page script and Materials turned into an editable timeline by an AI agent" width="100%">
 </p>
 <p align="center">
   <img src=".github/readme/review-loop.webp" alt="Pinned frame review notes applied directly on the timeline by an AI agent" width="100%">
