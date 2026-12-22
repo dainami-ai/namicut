@@ -84,6 +84,43 @@ async function verifyRuntime(call, project, evaluate) {
   }
 }
 
+// Only the disposable Kimi profile uses a file adapter. No agent CLI or login is needed.
+async function checkAgentConnection(call) {
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+  const dir = path.join(process.env.NAMI_AGENT_HOME, ".kimi-code");
+  fs.mkdirSync(dir, { recursive: true });
+  const kimi = async () => (await call("agentApps")).find(row => row.id === "kimi");
+  const change = async (method) => {
+    const { workspace, mcpEnabled } = await call("state");
+    return call(method, { id: "kimi", revision: (await kimi()).revision, workspace, enabled: mcpEnabled });
+  };
+  if (process.env.TEST_PHASE === "edit") {
+    assert.equal((await call("state")).mcpEnabled, false);
+    await change("agentConnect");
+  }
+  assert.equal((await call("state")).mcpEnabled, true);
+  assert.equal(await call("agentCheck"), true);
+  const entry = JSON.parse(fs.readFileSync(path.join(dir, "mcp.json"), "utf8")).mcpServers.namicut;
+  const client = new Client({ name: "kimi-code", version: "test" });
+  try {
+    await client.connect(new StdioClientTransport({ ...entry, stderr: "ignore" }));
+    await client.listTools();
+    assert.equal((await kimi()).lastUsed, 0, "self-test and discovery cannot verify a client");
+    const failed = await client.callTool({ name: "editor_open", arguments: { id: "missing" } });
+    assert.ok(failed.isError);
+    assert.equal((await kimi()).lastUsed, 0);
+    const result = await client.callTool({ name: "editor_guide", arguments: {} });
+    assert.ok(!result.isError && (await kimi()).live);
+  } finally { await client.close(); }
+  if (process.env.TEST_PHASE === "reopen") {
+    await change("agentDisconnect");
+    assert.equal((await kimi()).connected, false);
+    await call("mcp", { enabled: false });
+  }
+  console.log("Isolated MCP connection verified", process.env.TEST_PHASE);
+}
+
 async function exercise(win) {
   const evaluate = code => win.webContents.executeJavaScript(code);
   const call = (name, args = {}) => evaluate(`window.nami.call(${JSON.stringify(name)}, ${JSON.stringify(args)})`);
@@ -96,6 +133,7 @@ async function exercise(win) {
   };
   await waitFor('document.querySelector("#root button")');
   const phase = process.env.TEST_PHASE;
+  await checkAgentConnection(call);
   let { project } = await call("state");
   if (phase === "edit") {
     if (process.platform !== "darwin") {
@@ -154,6 +192,7 @@ async function exercise(win) {
 if (!process.versions.electron) run();
 else {
   const { app } = require("electron");
+  app.setAppPath(path.resolve(__dirname, ".."));
   const fail = error => { console.error(error); app.exit(1); };
   process.on("unhandledRejection", fail);
   app.once("browser-window-created", (_, win) => {

@@ -118,14 +118,32 @@ Layouts affect the selected timeline section (see "Layouts" below). Seven entran
 
 ## Agent connection
 
-Open Agents → Manage (or Settings → Agent connections). Turn on agent access, then click Connect on
-Claude Code, Codex, Antigravity, Grok or Kimi. NamiCut lists only apps it finds on this Mac. Connect
-shows exactly what it will add and asks first; it then uses the app's own `mcp add` command
-(`claude`, `codex`, `agy`, `grok`) or, for Kimi, adds one entry to `~/.kimi-code/mcp.json`
-(keeping a `.before-namicut` backup). Nothing else in the app's settings changes. Restart the agent
-app once afterwards. Disconnect removes only that entry. "Any other agent" copies an MCP block to
-paste yourself. Keep NamiCut open. Hosted chat clients cannot use this local connection yet.
-NamiCut changes an agent app's settings only after you click Connect or Disconnect and confirm. The connector runs inside the NamiCut binary in Node mode
+Open Agents → Manage or Settings → Agent connections. Choose Connect for Claude Code,
+Codex, Antigravity, Grok or Kimi. Review the target settings file and workspace before
+confirming. This can also turn on shared access for all previously configured clients.
+All connected agents can read and edit videos in the chosen workspace. Their hosts may
+send returned text or pictures to an AI provider. NamiCut does not ask for their login.
+Keep NamiCut open. Hosted chat clients cannot use this local connection yet.
+
+- Start a new chat and try the suggested prompt. If tools are missing, restart the agent.
+  Test connector runs the bundled stdio connector and reads the editor guide without
+  opening a video. It only checks local reachability.
+- Verified means a successful tool response for that setup and reported client during
+  this run. Active indicates a recently used session still open. Labels are diagnostic,
+  never authorization. Restarting NamiCut clears activity and preserves setup.
+- Older unlabelled setups keep working. Repair can add a fresh correlation ID or fix
+  a moved app. Confirm before changing any entry. Unsupported custom entries need
+  manual review. Disconnect removes setup. Existing sessions may continue until
+  closed. Turn off Agent access to stop all clients.
+- New installs use the host's own MCP command except Kimi, which uses a guarded
+  file replacement. Repair stages a supported entry before replacing it. NamiCut no
+  longer makes a persistent backup of Kimi's other MCP credentials. Old backups are
+  untouched. Codex and Claude profile overrides apply when present in the desktop
+  environment. Verify the file shown if your host uses multiple profiles.
+- Any other agent provides manual MCP JSON and CLI setup. Manual connections do
+  not have per-installation verification badges.
+
+The connector runs inside the NamiCut binary in Node mode
 (`ELECTRON_RUN_AS_NODE=1`), so agents need no separate Node install; older `node … mcp.cjs`
 setups keep working. A private connection file contains the random loopback token. Never share it.
 Access you turn on is remembered for that workspace: each launch starts a fresh bridge with a new

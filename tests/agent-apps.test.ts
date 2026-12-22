@@ -49,7 +49,7 @@ test("NamiCut lists the five agent apps and only offers Connect for installed on
       ["Grok", false, false],
       ["Kimi", true, false],
     ]);
-    assert.match(apps[0].change, /Add NamiCut to Claude Code's user tool list .*Nothing else changes/);
+    assert.equal(apps[0].file, "~" + path.sep + ".claude.json");
   } finally {
     await rm(home, { recursive: true, force: true });
   }
@@ -86,7 +86,7 @@ test("Connect uses each app's own command with the no-Node connector, and Discon
   }
 });
 
-test("Kimi's settings file gains one entry, keeps everything else and gets a backup", async () => {
+test("Kimi's settings file gains one entry, keeps everything else without duplicating other credentials", async () => {
   const { home, deps } = await fakeMac([]);
   try {
     const file = path.join(home, ".kimi-code", "mcp.json");
@@ -98,7 +98,7 @@ test("Kimi's settings file gains one entry, keeps everything else and gets a bac
     assert.deepEqual(after.mcpServers.github, original.mcpServers.github);
     assert.deepEqual(after.mcpServers.namicut, c);
     assert.equal(after.theme, "dark");
-    assert.deepEqual(JSON.parse(await readFile(file + ".before-namicut", "utf8")), original);
+    await assert.rejects(readFile(file + ".before-namicut"), { code: "ENOENT" });
     assert.equal((await listApps(deps, c)).find((a) => a.id === "kimi")!.connected, true);
     await disconnectApp("kimi", deps);
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), original);
@@ -108,4 +108,58 @@ test("Kimi's settings file gains one entry, keeps everything else and gets a bac
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test("repair compares actual arguments and environment, checks the reviewed entry, and keeps unrelated settings", async () => {
+  const { home, deps, calls } = await fakeMac(["codex"]);
+  try {
+    deps.codexHome = path.join(home, "second profile");
+    const file = path.join(deps.codexHome, "config.toml");
+    await mkdir(deps.codexHome);
+    const unrelated = '[mcp_servers.other]\ncommand = "a"\n';
+    const settings = '[mcp_servers.namicut]\ncommand = ' + JSON.stringify(c.command)
+      + '\nargs = [\n' + c.args.map(v => JSON.stringify(v) + ",").join("\n")
+      + '\n]\n[mcp_servers.namicut.env]\nELECTRON_RUN_AS_NODE = "0"\n';
+    await writeFile(file, settings + unrelated);
+    const row = (await listApps(deps, c))[1];
+    assert.equal(row.outdated, true);
+    assert.equal(row.available, true);
+    const next = { ...c, env: { ...c.env, NAMICUT_SETUP_ID: "31743c49-585a-488b-a344-620ba06571f7" } };
+    const changed = settings.replace("NamiCut.app", "Moved.app");
+    await writeFile(file, changed);
+    await assert.rejects(connectApp("codex", deps, next, row.revision), /changed/);
+    assert.equal(await readFile(file, "utf8"), changed);
+    await writeFile(file, settings + unrelated.replace('"a"', '"b"'));
+    await connectApp("codex", deps, next, row.revision);
+    assert.match(await readFile(file, "utf8"), /other\]\ncommand = "b"/);
+    assert.equal(calls.length, 0, "repair never removes a working setup before replacement");
+    const refreshed = (await listApps(deps, c))[1];
+    assert.equal(refreshed.outdated, false);
+    assert.equal(refreshed.setupId, next.env.NAMICUT_SETUP_ID);
+    await assert.rejects(disconnectApp("codex", deps, row.revision), /changed/);
+    assert.equal((await listApps(deps, c))[1].connected, true);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("a missing command, an unreadable profile and a custom setup stay distinct", async () => {
+  const { home, deps, calls } = await fakeMac([]);
+  try {
+    deps.claudeDir = path.join(home, "custom");
+    await mkdir(deps.claudeDir);
+    const file = path.join(deps.claudeDir, ".claude.json");
+    await writeFile(file, "{}");
+    const row = (await listApps(deps, c))[0];
+    assert.ok(row.installed && !row.connected && !row.available);
+    await writeFile(file, "{");
+    assert.ok((await listApps(deps, c))[0].problem);
+    const text = JSON.stringify({ mcpServers: { namicut: { command: "private-wrapper", args: ["private-argument"] } } });
+    await writeFile(file, text);
+    const app = (await listApps(deps, c))[0];
+    assert.ok(app.problem);
+    assert.doesNotMatch(JSON.stringify(app), /private-argument/);
+    await assert.rejects(connectApp("claude", deps, c), /unchanged/);
+    await assert.rejects(disconnectApp("claude", deps), /unchanged/);
+    assert.equal(await readFile(file, "utf8"), text);
+    assert.equal(calls.length, 0);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });

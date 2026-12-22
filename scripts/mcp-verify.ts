@@ -1,5 +1,5 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StdioClientTransport, type StdioServerParameters } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { promises as fs } from "node:fs";
 export async function verifyMcp(
   script: string,
@@ -79,4 +79,18 @@ export async function verifyMcp(
   } finally {
     await client.close();
   }
+}
+
+/** Settings diagnostic. Exercise the installed stdio path without opening a project. */
+export async function checkConnector(connector: StdioServerParameters) {
+  const client = new Client({ name: "namicut-self-check", version: "1" });
+  const transport = new StdioClientTransport({ ...connector, stderr: "ignore" });
+  const timeout = 8000;
+  try {
+    await client.connect(transport, { timeout });
+    const response = await client.callTool({ name: "editor_guide", arguments: {} }, undefined, { timeout });
+    const part = Array.isArray(response.content) && response.content[0];
+    return !response.isError && part?.type === "text" && !!JSON.parse(part.text).guide;
+  } catch { return false; }
+  finally { await client.close(); }
 }

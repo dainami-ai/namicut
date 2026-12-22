@@ -53,13 +53,9 @@ export type BesideState = {
   ask: { host: string; client: string; video: string } | null;
 };
 export type BesideNoticeEvent = { text: string; undo?: boolean; backSessionId?: string; backLabel?: string };
-type AgentApp = {
-  id: string;
-  name: string;
-  installed: boolean;
-  connected: boolean;
-  outdated: boolean;
-  change: string;
+type AgentApp = Omit<import("../agent-apps").AgentApp, "setupId"> & {
+  tracked: boolean;
+  live: boolean;
   lastUsed: number;
 };
 type Send = (method: string, args?: any) => Promise<any>;
@@ -395,144 +391,169 @@ export function ConnectAgents({
   send: Send;
 }) {
   const [apps, setApps] = useState<AgentApp[]>([]);
-  const [confirm, setConfirm] = useState<AgentApp | null>(null);
-  const [menu, setMenu] = useState("");
-  const [restart, setRestart] = useState<Record<string, boolean>>({});
+  type Action = "Connect" | "Repair" | "Disconnect" | "Enable access" | "Show setup";
+  const [pending, setPending] = useState<{action: Action; app?: AgentApp}>();
   const [other, setOther] = useState("");
   const [cli, setCli] = useState("");
   const [error, setError] = useState("");
-  const [working, setWorking] = useState("");
-  const refresh = () => send("agentApps").then((v) => v && setApps(v));
+  const [working, setWorking] = useState(false);
+  const [check, setCheck] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [details, setDetails] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const label = workspace?.split(/[/\\]/).pop() || workspace;
+  const starter = "Use NamiCut to tell me which video is open and what I selected. Don’t change anything.";
+  const configured = apps.filter(a => a.connected && a.id !== pending?.app?.id).map(a => a.name);
+  const resuming = !enabled && pending?.action !== "Disconnect";
   useEffect(() => {
+    let disposed = false, request = 0;
+    const refresh = async () => {
+      const id = ++request;
+      const rows = await window.nami.call("agentApps", {}).catch(() => null);
+      if (!disposed && id === request && rows) setApps(rows);
+    };
     void refresh();
-  }, [enabled]);
-  async function change(id: string, method: "agentConnect" | "agentDisconnect") {
-    setWorking(id);
+    let update: ReturnType<typeof setTimeout> | undefined;
+    const off = window.nami.subscribe(e => {
+      if (e.type === "agentConnection" && !update)
+        update = setTimeout(() => { update = undefined; void refresh(); }, 120);
+    });
+    window.addEventListener("focus", refresh);
+    const timer = setInterval(refresh, 30000);
+    return () => { disposed = true; clearTimeout(update); off(); window.removeEventListener("focus", refresh); clearInterval(timer); };
+  }, [enabled, workspace]);
+  useEffect(() => { setCheck(""); setCopied(false); }, [enabled, workspace]);
+  useLayoutEffect(() => { if (pending || other) dialog.current?.showModal(); }, [pending, other]);
+
+  async function run(task: () => Promise<void>) {
+    setWorking(true);
     setError("");
-    try {
-      const next = await send(method, { id });
-      if (next) setApps(next);
-      setRestart((r) => ({ ...r, [id]: method === "agentConnect" }));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    try { await task(); }
+    catch (e) {
+      setCheck("");
+      setError(String(e).replace(/^.*?Error invoking remote method 'nami:call': Error: /, ""));
     } finally {
-      setWorking("");
-      setConfirm(null);
-      setMenu("");
+      setPending(undefined);
+      setWorking(false);
+      const rows = await window.nami.call("agentApps", {}).catch(() => null);
+      if (rows) setApps(rows);
     }
   }
+  function change() {
+    if (!pending) return;
+    const { action, app } = pending;
+    void run(async () => {
+      if (app) {
+        await send(action === "Disconnect" ? "agentDisconnect" : "agentConnect",
+          { id: app.id, revision: app.revision, workspace, enabled });
+        setDetails("");
+      } else {
+        if (!enabled) await send("mcp", { enabled: true, workspace });
+        if (action === "Show setup") {
+          setCli(await send("agentConfig", { client: "cli" }));
+          setOther(await send("agentConfig", { client: "json" }));
+        }
+      }
+    });
+  }
+  const close = () => { setPending(undefined); setOther(""); };
+  const ask = (action: Action, app?: AgentApp) => { setError(""); setPending({ action, app }); };
   return (
     <div className="connect-agents">
-      <p className="connect-lead">NamiCut found these agent apps on your Mac. Click Connect, and they can edit your videos.</p>
       <div className="connect-access">
         <div>
           <strong>Agent access is {enabled ? "on" : "off"}</strong>
-          <small>{enabled ? "It stays on when you quit and reopen NamiCut." : workspace ? "No agent can reach your videos." : "Choose a workspace first."}</small>
+          <small title={workspace}>{workspace ? label : "Choose a workspace first"}</small>
         </div>
-        <button
-          className={`connect-toggle ${enabled ? "on" : ""}`}
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Agent access"
-          disabled={!workspace}
-          onClick={() => send("mcp", { enabled: !enabled })}
-        />
+        {enabled && <button disabled={working} onClick={() => void run(async () => {
+          setCheck("Testing…");
+          setCheck(await send("agentCheck") ? "Editor reachable" : "Test failed. Restart NamiCut and try again.");
+        })}>Test connector</button>}
+        <button className={`connect-toggle ${enabled ? "on" : ""}`} role="switch" aria-checked={enabled}
+          aria-label="Agent access" disabled={!workspace || working || !apps.length}
+          onClick={() => enabled ? void run(async () => { await send("mcp", { enabled: false, workspace }); }) : ask("Enable access")} />
       </div>
-      <div className={`connect-tiles ${enabled ? "" : "disabled"}`}>
-        {apps.map((a) => (
-          <div className={`connect-tile ${a.installed ? "" : "missing"}`} key={a.id}>
+      {check && <div role="status" className="connect-foot">{check}</div>}
+      <div className="connect-tiles">
+        {apps.map(a => {
+          const repair = a.connected && (a.outdated || !a.tracked);
+          const status = a.problem ? "Check settings" : !a.installed ? "Not detected" :
+            a.outdated ? "Needs repair" : a.connected && !enabled ? "Configured · Access off" :
+            a.lastUsed ? `Verified · ${a.live ? "Active · " : ""}${ago(a.lastUsed)}` :
+            a.connected ? a.tracked ? "Waiting for first use" : "Configured · Unverified" :
+            a.available ? "Detected" : "Command unavailable";
+          return <div className="connect-tile" key={a.id} data-agent={a.id}>
             <div className="agents-row">
               <AgentLogo name={a.name} size="large" />
-              <strong>{a.name}</strong>
+              <div className="connect-name">
+                <strong>{a.name}</strong>
+                <small className={enabled && a.lastUsed ? "connect-ok" : ""}>{status}</small>
+              </div>
+              {!a.problem && a.available && (!a.connected || repair) &&
+                <button disabled={working || !workspace} onClick={() => ask(a.connected ? "Repair" : "Connect", a)}>
+                  {a.connected ? "Repair" : "Connect"}
+                </button>}
+              {(a.connected || a.problem || (a.installed && !a.available)) &&
+                <button className="connect-more" aria-label={`Options for ${a.name}`} aria-expanded={details === a.id}
+                  onClick={() => setDetails(details === a.id ? "" : a.id)}>⋯</button>}
             </div>
-            {a.connected && !a.outdated ? (
-              <>
-                <div className="agents-row">
-                  <span className="connect-ok">✓ Connected</span>
-                  {!restart[a.id] && a.lastUsed > 0 && <small>Used {ago(a.lastUsed)}</small>}
-                  <span className="agents-space" />
-                  <button className="connect-more" aria-label={`Options for ${a.name}`} onClick={() => setMenu(menu === a.id ? "" : a.id)}>⋯</button>
-                </div>
-                {restart[a.id] && <div className="connect-restart">Restart {a.name} once to start using NamiCut.</div>}
-                {menu === a.id && (
-                  <div className="connect-menu">
-                    <button disabled={!!working} onClick={() => change(a.id, "agentDisconnect")}>Disconnect</button>
-                  </div>
-                )}
-              </>
-            ) : a.installed ? (
-              <button className="primary" disabled={!enabled || !!working} onClick={() => setConfirm(a)}>
-                {working === a.id ? "Connecting…" : a.outdated ? "Reconnect" : "Connect"}
-              </button>
-            ) : (
-              <small className="connect-missing">Not on this Mac</small>
-            )}
-          </div>
-        ))}
+            {details === a.id && <div className="connect-details">
+              {a.problem || (!a.available ? "Command unavailable. Check your agent’s settings or use Any other agent." :
+                <><button disabled={working} onClick={() => ask("Disconnect", a)}>Disconnect</button>
+                {!repair && <button disabled={working} onClick={() => ask("Repair", a)}>Repair</button>}</>)}
+            </div>}
+          </div>;
+        })}
         <div className="connect-tile other">
           <div className="agents-row">
             <AgentLogo size="large" />
-            <strong>Any other agent</strong>
+            <div className="connect-name"><strong>Any other agent</strong><small>MCP or command line</small></div>
+            <button disabled={working || !workspace || !apps.length} onClick={() => ask("Show setup")}>Set up</button>
           </div>
-          <button
-            disabled={!enabled}
-            onClick={async () => {
-              setCli((await send("agentConfig", { client: "cli" })) || "");
-              setOther(await send("agentConfig", { client: "json" }));
-            }}
-          >
-            Copy setup
-          </button>
         </div>
       </div>
+      {enabled && <div className="connect-starter">
+        <div><strong>Try this in a new chat</strong><p>{starter}</p></div>
+        <button onClick={async () => {
+          try { await navigator.clipboard.writeText(starter); setCopied(true); }
+          catch { setError("Copy the prompt above and paste it into your agent."); }
+        }}>{copied ? "Copied" : "Copy prompt"}</button>
+      </div>}
       {error && <p className="connect-error" role="alert">{error}</p>}
+      <p className="connect-foot">{enabled
+        ? "Access resumes when NamiCut reopens. Restart your agent if it can’t find NamiCut."
+        : "Connect an agent to turn on access for this workspace."}</p>
       <BesideSettings send={send} />
-      <p className="connect-foot">
-        Agents can only reach videos in <strong>{workspace ? workspace.split("/").at(-1) : "your workspace"}</strong>. NamiCut must be open while they work.
-      </p>
-      {confirm && (
-        <div className="connect-sheet" role="dialog" aria-modal="true" aria-label={`Connect ${confirm.name}?`}>
-          <div>
-            <div className="agents-row">
-              <AgentLogo name={confirm.name} size="large" />
-              <strong>Connect {confirm.name}?</strong>
-            </div>
-            <p>{confirm.change}</p>
-            <div className="connect-actions">
-              <button onClick={() => setConfirm(null)}>Cancel</button>
-              <button className="primary" disabled={!!working} onClick={() => change(confirm.id, "agentConnect")}>
-                {working ? "Connecting…" : "Connect"}
-              </button>
-            </div>
+      {(pending || other) && <dialog ref={dialog} className="connect-sheet" aria-labelledby="connect-question"
+        onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); if (!working) close(); }}>
+        {pending ? <>
+          <strong id="connect-question">{pending.action}{pending.app ? " " + pending.app.name : ""}?</strong>
+          {pending.app && <p>{pending.action === "Disconnect"
+            ? "Remove the namicut entry from " + pending.app.file + ". Running sessions can still use NamiCut. Turn off agent access to stop all sessions."
+            : (pending.app.connected ? "Replace" : "Add") + " the namicut entry in " + pending.app.file + "."}</p>}
+          {pending.action !== "Disconnect" && <>
+            <p>{resuming ? "Enable shared access to" : "Allow access to"} <strong title={workspace}>{label}</strong>.
+              {resuming && (configured.length ? " " + configured.join(", ") + " and other configured clients can reconnect." : " Other configured clients can reconnect too.")}</p>
+            <p>Agents can read and edit all videos in this workspace and may send text or images to their AI provider.</p>
+          </>}
+          <div className="connect-actions">
+            <button disabled={working} onClick={close}>Cancel</button>
+            <button className="primary" disabled={working} onClick={change}>{working ? "Working…" : pending.action}</button>
           </div>
-        </div>
-      )}
-      {other && (
-        <div className="connect-sheet" role="dialog" aria-modal="true" aria-label="Connect any other agent">
-          <div>
-            <strong>Connect any other agent</strong>
-            <p>Paste this into your agent's MCP settings. Then restart the agent.</p>
-            <pre>{other}</pre>
-            {cli && (
-              <p>
-                No MCP in your agent? Tell it to run <code>{cli} guide</code> and follow it.
-              </p>
-            )}
-            <div className="connect-actions">
-              <button onClick={() => setOther("")}>Close</button>
-              <button
-                className="primary"
-                onClick={async () => {
-                  await send("agentConfig", { client: "json", copy: true });
-                  setOther("");
-                }}
-              >
-                Copy and close
-              </button>
-            </div>
+        </> : <>
+          <strong id="connect-question">Connect any other agent</strong>
+          <p>Paste this into your agent’s MCP settings. Then restart the agent.</p>
+          <pre>{other}</pre>
+          {cli && <p>For a command-line agent, run <code>{cli} guide</code>.</p>}
+          <div className="connect-actions">
+            <button onClick={close}>Close</button>
+            <button className="primary" onClick={() => void run(async () => {
+              close();
+              await send("agentConfig", { client: "json", copy: true });
+            })}>Copy setup</button>
           </div>
-        </div>
-      )}
+        </>}
+      </dialog>}
     </div>
   );
 }

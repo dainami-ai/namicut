@@ -1,4 +1,5 @@
 // Also included by the full suite. Keep these tests independent of native helpers and media tools.
+import "./agent-apps.test";
 import "./editor-layout.test";
 import "./review-state.test";
 import "./timeline-view.test";
@@ -29,6 +30,7 @@ import "./timeline-look.test";
 import "./effects.test";
 import "./looks.test";
 
+import { ConnectionActivity } from "../apps/desktop/agent-access";
 import test from "node:test";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
@@ -94,3 +96,25 @@ test("failed Windows tool replacement restores the previous tools and allows a r
   }
 });
 import "./cutout.test";
+
+test("agent verification needs a successful call tied to this setup, client and workspace", () => {
+  const activity = new ConnectionActivity();
+  const setup = "31743c49-585a-488b-a344-620ba06571f7";
+  const idle = { lastUsed: 0, live: false };
+  const live = () => true;
+  assert.equal(activity.record("", "unknown", "Kimi"), false);
+  assert.deepEqual(activity.status(setup, "Kimi", live), idle);
+  activity.record(setup, "a", "Kimi");
+  activity.record(setup, "b", "Kimi");
+  activity.record(setup, "other", "Unknown client");
+  assert.deepEqual(activity.status(setup, "Codex", live), idle);
+  assert.deepEqual(activity.status("replaced", "Kimi", live), idle);
+  activity.release("a");
+  assert.ok(activity.status(setup, "Kimi", live).live);
+  assert.equal(activity.status(setup, "Kimi", () => false).live, false);
+  activity.release("b");
+  const last = activity.status(setup, "Kimi", live);
+  assert.ok(!last.live && last.lastUsed > 0);
+  activity.clear();
+  assert.deepEqual(activity.status(setup, "Kimi", live), idle);
+});

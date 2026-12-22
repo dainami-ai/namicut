@@ -72,3 +72,29 @@ export function setupText(client: string, c: Connector) {
       .join(" ")} -- ${[c.command, ...c.args].map(quote).join(" ")}`;
   return JSON.stringify({ mcpServers: { namicut: c } }, null, 2);
 }
+
+// A setup label correlates a successful response with an installation. It is
+// deliberately not a credential. Only the bridge authorizes access.
+export class ConnectionActivity {
+  private successes = new Map<string, number>();
+  private sessions = new Map<string, string>();
+
+  record(setup: string, session: string, client: string) {
+    if (!/^[a-f0-9-]{36}$/.test(setup)) return false;
+    const key = setup + client;
+    this.successes.set(key, Date.now());
+    this.sessions.set(session, key);
+    return true;
+  }
+
+  release(session: string) { return this.sessions.delete(session); }
+  clear() { this.successes.clear(); this.sessions.clear(); }
+
+  status(setup: string | undefined, name: string, active: (id: string) => boolean) {
+    const key = setup && setup + name;
+    const lastUsed = key && this.successes.get(key);
+    if (!lastUsed) return { lastUsed: 0, live: false };
+    const live = [...this.sessions].some(([id, label]) => key === label && active(id));
+    return { lastUsed, live };
+  }
+}
