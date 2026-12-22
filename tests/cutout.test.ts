@@ -1,5 +1,9 @@
 // Make cut-out: frame plan, file names and the per-source cache (portable: no model, no media tools).
 import test from "node:test";
+import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { runCutoutPipes, withCutoutSession, writeCutoutFile } from "../apps/desktop/cutout-job";
 import assert from "node:assert/strict";
 import { cachedCutout, cutoutName, cutoutPath, CUTOUT_ENCODE, framePlan, sourceKey, workingSize } from "../packages/project-core/cutout";
 import { createProject, ticks } from "../packages/project-core/index";
@@ -40,4 +44,57 @@ test("cut-out: same source twice returns the cached cut-out; a changed source ma
   assert.notEqual(cutoutPath(cam, changed), cutoutPath(cam, key));
   assert.equal(cachedCutout(p, cam, changed), undefined);
   assert.match(cutoutPath(cam, key), /^media\/cut-outs\/[0-9a-f]{12}\/Studio take · cut-out\.webm$/);
+});
+
+test("cut-out: drain pending inference before releasing the session, including on failure", async () => {
+  const events: string[] = [];
+  const session = { async release() { events.push("release"); } };
+  await assert.rejects(withCutoutSession(session, async pending => {
+    pending.push(new Promise(resolve => setImmediate(() => {
+      events.push("frame");
+      resolve(Buffer.alloc(1));
+    })));
+    throw new Error("encoding failed");
+  }), /encoding failed/);
+  assert.deepEqual(events, ["frame", "release"]);
+  const retry = await withCutoutSession(session, async () => "ready");
+  assert.equal(retry, "ready");
+  assert.deepEqual(events, ["frame", "release", "release"]);
+  await assert.rejects(withCutoutSession({ async release() { throw new Error("release failed"); } },
+    async () => "ready"), /release failed/);
+});
+
+test("cut-out: a failed download or render leaves no partials and never removes another file", async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), "cutout-test-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  for (const name of ["model.onnx", "person.webm"]) {
+    const output = path.join(root, name);
+    await fs.writeFile(output, "previous");
+    await writeCutoutFile(output, async other => {
+      await fs.writeFile(other, "retry");
+      await assert.rejects(writeCutoutFile(output, async part => {
+        assert.notEqual(part, other);
+        await fs.writeFile(part, "incomplete");
+        throw new Error("interrupted");
+      }), /interrupted/);
+      assert.equal(await fs.readFile(output, "utf8"), "previous");
+      assert.equal(await fs.readFile(other, "utf8"), "retry");
+    });
+    assert.equal(await fs.readFile(output, "utf8"), "retry");
+  }
+  const blocked = path.join(root, "blocked.webm");
+  await fs.mkdir(blocked);
+  await assert.rejects(writeCutoutFile(blocked, part => fs.writeFile(part, "frame")));
+  await assert.rejects(writeCutoutFile(path.join(root, "empty.webm"), async () => {}), /Empty/);
+  assert.deepEqual((await fs.readdir(root)).sort(), ["blocked.webm", "model.onnx", "person.webm"]);
+});
+
+test("cut-out: a missing executable or early encoder exit stops both pipes", { timeout: 10000 }, async () => {
+  const decode = ["-e", "process.stdout.write('frame'); process.stdin.resume(); setTimeout(() => {}, 20000)"];
+  const encode = ["-e", "process.stderr.write('encoder failed'); process.exitCode = 1"];
+  await assert.rejects(runCutoutPipes(path.join(tmpdir(), "nonexistent-cutout-ffmpeg"), [], [], async () => {}),
+    /ENOENT/);
+  await assert.rejects(runCutoutPipes(process.execPath, decode, encode, async (input, write) => {
+    for await (const _frame of input) await write(Buffer.alloc(1024 * 1024));
+  }), /encoder|EPIPE|broken pipe|ECONNRESET/i);
 });
