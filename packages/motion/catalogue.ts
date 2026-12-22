@@ -242,7 +242,7 @@ function taskMatcher(search: string) {
     .map(tokens => " " + tokens.join(" ") + " ");
   return (label: string) => {
     const phrase = words(label).join(" ");
-    if (!phrase || phrase === "skill") return false;
+    if (!phrase || phrase === "skill" || phrase === "style") return false;
     return requests.some(request => request.includes(" " + phrase + " ") ||
       (/[a-z]{4}$/.test(phrase) && !phrase.endsWith("s") && request.includes(" " + phrase + "s ")));
   };

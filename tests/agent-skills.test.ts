@@ -170,9 +170,10 @@ test("task searches suggest scoped skills without changing the project or resolv
   for (const query of ["remove repeated words", "trim long pauses", "Cut silences. Keep the intro.", "fix my false starts"]) {
     assert.deepEqual((await find(query)).items.map(i => i.name), ["First Cut"]);
   }
-  for (const query of ["don't cut pauses", "no music please", "leave the pauses alone", "check the newsletter", "zooming slowly"]) {
+  for (const query of ["don't cut pauses", "no music please", "leave the pauses alone", "check the newsletter", "zooming slowly", "use the selected style. No upgrade."]) {
     assert.equal((await find(query)).total, 0);
   }
+  assert.deepEqual((await find("please save my style")).items.map(i => i.name), ["Pack author"]);
   assert.equal((await find("remove pauses", { kind: "graphic" })).total, 0);
   assert.equal((await find("remove pauses", { styleId: "other" })).total, 0);
   assert.equal((await find("remove pauses", { collectionId: "other" })).total, 0);
