@@ -4,7 +4,7 @@ import "./agents.css";
 import type { SetupHint } from "../agent-setup";
 import type { AgentHost } from "../agent-directory";
 import type { Connector } from "../agent-access";
-import { manualSetup } from "../agent-formats";
+import { manualSetup, setupReference } from "../agent-formats";
 
 /** One agent session as reported by the app. */
 export type AgentRow = {
@@ -496,6 +496,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   const target = sheet && "app" in sheet ? sheet.app : undefined;
   const configured = managed.filter(a => a.connected && a.id !== target?.id).map(a => a.name);
   const action = sheet?.action;
+  const reference = (slot: string) => setupReference(slot, permissions ?? []);
   const permission = sheet && "permission" in sheet ? sheet.permission : undefined;
   const choose = (row: Permission) => void run(async () => {
     const available = await window.nami.call("agentPermissions", { action: "projects", workspace });
@@ -624,7 +625,8 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
       {permissions?.length === 0 && enabled && <p className="connect-foot">Ask an agent to list your projects, then approve it here.</p>}
       {permissions?.filter(p => !visible.some(a => assigned(a)?.id === p.id)).map(p =>
         <div className="connect-tile" key={p.id}><div className="agents-row">
-          <AgentLogo name={p.name} native={nativeIcon(p.name)}/><strong>{p.name}</strong>
+          <AgentLogo name={p.name} native={nativeIcon(p.name)}/><strong>{p.name}
+            {reference(p.slot) && <span className="permission-id">{reference(p.slot)}</span>}</strong>
           {p.live && <small data-status="Connected">Connected</small>}
           <button className="permission-role" disabled={working || !enabled} onClick={() => choose(p)}>
             {p.role === "editor" ? "Editor" : p.role ? "Viewer" : "Review access"}</button>
@@ -715,6 +717,8 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               {host ? <AgentLogo name={host.name} native={host.icon}/> : <img src="./agents/mcp.svg" alt="" />}
             </div>}
           <h3 tabIndex={-1} id="connect-question">{permission && <AgentLogo name={permission.name} native={nativeIcon(permission.name)}/>}{title}</h3>
+          {permission && reference(permission.slot) && <span className="permission-id">Setup {reference(permission.slot)}</span>}
+          {restricted && config?.env.NAMICUT_SETUP_ID && <span className="permission-id">Setup {reference(config.env.NAMICUT_SETUP_ID)}</span>}
         </div>
           <button className="connect-more" aria-label="Close" disabled={working} onClick={close}>{mark("close")}</button></header>
         {action === "Limit agent access" ? <>

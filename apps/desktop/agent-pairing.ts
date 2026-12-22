@@ -16,16 +16,21 @@ function validScope(projects: unknown): projects is Approval["projects"] {
     projects.every(p => typeof p === "string" && p.trim()));
 }
 
-// Existence of the workspace file is the migration marker. Only ENOENT means
-// shared. Corrupt data must never reactivate the legacy bridge.
-function file(connection: string, workspace: string) {
+// Commit the mode independently, before writing any grant. Losing or replacing
+// the approvals directory must never restore the old shared bridge.
+function file(connection: string, workspace: string, marker = false) {
   const key = createHash("sha256").update(workspace).digest("hex");
-  return path.join(path.dirname(connection), "agent-permissions", key + ".json");
+  return path.join(path.dirname(connection), marker ? "agent-modes" : "agent-permissions", key + ".json");
 }
 export async function approvals(connection: string, workspace: string): Promise<Approval[] | null> {
   let raw;
   try { raw = await fs.readFile(file(connection, workspace), "utf8"); }
-  catch (e: any) { if (e.code === "ENOENT") return null; throw e; }
+  catch (e: any) {
+    if (e.code !== "ENOENT") throw e;
+    try { await fs.lstat(file(connection, workspace, true)); }
+    catch (error: any) { if (error.code === "ENOENT") return null; throw error; }
+    return [];
+  }
   const data = JSON.parse(raw);
   if (data?.version !== 1 || !Array.isArray(data.rows) ||
       data.rows.some((r: Approval) => !r || !validSlot(r.slot) || !validSlot(r.id) ||
@@ -35,6 +40,7 @@ export async function approvals(connection: string, workspace: string): Promise<
 }
 export async function migrate(connection: string, workspace: string) {
   if (!workspace || await approvals(connection, workspace) !== null) throw invalid();
+  await atomic(file(connection, workspace, true), { restricted: true });
   await atomic(file(connection, workspace), { version: 1, rows: [] });
 }
 

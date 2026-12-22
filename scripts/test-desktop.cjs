@@ -20,10 +20,6 @@ function run() {
   const workspace = path.join(root, "Test workspace");
   fs.mkdirSync(workspace);
   fs.mkdirSync(profile, { recursive: true });
-  // Exercise compatibility with a previously configured workspace, then migrate it.
-  fs.writeFileSync(path.join(profile, "agent-access.json"), JSON.stringify({
-    schemaVersion: 1, enabled: false, workspace: fs.realpathSync(workspace), changedAt: new Date().toISOString()
-  }));
   const source = path.join(root, "test clip.mp4");
   execFileSync(ffmpeg, [
     "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2",
@@ -428,6 +424,14 @@ async function exercise(win) {
   };
   await waitFor('document.querySelector("#root button")');
   const phase = process.env.TEST_PHASE;
+  if (phase === "edit") {
+    // Seed an existing opt-in using the editor's canonical workspace path.
+    // The parent process can use a different spelling of the same folder.
+    const { workspace } = await call("state");
+    fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, "agent-access.json"), JSON.stringify({
+      schemaVersion: 1, enabled: false, workspace, changedAt: new Date().toISOString()
+    }));
+  }
   for (const id of ["kimi", "opencode", "muse"]) await checkAgentConnection(call, id);
   if (phase === "edit") await checkSetupCopy(call);
   let { project } = await call("state");

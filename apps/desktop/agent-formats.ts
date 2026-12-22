@@ -22,3 +22,11 @@ export function manualSetup(name: string, c: Connector) {
         name === "Muse Code" ? "settings.json" : "", text: json({ mcpServers: { namicut: localServer(name, c) } }) };
   }
 }
+
+// The same non-secret manual setup reference appears when copying, reviewing
+// and revoking. If short references collide show the complete installation ID.
+export function setupReference(slot: string, rows: readonly {slot:string}[] = []) {
+  if (!slot || slot === "cli" || slot === "desktop") return "";
+  const suffix = slot.slice(-8);
+  return (rows.some(r => r.slot !== slot && r.slot.endsWith(suffix)) ? slot : suffix).toUpperCase();
+}

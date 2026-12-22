@@ -370,3 +370,4 @@
 .permission-projects label:hover { background: var(--color-hover); }
 .permission-projects small { display: block; padding: 10px; }
 .connect-actions .permission-revoke { margin-right: auto; color: var(--accent); }
+.permission-id { display: block; color: var(--color-text-2); font-size: 12px; font-weight: 400; letter-spacing: .4px; margin-top: 3px; white-space: normal; overflow-wrap: anywhere; }

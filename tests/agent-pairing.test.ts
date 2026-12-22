@@ -4,6 +4,7 @@ import { mkdtemp, readFile, stat, readdir, writeFile, rm } from "node:fs/promise
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { setupReference } from "../apps/desktop/agent-formats";
 import { approvals, migrate, Pairings } from "../apps/desktop/agent-pairing";
 import { pairFile } from "../packages/mcp/paired";
 
@@ -49,4 +50,39 @@ test("workspace decisions survive restarts but bearer credentials do not", async
   const folder = join(dir, "agent-permissions");
   await writeFile(join(folder, (await readdir(folder))[0]), "{}");
   await assert.rejects(approvals(file, "one"));
+});
+
+test("restart with a missing approvals directory never reopens shared access", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-loss-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "mcp-connection.json");
+  await migrate(file, "one");
+  const first = new Pairings(file, "one", []);
+  first.request("desktop", "Claude Desktop");
+  await first.change(first.pending.get("desktop")!.id, { role: "editor", projects: "workspace" });
+  const previous = JSON.parse(await readFile(pairFile(file, "desktop"), "utf8"));
+  first.close();
+  await rm(join(dir, "agent-permissions"), { recursive: true });
+  const saved = await approvals(file, "one");
+  assert.deepEqual(saved, []);
+  const restored = new Pairings(file, "one", saved!);
+  await restored.restore();
+  assert.throws(() => restored.grants.authenticate("Bearer " + previous.token));
+  assert.equal(await approvals(file, "two"), null);
+  assert.ok(restored.request("desktop", "Claude Desktop"));
+  await restored.change(restored.pending.get("desktop")!.id, { role: "viewer", projects: ["approved"] });
+  assert.equal((await approvals(file, "one"))?.[0].role, "viewer");
+  restored.close();
+});
+
+test("same-name manual approvals retain distinct setup references in any order", () => {
+  const first = { name: "Cursor", slot: "c9c197df-6849-478f-bb8c-26780123abcd" };
+  const other = { name: "Cursor", slot: "e265a063-e42c-4d15-978f-b61d4567edac" };
+  const rows = [first, other];
+  assert.equal(setupReference(first.slot), "0123ABCD");
+  assert.equal(setupReference(first.slot, [other, first]), setupReference(first.slot));
+  assert.notEqual(setupReference(first.slot, rows), setupReference(other.slot, rows));
+  const collision = { ...other, slot: other.slot.slice(0, -8) + first.slot.slice(-8) };
+  const sameSuffix = [first, collision];
+  assert.notEqual(setupReference(first.slot, sameSuffix), setupReference(collision.slot, sameSuffix));
 });

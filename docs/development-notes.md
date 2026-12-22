@@ -190,7 +190,9 @@ shared access permanently for that workspace. Older connectors may need the
 current extension or a fresh setup. Ask the agent to list projects, approve the
 request in NamiCut, then retry. Restart hosts that cache an older tool list.
 Each copied setup identifies one installation. Generate a separate setup for
-each app. The bundled Claude Desktop extension and the default local CLI each
+each app. Match the setup reference on a manual request to the one displayed
+when copying its configuration. If approval records are lost, the separate
+workspace mode marker keeps access restricted until new approvals are made. The bundled Claude Desktop extension and the default local CLI each
 have a dedicated permission. All callers of the default CLI share its permission.
 Select the role to change access or revoke. Stopping a session keeps approval.
 Pausing access closes all sessions. Re-enabling restores only saved approvals.
