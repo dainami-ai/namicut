@@ -5,6 +5,7 @@ module.exports = {
   directories: { output: "release/windows" },
   publish: null,
   extraResources: [
+    { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),
     { from: "dist/mcp.cjs", to: "mcp.cjs" },
     { from: "dist/cli.cjs", to: "cli.cjs" },
