@@ -1,3 +1,4 @@
+import { ToolFailure } from "../../packages/mcp/failures";
 /**
  * Agent sessions: which agent is connected, which project it is pinned to, and who is editing
  * each project. Many agents may edit one project at once; stale writes are checked per change by
@@ -376,24 +377,29 @@ export class AgentSessions {
  * gets the first result back instead of a second edit. A failed write is forgotten, so a retry tries again.
  */
 export class RequestResults {
-  private results = new Map<string, { at: number; result: Promise<any> }>();
+  private results = new Map<string, { at: number; result: Promise<any>; signature: string }>();
+  clear() { this.results.clear(); }
   constructor(
     private readonly now = () => Date.now(),
     readonly ttlMs = 10 * 60_000,
   ) {}
 
   /** The first result for this key, marked `repeatedRequest`, while it is still kept. */
-  repeat(key: string): Promise<any> | undefined {
+  repeat(key: string, signature = ""): Promise<any> | undefined {
     const now = this.now();
     for (const [k, v] of this.results) if (now - v.at > this.ttlMs) this.results.delete(k);
     const first = this.results.get(key);
+    if (first && first.signature !== signature)
+      throw new ToolFailure("request_conflict", "This requestId was already used for a different operation or input.");
     return first?.result.then((r) => (r && typeof r === "object" && !Array.isArray(r) ? { ...r, repeatedRequest: true } : r));
   }
 
-  remember<T>(key: string, result: Promise<T>): Promise<T> {
-    this.results.set(key, { at: this.now(), result });
-    result.catch(() => {
-      if (this.results.get(key)?.result === result) this.results.delete(key);
+  remember<T>(key: string, result: Promise<T>, signature = ""): Promise<T> {
+    // A slow operation must not expire while its first call is still in flight.
+    const row = { at: Infinity, result, signature };
+    this.results.set(key, row);
+    result.then(() => { row.at = this.now(); }, () => {
+      if (this.results.get(key) === row) this.results.delete(key);
     });
     return result;
   }
