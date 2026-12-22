@@ -79,6 +79,9 @@
 #root .app .sb-icon:hover:not(:disabled) { background: var(--white-a7); color: var(--gray-28); }
 #root .app .sb-row { position: relative; display: flex; align-items: center; border-radius: 7px; }
 #root .app .sb-row.on { background: var(--white-a8); }
+/* Rows light up as one full-width box (indent included); the button inside adds no second box. */
+#root .app .sb-row:hover:not(.on, .drop-target) { background: var(--white-a5); }
+#root .app .sb .sb-row .sb-item:hover:not(:disabled) { background: transparent; }
 #root .app .sb-row .sb-more {
   position: absolute;
   right: 3px;

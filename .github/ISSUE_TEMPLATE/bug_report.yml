@@ -1,0 +1,49 @@
+name: Bug report
+description: Report something that broke or behaved unexpectedly in NamiCut.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open NamiCut and create a project
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NamiCut version
+      placeholder: "e.g. 0.9.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple Silicon)
+        - Windows (x64)
+        - Linux (source build)
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Connected AI agent (if relevant)
+      placeholder: "e.g. Claude Code, Codex, Antigravity, Cursor, or None"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste any error message or drag in a screenshot (remove private paths or tokens).

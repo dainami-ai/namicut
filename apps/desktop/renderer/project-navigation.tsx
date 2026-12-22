@@ -153,6 +153,19 @@ export function ProjectNavigation({
     return () => { alive = false; };
   }, [workspace, projectIds]);
   useEffect(() => { if (!searching) setQuery(""); }, [searching]);
+  // Picking a folder opens it and its parents once; after that only its arrow opens or closes it.
+  const revealed = useRef<string | null>(null);
+  useEffect(() => {
+    if (folderId === revealed.current) return;
+    if (!folderId || !catalog.folders.some((f) => f.id === folderId)) { if (!folderId) revealed.current = null; return; }
+    revealed.current = folderId;
+    const open: Record<string, boolean> = {};
+    for (let id: string | null = folderId, n = 0; id && n < 20; n++) {
+      open[id] = true;
+      id = catalog.folders.find((f) => f.id === id)?.parentId || null;
+    }
+    setOpenFolders((v) => ({ ...v, ...open }));
+  }, [folderId, catalog]);
   // The folder filter on Home follows the catalog (renamed or removed folders).
   useEffect(() => {
     if (!folderId) return;
@@ -278,7 +291,6 @@ export function ProjectNavigation({
     if (folderId === id) return onFolder(null);
     const f = catalog.folders.find((f) => f.id === id);
     if (!f) return;
-    setOpenFolders((v) => ({ ...v, [id]: true }));
     onFolder({ id, name: f.name, projectIds: folderProjects(id).map((p) => p.id) });
   }
   function tree(folder: string | null, depth = 0): React.ReactNode {
@@ -287,7 +299,7 @@ export function ProjectNavigation({
       <>
         {catalog.folders.filter((f) => f.parentId === folder && (!q || folderHasMatch(f.id))).map((f) => {
           const item: NavItem = { kind: "folder", id: f.id, name: f.name };
-          const expanded = q ? true : openFolders[f.id] === true || folderId === f.id;
+          const expanded = q ? true : openFolders[f.id] === true;
           return (
             <div key={f.id}>
               <div className={`sb-row nav-folder ${folderId === f.id ? "on" : ""} ${dropTarget === f.id ? "drop-target" : ""}`}
