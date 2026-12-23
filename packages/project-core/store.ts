@@ -33,7 +33,7 @@ import {
   upgradeProject,
   migrateLaneRoles,
 } from "./index";
-export async function atomic(file: string, data: unknown, beforeRename?: () => void) {
+export async function atomic(file: string, data: unknown) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = file + "." + uid() + ".tmp";
   const h = await fs.open(tmp, "wx", 0o600);
@@ -44,7 +44,6 @@ export async function atomic(file: string, data: unknown, beforeRename?: () => v
     await h.close();
   }
   try {
-    beforeRename?.();
     await fs.rename(tmp, file);
   } catch (error) {
     await fs.rm(tmp, { force: true }).catch(() => {});

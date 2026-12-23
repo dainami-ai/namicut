@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { unlinkSync } from "node:fs";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, stat, readdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -138,11 +138,81 @@ test("a pending permission save cannot restore a missing approval file", async t
   const record = join(folder, (await readdir(folder))[0]);
   pairs.request("desktop", "Desktop");
   const saving = pairs.change(pairs.pending.get("desktop")!.id, choice);
-  // Remove the saved record after change() takes its snapshot, before rename.
+  // Remove the saved record after change() takes its snapshot, before the final check.
   unlinkSync(record);
   await assert.rejects(saving);
   assert.deepEqual(pairs.reconcile(), []);
   assert.deepEqual(await approvals(file, "one"), []);
   assert.deepEqual(await readdir(folder), []);
+  pairs.close();
+});
+
+for (const replace of [false, true]) {
+  test(`${replace ? "replacing" : "deleting"} approvals after the last save check cannot restore access, even on restart`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "namicut-late-loss-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, "mcp-connection.json");
+    const folder = join(dir, "agent-permissions");
+    await migrate(file, "one");
+    const record = join(folder, (await readdir(folder))[0]);
+    const lost: string[] = [];
+    const pairs = new Pairings(file, "one", [], id => lost.push(id));
+    const choice = { role: "editor", projects: "workspace" } as const;
+    pairs.request("cli", "CLI");
+    await pairs.change(pairs.pending.get("cli")!.id, choice);
+    const [prior] = pairs.reconcile();
+    const token = "Bearer " + JSON.parse(await readFile(pairFile(file, "cli"), "utf8")).token;
+    pairs.request("desktop", "Desktop");
+
+    // The first check takes the snapshot. Delete just after the final check
+    // has returned a valid decision, before the filesystem accepts the write.
+    const reconcile = pairs.reconcile.bind(pairs);
+    let checks = 0;
+    const hook = t.mock.method(pairs, "reconcile", () => {
+      const rows = reconcile();
+      if (++checks === 2) {
+        unlinkSync(record);
+        if (replace) writeFileSync(record, '{"version":1,"rows":[]}', { flag: "wx" });
+      }
+      return rows;
+    });
+    await assert.rejects(pairs.change(pairs.pending.get("desktop")!.id, choice));
+    hook.mock.restore();
+    assert.ok(checks >= 2);
+    assert.deepEqual(lost, [prior.id]);
+    assert.throws(() => pairs.grants.authenticate(token));
+    assert.deepEqual(pairs.reconcile(), []);
+    await assert.rejects(stat(pairFile(file, "desktop")));
+    if (replace) assert.equal(await readFile(record, "utf8"), '{"version":1,"rows":[]}');
+    else await assert.rejects(stat(record), { code: "ENOENT" });
+    pairs.close();
+
+    const saved = await approvals(file, "one");
+    assert.deepEqual(saved, []);
+    const reopened = new Pairings(file, "one", saved!);
+    await reopened.restore();
+    await assert.rejects(stat(pairFile(file, "cli")));
+    assert.ok(reopened.request("desktop", "Desktop"));
+    await reopened.change(reopened.pending.get("desktop")!.id, choice);
+    assert.deepEqual((await approvals(file, "one"))?.map(row => row.slot), ["desktop"]);
+    reopened.close();
+  });
+}
+
+test("an interrupted permission write reopens restricted and allows fresh approval", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-incomplete-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "mcp-connection.json");
+  await migrate(file, "one");
+  const folder = join(dir, "agent-permissions");
+  const record = join(folder, (await readdir(folder))[0]);
+  for (const partial of ["", '{"version":1,"rows":[{"role":"editor"}']) {
+    await writeFile(record, partial);
+    assert.deepEqual(await approvals(file, "one"), []);
+  }
+  const pairs = new Pairings(file, "one", (await approvals(file, "one"))!);
+  assert.ok(pairs.request("cli", "CLI"));
+  await pairs.change(pairs.pending.get("cli")!.id, { role: "viewer", projects: ["A"] });
+  assert.deepEqual((await approvals(file, "one"))?.map(row => row.role), ["viewer"]);
   pairs.close();
 });

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
-import { promises as fs, readFileSync, rmSync } from "node:fs";
+import { constants, promises as fs, fstatSync, ftruncateSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { atomic } from "../../packages/project-core/store";
 import { pairFile, validSlot } from "../../packages/mcp/paired";
@@ -34,7 +34,11 @@ export async function approvals(connection: string, workspace: string): Promise<
   return decode(raw);
 }
 function decode(raw: string): Approval[] {
-  const data = JSON.parse(raw);
+  // A crash during an in-place save can leave an incomplete document.
+  // Stay restricted and allow fresh approvals without recovering old rows.
+  let data;
+  try { data = JSON.parse(raw); }
+  catch { return []; }
   if (data?.version !== 1 || !Array.isArray(data.rows) ||
       data.rows.some((r: Approval) => !r || !validSlot(r.slot) || !validSlot(r.id) ||
         typeof r.name !== "string" || !validScope(r.projects) || !["viewer", "editor"].includes(r.role)) ||
@@ -114,6 +118,37 @@ export class Pairings {
       name: slot === "desktop" ? "Claude Desktop" : slot === "cli" ? "Command-line agent" : agentName(name) });
     return true;
   }
+  private async save(prior: Approval[], rows: Approval[]) {
+    const target = file(this.connection, this.workspace);
+    const data = { version: 1, rows };
+    if (!prior.length) {
+      // Creating a file is safe only when no prior permissions carry over.
+      await atomic(target, data);
+      return;
+    }
+
+    // A rename could recreate a deleted file after the final check. Pin the
+    // existing file instead. An unlink then discards the write along with it.
+    const handle = await fs.open(target, constants.O_WRONLY | constants.O_NOFOLLOW);
+    try {
+      const opened = fstatSync(handle.fd, { bigint: true });
+      const sameFile = () => {
+        const live = lstatSync(target, { bigint: true });
+        return live.isFile() && live.nlink === 1n && live.dev === opened.dev && live.ino === opened.ino;
+      };
+      const json = JSON.stringify(data, null, 2);
+      if (this.closed || !sameFile() || this.reconcile() !== prior) throw invalid();
+      // Keep the small local write in one turn so no bridge call observes a
+      // half-written document. An interrupted write must never retain a tail
+      // from a previous decision.
+      ftruncateSync(handle.fd, 0);
+      writeFileSync(handle.fd, json);
+      await handle.sync();
+      if (!sameFile() || readFileSync(target, "utf8") !== json) throw invalid();
+    } finally {
+      await handle.close();
+    }
+  }
   async change(id: string, choice?: Pick<Approval, "role" | "projects">) {
     if (this.closed || this.changing) throw invalid();
     const prior = this.reconcile();
@@ -125,10 +160,11 @@ export class Pairings {
       const next = choice && { ...current, id: randomUUID(), role: choice.role, projects: choice.projects };
       if (next) rows.push(next);
       this.revoke(current.slot);
-      await atomic(file(this.connection, this.workspace), { version: 1, rows }, () => {
-        // A permission edit must never write back rows lost during the save.
-        if (this.closed || this.reconcile() !== prior) throw invalid();
-      });
+      try { await this.save(prior, rows); }
+      catch {
+        this.reconcile();
+        throw invalid();
+      }
       this.saved = rows;
       this.pending.delete(current.slot);
       if (this.closed) throw invalid();

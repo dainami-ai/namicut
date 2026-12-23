@@ -250,6 +250,9 @@ method and action. Enabling a restricted route also requires an explicit entry
 in `packages/mcp/paired.ts`, a filtered response, and a desktop dispatch check.
 Recheck the current grant against saved approvals before commit and response
 delivery. Missing or changed approvals invalidate the affected live sessions.
+When saving existing permissions, write through the open file handle so a
+concurrent deletion cannot recreate old grants. An interrupted, incomplete
+record leaves the workspace restricted and requires fresh approval.
 Partition cached receipts by grant, version, session and project. Recheck team
 authority separately so joining a team cannot cause an undo retry to run twice. Never allow the shared token
 as a fallback. The offline CLI reference describes the full build. Live discovery
