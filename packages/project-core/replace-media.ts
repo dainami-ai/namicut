@@ -1,4 +1,4 @@
-import { speechOrigin } from "./speech";
+import { audioLineage, speechOrigin } from "./speech";
 import type { Asset, Project } from "./index";
 
 /** Shared by the probe and reducer. A linked clean voice occupies its own
@@ -9,7 +9,13 @@ export function replacementVoices(p: Project, from: string, asset: Asset, keepVo
     speechOrigin(p,a.id) === from).map(a => a.id));
   const pieces = p.clips.filter(c => c.assetId === from);
   const linked = p.clips.filter(c => c.assetId && voices.has(c.assetId));
+  // Resolve legacy transcripts before switching any clip IDs. Never combine
+  // two independently transcribed sets of words into the new performance.
+  const speechIds = new Set([from, ...linked.flatMap(c => audioLineage(p,c.assetId!))]);
+  const owners = new Set(p.transcript.filter(w => speechIds.has(w.assetId)).map(w => w.assetId));
   const problems: string[] = [];
+  if (!keepVoice && owners.size > 1)
+    problems.push("Multiple transcripts are linked to this source. Resolve them before replacing it.");
   if (p.assets.find(a => a.id === from)?.processed?.stem === "voice")
     problems.push("Replace the original recording, then clean its new audio.");
   if (typeof keepVoice !== "boolean") problems.push("keepVoice must be a boolean.");
@@ -22,7 +28,7 @@ export function replacementVoices(p: Project, from: string, asset: Asset, keepVo
     if (linked.some(v => !v.linkId || !pieces.some(c => c.linkId === v.linkId)))
       problems.push("A cleaned voice is placed separately. Resolve it before replacing the original.");
   }
-  return { voices, linked, problems };
+  return { voices, linked, problems, speechIds, words: owners.size > 0 };
 }
 
 export type ReplaceTarget = {

@@ -217,7 +217,9 @@ export class TranscriptionQueue {
       return new Set(requested.filter(id => !excluded(id)).map(id => speechOrigin(project,id)));
     };
     const unique = [...allowed()];
-    const transcribed = new Set(project.transcript.map((w) => w.assetId));
+    // Older projects may store word IDs on the processed asset alone.
+    const wordOwners = new Set(project.transcript.map(w => w.assetId));
+    const transcribed = new Set([...wordOwners].map(id => speechOrigin(project,id)));
     const eligible = unique
       .map((id) => project.assets.find((a) => a.id === id))
       .filter((a): a is NonNullable<typeof a> => !!a && !!a.hasAudio)

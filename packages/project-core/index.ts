@@ -2149,7 +2149,7 @@ export function apply(
         assert(old,"Media to replace not found");
         assert(asset && asset.id!==from && !p.assets.some(a=>a.id===asset.id),"Replacement needs a new media record");
         assert(asset.kind===old.kind,`${asset.name} is ${asset.kind}; ${old.name} is ${old.kind}`);
-        const { voices, linked, problems } = replacementVoices(p,from,asset,keepVoice);
+        const { voices, linked, problems, speechIds } = replacementVoices(p,from,asset,keepVoice);
         assert(!problems.length, problems.join(" "));
         const clips=p.clips.filter(c=>c.assetId===from);
         assert(clips.length>0,`${old.name} is not used on the timeline`);
@@ -2171,23 +2171,39 @@ export function apply(
           c.assetId = asset.id;
         };
         for (const c of clips) swap(c);
+        const clear = command.transcript === "clear";
+        const sourceWords = new Set(p.transcript.filter(w => speechIds.has(w.assetId)).map(w => w.id));
+        const updateCues = (cues: Caption[]) => {
+          if (keepVoice) return cues;
+          return cues.filter(c => {
+            if (!(c.assetId && speechIds.has(c.assetId)) && !c.wordIds?.some(id => sourceWords.has(id))) return true;
+            if (!clear) c.assetId = asset.id;
+            else {
+              if (linked.length && c.wordIds) return false;
+              delete c.wordIds;
+              delete c.assetId;
+            }
+            return true;
+          });
+        };
         // Removed pieces restore with the new file when it covers them.
-        for(const r of p.removedMedia||[])for(const c of r.clips)if(end(c)<=asset.duration+1)swap(c);
-        for(const t of p.takes){t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);for(const s of t.capture?.sources||[])if(s.assetId===from)s.assetId=asset.id;
-          // A spare take's saved cuts follow the new file, and are dropped where it is too short.
-          if(t.edit){for(const c of t.edit.clips)swap(c);if(!keepVoice)for(const c of t.edit.captions)if(c.assetId===from)c.assetId=asset.id;
-            if(t.edit.clips.some(c=>c.assetId===asset.id&&c.in+Math.round(c.duration*(c.speed??1))>asset.duration+1))delete t.edit;}}
-        if (keepVoice) continue; // The transcript still belongs to the audible old take.
-        if(command.transcript==="carry") {
-          for(const w of p.transcript)if(w.assetId===from)w.assetId=asset.id;
-          for(const c of p.captions||[])if(c.assetId===from)c.assetId=asset.id;
-        } else {
-          // A new performance invalidates generated words. Preserve hand-written cues.
-          if (linked.length) p.captions = (p.captions ?? []).filter(c => c.assetId !== from || !c.wordIds);
-          const removed=new Set(p.transcript.filter(w=>w.assetId===from).map(w=>w.id));
-          p.transcript=p.transcript.filter(w=>w.assetId!==from);
-          for(const c of p.captions||[])if(c.assetId===from||c.wordIds?.some(id=>removed.has(id))){delete c.wordIds;if(c.assetId===from)delete c.assetId;}
+        for (const r of p.removedMedia ?? []) {
+          for (const c of r.clips) if (end(c) <= asset.duration + 1) swap(c);
+          r.captions = updateCues(r.captions);
         }
+        for (const t of p.takes) {
+          t.assetIds = t.assetIds.map(id => id === from ? asset.id : id);
+          for (const s of t.capture?.sources ?? []) if (s.assetId === from) s.assetId = asset.id;
+          if (t.edit) {
+            for (const c of t.edit.clips) swap(c);
+            t.edit.captions = updateCues(t.edit.captions);
+            if (t.edit.clips.some(c => c.assetId === asset.id && end(c) > asset.duration + 1)) delete t.edit;
+          }
+        }
+        if (keepVoice) continue;
+        if (p.captions) p.captions = updateCues(p.captions);
+        if (clear) p.transcript = p.transcript.filter(w => !speechIds.has(w.assetId));
+        else for (const w of p.transcript) if (speechIds.has(w.assetId)) w.assetId = asset.id;
       }
       break;
     }

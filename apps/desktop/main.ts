@@ -3334,13 +3334,12 @@ async function dispatch(
         }
         const candidate=await store.readMedia(file,{trusted:!agent,mode:old.linked?"linked":"copy"},false);
         const uses=p.clips.filter(c=>c.assetId===old.id);
-        const { linked, problems } = replacementVoices(p,old.id,candidate,r.keepVoice);
+        const { linked, problems, words } = replacementVoices(p,old.id,candidate,r.keepVoice);
         const affected = r.keepVoice ? uses : uses.concat(linked);
         const needed=Math.max(0,...affected.map(c=>c.in+Math.round(c.duration*(c.speed??1))));
         if (candidate.kind!==old.kind) problems.push(`${candidate.name} is ${candidate.kind}, but ${old.name} is ${old.kind}`);
         if (!uses.length) problems.push(`${old.name} is not used on the timeline`);
         if (candidate.duration+Math.round(1e6/p.canvas.fps)<needed) problems.push(`${candidate.name} is ${(candidate.duration/1e6).toFixed(3)}s; the pieces need ${(needed/1e6).toFixed(3)}s`);
-        const words=p.transcript.some(w=>w.assetId===old.id);
         const speech=!r.keepVoice && words && old.hasAudio && candidate.hasAudio && !problems.length
           ? speechMatch(await waveform(await store.assetPath(old.id),directory,old.duration),old.duration,await waveform(agent ? await approvedFile(await assetRoots(store.root),file) : await fs.realpath(file),directory,candidate.duration),candidate.duration)
           : undefined;

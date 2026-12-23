@@ -10,7 +10,7 @@ import { apply, createProject, fullRect, ticks, timelineTranscript, validate, ty
 import { refineMatte } from "../packages/project-core/cutout";
 import { cleanupFilter, loudnessGain, AudioProcessing, voicePlacement } from "../apps/desktop/process-audio";
 import { PROJECT_METHODS, TOOLS, TOOL_METHODS } from "../packages/mcp/tools";
-import type { ProjectStore } from "../packages/project-core/store";
+import { ProjectStore } from "../packages/project-core/store";
 
 function fixture() {
   const p = createProject();
@@ -701,9 +701,7 @@ test("shared cutout registration survives one approval loss and stops on the las
 });
 
 test("legacy voice-only words survive reopening and never double with source words",()=>{
-  const p = cleaned();
-  p.transcript[0].assetId = "voice";
-  p.captions![0].assetId = "voice";
+  const p = legacyCleaned();
   assert.deepEqual(captionSegments(p).map(c=>c.text),["ten"]);
   p.transcript.push({...p.transcript[0],assetId:"v",id:"original"});
   assert.deepEqual(timelineTranscript(p).map(w=>w.id),["original"]);
@@ -719,4 +717,62 @@ test("a replacement rejects unlinked cleaned audio and can be processed again",(
   assert.deepEqual(clean.clips.filter(c=>!c.muted).map(c=>c.assetId),["fresh"]);
   p.clips[1].linkId=null;
   assert.throws(()=>edit(p,cmd),/separately/);
+});
+
+import { TranscriptionQueue } from "../apps/desktop/transcription-queue";
+
+function legacyCleaned() {
+  const p = cleaned();
+  p.transcript[0].assetId = "voice";
+  p.captions![0].assetId = "voice";
+  return p;
+}
+
+test("missing speech requests leave existing voice-only captions and word IDs alone",async()=>{
+  const project = legacyCleaned();
+  let models = 0;
+  const q = new TranscriptionQueue({viewFor:async()=>({project} as ProjectStore),emit(){},
+    resolveModel:async()=>{models++;return null;},transcribe:async()=>assert.fail("already transcribed")});
+  for (const id of ["v","voice"]) {
+    const result = await q.enqueue(project.id,[id],{onlyMissing:true,owner:"agent"});
+    assert.equal(result.queued,0);
+  }
+  assert.equal(models,0);
+  assert.deepEqual(captionSegments(project).map(c=>c.text),["ten"]);
+});
+
+test("replacement carries legacy voice words once, clears stale cues, or keeps the old soundtrack",()=>{
+  const p = legacyCleaned(), asset = {...p.assets[0],id:"new",path:"media/new.mov"};
+  const swap = (transcript:"carry"|"clear",keepVoice=false) =>
+    edit(p,{type:"replaceMedia",replacements:[{from:"v",asset,keepVoice}],transcript});
+  const q = swap("carry");
+  assert.deepEqual(q.transcript.map(w=>[w.assetId,w.id]),[["new","w"]]);
+  assert.deepEqual(captionSegments(q).map(c=>[c.assetId,c.text]),[["new","ten"]]);
+  const cleared = swap("clear");
+  assert.deepEqual(cleared.transcript,[]);
+  assert.deepEqual(cleared.captions,[]);
+  assert.deepEqual(captionSegments(swap("carry",true)),captionSegments(p));
+});
+
+test("legacy replacement and undo preserve linked captions across a project save",async t=>{
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"voice-undo-")));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const setup = new ProjectStore();
+  await setup.setWorkspace(root);
+  await setup.create("Legacy");
+  const p = legacyCleaned();
+  p.id = setup.project!.id;
+  await fs.writeFile(path.join(setup.directory,"project.nami.json"),JSON.stringify(p));
+  const store = new ProjectStore();
+  await store.setWorkspace(root);
+  await store.open(p.id);
+  const original = captionSegments(store.project!);
+  const asset = {...p.assets[0],id:"new",path:"media/new.mov"};
+  for(const transcript of ["carry","clear"] as const) {
+    const changed = await store.commit({type:"replaceMedia",replacements:[{from:"v",asset}],transcript},store.project!.revision);
+    assert.deepEqual(captionSegments(changed).map(c=>c.assetId),transcript==="carry"?["new"]:[]);
+    const restored = await store.history("undo",changed.revision);
+    assert.deepEqual(captionSegments(restored),original);
+    assert.deepEqual(restored.transcript,p.transcript);
+  }
 });
