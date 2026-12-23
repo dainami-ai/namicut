@@ -386,6 +386,34 @@ test("relaunch recovers a verified published file even if delivery update was in
 });
 import { Writable } from "node:stream";
 import { pipeVideo } from "../packages/export/video-pipe";
+test("an unavailable hardware decoder retries once on software without duplicating frames", async () => {
+  const args = ["-v", "error", "-f", "lavfi", "-i", "color=s=16x16:r=30:d=0.2",
+    "-pix_fmt", "yuv420p", "-threads", "1", "-f", "rawvideo", "pipe:1"];
+  const accelerated = ["-hwaccel", "videotoolbox_unavailable", ...args];
+  let disabled = 0, bytes = 0;
+  const stream = new Writable({ write(chunk, _, cb) { bytes += chunk.length; cb(); } });
+  const options = { args: accelerated, disable: () => { disabled++; } };
+  await pipeVideo(args, stream, AbortSignal.timeout(5000), options);
+  assert.equal(bytes, 6 * 16 * 16 * 1.5);
+  assert.equal(disabled, 1);
+  await assert.rejects(pipeVideo(args, stream, AbortSignal.abort(), options), /cancelled/);
+  assert.equal(disabled, 1);
+  stream.end();
+});
+
+test("an encoder write error cannot restart a partially delivered block", async () => {
+  const args = ["-v", "error", "-f", "lavfi", "-i", "color=s=256x256:r=30:d=0.5",
+    "-pix_fmt", "yuv420p", "-threads", "1", "-f", "rawvideo", "pipe:1"];
+  let writes = 0, disabled = false;
+  const stream = new Writable({ write(_, _enc, cb) {
+    cb(++writes === 2 ? new Error("videotoolbox pipe closed") : undefined);
+  } });
+  await assert.rejects(pipeVideo(args, stream, AbortSignal.timeout(5000),
+    { args, disable: () => { disabled = true; } }), /videotoolbox pipe closed/);
+  assert.equal(writes, 2);
+  assert.equal(disabled, false);
+});
+
 test("raw-frame composition respects a slow destination and stops on cancellation", async () => {
   let bytes = 0;
   const destination = new Writable({

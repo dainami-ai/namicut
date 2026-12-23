@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { uhdH264 } from "../packages/motion/alpha-input";
 import { sparseKeyframes, trimPreviewCache } from "../packages/project-core/preview-copies";
 
 test("seek cost uses timestamps and restarts at each keyframe", () => {
@@ -41,4 +42,13 @@ test("only old, inactive generated previews can be evicted, oldest first", async
   await fs.symlink(outside, dir, "junction");
   await trimPreviewCache(root, new Set(), 0);
   assert.equal(await fs.readFile(path.join(outside, active), "utf8"), "data");
+});
+
+test("the hardware delivery path only accepts verified 8-bit UHD H.264 sources", () => {
+  const camera = { codec_name: "h264", profile: "High", width: 3840, height: 2160, pix_fmt: "yuv420p" };
+  assert.ok(uhdH264(camera));
+  assert.ok(uhdH264({ ...camera, width: 2160, height: 3840 }));
+  for (const change of [{ width: 16, height: 16 }, { width: 1920, height: 1080 },
+    { codec_name: "hevc" }, { pix_fmt: "yuva420p" }, { pix_fmt: "yuv420p10le" }, { profile: "High 4:4:4 Predictive" }])
+    assert.equal(uhdH264({ ...camera, ...change }), false);
 });

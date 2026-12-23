@@ -6,7 +6,23 @@ export async function pipeVideo(
   args: string[],
   destination: Writable,
   signal?: AbortSignal,
+  accelerated?: { args: string[]; disable: () => void },
 ): Promise<void> {
+  if (accelerated) {
+    let sent = false;
+    try {
+      return await compose(accelerated.args, destination, signal, () => { sent = true; });
+    } catch (error) {
+      // Retry only decoder startup. Replaying a partial stream would duplicate
+      // frames, and a write error or cancellation must always reach the caller.
+      if (sent || signal?.aborted || destination.destroyed || !/videotoolbox|hwaccel|hardware device/i.test(String(error))) throw error;
+      accelerated.disable();
+    }
+  }
+  return compose(args, destination, signal);
+}
+
+async function compose(args: string[], destination: Writable, signal?: AbortSignal, onData?: () => void) {
   if (signal?.aborted) throw new Error("Export cancelled");
   const child = spawn(binary("ffmpeg"), args, {
     stdio: ["ignore", "pipe", "pipe"],
@@ -37,6 +53,7 @@ export async function pipeVideo(
   try {
     for await (const chunk of child.stdout) {
       if (signal?.aborted) throw new Error("Export cancelled");
+      onData?.();
       await new Promise<void>((resolve, reject) =>
         destination.write(chunk, (e) => (e ? reject(e) : resolve())),
       );

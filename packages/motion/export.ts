@@ -254,6 +254,8 @@ export async function exportProject(
     captionTop?: number;
     /** Frame times of source videos, shared by the blocks of one export. */
     sourceFrames?: SourceFrameIndex;
+    /** Shared by one export, including its recursive layout sections. */
+    deliveryDecoder?: { enabled: boolean };
     width?: number;
     height?: number;
     fps?: number;
@@ -317,6 +319,7 @@ export async function exportProject(
   // Frames this run must deliver, by the shared frame rule; the base layer always covers them.
   const frames=options.videoFrames??exportFrameCount({start:rangeStart,end:rangeEnd},fps);
   const baseSeconds=Math.max(total-seconds(offset),(frames+0.5)/fps+(options.range&&!options.losslessVideoOnly?seconds(rangeStart):0));
+  const acceleratedInputs = new Set<number>();
   const args = [
       "-hide_banner",
       "-loglevel",
@@ -520,6 +523,8 @@ export async function exportProject(
             };
           }
           const alpha = info?.alpha ?? [];
+          if (info?.uhd && options.deliveryDecoder?.enabled && !options.hardwareDecode)
+            acceleratedInputs.add(args.length);
           args.push(
             ...alpha,
             ...(options.hardwareDecode && info && !alpha.length && process.platform === "darwin" ? ["-hwaccel", "videotoolbox"] : []),
@@ -723,7 +728,14 @@ export async function exportProject(
       output,
     );
     onProgress("Encoding the timeline…");
-    if(options.videoStream)await pipeVideo(args,options.videoStream,options.signal);
+    if (options.videoStream) {
+      const decoder = options.deliveryDecoder;
+      const fast = decoder?.enabled && acceleratedInputs.size ? {
+        args: args.flatMap((arg, index) => acceleratedInputs.has(index) ? ["-hwaccel", "videotoolbox", arg] : [arg]),
+        disable: () => { decoder.enabled = false; },
+      } : undefined;
+      await pipeVideo(args, options.videoStream, options.signal, fast);
+    }
     else await run(binary("ffmpeg"), args, {
       signal: options.signal,
       onProgress: options.onPercent,

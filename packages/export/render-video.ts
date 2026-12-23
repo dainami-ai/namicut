@@ -208,6 +208,7 @@ export async function renderVideo(
       // The encoder owns the only queue. Wait for each write before reading more
       // from the compositor so even a slow encoder cannot fill disk or memory.
       const count = Math.ceil(total / step), sourceFrames: SourceFrameIndex = new Map();
+      const deliveryDecoder = { enabled: process.platform === "darwin" && process.arch === "arm64" };
       let bytes = 0;
       const stream = new Writable({
         write(chunk: Buffer, _, callback) {
@@ -240,6 +241,7 @@ export async function renderVideo(
             motionRuntime: runtime,
             signal: composeAbort.signal,
             sourceFrames,
+            deliveryDecoder,
           });
           // Every block must deliver exactly its frames; a short block is a composition bug,
           // so name it instead of letting the encoder silently shorten the delivery.
