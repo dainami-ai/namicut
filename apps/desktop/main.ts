@@ -816,7 +816,8 @@ function activeSession(id: string) {
 async function agentApps() {
   const apps = await listApps(appDeps(), agentConnector());
   const hints = setupProgress.list(store.root);
-  const saved = store.root ? await approvals(mcpFile, store.root) : null;
+  const saved = pairings?.workspace === store.root ? pairings.reconcile()
+    : store.root ? await approvals(mcpFile, store.root) : null;
   const managed = apps.map(({ setupId, ...a }) => ({
     pairSlot: setupId, restart: hints.some(h => h.step === "restart" && h.name === a.name && h.id === setupId),
     ...a, ...connectionActivity.status(saved?.find(r => r.slot === setupId)?.id ?? setupId, a.name, activeSession), tracked: !!setupId,
@@ -4393,7 +4394,7 @@ async function dispatch(
           const pairs = pairings;
           if (!pairs || pairs.workspace !== a.workspace) throw new Error("Turn on agent access first.");
           if (a.action === "approve") {
-            const prior = pairs.rows.find(r => r.id === a.id);
+            const prior = pairs.reconcile().find(r => r.id === a.id);
             if (prior && prior.role === a.role && (prior.projects === a.projects ||
                 (Array.isArray(prior.projects) && Array.isArray(a.projects) &&
                  prior.projects.length === a.projects.length && prior.projects.every(id => a.projects.includes(id))))) return true;
@@ -4435,10 +4436,13 @@ async function dispatch(
             store.root !== a.workspace || a.enabled !== !!mcp)
           throw new Error("Settings changed. Refresh and try again.");
         if (current.setupId) {
-          const rows = await approvals(mcpFile, a.workspace);
-          const old = rows?.find(row => row.slot === current.setupId);
+          // Even if the saved row was replaced, remove the persisted setup
+          // and revoke any old in-memory authority for that slot.
+          const live = pairings?.reconcile().find(row => row.slot === current.setupId);
+          pairings?.pending.delete(current.setupId);
+          const pairs = live ? pairings! : new Pairings(mcpFile, a.workspace, await approvals(mcpFile, a.workspace) ?? []);
+          const old = live ?? pairs.reconcile().find(row => row.slot === current.setupId);
           if (old) {
-            const pairs = pairings ?? new Pairings(mcpFile, a.workspace, rows!);
             if (pairs.workspace !== store.root || store.root !== a.workspace) throw new Error("Workspace changed.");
             await pairs.change(old.id);
             closePaired(old.id);
@@ -4808,9 +4812,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
   const tools = permittedTools(grant.role === "editor");
   const current = () => {
     if (pairs !== pairings || pairs.workspace !== store.root ||
-        pairs.grants.authenticate(authorization) !== grant) reject();
+        pairs.grants.authenticate(authorization) !== grant || pairs.lookup(grant.id) !== row) reject();
   };
-  current();
   if (name === "agent_release") {
     agents.close(sessionId);
     if (connectionActivity.release(sessionId)) emit({ type: "agentConnection" });
@@ -4923,7 +4926,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     }
     if (grant.role !== "editor" || !["edit", "history", "partsWrite", "partPlace"].includes(method)) return reject();
     if (method === "partPlace" && !agents.teamOf(session)?.lead) return reject();
-    const request = a.requestId && requestIdentity([grant.id, String(grant.version), sessionId, owner || ""], projectId, name, a);
+    // Team membership is checked by verify() and must not fork the retry history.
+    const request = a.requestId && requestIdentity([grant.id, String(grant.version), sessionId], projectId, name, a);
     const previous = request && agentRequests.repeat(request.key, request.signature);
     if (previous) return previous;
     ensureIdle(view, true);
@@ -4979,7 +4983,10 @@ async function enableMcp() {
   const workspace = store.root;
   const saved = await approvals(mcpFile, workspace);
   if (mcp || store.root !== workspace) throw new Error("Agent access changed.");
-  const pairs = pairings = saved ? new Pairings(mcpFile, workspace, saved) : null;
+  const pairs = pairings = saved ? new Pairings(mcpFile, workspace, saved, id => {
+    closePaired(id);
+    emit({ type: "agentConnection" });
+  }) : null;
   const token = randomBytes(32).toString("hex");
   const bridge = mcp = createServer((req, res) => {
     void (async () => {
@@ -5008,7 +5015,8 @@ async function enableMcp() {
         const { name, args, slot, client: pairClient } = JSON.parse(data);
         if (bridge !== mcp || workspace !== store.root) throw new ToolFailure("denied","Agent access changed.");
         // Connectors from before agent sessions send no session; they share one.
-        const sessionId = String(req.headers["x-namicut-session"] || "legacy").slice(0, 80);
+        const sessionId = String(req.headers["x-namicut-session"] || "legacy");
+        if (sessionId.length > 80) throw new ToolFailure("denied", "Session identifier too long.");
         let client = "";
         try { client = decodeURIComponent(String(req.headers["x-namicut-client"] || "")); } catch {}
         const pid = Number(req.headers["x-namicut-pid"]) || 0;
@@ -5023,7 +5031,7 @@ async function enableMcp() {
           }
           const result = await pairedCall(pairs, provided, sessionId, name, args ?? {});
           if (pairs !== pairings || workspace !== store.root) throw new ToolFailure("denied", "Agent access changed.");
-          pairs.grants.authenticate(provided);
+          pairs.lookup(pairs.grants.authenticate(provided).id);
           res.end(JSON.stringify(result));
           return;
         }

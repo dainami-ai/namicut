@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { unlinkSync } from "node:fs";
 import { mkdtemp, readFile, stat, readdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -85,4 +86,63 @@ test("same-name manual approvals retain distinct setup references in any order",
   const collision = { ...other, slot: other.slot.slice(0, -8) + first.slot.slice(-8) };
   const sameSuffix = [first, collision];
   assert.notEqual(setupReference(first.slot, sameSuffix), setupReference(collision.slot, sameSuffix));
+});
+
+test("live approval changes revoke only affected sessions and never revive a token", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-live-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "mcp-connection.json");
+  await migrate(file, "one");
+  const lost: string[] = [];
+  const pairs = new Pairings(file, "one", [], id => lost.push(id));
+  const folder = join(dir, "agent-permissions");
+  const record = join(folder, (await readdir(folder))[0]);
+  const grant = async (slot: string) => {
+    assert.ok(pairs.request(slot, slot));
+    await pairs.change(pairs.pending.get(slot)!.id, { role: "editor", projects: "workspace" });
+    return "Bearer " + JSON.parse(await readFile(pairFile(file, slot), "utf8")).token;
+  };
+  const desktop = await grant("desktop");
+  const cli = await grant("cli");
+  const first = pairs.grants.authenticate(desktop);
+  const second = pairs.grants.authenticate(cli);
+  const [a, b] = pairs.reconcile();
+  await writeFile(record, JSON.stringify({ version: 1, rows: [{ ...a, role: "viewer" }, b] }));
+  assert.throws(() => pairs.lookup(first.id));
+  assert.throws(() => pairs.grants.authenticate(desktop));
+  await assert.rejects(stat(pairFile(file, "desktop")));
+  assert.equal(pairs.lookup(second.id).id, b.id);
+  await assert.rejects(pairs.change(a.id, { role: "editor", projects: "workspace" }));
+  await writeFile(record, "{");
+  assert.deepEqual(pairs.reconcile(), []);
+  assert.deepEqual(lost, [a.id, b.id]);
+  assert.throws(() => pairs.grants.authenticate(cli));
+  await rm(record);
+  const fresh = await grant("desktop");
+  assert.notEqual(fresh, desktop);
+  assert.throws(() => pairs.grants.authenticate(desktop));
+  assert.deepEqual((await approvals(file, "one"))?.map(r => r.slot), ["desktop"]);
+  pairs.close();
+});
+
+test("a pending permission save cannot restore a missing approval file", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-save-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "mcp-connection.json");
+  await migrate(file, "one");
+  const pairs = new Pairings(file, "one", []);
+  const choice = { role: "viewer", projects: "workspace" } as const;
+  pairs.request("cli", "CLI");
+  await pairs.change(pairs.pending.get("cli")!.id, choice);
+  const folder = join(dir, "agent-permissions");
+  const record = join(folder, (await readdir(folder))[0]);
+  pairs.request("desktop", "Desktop");
+  const saving = pairs.change(pairs.pending.get("desktop")!.id, choice);
+  // Remove the saved record after change() takes its snapshot, before rename.
+  unlinkSync(record);
+  await assert.rejects(saving);
+  assert.deepEqual(pairs.reconcile(), []);
+  assert.deepEqual(await approvals(file, "one"), []);
+  assert.deepEqual(await readdir(folder), []);
+  pairs.close();
 });

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { atomic } from "../../packages/project-core/store";
 import { pairFile, validSlot } from "../../packages/mcp/paired";
@@ -31,6 +31,9 @@ export async function approvals(connection: string, workspace: string): Promise<
     catch (error: any) { if (error.code === "ENOENT") return null; throw error; }
     return [];
   }
+  return decode(raw);
+}
+function decode(raw: string): Approval[] {
   const data = JSON.parse(raw);
   if (data?.version !== 1 || !Array.isArray(data.rows) ||
       data.rows.some((r: Approval) => !r || !validSlot(r.slot) || !validSlot(r.id) ||
@@ -53,27 +56,59 @@ export class Pairings {
   private active = new Map<string, string>();
   private closed = false;
   private changing = false;
-  constructor(readonly connection: string, readonly workspace: string, public rows: Approval[]) {
+  constructor(readonly connection: string, readonly workspace: string, private saved: Approval[],
+              private readonly onLoss?: (id: string) => void) {
     this.grants = new AgentGrants(workspace);
   }
+  private revoke(slot: string) {
+    for (const [key, activeSlot] of this.active) if (activeSlot === slot) {
+      this.grants.revoke(key);
+      this.active.delete(key);
+    }
+  }
+
+  // Commit guards are synchronous. A live bridge may shrink its approvals
+  // from disk, but only an explicit approval can add authority or issue a key.
+  reconcile() {
+    if (!this.saved.length || this.closed) return this.saved;
+    let disk: Approval[];
+    try { disk = decode(readFileSync(file(this.connection, this.workspace), "utf8")); }
+    catch { disk = []; }
+    const kept = this.saved.filter(row => disk.some(r => r.slot === row.slot && r.id === row.id &&
+      r.role === row.role && r.name === row.name && JSON.stringify(r.projects) === JSON.stringify(row.projects)));
+    if (kept.length !== this.saved.length) {
+      const lost = this.saved.filter(row => !kept.includes(row));
+      this.saved = kept;
+      for (const row of lost) {
+        this.revoke(row.slot);
+        // The verifier is already gone even if the local file is unreachable.
+        try { rmSync(pairFile(this.connection, row.slot), { force: true }); } catch {}
+        this.onLoss?.(row.id);
+      }
+    }
+    return this.saved;
+  }
   private async provision(row: Approval) {
-    if (this.closed) throw invalid();
+    if (this.closed || !this.saved.includes(row)) throw invalid();
     const { id, token } = this.grants.issue(row.projects, row.role);
     this.active.set(id, row.slot);
     await atomic(pairFile(this.connection, row.slot), { token, epoch: this.enrollment });
-    if (this.closed) throw invalid();
+    if (this.closed || !this.reconcile().includes(row)) {
+      await fs.rm(pairFile(this.connection, row.slot), { force: true });
+      throw invalid();
+    }
   }
   async restore() {
-    for (const row of this.rows) await this.provision(row);
+    for (const row of this.reconcile()) await this.provision(row);
   }
   lookup(grantId: string) {
     const slot = this.active.get(grantId);
-    const row = this.rows.find(r => r.slot === slot);
+    const row = this.reconcile().find(r => r.slot === slot);
     if (!row) throw invalid();
     return row;
   }
   request(slot: string, name: string) {
-    if (this.closed || !validSlot(slot) || this.rows.some(r => r.slot === slot) ||
+    if (this.closed || !validSlot(slot) || this.reconcile().some(r => r.slot === slot) ||
         this.pending.has(slot) || this.pending.size >= 32) return false;
     this.pending.set(slot, { id: randomUUID(), slot,
       name: slot === "desktop" ? "Claude Desktop" : slot === "cli" ? "Command-line agent" : agentName(name) });
@@ -81,19 +116,20 @@ export class Pairings {
   }
   async change(id: string, choice?: Pick<Approval, "role" | "projects">) {
     if (this.closed || this.changing) throw invalid();
-    const current = [...this.rows, ...this.pending.values()].find(r => r.id === id);
+    const prior = this.reconcile();
+    const current = [...prior, ...this.pending.values()].find(r => r.id === id);
     if (!current || (choice && (!validScope(choice.projects) || !["viewer","editor"].includes(choice.role)))) throw invalid();
     this.changing = true;
     try {
-      const rows = this.rows.filter(r => r.slot !== current.slot);
+      const rows = prior.filter(r => r.slot !== current.slot);
       const next = choice && { ...current, id: randomUUID(), role: choice.role, projects: choice.projects };
       if (next) rows.push(next);
-      for (const [key, slot] of this.active) if (slot === current.slot) {
-        this.grants.revoke(key);
-        this.active.delete(key);
-      }
-      await atomic(file(this.connection, this.workspace), { version: 1, rows });
-      this.rows = rows;
+      this.revoke(current.slot);
+      await atomic(file(this.connection, this.workspace), { version: 1, rows }, () => {
+        // A permission edit must never write back rows lost during the save.
+        if (this.closed || this.reconcile() !== prior) throw invalid();
+      });
+      this.saved = rows;
       this.pending.delete(current.slot);
       if (this.closed) throw invalid();
       if (next) await this.provision(next);

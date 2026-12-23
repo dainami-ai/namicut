@@ -213,9 +213,10 @@ async function checkPermissions(call, project) {
     command: process.execPath, args: config.args.map(a => a.replace("${__dirname}", extension)),
     env: { HOME: root, USERPROFILE: root, APPDATA: path.dirname(profile), ELECTRON_RUN_AS_NODE: "1" },
   });
-  const cli = (...args) => require("node:util").promisify(require("node:child_process").execFile)(
+  const cliSession = (session, ...args) => require("node:util").promisify(require("node:child_process").execFile)(
     process.execPath, [path.resolve("dist/cli.cjs"), ...args],
-    { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NAMICUT_SETUP_ID: "" } });
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NAMICUT_SETUP_ID: "", NAMICUT_SESSION: session } });
+  const cli = (...args) => cliSession("", ...args);
   try {
     assert.deepEqual(await tools(manual), ["editor_discover"]);
     assert.deepEqual(await tools(desktop), ["editor_discover"]);
@@ -236,15 +237,26 @@ async function checkPermissions(call, project) {
     await run(desktop, "editor_preview", { start: 0, end: 500000, show: ["video"] }, true);
     const frame = await desktop.callTool({ name: "editor_frame", arguments: { time: 0, revision: edit.revision } });
     assert.equal(frame.content[1]?.type, "image");
+    const kept = await run(manual, "editor_edit", {
+      revision: edit.revision, command: { type: "rename", name: "Keep this edit" },
+    });
+    edit.revision = kept.project.revision;
     await run(manual, "editor_edit", edit);
     assert.ok((await run(manual, "editor_edit", edit)).repeatedRequest);
     assert.equal((await run(desktop, "editor_state")).project.name, "Scoped edit");
-    await run(manual, "editor_history", { direction: "undo" });
+    const undo = { action: "undo", requestId: "undo-once" };
+    const original = await run(manual, "editor_history", undo);
     const helper = await connect("Helper", setup);
     try {
       assert.ok((await tools(helper)).includes("editor_team"));
       assert.ok(!(await tools(desktop)).includes("editor_team"));
       const code = (await run(manual, "editor_team", { name: "Test" })).team.code;
+      const retried = await run(manual, "editor_history", undo);
+      assert.ok(retried.repeatedRequest);
+      assert.deepEqual(retried.undone, original.undone);
+      await run(manual, "editor_history", { ...undo, changeIds: [kept.changeId] }, true);
+      assert.equal((await run(manual, "editor_state")).project.name, "Keep this edit");
+      await run(manual, "editor_history", { action: "undo", changeIds: [kept.changeId] });
       await run(helper, "editor_open", args);
       await run(desktop, "editor_focus", { team: code }, true);
       await run(helper, "editor_focus", { team: code, name: "Intro", start: 0, end: 1000000 });
@@ -288,7 +300,34 @@ async function checkPermissions(call, project) {
     await change("revoke", { id: revoked.id });
     await run(desktop, "editor_projects", {}, true);
     assert.equal((await run(manual, "editor_projects")).length, 1);
+    const cliGrant = (await read()).approvals.find(r => r.slot === "cli");
+    await change("approve", { id: cliGrant.id, projects: [project.id], role: "editor" });
+    const named = async (suffix, tool, input = {}) => JSON.parse((await cliSession("a".repeat(62) + suffix,
+      "call", tool, JSON.stringify(input))).stdout);
+    await named("A", "editor_open", args);
+    const { team } = await named("A", "editor_team", { name: "Independent" });
+    assert.equal((await named("B", "editor_open", args)).team, null);
+    const before = (await named("A", "editor_state")).project;
+    const own = await named("A", "editor_edit", {
+      revision: before.revision, command: { type: "rename", name: "A's edit" },
+    });
+    const undoOwn = { action: "undo", changeIds: [own.changeId] };
+    await assert.rejects(named("B", "editor_history", undoOwn), e => e.stderr.includes("notYours"));
+    await named("A", "editor_history", undoOwn);
+    const lead = (await call("agents")).find(r => r.team?.code === team.code && r.team.lead);
+    await call("agentStop", { id: lead.id, team: true });
+    await assert.rejects(named("A", "editor_state"));
+    assert.equal((await named("B", "editor_state")).project.id, project.id);
+
+    const folder = path.join(profile, "agent-permissions");
+    const records = fs.readdirSync(folder);
+    assert.equal(records.length, 1);
+    fs.unlinkSync(path.join(folder, records[0]));
+    await run(manual, "editor_projects", {}, true);
+    await assert.rejects(named("B", "editor_state"));
+    assert.deepEqual((await read()).approvals, []);
     console.log("Restricted CLI, desktop extension, manual approval, composed frame, edit, downgrade and revoke verified");
+    console.log("Undo retry across team creation, distinct long CLI names and live approval loss verified");
   } finally {
     await Promise.all([manual.close(), desktop.close()]);
     fs.rmSync(extension, { recursive: true, force: true });

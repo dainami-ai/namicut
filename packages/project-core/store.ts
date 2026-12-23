@@ -33,7 +33,7 @@ import {
   upgradeProject,
   migrateLaneRoles,
 } from "./index";
-export async function atomic(file: string, data: unknown) {
+export async function atomic(file: string, data: unknown, beforeRename?: () => void) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = file + "." + uid() + ".tmp";
   const h = await fs.open(tmp, "wx", 0o600);
@@ -43,7 +43,13 @@ export async function atomic(file: string, data: unknown) {
   } finally {
     await h.close();
   }
-  await fs.rename(tmp, file);
+  try {
+    beforeRename?.();
+    await fs.rename(tmp, file);
+  } catch (error) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 /** Persist native relative paths with slash separators so a copied project opens on either OS. */
 export function projectRelative(root: string, file: string) {
