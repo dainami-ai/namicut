@@ -3,7 +3,7 @@ import { CLOCK, LAYER, playbackAnchor, playbackTime, type EngineCommand, type En
 import { Compositor, type DrawLayer } from "./compositor";
 import { LayerStore } from "./layer-store";
 import { alphaFrame, frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
-import { lookahead, runSourceTime, sameRuns, type Segment } from "./scheduler";
+import { scrubRestMs, lookahead, runSourceTime, sameRuns, type Segment } from "./scheduler";
 import { AudioFeeder } from "./audio-feeder";
 import { bandOfLane } from "../../../../packages/project-core/playback-model";
 
@@ -23,7 +23,7 @@ const COMPLETE_WAIT = 400;
 /** Paused edit: keep the old picture up this long at most while the new one is prepared. */
 const EDIT_WAIT = 1500;
 /** Dragging the playhead: no new position for this long = the pointer rests, decode the exact frame. */
-const SCRUB_REST = 120;
+let scrubRest = 120;
 /** Dragging: a nearest decoded frame this close (source µs) shows instead of asking for a keyframe. */
 const SCRUB_NEAR = 500_000;
 
@@ -310,7 +310,7 @@ function present(now: number) {
   if (!model || !compositors[0]) return;
   const time = Math.max(0, Math.min(model.duration - 1, playing ? clockTime(now, PRESENT_LEAD * rate) : target));
   if (!playing && !preparing && scrubbing) {
-    if (now - lastSeekAt > SCRUB_REST) {
+    if (now - lastSeekAt > scrubRest) {
       // The pointer rests: the exact frame.
       scrubbing = false;
       keyAsk = { at: 0, time: -1 };
@@ -515,7 +515,14 @@ self.onmessage = (e: MessageEvent<EngineCommand>) => {
       preparing = 0;
       const jump = Math.abs(m.time - target) > 1;
       const now = performance.now();
-      if (!jump) { if (!scrubbing) replan(target, false); break; }
+      if (!jump) {
+        if (scrubbing && m.exact) {
+          scrubbing = false;
+          keyAsk = { at: 0, time: -1 };
+          replan(target, true);
+        } else if (!scrubbing) replan(target, false);
+        break;
+      }
       target = m.time;
       targetSince = now;
       seekId++;
@@ -524,6 +531,7 @@ self.onmessage = (e: MessageEvent<EngineCommand>) => {
       lastSeekAt = now;
       // Ready already (a step inside what is decoded)? Else decode from the keyframe; dragging: the keyframe only.
       const layers = layersAt(target);
+      if (scrubbing) scrubRest = scrubRestMs(layers.flatMap(l => l.wanted && l.run ? [l.run.sourceId] : []), model?.sources ?? []);
       const ready = layers.every((l) => !l.wanted || (l.frame && l.fresh));
       if (ready) replan(target, false);
       else if (scrubbing) askKeyframes(now);

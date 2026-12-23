@@ -646,7 +646,7 @@ first, also in Full, also while playing, and play from it; until it is ready the
 
 Paused: only the runs at the playhead are decoded. On a preview copy, the exact frame is then decoded from the original
 (`stillUrl`) and replaces the copy's frame. Seeks closer than 80 ms apart are a scrub: the nearest decoded frame (or the
-keyframe, one request at a time) shows at once; 120 ms after the last move the exact frame is decoded.
+keyframe, one request at a time) shows at once; the exact frame follows after 45 ms at rest when every visible video has a preview copy, otherwise after 120 ms.
 Measured (hidden Electron, `_local/native-player/gate1-4k/`): paused exact frame ~20–30 ms on a 1080p copy,
 ~180 ms median / ~290 ms worst on a 4K60 original with 2 s keyframes; the sharp 4K still ~0.2 s after the copy frame.
 

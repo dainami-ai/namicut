@@ -5,7 +5,7 @@ import { playbackModel, playbackAudioRuns, playbackBands, laneSegments, laneLaye
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
 import { CLOCK, LAYER, playbackAnchor, playbackTime } from "../apps/desktop/renderer/engine/contract";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
-import { pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX, sameRuns } from "../apps/desktop/renderer/engine/scheduler";
+import { scrubRestMs, pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX, sameRuns } from "../apps/desktop/renderer/engine/scheduler";
 import { pairAlpha } from "../apps/desktop/renderer/engine/source-pool";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
 import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
@@ -293,4 +293,12 @@ test("lanes shown or hidden while playing keep decoded frames; a moved run does 
   p.clips[1].in = ticks(1);
   assert.ok(!sameRuns(before, playbackModel(p, url)));
   assert.ok(!sameRuns(null, after));
+});
+
+test("rapid seeks refine sooner only when all visible videos have preview copies", () => {
+  const sources = [{ id: "camera", stillUrl: "original" }, { id: "screen" }];
+  assert.equal(scrubRestMs(["camera"], sources), 45);
+  assert.equal(scrubRestMs(["camera", "screen"], sources), 120);
+  assert.equal(scrubRestMs(["missing"], sources), 120);
+  assert.equal(scrubRestMs([], sources), 120);
 });
