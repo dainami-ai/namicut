@@ -5,6 +5,7 @@ import {bedMatch,timelineReview,scanPicture,estimateDelay,WIDTH,HEIGHT} from "..
 import {quality} from "../apps/desktop/quality";
 import type {ProjectStore} from "../packages/project-core/store";
 import {PROJECT_METHODS,TOOL_METHODS,WRITE_METHODS} from "../packages/mcp/tools";
+import {glideStarts,layoutStateAt} from "../packages/project-core/layout-kinds";
 
 function draft(){
   const p=createProject();
@@ -102,4 +103,31 @@ test("an aligned bed can be measured under other sound without treating silence 
   assert.ok(bedMatch(bed,speech)!<.01);
   assert.equal(bedMatch(bed,new Float32Array(8000)),null);
   assert.equal(bedMatch(bed,mixed.slice(0,3000)),null);
+});
+
+test("an automatic return from a finished camera insert never fades up from wallpaper",()=>{
+  const p=draft();
+  p.layoutStyle={auto:true,padding:0};
+  const insert={...p.clips[0],id:"insert",trackId:"camera",start:ticks(1),duration:ticks(2)};
+  p.clips.push(insert);
+  p.layouts=[{id:"demo",kind:"camera",start:ticks(1),duration:ticks(2),transitionIn:"cut"}];
+  assert.equal(layoutStateAt(p,ticks(3)-1)?.frame.camera.o,1);
+  for(const t of [3,3.04,3.2])assert.equal(layoutStateAt(p,ticks(t))?.frame.screen.o,1);
+  assert.deepEqual(glideStarts(p,ticks(10)),[]);
+  insert.duration=ticks(4);
+  assert.equal(layoutStateAt(p,ticks(3.1))?.gliding,true);
+});
+
+test("caption batches apply atomically, including on a missing second cue",()=>{
+  const p=draft();
+  p.captions=[{id:"a",start:0,duration:ticks(1),text:"First"},{id:"b",start:ticks(1),duration:ticks(1),text:"Next"}];
+  const run=(id:string)=>apply(p,{type:"batch",commands:[
+    {type:"caption",id:"a",value:{text:"One"}},
+    {type:"caption",id,value:{text:"Two"}},
+  ]},p.revision);
+  assert.throws(()=>run("gone"),/Caption not found/);
+  assert.equal(p.captions[0].text,"First");
+  const next=run("b");
+  assert.equal(next.revision,p.revision+1);
+  assert.deepEqual(next.captions!.map(c=>c.text),["One","Two"]);
 });

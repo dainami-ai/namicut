@@ -18,16 +18,17 @@ function origin(e:ExportRecord){
   return start;
 }
 
-async function decode(file:string,start:number,length:number,video:boolean){
+async function decode(file:string,start:number,length:number,video:boolean,nativeAudio=false){
   const {stdout}=await run(binary("ffmpeg"),["-v","error","-nostdin","-threads","2","-filter_threads","1",
     "-ss",String(start/1e6),"-i",file,"-t",String(length/1e6),
     ...(video?["-map","0:V:0","-an","-vf",`fps=${SAMPLE_FPS}:round=up,scale=${WIDTH}:${HEIGHT}:flags=area`,
-      "-pix_fmt","rgb24","-threads","1","-f","rawvideo"]:["-map","0:a:0","-vn","-ar","8000","-ac","1","-f","f32le"]),"pipe:1"],
-    {encoding:"buffer",timeout:30000,maxBuffer:4*1024*1024});
+      "-pix_fmt","rgb24","-threads","1","-f","rawvideo"]:["-map","0:a:0","-vn",
+        ...(nativeAudio?[]:["-af","aresample=8000:ochl=mono:rematrix_maxval=1"]),"-f","f32le"]),"pipe:1"],
+    {encoding:"buffer",timeout:30000,maxBuffer:10*1024*1024});
   return stdout;
 }
-async function audio(file:string,start:number,length:number){
-  const b=await decode(file,start,length,false);
+async function audio(file:string,start:number,length:number,nativeAudio=false){
+  const b=await decode(file,start,length,false,nativeAudio);
   if(!b.length)throw Error("No audio in the requested sample");
   return new Float32Array(b.buffer,b.byteOffset,b.length/4);
 }
@@ -35,8 +36,8 @@ async function audio(file:string,start:number,length:number){
 async function inspect(store:ProjectStore,dir:string,p:Project,e:ExportRecord,w:WindowUs,region:Rect|undefined,current:boolean,bed?:Float32Array){
   const file=await resolveExportPath(dir,e.id),offset=w.start-origin(e),length=w.end-w.start;
   const {stdout}=await run(binary("ffprobe"),["-v","error","-show_entries",
-    "stream=codec_type,width,height,avg_frame_rate,start_time,duration:format=duration","-of","json",file],{timeout:12000});
-  type Stream={codec_type:string;width?:number;height?:number;avg_frame_rate?:string;start_time?:string;duration?:string};
+    "stream=codec_type,channels,sample_rate,width,height,avg_frame_rate,start_time,duration:format=duration","-of","json",file],{timeout:12000});
+  type Stream={codec_type:string;channels?:number;sample_rate?:string;width?:number;height?:number;avg_frame_rate?:string;start_time?:string;duration?:string};
   const info=JSON.parse(stdout) as {streams:Stream[];format:{duration?:string}};
   const v=info.streams.find(s=>s.codec_type==="video"),a=info.streams.find(s=>s.codec_type==="audio");
   const [num,den]=(v?.avg_frame_rate??"0/1").split("/").map(Number);
@@ -53,12 +54,18 @@ async function inspect(store:ProjectStore,dir:string,p:Project,e:ExportRecord,w:
   if(active.length&&!a)warnings.push("Missing audio stream despite audible timeline clips");
   let sound;
   if(a){
+    // Test peaks on the recorded channels. A summed mono signal can exceed
+    // full scale even when neither channel clips, or cancel a real overload.
+    const channels=a.channels,rate=Number(a.sample_rate);
+    if(!channels||channels>2||!Number.isSafeInteger(rate)||rate<=0||rate>96000)
+      throw Error("Review a mono or stereo export at up to 96 kHz");
+    const decoded=await audio(file,offset,length,true);
+    const facts=soundFacts(decoded,channels,rate,w.start);
     const pcm=await audio(file,offset,length);
-    const facts=soundFacts(pcm,1,8000,w.start);
     const stats=pcm.length>=1600?speechStats(pcm):undefined;
     const cuts=current?audibleCuts(p,w).filter(t=>t>=w.start+250000 && t<=w.end-250000):[];
-    const jumps=cutJumps(pcm,1,8000,w.start,cuts);
-    if(facts.clipping.samples)warnings.push("High sample peaks in the downmix. Check clipping in editor_preview.");
+    const jumps=cutJumps(decoded,channels,rate,w.start,cuts);
+    if(facts.clipping.samples)warnings.push("High sample peaks in the decoded export. Check the indicated times.");
     if(active.length&&facts.peakDb< -60)warnings.push("Near silence despite active audio clips");
     if(stats?.humHz)warnings.push(`Persistent ${stats.humHz} Hz tone`);
     if(stats && stats.floorDb> -48 && stats.contrastDb<25)warnings.push("Raised audio floor. Check for ambience, music or continuous speech.");
@@ -73,7 +80,7 @@ async function inspect(store:ProjectStore,dir:string,p:Project,e:ExportRecord,w:
     }
     const musicCorrelation=bed?bedMatch(bed,pcm):undefined;
     if(musicCorrelation && musicCorrelation>.15)warnings.push("Shared waveform with selected music. Check for bleed.");
-    sound={...facts,jumps,musicCorrelation,floorDb:stats?.floorDb,contrastDb:stats?.contrastDb,humHz:stats?.humHz,sync};
+    sound={...facts,channels,sampleRate:rate,jumps,musicCorrelation,floorDb:stats?.floorDb,contrastDb:stats?.contrastDb,humHz:stats?.humHz,sync};
   }
   return {id:e.id,revision:e.revision,width:v?.width,height:v?.height,fps,durationUs:lengthUs,
     audioStream:!!a,warnings,picture,sound};
@@ -95,7 +102,7 @@ export async function quality(store:ProjectStore,id:string,r:Request,render:(t:n
   const records=exportId?(await readDelivery(dir)).exports:[];
   function record(key:string){
     const e=records.find(v=>v.id===key);
-    if(!e||e.kind&&e.kind!=="video"&&e.kind!=="audio")throw Error("Use a video or audio export from this project");
+    if(!e||e.kind&&e.kind!=="video"&&e.kind!=="audio")throw Error("Use result.exportId from the completed job or the matching delivery.exports entry in this project. A job ID only tracks progress.");
     return e;
   }
   const e=exportId?record(exportId):undefined;
@@ -129,5 +136,5 @@ export async function quality(store:ProjectStore,id:string,r:Request,render:(t:n
   const parity=times?await visualCheck(store,{revision:r.revision,exportId:e.id,clipIds:[],times:times.map(t=>t-from)},render):undefined;
   check();
   return {...base,encoded,alternative,parity,region,nextStart:end<until?end:undefined,
-    limits:"8 fps samples. Region affects motion only. Holds and colour steps may be deliberate. 8 kHz mono audio estimates cannot prove music removal or lip sync. Sync compares a single normal-speed clip with its source when distinctive, otherwise null. Earlier exports have no current timeline checks. Inspect the actual frames and sound before delivery."};
+    limits:"8 fps samples. Region affects motion only. Holds and colour steps may be deliberate. Levels and peak counts use original channels. 8 kHz mono estimates cannot prove music removal or lip sync. Sync compares a single normal-speed clip with its source when distinctive, otherwise null. Earlier exports have no current timeline checks. Inspect the actual frames and sound before delivery."};
 }

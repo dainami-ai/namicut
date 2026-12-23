@@ -276,7 +276,7 @@ export function desktopExportRunner(
       copyPath,
       copyError,
     });
-    const result = { file, bytes, delivery, copyError };
+    const result = { file, bytes, delivery, exportId: delivery.exports.at(-1)!.id, copyError };
     await atomic(path.join(request.directory, "completed.json"), result);
     await fs.rm(output, { force: true });
     await fs

@@ -504,7 +504,7 @@ export type Command =
     };
 export type BatchableCommand = Extract<
   Command,
-  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" | EffectCommand["type"] }
+  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" | "caption" | EffectCommand["type"] }
 >;
 const BATCHABLE_COMMANDS = new Set<string>([
   "cutRange",
@@ -514,6 +514,7 @@ const BATCHABLE_COMMANDS = new Set<string>([
   "layoutUpdate",
   "restoreMedia",
   "patch",
+  "caption",
   ...EFFECT_COMMANDS,
 ]);
 export const uid = () => globalThis.crypto.randomUUID();
@@ -1407,7 +1408,7 @@ export function apply(
     for (const sub of command.commands) {
       assert(
         sub && typeof sub === "object" && BATCHABLE_COMMANDS.has((sub as Command).type),
-        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch and effect/mask commands",
+        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch, caption and effect/mask commands. Send other commands individually with the returned revision.",
       );
       cur = apply(cur, sub, cur.revision);
     }

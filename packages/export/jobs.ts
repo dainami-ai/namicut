@@ -89,6 +89,10 @@ export class ExportJobs {
           }
           if (!this.jobs.some(other => other.retryOf === j.id))
             await finishRetirement(this.root, j.id, true).catch(() => {});
+          // Covers receipts written before completion or by an older build.
+          result.exportId ??= result.delivery?.exports?.find(
+            (item: {path: string}) => item.path === projectRelative(j.projectDirectory, receipt.file),
+          )?.id;
           j.result = result;
           j.stage = "completed";
           j.message = "Export complete";
@@ -204,12 +208,18 @@ export class ExportJobs {
   private pump() {
     if (this.closing) return;
     const max = Math.max(1, Math.min(2, this.capacity()));
-    for (const j of this.jobs.slice().reverse())
-      if (j.stage === "queued" && this.active.size < max) {
-        const controller = new AbortController();
-        this.active.set(j.id, controller);
-        void this.execute(j.id, controller);
-      }
+    // Leave room for interactive work. Never skip a waiting UHD render.
+    const exclusive = ({ settings: s }: ExportJob) =>
+      s.kind === "video" && !s.originalPicture && s.encodedWidth * s.encodedHeight >= 3840 * 2160;
+    if (this.jobs.some((j) => this.active.has(j.id) && exclusive(j))) return;
+    for (const j of this.jobs.slice().reverse()) {
+      if (j.stage !== "queued") continue;
+      if (this.active.size >= max || (this.active.size && exclusive(j))) return;
+      const controller = new AbortController();
+      this.active.set(j.id, controller);
+      void this.execute(j.id, controller);
+      if (exclusive(j)) return;
+    }
   }
   private async execute(id: string, controller: AbortController) {
     try {
@@ -305,11 +315,13 @@ export class ExportJobs {
       c.abort();
       return this.get(id, workspace);
     }
-    return this.update(id, {
+    const cancelled = await this.update(id, {
       stage: "cancelled",
       message: "Export cancelled",
       finishedAt: new Date().toISOString(),
     });
+    this.pump();
+    return cancelled;
   }
   async dismiss(id: string, workspace: string) {
     const j = this.get(id, workspace);
@@ -372,6 +384,11 @@ export class ExportJobs {
       finishedAt,
       startedAt,
       dismissed,
+      completed,
+      total,
+      unit,
+      scene,
+      cached,
       ...base
     } = j;
     return this.submit({

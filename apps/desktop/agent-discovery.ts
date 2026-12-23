@@ -14,6 +14,11 @@ const checks = new Map(["editor_discover", "editor_guide", "editor_transcript_ra
 export function validateRequest(name: string, args: any) {
   const invalid = (message: string) => { throw new ToolFailure("invalid_input", message); };
   if (!args || typeof args !== "object" || Array.isArray(args)) invalid("Send a JSON object.");
+  if (name === "editor_create" && ["width", "height", "fps", "canvas"].some(k => Object.hasOwn(args, k)))
+    invalid('Create with {name}, then use editor_edit with the returned revision and command {type:"canvas",value:{width,height,fps}}.');
+  if (["editor_edit", "editor_import", "editor_quality"].includes(name) &&
+      (!Number.isSafeInteger(args.revision) || args.revision < 0))
+    invalid("Pass the current integer revision from editor_state, including 0 on a new project.");
   const check = checks.get(name)?.(args);
   if (check && !check.valid) invalid(check.errorMessage);
   if (args.requestId !== undefined && (typeof args.requestId !== "string" || !args.requestId.trim() || args.requestId.length > 120))

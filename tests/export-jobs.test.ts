@@ -98,6 +98,51 @@ test("durable queue bounds concurrency; duplicate submission and workspace scope
   assert.equal(reopened.get(one.id, root).stage, "completed");
   await rm(root, { recursive: true, force: true });
 });
+test("4K exports run alone in submission order, including portrait", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "namicut-uhd-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const pending = new Map<string, () => void>();
+  const started = Array.from({ length: 4 }, () => {
+    let signal!: () => void;
+    const ready = new Promise<void>((resolve) => { signal = resolve; });
+    return { ready, signal };
+  });
+  let count = 0;
+  const jobs = new ExportJobs(root, async ({ job }) => {
+    await new Promise<void>((resolve) => {
+      pending.set(job.id, resolve);
+      started[count++].signal();
+    });
+    return { file: "done.mp4", bytes: 12, delivery: {} };
+  }, () => 2);
+  await jobs.init();
+  const uhd = input(root);
+  Object.assign(uhd.project.canvas, { width: 2160, height: 3840 });
+  uhd.job.settings = resolveOutput(uhd.project, { kind: "video", size: "original" });
+  const a = await jobs.submit(input(root));
+  const b = await jobs.submit(uhd);
+  const c = await jobs.submit(input(root));
+  await started[0].ready;
+  assert.equal(jobs.get(b.id, root).stage, "queued");
+  assert.equal(jobs.get(c.id, root).stage, "queued");
+  pending.get(a.id)!();
+  await jobs.wait(a.id, root);
+  await started[1].ready;
+  assert.equal(jobs.get(b.id, root).stage, "preparing");
+  assert.equal(jobs.get(c.id, root).stage, "queued");
+  pending.get(b.id)!();
+  await jobs.wait(b.id, root);
+  await started[2].ready;
+  const d = await jobs.submit(uhd);
+  const e = await jobs.submit(input(root));
+  assert.equal(jobs.get(e.id, root).stage, "queued");
+  await jobs.cancel(d.id, root);
+  await started[3].ready;
+  assert.equal(jobs.get(e.id, root).stage, "preparing");
+  pending.get(c.id)!();
+  pending.get(e.id)!();
+  await Promise.all([jobs.wait(c.id, root), jobs.wait(e.id, root)]);
+});
 test("shutdown preserves Interrupted and a retry uses the immutable source snapshot", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "namicut-snapshot-")),
     source = path.join(root, "source");
@@ -106,9 +151,11 @@ test("shutdown preserves Interrupted and a retry uses the immutable source snaps
   let started!: () => void;
   const ready = new Promise<void>((r) => (started = r));
   let seen = "";
-  const runner: ExportRunner = async (request, signal) => {
+  const runner: ExportRunner = async (request, signal, report) => {
     const snapshot = await materializeSnapshot(request, () => {}, signal);
     seen = await readFile(path.join(snapshot, "media/source"), "utf8");
+    report({ stage: "assembling", message: "Rendering", completed: 84, total: 18000,
+      unit: "frames", scene: "Opening", cached: true });
     started();
     await new Promise<void>((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error("aborted")), {
@@ -128,6 +175,7 @@ test("shutdown preserves Interrupted and a retry uses the immutable source snaps
   });
   await ready;
   assert.equal(seen, "original");
+  assert.equal(jobs.get(first.id, root).completed, 84);
   await jobs.shutdown();
   await tick();
   assert.equal(jobs.get(first.id, root).stage, "interrupted");
@@ -146,6 +194,8 @@ test("shutdown preserves Interrupted and a retry uses the immutable source snaps
   });
   await next.init();
   const retry = await next.retry(first.id, root);
+  for (const key of ["completed", "total", "unit", "scene", "cached"] as const)
+    assert.equal(retry[key], undefined, key);
   await next.wait(retry.id, root);
   assert.equal(retry.revision, first.revision);
   assert.equal(retry.retryOf, first.id);
@@ -326,6 +376,7 @@ test("relaunch recovers a verified published file even if delivery update was in
   await assert.rejects(stat(path.join(jobdir, "result.partial")), { code: "ENOENT" });
   assert.equal(await readFile(file, "utf8"), "verified output");
   assert.equal(jobs.get(id, root).result?.file, file);
+  assert.equal(jobs.get(id, root).result?.exportId, JSON.parse(await readFile(path.join(project, "delivery.nami.json"), "utf8")).exports[0].id);
   assert.equal(
     JSON.parse(await readFile(path.join(project, "delivery.nami.json"), "utf8"))
       .exports.length,

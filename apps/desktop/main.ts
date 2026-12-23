@@ -4241,6 +4241,7 @@ async function dispatch(
       const completed = await exportJobs.wait(j.id, j.workspace);
       return {
         file: completed.result!.file,
+        exportId: completed.result!.exportId,
         delivery: completed.result!.delivery,
         projectId: j.projectId,
         state: state(store),

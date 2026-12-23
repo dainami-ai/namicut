@@ -184,7 +184,7 @@ const BASE_TOOLS = [
         },
         ["revision","projectId"],
       ),
-    },    {name:"editor_export_status",description:"Get progress, stage, errors and completed file path for one export job in the current workspace.",inputSchema:schema({jobId:string},["jobId"])},
+    },    {name:"editor_export_status",description:"Get progress, stage, errors and completed file path for one export job. On completion use result.exportId for quality checks. The jobId is only for job operations.",inputSchema:schema({jobId:string},["jobId"])},
     {name:"editor_export_list",description:"List export jobs across projects in the current workspace, including finished and dismissed history.",inputSchema:schema({})},
     {name:"editor_export_cancel",description:"Cancel a queued or running export by job ID; editing is unaffected.",inputSchema:schema({jobId:string},["jobId"])},
     {name:"editor_source_frames",description:"Read-only: look at any source file of the project (the filmed video, a material, any asset) at given source times, without the timeline or edit lock. times: up to 24 source times in microseconds, or range {start,end,count} spread evenly (ends included). Optional crop {x,y,w,h} as fractions of the picture, maxEdge 160–1920 px. sheet:true returns one contact sheet with each tile labelled by its time; otherwise one PNG per time.",inputSchema:schema({assetId:string,times:{type:"array",items:number,maxItems:24},range:schema({start:number,end:number,count:number},["start","end","count"]),crop:schema({x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},["x","y","w","h"]),sheet:{type:"boolean"},maxEdge:number},["assetId"])},
@@ -327,7 +327,7 @@ const DESCRIPTIONS: Record<string, string> = {
   editor_state:
     "Read the workspace, the project this session is pinned to (or projectId), its revision and capabilities before editing. Also reports the project the user is looking at; you never need to follow it.",
   editor_projects: "List projects in the user-selected workspace, with which one the user is looking at and which agents are editing each.",
-  editor_create: "Create a new video project and pin this session to it. Does not change the user's screen.",
+  editor_create: "Create a new video project with name only and pin this session to it. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.",
   editor_frame:
     "Return one composed frame (footage, layout, graphics, captions) as PNG, drawn in the background with the export engine. Works while NamiCut is covered, minimised or showing another video, and never moves the user's playhead. Send the revision you last read (time in microseconds): if others changed the video since, it draws the latest version and says which revision. The first frame of a project can take several seconds.",
   editor_review_frame:

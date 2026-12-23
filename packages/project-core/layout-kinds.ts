@@ -273,7 +273,10 @@ function baseLayoutStateAt(p: Project, time: number, depth = 0): LayoutState | u
   const elapsed = time - s.start;
   if (s.glide && s.start > 0 && elapsed < GLIDE && depth < 8) {
     const before = baseLayoutStateAt(p, s.start - 1, depth + 1);
-    if (before) {
+    // A finished insert cannot supply the outgoing picture. Interpolating
+    // from its layout would start the remaining lane at zero opacity.
+    if (before && ((before.frame.screen.o > 0 && trackClip(p, "screen", s.start)) ||
+                   (before.frame.camera.o > 0 && trackClip(p, "camera", s.start)))) {
       const k = glideProgress(elapsed);
       return {
         ...s,
