@@ -3,7 +3,7 @@ import type { Project } from "../../../packages/project-core";
 import type { LibraryItem, LibraryListing } from "../../../packages/motion/catalogue";
 import { screenLookCommand } from "../../../packages/project-core/screen-look";
 import { GraphicDetail, LibraryCover, stylePreview } from "./library-visuals";
-import { isAudio, LibraryIcon, Waveform } from "./library-cards";
+import { isAudio, LibraryIcon, StyleFilm, Waveform } from "./library-cards";
 
 const errorText=(e:unknown)=>String(e instanceof Error?e.message:e).replace(/^Error invoking remote method 'nami:call': (?:Error: )?/,"");
 
@@ -80,20 +80,22 @@ export function StyleDetail({browse,setBrowse,item,project,onState,open,onFile,t
   }
   if(!style)return error?<div role="alert">{error} <button onClick={()=>retry(v=>v+1)}>Retry</button></div>:<p>Reading style…</p>;
   const showRules=active==="Editing rules"||!sections.length;
-  return <div className={"library-style-detail"+(preview?.aspect==="portrait"?" lib-vertical":"")}>
-    <div className="library-preview-column">
-      {preview?<><GraphicDetail previewOnly key={preview.id} item={preview} project={null} start={0} trackId="" onAdded={onState} onFile={onFile}/>
+  const example=item.previewPath&&!browse.preview;
+  const main=preview?<><GraphicDetail previewOnly key={preview.id} item={preview} project={null} start={0} trackId="" onAdded={onState} onFile={onFile}/>
         <div className="library-browser-actions">
           <button onClick={()=>open(preview)}>{preview.name} →</button>
-          {cover&&preview!==cover&&<button onClick={()=>setBrowse({...browse,preview:undefined})}>Style preview</button>}
-        </div></>:<div className="lib-guide"><h4>Style guide</h4><pre>{style.text}</pre></div>}
+          {browse.preview&&(item.previewPath||preview!==cover)&&<button onClick={()=>setBrowse({...browse,preview:undefined})}>Style preview</button>}
+        </div></>:<div className="lib-guide"><h4>Style guide</h4><pre>{style.text}</pre></div>;
+  return <div className={"library-style-detail"+((example?item.aspect:preview?.aspect)==="portrait"?" lib-vertical":"")}>
+    <div className="library-preview-column">
+      {example?<StyleFilm item={item}>{main}</StyleFilm>:main}
     </div>
     <div className="lib-parts">
       {project&&<div className="library-browser-actions"><button className="primary" disabled={busy||current?.ref.digest===style.digest} onClick={()=>apply()}>{current?.ref.digest===style.digest?"Current style":"Use this style"}</button>
         {style.parts?.screenLook&&<button disabled={busy} onClick={()=>apply(true)}>Use screen look</button>}</div>}
-      {preview&&!showRules&&(preview===cover||preview.description)&&<p className="lib-prose">{preview===cover?style.text:preview.description||""}</p>}
+      {(preview||example)&&!showRules&&<p className="lib-prose">{!browse.preview?style.text:preview?.description||preview?.name}</p>}
       <div className="lib-tabs">{[...sections,"Editing rules"].map(k=><button key={k} aria-pressed={(active||"Editing rules")===k} onClick={()=>{setTab(k);setBrowse({preview:browse.preview});}}>{k}</button>)}</div>
-      {showRules?<>{preview&&<pre className="lib-prose">{style.text}</pre>}
+      {showRules?<>{(preview||example)&&<pre className="lib-prose">{style.text}</pre>}
         {skills.map(i=><button key={i.id} className="lib-row" onClick={()=>open(i)}>{i.name} →</button>)}
         <details><summary>Inspect files and versions</summary>
           <p>{item.name}{item.version&&" · "+item.version}</p>
@@ -109,7 +111,7 @@ export function StyleDetail({browse,setBrowse,item,project,onState,open,onFile,t
         </div>}
         <div className="lib-samples">
           {found.slice(from,from+6).map(i=>i.native?
-            <button className="lib-sample" key={i.id} aria-pressed={preview===i} onClick={()=>setBrowse({...browse,preview:i.id})}>
+            <button className="lib-sample" key={i.id} aria-pressed={!example&&preview===i} onClick={()=>setBrowse({...browse,preview:i.id})}>
               <LibraryCover item={i}/><span>{i.name}</span>
             </button>:
             <div className="lib-sample-row" key={i.id}>

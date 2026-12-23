@@ -11,6 +11,8 @@ export type LibraryItem = {
   kind: ItemKind; version?: string; description: string; tags: string[]; path: string;
   styles: string[]; aspect?: string; width?: number; height?: number;
   sceneId?: string;
+  /** Optional local example export. Never an input to an edit or project pin. */
+  previewPath?: string;
   compatibility: string; native: boolean; contentPath?: string;
 };
 export type LibraryCollection = { community?: boolean; id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
@@ -125,6 +127,11 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             if (m.schema !== `namicut.${entry.kind}/1`) { i.native = false; i.compatibility = "Unsupported format · files remain readable"; }
             if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
             c.items.push(i);
+            if (m.schema==="namicut.style/1" && entry.kind==="style" && typeof m.preview==="string" && /\.mp4$/i.test(m.preview)) {
+              // Only accept a sibling file. libraryGet still checks the connected root and media size.
+              if (!/[\\/\x00-\x1f:]/.test(m.preview) && !m.preview.startsWith("."))
+                i.previewPath=path.posix.join(path.posix.dirname(manifestPath),m.preview);
+            }
             const content = entry.kind === "instruction" ? m.entry : entry.kind === "style" ? m.guide : undefined;
             if (typeof content === "string") i.contentPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath), relative(content));
             if (options?.instructionsOnly) continue;

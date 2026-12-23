@@ -59,7 +59,7 @@ function useMedia(item:LibraryItem) {
     });
     if(ref.current)observer.observe(ref.current);
     return ()=>{live=false;observer.disconnect();};
-  },[item.id]);
+  },[item.id,item.path]);
   return {ref,url,problem};
 }
 function ImageCover({item}:{item:LibraryItem}){
@@ -70,13 +70,63 @@ function ImageCover({item}:{item:LibraryItem}){
 function mediaBytes(url:string) {
   return Uint8Array.from(atob(url.slice(url.indexOf(",")+1)),c=>c.charCodeAt(0));
 }
-export function LocalMedia({url,video=false}:{url:string;video?:boolean}) {
+function useBlobMedia(url?:string) {
   const [src,setSrc]=useState<string>();
   useEffect(()=>{
+    if(!url)return;
     const next=URL.createObjectURL(new Blob([mediaBytes(url)],{type:url.slice(5,url.indexOf(";"))}));
     setSrc(next);
     return ()=>URL.revokeObjectURL(next);
   },[url]);
+  return src;
+}
+
+/** The example is a rendered edit. It plays here only, never on the timeline. */
+export function StyleFilm({item,cover=false,children}:{item:LibraryItem;cover?:boolean;children:React.ReactNode}){
+  const {ref,url,problem}=useMedia({...item,path:item.previewPath!});
+  const src=useBlobMedia(url);
+  const [failed,setFailed]=useState(false);
+  const video=useRef<HTMLVideoElement>(null);
+  useEffect(()=>{
+    const el=video.current,button=el?.closest("button");
+    if(!src||!cover||!el||!button)return;
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+    let timer:number|undefined;
+    const stop=()=>{
+      clearTimeout(timer);
+      el.pause();
+      if(el.readyState>=1)el.currentTime=Math.min(1,el.duration/2);
+    };
+    const start=()=>{
+      clearTimeout(timer);
+      if(!reduced.matches)timer=window.setTimeout(()=>void el.play().catch(()=>{}),180);
+    };
+    const focus=()=>{if(button.matches(":focus-visible"))start();};
+    button.addEventListener("mouseenter",start);
+    button.addEventListener("mouseleave",stop);
+    button.addEventListener("focus",focus);
+    button.addEventListener("blur",stop);
+    reduced.addEventListener("change",stop);
+    if(button.matches(":hover, :focus-visible"))start();
+    return ()=>{
+      clearTimeout(timer);
+      el.pause();
+      button.removeEventListener("mouseenter",start);
+      button.removeEventListener("mouseleave",stop);
+      button.removeEventListener("focus",focus);
+      button.removeEventListener("blur",stop);
+      reduced.removeEventListener("change",stop);
+    };
+  },[src,cover]);
+  if(failed||problem)return <>{children}</>;
+  return <div ref={ref} className={cover?"library-cover":"library-stage"}>
+    {src&&<video ref={video} src={src} aria-label={item.name+" preview"} playsInline
+      muted={cover} loop={cover} controls={!cover} onError={()=>setFailed(true)}
+      onLoadedMetadata={e=>{if(cover)e.currentTarget.currentTime=Math.min(1,e.currentTarget.duration/2);}}/>}
+  </div>;
+}
+export function LocalMedia({url,video=false}:{url:string;video?:boolean}) {
+  const src=useBlobMedia(url);
   return video?<video className="library-media" controls src={src}/>:<audio controls src={src}/>;
 }
 export function Waveform({item}:{item:LibraryItem}) {
@@ -130,7 +180,7 @@ export function ItemCard({item,open,book,collection}:{collection?:string;item:Li
     {audio&&<Waveform item={item}/>}
     <button className="lib-open" data-item={item.id} onClick={open} aria-label={item.name}>
       {skill?<span className="lib-glyph"><LibraryIcon name={item.itemId}/></span>:
-        audio?null:item.kind==="material"&&/\.(png|jpe?g|webp)$/i.test(item.path)?<ImageCover item={item}/>:<LibraryCover item={item}/>}
+        audio?null:item.previewPath?<StyleFilm key={item.previewPath} item={item} cover><LibraryCover item={item}/></StyleFilm>:item.kind==="material"&&/\.(png|jpe?g|webp)$/i.test(item.path)?<ImageCover item={item}/>:<LibraryCover item={item}/>}
       <span className="lib-caption"><strong>{item.name}</strong>{display&&display!==item.name&&<span title={display}>{display}</span>}</span>
     </button>
     <Favorite id={item.id} name={item.name} book={book}/>

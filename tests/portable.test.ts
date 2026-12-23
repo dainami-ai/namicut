@@ -181,3 +181,27 @@ test("removing setup keeps live sessions visible and never converts past activit
   activity.removeSetup(id, "Muse Code");
   assert.deepEqual(rows(), []);
 });
+
+test("a style may preview a local export separately from editable assets",async t=>{
+  const {listLibrary,readLibraryFile}=await import("../packages/motion/catalogue");
+  const dir=await mkdtemp(path.join(os.tmpdir(),"style-film-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const library=path.join(dir,"library"),pack=path.join(library,"sample");
+  await mkdir(path.join(dir,".nami-editor"));
+  await mkdir(pack,{recursive:true});
+  await writeFile(path.join(dir,".nami-editor/workspace.json"),JSON.stringify({libraryFolders:[await realpath(library)]}));
+  const entry={id:"look",kind:"style",version:"1.0.0",manifest:"look.json"};
+  await writeFile(path.join(pack,"collection.json"),JSON.stringify({schema:"namicut.collection/1",id:"sample",items:[entry]}));
+  const inspect=async(preview:string)=>{
+    await writeFile(path.join(pack,"look.json"),JSON.stringify({...entry,schema:"namicut.style/1",guide:"STYLE.md",preview}));
+    const listing=await listLibrary(dir,{});
+    assert.equal(listing.total,1);
+    return listing.items[0];
+  };
+  const item=await inspect("example.mp4");
+  assert.equal(item.previewPath,"sample/example.mp4");
+  await writeFile(path.join(pack,"example.mp4"),"sample");
+  assert.equal((await readLibraryFile(dir,item.rootId,item.previewPath)).mediaKind,"video");
+  for(const value of ["../example.mp4","nested/clip.mp4","https://example.org/example.mp4","example.html",".hidden.mp4"])
+    assert.equal((await inspect(value)).previewPath,undefined);
+});
