@@ -25,7 +25,7 @@ export type AgentRow = {
   color?: number;
   /** Where it said it works (timeline microseconds), its team and helper name (editor_focus / editor_team). */
   area?: { start: number; end: number; name?: string; partId?: string };
-  team?: { code: string; name: string; lead: boolean };
+  team?: { code: string; name: string; lead: boolean; paired?: boolean };
   helperName?: string;
 };
 const mmss = (us: number) => { const s = Math.max(0, Math.round(us / 1e6)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -63,7 +63,7 @@ type AgentApp = Omit<import("../agent-apps").AgentApp, "setupId"> & {
   restart: boolean;
   manual?: false;
 } & import("../agent-access").ConnectionStatus;
-type Permission = { id: string; slot: string; name: string; role?: "viewer" | "editor"; projects?: string[] | "workspace"; live?: boolean };
+type Permission = { id: string; slot: string; name: string; role?: "viewer" | "editor"; projects?: string[] | "workspace"; sessions?: string[]; live?: boolean };
 type Connection = AgentApp | import("../agent-access").ManualConnection;
 type Send = (method: string, args?: any) => Promise<any>;
 
@@ -214,6 +214,16 @@ export function AgentsPanel({
       </div>
     );
   const here = agents.filter((r) => r.projectId === projectId && !(r.state === "idle" && r.closed));
+  // Keep a lead and its helpers together as activity timestamps change.
+  const grouped = new Map<string, AgentRow[]>();
+  for (const row of here) {
+    const key = row.team?.paired ? row.team.code : row.id;
+    const group = grouped.get(key) ?? [];
+    group.push(row);
+    grouped.set(key, group);
+  }
+  const ordered = [...grouped.values()].flatMap(group => group.sort((a, b) =>
+    Number(!!b.team?.lead) - Number(!!a.team?.lead) || (a.area?.start ?? 0) - (b.area?.start ?? 0)));
   // Connected chats on other videos are listed too (not only working ones), so Pull beside can reach them.
   const elsewhere = agents.filter((r) => r.projectId && r.projectId !== projectId && (shows(r) || (r.state === "idle" && !r.closed)));
   // Only what agents did (and takeovers): the user's own edits would bury them. Newest first. Undone rows stay,
@@ -228,19 +238,24 @@ export function AgentsPanel({
       ) : (
         <div className="agents-card">
           {here.length ? (
-            here.map((r) => (
+            ordered.map((r) => (
               <Item
                 key={r.id}
                 logo={r.client}
-                title={`${r.label || r.client}${r.team?.lead ? " · lead" : ""}`}
+                title={r.team?.paired ? (r.team.lead ? r.team.name + " · Lead" : r.helperName || r.label || r.client)
+                  : `${r.label || r.client}${r.team?.lead ? " · lead" : ""}`}
                 dot={tone(r)}
-                sub={areaText(r) + where(r) + stateLine(r)}
+                sub={r.team?.paired
+                  ? (r.area ? mmss(r.area.start) + "–" + mmss(r.area.end) : r.label || r.client) + " · " + STATE_TEXT[r.state]
+                  : areaText(r) + where(r) + stateLine(r)}
                 stacked
                 action={
                   <div className="agent-actions">
-                    {pull(r)}
+                    {!r.team?.paired && pull(r)}
                     {r.state === "stopped" ? (
                       <button onClick={() => send("agentClear", { id: r.id })}>Clear</button>
+                    ) : r.team?.paired && r.team.lead ? (
+                      <button className="agents-stop" onClick={() => send("agentStop", { id: r.id, team: true })}>Stop team</button>
                     ) : (
                       <button className="agents-stop" onClick={() => send("agentStop", { id: r.id })}>Stop</button>
                     )}
@@ -497,6 +512,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   const configured = managed.filter(a => a.connected && a.id !== target?.id).map(a => a.name);
   const action = sheet?.action;
   const reference = (slot: string) => setupReference(slot, permissions ?? []);
+  const identify = (p: Permission) => !p.role || permissions?.some(other => other.id !== p.id && other.name === p.name);
   const permission = sheet && "permission" in sheet ? sheet.permission : undefined;
   const choose = (row: Permission) => void run(async () => {
     const available = await window.nami.call("agentPermissions", { action: "projects", workspace });
@@ -530,6 +546,11 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   }, [action === "Add agent", waitingForClaude]);
   const open = (next?: Sheet) => { notify(""); setRetry(undefined); setCheck(""); setError(""); setSheet(next); };
   const close = () => { if (!working) open(); };
+  const permissionActions = (p: Permission) => <>
+    {p.role && !identify(p) && reference(p.slot) && <span>Setup {reference(p.slot)}</span>}
+    <button disabled={working || !enabled} onClick={() => choose(p)}>{p.role ? "Manage access" : "Review access"}</button>
+    {p.role && <button disabled={working || !enabled} onClick={() => open({ action: "Revoke access", permission: p })}>Revoke access</button>}
+  </>;
   const showing = !!sheet;
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -626,11 +647,20 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
       {permissions?.filter(p => !visible.some(a => assigned(a)?.id === p.id)).map(p =>
         <div className="connect-tile" key={p.id}><div className="agents-row">
           <AgentLogo name={p.name} native={nativeIcon(p.name)}/><strong>{p.name}
-            {reference(p.slot) && <span className="permission-id">{reference(p.slot)}</span>}</strong>
-          {p.live && <small data-status="Connected">Connected</small>}
+            {identify(p) && reference(p.slot) && <span className="permission-id">{reference(p.slot)}</span>}</strong>
+          {p.live ? <small data-status="Connected">Connected</small> : !enabled && <small>Paused</small>}
           <button className="permission-role" disabled={working || !enabled} onClick={() => choose(p)}>
             {p.role === "editor" ? "Editor" : p.role ? "Viewer" : "Review access"}</button>
-        </div></div>)}
+          <button className="connect-more" aria-label={`Options for ${p.name}`} aria-expanded={details === p.id}
+            onClick={() => setDetails(details === p.id ? "" : p.id)}>•••</button>
+        </div>
+        {details === p.id && <div className="connect-details">
+          {permissionActions(p)}
+          {p.sessions?.length === 1 && <button disabled={working} onClick={() => void run(async () => {
+            await send("agentStop", { id: p.sessions![0] });
+          })}>Stop session</button>}
+        </div>}
+        </div>)}
       {pending.filter(h => !permissions?.some(p => p.name === h.name)).map(h => {
         const app = hosts.find(row => row.name === h.name);
         const status = !enabled ? "Paused" : h.step === "ready" ? "Ready" : "Awaiting approval";
@@ -668,7 +698,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
         return <div className="connect-tile" key={a.id} data-agent={a.manual ? "manual" : a.id}>
           <div className="agents-row">
             <AgentLogo name={a.name} native={nativeIcon(a.name)} />
-            <strong title={name}>{name}{a.manual && managed.some(m => m.connected && m.name === a.name) ? " · Session" : ""}</strong>
+            <strong title={name}>{name}{grant && identify(grant) && reference(grant.slot) && <span className="permission-id">{reference(grant.slot)}</span>}{a.manual && managed.some(m => m.connected && m.name === a.name) ? " · Session" : ""}</strong>
             <small role="status" data-status={status} title={
               status === "Configured" ? "Existing setup. Optional activity tracking is available in Options." :
               status === "Open or restart" ? "Open " + a.name + " or restart it if already running." :
@@ -681,6 +711,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               onClick={() => setDetails(details === a.id ? "" : a.id)}>•••</button>
           </div>
           {details === a.id && <div className="connect-details">
+            {grant && permissionActions(grant)}
             {(status === "Open or restart" || status === "Ready" || status === "No access") &&
               <span>Ask {a.name} to list your NamiCut projects.</span>}
             {a.manual ? <span>{a.name === "Claude Desktop" ? "Manage this connection in Claude Desktop." : "Manage this connection in your agent’s MCP settings."}</span> :
@@ -717,14 +748,14 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               {host ? <AgentLogo name={host.name} native={host.icon}/> : <img src="./agents/mcp.svg" alt="" />}
             </div>}
           <h3 tabIndex={-1} id="connect-question">{permission && <AgentLogo name={permission.name} native={nativeIcon(permission.name)}/>}{title}</h3>
-          {permission && reference(permission.slot) && <span className="permission-id">Setup {reference(permission.slot)}</span>}
+          {permission && (identify(permission) || action === "Revoke access") && reference(permission.slot) && <span className="permission-id">Setup {reference(permission.slot)}</span>}
           {restricted && config?.env.NAMICUT_SETUP_ID && <span className="permission-id">Setup {reference(config.env.NAMICUT_SETUP_ID)}</span>}
         </div>
           <button className="connect-more" aria-label="Close" disabled={working} onClick={close}>{mark("close")}</button></header>
         {action === "Limit agent access" ? <>
           <p>This ends shared access to <strong>{label}</strong>. Each app will need your approval to reconnect. Older connectors may need a new setup.</p>
           {visible.map(a => <div className="agents-row" key={a.id}><AgentLogo name={a.name}/><strong>{a.name}</strong><small>Reconnect</small></div>)}
-          <p>Only viewing and timeline edits are available in this mode. You can’t switch back to shared access.</p>
+          <p>This mode supports viewing, editing and agent teams. You can’t switch back to shared access.</p>
           <div className="connect-actions"><button disabled={working} onClick={close}>Cancel</button>
             <button className="primary" disabled={working} onClick={() => change("switch")}>Switch permissions</button></div>
         </> : action === "Revoke access" ? <>
@@ -735,7 +766,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
           <div className="permission-picker">
             <div className="permission-roles">{(["viewer","editor"] as const).map(r =>
               <button key={r} aria-pressed={role === r} onClick={() => setRole(r)}>
-                <strong>{r === "viewer" ? "Viewer" : "Editor"}</strong><small>{r === "viewer" ? "Inspect only" : "Edit timeline"}</small>
+                <strong>{r === "viewer" ? "Viewer" : "Editor"}</strong><small>{r === "viewer" ? "Inspect only" : "Edit with helpers"}</small>
               </button>)}</div>
             <strong>Projects</strong>
             <div className="permission-projects">
@@ -746,7 +777,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
             </div>
             <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>All current and future projects</label>
           </div>
-          <p>{permission.slot === "cli" && "All local NamiCut CLI calls share this permission. "}This app may send shared content to its AI provider.</p>
+          <p>{permission.slot === "cli" && "All local NamiCut CLI calls share this permission. "}All agents using this connection share access. Content may reach their AI providers.</p>
           <div className="connect-actions">
             <button className="permission-revoke" disabled={working} onClick={() => permission.role ? open({action:"Revoke access",permission}) : change("revoke")}>{permission.role ? "Revoke" : "Decline"}</button>
             <button disabled={working} onClick={close}>Cancel</button>

@@ -60,7 +60,7 @@ import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { Pairings, approvals, migrate } from "./agent-pairing";
 import { includesProject } from "../../packages/mcp/permissions";
-import { permittedTools, restrictedDescription } from "../../packages/mcp/paired";
+import { pairedTools, permittedTools, teamGuide } from "../../packages/mcp/paired";
 import { TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { guide } from "../../packages/mcp/topics";
@@ -619,9 +619,10 @@ let sharedCalls = 0;
 let changingAccess = false;
 const pairedSession = (id: string, raw: string) => "paired-" + id + "-" + createHash("sha256").update(raw).digest("hex").slice(0, 24);
 function closePaired(id: string) {
-  for (const row of agents.rows()) if (row.id.startsWith("paired-" + id + "-")) {
-    agents.close(row.id);
-    connectionActivity.release(row.id);
+  for (const sessionId of agents.ids()) if (sessionId.startsWith("paired-" + id + "-")) {
+    agents.close(sessionId);
+    frames.cancel(sessionId);
+    connectionActivity.release(sessionId);
   }
 }
 const mcpFile = path.join(app.getPath("userData"), "mcp-connection.json");
@@ -825,7 +826,7 @@ async function agentApps() {
     a.id === "manual:" + h.id + ":" + h.name || (h.name === "Claude Desktop" && a.name === h.name)));
   const restricted = saved !== null || (!!store.root && (await readAccess(accessFile))?.workspace !== store.root);
   return { managed, manual, handoffs, restricted,
-    approvals: (saved ?? []).map(r => ({ ...r, live: connectionActivity.status(r.id, r.name, activeSession).live })),
+    approvals: (saved ?? []).map(r => ({ ...r, ...connectionActivity.status(r.id, r.name, activeSession) })),
     pending: pairings ? [...pairings.pending.values()].map(r =>
       ({ ...r, name: apps.find(a => a.setupId === r.slot)?.name ?? r.name })) : [] };
 }
@@ -4266,14 +4267,19 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       { const ptr = readPointer(a); pointers.set(ptr.projectId, ptr); }
       return true;
-    case "agentStop":
+    case "agentStop": {
       if (agent) throw new Error("Only the user can stop an agent");
-      agents.stop(String(a.id));
-      connectionActivity.release(String(a.id));
+      const id = String(a.id);
+      const ids = a.team === true ? agents.stopTeam(id) : [id];
+      if (a.team !== true) agents.stop(id);
+      for (const stopped of ids) {
+        connectionActivity.release(stopped);
+        frames.cancel(stopped);
+        beside.sessionGone(stopped);
+      }
       emit({ type: "agentConnection" });
-      frames.cancel(String(a.id));
-      beside.sessionGone(String(a.id));
       return agentRows();
+    }
     case "agentClear":
       if (agent) throw new Error("Not available to agents");
       agents.clear(String(a.id));
@@ -4387,6 +4393,10 @@ async function dispatch(
           const pairs = pairings;
           if (!pairs || pairs.workspace !== a.workspace) throw new Error("Turn on agent access first.");
           if (a.action === "approve") {
+            const prior = pairs.rows.find(r => r.id === a.id);
+            if (prior && prior.role === a.role && (prior.projects === a.projects ||
+                (Array.isArray(prior.projects) && Array.isArray(a.projects) &&
+                 prior.projects.length === a.projects.length && prior.projects.every(id => a.projects.includes(id))))) return true;
             if (a.projects !== "workspace") {
               const ids = new Set((await store.list()).map(p => p.id));
               if (!Array.isArray(a.projects) || !a.projects.length || !a.projects.every((id: string) => ids.has(id)))
@@ -4717,7 +4727,7 @@ async function agentHistory(view: ProjectStore, session: AgentSession, a: any, b
   if (!s) throw new Error("Open a project first");
   const action = a.action ?? a.direction ?? "undo";
   if (!["undo", "redo", "status"].includes(action)) throw new Error("action is undo, redo or status");
-  const actor: UndoActor = { kind: "agent", sessionId: session.id, ...(session.teamCode ? { team: session.teamCode } : {}) };
+  const actor: UndoActor = { kind: "agent", sessionId: session.id, team: agents.ownerTeam(session) };
   if (action === "status") {
     const now = Date.now();
     const rows = s.receipts.filter((r) => {
@@ -4794,7 +4804,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
   const reject = () => { throw new ToolFailure("denied", "This connection cannot perform that action."); };
   const grant = pairs.grants.authenticate(authorization);
   const row = pairs.lookup(grant.id);
-  const sessionId = pairedSession(row.id, rawId);
+  const sessionId = pairedSession(row.id, grant.id + ":" + rawId);
   const tools = permittedTools(grant.role === "editor");
   const current = () => {
     if (pairs !== pairings || pairs.workspace !== store.root ||
@@ -4807,9 +4817,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     return {};
   }
   if (name === "agent_loaded") return {};
-  const available = TOOLS.filter(t => tools.includes(t.name)).map(t => ({
-    ...t, description: restrictedDescription(t.name) || t.description,
-  }));
+  const available = pairedTools.filter(t => tools.includes(t.name));
   if (name === "agent_tools") return available;
   if (!tools.includes(name) || !rawId || rawId === "legacy") return reject();
   const session = agents.touch(sessionId, row.name);
@@ -4832,18 +4840,60 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         target: p && includesProject(grant, p.id) ? { id: p.id, name: p.name, revision: p.revision } : null,
         next: "Use editor_projects, then editor_open with an approved ID. Read editor_state before editing." };
     }
-    if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools.", access };
+    if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
+      (grant.role === "editor" ? " " + teamGuide : ""), access };
     if (name === "editor_projects") return (await ui.list()).filter(p => includesProject(grant, p.id))
       .map(({id, name}) => ({ id, name, pinned: id === session.projectId }));
     const projectId = proof.target.projectId;
     if (!projectId) return reject();
     const callId = randomUUID();
-    const meta = { author: { kind: "agent" as const, sessionId, client: row.name, ...agents.identity(session) }, callId };
+    const sameProject = session.projectId === projectId;
+    const owner = sameProject ? agents.ownerTeam(session) : undefined;
+    const identity = agents.identity(session, projectId);
+    const meta = { author: { kind: "agent" as const, sessionId, client: row.name, ...identity,
+      team: owner, helper: sameProject ? session.helperName : undefined }, callId };
     const view = await ui.load(projectId, meta);
     check();
     const s = view.session;
     if (!s || s.project.id !== projectId) return reject();
-    if (session.projectId !== projectId) agents.pin(session, projectId);
+    if (session.projectId !== projectId) {
+      if (session.projectId && name !== "editor_open") return reject();
+      agents.pin(session, projectId);
+    }
+    const verify = () => {
+      check();
+      if (session.projectId !== projectId || owner !== agents.ownerTeam(session)) reject();
+    };
+    verify();
+    const method = TOOL_METHODS[name];
+    const light = (phase: "reading" | "changed", targets: ActivityTarget[], changeIds?: string[]) => {
+      if (targets.length) emit({ type: "agentActivity", projectId, sessionId, ...identity, phase, targets, changeIds });
+    };
+    if (method === "team") {
+      agents.makeTeam(session, a.name, grant.id);
+      return { team: agents.teamOf(session), guide: teamGuide };
+    }
+    if (method === "focus") {
+      const focus = agents.focus(session, a, grant.id);
+      light("reading", readingTargets(method, a, s.project));
+      return { ...focus, label: identity.label };
+    }
+    light("reading", readingTargets(method, a, s.project));
+    if (method === "pageRead") {
+      const page = await readPage(view.directory);
+      return { projectId, version: page.version,
+        blocks: page.blocks.map(({ id, type, text, title, items, checks, rows, rowIds }) =>
+          ({ id, type, text, title, items, checks, rows, rowIds })) };
+    }
+    if (method === "partsRead") {
+      const { version, stopped, parts } = await partsHelpers.read(view);
+      return { projectId, version, stopped,
+        assets: s.project.assets.map(({ id, kind, duration }) => ({ id, kind, duration })),
+        parts: parts.map(({ id, name, section, source, timeline, status, picks }) => ({
+          id, name, section, source, timeline, status,
+          picks: picks.map(({ assetId, in: start, out, speed, crop, zoom }) => ({ assetId, in: start, out, speed, crop, zoom })),
+        })) };
+    }
     const snapshot = () => {
       const p = s.project;
       return { id: p.id, name: p.name, revision: p.revision,
@@ -4851,7 +4901,17 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         clips: p.clips.map(({ id, trackId, start, duration, assetId }) => ({ id, trackId, start, duration, assetId })),
         tracks: p.tracks.map(({ id, name }) => ({ id, name })) };
     };
-    if (name === "editor_open" || name === "editor_state") return { project: snapshot(), access };
+    if (name === "editor_open" || name === "editor_state") {
+      const team = agents.teamOf(session);
+      const onThisVideo = team ? agents.projectSessions(projectId)
+        .filter(r => r.teamCode === team.code)
+        .map(r => {
+          const member = agents.get(r.id)!;
+          return { ...agents.identity(member), lead: r.id === agents.team(team.code)?.lead,
+            area: agents.area(member), state: member.state };
+        }) : [];
+      return { project: snapshot(), access, team: team ?? null, onThisVideo };
+    }
     if (name === "editor_transcript_range") return transcriptRange(s.project, a);
     if (name === "editor_frame" || name === "editor_preview") {
       const { projectId: _, ...rest } = a;
@@ -4861,18 +4921,48 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       const status = await agentHistory(view, session, a);
       return { revision: status.revision, changes: status.changes?.map(({ summary, who, ago, reason, ...safe }) => safe) };
     }
-    if (grant.role !== "editor" || !["editor_edit", "editor_history"].includes(name)) return reject();
-    const request = a.requestId && requestIdentity([grant.id, String(grant.version), sessionId], projectId, name, a);
+    if (grant.role !== "editor" || !["edit", "history", "partsWrite", "partPlace"].includes(method)) return reject();
+    if (method === "partPlace" && !agents.teamOf(session)?.lead) return reject();
+    const request = a.requestId && requestIdentity([grant.id, String(grant.version), sessionId, owner || ""], projectId, name, a);
     const previous = request && agentRequests.repeat(request.key, request.signature);
     if (previous) return previous;
     ensureIdle(view, true);
     const write = async () => {
-      if (name === "editor_history") {
-        const { summary, ...receipt } = await agentHistory(view, session, a, check);
-        return receipt;
+      agents.noteWrite(session, projectId);
+      agents.activity(session, "editing", method === "partsWrite" ? "Preparing picks" : "Editing");
+      if (method === "partsWrite") {
+        if (a.ops.some((op: any) => op.picks?.some((pick: any) =>
+          !s.project.assets.some(asset => asset.id === pick.assetId)))) return reject();
+        const { version, updated } = await partsHelpers.write(view, a, session.helperName || identity.label, verify);
+        return { version, updated };
       }
-      const project = await s.commit(a.command, a.revision, undefined, meta, check);
-      return { project: { id: project.id, name: project.name, revision: project.revision }, changeId: s.changesFor(callId).at(-1) };
+      const before = s.project;
+      let result;
+      if (method === "history") {
+        const { summary, ...receipt } = await agentHistory(view, session, a, verify);
+        result = receipt;
+      } else if (method === "partPlace") {
+        result = await partsHelpers.place(view, a, a.revision, { version: a.partsVersion, check: verify });
+      } else {
+        const project = await s.commit(a.command, a.revision, undefined, meta, verify);
+        result = { project: { id: project.id, name: project.name, revision: project.revision } };
+      }
+      verify();
+      const ids = s.changesFor(callId);
+      const made = s.receipts.filter(r => ids.includes(r.id));
+      const targets = changedTargets(made, before, s.project);
+      light("changed", targets, ids);
+      const jump = jumpFocus(targets);
+      if (jump.clipIds.length || jump.start >= 0) {
+        touched.set(`${projectId}:${s.project.revision}`, jump);
+        emit({ type: "agentTouched", projectId, ...jump });
+      }
+      const warnings = made.flatMap(r => {
+        const { ripple, range, wholeVideo } = r.touches;
+        const touched = ripple ? { start: ripple.at, end: ripple.at + Math.max(1, Math.abs(ripple.delta)) } : range;
+        return agents.warnings(session, projectId, touched, !!wholeVideo, true);
+      });
+      return { ...result, changeId: ids.at(-1), ...(warnings.length ? { warnings } : {}) };
     };
     return request ? agentRequests.remember(request.key, write(), request.signature) : write();
   };
@@ -4968,10 +5058,11 @@ async function enableMcp() {
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
         if (pairs) {
-          const code = e instanceof ChangedError || (e instanceof ToolFailure && e.code === "changed") ? "changed"
+          const partsChanged = e instanceof Error && e.message.startsWith("Parts changed.");
+          const code = partsChanged || e instanceof ChangedError || (e instanceof ToolFailure && e.code === "changed") ? "changed"
             : e instanceof ToolFailure && e.code === "request_conflict" ? "request_conflict"
             : e instanceof UndoRefused ? "notYours" : e instanceof UndoBlocked ? "blocked" : "denied";
-          res.end(JSON.stringify(failure(new ToolFailure(code, code === "changed" ? "Refresh the project revision."
+          res.end(JSON.stringify(failure(new ToolFailure(code, partsChanged ? "Refresh parts with editor_parts_read." : code === "changed" ? "Refresh the project revision."
             : "This connection cannot perform that action."))));
           return;
         }
@@ -5011,7 +5102,7 @@ async function disableMcp() {
   mcp?.close();
   mcp = null;
   // Turning access off ends every agent session; finished work stays listed for the user.
-  for (const row of agents.rows()) agents.close(row.id);
+  for (const id of agents.ids()) { agents.close(id); frames.cancel(id); }
   await fs.rm(mcpFile, { force: true });
   await clearPairFiles();
 }

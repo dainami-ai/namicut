@@ -209,9 +209,41 @@ No model provider key is needed.
 Use `editor_discover`, `editor_projects`, `editor_open` and `editor_state` in order.
 Restricted results omit raw source paths and unrelated workspace data. Viewer
 can inspect timeline words, frames and audio levels. Editor adds a subset of
-timeline edits. File import, saved video previews, export, publishing, library
-changes, team operations and other unreviewed routes are unavailable in this
-mode. Shared mode retains the full catalogue and existing posting settings.
+timeline edits and team coordination, including Page text and part proposals.
+File import, saved video previews, export, publishing, library changes and
+ownership takeover remain unavailable. Shared mode retains the full catalogue
+and existing posting settings.
+
+### Parallel editing under one approval
+
+A host can use several models or sessions through the same approved setup.
+They share the setup's project access and role. The host controls delegation,
+which helpers receive tools and whether it asks for additional confirmation.
+NamiCut cannot identify separate models behind one connector. A helper on
+another machine or setup gets no automatic access. Never send a token or
+connection file in a helper brief.
+
+1. Open the approved project and call `editor_team` as lead. Each helper opens
+   the same project through its own session and calls `editor_focus` with the
+   returned team code, a name and a range in microseconds. Use distinct stable
+   `NAMICUT_SESSION` values for local CLI helpers. A code alone gives no access.
+2. Use `editor_state` for team presence and the project revision. Ranges are
+   advisory. Direct edits to independent objects can proceed together. On a
+   conflict, read again and check the intervening edit before retrying.
+3. Read `editor_page_read` and `editor_parts_read`. Assign distinct part IDs.
+   Use `editor_parts_write` with the current version to propose or update picks
+   from existing project assets. Refresh parts after a version conflict. Only
+   the lead calls `editor_part_place` using the part ID, current partsVersion
+   and timeline revision. Placement supports saved picks and screen or camera
+   layouts. Inspect the restricted schema with `editor_discover` before use.
+4. A host sharing one connector has one session and one area. Coordinate separate
+   proposals by part ID through the lead. Helpers without tools can return
+   suggestions to the lead if the creator permits sharing the content.
+5. Use `editor_history` with change IDs for selective undo within the live team.
+   Human and unrelated agent changes remain protected. **Stop team** in Agents
+   stops the group's NamiCut sessions and leaves the setup approved. Start a
+   fresh session for a new run. Stopping access cannot stop an external host's
+   own processes. **Revoke access** removes that setup's permission for all runs.
 
 Add a rule in `packages/mcp/permissions.ts` and a portable test for every new
 method and action. Enabling a restricted route also requires an explicit entry

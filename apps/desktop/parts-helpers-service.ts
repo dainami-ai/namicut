@@ -231,7 +231,7 @@ export class PartsHelpersService {
   }
 
   /** Lock-free, version-checked write of part statuses, notes, picks, and graphics (safe for parallel helpers). */
-  async write(store: ProjectStore, args: { version: number; ops: PartWriteOp[] }, helperLabel?: string) {
+  async write(store: ProjectStore, args: { version: number; ops: PartWriteOp[] }, helperLabel?: string, check?: () => void) {
     const project = store.project;
     if (!project) throw new Error("Open a project first");
     if (this.stopped.has(project.id)) throw new Error(STOPPED);
@@ -255,6 +255,10 @@ export class PartsHelpersService {
         return body;
       },
       args.version,
+      () => {
+        if (this.stopped.has(project.id)) throw new Error(STOPPED);
+        check?.();
+      },
     );
     this.d.emit({ type: "parts", projectId: project.id, version: saved.version });
     return {
@@ -269,7 +273,7 @@ export class PartsHelpersService {
    * Lead-only single-undo placement of one part's proposal onto the timeline:
    * picks (with crop, speed-to-fit, zoom), style graphics, style sounds, layout and screen look.
    */
-  async place(store: ProjectStore, args: PlacePartArgs, revision: number) {
+  async place(store: ProjectStore, args: PlacePartArgs, revision: number, verified?: { version: number; check: () => void }) {
     const project = store.project;
     if (!project) throw new Error("Open a project first");
     const projectId = project.id, directory = store.directory;
@@ -281,6 +285,7 @@ export class PartsHelpersService {
       throw new Error("Provide partId to place");
 
     const partsFile = await readParts(directory);
+    if (verified && verified.version !== partsFile.version) throw new Error("Parts changed. Refresh and try again.");
     const part = partsFile.parts.find((p) => p.id === args.partId);
     if (!part) throw new Error(`Part not found: ${args.partId}`);
 
@@ -530,10 +535,13 @@ export class PartsHelpersService {
       ...(replacing ? { replace } : {}),
     };
 
-    const committed = await store.commit(command, revision, { projectId, directory });
+    const commit = () => store.session!.commit(command, revision, { projectId, directory }, store.meta, () => {
+      if (this.stopped.has(projectId)) throw new Error(STOPPED);
+      verified?.check();
+    });
 
     // Record placed status, graphic IDs, picks, and optional note back in parts.nami.json.
-    const updatedParts = await updateParts(directory, (cur) => {
+    const record = (cur: Parameters<typeof applyPartsOps>[0]) => {
       const target = cur.parts.find((p) => p.id === part.id);
       if (!target) return cur;
       // Graphics this part placed before were removed above; keep only graphics placed elsewhere plus the new ones.
@@ -556,12 +564,18 @@ export class PartsHelpersService {
         ...(args.note ? { addNotes: [args.note] } : {}),
       };
       return applyPartsOps(cur, [op]);
-    });
+    };
+    let appliedRevision: number;
+    const apply = async () => { appliedRevision = (await commit()).revision; };
+    if (!verified) await apply();
+    const updatedParts = verified
+      ? await editParts(directory, record, verified.version, apply)
+      : await updateParts(directory, record);
     this.d.emit({ type: "parts", projectId, version: updatedParts.version });
 
     return {
       projectId,
-      revision: committed.revision,
+      revision: appliedRevision!,
       partId: part.id,
       timeline: timeline ? { start: timeline.start, end: timeline.end } : null,
       placed: {

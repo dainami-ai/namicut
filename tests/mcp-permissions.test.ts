@@ -1,4 +1,5 @@
 import test from "node:test";
+import { AgentSessions } from "../apps/desktop/agent-sessions";
 import { AgentGrants } from "../apps/desktop/agent-grants";
 import assert from "node:assert/strict";
 import { TOOLS, TOOL_METHODS } from "../packages/mcp/tools";
@@ -23,8 +24,8 @@ test("each advertised tool has an explicit permission rule and known default rol
   const read = new Set(["discover", "guide", "projects", "open", "state", "pointer", "projectContext",
     "transcriptRange", "sourceFrames", "sourceSearch", "firstCut", "history", "motionSource", "inspectFrame",
     "agentPreview", "reviewImage", "pageRead", "partsRead"]);
-  const edits = new Set(["edit", "reviewPacket", "reviewResult", "reviewReport", "pageWrite", "partsWrite", "partPlace"]);
-  const blocked = new Set(["show", "showBeside", "cutout", "team", "focus", "takeover"]);
+  const edits = new Set(["edit", "reviewPacket", "reviewResult", "reviewReport", "pageWrite", "partsWrite", "partPlace", "team", "focus"]);
+  const blocked = new Set(["show", "showBeside", "cutout", "takeover"]);
   for (const { name } of TOOLS) {
     const { example } = describeTool(name);
     const method = TOOL_METHODS[name];
@@ -195,4 +196,60 @@ test("downgrade invalidates work already authorized and changes the retry namesp
   assert.ok(request().grant.version > read.grant.version);
   access.revoke(a.id);
   denied(() => access.setRole(a.id, "editor"));
+});
+
+test("paired team and placement schemas reject shared-only fields and cached calls", () => {
+  const access = new AgentGrants("one");
+  const token = "Bearer " + access.issue(["project-id"], "editor").token;
+  const check = (tool: string, args: object) => access.authorize(token, context, tool, args);
+  const place = { revision: 2, partsVersion: 3, partId: "section" };
+  check("editor_team", { name: "Film" });
+  check("editor_part_place", place);
+  for (const unsafe of [{ graphics: [{ source: "external" }] }, { sounds: [] }, { screenLook: true },
+    { layout: { kind: "screen", source: "unknown" } }, { picks: [] }])
+    denied(() => check("editor_part_place", { ...place, ...unsafe }));
+  const update = { op: "update", id: "section" };
+  const write = (extra: object) => check("editor_parts_write", { version: 1, ops: [{ ...update, ...extra }] });
+  write({ picks: [{ assetId: "b-roll", in: 0, out: 10 }] });
+  for (const unsafe of [{ placed: { clipIds: ["original"] } }, { helper: "Lead" },
+    { picks: [{ assetId: "b-roll", in: 0, out: 10, path: "outside" }] }, { status: "placed" }])
+    denied(() => write(unsafe));
+  denied(() => check("editor_takeover", { from: "other", userSaid: "take over" }));
+});
+
+test("paired teams enforce project, approval and run boundaries, even with the right join code", () => {
+  const agents = new AgentSessions();
+  const open = (id: string, project = "A") => {
+    const session = agents.touch(id, "Same label");
+    agents.pin(session, project);
+    return session;
+  };
+  const lead = open("lead"), helper = open("helper"), bystander = open("other"), elsewhere = open("elsewhere", "B");
+  const { code } = agents.makeTeam(lead, "One", "grant");
+  const area = { team: code, name: "Hook", start: 0, end: 100 };
+  assert.throws(() => agents.focus(elsewhere, area, "grant"));
+  assert.throws(() => agents.focus(bystander, area, "other-grant"));
+  assert.throws(() => agents.focus(bystander, area));
+  assert.throws(() => agents.focus(helper, { ...area, end: -1 }, "grant"));
+  assert.equal(agents.teamOf(helper), undefined);
+  agents.focus(lead, { name: "Overview", start: 100, end: 200 }, "grant");
+  assert.equal(agents.focus(lead, area, "grant").sharedSession, true);
+  assert.equal(agents.area(lead)?.name, "Overview");
+  agents.focus(helper, area, "grant");
+  assert.equal(agents.ownerTeam(lead), agents.ownerTeam(helper));
+  assert.notEqual(agents.ownerTeam(lead), code);
+  assert.ok(!JSON.stringify(agents.rows()).includes(agents.ownerTeam(lead)!));
+  assert.throws(() => agents.makeTeam(helper, "Two", "grant"));
+  assert.deepEqual(agents.warnings(bystander, "A", area, false, true), []);
+  assert.ok(agents.warnings(lead, "A", area, false, true).length);
+  assert.deepEqual(agents.stopTeam(helper.id), []);
+  assert.deepEqual(agents.stopTeam(lead.id), ["lead", "helper"]);
+  assert.throws(() => agents.touch("helper", "Other"));
+  assert.throws(() => agents.focus(bystander, area, "grant"));
+  assert.equal(agents.touch("other", "Same label"), bystander);
+  const next = agents.makeTeam(bystander, "One", "grant");
+  assert.notEqual(next.code, code);
+  agents.pin(bystander, "B");
+  assert.equal(agents.teamOf(bystander), undefined);
+  assert.equal(agents.team(next.code), undefined);
 });

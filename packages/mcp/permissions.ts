@@ -105,7 +105,7 @@ const rules: Record<string, Rule> = {
     return a.show.includes("video") ? need("project", "export") : view;
   },
   reviewPacket: edit, reviewImage: view, reviewResult: edit, reviewReport: edit,
-  team: denied, focus: denied, takeover: denied,
+  team: edit, focus: edit, takeover: denied,
   pageRead: view, pageWrite(a) { checkOps(a.ops, page); return edit; },
   partsRead: view, partsWrite(a) { checkOps(a.ops, ["update", "propose"]); return edit; },
   partPlace: edit,

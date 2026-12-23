@@ -240,6 +240,47 @@ async function checkPermissions(call, project) {
     assert.ok((await run(manual, "editor_edit", edit)).repeatedRequest);
     assert.equal((await run(desktop, "editor_state")).project.name, "Scoped edit");
     await run(manual, "editor_history", { direction: "undo" });
+    const helper = await connect("Helper", setup);
+    try {
+      assert.ok((await tools(helper)).includes("editor_team"));
+      assert.ok(!(await tools(desktop)).includes("editor_team"));
+      const code = (await run(manual, "editor_team", { name: "Test" })).team.code;
+      await run(helper, "editor_open", args);
+      await run(desktop, "editor_focus", { team: code }, true);
+      await run(helper, "editor_focus", { team: code, name: "Intro", start: 0, end: 1000000 });
+      const group = await run(manual, "editor_state");
+      assert.equal(group.onThisVideo.length, 2);
+      const update = await run(helper, "editor_edit", { ...edit, revision: group.project.revision });
+      await run(manual, "editor_history", { action: "undo", changeIds: [update.changeId] });
+      const shared = await run(manual, "editor_focus", { team: code, name: "Shared task" });
+      assert.ok(shared.sharedSession);
+      const current = (await run(helper, "editor_state")).project;
+      const patch = name => ({ revision: current.revision, command: {
+        type: "patch", id: current.clips[0].id, value: { name },
+      } });
+      const edits = await Promise.all([manual, helper].map((client, index) =>
+        client.callTool({ name: "editor_edit", arguments: patch("Cut " + index) })));
+      assert.equal(edits.filter(r => r.isError).length, 1);
+      assert.equal(edits.find(r => r.isError).structuredContent.code, "changed");
+      const winner = JSON.parse(edits.find(r => !r.isError).content[0].text);
+      await run(manual, "editor_history", { action: "undo", changeIds: [winner.changeId] });
+      const parts = await run(helper, "editor_parts_read");
+      const proposal = await run(helper, "editor_parts_write", {
+        version: parts.version, ops: [{ op: "propose", id: "intro", name: "Intro" }],
+      });
+      const placement = { partId: "intro", partsVersion: proposal.version,
+        revision: (await run(manual, "editor_state")).project.revision,
+        layout: { kind: "screen", start: 0, duration: 500000 } };
+      await run(helper, "editor_part_place", placement, true);
+      const placed = await run(manual, "editor_part_place", placement);
+      await run(manual, "editor_history", { action: "undo", changeIds: [placed.changeId] });
+      const lead = (await call("agents")).find(r => r.team?.code === code && r.team.lead);
+      await call("agentStop", { id: lead.id, team: true });
+      await run(helper, "editor_state", {}, true);
+      await run(manual, "editor_state", {}, true);
+      await run(desktop, "editor_state");
+      console.log("One approval, helper proposal, lead placement, team undo and isolated Stop team verified");
+    } finally { await helper.close(); }
     const grant = (await read()).approvals.find(r => r.slot === manualSlot);
     await change("approve", { id: grant.id, projects: [project.id], role: "viewer" });
     await run(manual, "editor_edit", edit, true);

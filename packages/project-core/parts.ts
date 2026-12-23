@@ -310,7 +310,7 @@ export function saveParts(dir: string, next: PartsBody, version: number): Promis
 }
 
 /** Applies a version-checked transform to `parts.nami.json` (used by agent writes in Stage 5). */
-export function editParts(dir: string, fn: (current: PartsFile) => PartsBody, version: number): Promise<PartsFile> {
+export function editParts(dir: string, fn: (current: PartsFile) => PartsBody, version: number, beforeSave?: () => void | Promise<void>): Promise<PartsFile> {
   return serial(dir, async () => {
     const before = await readParts(dir);
     if (version !== before.version) throw new Error(STALE);
@@ -321,6 +321,9 @@ export function editParts(dir: string, fn: (current: PartsFile) => PartsBody, ve
       version: before.version + 1,
       updatedAt: new Date().toISOString(),
     });
+    // Placement validates the proposal and commits its timeline change while
+    // holding this version, before another helper can replace the picks.
+    if (beforeSave) await beforeSave();
     await atomic(path.join(dir, FILE), saved);
     return saved;
   });
