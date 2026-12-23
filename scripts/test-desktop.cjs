@@ -162,8 +162,293 @@ async function checkDesktopExtension(call) {
     const guide = await client.callTool({ name: "editor_guide", arguments: {} });
     assert.ok(!guide.isError && (await desktop())?.live);
   } finally { await client.close(); }
-  if (process.env.TEST_PHASE === "reopen") fs.rmSync(install, { recursive: true });
+
   console.log("Extracted Claude extension verified", process.env.TEST_PHASE);
+}
+
+// Shared workspace compatibility is exercised above. Upgrade the disposable
+// profile, then use the actual connector builds with no model or account.
+async function checkPermissions(call, project) {
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+  const profile = process.env.NAMI_USER_DATA;
+  const workspace = (await call("state")).workspace;
+  const read = () => call("agentApps", { progress: true });
+  const change = (action, fields) => call("agentPermissions", { workspace, action, ...fields });
+  const connect = async (name, config) => {
+    const client = new Client({ name, version: "1" });
+    await client.connect(new StdioClientTransport({ ...config, stderr: "ignore" }));
+    return client;
+  };
+  const slot = (name) => read().then(rows => rows.pending.find(r => r.slot === name));
+  const approve = async (name, role) => {
+    const row = await slot(name);
+    assert.ok(row, "permission request expected");
+    await change("approve", { id: row.id, role, projects: [project.id] });
+  };
+  const run = async (client, name, args = {}, refused = false) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(!!result.isError, refused, name);
+    assert.ok(!JSON.stringify(result).includes("mcp-connection.json"));
+    if (!refused) return JSON.parse(result.content[0].text);
+  };
+  const tools = async client => (await client.listTools()).tools.map(t => t.name);
+  const setup = JSON.parse(fs.readFileSync(path.join(process.env.NAMI_AGENT_HOME, "manual.json"))).mcpServers.namicut;
+  const manualSlot = setup.env.NAMICUT_SETUP_ID;
+  const connection = path.join(profile, "mcp-connection.json");
+  const shared = JSON.parse(fs.readFileSync(connection));
+  await change("switch", { confirm: true, enabled: true });
+  const endpoint = JSON.parse(fs.readFileSync(connection));
+  assert.ok(!endpoint.token && endpoint.enrollment);
+  const legacy = await fetch(endpoint.url, {
+    method: "POST", redirect: "error", headers: { authorization: "Bearer " + shared.token },
+    body: JSON.stringify({ name: "editor_projects" }),
+  });
+  assert.ok(!legacy.ok);
+  const manual = await connect("Test host", setup);
+  const root = path.dirname(process.env.TEST_CLIP);
+  const extension = path.join(root, "Claude Extensions", "NamiCut");
+  const config = JSON.parse(fs.readFileSync(path.join(extension, "manifest.json"))).server.mcp_config;
+  const desktop = await connect("Test host", {
+    command: process.execPath, args: config.args.map(a => a.replace("${__dirname}", extension)),
+    env: { HOME: root, USERPROFILE: root, APPDATA: path.dirname(profile), ELECTRON_RUN_AS_NODE: "1" },
+  });
+  const cliSession = (session, ...args) => require("node:util").promisify(require("node:child_process").execFile)(
+    process.execPath, [path.resolve("dist/cli.cjs"), ...args],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NAMICUT_SETUP_ID: "", NAMICUT_SESSION: session } });
+  const cli = (...args) => cliSession("", ...args);
+  try {
+    assert.deepEqual(await tools(manual), ["editor_discover"]);
+    assert.deepEqual(await tools(desktop), ["editor_discover"]);
+    await assert.rejects(cli("discover"), e => e.stderr.includes("denied"));
+    await approve("cli", "viewer");
+    assert.equal(JSON.parse((await cli("discover")).stdout).access.role, "viewer");
+    assert.ok(!(await cli("tools")).stdout.includes("editor_edit"));
+    await approve("desktop", "viewer");
+    await approve(manualSlot, "editor");
+    assert.ok(!(await tools(desktop)).includes("editor_edit"));
+    assert.ok((await tools(manual)).includes("editor_edit"));
+    const args = { id: project.id };
+    await run(desktop, "editor_open", args);
+    const state = await run(manual, "editor_open", args);
+    assert.ok(!state.project.assets && !state.workspace);
+    const edit = { revision: state.project.revision, requestId: "one", command: { type: "rename", name: "Scoped edit" } };
+    await run(desktop, "editor_edit", edit, true);
+    await run(desktop, "editor_preview", { start: 0, end: 500000, show: ["video"] }, true);
+    const frame = await desktop.callTool({ name: "editor_frame", arguments: { time: 0, revision: edit.revision } });
+    assert.equal(frame.content[1]?.type, "image");
+    const kept = await run(manual, "editor_edit", {
+      revision: edit.revision, command: { type: "rename", name: "Keep this edit" },
+    });
+    edit.revision = kept.project.revision;
+    await run(manual, "editor_edit", edit);
+    assert.ok((await run(manual, "editor_edit", edit)).repeatedRequest);
+    assert.equal((await run(desktop, "editor_state")).project.name, "Scoped edit");
+    const undo = { action: "undo", requestId: "undo-once" };
+    const original = await run(manual, "editor_history", undo);
+    const helper = await connect("Helper", setup);
+    try {
+      assert.ok((await tools(helper)).includes("editor_team"));
+      assert.ok(!(await tools(desktop)).includes("editor_team"));
+      const code = (await run(manual, "editor_team", { name: "Test" })).team.code;
+      const retried = await run(manual, "editor_history", undo);
+      assert.ok(retried.repeatedRequest);
+      assert.deepEqual(retried.undone, original.undone);
+      await run(manual, "editor_history", { ...undo, changeIds: [kept.changeId] }, true);
+      assert.equal((await run(manual, "editor_state")).project.name, "Keep this edit");
+      await run(manual, "editor_history", { action: "undo", changeIds: [kept.changeId] });
+      await run(helper, "editor_open", args);
+      await run(desktop, "editor_focus", { team: code }, true);
+      await run(helper, "editor_focus", { team: code, name: "Intro", start: 0, end: 1000000 });
+      const group = await run(manual, "editor_state");
+      assert.equal(group.onThisVideo.length, 2);
+      const update = await run(helper, "editor_edit", { ...edit, revision: group.project.revision });
+      await run(manual, "editor_history", { action: "undo", changeIds: [update.changeId] });
+      const shared = await run(manual, "editor_focus", { team: code, name: "Shared task" });
+      assert.ok(shared.sharedSession);
+      const current = (await run(helper, "editor_state")).project;
+      const patch = name => ({ revision: current.revision, command: {
+        type: "patch", id: current.clips[0].id, value: { name },
+      } });
+      const edits = await Promise.all([manual, helper].map((client, index) =>
+        client.callTool({ name: "editor_edit", arguments: patch("Cut " + index) })));
+      assert.equal(edits.filter(r => r.isError).length, 1);
+      assert.equal(edits.find(r => r.isError).structuredContent.code, "changed");
+      const winner = JSON.parse(edits.find(r => !r.isError).content[0].text);
+      await run(manual, "editor_history", { action: "undo", changeIds: [winner.changeId] });
+      const parts = await run(helper, "editor_parts_read");
+      const proposal = await run(helper, "editor_parts_write", {
+        version: parts.version, ops: [{ op: "propose", id: "intro", name: "Intro" }],
+      });
+      const placement = { partId: "intro", partsVersion: proposal.version,
+        revision: (await run(manual, "editor_state")).project.revision,
+        layout: { kind: "screen", start: 0, duration: 500000 } };
+      await run(helper, "editor_part_place", placement, true);
+      const placed = await run(manual, "editor_part_place", placement);
+      await run(manual, "editor_history", { action: "undo", changeIds: [placed.changeId] });
+      const lead = (await call("agents")).find(r => r.team?.code === code && r.team.lead);
+      await call("agentStop", { id: lead.id, team: true });
+      await run(helper, "editor_state", {}, true);
+      await run(manual, "editor_state", {}, true);
+      await run(desktop, "editor_state");
+      console.log("One approval, helper proposal, lead placement, team undo and isolated Stop team verified");
+    } finally { await helper.close(); }
+    const grant = (await read()).approvals.find(r => r.slot === manualSlot);
+    await change("approve", { id: grant.id, projects: [project.id], role: "viewer" });
+    await run(manual, "editor_edit", edit, true);
+    const revoked = (await read()).approvals.find(r => r.slot === "desktop");
+    await change("revoke", { id: revoked.id });
+    await run(desktop, "editor_projects", {}, true);
+    assert.equal((await run(manual, "editor_projects")).length, 1);
+    const cliGrant = (await read()).approvals.find(r => r.slot === "cli");
+    await change("approve", { id: cliGrant.id, projects: [project.id], role: "editor" });
+    const named = async (suffix, tool, input = {}) => JSON.parse((await cliSession("a".repeat(62) + suffix,
+      "call", tool, JSON.stringify(input))).stdout);
+    await named("A", "editor_open", args);
+    const { team } = await named("A", "editor_team", { name: "Independent" });
+    assert.equal((await named("B", "editor_open", args)).team, null);
+    const before = (await named("A", "editor_state")).project;
+    const own = await named("A", "editor_edit", {
+      revision: before.revision, command: { type: "rename", name: "A's edit" },
+    });
+    const undoOwn = { action: "undo", changeIds: [own.changeId] };
+    await assert.rejects(named("B", "editor_history", undoOwn), e => e.stderr.includes("notYours"));
+    await named("A", "editor_history", undoOwn);
+    const lead = (await call("agents")).find(r => r.team?.code === team.code && r.team.lead);
+    await call("agentStop", { id: lead.id, team: true });
+    await assert.rejects(named("A", "editor_state"));
+    assert.equal((await named("B", "editor_state")).project.id, project.id);
+
+    // Full production uses an isolated source folder, a second project, and
+    // the actual MCP connector. It must leave the user's open video alone.
+    const sourceDir = path.join(root, "Approved inputs");
+    fs.mkdirSync(sourceDir);
+    const clip = path.join(sourceDir, "sample.mp4");
+    fs.copyFileSync(process.env.TEST_CLIP, clip);
+    const permit = async (slot, projects, extra = {}) =>
+      change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
+    await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
+    assert.equal((await tools(manual)).length, 56);
+    await permit("cli", "workspace", { library: true, posting: true });
+    assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
+    for (const name of await tools(manual)) {
+      const sdk = await run(manual, "editor_discover", { tool: name });
+      const command = JSON.parse((await cli("tools", name)).stdout);
+      assert.deepEqual(sdk.inputSchema, command.inputSchema, name);
+      assert.deepEqual(sdk.example, command.example, name);
+    }
+    const film = (await run(manual, "editor_create", { name: "Production" })).project;
+    await permit(manualSlot, [film.id], { folder: sourceDir });
+    const catalogue = await tools(manual);
+    assert.ok(catalogue.includes("editor_export") && !catalogue.includes("editor_publish_send"));
+    assert.ok(!catalogue.includes("editor_library_get") && !catalogue.includes("editor_create"));
+    await run(manual, "editor_open", args, true);
+    await run(manual, "editor_open", { id: film.id });
+    await run(manual, "editor_publish_send", { apps: ["youtube"] }, true);
+    await run(manual, "editor_import", { revision: film.revision, files: [process.env.TEST_CLIP] }, true);
+    const discover = await run(manual, "editor_discover", { tool: "editor_import" });
+    assert.ok(discover.inputs.includes("source/") && !JSON.stringify(discover).includes(sourceDir));
+    const add = { revision: film.revision, files: ["source/sample.mp4"], start: 0, requestId: "only-once" };
+    const imported = await run(manual, "editor_import", add);
+    assert.equal(imported.project.assets.filter(asset => asset.name === "sample.mp4").length, 1);
+    assert.ok(!JSON.stringify(imported).includes(root));
+    assert.ok((await run(manual, "editor_import", add)).repeatedRequest);
+    const crew = [];
+    const productionTeam = (await run(manual, "editor_team", { name: "Production" })).team.code;
+    let revision = imported.project.revision;
+    try {
+      for (const name of ["Rough cut", "Captions", "Page", "Title"]) {
+        const client = await connect(name, setup);
+        crew.push(client);
+        await run(client, "editor_open", { id: film.id });
+        await run(client, "editor_focus", { team: productionTeam, name, start: 0, end: 1000000 });
+      }
+      assert.equal((await run(manual, "editor_state")).onThisVideo.length, 5);
+      const split = await run(crew[0], "editor_edit", { revision,
+        command: { type: "split", id: imported.project.clips[0].id, at: 500000 } });
+      fs.writeFileSync(path.join(sourceDir, "words.json"), JSON.stringify([{ word: "Hello", start: 0.1, end: 0.4 }]));
+      const assetId = imported.project.assets.find(asset => asset.name === "sample.mp4").id;
+      const words = await run(crew[1], "editor_import_transcript", { revision: split.project.revision, assetId, path: "source/words.json" });
+      const caption = await run(crew[1], "editor_edit", { revision: words.project.revision, command: { type: "captions", assetId } });
+      revision = caption.project.revision;
+      const page = await run(crew[2], "editor_page_read");
+      const saved = await run(crew[2], "editor_page_write", { version: page.version,
+        ops: [{ op: "add", block: { type: "text", text: "The opening" } }] });
+      assert.ok(saved.version > page.version);
+      assert.ok(JSON.stringify(await run(manual, "editor_page_read")).includes("The opening"));
+      const motion = await run(crew[3], "editor_add_motion", { revision, templateId: "clear-title", start: 0, duration: 1000000 });
+      assert.equal(motion.project.motions.length, 1);
+      revision = motion.project.revision;
+      assert.deepEqual(fs.readFileSync(clip), fs.readFileSync(process.env.TEST_CLIP));
+    } finally {
+      await Promise.all(crew.map(c => c.close()));
+    }
+    const sized = await run(manual, "editor_edit", { revision,
+      command: { type: "canvas", value: { width: 320, height: 180 } } });
+    const output = await run(manual, "editor_export", { projectId: film.id, revision: sized.project.revision,
+      range: { start: 0, end: 1000000 }, options: { kind: "video", size: "original" } });
+    assert.equal(path.basename(output.file), output.file);
+    const receipt = (await call("exportList")).find(job => job.id === output.jobId);
+    assert.equal(path.basename(receipt.result.file), output.file);
+    const streams = JSON.parse(execFileSync(ffprobe, ["-v", "error", "-show_streams", "-of", "json", receipt.result.file])).streams;
+    assert.ok(streams.some(s => s.codec_type === "video") && streams.some(s => s.codec_type === "audio"));
+    assert.equal((await run(manual, "editor_export_list")).length, 1);
+    await permit("cli", [film.id]);
+    assert.deepEqual(await named("C", "editor_export_list"), []);
+    await assert.rejects(named("C", "editor_export_status", { jobId: output.jobId }));
+    assert.equal((await named("C", "editor_open", { id: film.id })).project.assets.filter(asset => asset.name === "sample.mp4").length, 1);
+    assert.equal((await call("state")).project.id, project.id);
+    const pending = await run(manual, "editor_export_submit", { projectId: film.id, revision: sized.project.revision,
+      options: { kind: "video", size: "original" } });
+    await permit(manualSlot, [film.id], { role: "viewer" });
+    const currentStage = async () => (await call("exportList")).find(j => j.id === pending.id).stage;
+    for (let attempt = 0; attempt < 100 && await currentStage() !== "cancelled"; attempt++)
+      await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(await currentStage(), "cancelled");
+    await run(manual, "editor_export_status", { jobId: pending.id }, true);
+    assert.equal((await tools(manual)).length, 9);
+    await run(manual, "editor_export_status", { jobId: output.jobId }, true);
+    console.log("Full access: 56 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+
+    const folder = path.join(profile, "agent-permissions");
+    const records = fs.readdirSync(folder);
+    assert.equal(records.length, 1);
+    // Lose the approval after the project temp file is flushed, before it
+    // replaces the live file. Both the response and the saved edit must fail.
+    await permit(manualSlot, [film.id], { role: "editor" });
+    const beforeLoss = (await run(manual, "editor_open", { id: film.id })).project;
+    const openFile = fs.promises.open;
+    let interrupted;
+    try {
+      fs.promises.open = async function (file, ...options) {
+        const handle = await openFile.call(this, file, ...options);
+        if (!interrupted && /^project\.nami\.json\..+\.tmp$/.test(path.basename(String(file)))) {
+          const sync = handle.sync.bind(handle);
+          handle.sync = async () => {
+            await sync();
+            const document = path.join(path.dirname(file), "project.nami.json");
+            if (JSON.parse(fs.readFileSync(document)).id !== film.id) return;
+            interrupted = document;
+            fs.unlinkSync(path.join(folder, records[0]));
+          };
+        }
+        return handle;
+      };
+      await run(manual, "editor_edit", { revision: beforeLoss.revision, command: { type: "rename", name: "Revoked" } }, true);
+    } finally { fs.promises.open = openFile; }
+    assert.ok(interrupted);
+    const unchanged = JSON.parse(fs.readFileSync(interrupted));
+    assert.equal(unchanged.name, beforeLoss.name);
+    assert.equal(unchanged.revision, beforeLoss.revision);
+    await run(manual, "editor_projects", {}, true);
+    await assert.rejects(named("B", "editor_state"));
+    assert.deepEqual((await read()).approvals, []);
+    console.log("Restricted CLI, desktop extension, manual approval, composed frame, edit, downgrade and revoke verified");
+    console.log("Undo retry across team creation, distinct long CLI names and live approval loss verified");
+  } finally {
+    await Promise.all([manual.close(), desktop.close()]);
+    fs.rmSync(extension, { recursive: true, force: true });
+  }
 }
 
 // Legacy connectors send no session header. Retrying an unqualified undo must
@@ -294,6 +579,7 @@ async function checkManualConnection(call, project) {
     const kimi = (await call("agentApps")).find(a => a.id === "kimi");
     await call("agentDisconnect", { id: "kimi", revision: kimi.revision, workspace, enabled: mcpEnabled });
     assert.equal((await call("agentApps")).find(a => a.id === "kimi").connected, false);
+    await checkPermissions(call, project);
     await call("mcp", { enabled: false });
     assert.deepEqual(await manual(), []);
   }
@@ -335,6 +621,14 @@ async function exercise(win) {
   };
   await waitFor('document.querySelector("#root button")');
   const phase = process.env.TEST_PHASE;
+  if (phase === "edit") {
+    // Seed an existing opt-in using the editor's canonical workspace path.
+    // The parent process can use a different spelling of the same folder.
+    const { workspace } = await call("state");
+    fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, "agent-access.json"), JSON.stringify({
+      schemaVersion: 1, enabled: false, workspace, changedAt: new Date().toISOString()
+    }));
+  }
   for (const id of ["kimi", "opencode", "muse"]) await checkAgentConnection(call, id);
   if (phase === "edit") await checkSetupCopy(call);
   let { project } = await call("state");
@@ -353,6 +647,8 @@ async function exercise(win) {
     ({ project } = await call("history", { direction: "redo" }));
   }
   await checkManualConnection(call, project);
+  // The scoped rename and undo each advance the project revision.
+  if (phase === "reopen") ({ project } = await call("state"));
   assert.equal(project.name, "Portable edit");
   assert.ok(project.assets.some(asset => asset.kind === "video" && asset.hasAudio));
   assert.ok(project.assets.some(asset => asset.kind === "image"), "Missing default wallpaper");

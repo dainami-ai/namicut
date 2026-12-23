@@ -143,8 +143,10 @@ export class ExportJobs {
         "id" | "createdAt" | "updatedAt" | "fingerprint" | "stage" | "message"
       >;
     },
+    check?: () => void,
   ) {
     const operation = this.submitting.then(async () => {
+      check?.();
       if (this.closing) throw new Error("NamiCut is closing");
       const fingerprint = createHash("sha256")
         .update(
@@ -164,7 +166,7 @@ export class ExportJobs {
         const old = this.jobs.find(
           (j) =>
             j.workspace === input.job.workspace &&
-            j.idempotencyKey === input.job.idempotencyKey,
+            j.approvalId === input.job.approvalId && j.idempotencyKey === input.job.idempotencyKey,
         );
         if (old) {
           if (old.fingerprint !== fingerprint)
@@ -192,6 +194,11 @@ export class ExportJobs {
         job,
         directory,
       });
+      try { check?.(); }
+      catch (error) {
+        await fs.rm(directory, { recursive: true, force: true });
+        throw error;
+      }
       this.jobs.unshift(job);
       await this.persist();
       this.onChange();
@@ -324,7 +331,7 @@ export class ExportJobs {
     await this.persist();
     this.onChange();
   }
-  async retry(id: string, workspace: string) {
+  async retry(id: string, workspace: string, check?: () => void) {
     const j = this.get(id, workspace);
     if (!isExportTerminal(j.stage) || j.stage === "completed")
       throw new Error("Only stopped exports can be retried");
@@ -381,7 +388,7 @@ export class ExportJobs {
         "-retry-" + uid().slice(0, 8) + "$1",
       ),
       job: { ...base, retryOf: id },
-    });
+    }, check);
   }
   wait(id: string, workspace: string): Promise<ExportJob> {
     const j = this.get(id, workspace);

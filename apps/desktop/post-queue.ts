@@ -11,6 +11,7 @@ import { rowOf } from "../../packages/project-core/publish-pack";
 import { unrecordedRows, type Change } from "../../packages/project-core/post-queue";
 
 export type Review = {
+  approvalId?: string;
   id: string; projectId: string; directory: string; projectName: string;
   senderKind: SenderKindAll; senderId?: string; senderName?: string; destinationVersion?: string;
   by: "user" | "agent"; agent?: string; requestedBy: "user" | "agent";
@@ -27,7 +28,7 @@ export type Review = {
 };
 /** What the screen gets: everything but absolute paths. */
 export function reviewView(review: Review) {
-  const { directory: _d, videoPath: _v, coverPath: _c, destinationVersion: _version, ...r } = review;
+  const { approvalId: _owner, directory: _d, videoPath: _v, coverPath: _c, destinationVersion: _version, ...r } = review;
   return { ...r, approvalKey: reviewApprovalKey(review) };
 }
 

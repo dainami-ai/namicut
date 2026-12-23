@@ -13,6 +13,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "docs:mcp": "esbuild scripts/mcp-reference.ts --bundle --platform=node --outfile=dist/mcp-reference.cjs && node dist/mcp-reference.cjs",
     "build:native": "node scripts/build-native.mjs",
     "start": "npm run build && electron .",
     "check": "tsc --noEmit && node scripts/check-ui.mjs",

@@ -1,3 +1,4 @@
+import { operationScope } from "./operation-scope";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { atomic, confined } from "./store";
@@ -5,6 +6,9 @@ import { atomic, confined } from "./store";
 export type AssetRoot = { id: string; name: string; path: string; kind?:"file" };
 /** Grants are stored in workspace settings, never accepted from an agent command. */
 export async function assetRoots(workspace: string): Promise<AssetRoot[]> {
+  const scope = operationScope.getStore();
+  scope?.check();
+  if (scope?.inputs) return scope.inputs;
   const root = await fs.realpath(workspace);
   const file = await confined(root, path.join(root, ".nami-editor", "workspace.json"));
   const config = JSON.parse(await fs.readFile(file, "utf8"));
@@ -22,12 +26,25 @@ export async function grantAssetRoot(workspace: string, folder: string, fileOnly
   return grant;
 }
 export async function approvedFile(roots: AssetRoot[], file: string): Promise<string> {
+  const scope = operationScope.getStore();
+  scope?.check();
+  if (scope?.inputs && !path.isAbsolute(file)) {
+    const [id, ...parts] = file.split("/");
+    const root = scope.inputs.find(r => r.id === id);
+    if (!root || !parts.length || parts.some(p => !p || p.startsWith(".") || p.includes("\\")))
+      throw new Error("Use a file in a shared source folder.");
+    file = path.join(root.path, ...parts);
+  }
   let real: string;
   try { real = await fs.realpath(file); }
   catch { throw new Error(`File unavailable: ${file}. Locate it or download it from cloud storage, then retry.`); }
   // Grants name resolved locations. Never follow a replaced grant path to a different root.
   if (!roots.some(r => real === r.path || (!r.kind && real.startsWith(r.path + path.sep))))
     throw new Error(`Folder access required for ${real}. Connect its asset folder in NamiCut; agents cannot grant access.`);
+  if (scope?.inputs && !scope.inputs.some(r => {
+    const relative = path.relative(r.path, real);
+    return relative && !path.isAbsolute(relative) && relative.split(path.sep).every(part => !part.startsWith("."));
+  })) throw new Error("Use a visible file in a shared source folder.");
   if (!(await fs.stat(real)).isFile()) throw new Error(`Expected a file: ${file}`);
   return real;
 }

@@ -1,4 +1,5 @@
 import { ToolFailure, refusal } from "./failures";
+import { pairFile, validSlot } from "./paired";
 import { readFile } from "node:fs/promises";
 
 export const NOT_RUNNING =
@@ -14,6 +15,7 @@ export async function callEditor(
   args: unknown,
   headers: Record<string, string> = {},
   request: typeof fetch = fetch,
+  slot = headers["x-namicut-setup"],
 ): Promise<any> {
   // A broken response does not mean the server did nothing. Only repeat
   // explicitly safe reads. A 401 is different: the call never reached dispatch.
@@ -21,7 +23,7 @@ export async function callEditor(
     "editor_export_list", "editor_export_status", "agent_loaded", "agent_release"].includes(name);
   const unknown = () => new ToolFailure("unknown_result", "Connection interrupted. Check the result before trying again.");
   for (let attempt = 0; ; attempt++) {
-    let c: { url: string; token: string };
+    let c: { url: string; token: string; enrollment?: string };
     try {
       c = JSON.parse(await readFile(connectionFile, "utf8"));
     } catch (e: any) {
@@ -32,6 +34,21 @@ export async function callEditor(
     try { u = new URL(c.url); } catch { throw new ToolFailure("offline", NOT_RUNNING); }
     if (u.protocol !== "http:" || u.hostname !== "127.0.0.1" || u.username || u.password)
       throw new ToolFailure("denied", "Connection must be local");
+    if (c.enrollment) {
+      if (!validSlot(slot)) throw new ToolFailure("denied", "Reconnect this app in NamiCut using a new setup.");
+      let paired;
+      try { paired = JSON.parse(await readFile(pairFile(connectionFile, slot), "utf8")); } catch {}
+      if (paired?.epoch !== c.enrollment || typeof paired?.token !== "string") {
+        if (name !== "agent_release") await request(c.url, {
+          method: "POST", redirect: "error",
+          headers: { authorization: "Bearer " + c.enrollment, "content-type": "application/json" },
+          body: JSON.stringify({ name: "agent_pair", slot, client: headers["x-namicut-client"] }),
+        }).catch(() => {});
+        throw new ToolFailure("denied", "Approve this app in NamiCut → Agent connections, then try again.");
+      }
+      c.token = paired.token;
+    }
+    if (!c.token) throw new ToolFailure("denied", "Reconnect this agent in NamiCut.");
     let response: Response;
     try {
       response = await request(c.url, {

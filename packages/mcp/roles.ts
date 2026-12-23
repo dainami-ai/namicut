@@ -1,0 +1,35 @@
+// Per-connection policy. Every new catalogue method needs a deliberate entry.
+// Visibility never replaces validation of the requested action and its target.
+export const roles = ["viewer", "editor", "full"] as const;
+export type AgentRole = typeof roles[number];
+export const isRole = (role: unknown): role is AgentRole => roles.some(r => r === role);
+export type AccessOptions = { folder?: string; library?: boolean; posting?: boolean };
+
+export const methodRoles = {
+  discover: "viewer", guide: "viewer", projects: "viewer", open: "viewer", state: "viewer",
+  transcriptRange: "viewer", inspectFrame: "viewer", agentPreview: "viewer", history: "viewer",
+  edit: "editor", team: "editor", focus: "editor", pageRead: "editor", partsRead: "editor",
+  partsWrite: "editor", partPlace: "editor",
+  create: "workspace", import: "full", materialsImport: "full", transcriptImport: "full", replaceMedia: "full",
+  libraryList: "library", libraryItem: "library", projectContext: "full", selectGuidance: "library", stylePrefs: "library",
+  reviewPacket: "full", reviewImage: "full", reviewResult: "full", reviewReport: "full",
+  sourceFrames: "full", sourceSearch: "full", firstCut: "full", pageWrite: "full",
+  motion: "full", motionProject: "full", motionSource: "full", motionRefresh: "full", cutout: "full",
+  export: "full", exportSubmit: "full", exportJobStatus: "full", exportList: "full", exportCancel: "full", exportRetry: "full",
+  pointer: "full", show: "full", showBeside: "full", takeover: "full",
+  publishRead: "full", publishWrite: "full", publishSend: "posting", publishReviewStatus: "posting",
+  postRecord: "posting", posts: "posting", postManage: "posting",
+} as const;
+
+export type ToolAccess = { role: AgentRole; projects: readonly string[] | "workspace" } & AccessOptions;
+export function permitsMethod(access: ToolAccess, method: string) {
+  if (!isRole(access.role) || !Object.hasOwn(methodRoles, method)) return false;
+  switch (methodRoles[method as keyof typeof methodRoles]) {
+    case "viewer": return true;
+    case "editor": return access.role !== "viewer";
+    case "workspace": return access.role === "full" && access.projects === "workspace";
+    case "library": return access.role === "full" && access.library === true;
+    case "posting": return access.role === "full" && access.posting === true;
+    case "full": return access.role === "full";
+  }
+}
