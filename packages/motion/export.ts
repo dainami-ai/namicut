@@ -38,7 +38,7 @@ import {createHash} from "node:crypto";
 import { Project, Clip, duration, seconds, stackOrder, uid } from "../project-core/index";
 import { binary, confined, confinedMedia, run } from "../project-core/store";
 import { frameDocument } from "./index";
-import { exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../project-core/frames";
+import { blockCutFrame, exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../project-core/frames";
 // A clip shows, at every moment, the newest source frame that has already started: the frame
 // the preview's <video> shows at the same source time. FFmpeg's seek instead starts at the first
 // frame at or after the seek point, so read the real frame times and start on the showing frame.
@@ -226,6 +226,7 @@ export async function exportProject(
     losslessVideoOnly?: boolean;
     videoStream?: import("node:stream").Writable;
     videoFrames?: number;
+    frameGrid?: { origin: number; blockFrame: number };
     preparedMotion?: Record<string,string>;
     motionOffsets?: Record<string,number>;
     /** null means the prepared range has no visible caption. */
@@ -259,8 +260,10 @@ export async function exportProject(
   if (options.videoStream && options.losslessVideoOnly && options.range && !options.oneRun) {
     const rate = options.fps ?? p.canvas.fps, range = options.range,
       count = options.videoFrames ?? exportFrameCount(range, rate),
+      { origin, blockFrame } = options.frameGrid ?? { origin: range.start, blockFrame: 0 },
+      at = (index: number) => frameTime({ start: origin, end: range.end }, rate, blockFrame + index),
       cuts = [...new Set(layoutBoundaries(p, range.start, range.end).slice(1, -1)
-        .map((t) => Math.ceil(((t - range.start) * rate) / 1e6 - 1e-6)))].filter((k) => k > 0 && k < count);
+        .map((t) => blockCutFrame(t, origin, blockFrame, rate)))].filter((k) => k > 0 && k < count);
     if (cuts.length) {
       let from = 0;
       for (const to of [...cuts, count]) {
@@ -268,7 +271,7 @@ export async function exportProject(
           ...options,
           oneRun: true,
           videoFrames: to - from,
-          range: { start: frameTime(range, rate, from), end: to === count ? range.end : frameTime(range, rate, to) },
+          range: { start: at(from), end: to === count ? range.end : at(to) },
         });
         from = to;
       }

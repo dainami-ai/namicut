@@ -381,3 +381,34 @@ test("independently moved legacy sources are not automatically linked", () => {
   assert.equal(p.clips[0].start, 0);
   assert.equal(p.clips[0].linkId, null);
 });
+
+test("automatic captions ignore tiny cut remnants but retain complete short words", () => {
+  const assetId = "camera";
+  const p0 = createProject();
+  p0.assets.push({ id: assetId, kind: "video", name: "take.mp4", path: "media/take.mp4",
+    duration: ticks(10), hasAudio: true });
+  let p = edit(p0, { type: "insert", assetId, trackId: "video", start: 0, in: 4300000, duration: 700000 });
+  p = edit(p, {
+    type: "transcript", assetId,
+    words: [
+      { id: "prior", assetId, text: "groceries.", start: 3630000, end: 4350000 },
+      { id: "short", assetId, text: "A", start: 4350000, end: 4430000 },
+      { id: "keep", assetId, text: "business.", start: 4430000, end: 4980000 },
+      { id: "next", assetId, text: "Next", start: 4980000, end: 5500000 },
+    ],
+  });
+  p = edit(p, { type: "captions", assetId, wordsPerCaption: 6 });
+  assert.deepEqual(p.captions!.map(c => c.text), ["A business."]);
+  assert.deepEqual(p.captions![0].wordIds, ["short", "keep"]);
+  assert.equal(p.transcript.length, 4);
+
+  // The threshold is in source time. At 2x, 100 ms of "Next" plays for 50 ms.
+  const clip = p.clips[0];
+  const extended = edit(p, { type: "patch", id: clip.id, value: { duration: 780000 } });
+  const fast = edit(extended, { type: "speed", id: clip.id, speed: 2 });
+  const regenerated = edit(fast, { type: "captions", assetId, wordsPerCaption: 6 });
+  assert.deepEqual(regenerated.captions!.map(c => c.text), ["A business.", "Next"]);
+
+  const fragment = edit(p, { type: "patch", id: clip.id, value: { duration: 50000 } });
+  assert.throws(() => edit(fragment, { type: "captions", assetId }), /Only short word fragments/);
+});

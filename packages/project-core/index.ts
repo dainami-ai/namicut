@@ -738,6 +738,18 @@ function time(n: number) {
 function unique(rows: { id: string }[]) {
   return new Set(rows.map((x) => x.id)).size === rows.length;
 }
+function validateCaption(c: Caption) {
+  assert(
+    time(c.start) &&
+      time(c.duration) &&
+      c.duration > 0 &&
+      typeof c.text === "string" &&
+      c.text.length <= 2000 &&
+      (c.wordIds === undefined || (Array.isArray(c.wordIds) && c.wordIds.length > 0 && c.wordIds.length <= 12 &&
+        c.wordIds.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id)))),
+    "Invalid caption",
+  );
+}
 export function validate(p: Project): void {
   validateGrades(p.grades);
   validateLibraryContext(p.library);
@@ -810,17 +822,7 @@ export function validate(p: Project): void {
   }
   const assetIds = p.assets.map((a) => a.id);
   for (const t of p.takes) if (t.capture !== undefined) validateTakeCapture(t.capture, assetIds);
-  for (const c of p.captions || [])
-    assert(
-      time(c.start) &&
-        time(c.duration) &&
-        c.duration > 0 &&
-        typeof c.text === "string" &&
-        c.text.length <= 2000 &&
-        (c.wordIds === undefined || (Array.isArray(c.wordIds) && c.wordIds.length > 0 && c.wordIds.length <= 12 &&
-          c.wordIds.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id)))),
-      "Invalid caption",
-    );
+  for (const c of p.captions || []) validateCaption(c);
   for (const scene of p.scenes || []) {
     assert(
       typeof scene.name === "string" && scene.name.trim().length > 0,
@@ -1360,6 +1362,17 @@ export function wordCutRanges(p: Project, ids: string[]) {
   return joined;
 }
 function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscript>, size: number): Caption[] {
+  // A cut can leave a few milliseconds of the adjacent word. Keep the
+  // transcript intact for editing, but don't flash that word as a new cue.
+  const sourceWords = new Map(p.transcript.map(w => [w.id, w]));
+  const clips = new Map(p.clips.map(c => [c.id, c]));
+  words = words.filter(w => {
+    const source = sourceWords.get(w.id), clip = clips.get(w.clipId);
+    if (!source || !clip) return true;
+    const overlap = Math.min(source.end, clip.in + clip.duration * (clip.speed ?? 1))
+      - Math.max(source.start, clip.in);
+    return overlap >= 100000 || overlap * 2 >= source.end - source.start;
+  });
   const captions: Caption[] = [];
   const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
   for (let i = 0; i < words.length; ) {
@@ -1390,6 +1403,20 @@ function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscrip
   return captions;
 }
 
+type CaptionEdit = Extract<Command, { type: "caption" }>;
+function editCaption(p: Project, command: CaptionEdit) {
+  const c = p.captions!.find((c) => c.id === command.id);
+  assert(c, "Caption not found");
+  for (const k of Object.keys(command.value))
+    assert(
+      ["text", "start", "duration"].includes(k),
+      "Unsupported caption property",
+    );
+  Object.assign(c, command.value);
+  delete c.wordIds;
+  return c;
+}
+
 export function apply(
   project: Project,
   command: Command,
@@ -1404,6 +1431,19 @@ export function apply(
       Array.isArray(command.commands) && command.commands.length >= 1 && command.commands.length <= 200,
       "Batch needs 1–200 commands",
     );
+    // A transcript pass may change hundreds of cues. Copy the project once,
+    // validating each intermediate cue. Keep per-edit remapping for reviews
+    // and legacy captions whose source links can change as timing moves.
+    if (!project.reviews?.length &&
+        project.captions?.every(c => c.clipId && c.assetId) &&
+        command.commands.every((sub): sub is CaptionEdit => sub?.type === "caption")) {
+      const p = upgradeProject(project);
+      for (const sub of command.commands) validateCaption(editCaption(p, sub));
+      p.revision++;
+      p.updatedAt = new Date().toISOString();
+      validate(p);
+      return p;
+    }
     let cur = project;
     for (const sub of command.commands) {
       assert(
@@ -1832,6 +1872,7 @@ export function apply(
         "Use 1 to 12 words per caption",
       );
       const captions = generateCaptions(p, words, size);
+      assert(captions.length, "Only short word fragments remain. Extend the cut to include speech.");
       const scope = command.assetIds ?? (command.assetId ? [command.assetId] : undefined);
       const kept = (p.captions || []).filter(c =>
         (scope && c.assetId && !scope.includes(c.assetId)) || (command.preserveManual && !c.wordIds));
@@ -1841,18 +1882,9 @@ export function apply(
       p.captionsEnabled = true;
       break;
     }
-    case "caption": {
-      const c = p.captions!.find((c) => c.id === command.id);
-      assert(c, "Caption not found");
-      for (const k of Object.keys(command.value))
-        assert(
-          ["text", "start", "duration"].includes(k),
-          "Unsupported caption property",
-        );
-      Object.assign(c, command.value);
-      delete c.wordIds;
+    case "caption":
+      editCaption(p, command);
       break;
-    }
     case "removeCaption":
       p.captions = p.captions!.filter((c) => c.id !== command.id);
       break;

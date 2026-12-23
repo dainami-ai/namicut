@@ -5,7 +5,9 @@ Detailed feature notes, limits and history for people working on the code. The s
 
 ## Agent quality review
 
-- An automatic layout return cuts immediately when the previous picture is gone. Glides still work when a visible lane continues. Caption edits can be applied together in a batch.
+- When generating captions, skip a word at a cut only if the clip keeps less than 100 ms and less than half of that word in source time. Complete short words and the source transcript remain available. If only fragments remain, generation stops before replacing existing captions. This timing heuristic cannot judge which syllables are audible.
+- An automatic layout return cuts immediately when the previous picture is gone. Glides still work when a visible lane continues. Export recomputes automatic placement at screen and camera clip boundaries, even without explicit layout sections.
+- Caption-only batches on fully linked captions copy the project once and validate each cue. Projects with review notes or unlinked captions still process each edit separately to preserve remapping.
 - Create a project with its name and set the canvas in a separate edit. Pass the current revision even on the first import. For quality checks, use `result.exportId` from completed jobs or `exportId` from a synchronous export. Older jobs may require looking up the matching delivery record.
 - `editor_quality` reads a project revision. Without an export it reports timeline issues and pairs visible inserts with nearby transcript words. Caption timing relies on word IDs or an unambiguous phrase. The agent decides whether a cut, hold, or repeated shot fits the brief.
 - Supply a current export and step through timeline windows of up to 12 seconds using `nextStart`. An optional previous export covers the same interval. Motion samples use 128×72 RGB at 8 fps. Select a region for a small title and request exact frame comparisons at important cuts and the final frame. Brief errors can fall between samples.

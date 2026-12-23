@@ -237,6 +237,7 @@ export async function renderVideo(
             losslessVideoOnly: true,
             videoStream: stream,
             videoFrames: frames,
+            frameGrid: { origin: range.start, blockFrame: frame },
             preparedMotion: prepared,
             motionOffsets,
             preparedCaptions: captions,

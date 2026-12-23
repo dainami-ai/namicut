@@ -1,3 +1,5 @@
+import {blockCutFrame,frameTime} from "../packages/project-core/frames";
+import {layoutBoundaries,layoutPieces} from "../packages/project-core/layouts";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createProject,apply,ticks} from "../packages/project-core";
@@ -130,4 +132,50 @@ test("caption batches apply atomically, including on a missing second cue",()=>{
   const next=run("b");
   assert.equal(next.revision,p.revision+1);
   assert.deepEqual(next.captions!.map(c=>c.text),["One","Two"]);
+});
+
+test("a caption batch preserves edit order and rejects a bad intermediate cue", () => {
+  const p = draft();
+  const link = { clipId: p.clips[0].id, assetId: "v", instanceId: p.clips[0].instanceId };
+  p.captions = [{ ...link, id: "a", start: 0, duration: ticks(1), text: "First", wordIds: ["1"] }];
+  const run = (duration: number) => apply(p, { type: "batch", commands: [
+    { type: "caption", id: "a", value: { text: "Changed", duration } },
+    { type: "caption", id: "a", value: { duration: ticks(3) } },
+  ] }, p.revision);
+  assert.throws(() => run(0), /Invalid caption/);
+  const next = run(ticks(2));
+  assert.deepEqual(next.captions, [{ ...link, id: "a", start: 0, duration: ticks(3), text: "Changed" }]);
+  assert.deepEqual(p.captions[0].wordIds, ["1"]);
+  assert.equal(p.captions[0].text, "First");
+});
+
+test("automatic screen inserts split export geometry on entry and return without layout sections", () => {
+  const p = draft();
+  p.layoutStyle = { auto: true, padding: 0 };
+  const camera = p.clips[0];
+  camera.trackId = "camera";
+  const start = ticks(2.11), end = ticks(3.73);
+  p.clips.push({ ...camera, id: "insert", trackId: "video", start, duration: end - start });
+  p.clips.push({ ...camera, id: "music", trackId: "audio", start: ticks(1) });
+  const pieces = layoutPieces(p, 0, ticks(4), { origin: 0, fps: 30 });
+  assert.deepEqual(pieces.map(v => v.start), [0, start, end]);
+  assert.deepEqual(pieces.map(v => layoutStateAt(p, v.at)?.kind), ["camera", "bubble", "camera"]);
+  const block = layoutPieces(p, ticks(3.2), ticks(4), { origin: ticks(3.2), fps: 30 });
+  assert.deepEqual(block.map(v => v.start), [ticks(3.2), end]);
+  p.layoutStyle.auto = false;
+  assert.deepEqual(layoutBoundaries(p, 0, ticks(4)), [0, ticks(4)]);
+});
+
+test("a cut on a rounded output frame stays on that frame across block boundaries", () => {
+  // The Blueprint screen insert starts at frame 5262. Its block starts at 174933333 µs.
+  assert.equal(blockCutFrame(175400000, 0, 5248, 30), 14);
+  assert.equal(blockCutFrame(175400001, 0, 5248, 30), 15);
+  for (const fps of [24, 25, 30, 60]) {
+    const range = { start: 123456, end: ticks(10) };
+    for (const block of [0, 1, 32, 64]) {
+      const t = frameTime(range, fps, block + 7);
+      for (const delta of [-1, 0, 1])
+        assert.equal(blockCutFrame(t + delta, range.start, block, fps), delta > 0 ? 8 : 7);
+    }
+  }
 });

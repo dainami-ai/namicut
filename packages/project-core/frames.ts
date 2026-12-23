@@ -30,6 +30,12 @@ export function frameIndexAt(time: number, fps: number): number {
   return n;
 }
 
+/** First output frame at or after a cut, relative to the start of this block.
+ * Use the full export grid. Subtracting two rounded times can shift a cut a frame. */
+export function blockCutFrame(cut: number, origin: number, blockFrame: number, fps: number): number {
+  return cut <= origin ? -blockFrame : frameIndexAt(cut - origin - 1, fps) + 1 - blockFrame;
+}
+
 /** Move `delta` whole frames on the grid (frame n at round(n × 1e6 / fps)), never by adding a rounded frame length,
  * which drifts. Between two frames, -1 goes to the start of the frame showing. Never before 0. */
 export function stepFrame(time: number, fps: number, delta: number): number {

@@ -98,6 +98,12 @@ export function layoutBoundaries(
     ...new Set([
       start,
       end,
+      // Automatic placement depends on which screen and camera sources
+      // are live, even when the timeline has no explicit layout sections.
+      ...(p.layoutStyle?.auto ? p.clips
+        .filter(c => c.trackId === "video" || c.trackId === "camera")
+        .flatMap(c => [c.start, c.start + c.duration])
+        .filter(t => t > start && t < end) : []),
       ...(p.layouts || [])
         .flatMap((l) => [l.start, l.start + l.duration])
         .filter((t) => t > start && t < end),
