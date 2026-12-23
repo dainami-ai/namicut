@@ -40,6 +40,17 @@ test("all advertised tools have a route, effects, recovery and a schema-valid ex
   assert.throws(() => describeTool("constructor"), { code: "unsupported" });
 });
 
+test("showing styles needs no project, never authorizes edits and takes a bounded shortlist", () => {
+  const tool = "editor_show_styles";
+  assert.deepEqual(describeTool(tool).effects, ["show"]);
+  assert.equal(recordsEdit(TOOL_METHODS[tool],{}),false);
+  validateRequest(tool,{});
+  validateRequest(tool,{styleIds:["one","two"],beside:true});
+  for (const args of [{styleIds:["one","one"]}, {styleIds:[""]}, {styleIds:[]},
+    {styleIds:Array.from({length:13},(_,i)=>String(i))},{apply:true}, {beside:"yes"}])
+    assert.throws(()=>validateRequest(tool,args), {code:"invalid_input"});
+});
+
 test("discovery is compact, honors hidden selections and never returns the full project or the guide", () => {
   const project = createProject("Active");
   project.transcript = [{ id: "word", text: "private text", start: 10, end: 20, assetId: "asset" }];

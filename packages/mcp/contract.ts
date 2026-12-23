@@ -31,6 +31,7 @@ const operations: Record<string, Operation> = {
   state: op("projects", ["read"], "full project, media, revision, capabilities and session"),
   pointer: op("projects", ["read","render"], "shared selection and optional frame", {}, { selection: ["read"], frame: ["read","render"] }),
   show: op("projects", ["show"], "shown project and window status"),
+  showStyles: op("library", ["show"], "style browser, preview or shortlist and window status"),
   showBeside: op("projects", ["show"], "shown project and window status"),
   privatePack: op("library", ["read","preferences","edit"], "walkthrough draft, saved private pack or editable placements", { action: "draft", revision },
     { draft: ["read"], save: ["preferences"], apply: ["edit"] }),

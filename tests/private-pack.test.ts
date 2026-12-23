@@ -301,7 +301,7 @@ test("private walkthrough draft, second recording, selective update and offline 
   await fs.writeFile(oldPath, originalScene);
 
   // Save the reusable source, without the project's replacement copy.
-  const recipe = {name:"Explainers", look:"Bold type", workflow:"Use the scene when the viewer needs the whole sequence.",
+  const recipe = {name:"Explainers", purpose:"Weekly science roundups", look:"Bold type", workflow:"Use the scene when the viewer needs the whole sequence.",
     components:[{clipId:headingClipId,kind:"scene" as const,name:"Context",when:"Introduce the tool"},
       {clipId:resultClipId,kind:"transition" as const,name:"Change",when:"Switch views"}]};
   const create = (options: typeof recipe & {previousStyleId?:string}, digest?:string) =>
@@ -309,7 +309,10 @@ test("private walkthrough draft, second recording, selective update and offline 
   const kitPreview = await create(recipe);
   assert.doesNotMatch(JSON.stringify(kitPreview),/Confidential|private-recording/);
   await assert.rejects(create({...recipe,look:"Another look"},kitPreview.review),/Draft changed/);
+  await assert.rejects(create({...recipe,purpose:"Something else"},kitPreview.review),/Draft changed/);
   const published = await create(recipe,kitPreview.review);
+  const result = await listLibrary(workspace,{kind:"style",query:"science roundups"});
+  assert.deepEqual(result.items.map(i=>i.id),[published.id]);
   const next = {...recipe,previousStyleId:published.id,workflow:"Prefer a wide view."};
   const changed = await create(next,(await create(next)).review);
   assert.equal(changed.version,"1.0.1");

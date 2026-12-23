@@ -227,3 +227,44 @@ test("audio and other assets stay separate within a style and hidden sources dis
   await updateRoot(workspace,connected.id,"hide");
   assert.equal((await listLibrary(workspace,{itemIds:sounds.items.map(i=>i.id)})).total,0);
 });
+
+test("a first-time request can find the built-in style skills by task", async t => {
+  const {workspace} = await fixture(t);
+  for (const [query,expected] of [
+    ["create a style", "pack-author"], ["make a private style from this reference", "pack-author"],
+    ["learn from this video", "learn-reference"],
+  ]) {
+    const result = await listLibrary(workspace, {kind:"instruction",query}, builtin);
+    assert.ok(result.items.some(i=>i.itemId===expected), query);
+  }
+});
+
+test("styles can be found by the work their linked components do, with filters and no unlinked text", async t => {
+  const {root,workspace,store} = await fixture(t);
+  const before = store.snapshot();
+  const folder = path.join(root,"collection");
+  await fs.mkdir(folder);
+  const entries = [
+    {kind:"style",id:"guide",name:"Iris",graphics:["walk"]},
+    {kind:"style",id:"other",name:"Evening",graphics:["intro"]},
+    {kind:"graphic",id:"intro",name:"Title",width:720,height:1280},
+    {kind:"graphic",id:"walk",name:"Signup flow",description:"Show a dashboard on a screen recording",width:1280,height:720},
+    {kind:"scene",id:"extra",name:"Hidden sequence"},
+  ].map(i=>({...i,version:"1.0.0",manifest:i.id+".json"}));
+  await fs.writeFile(path.join(folder,"collection.json"),JSON.stringify({schema:"namicut.collection/1",id:"looks",items:entries}));
+  for(const i of entries)
+    await fs.writeFile(path.join(folder,i.manifest), JSON.stringify({...i,schema:"namicut."+i.kind+"/1"}));
+  const connection=await connectRoot(workspace,folder);
+  const find = async (query:string,aspect?:string) =>
+    (await listLibrary(workspace,{kind:"style",query,aspect})).items.map(i=>i.name);
+  assert.deepEqual((await listLibrary(workspace,{query:"Signup flow"})).items.map(i=>i.kind),["graphic"]);
+  assert.deepEqual(await find("product walkthrough"),["Iris"]);
+  assert.deepEqual(await find("show me styles for a product walkthrough"),["Iris"]);
+  assert.deepEqual(await find("screen recording","portrait"),[]);
+  assert.deepEqual(await find("signup","landscape"),["Iris"]);
+  assert.deepEqual(await find("vertical"),["Evening"]);
+  assert.deepEqual(await find("hidden sequence"),[]);
+  await updateRoot(workspace,connection.id,"hide");
+  assert.deepEqual(await find("product walkthrough"),[]);
+  assert.deepEqual(store.snapshot(),before);
+});

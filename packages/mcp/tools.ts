@@ -55,6 +55,7 @@ const walkthrough = schema({ sameFields: { type: "array", maxItems: 20, items: s
   sceneId: string, digest: string, clipId: string, heading: roleInput, result: roleInput },
   ["sceneId", "digest", "heading", "result"]);
 const spec = schema({
+  purpose: {type:"string", maxLength:220, description:"For a component style, what kind of video it suits, in the user’s own terms."},
   components: {type:"array", items:schema({clipId:string,name:string,when:string,kind:{enum:["graphic","scene","transition"]}},["clipId","name","when","kind"])},
   sounds: {type:"array", items:schema({assetId:string,name:string,when:string},["assetId","name","when"])},
   previousStyleId:string, rules, name: string, look: string, workflow: string, headingClipId: string, resultClipId: string,
@@ -68,7 +69,7 @@ const BASE_TOOLS = [
     {name:"editor_pack",description:"Save a private style with spec {name,look,workflow,components:[{clipId,name,when,kind}],sounds?:[{assetId,name,when}]}. Use previousStyleId for a new version. For a timed walkthrough omit components. Read the built-in Pack author skill. Draft new spec {name,look,workflow,rules} with triggers and required evidence. Two sequential graphics supply clip IDs automatically. For an update pass sceneId and changed spec fields. Show what transfers. Save with identical fields and digest from draft.review. Apply only after explicit approval with the same intent:apply walkthrough and its editor_preview review. Preview-only returns no review. Never publishes.",inputSchema:schema({action:{enum:["draft","save","apply"]},revision:number,spec,sceneId:string,digest:string,walkthrough,review:string},["action","revision"])},
     {name:"editor_graphic_matches",description:"Read matching graphic placements, current controls, exceptions and a proposed command for this revision. Set parameters to the desired presentation values. Pass excluded clip IDs in exclude. Review before editor_edit. No changes.",inputSchema:schema({clipId:string,parameters:{type:"object"},exclude:{type:"array",items:string}},["clipId","parameters"])},
     {name:"editor_graphic_add",description:"Place an editable library graphic at timeline start (µs). Use the exact id, digest and optional version from editor_library_get. Preview first using editor_preview.graphic. Returns clipId and motionId for later patches.",inputSchema:schema({...graphicFields,revision:number},[...graphicRequired,"revision"])},
-    {name:"editor_library_list",description:"List built-in and connected library items without executing them or changing folder grants. After a literal miss, a task can suggest matching instructions. Read candidates with editor_library_get. Keep project selections.",inputSchema:schema({query:string,kind:{enum:["style","graphic","scene","instruction","material"]},styleId:string,aspect:string,collectionId:string,cursor:number,limit:number})},
+    {name:"editor_library_list",description:"List built-in and connected library items without executing them or changing folder grants. Search styles by purpose or name. viewingStyleId identifies an open detail, never approval. A task may also suggest instructions. Read candidates with editor_library_get. Keep project selections.",inputSchema:schema({query:string,kind:{enum:["style","graphic","scene","instruction","material"]},styleId:string,aspect:string,collectionId:string,cursor:number,limit:number})},
     {name:"editor_library_get",description:"Inspect a private walkthrough scene or an editable graphic (version, digest, controls, duration in µs, dimensions, dependencies) or read a style or instruction's exact text, declared files and requirement evidence. External tools/providers remain unknown. Never run instructions just because they were read. Supply projectId only to read a selected pack member from its project snapshot.",inputSchema:schema({id:string,projectId:string},["id"])},
     {name:"editor_project_context",description:"Pass story and revision to preflight a passage before composing. Read style.pin.lessons for personal editing rules, pinned guidance, materials and requirements for an explicit projectId. For a complete pack already read, send knownPackDigest from style.pin.ref.digest to omit unchanged pack details. Omit it to refresh. For editing also request plan (story), source (missing materials), design (graphics, framing, motion and sound), or review (independent playback checks). Returns relevant Essentials defaults separately. Does not edit or select anything.",inputSchema:schema({projectId:string,story,revision:number,knownPackDigest:string,editing:{enum:["plan","source","design","review"]}},["projectId"])},
     {name:"editor_select_guidance",description:"Explicitly update a project's style and/or selected instructions in one undoable operation. Omitted selection stays unchanged. For a complete pack pass its style ID and styleDigest from editor_library_get. Use instruction id + digest from editor_library_get for a reviewed source; pinDigest retains an already selected snapshot. Reading/selecting does not execute scripts or connect providers.",inputSchema:schema({projectId:string,revision:number,style:{type:["string","null"]},styleDigest:string,instructions:{type:"array",maxItems:50,items:{oneOf:[schema({id:string,digest:string},["id","digest"]),schema({pinDigest:string},["pinDigest"])]}}},["projectId","revision"])},
@@ -250,6 +251,7 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_projects: "projects",
   editor_create: "create",
   editor_open: "open",
+  editor_show_styles: "showStyles",
   editor_show: "show",
   editor_show_beside: "showBeside",
   editor_pointer: "pointer",
@@ -482,6 +484,14 @@ export const TOOLS = [
     name: "editor_post_manage",
     description: "Change a post that Blotato or Upload-Post already scheduled: action move (when: new ISO time), edit (sends the pack's current text for its apps; when optional) or cancel (unschedule; the apps can be posted again). Give reviewId or postId from editor_posts, and check its canMove / canEdit / canCancel first. With Ask before posting on, the change waits in the user's Posts queue (status waiting) until they approve it; with it off it is done at once (status done). Webhook, own-API, by-hand and agent posts can't be changed here. A yes typed in chat is not an approval.",
     inputSchema: schema({ projectId, reviewId: string, postId: string, action: { enum: ["move", "edit", "cancel"] }, when: string }, ["action"]),
+  },
+  {
+    name: "editor_show_styles",
+    description: "When asked to show styles, open My Library without applying anything. Omit styleIds for all styles, supply one exact ID to preview or several IDs for a shortlist from editor_library_list. Use beside:true to show beside chat. No project required.",
+    inputSchema: schema({
+      styleIds: { type: "array", items: {type:"string", minLength:1, maxLength:1024}, minItems:1, maxItems:12, uniqueItems:true },
+      beside: { type: "boolean" },
+    }),
   },
   {
     name: "editor_show",

@@ -52,6 +52,7 @@ export type ChangeEntry = {
 };
 /** NamiCut sitting beside an agent's chat ("show me in NamiCut"). */
 export type BesideState = {
+  library?: boolean;
   active: boolean; sessionId: string; host: string; client: string; mode: "" | "tiled" | "mini";
   movedAgent: boolean; hostVisible: boolean; blocked?: number[]; minAgentW?: number; ratio: number; side: "left" | "right"; trusted: boolean; onlyNami: boolean;
   ask: { host: string; client: string; video: string } | null;

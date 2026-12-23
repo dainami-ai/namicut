@@ -692,6 +692,8 @@ async function loadBeside() {
     normalMinimum: NORMAL_MINIMUM,
   }, { ...validLayout(saved), onlyNami: !!saved.onlyNami });
 }
+// Like the playhead selection, the open style is temporary. It grants no access.
+let libraryView: {workspace:string; styleId?:string; editing:boolean} | undefined;
 /** What the user is pointing at, per project, for editor_pointer. Kept in memory only. */
 const pointers = new Map<string, Pointer>();
 /** Clips each agent change touched (`projectId:revision`), for Jump and the glow. This run only. */
@@ -3765,8 +3767,17 @@ async function dispatch(
         const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);store.onChange();return result;
       }finally{communityJobs.delete(a.requestId);}
     }
-    case "libraryList":
-      return {...await listLibrary(store.root, a, defaultSkills),workspaceId:store.root};
+    case "libraryView":
+      if (agent) throw new Error("Only the editor can report the visible style");
+      if (a.workspace === store.root)
+        libraryView = a.open ? {workspace:store.root, styleId:a.styleId, editing:!!a.editing} : undefined;
+      return true;
+    case "libraryList": {
+      const listing = await listLibrary(store.root, a, defaultSkills);
+      const id = libraryView?.workspace === store.root && libraryView.styleId;
+      return {...listing,workspaceId:store.root,
+        ...(agent && id && listing.styles.some(s => s.id === id) ? {viewingStyleId:id} : {})};
+    }
     case "libraryGet":
       return readLibraryFile(store.root, a.rootId, a.path, defaultSkills);
     case "libraryFolders": {
@@ -4641,6 +4652,28 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   }
   if (method === "exportSubmit" || method === "export")
     return dispatch(method, { ...args, projectId: args.projectId || session.projectId || undefined }, true);
+  if (method === "showStyles") {
+    const workspace = ui.root;
+    const ids: string[] = args.styleIds ?? [];
+    if (ids.length) {
+      const styles = await listLibrary(workspace, {kind:"style", itemIds:ids}, defaultSkills);
+      if (styles.total !== ids.length) throw new Error("Style unavailable. List the current workspace styles again.");
+    }
+    if (!bridge || bridge !== mcp || session.stopped || session.closed || agents.get(sessionId) !== session || workspace !== ui.root)
+      throw new ToolFailure("denied", "Agent access changed.");
+    if (capturing || !win || win.isDestroyed() || win.webContents.isLoading())
+      throw new Error("The editor is busy. Ask again when ready.");
+    if (libraryView?.workspace === workspace && libraryView.editing)
+      throw new Error("Finish the open Library form before showing another style.");
+    // Never switch to a background project or silently offer to apply to a different one.
+    const projectId = !session.projectId || session.projectId === ui.displayedId ? ui.displayedId : null;
+    emit({type:"showStyles", workspace, ids, projectId, key:callId});
+    if (win.isMinimized()) win.restore();
+    win.showInactive();
+    const result = args.beside ? await beside.show({sessionId, client:session.client, connectorPid:session.pid, video:"My Library", library:true})
+      : {message:"Opened My Library.", movedAgent:false};
+    return {styleIds:ids, projectId, ...result};
+  }
   // Library browsing stays project-free. An explicit project requests an immutable member.
   const projectMember = method === "libraryItem" && args.projectId !== undefined;
   if (projectMember && (typeof args.projectId !== "string" || !args.projectId)) throw new Error("Choose a projectId.");

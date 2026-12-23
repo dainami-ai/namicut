@@ -2,8 +2,8 @@
   "schema": "namicut.instruction/1",
   "id": "pack-author",
   "name": "Pack author",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Save an approved look and editing workflow as a private style with scenes, graphics, transitions and sounds or a timed walkthrough, reuse it on new footage, or update selected defaults.",
-  "tags": ["save my style", "template", "use my usual look", "private pack", "walkthrough", "bigger heading", "save this setup"],
+  "tags": ["create a style", "make a style", "make a private style", "save this style", "save my style", "template", "use my usual look", "private pack", "walkthrough", "bigger heading", "save this setup"],
   "entry": "SKILL.md"
 }

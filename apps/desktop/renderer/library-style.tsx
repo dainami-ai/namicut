@@ -7,15 +7,23 @@ import { isAudio, LibraryIcon, StyleFilm, Waveform } from "./library-cards";
 
 const errorText=(e:unknown)=>String(e instanceof Error?e.message:e).replace(/^Error invoking remote method 'nami:call': (?:Error: )?/,"");
 
-export function AgentRequest({close,project}:{close:()=>void;project:Project|null}){
-  const [copied,setCopied]=useState("Copy example");
-  const example=(project?"For project "+JSON.stringify(project.name)+" ("+project.id+"), ":"")+"make a private style from this reference. Use Pack author and Learn from reference. Show me the editing rules and a preview before saving. Keep existing projects unchanged.";
-  return <div className="library-body"><section className="lib-request">
-    <button onClick={close}>← Back</button><h3>Create a style</h3>
-    <p>In your connected agent chat, describe your style or attach a reference. Ask for a preview before saving it to your private library.</p>
-    <pre>{example}</pre>
-    <button onClick={async()=>{try{await navigator.clipboard.writeText(example);setCopied("Copied");}catch{setCopied("Select the example to copy");}}}>{copied}</button>
-  </section></div>;
+export function AgentRequest({close,project,connectAgent}:{
+  close?:()=>void;project:Project|null;connectAgent?:()=>void;
+}){
+  const sources = [
+    ["learn-reference","Reference video","Learn the pacing, graphics and transitions from this video. Show me a style preview."],
+    ["story-direction","Finished edit",`Turn ${project ? "“"+project.name+"”" : "my finished edit"} into a private style. Show me what you’d keep.`],
+    ["pack-author","Your own idea","Create a style for my tutorials with warm colours, full-screen demos and quiet transitions. Show me a sample."],
+  ];
+  return <section className="lib-request">
+    {close&&<button onClick={close}>← Back</button>}
+    <h3>{close?"Create a style":"Create your first style"}</h3>
+    <h4>Try asking your agent</h4>
+    {sources.map(([icon,label,example])=><div className="lib-example" key={icon}>
+      <LibraryIcon name={icon}/><div><strong>{label}</strong><p>“{example}”</p></div>
+    </div>)}
+    {connectAgent&&<button className="primary" onClick={connectAgent}>Connect an agent</button>}
+  </section>;
 }
 
 export type StyleBrowse={ preview?:string; query?:string; page?:number };

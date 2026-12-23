@@ -375,7 +375,9 @@ function App() {
     stateRef = useRef(state);
   stateRef.current = state;
   const [showSettings, setShowSettings] = useState(false);
-  const [showLibrary, setShowLibrary] = useState(false);
+  const [showLibrary, setShowLibrary] = useState<null | {
+    key?: string; ids?: string[]; context?: boolean; projectId?: string | null;
+  }>(null);
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [settingsPanel, setSettingsPanel] = useState<
@@ -1326,7 +1328,7 @@ function App() {
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
       if (e.type === "beside") {
         // "Show me in NamiCut" always lands in the editor on that video, even from the Projects page.
-        if (e.beside?.active && e.beside.sessionId && e.beside.sessionId !== stateRef.current.beside?.sessionId) { setHome(false); showTab("edit"); }
+        if (e.beside?.active && !e.beside.library && e.beside.sessionId && (stateRef.current.beside?.library || e.beside.sessionId !== stateRef.current.beside?.sessionId)) { setHome(false); showTab("edit"); }
         setState((old: any) => { const next = { ...old, beside: e.beside }; stateRef.current = next; return next; });
       }
       if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
@@ -1353,6 +1355,10 @@ function App() {
       // An export was deleted (Post tab).
       if (e.type === "delivery" && e.projectId === stateRef.current.project?.id) void window.nami.call("delivery").then(setDelivery).catch(() => {});
       // The notification's Review (or an Approve that couldn't go): the post opens on the Posts page.
+      if (e.type === "showStyles" && e.workspace === stateRef.current.workspace) {
+        setPlaying(false);
+        setShowLibrary({key:e.key, ids:e.ids, projectId:e.projectId});
+      }
       if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
       // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
@@ -1904,7 +1910,10 @@ function App() {
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
-      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser workspace={state.workspace} key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
+      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser workspace={state.workspace} key={showLibrary.key || state.workspace}
+        initialStyles={showLibrary.ids} initialContext={showLibrary.context}
+        connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);setSettingsPanel("agents");} : undefined}
+        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {showSettings && (
         <SettingsDialog
@@ -2148,7 +2157,7 @@ function App() {
             <PostsPage key={state.workspace} busy={busy} shown={postShown} setShown={setPostShown}
               edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
           )}
-          {home && libraryPage && <LibraryBrowser embedded key={state.workspace} project={null} start={0} trackId={overlayTrack}
+          {home && libraryPage && <LibraryBrowser embedded suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>setSettingsPanel("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
             workspace={state.workspace} onClose={()=>setHomeView("projects")} onAdded={enterProject}
             onState={value=>{setState(value);stateRef.current=value;}} />}
           {home && !postsPage && !libraryPage && (
@@ -2758,10 +2767,15 @@ function App() {
               {right === "motion" && (
                 <Panel title="Graphics" className="graphics-panel">
                   <div className="library-connect graphics-library-row">
-                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary(true);}}><Icon name="folder" size={16}/>My Library</button>
+                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary({});}}><Icon name="folder" size={16}/>My Library</button>
                     <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:now(),trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
 
                   </div>
+                  {p?.library?.style && <button className="graphics-project-style"
+                    title={p.library.style.name + " · Project context"}
+                    onClick={()=>{setPlaying(false);setShowLibrary({context:true});}}>
+                    <span>Style</span><strong>{p.library.style.name}</strong><span aria-hidden="true">›</span>
+                  </button>}
                   <FieldRow label="Add to" className="overlay-choice">
                     <select
                       value={overlayTrack}

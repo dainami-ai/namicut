@@ -9,7 +9,7 @@ import { saveGraphic } from "./portable-graphic";
 import { draftPack, prose } from "./private-pack";
 
 type Choice = { clipId: string; name: string; when: string; kind: "graphic" | "scene" | "transition" };
-type Kit = { name: string; look: string; workflow: string; components: Choice[];
+type Kit = { name: string; purpose?: string; look: string; workflow: string; components: Choice[];
   sounds?: { assetId: string; name: string; when: string }[]; previousStyleId?: string };
 
 const hash = (v: Buffer | string) => createHash("sha256").update(v).digest("hex");
@@ -20,7 +20,7 @@ export async function authorPack(store: ProjectStore, request: Parameters<typeof
   if (!request.spec || typeof request.spec !== "object" || !("components" in request.spec))
     return draftPack(store, request as Parameters<typeof draftPack>[1], save);
   const spec = request.spec;
-  if (request.sceneId || Object.keys(spec).some(k => !["components","name","look","workflow","sounds","previousStyleId"].includes(k)))
+  if (request.sceneId || Object.keys(spec).some(k => !["components","name","purpose","look","workflow","sounds","previousStyleId"].includes(k)))
     throw new Error("Use components for a style or sceneId and rules for a walkthrough. Keep the two requests separate.");
   const p = store.project, workspace = store.root, directory = store.directory;
   if (!p) throw new Error("Open the project containing the approved graphics.");
@@ -30,6 +30,7 @@ export async function authorPack(store: ProjectStore, request: Parameters<typeof
   };
   current();
   const name = prose(spec.name, 100), look = prose(spec.look), workflow = prose(spec.workflow);
+  const purpose = spec.purpose === undefined ? undefined : prose(spec.purpose, 220);
   const sounds = spec.sounds ?? [];
   if (!Array.isArray(spec.components) || !spec.components.length || spec.components.length > 99 ||
       !Array.isArray(sounds) || sounds.length > 50) throw new Error("Choose 1–99 components and up to 50 optional sounds.");
@@ -90,7 +91,7 @@ export async function authorPack(store: ProjectStore, request: Parameters<typeof
       audio.push({id:key,path:file,name:prose(s.name,100),group:prose(s.when,160),seconds:asset.duration/1e6});
     }
     add("collection.json",{schema:"namicut.collection/1",id,version,name:name+" · "+version,items});
-    add("style.json",{schema:"namicut.style/1",id:"look",version,name,guide:"STYLE.md",
+    add("style.json",{schema:"namicut.style/1",id:"look",version,name,guide:"STYLE.md",description:purpose,
       instructions:["direction"],entryInstruction:"direction",graphics:choices.map(c=>c.id),
       ...(audio.length ? {sounds:"sounds.json",materials:audio.map(a=>({role:"audio",path:a.path}))} : {})});
     add("STYLE.md",look);
@@ -101,7 +102,7 @@ export async function authorPack(store: ProjectStore, request: Parameters<typeof
     if (files.length > 1000) throw new Error("Too many files for a project copy. Choose fewer components.");
     const digest = hash(encodeCommunityArchive(files));
     const review = hash(JSON.stringify([p.id,request.revision,digest]));
-    const info = {id:"private:"+id+":look",name,version,look,workflow,choices,audio,bytes,digest,review,
+    const info = {id:"private:"+id+":look",name,version,purpose,look,workflow,choices,audio,bytes,digest,review,
       scope:"Full source templates and listed dependencies. Personal rules stay on their original version. No timeline changes."};
     current();
     if (!save) return {...info,saved:false};

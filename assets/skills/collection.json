@@ -1,12 +1,12 @@
 {
   "schema": "namicut.collection/1",
   "id": "namicut-editing",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "name": "NamiCut Essentials",
   "items": [
     { "kind": "instruction", "id": "first-cut", "version": "1.0.1", "manifest": "first-cut/instruction.json" },
-    { "kind": "instruction", "id": "pack-author", "version": "1.3.0", "manifest": "pack-author/instruction.json" },
-    { "kind": "instruction", "id": "learn-reference", "version": "1.0.0", "manifest": "learn-reference/instruction.json" },
+    { "kind": "instruction", "id": "pack-author", "version": "1.3.1", "manifest": "pack-author/instruction.json" },
+    { "kind": "instruction", "id": "learn-reference", "version": "1.0.1", "manifest": "learn-reference/instruction.json" },
     { "kind": "instruction", "id": "source-material", "version": "1.0.0", "manifest": "source-material/instruction.json" },
     { "kind": "instruction", "id": "story-direction", "version": "1.2.0", "manifest": "story-direction/instruction.json" },
     { "kind": "instruction", "id": "graphic-design", "version": "1.0.1", "manifest": "graphic-design/instruction.json" },

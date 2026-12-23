@@ -751,3 +751,7 @@ Personal rules live under the workspace's `.nami-editor/lessons-<scope>.json`, k
 Read `style.pin.lessons` on each project context request, including when the pack is unchanged. An editing phase receives its own rules. Review and general context receive all of them. Current requests and project overrides take precedence. This is guidance for the connected agent. It never runs an edit or grants provider access.
 
 Scope hints and safeguards rely on English wording and can misread intent. The app cannot authenticate a client's quotation or check that its paraphrase preserves meaning. An agent must resolve ambiguity with the user. The preferences file contains only structured rules. The original quote and assessment are not added to it.
+
+### Showing styles from chat
+
+Use `editor_library_list` with kind `style` to inspect available styles. Search uses declared purpose and connected graphic and scene metadata. Inferred formats and task matches are suggestions. Verify the specific component before using it. When the user asks to see styles, `editor_show_styles` opens the browser, an exact style or a shortlist of up to twelve local IDs. Optional `beside` uses the existing desktop window permissions. Listing can return `viewingStyleId` while a detail is open. Viewing never selects a style. The Graphics panel opens the project's saved copy through Project context. Creating a style still uses the user's connected agent chat and requires approval to save.

@@ -9,6 +9,7 @@ export type LibraryItem = {
   provenance?: {author?:string;source?:string;license?:string};
   id: string; rootId: string; collectionId: string; itemId: string; name: string;
   kind: ItemKind; version?: string; description: string; tags: string[]; path: string;
+  capabilities?: string[];
   styles: string[]; aspect?: string; width?: number; height?: number;
   sceneId?: string;
   /** Optional local example export. Never an input to an edit or project pin. */
@@ -255,15 +256,60 @@ function taskMatcher(search: string) {
   };
 }
 
+// Enrich the listing only. A linked graphic can explain a style even if an older
+// manifest has no description. Never read a guide, project file or HTML for search.
+function describeStyles(all: LibraryItem[]) {
+  const members = new Map<string, LibraryItem[]>();
+  for (const item of all) {
+    if (item.kind !== "scene" && item.kind !== "graphic") continue;
+    for (const id of item.styles) {
+      if (!members.has(id)) members.set(id, []);
+      members.get(id)!.push(item);
+    }
+  }
+  const index = new Map<LibraryItem, string>();
+  for (const style of all) {
+    if (style.kind !== "style") continue;
+    const parts = members.get(style.id) || [];
+    const formats = new Set(parts.map(part => part.aspect).filter(Boolean));
+    if (!style.aspect && formats.size === 1) style.aspect = [...formats][0];
+    const text = [style, ...parts].map(i => [i.name, i.description, ...i.tags].join(" ")).join(" ").toLowerCase();
+    const capabilities: string[] = [];
+    if (/\b(screen recordings?|screencasts?|screen capture)\b/.test(text)) capabilities.push("screen recording");
+    if (/\b(apps?|software|product|interface|signup|dashboard)\b/.test(text) &&
+        /\b(flows?|steps?|walkthroughs?|interactions?|demos?|tutorials?)\b/.test(text))
+      capabilities.push("product walkthrough", "app demo", "software tutorial");
+    if (/\b(transitions?|wipes?)\b/.test(text)) capabilities.push("transitions");
+    if (/\b(mockups?|mock-ups?)\b/.test(text)) capabilities.push("mockups");
+    if (style.aspect) capabilities.push(style.aspect);
+    if (style.aspect === "portrait") capabilities.push("vertical");
+    if (style.aspect === "landscape") capabilities.push("horizontal", "widescreen");
+    if (capabilities.length) style.capabilities = capabilities;
+    index.set(style, [text, ...capabilities].join(" "));
+  }
+  return index;
+}
+
 export async function listLibrary(workspace: string, query: { query?: string; kind?: string; itemIds?: string[]; audio?: boolean; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
   const { roots, collections, all } = await catalogue(workspace, builtin);
-  const search = String(query.query || "").toLocaleLowerCase();
+  const search = String(query.query || "").trim().toLocaleLowerCase();
+  const styleText = !query.kind || query.kind === "style" ? describeStyles(all) : new Map<LibraryItem, string>();
   const included = Array.isArray(query.itemIds) ? new Set(query.itemIds) : undefined;
   const scoped = all.filter(i => (!included || included.has(i.id)) &&
     (query.audio === undefined || (i.kind === "material" && /\.(mp3|wav)$/i.test(i.path) === query.audio)) && (!query.kind || i.kind === query.kind) &&
     (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) &&
     (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
   let matches = scoped.filter(i => !search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search));
+  if (!matches.length && search && search.length <= 1000 && (!query.kind || query.kind === "style")) {
+    const words = search.match(/[\p{L}\p{N}]+/gu) || [];
+    const mentions = taskMatcher(search);
+    matches = scoped.filter(i => {
+      const text = styleText.get(i);
+      if (!text) return false;
+      return text.includes(search) || i.capabilities?.some(mentions) ||
+        (words.length > 1 && words.every(word => word.length > 1 && text.includes(word)));
+    });
+  }
   if (!matches.length && search && search.length <= 1000 && (!query.kind || query.kind === "instruction")) {
     const mentions = taskMatcher(search);
     matches = scoped.filter(i => i.kind === "instruction" && (mentions(i.name) || i.tags.some(mentions)));

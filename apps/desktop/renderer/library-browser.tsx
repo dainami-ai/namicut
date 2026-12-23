@@ -12,7 +12,7 @@ const labels: Record<ItemKind,string> = {style:"Styles",graphic:"Graphics",scene
 
 const empty: LibraryListing = {roots:[],collections:[],items:[],total:0,styles:[]};
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method 'nami:call': (?:Error: )?/, "");
-export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded,project,start,trackId}: {embedded?:boolean;workspace:string;onClose:()=>void;onState:(state:any)=>void;onAdded:(state:any)=>void;project:Project|null;start:number;trackId:string}) {
+export function LibraryBrowser({embedded=false,suspended,initialStyles,initialContext,connectAgent,workspace,onClose,onState,onAdded,project,start,trackId}: {embedded?:boolean;suspended?:boolean;initialStyles?:string[];initialContext?:boolean;connectAgent?:()=>void;workspace:string;onClose:()=>void;onState:(state:any)=>void;onAdded:(state:any)=>void;project:Project|null;start:number;trackId:string}) {
   const dialog=useRef<HTMLDivElement>(null);
   useDialogFocus(dialog,!embedded);
   const book=useFavorites("namicut.library.favorites."+workspace);
@@ -23,19 +23,29 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
   const search=useRef<HTMLInputElement>(null);
   const [options,setOptions]=useState(false);
 
-  const [readRules,setReadRules]=useState(false);
+  const [readRules,setReadRules]=useState(!!initialContext);
+  const [shortlist,setShortlist]=useState(initialStyles?.length ? initialStyles : undefined);
   const [editing,setEditing]=useState<{source:any|null}|null>(null);
   const [saved,setSaved]=useState(false);
   const defaultStyleApplied=useRef(false);
 
   const [view,setView]=useState<"library"|"folders"|"files"|"community">("library");
-  const [listing,setListing]=useState<LibraryListing>(empty), [error,setError]=useState(""), [loading,setLoading]=useState(false);
-  const [query,setQuery]=useState(""), [kind,setKind]=useState(""), [styleId,setStyle]=useState(""), [aspect,setAspect]=useState(""), [collectionId,setCollection]=useState("");
+  const [listing,setListing]=useState<LibraryListing>(empty), [error,setError]=useState(""), [loading,setLoading]=useState(true);
+  const [query,setQuery]=useState(""), [kind,setKind]=useState(initialStyles ? "style" : ""), [styleId,setStyle]=useState(""), [aspect,setAspect]=useState(""), [collectionId,setCollection]=useState("");
   const [cursor,setCursor]=useState(0),[generation,setGeneration]=useState(0),[selected,setSelected]=useState<LibraryItem|null>(null);
   const [fileRoot,setFileRoot]=useState(""),[filePath,setFilePath]=useState(""),[file,setFile]=useState<LibraryFileResult|null>(null);
   const [working,setWorking]=useState(false);
   const [connecting,setConnecting]=useState(false),[folderPath,setFolderPath]=useState(""),[locateId,setLocateId]=useState("");
   const detail=useRef<HTMLElement>(null);
+  const visibleStyle = view==="library" && !readRules && !request && selected?.kind==="style" ? selected.id : undefined;
+  useEffect(()=>{
+    if(suspended)return;
+    const report=(open:boolean)=>window.nami.call("libraryView",{
+      workspace,open,styleId:visibleStyle,editing:!!editing||connecting||working,
+    }).catch(()=>{});
+    void report(true);
+    return ()=>{void report(false);};
+  },[workspace,suspended,visibleStyle,editing,connecting,working]);
   useEffect(()=>{
     if(detail.current?.parentElement){
       detail.current.parentElement.scrollTop=0;
@@ -47,10 +57,15 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
     let live=true; setLoading(true); setError("");
     const timer=setTimeout(()=>{
       window.nami.call("libraryList",{query,kind:kind==="audio"?"material":kind,styleId,aspect,collectionId,cursor,
-        ...(favorites?{itemIds:book.saved}:{}),...(kind==="audio"||kind==="material"?{audio:kind==="audio"}:{})}).then(v=>{if(live){setListing(v);if(!defaultStyleApplied.current){defaultStyleApplied.current=true;const ref=project?.library?.style?.ref;if(ref){const matches=v.styles.filter((s: {id:string})=>s.id.slice(s.id.indexOf(":")+1)===`${ref.collectionId}:${ref.itemId}`);if(matches.length===1)setStyle(matches[0].id);}}}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
+        ...(shortlist?{itemIds:favorites?shortlist.filter(id=>book.saved.includes(id)):shortlist}:favorites?{itemIds:book.saved}:{}),...(kind==="audio"||kind==="material"?{audio:kind==="audio"}:{})}).then(v=>{if(live){setListing(v);if(!defaultStyleApplied.current){defaultStyleApplied.current=true;
+        if(initialStyles){
+          if(initialStyles.length===1 && v.items[0]?.id===initialStyles[0])setSelected(v.items[0]);
+          return;
+        }
+        const ref=project?.library?.style?.ref;if(ref){const matches=v.styles.filter((s: {id:string})=>s.id.slice(s.id.indexOf(":")+1)===`${ref.collectionId}:${ref.itemId}`);if(matches.length===1)setStyle(matches[0].id);}}}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
     },120);
     return()=>{live=false;clearTimeout(timer);};
-  },[query,kind,styleId,aspect,collectionId,cursor,generation,favorites,favorites?book.saved:null]);
+  },[query,kind,styleId,aspect,collectionId,cursor,generation,favorites,favorites?book.saved:null,shortlist]);
   useEffect(()=>{
     if(view!=="files" || !fileRoot)return;
     let live=true;setFile(null);setError("");setLoading(true);
@@ -62,6 +77,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
     else if(view==="files")setView("library");
     else if(selected){
       if(!parent)requestAnimationFrame(()=>grid.current?.querySelector<HTMLButtonElement>('[data-item="'+CSS.escape(selected.id)+'"]')?.focus({preventScroll:true}));
+      if(!parent && shortlist?.length===1)setShortlist(undefined);
       setSelected(parent);setParent(null);
     }
     else if(readRules)setReadRules(false);
@@ -69,6 +85,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
   }
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
+      if(suspended)return;
       if(embedded&&e.target instanceof Node&&!dialog.current?.contains(e.target))return;
       if(e.key==="Escape"&&!working&&!editing&&!e.defaultPrevented){
         e.stopPropagation();
@@ -88,7 +105,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
     setSelected(i);
   }
   function clear(){
-    setQuery("");setKind("");setCollection("");setStyle("");setAspect("");toggleFavorites(false);setCursor(0);setOptions(false);
+    setShortlist(undefined);setQuery("");setKind("");setCollection("");setStyle("");setAspect("");toggleFavorites(false);setCursor(0);setOptions(false);
   }
   async function action(method:string,args?:any) {setWorking(true);setError("");try {onState(await window.nami.call(method,args));setGeneration(v=>v+1);setConnecting(false);setFolderPath("");setLocateId("");}catch(e){setError(message(e));}finally{setWorking(false);}}
   function openFile(rootId:string,path:string){setFileRoot(rootId);setFilePath(path);setView("files");}
@@ -109,7 +126,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
       </div>
       {browsing&&<>
         <label className="lib-search"><LibraryIcon name="source-material"/><input type="search" ref={search} placeholder="Search library" aria-label="Search library" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-        <button onClick={()=>setRequest(true)}>How to create a style</button>
+        {(kind!=="style"||!!listing.styles.length)&&<button onClick={()=>setRequest(true)}>Create a style</button>}
       </>}
       {view==="folders"&&<button onClick={()=>{setLocateId("");setFolderPath("");setConnecting(v=>!v);}}>＋ Connect folder</button>}
       {view==="library"&&!editing&&!request&&<button aria-label="Connected folders" title="Connected folders" onClick={()=>setView("folders")}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M2 5h8l2 3h10v12H2z"/></svg></button>}
@@ -117,7 +134,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
     </div>
     {connecting&&<form className="library-folder-entry" onSubmit={e=>{e.preventDefault();if(folderPath.trim())void action(locateId?"libraryFolders":"library",locateId?{action:"locate",id:locateId,path:folderPath}:{path:folderPath});}}><label>Folder path<input autoFocus value={folderPath} onChange={e=>setFolderPath(e.target.value)} placeholder="Paste a folder location" disabled={working}/></label><button type="submit" disabled={working||!folderPath.trim()}>{locateId?"Locate":"Connect"}</button><button type="button" disabled={working} onClick={()=>void action(locateId?"libraryFolders":"library",locateId?{action:"locate",id:locateId}:undefined)}>Browse…</button><button type="button" disabled={working} onClick={()=>setConnecting(false)}>Cancel</button></form>}
     {error&&<div className="library-error" role="alert"><span>{error}</span><button disabled={working} onClick={()=>setGeneration(v=>v+1)}>Retry</button></div>}
-    {request ? <AgentRequest project={project} close={()=>setRequest(false)}/> : view==="community" ? <CommunityLibrary workspace={workspace} onLibrary={()=>{setView("library");clear();setGeneration(v=>v+1);}}/> : editing ? <div className="library-body"><section ref={detail}><InstructionEditor source={editing.source} onCancel={()=>setEditing(null)} onSaved={()=>{setEditing(null);setSelected(null);setParent(null);setReadRules(false);setView("library");clear();setKind("instruction");setSaved(true);setGeneration(v=>v+1);}}/></section></div> : view==="folders" ? <div className="library-body">
+    {request ? <div className="library-body"><AgentRequest project={project} close={()=>setRequest(false)} connectAgent={connectAgent}/></div> : view==="community" ? <CommunityLibrary workspace={workspace} onLibrary={()=>{setView("library");clear();setGeneration(v=>v+1);}}/> : editing ? <div className="library-body"><section ref={detail}><InstructionEditor source={editing.source} onCancel={()=>setEditing(null)} onSaved={()=>{setEditing(null);setSelected(null);setParent(null);setReadRules(false);setView("library");clear();setKind("instruction");setSaved(true);setGeneration(v=>v+1);}}/></section></div> : view==="folders" ? <div className="library-body">
       <div className="library-section-intro"><h3>Connected folders</h3><p>Connect each folder once. Your original files stay where they are.</p></div>
       {!listing.roots.length&&<div className="library-empty">No folders connected yet. Connect a folder to browse its contents.</div>}
       {listing.roots.map(root=><article className="library-root" key={root.id}><div><h4>{root.name}</h4><p className="library-path">{root.path}</p><p>{!root.available?root.issue:root.hidden?"Hidden from My Library":"Connected"}</p></div><div className="library-browser-actions"><button disabled={!root.available} onClick={()=>openFile(root.id,"")}>Files</button><button disabled={working} onClick={()=>{setLocateId(root.id);setFolderPath(root.path);setConnecting(true);}}>Locate</button><button disabled={working} onClick={()=>void action("libraryFolders",{action:"retry",id:root.id})}>Retry</button><button disabled={working} onClick={()=>void action("libraryFolders",{action:root.hidden?"show":"hide",id:root.id})}>{root.hidden?"Show":"Hide"}</button><button disabled={working} onClick={()=>void action("libraryFolders",{action:"disconnect",id:root.id})}>Disconnect</button></div></article>)}
@@ -134,8 +151,8 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
     </div> : <>
       {browsing&&<>
         <div className="lib-tabs lib-filters">
-          <button aria-pressed={!kind} onClick={()=>setKind("")}>All</button>
-          {groups.map(id=><button key={id} aria-pressed={kind===id} onClick={()=>{setKind(id);setSaved(false);}}>{title(id)}</button>)}
+          <button aria-pressed={!kind} onClick={()=>{setShortlist(undefined);setKind("");}}>All</button>
+          {groups.map(id=><button key={id} aria-pressed={kind===id} onClick={()=>{setShortlist(undefined);if(id==="style")setStyle("");setKind(id);setSaved(false);}}>{title(id)}</button>)}
           <button className="lib-favorites" aria-pressed={favorites} onClick={()=>toggleFavorites(!favorites)}><LibraryIcon name="favorite" filled={favorites}/>Favorites</button>
           <button aria-pressed={options} onClick={()=>setOptions(!options)}>Filters</button>
           {filters&&<button onClick={clear}>Clear</button>}
@@ -160,7 +177,9 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
         {collection?.issues.map((issue,i)=><p role="alert" key={i}>{issue}</p>)}
         {saved&&<p role="status">Skill saved to your library.</p>}
         {loading&&<p role="status">Loading…</p>}
-        {!loading&&!listing.total&&<div className="library-empty">{favorites?"No favorites match this view.":filters?"No items match these filters.":"Connect a folder to get started."}
+        {!loading&&!error&&!listing.total&&kind==="style"&&!listing.styles.length&&!favorites&&!query&&!collectionId&&!aspect&&!shortlist
+          ? <AgentRequest project={project} connectAgent={connectAgent}/>
+          : !loading&&!error&&!listing.total&&<div className="library-empty">{favorites?"No favorites match this view.":filters?"No items match these filters.":"Connect a folder to get started."}
           {filters&&<button onClick={clear}>Show all items</button>}
           {kind==="instruction"&&<button onClick={()=>setEditing({source:null})}>New skill</button>}
           <button onClick={()=>setView("folders")}>Connected folders</button>
@@ -168,17 +187,19 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
         {!loading&&sectionOrder.map(id=>{
           const items=listing.items.filter(i=>category(i)===id);
           if(!items.length)return null;
+          if(shortlist)items.sort((a,b)=>shortlist.indexOf(a.id)-shortlist.indexOf(b.id));
           const featured=id==="instruction"&&!filters&&items.length>3&&listing.items.some(i=>i.kind!=="instruction");
           if(id==="instruction"){
             const rank=(i:LibraryItem)=>i.rootId==="builtin"&&essentials.includes(i.itemId)?essentials.indexOf(i.itemId):3;
             items.sort((a,b)=>rank(a)-rank(b));
           }
           return <section key={id} className={"lib-section lib-"+id}>
-            <div className="lib-heading"><h3>{title(id)}</h3>
+            <div className="lib-heading"><h3>{shortlist?"Suggested styles":title(id)}</h3>
+              {shortlist&&<button onClick={()=>{clear();setKind("style");}}>All styles →</button>}
               {featured?<button onClick={()=>setKind(id)}>All skills →</button>:id==="instruction"&&<button onClick={()=>{setSaved(false);setEditing({source:null});}}>＋ New skill</button>}
             </div>
             <div className="lib-grid">{(featured?items.slice(0,3):items).map(i=><ItemCard key={i.id} item={i} open={()=>open(i)} book={book}
-              collection={items.some(other=>other.id!==i.id&&other.name===i.name)?listing.collections.find(c=>c.id===i.collectionId)?.name:undefined}/>)}</div>
+              collection={(id==="style"?listing.styles:items).some(other=>other.id!==i.id&&other.name===i.name)?listing.collections.find(c=>c.id===i.collectionId)?.name:undefined}/>)}</div>
           </section>;
         })}
         {(cursor>0||listing.nextCursor!==undefined)&&<div className="library-pagination"><button disabled={cursor===0||loading} onClick={()=>setCursor(Math.max(0,cursor-50))}>Previous</button><span>{cursor+1}–{Math.min(cursor+50,listing.total)} of {listing.total}</span><button disabled={listing.nextCursor===undefined||loading} onClick={()=>setCursor(listing.nextCursor!)}>Next</button></div>}
