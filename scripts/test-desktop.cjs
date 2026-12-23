@@ -413,7 +413,33 @@ async function checkPermissions(call, project) {
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);
     assert.equal(records.length, 1);
-    fs.unlinkSync(path.join(folder, records[0]));
+    // Lose the approval after the project temp file is flushed, before it
+    // replaces the live file. Both the response and the saved edit must fail.
+    await permit(manualSlot, [film.id], { role: "editor" });
+    const beforeLoss = (await run(manual, "editor_open", { id: film.id })).project;
+    const openFile = fs.promises.open;
+    let interrupted;
+    try {
+      fs.promises.open = async function (file, ...options) {
+        const handle = await openFile.call(this, file, ...options);
+        if (!interrupted && /^project\.nami\.json\..+\.tmp$/.test(path.basename(String(file)))) {
+          const sync = handle.sync.bind(handle);
+          handle.sync = async () => {
+            await sync();
+            const document = path.join(path.dirname(file), "project.nami.json");
+            if (JSON.parse(fs.readFileSync(document)).id !== film.id) return;
+            interrupted = document;
+            fs.unlinkSync(path.join(folder, records[0]));
+          };
+        }
+        return handle;
+      };
+      await run(manual, "editor_edit", { revision: beforeLoss.revision, command: { type: "rename", name: "Revoked" } }, true);
+    } finally { fs.promises.open = openFile; }
+    assert.ok(interrupted);
+    const unchanged = JSON.parse(fs.readFileSync(interrupted));
+    assert.equal(unchanged.name, beforeLoss.name);
+    assert.equal(unchanged.revision, beforeLoss.revision);
     await run(manual, "editor_projects", {}, true);
     await assert.rejects(named("B", "editor_state"));
     assert.deepEqual((await read()).approvals, []);

@@ -5025,9 +5025,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           return pointer ? projectResult(resolvePointer(s.project, pointer)) : { projectId, empty: true };
         }
         if (method === "takeover") {
-          return teamworkCall(method, view, session, a, async label => {
+          return operationScope.run({ check: verify }, () => teamworkCall(method, view, session, a, async label => {
             await confirm("Take over edits from " + label + " and stop that session?");
-          });
+          }));
         }
         if (method === "cutout") await confirm("Run local cut-out? This may download the model.");
         if (method === "stylePrefs" && a.add) await confirm("Update shared style preferences?");
@@ -5151,7 +5151,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       });
       return { ...result, changeId: ids.at(-1), ...(warnings.length ? { warnings } : {}) };
     };
-    return request ? agentRequests.remember(request.key, write(), request.signature) : write();
+    const operation = operationScope.run({ check: verify }, write);
+    return request ? agentRequests.remember(request.key, operation, request.signature) : operation;
   };
   const result = await run();
   check();

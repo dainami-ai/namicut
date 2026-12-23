@@ -54,6 +54,11 @@ export async function atomic(file: string, data: unknown, beforeReplace?: () => 
     throw error;
   }
 }
+// Recheck the live permission after flushing the temporary file. Once a
+// project is replaced, completing its recovery journal must still be allowed.
+export function saveDocument(file: string, data: unknown) {
+  return atomic(file, data, operationScope.getStore()?.check);
+}
 /** Persist native relative paths with slash separators so a copied project opens on either OS. */
 export function projectRelative(root: string, file: string) {
   return path.relative(root, file).split(path.sep).join("/");
@@ -506,7 +511,7 @@ export class ProjectSession {
         entry: "index.html",
       });
     }
-    await atomic(path.join(this.directory, "project.nami.json"), p, operationScope.getStore()?.check);
+    await saveDocument(path.join(this.directory, "project.nami.json"), p);
   }
   async importFiles(
     files: string[],
@@ -981,7 +986,7 @@ export class ProjectStore {
       // The app adds its default background (copied into the project) before the first save.
       await newProjectSetup?.(d, p);
       checkOperation();
-      await atomic(path.join(d, "project.nami.json"), p, operationScope.getStore()?.check);
+      await saveDocument(path.join(d, "project.nami.json"), p);
       await registerLocation(root, p.id, d);
       const session = new ProjectSession(this.ws, d, p);
       this.ws.sessions.set(p.id, session);

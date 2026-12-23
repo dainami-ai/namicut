@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { atomic, confined } from "./store";
+import { saveDocument, confined } from "./store";
 import type { Word } from "./index";
 import { cellAt, blockText, type Block, type Page } from "./page";
 import { tableRowIds } from "./scenes";
@@ -304,7 +304,7 @@ export function saveParts(dir: string, next: PartsBody, version: number): Promis
       version: before.version + 1,
       updatedAt: new Date().toISOString(),
     });
-    await atomic(path.join(dir, FILE), saved);
+    await saveDocument(path.join(dir, FILE), saved);
     return saved;
   });
 }
@@ -324,7 +324,7 @@ export function editParts(dir: string, fn: (current: PartsFile) => PartsBody, ve
     // Placement validates the proposal and commits its timeline change while
     // holding this version, before another helper can replace the picks.
     if (beforeSave) await beforeSave();
-    await atomic(path.join(dir, FILE), saved);
+    await saveDocument(path.join(dir, FILE), saved);
     return saved;
   });
 }

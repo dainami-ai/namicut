@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { atomic } from "./store";
+import { atomic, saveDocument } from "./store";
 import type { SessionChange } from "./store";
 import { RECEIPT_LIMIT, changeSummary, type ChangeOwner, type Receipt, type Touches } from "./change-touch";
 import type { Takeover } from "./selective-undo";
@@ -83,7 +83,7 @@ export async function recordTakeover(directory: string, t: Takeover) {
     summary: `${ownerLabel(t.to)} took over ${t.from}'s ${t.changeIds.length} change${t.changeIds.length === 1 ? "" : "s"}`,
     id: t.id, owner: t.to, kind: "takeover", takeover: t,
   });
-  await atomic(changeLogFile(directory), entries.slice(-LIMIT));
+  await saveDocument(changeLogFile(directory), entries.slice(-LIMIT));
 }
 
 /** Undo takeover (or put it back): the changes return to their earlier owner. */
@@ -93,7 +93,7 @@ export async function markTakeover(directory: string, id: string, undone: boolea
   if (!e) return;
   if (undone) e.undone = true;
   else delete e.undone;
-  await atomic(changeLogFile(directory), entries);
+  await saveDocument(changeLogFile(directory), entries);
 }
 const ownerLabel = (o: ChangeOwner) => (o.kind === "user" ? "You" : o.label || o.client);
 
