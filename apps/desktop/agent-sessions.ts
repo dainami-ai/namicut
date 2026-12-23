@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ToolFailure } from "../../packages/mcp/failures";
 /**
  * Agent sessions: which agent is connected, which project it is pinned to, and who is editing
@@ -34,7 +35,7 @@ export type AgentSession = {
 
 /** Where an agent works: timeline microseconds, with the section's name or Part. */
 export type AgentArea = { start: number; end: number; name?: string; partId?: string };
-export type AgentTeam = { code: string; name: string; lead: string; projectId: string };
+export type AgentTeam = { code: string; name: string; lead: string; projectId: string; grantId?: string; ownerId?: string };
 
 export type AgentRow = Omit<AgentSession, "lastWrite" | "focus"> & {
   area?: AgentArea;
@@ -85,6 +86,11 @@ export class AgentSessions {
     return s;
   }
 
+  // Cleanup must include idle sessions that have disappeared from the panel.
+  ids() {
+    return [...this.sessions.keys()];
+  }
+
   get(id: string) {
     return this.sessions.get(id);
   }
@@ -111,7 +117,10 @@ export class AgentSessions {
 
   /** Pin (or move) a session to a project; leaving a project gives up editing it. */
   pin(s: AgentSession, projectId: string) {
-    if (s.projectId && s.projectId !== projectId) this.releaseWrite(s);
+    if (s.projectId && s.projectId !== projectId) {
+      this.releaseWrite(s);
+      this.leaveTeam(s);
+    }
     s.projectId = projectId;
     this.join(s, projectId);
     this.onChange();
@@ -202,13 +211,20 @@ export class AgentSessions {
   }
 
   /** editor_team: the lead makes a team on its video and gets a short code to put in each helper's brief. */
-  makeTeam(s: AgentSession, name: string) {
+  makeTeam(s: AgentSession, name: string, grantId?: string) {
+    const current = this.team(s.teamCode);
+    if (grantId && current) {
+      if (current.grantId !== grantId || current.lead !== s.id) throw new Error("Already on a team");
+      return current;
+    }
     if (!s.projectId) throw new Error("Open a video first (editor_open), then make the team.");
     const clean = String(name || "").replace(/\s+/g, " ").trim().slice(0, 40) || "Team";
     let code = "";
-    do code = "T-" + Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
+    do code = grantId ? randomUUID().toUpperCase()
+      : "T-" + Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
     while (this.teams.has(code));
-    const team: AgentTeam = { code, name: clean, lead: s.id, projectId: s.projectId };
+    const team: AgentTeam = { code, name: clean, lead: s.id, projectId: s.projectId,
+      ...(grantId ? { grantId, ownerId: randomUUID() } : {}) };
     this.teams.set(code, team);
     s.teamCode = code;
     this.onChange();
@@ -219,30 +235,66 @@ export class AgentSessions {
     return code ? this.teams.get(code) : undefined;
   }
 
+  // The public join reference is never an undo credential for a paired team.
+  ownerTeam(s: AgentSession) {
+    const team = this.team(s.teamCode);
+    return team?.ownerId ?? team?.code;
+  }
+
+  private leaveTeam(s: AgentSession) {
+    const team = this.team(s.teamCode);
+    const clear = (member: AgentSession) => {
+      delete member.teamCode;
+      delete member.focus;
+      delete member.helperName;
+    };
+    if (team?.grantId && team.lead === s.id) {
+      this.teams.delete(team.code);
+      for (const member of this.sessions.values()) if (member.teamCode === team.code) clear(member);
+    }
+    clear(s);
+  }
+
+  stopTeam(leadId: string) {
+    const lead = this.get(leadId);
+    const team = this.team(lead?.teamCode);
+    if (!team?.grantId || team.lead !== leadId) return [];
+    const ids = [...this.sessions.values()].filter(s => s.teamCode === team.code).map(s => s.id);
+    for (const id of ids) this.stop(id);
+    return ids;
+  }
+
   /** The team a session is in, as rows show it. */
   teamOf(s: AgentSession) {
     const t = this.team(s.teamCode);
-    return t ? { code: t.code, name: t.name, lead: t.lead === s.id } : undefined;
+    return t ? { code: t.code, name: t.name, lead: t.lead === s.id, ...(t.grantId ? { paired: true } : {}) } : undefined;
   }
 
   /**
    * editor_focus: join a team (optional) and say where you work. No start/end clears the area.
    * Areas are hints for everyone (warnings, the agent light), never locks.
    */
-  focus(s: AgentSession, a: { team?: unknown; start?: unknown; end?: unknown; name?: unknown; partId?: unknown }) {
+  focus(s: AgentSession, a: { team?: unknown; start?: unknown; end?: unknown; name?: unknown; partId?: unknown }, grantId?: string) {
+    if ((a.start !== undefined || a.end !== undefined) &&
+        (!Number.isSafeInteger(a.start) || !Number.isSafeInteger(a.end) ||
+         Number(a.start) < 0 || Number(a.end) <= Number(a.start))) throw new Error("Invalid area");
     if (a.team !== undefined && a.team !== null && a.team !== "") {
       const code = String(a.team).trim().toUpperCase();
       const t = this.teams.get(code);
-      if (!t) throw new Error(`Unknown team code "${code}". Ask your lead for the code from editor_team.`);
+      if (!t || t.grantId !== grantId || (grantId && (t.projectId !== s.projectId || (s.teamCode && s.teamCode !== code))))
+        throw new Error(`Unknown team code "${code}". Ask your lead for the code from editor_team.`);
       if (s.projectId && t.projectId !== s.projectId) throw new Error(`Team ${code} works on another video. Open that video first (editor_open).`);
+      // Some hosts route helper calls through the lead's only connector.
+      // A task label cannot create a second identity or replace the lead's area.
+      if (grantId && t.lead === s.id)
+        return { area: this.area(s) ?? null, team: this.teamOf(s), sharedSession: true,
+          next: "Use distinct part IDs for proposals. The lead coordinates placement on this connection." };
       s.teamCode = code;
     }
     if (typeof a.name === "string" && a.name.trim()) s.helperName = a.name.replace(/\s+/g, " ").trim().slice(0, 40);
     if (a.start === undefined && a.end === undefined) s.focus = undefined;
     else {
       const start = Number(a.start), end = Number(a.end);
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start)
-        throw new Error("start and end are timeline microseconds with start < end (or send neither to clear your area).");
       s.focus = {
         start, end, at: this.now(),
         ...(s.helperName ? { name: s.helperName } : {}),
@@ -272,7 +324,7 @@ export class AgentSessions {
    * Soft warnings for a write that landed: outside your own area, inside another agent's area, or a whole-video
    * setting changed by a helper. Never blocks. `range` = the seconds the write touched.
    */
-  warnings(s: AgentSession, projectId: string, range: { start: number; end: number } | undefined, wholeVideo: boolean) {
+  warnings(s: AgentSession, projectId: string, range: { start: number; end: number } | undefined, wholeVideo: boolean, ownTeamOnly = false) {
     const out: string[] = [];
     const mine = this.area(s);
     const span = (a: AgentArea) => `${clock(a.start)}–${clock(a.end)}`;
@@ -280,7 +332,7 @@ export class AgentSessions {
     const lead = this.team(s.teamCode)?.lead === s.id;
     // A whole-video setting covers every area; only the helper note below applies to it.
     if (range && !wholeVideo) {
-      const others = this.areas(projectId).filter((x) => x.session.id !== s.id && overlaps(x.area));
+      const others = this.areas(projectId).filter((x) => x.session.id !== s.id && (!ownTeamOnly || (s.teamCode && s.teamCode === x.session.teamCode)) && overlaps(x.area));
       for (const o of others) {
         const named = o.area.name ? `${o.area.name} (${o.label})` : `${o.label}'s area ${span(o.area)}`;
         out.push(s.teamCode && o.session.teamCode === s.teamCode
@@ -297,6 +349,7 @@ export class AgentSessions {
   stop(id: string) {
     const s = this.sessions.get(id);
     if (!s) return;
+    if (this.team(s.teamCode)?.grantId) this.leaveTeam(s);
     s.stopped = true;
     s.state = "stopped";
     s.activity = "Stopped by you. Its edits stay; Undo works.";
@@ -310,6 +363,7 @@ export class AgentSessions {
     const ids: string[] = [];
     for (const s of this.sessions.values()) {
       if (s.projectId !== projectId || s.stopped) continue;
+      if (this.team(s.teamCode)?.grantId) this.leaveTeam(s);
       s.stopped = true;
       s.state = "stopped";
       s.activity = "Stopped by you. Its edits stay; Undo works.";
@@ -333,6 +387,7 @@ export class AgentSessions {
   close(id: string) {
     const s = this.sessions.get(id);
     if (!s) return;
+    if (this.team(s.teamCode)?.grantId) this.leaveTeam(s);
     s.closed = true;
     s.task = undefined;
     this.releaseWrite(s);
@@ -344,6 +399,7 @@ export class AgentSessions {
   clear(id: string) {
     const s = this.sessions.get(id);
     if (!s) return;
+    if (this.team(s.teamCode)?.grantId) this.leaveTeam(s);
     if (s.stopped) s.closed = true;
     else this.sessions.delete(id);
     this.onChange();
@@ -354,7 +410,8 @@ export class AgentSessions {
     const now = this.now();
     return [...this.sessions.values()]
       .filter((s) => !(s.stopped && s.closed))
-      .filter((s) => s.state === "ready" || s.state === "stopped" || now - s.lastContact < 30 * 60_000)
+      .filter((s) => s.state === "ready" || s.state === "stopped" ||
+        this.team(s.teamCode)?.grantId || now - s.lastContact < 30 * 60_000)
       .map((session) => {
         const { lastWrite, focus: _f, ...rest } = session;
         const area = this.area(session), team = this.teamOf(session);

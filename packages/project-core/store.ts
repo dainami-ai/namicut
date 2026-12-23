@@ -1,3 +1,5 @@
+import { finishPlacement, type PartsFile } from "./parts";
+import { checkOperation, operationScope } from "./operation-scope";
 import type { CaptureRole, TakeCapture } from "./capture-take";
 import { buildTrack, parseCursorFile } from "./cursor-data";
 import { autoZoomCandidates, zoomStyleOf, type AutoCandidate } from "./zooms";
@@ -17,7 +19,7 @@ import { hasMedia, postFacts, readTimelineEdited } from "./project-stage";
 import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
-import { constants, promises as fs } from "node:fs";
+import { constants, promises as fs, renameSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -33,7 +35,7 @@ import {
   upgradeProject,
   migrateLaneRoles,
 } from "./index";
-export async function atomic(file: string, data: unknown) {
+export async function atomic(file: string, data: unknown, beforeReplace?: () => void) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = file + "." + uid() + ".tmp";
   const h = await fs.open(tmp, "wx", 0o600);
@@ -43,7 +45,20 @@ export async function atomic(file: string, data: unknown) {
   } finally {
     await h.close();
   }
-  await fs.rename(tmp, file);
+  try {
+    if (beforeReplace) {
+      beforeReplace();
+      renameSync(tmp, file);
+    } else await fs.rename(tmp, file);
+  } catch (error) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+// Recheck the live permission after flushing the temporary file. Once a
+// project is replaced, completing its recovery journal must still be allowed.
+export function saveDocument(file: string, data: unknown) {
+  return atomic(file, data, operationScope.getStore()?.check);
 }
 /** Persist native relative paths with slash separators so a copied project opens on either OS. */
 export function projectRelative(root: string, file: string) {
@@ -263,19 +278,21 @@ export class ProjectSession {
     return this.receipts.filter((r) => r.callId === callId).map((r) => r.id);
   }
   private unresolved = false;
-  private async save(next: Project, change: SessionChange) {
+  private async save(next: Project, change: SessionChange, placement?: PartsFile) {
     if (this.unresolved) throw new Error("Reopen NamiCut to recover pending history before editing.");
+    checkOperation();
     prepareReceipt(this.project, next, change);
     const history = this.workspace.history;
     if (!history) {
       await this.persist(next);
+      if (placement) await finishPlacement(this.directory, placement);
       return change;
     }
     await history.track((async () => {
-      await prepareChange(this.directory, next, change);
+      await prepareChange(this.directory, next, change, placement);
       await this.persist(next);
       try {
-        await finishChange(this.directory, change);
+        await finishChange(this.directory, change, placement);
       } catch (error) {
         // The edit is committed. Publish it to memory, but keep the recovery record intact.
         this.unresolved = true;
@@ -284,7 +301,7 @@ export class ProjectSession {
     })());
     return change;
   }
-  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta) {
+  async commit(command: Command, revision: number, context?: { projectId: string; directory: string; placement?: PartsFile }, meta?: ChangeMeta, beforeCommit?: () => void) {
     return this.exclusive(async () => {
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
@@ -293,7 +310,8 @@ export class ProjectSession {
       const next = apply(before, command, revision);
       // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
       if (next === before) return this.snapshot();
-      const change = await this.save(next, { kind: "commit", command: command.type, revision: next.revision, meta });
+      beforeCommit?.();
+      const change = await this.save(next, { kind: "commit", command: command.type, revision: next.revision, meta }, context?.placement);
       this.past.push(before);
       this.pastSteps.push(undoStep(command, before, next, meta));
       if (this.past.length > 100) { this.past.shift(); this.pastSteps.shift(); }
@@ -304,6 +322,8 @@ export class ProjectSession {
       this.workspace.changed(this, change);
       // Clean up moved files to the Trash: the plain history can't step back past it either (after its receipt).
       if (command.type === FINAL_COMMAND) { this.past = []; this.pastSteps = []; }
+      if (context?.placement && this.unresolved)
+        throw new Error("Reopen NamiCut to finish the saved placement before placing another part.");
       return this.snapshot();
     });
   }
@@ -411,12 +431,13 @@ export class ProjectSession {
    * Undo or redo exact changes by receipt, even with newer changes on top. The result is a new change
    * ("Undo: …") in the log, and a normal step in the plain history, so the top bar's Undo stays valid.
    */
-  async undoChanges(ids: string[] | undefined, action: "undo" | "redo", actor: UndoActor, meta?: ChangeMeta, isMe?: (o: ChangeOwner) => boolean) {
+  async undoChanges(ids: string[] | undefined, action: "undo" | "redo", actor: UndoActor, meta?: ChangeMeta, isMe?: (o: ChangeOwner) => boolean, beforeCommit?: () => void) {
     return this.exclusive(async () => {
       const list = ids?.length ? ids : [this.defaultTarget(actor, action)?.id].filter((x): x is string => !!x);
       const plan = await this.planUndo(list, action, actor, isMe);
       const before = this.project;
       const next = { ...plan.project, revision: before.revision + 1, updatedAt: new Date().toISOString() } as Project;
+      beforeCommit?.();
       const change = await this.save(next, {
         kind: "commit", command: action === "undo" ? "undoChanges" : "redoChanges", revision: next.revision,
         meta: { ...(meta ?? { author: { kind: "user" } }), summary: plan.summary }, action, targets: plan.targets,
@@ -494,7 +515,7 @@ export class ProjectSession {
         entry: "index.html",
       });
     }
-    await atomic(path.join(this.directory, "project.nami.json"), p);
+    await saveDocument(path.join(this.directory, "project.nami.json"), p);
   }
   async importFiles(
     files: string[],
@@ -969,7 +990,8 @@ export class ProjectStore {
       await fs.mkdir(path.join(d, "exports"), { recursive: true });
       // The app adds its default background (copied into the project) before the first save.
       await newProjectSetup?.(d, p);
-      await atomic(path.join(d, "project.nami.json"), p);
+      checkOperation();
+      await saveDocument(path.join(d, "project.nami.json"), p);
       await registerLocation(root, p.id, d);
       const session = new ProjectSession(this.ws, d, p);
       this.ws.sessions.set(p.id, session);

@@ -1,3 +1,6 @@
+import { watchFile, unwatchFile } from "node:fs";
+import { pairFile, validSlot } from "./paired";
+import { readFile } from "node:fs/promises";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -26,9 +29,24 @@ const connectionFile = desktop ? path.join(
 const version = typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev";
 const server = new Server(
   { name: "namicut", version },
-  { capabilities: { tools: {} }, instructions: "Start with editor_discover to confirm access and target. Query editor_guide by topic. Use editor_state before editing." },
+  { capabilities: { tools: { listChanged: true } }, instructions: "Start with editor_discover to confirm access and target. Query editor_guide by topic. Use editor_state before editing." },
 );
+const setup = process.env.NAMICUT_SETUP_ID;
+const slot = desktop ? "desktop" : setup === "desktop" || setup === "cli" ? "" : setup;
+if (validSlot(slot)) {
+  const file = pairFile(connectionFile, slot);
+  const changed = () => { void server.sendToolListChanged().catch(() => {}); };
+  watchFile(file, { persistent: false, interval: 1500 }, changed);
+  watchFile(connectionFile, { persistent: false, interval: 1500 }, changed);
+  server.onclose = () => { unwatchFile(file, changed); unwatchFile(connectionFile, changed); };
+}
 server.setRequestHandler(ListToolsRequestSchema, async () => {
+  let restricted = false;
+  try { restricted = !!JSON.parse(await readFile(connectionFile, "utf8")).enrollment; } catch {}
+  if (restricted) {
+    try { return { tools: await call("agent_tools", {}) }; }
+    catch { return { tools: TOOLS.filter(t => t.name === "editor_discover") }; }
+  }
   // Let the editor retire its setup prompt without delaying tool discovery when offline.
   if (!desktop && process.env.NAMICUT_SETUP_ID) void call("agent_loaded", {}).catch(() => {});
   return { tools: [...TOOLS] };
@@ -44,7 +62,7 @@ function call(name: string, args: unknown) {
     "x-namicut-client": encodeURIComponent(Array.from(client.replace(/[\uD800-\uDFFF]/gu, "�")).slice(0, 80).join("")),
     // Lets NamiCut find the app this agent's chat is in (Terminal, the Codex app…) to sit beside it.
     "x-namicut-pid": String(process.pid),
-  });
+  }, fetch, slot);
 }
 // When the agent app closes this connector, free its project for other agents.
 let released = false;

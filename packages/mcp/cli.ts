@@ -1,4 +1,5 @@
-import { mkdtemp } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { savePictures } from "./cli-pictures";
 import os from "node:os";
 import path from "node:path";
@@ -37,6 +38,22 @@ function connectionFile() {
 async function main(args: string[]) {
   let [command, tool, json] = args.filter((a, i, all) => a !== "--connection" && all[i - 1] !== "--connection");
   if (!command || command === "help" || command === "--help") return console.log(HELP);
+  if (command === "tools" || command === "guide") {
+    let restricted = false;
+    try { restricted = !!JSON.parse(await readFile(connectionFile(), "utf8")).enrollment; } catch {}
+    if (restricted) {
+      if (command === "tools" && !tool) {
+        const list = await callEditor(connectionFile(), "agent_tools", {}, {
+          "x-namicut-setup": process.env.NAMICUT_SETUP_ID || "cli", "x-namicut-client": "namicut-cli",
+        });
+        for (const t of list) console.log(t.name + " " + t.description);
+        return;
+      }
+      json = JSON.stringify(command === "guide" ? { topic: tool } : { tool });
+      tool = command === "guide" ? "editor_guide" : "editor_discover";
+      command = "call";
+    }
+  }
   if (command === "guide") return console.log(guide(tool));
   if (command === "discover") {
     json = tool ? JSON.stringify({ tool }) : "{}";
@@ -59,10 +76,16 @@ async function main(args: string[]) {
   } catch {
     throw new ToolFailure("invalid_input", "The tool input must be JSON, for example '{\"projectId\":\"…\"}'");
   }
-  const session = process.env.NAMICUT_SESSION?.trim();
+  const session = process.env.NAMICUT_SESSION;
+  // Preserve short display names. The digest form is longer than any literal
+  // name we send and fits the desktop's 80-character header limit.
+  const sessionId = !session ? `${process.pid}-${Date.now()}`
+    : session.trim() === session && /^[ -~]{1,60}$/.test(session) ? session
+    : createHash("sha256").update(session).digest("hex");
   const headers = {
+    "x-namicut-setup": process.env.NAMICUT_SETUP_ID || "cli",
     "x-namicut-version": typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev",
-    "x-namicut-session": session ? `cli-${session.slice(0, 60)}` : `cli-${process.pid}-${Date.now()}`,
+    "x-namicut-session": `cli-${sessionId}`,
     "x-namicut-client": encodeURIComponent(process.env.NAMICUT_CLIENT?.trim().slice(0, 40) || "namicut-cli"),
   };
   const file = connectionFile();

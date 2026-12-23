@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { atomic, confined } from "./store";
+import { saveDocument, confined } from "./store";
 import type { Project, Take } from "./index";
 import type { CaptureRole } from "./capture-take";
 
@@ -181,7 +181,7 @@ export function editMaterials(dir: string, ops: MaterialsOp[], version: number):
     if (version !== before.version) throw new Error("Materials changed. Refresh and try again.");
     const now = new Date().toISOString();
     const next = { ...applyMaterialsOps(before, ops, now), version: before.version + 1, updatedAt: now };
-    await atomic(path.join(dir, FILE), next);
+    await saveDocument(path.join(dir, FILE), next);
     return next;
   });
 }
@@ -192,7 +192,7 @@ export function replaceMaterials(dir: string, version: number, materials: Materi
     if (before.version !== version) return null;
     const now = new Date().toISOString();
     const next = validateMaterials({ ...materials, version: version + 1, updatedAt: now });
-    await atomic(path.join(dir, FILE), next);
+    await saveDocument(path.join(dir, FILE), next);
     return next;
   });
 }
@@ -218,7 +218,7 @@ export function repointMaterials(dir: string, map: Record<string, string>): Prom
     if (JSON.stringify(next) === JSON.stringify(before)) return null;
     const now = new Date().toISOString();
     const saved = validateMaterials({ ...next, version: before.version + 1, updatedAt: now });
-    await atomic(path.join(dir, FILE), saved);
+    await saveDocument(path.join(dir, FILE), saved);
     return saved;
   });
 }

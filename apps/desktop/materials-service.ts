@@ -1,3 +1,4 @@
+import { checkOperation } from '../../packages/project-core/operation-scope';
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { uid, type Asset, type Project } from "../../packages/project-core/index";
@@ -427,6 +428,7 @@ export class MaterialsService {
       final.push(a ? { ...p.op, block: { ...p.block, path: `asset:${a.id}`, name: path.basename(p.from) } }
         : { ...p.op, block: { ...p.block, ...(await addPageFile(directory, path.basename(p.from), { from: p.from })) } });
     }
+    checkOperation();
     const saved = await editPage(directory, final, version, author);
     this.d.emit({ type: "page", projectId, version: saved.version });
     if (assets.size) await this.addImported(view, [...assets.values()].map((a) => a.id), agent).catch((e) => console.warn("[materials] page files", e));

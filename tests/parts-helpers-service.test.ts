@@ -349,3 +349,31 @@ test("PartsHelpersService: placing a part again replaces its earlier placement i
   assert.equal(fin.zooms?.length, 1);
   assert.equal(fin.motions.length, 0, "the earlier graphic is removed when the new placement has none");
 });
+
+test("revoking a queued proposal or placement leaves both parts and timeline untouched", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "nami-guarded-parts-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new ProjectStore();
+  await store.setWorkspace(root);
+  const project = (await store.create("Scoped"))!;
+  const parts = await saveParts(store.directory, { film: null, parts: [makePart("a", 0, 2)] }, 0);
+  const svc = new PartsHelpersService({
+    emit: () => assert.fail("Unexpected save"),
+    stopProjectSessions: () => [], activeProjectHelpers: () => [],
+    loadLibraryGraphic: async () => { throw new Error("unused"); },
+    readProjectContext: async () => { throw new Error("unused"); },
+    prepareMotion: async m => m,
+  });
+  let active = true;
+  const check = () => { if (!active) throw new Error("Revoked"); };
+  const pending = svc.write(store, { version: parts.version, ops: [{ op: "update", id: "a", status: "working" }] }, "Helper", check);
+  active = false;
+  await assert.rejects(pending, /Revoked/);
+  active = true;
+  const position = { partId: "a", layout: { kind: "screen" as const, start: 0, duration: S } };
+  const place = svc.place(store, position, project.revision, { version: parts.version, check });
+  active = false;
+  await assert.rejects(place, /Revoked/);
+  assert.equal(store.project!.revision, project.revision);
+  assert.deepEqual(await readParts(store.directory), parts);
+});

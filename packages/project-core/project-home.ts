@@ -3,7 +3,7 @@ import type { AssetRoot } from "./asset-roots";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { atomic, confined, projectRelative } from "./store";
+import { saveDocument, confined, projectRelative } from "./store";
 import { uid, type Project } from "./index";
 import { STORED_STAGES, WORK_STAGES, emptyDraft, stageChanges, type PublishDraft, type WorkStage } from "./home-types";
 import { readDelivery } from "./delivery";
@@ -89,7 +89,7 @@ async function writeDraft(
     next.checklist.some((v) => typeof v !== "string")
   )
     throw new Error("Invalid publishing draft");
-  await atomic(path.join(dir, "publish.nami.json"), next);
+  await saveDocument(path.join(dir, "publish.nami.json"), next);
   return next;
 }
 export function renderIdentity(p: Project) {
@@ -208,7 +208,7 @@ export function savePage(dir: string, next: { madeFor: unknown; blocks: unknown 
     if (version !== before.version) throw new Error(STALE);
     const blocks = Array.isArray(next.blocks) ? next.blocks.map((b: any) => alignRowIds(before.blocks.find((o) => o.id === b?.id), b)) : next.blocks;
     const page = validatePage({ ...before, madeFor: next.madeFor, blocks, version: before.version + 1, updatedAt: new Date().toISOString() });
-    await atomic(path.join(dir, "page.nami.json"), page);
+    await saveDocument(path.join(dir, "page.nami.json"), page);
     return page;
   });
 }
@@ -218,7 +218,7 @@ export function editPage(dir: string, ops: PageOp[], version: number, author: Au
     const before = await readPage(dir);
     if (version !== before.version) throw new Error(STALE + " Call editor_page_read for the current version.");
     const page = { ...applyPageOps(before, ops, author), version: before.version + 1, updatedAt: new Date().toISOString() };
-    await atomic(path.join(dir, "page.nami.json"), page);
+    await saveDocument(path.join(dir, "page.nami.json"), page);
     return page;
   });
 }
@@ -240,7 +240,7 @@ export function repointPage(dir: string, map: Record<string, string>): Promise<P
     });
     if (!changed) return null;
     const page = validatePage({ ...before, blocks, version: before.version + 1, updatedAt: new Date().toISOString() });
-    await atomic(path.join(dir, "page.nami.json"), page);
+    await saveDocument(path.join(dir, "page.nami.json"), page);
     return page;
   });
 }
@@ -300,7 +300,7 @@ export function savePack(dir: string, pack: unknown, version: number): Promise<P
     const current = draft.pack ? validatePack(draft.pack).version : 0;
     if (version !== current) throw new Error(PACK_STALE);
     const next = validatePack({ ...(pack as object), version: current + 1, updatedAt: new Date().toISOString() });
-    await atomic(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
+    await saveDocument(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
     return next;
   });
 }
@@ -313,7 +313,7 @@ export function editPack(dir: string, madeFor: PageApp[], ops: PackOp[], version
     let next = ops.length ? applyPackOps(before, ops, author, exportIds) : before;
     if (prepare) next = await prepare(next);
     next = validatePack({ ...next, version: before.version + 1, updatedAt: new Date().toISOString() });
-    await atomic(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
+    await saveDocument(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
     return next;
   });
 }
@@ -381,7 +381,7 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
       });
       file.posts.push(post);
     }
-    await atomic(path.join(dir, "posts.nami.json"), { schemaVersion: 1, posts: file.posts.map(storedPost) });
+    await saveDocument(path.join(dir, "posts.nami.json"), { schemaVersion: 1, posts: file.posts.map(storedPost) });
     return post;
   });
 }

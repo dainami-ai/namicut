@@ -8,6 +8,9 @@ import {copyGrade} from "../../packages/project-core/grade";
 import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
+import { operationScope } from "../../packages/project-core/operation-scope";
+import { inputRoots, sourceFolder, jobReceipt, projectResult } from "./agent-production";
+import { permitsMethod } from "../../packages/mcp/roles";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
@@ -69,7 +72,10 @@ import { readPosts, recordPost, recordPostedByHand, setStage } from "../../packa
 import type { PageApp } from "../../packages/project-core/page";
 import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
-import { TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
+import { Pairings, approvals, migrate } from "./agent-pairing";
+import { includesProject } from "../../packages/mcp/permissions";
+import { scopedTools, pairedExample, accessHelp, teamGuide } from "../../packages/mcp/paired";
+import { TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { guide } from "../../packages/mcp/topics";
 import { describeTool, recordsEdit } from "../../packages/mcp/contract";
@@ -630,6 +636,24 @@ const updates = new Updates({
 });
 const copyFolders = new Map<string, string>();
 let mcp: Server | null = null;
+let pairings: Pairings | null = null;
+let sharedCalls = 0;
+let changingAccess = false;
+const pairedSession = (id: string, raw: string) => "paired-" + id + "-" + createHash("sha256").update(raw).digest("hex").slice(0, 24);
+function closePaired(id: string) {
+  for (const review of queue.waiting()) if (review.approvalId === id) {
+    review.status = "skipped";
+    reviewChanged(review);
+  }
+  for (const job of exportJobs.list(store.root)) if (job.approvalId === id && !isExportTerminal(job.stage))
+    void exportJobs.cancel(job.id, store.root).catch(() => {});
+
+  for (const sessionId of agents.ids()) if (sessionId.startsWith("paired-" + id + "-")) {
+    agents.close(sessionId);
+    frames.cancel(sessionId);
+    connectionActivity.release(sessionId);
+  }
+}
 const mcpFile = path.join(app.getPath("userData"), "mcp-connection.json");
 const accessFile = path.join(app.getPath("userData"), "agent-access.json");
 const agentConnector = () => connector(process.execPath, mcpScript(), mcpFile);
@@ -821,14 +845,20 @@ function activeSession(id: string) {
 async function agentApps() {
   const apps = await listApps(appDeps(), agentConnector());
   const hints = setupProgress.list(store.root);
+  const saved = pairings?.workspace === store.root ? pairings.reconcile()
+    : store.root ? await approvals(mcpFile, store.root) : null;
   const managed = apps.map(({ setupId, ...a }) => ({
-    restart: hints.some(h => h.step === "restart" && h.name === a.name && h.id === setupId),
-    ...a, ...connectionActivity.status(setupId, a.name, activeSession), tracked: !!setupId,
+    pairSlot: setupId, restart: hints.some(h => h.step === "restart" && h.name === a.name && h.id === setupId),
+    ...a, ...connectionActivity.status(saved?.find(r => r.slot === setupId)?.id ?? setupId, a.name, activeSession), tracked: !!setupId,
   }));
-  const manual = connectionActivity.manual(apps, activeSession);
+  const manual = connectionActivity.manual(saved?.map(r => ({ setupId: r.id, name: r.name })) ?? apps, activeSession);
   const handoffs = hints.filter(h => h.step !== "restart" && !manual.some(a =>
     a.id === "manual:" + h.id + ":" + h.name || (h.name === "Claude Desktop" && a.name === h.name)));
-  return { managed, manual, handoffs };
+  const restricted = saved !== null || (!!store.root && (await readAccess(accessFile))?.workspace !== store.root);
+  return { managed, manual, handoffs, restricted,
+    approvals: (saved ?? []).map(r => ({ ...r, ...connectionActivity.status(r.id, r.name, activeSession) })),
+    pending: pairings ? [...pairings.pending.values()].map(r =>
+      ({ ...r, name: apps.find(a => a.setupId === r.slot)?.name ?? r.name })) : [] };
 }
 function agentRows() {
   return agents.rows().map((r) => {
@@ -1132,7 +1162,7 @@ async function freeze(directory: string, projectName: string, o: { id: string; s
   return { apps, skipped, payload, videoPath, destinationVersion, packVersion: pack.version, exportId: pack.videoExportId,
     coverPath: payload.cover ? path.join(directory, payload.cover) : null };
 }
-async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]; sender?: Sender; requestedBy: "user" | "agent"; agent?: string; apps?: string[]; when?: string | null; again?: boolean; batch?: string;
+async function openReview(s: ProjectStore, o: { approvalId?: string; check?: () => void; senderKind: Review["senderKind"]; sender?: Sender; requestedBy: "user" | "agent"; agent?: string; apps?: string[]; when?: string | null; again?: boolean; batch?: string;
   prepared?: { id: string; projectId: string; frozen: Awaited<ReturnType<typeof freeze>> } }) {
   if (!s.project) throw new Error("Open a project first");
   await queueReady;
@@ -1142,11 +1172,15 @@ async function openReview(s: ProjectStore, o: { senderKind: Review["senderKind"]
   const when = o.when ? new Date(o.when).toISOString() : null;
   const frozen = o.prepared?.frozen ?? await freeze(directory, s.project.name, { id, sender: o.sender, apps: o.apps, when, again: o.again,
     selectedSender: o.requestedBy === "agent", allAccountsForApp: o.requestedBy === "agent" });
+  o.check?.();
+  if (o.approvalId && queue.waiting().some(r => r.projectId === projectId &&
+      r.approvalId !== o.approvalId && r.apps.some(x => frozen.apps.includes(x))))
+    throw new Error("Resolve the pending post in NamiCut first.");
   // An agent asking again for the same apps of this video replaces its earlier waiting send (never two of the same post).
   if (o.requestedBy === "agent")
     for (const r of queue.waiting()) if (!r.change && r.projectId === projectId && r.apps.some((x) => frozen.apps.includes(x))) { r.status = "skipped"; reviewChanged(r); }
   const r: Review = {
-    id, projectId, directory, projectName: s.project.name, senderKind: o.senderKind, by: o.senderKind === "agent" ? "agent" : "user",
+    id, projectId, directory, approvalId: o.approvalId, projectName: s.project.name, senderKind: o.senderKind, by: o.senderKind === "agent" ? "agent" : "user",
     ...(o.sender ? { senderId: o.sender.id, senderName: o.sender.name } : {}),
     ...(o.agent ? { agent: o.agent } : {}), requestedBy: o.requestedBy, when, again: !!o.again, ...frozen,
     status: "waiting", createdAt: new Date().toISOString(), ...(o.batch ? { batch: o.batch } : {}),
@@ -1205,7 +1239,13 @@ function reviewFor(id: unknown, projectId?: string) {
  * `seen` identifies the send the person looked at, including its accounts and time.
  */
 async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDelivery = false) {
-  checkReviewApproval(r, seen);
+  const checkOwner = () => {
+    if (r.approvalId && !pairings?.reconcile().some(row => row.id === r.approvalId &&
+        row.role === "full" && row.posting && includesProject(row, r.projectId)))
+      throw new Error("This agent no longer has permission to request this post.");
+    checkReviewApproval(r, seen);
+  };
+  checkOwner();
   if (!r.change && isProvider(r.senderKind) && r.payload.posts.some((p) => !p.account)) {
     throw new Error("This post doesn't show its destination account. Edit it and review the accounts before approving.");
   }
@@ -1241,6 +1281,7 @@ async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDeli
       }
       const edit = r.change.action === "edit"
         ? { payload: { ...r.payload, reviewId: r.change.target }, packVersion: r.packVersion } : undefined;
+      checkOwner();
       await manager.run(r.directory, r.projectId, r.projectName, r.change.target, r.change.action, r.change.to, edit);
     }
   } finally {
@@ -1252,6 +1293,7 @@ async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDeli
     reviewChanged(r);
     return r;
   }
+  checkOwner();
   r.status = "approved";
   r.approvedAt = new Date().toISOString();
   reviewChanged(r);
@@ -1672,7 +1714,7 @@ async function dispatch(
   method: string,
   a: any = {},
   agent = false,
-  ctx: { store?: ProjectStore; owner?: string; client?: string } = {},
+  ctx: { store?: ProjectStore; owner?: string; client?: string; approvalId?: string; check?: () => void } = {},
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
@@ -2435,7 +2477,7 @@ async function dispatch(
       if (!target) throw new Error("Give reviewId (or postId) of a scheduled post from editor_posts");
       if (!["move", "edit", "cancel"].includes(a.action)) throw new Error("action must be move, edit or cancel");
       const { posts, change } = await manager.prepareChange(store.directory, target, a.action, a.when ? String(a.when) : null);
-      if (!(await posting.read()).askBeforePosting) {
+      if (!ctx.approvalId && !(await posting.read()).askBeforePosting) {
         const done = await manager.run(store.directory, store.project.id, store.project.name, target, a.action, change.to);
         resync(store);
         return { status: "done", reviewId: target, ...done, message: "Done at once (Ask before posting is off)." };
@@ -2457,6 +2499,8 @@ async function dispatch(
         payload: { ...shown, reviewId: id },
         videoPath: orig?.videoPath ?? "", coverPath: frozen?.payload.cover ? path.join(store.directory, frozen.payload.cover) : orig?.coverPath ?? null, status: "waiting", createdAt: new Date().toISOString(), change: { ...change, target },
       };
+      ctx.check?.();
+      if (ctx.approvalId) r.approvalId = ctx.approvalId;
       // A newer change to the same post replaces the agent's earlier waiting one.
       for (const x of queue.waiting()) if (x.change?.target === target) { x.status = "skipped"; reviewChanged(x); }
       queue.reviews.set(id, r);
@@ -2497,10 +2541,10 @@ async function dispatch(
       if (!agent) throw new Error("Press Post in the app");
       // sender: "agent" (you post with your own tools) or the name of a connection saved in Settings → Posting (NamiCut posts).
       const saved = a.sender === undefined || a.sender === "agent" ? undefined : await senders.get(String(a.sender));
-      const r = await openReview(store, { senderKind: saved ? saved.kind : "agent", sender: saved, requestedBy: "agent", agent: ctx.client || "Agent", apps: a.apps, when: a.when || null, again: !!a.again });
+      const r = await openReview(store, { approvalId: ctx.approvalId, check: ctx.check, senderKind: saved ? saved.kind : "agent", sender: saved, requestedBy: "agent", agent: ctx.client || "Agent", apps: a.apps, when: a.when || null, again: !!a.again });
       const base = { reviewId: r.id, apps: r.apps, skipped: r.skipped, when: r.when };
       // Ask before posting off: the user said agents' posts need no approval, so it goes (or is scheduled) now.
-      if (!(await posting.read()).askBeforePosting) {
+      if (!ctx.approvalId && !(await posting.read()).askBeforePosting) {
         await approveReview(r);
         return saved
           ? { ...base, status: "approved", message: `Sent without waiting (Ask before posting is off). NamiCut ${r.when ? "schedules" : "posts"} it with ${saved.name}; follow it with editor_posts.` }
@@ -3442,12 +3486,13 @@ async function dispatch(
         if (result.canceled) return state(store);
         folder = result.filePaths[0];
       }
+      if (changingAgent || changingAccess) throw new Error("Finish changing agent permissions first.");
       const previousRoot = store.root;
       await store.setWorkspace(folder, { deferListing: true });
       libraries = await readLibraries(store.root);
       if (store.root !== previousRoot && (await readAccess(accessFile))?.enabled) {
         await disableMcp();
-        await writeAccess(accessFile, false, store.root);
+        await writeAccess(accessFile, false, previousRoot);
       }
       await atomic(path.join(app.getPath("userData"), "workspace.json"), {
         path: store.root,
@@ -4199,7 +4244,7 @@ async function dispatch(
                 a.idempotencyKey ? 0 : Date.now(),
               ).replace(
                 `.${settings.format}`,
-                `-${a.idempotencyKey ? createHash("sha256").update(a.idempotencyKey).digest("hex").slice(0, 8) : uid().slice(0, 8)}.${settings.format}`,
+                `-${a.idempotencyKey ? createHash("sha256").update(ctx.approvalId ? ctx.approvalId + ":" + a.idempotencyKey : a.idempotencyKey).digest("hex").slice(0, 8) : uid().slice(0, 8)}.${settings.format}`,
               );
         if (
           name.length > 180 ||
@@ -4231,12 +4276,13 @@ async function dispatch(
             projectDirectory: d,
             settings,
             range,
+            ...(ctx.approvalId ? { approvalId: ctx.approvalId } : {}),
             initiator: agent ? ("agent" as const) : ("user" as const),
             idempotencyKey: a.idempotencyKey,
           },
         };
       });
-      const j = await exportJobs.submit(context);
+      const j = await exportJobs.submit(context, ctx.check);
       if (method === "exportSubmit") return j;
       const completed = await exportJobs.wait(j.id, j.workspace);
       return {
@@ -4350,14 +4396,19 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       { const ptr = readPointer(a); pointers.set(ptr.projectId, ptr); }
       return true;
-    case "agentStop":
+    case "agentStop": {
       if (agent) throw new Error("Only the user can stop an agent");
-      agents.stop(String(a.id));
-      connectionActivity.release(String(a.id));
+      const id = String(a.id);
+      const ids = a.team === true ? agents.stopTeam(id) : [id];
+      if (a.team !== true) agents.stop(id);
+      for (const stopped of ids) {
+        connectionActivity.release(stopped);
+        frames.cancel(stopped);
+        beside.sessionGone(stopped);
+      }
       emit({ type: "agentConnection" });
-      frames.cancel(String(a.id));
-      beside.sessionGone(String(a.id));
       return agentRows();
+    }
     case "agentClear":
       if (agent) throw new Error("Not available to agents");
       agents.clear(String(a.id));
@@ -4454,6 +4505,62 @@ async function dispatch(
       emit({ type: "agentConnection" });
       return true;
     }
+    case "agentPermissions": {
+      if (agent || !store.root || store.root !== a.workspace || changingAccess || changingAgent)
+        throw new Error("Refresh Agent connections.");
+      if (a.action === "folder") {
+        const pick = await dialog.showOpenDialog(win, { title: "Share a source folder outside the workspace", properties: ["openDirectory"] });
+        if (pick.canceled) return;
+        return sourceFolder(pick.filePaths[0], store.root, app.getPath("userData"));
+      }
+      if (a.action === "newProject") {
+        if (typeof a.name !== "string" || !a.name.trim() || a.name.length > 100 || !pairings)
+          throw new Error("Enter a project name.");
+        const { project } = await ui.createHidden(a.name.trim());
+        emit({ type: "projectsChanged" });
+        return { id: project!.id, name: project!.name };
+      }
+      if (a.action === "projects") return (await store.list()).map(({id, name}) => ({id, name}));
+      changingAccess = true;
+      try {
+        if (a.action === "switch") {
+          if (a.confirm !== true || pairings || sharedCalls || a.enabled !== !!mcp)
+            throw new Error("Finish active requests and try again.");
+          const resume = !!mcp;
+          await disableMcp();
+          await migrate(mcpFile, a.workspace);
+          if (resume && store.root === a.workspace) await enableMcp();
+        } else {
+          const pairs = pairings;
+          if (!pairs || pairs.workspace !== a.workspace) throw new Error("Turn on agent access first.");
+          if (a.action === "approve") {
+            const prior = pairs.reconcile().find(r => r.id === a.id);
+            const options = a.role === "full" ? {
+              library: !!a.library, posting: !!a.posting,
+              folder: a.folder ? await sourceFolder(a.folder, store.root, app.getPath("userData")) : undefined,
+            } : {};
+            if (prior && prior.role === a.role && prior.folder === options.folder &&
+                !!prior.library === !!options.library && !!prior.posting === !!options.posting && (prior.projects === a.projects ||
+                (Array.isArray(prior.projects) && Array.isArray(a.projects) &&
+                 prior.projects.length === a.projects.length && prior.projects.every(id => a.projects.includes(id))))) return true;
+            if (a.projects !== "workspace") {
+              const ids = new Set((await store.list()).map(p => p.id));
+              if (!Array.isArray(a.projects) || !a.projects.length || !a.projects.every((id: string) => ids.has(id)))
+                throw new Error("Select an available project.");
+            }
+            if (pairs !== pairings || store.root !== a.workspace) throw new Error("Workspace changed.");
+            const pending = [...pairs.pending.values()].find(r => r.id === a.id);
+            if (pending) {
+              const managed = (await listApps(appDeps(), agentConnector())).find(app => app.setupId === pending.slot);
+              if (managed) pending.name = managed.name;
+            }
+            await pairs.change(a.id, { projects: a.projects, role: a.role, ...options });
+          } else if (a.action === "revoke") await pairs.change(a.id);
+          else throw new Error("Unknown permission action.");
+        }
+        return true;
+      } finally { changingAccess = false; emit({ type: "agentConnection" }); store.onChange(); }
+    }
     case "agentApps": {
       if (agent) throw new Error("Not available to agents");
       const rows = await agentApps();
@@ -4461,17 +4568,29 @@ async function dispatch(
       return a.all ? [...rows.managed, ...rows.manual] : rows.managed;
     }
     case "agentCheck":
-      if (agent || !mcp) throw new Error("Turn on agent access to test the connector.");
+      if (agent || !mcp || pairings) throw new Error("Turn on agent access to test the connector.");
       return checkConnector(agentConnector());
     case "agentConnect":
     case "agentDisconnect": {
-      if (agent || changingAgent) throw new Error("Agent settings are unavailable.");
+      if (agent || changingAgent || changingAccess) throw new Error("Agent settings are unavailable.");
       changingAgent = true;
       try {
         const current = (await listApps(appDeps(), agentConnector())).find(row => row.id === a.id);
         if (!current?.available || current.problem || current.revision !== a.revision || !store.root ||
             store.root !== a.workspace || a.enabled !== !!mcp)
           throw new Error("Settings changed. Refresh and try again.");
+        if (current.setupId) {
+          // Even if the saved row was replaced, remove the persisted setup
+          // and revoke any old in-memory authority for that slot.
+          const live = pairings?.reconcile().find(row => row.slot === current.setupId);
+          pairings?.pending.delete(current.setupId);
+          const pairs = live ? pairings! : new Pairings(mcpFile, a.workspace, await approvals(mcpFile, a.workspace) ?? [], closePaired);
+          const old = live ?? pairs.reconcile().find(row => row.slot === current.setupId);
+          if (old) {
+            if (pairs.workspace !== store.root || store.root !== a.workspace) throw new Error("Workspace changed.");
+            await pairs.change(old.id);
+          }
+        }
         if (method === "agentDisconnect") {
           await disconnectApp(current.id, appDeps(), agentConnector(), current.revision);
           if (current.setupId) await setupProgress.dismiss(a.workspace, current.setupId);
@@ -4534,20 +4653,29 @@ async function dispatch(
       return true;
     }
     case "mcp":
+      if (changingAccess) throw new Error("Agent permissions are changing.");
       if (agent) throw new Error("Enable agent access in the app");
       if (a.workspace && a.workspace !== store.root) throw new Error("Workspace changed.");
-      if (a.enabled) {
-        try {
-          await enableMcp();
-          await writeAccess(accessFile, true, store.root);
-        } catch (error) {
+      changingAccess = true;
+      try {
+        const root = store.root;
+        // Only installations that already opted into workspace sharing keep it.
+        if (root && (await readAccess(accessFile))?.workspace !== root && await approvals(mcpFile, root) === null)
+          await migrate(mcpFile, root);
+        if (root !== store.root) throw new Error("Workspace changed.");
+        if (a.enabled) {
+          try {
+            await enableMcp();
+            await writeAccess(accessFile, true, root);
+          } catch (error) {
+            await disableMcp();
+            throw error;
+          }
+        } else {
           await disableMcp();
-          throw error;
+          await writeAccess(accessFile, false, root);
         }
-      } else {
-        await disableMcp();
-        await writeAccess(accessFile, false, store.root);
-      }
+      } finally { changingAccess = false; }
       store.onChange();
       return state(store);
     default:
@@ -4741,12 +4869,12 @@ function videoAgents(view: ProjectStore, projectId: string) {
   });
 }
 /** editor_history for an agent: undo/redo by receipt (own, team, taken over), or status. */
-async function agentHistory(view: ProjectStore, session: AgentSession, a: any) {
+async function agentHistory(view: ProjectStore, session: AgentSession, a: any, beforeCommit?: () => void) {
   const s = view.session;
   if (!s) throw new Error("Open a project first");
   const action = a.action ?? a.direction ?? "undo";
   if (!["undo", "redo", "status"].includes(action)) throw new Error("action is undo, redo or status");
-  const actor: UndoActor = { kind: "agent", sessionId: session.id, ...(session.teamCode ? { team: session.teamCode } : {}) };
+  const actor: UndoActor = { kind: "agent", sessionId: session.id, team: agents.ownerTeam(session) };
   if (action === "status") {
     const now = Date.now();
     const rows = s.receipts.filter((r) => {
@@ -4767,11 +4895,11 @@ async function agentHistory(view: ProjectStore, session: AgentSession, a: any) {
     return { revision: s.project.revision, changes };
   }
   const ids = Array.isArray(a.changeIds) ? a.changeIds.map(String).slice(0, 50) : undefined;
-  const r = await s.undoChanges(ids, action, actor, view.meta);
+  const r = await s.undoChanges(ids, action, actor, view.meta, undefined, beforeCommit);
   return { revision: r.project.revision, [action === "undo" ? "undone" : "redone"]: r.targets, summary: r.summary };
 }
 /** editor_team, editor_focus and editor_takeover: who works where, and moving work between agents. */
-async function teamworkCall(method: string, view: ProjectStore, session: AgentSession, a: any) {
+async function teamworkCall(method: string, view: ProjectStore, session: AgentSession, a: any, confirm?: (label: string) => Promise<void>) {
   const projectId = view.project!.id;
   if (method === "team") {
     const t = agents.makeTeam(session, String(a.name || ""));
@@ -4799,7 +4927,12 @@ async function teamworkCall(method: string, view: ProjectStore, session: AgentSe
   if (labels.length > 1) throw new Error(`"${a.from}" could mean ${labels.join(" or ")}. Call again with the exact name.`);
   const keys = new Set(match.map((o) => o.sessionId || o.label || o.client));
   const { label, color } = agents.identity(session, projectId);
-  const to: ChangeOwner = { kind: "agent", client: session.client, sessionId: session.id, label, color, ...(session.teamCode ? { team: session.teamCode } : {}) };
+  const team = agents.ownerTeam(session);
+  const to: ChangeOwner = { kind: "agent", client: session.client, sessionId: session.id, label, color, ...(team ? { team } : {}) };
+  if (confirm) {
+    if (match.length !== 1 || name(match[0]) !== want) throw new Error("Choose one exact agent name.");
+    await confirm(labels[0]);
+  }
   const t = await s.takeover((o) => o.kind === "agent" && keys.has(o.sessionId || o.label || o.client), labels[0], to, userSaid);
   // Stop the old agent if its chat is still connected.
   const stopped: string[] = [];
@@ -4817,21 +4950,338 @@ async function teamworkCall(method: string, view: ProjectStore, session: AgentSe
   emit({ type: "changes", projectId });
   return { takeoverId: t.id, from: t.from, moved: t.changeIds.length, changeIds: t.changeIds, stoppedOldAgent: stopped.length > 0, note: `You now own these changes and may undo them (editor_history). The user sees: ${text}` };
 }
+// Restricted calls have an explicit allowlist, narrower responses and no
+// fallback to workspace dispatch. Authenticate before touching session state.
+async function pairedCall(pairs: Pairings, authorization: string, rawId: string, name: string, a: any) {
+  const reject = () => { throw new ToolFailure("denied", "This connection cannot perform that action."); };
+  const grant = pairs.grants.authenticate(authorization);
+  const row = pairs.lookup(grant.id);
+  const sessionId = pairedSession(row.id, grant.id + ":" + rawId);
+  const available = scopedTools(grant);
+  const tools = available.map(t => t.name);
+  const current = () => {
+    if (pairs !== pairings || pairs.workspace !== store.root ||
+        pairs.grants.authenticate(authorization) !== grant || pairs.lookup(grant.id) !== row) reject();
+  };
+  if (name === "agent_release") {
+    agents.close(sessionId);
+    if (connectionActivity.release(sessionId)) emit({ type: "agentConnection" });
+    return {};
+  }
+  if (name === "agent_loaded") return {};
+  if (name === "agent_tools") return available;
+  if (!tools.includes(name) || !rawId || rawId === "legacy") return reject();
+  const session = agents.touch(sessionId, row.name);
+  const owned = typeof a?.jobId === "string" && grant.role === "full"
+    ? exportJobs.list(store.root).find(job => job.id === a.jobId && job.approvalId === row.id) : undefined;
+  const proof = pairs.grants.authorize(authorization, { workspace: store.root, pinnedId: session.projectId,
+    job: owned ? { jobId: owned.id, grantId: grant.id, workspace: owned.workspace, projectId: owned.projectId } : undefined }, name, a);
+  const check = () => {
+    current();
+    proof.assertCurrent();
+    if (agents.get(sessionId) !== session || session.stopped || session.closed) reject();
+  };
+  const run = async () => {
+    const access = { mode: "restricted", role: grant.role, scope: grant.projects === "workspace" ? "workspace" : "projects" };
+    if (name === "editor_discover") {
+      if (a.tool !== undefined) {
+        const tool = available.find(t => t.name === a.tool);
+        if (!tool) return reject();
+        return { ...tool, example: pairedExample(tool.name), ...accessHelp(row), access };
+      }
+      const p = ui.sessions.find(s => s.id === session.projectId)?.project;
+      return { access, tools, ...accessHelp(row), editorVersion: __NAMI_VERSION__, timeUnit: "microseconds",
+        target: p && includesProject(grant, p.id) ? { id: p.id, name: p.name, revision: p.revision } : null,
+        next: "Use editor_projects, then editor_open with an approved ID. Read editor_state before editing." };
+    }
+    if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
+      (grant.role !== "viewer" ? " " + teamGuide : "") +
+      (grant.role === "full" ? " Use copy imports from media/ or, when shared, source/clip.mp4. Export to the project’s exports folder. Posting requires separate access and review." : "") +
+      " " + accessHelp(row).choices.join(" "), access };
+    if (name === "editor_projects") return (await ui.list()).filter(p => includesProject(grant, p.id))
+      .map(({id, name}) => ({ id, name, pinned: id === session.projectId }));
+    check();
+    if (name === "editor_create") {
+      const view = await operationScope.run({ check }, () => ui.createHidden(String(a.name || "Untitled video")));
+      check();
+      const { id, name: title, revision } = view.project!;
+      agents.pin(session, id);
+      emit({ type: "projectsChanged" });
+      return { project: { id, name: title, revision }, access };
+    }
+    if (proof.target.scope === "jobs") return exportJobs.list(store.root)
+      .filter(job => job.approvalId === row.id && includesProject(grant, job.projectId)).map(jobReceipt);
+    if (proof.target.scope === "job") {
+      if (!owned) return reject();
+      if (name === "editor_export_retry") return jobReceipt(await exportJobs.retry(owned.id, store.root, check));
+      if (name === "editor_export_cancel") await exportJobs.cancel(owned.id, store.root);
+      return jobReceipt(exportJobs.get(owned.id, store.root));
+    }
+    if (name === "editor_library_list" || name === "editor_library_get") {
+      return projectResult(await dispatch(TOOL_METHODS[name], a, true));
+    }
+    const projectId = proof.target.projectId;
+    if (!projectId) return reject();
+    const callId = randomUUID();
+    const sameProject = session.projectId === projectId;
+    const owner = sameProject ? agents.ownerTeam(session) : undefined;
+    const identity = agents.identity(session, projectId);
+    const meta = { author: { kind: "agent" as const, sessionId, client: row.name, ...identity,
+      team: owner, helper: sameProject ? session.helperName : undefined }, callId };
+    const view = await ui.load(projectId, meta);
+    check();
+    const s = view.session;
+    if (!s || s.project.id !== projectId) return reject();
+    if (session.projectId !== projectId) {
+      if (session.projectId && name !== "editor_open") return reject();
+      agents.pin(session, projectId);
+    }
+    const verify = () => {
+      check();
+      if (session.projectId !== projectId || owner !== agents.ownerTeam(session)) reject();
+    };
+    verify();
+    const method = TOOL_METHODS[name];
+    const light = (phase: "reading" | "changed", targets: ActivityTarget[], changeIds?: string[]) => {
+      if (targets.length) emit({ type: "agentActivity", projectId, sessionId, ...identity, phase, targets, changeIds });
+    };
+    if (method === "team") {
+      agents.makeTeam(session, a.name, grant.id);
+      return { team: agents.teamOf(session), guide: teamGuide };
+    }
+    if (method === "focus") {
+      const focus = agents.focus(session, a, grant.id);
+      light("reading", readingTargets(method, a, s.project));
+      return { ...focus, label: identity.label };
+    }
+    light("reading", readingTargets(method, a, s.project));
+    if (method === "pageRead") {
+      const page = await readPage(view.directory);
+      return { projectId, version: page.version,
+        blocks: page.blocks.map(({ id, type, text, title, items, checks, rows, rowIds }) =>
+          ({ id, type, text, title, items, checks, rows, rowIds })) };
+    }
+    if (method === "partsRead") {
+      const { version, stopped, parts } = await partsHelpers.read(view);
+      return { projectId, version, stopped,
+        assets: s.project.assets.map(({ id, kind, duration }) => ({ id, kind, duration })),
+        parts: parts.map(({ id, name, section, source, timeline, status, picks }) => ({
+          id, name, section, source, timeline, status,
+          picks: picks.map(({ assetId, in: start, out, speed, crop, zoom }) => ({ assetId, in: start, out, speed, crop, zoom })),
+        })) };
+    }
+    const snapshot = () => {
+      const p = s.project;
+      return { id: p.id, name: p.name, revision: p.revision,
+        canvas: { width: p.canvas.width, height: p.canvas.height, fps: p.canvas.fps },
+        ...(grant.role === "full" ? {
+          assets: p.assets.map(({ id, name, kind, duration }) => ({ id, name, kind, duration })),
+          motions: p.motions.map(({ id, name, duration }) => ({ id, name, duration })),
+        } : {}),
+        clips: p.clips.map(({ id, trackId, start, duration, assetId }) => ({ id, trackId, start, duration, assetId })),
+        tracks: p.tracks.map(({ id, name }) => ({ id, name })) };
+    };
+    if (name === "editor_open" || name === "editor_state") {
+      const team = agents.teamOf(session);
+      const onThisVideo = team ? agents.projectSessions(projectId)
+        .filter(r => r.teamCode === team.code)
+        .map(r => {
+          const member = agents.get(r.id)!;
+          return { ...agents.identity(member), lead: r.id === agents.team(team.code)?.lead,
+            area: agents.area(member), state: member.state };
+        }) : [];
+      return { project: snapshot(), access, team: team ?? null, onThisVideo };
+    }
+    if (name === "editor_transcript_range") return transcriptRange(s.project, a);
+    if (name === "editor_frame" || name === "editor_preview") {
+      const { projectId: _, ...rest } = a;
+      return dispatch(TOOL_METHODS[name], rest, true, { store: view, owner: sessionId, client: row.name });
+    }
+    if (name === "editor_history" && a.action === "status") {
+      const status = await agentHistory(view, session, a);
+      return { revision: status.revision, changes: status.changes?.map(({ summary, who, ago, reason, ...safe }) => safe) };
+    }
+    // These handlers receive only the verified project view. Never pass a full
+    // grant back through the legacy bridge or return renderer state to a host.
+    if (grant.role === "full" && !permitsMethod({ role: "editor", projects: grant.projects }, method)) {
+      const { projectId: _, requestId, summary, ...args } = a;
+      const ctx = { store: view, owner: sessionId, client: row.name, approvalId: row.id, check: verify };
+      const confirm = async (action: string) => {
+        const response = await dialog.showMessageBox(win, {
+          type: "question", message: action, detail: row.name + " · " + s.project.name,
+          buttons: ["Cancel", "Allow once"], cancelId: 0, defaultId: 0,
+        });
+        verify();
+        if (response.response !== 1) reject();
+      };
+      const perform = async () => {
+        verify();
+        if (method === "show" || method === "showBeside") {
+          await confirm("Show this video beside the agent?");
+          await showBeside(session.id);
+          return { shownProjectId: projectId };
+        }
+        if (method === "pointer") {
+          const pointer = pointers.get(projectId);
+          return pointer ? projectResult(resolvePointer(s.project, pointer)) : { projectId, empty: true };
+        }
+        if (method === "takeover") {
+          return operationScope.run({ check: verify }, () => teamworkCall(method, view, session, a, async label => {
+            await confirm("Take over edits from " + label + " and stop that session?");
+          }));
+        }
+        if (method === "cutout") await confirm("Run local cut-out? This may download the model.");
+        if (method === "stylePrefs" && a.add) await confirm("Update shared style preferences?");
+        if (method === "export" || method === "exportSubmit") {
+          const job = await dispatch("exportSubmit", { ...args, projectId }, true, ctx);
+          verify();
+          if (job.approvalId !== row.id) return reject();
+          if (method === "exportSubmit") return jobReceipt(job);
+          const done = jobReceipt(await exportJobs.wait(job.id, store.root));
+          return { jobId: done.id, projectId, file: done.result?.file };
+        }
+        if (method === "publishRead" && !grant.posting) {
+          const { pack } = await readPack(view.directory, (await readPage(view.directory)).madeFor);
+          return projectResult({ projectId, version: pack.version, titles: pack.titles, videoExportId: pack.videoExportId });
+        }
+        if (method === "publishWrite") {
+          await queueReady;
+          if (queue.waiting().some(r => r.projectId === projectId)) return reject();
+          if (!grant.posting && (a.stage === "Posted" || a.ops?.some((op: any) => op.op.startsWith("app.")))) return reject();
+        }
+        if (grant.posting && ["postRecord", "publishReviewStatus", "postManage", "posts"].includes(method))
+          await queueReady;
+        if (["postRecord", "publishReviewStatus"].includes(method) &&
+            queue.reviews.get(a.reviewId)?.approvalId !== row.id) return reject();
+        if (method === "postManage") {
+          const record = (await readPosts(view.directory)).posts.find(p => a.reviewId ? p.reviewId === a.reviewId : p.id === a.postId);
+          if (!record?.reviewId || queue.reviews.get(record.reviewId)?.approvalId !== row.id) return reject();
+        }
+        if (method === "motion" && a.templateId && !grant.library && libraries.some(l => l.templates.some(t => t.id === a.templateId))) return reject();
+        if ((method === "import" && a.mode === "linked") || (method === "replaceMedia" &&
+            a.replacements?.some((r: any) => s.project.assets.find(asset => asset.id === r.assetId)?.linked))) return reject();
+        if (method === "pageWrite" && a.ops?.some((op: any) => op.block?.path !== undefined || op.patch?.path !== undefined)) return reject();
+
+        // No implicit access to the workspace's settings or other project folders.
+        const inputs = ["import", "materialsImport", "motion", "motionRefresh", "motionProject",
+          "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method)
+          ? await inputRoots(view.directory, row, store.root, app.getPath("userData")) : undefined;
+        verify();
+        if (method === "motion" && inputs && args.path) {
+          args.path = await operationScope.run({ check: verify, inputs }, () => approvedFile(inputs, args.path));
+          if (!/\.html?$/i.test(args.path)) return reject();
+          if (args.projectRoot && !path.isAbsolute(args.projectRoot)) {
+            const root = inputs.find(r => r.id === args.projectRoot.replace(/\/$/, ""));
+            if (!root) return reject();
+            args.projectRoot = root.path;
+          }
+        }
+        if (recordsEdit(method, args)) {
+          agents.noteWrite(session, projectId);
+          agents.activity(session, "editing", "Editing");
+        }
+        const result = await operationScope.run({ check: verify, inputs }, () => dispatch(method, args, true, ctx));
+        verify();
+        if (method === "publishRead") {
+          const { accounts, ...rest } = result;
+          return projectResult(rest);
+        }
+        if (method === "posts") {
+          return { projectId, posts: (result.posts ?? []).filter((post: any) => queue.reviews.get(post.reviewId)?.approvalId === row.id)
+            .map(({ id, app, status, reviewId, scheduledAt }: any) => ({ id, app, status, reviewId, scheduledAt })) };
+        }
+        if (method === "reviewPacket" && result?.notes) {
+          const active = result.notes.filter((n: ReviewNote) => s.project.reviews?.some(r => r.status === "prepared" && matchesReviewBrief(r, n)));
+          if (active.length) agents.takeTask(session, projectId, String(a.packetId), active.map((n: ReviewNote) => n.id));
+        }
+        const ids = s.changesFor(callId);
+        const receipt = ids.length ? { changeId: ids.at(-1), changeIds: ids, revision: s.project.revision } : {};
+        if (["import","motion","motionRefresh","transcriptImport"].includes(method) && !result?.needsChoice)
+          return { project: snapshot(), ...receipt };
+        if (method === "replaceMedia" && !a.dryRun) return { project: snapshot(), ...receipt };
+        if (method === "motionSource") return { id: result.id, revision: result.revision, source: result.source, compiled: result.compiled, parameters: projectResult(result.parameters) };
+        if (method === "pageWrite") return { projectId, version: result.version, ...receipt };
+        if (result?.workspace || result?.exportJobs) return { project: snapshot(), ...receipt };
+        return { ...projectResult(result), ...receipt };
+      };
+      const key = requestId && requestIdentity([grant.id, String(grant.version), sessionId], projectId, name, a);
+      const previous = key && agentRequests.repeat(key.key, key.signature);
+      return previous || (key ? agentRequests.remember(key.key, perform(), key.signature) : perform());
+    }
+    if (grant.role === "viewer" || !["edit", "history", "partsWrite", "partPlace"].includes(method)) return reject();
+    if (method === "partPlace" && !agents.teamOf(session)?.lead) return reject();
+    // Team membership is checked by verify() and must not fork the retry history.
+    const request = a.requestId && requestIdentity([grant.id, String(grant.version), sessionId], projectId, name, a);
+    const previous = request && agentRequests.repeat(request.key, request.signature);
+    if (previous) return previous;
+    ensureIdle(view, true);
+    const write = async () => {
+      agents.noteWrite(session, projectId);
+      agents.activity(session, "editing", method === "partsWrite" ? "Preparing picks" : "Editing");
+      if (method === "partsWrite") {
+        if (a.ops.some((op: any) => op.picks?.some((pick: any) =>
+          !s.project.assets.some(asset => asset.id === pick.assetId)))) return reject();
+        const { version, updated } = await partsHelpers.write(view, a, session.helperName || identity.label, verify);
+        return { version, updated };
+      }
+      const before = s.project;
+      let result;
+      if (method === "history") {
+        const { summary, ...receipt } = await agentHistory(view, session, a, verify);
+        result = receipt;
+      } else if (method === "partPlace") {
+        result = await partsHelpers.place(view, a, a.revision, { version: a.partsVersion, check: verify });
+      } else {
+        const project = await s.commit(a.command, a.revision, undefined, meta, verify);
+        result = { project: { id: project.id, name: project.name, revision: project.revision } };
+      }
+      verify();
+      const ids = s.changesFor(callId);
+      const made = s.receipts.filter(r => ids.includes(r.id));
+      const targets = changedTargets(made, before, s.project);
+      light("changed", targets, ids);
+      const jump = jumpFocus(targets);
+      if (jump.clipIds.length || jump.start >= 0) {
+        touched.set(`${projectId}:${s.project.revision}`, jump);
+        emit({ type: "agentTouched", projectId, ...jump });
+      }
+      const warnings = made.flatMap(r => {
+        const { ripple, range, wholeVideo } = r.touches;
+        const touched = ripple ? { start: ripple.at, end: ripple.at + Math.max(1, Math.abs(ripple.delta)) } : range;
+        return agents.warnings(session, projectId, touched, !!wholeVideo, true);
+      });
+      return { ...result, changeId: ids.at(-1), ...(warnings.length ? { warnings } : {}) };
+    };
+    const operation = operationScope.run({ check: verify }, write);
+    return request ? agentRequests.remember(request.key, operation, request.signature) : operation;
+  };
+  const result = await run();
+  check();
+  if (connectionActivity.record(row.id, sessionId, row.name)) emit({ type: "agentConnection" });
+  return result;
+}
+
 async function enableMcp() {
   if (mcp) return;
   if (!store.root)
     throw new Error("Choose a workspace before connecting agents");
+  const workspace = store.root;
+  const saved = await approvals(mcpFile, workspace);
+  if (mcp || store.root !== workspace) throw new Error("Agent access changed.");
+  const pairs = pairings = saved ? new Pairings(mcpFile, workspace, saved, id => {
+    closePaired(id);
+    emit({ type: "agentConnection" });
+  }) : null;
   const token = randomBytes(32).toString("hex");
-  mcp = createServer((req, res) => {
-    const bridge = mcp;
+  const bridge = mcp = createServer((req, res) => {
     void (async () => {
       try {
         const provided = req.headers.authorization || "",
           expected = `Bearer ${token}`;
         if (
-          req.headers.origin ||
-          provided.length !== expected.length ||
-          !timingSafeEqual(Buffer.from(provided), Buffer.from(expected))
+          req.headers.origin !== undefined || bridge !== mcp || workspace !== store.root ||
+          (!pairs && (Buffer.byteLength(provided) !== expected.length ||
+          !timingSafeEqual(Buffer.from(provided), Buffer.from(expected))))
         ) {
           res.writeHead(401);
           res.end();
@@ -4847,14 +5297,29 @@ async function enableMcp() {
           data += chunk;
           if (data.length > 3_000_000) throw new Error("Request too large");
         }
-        const { name, args } = JSON.parse(data);
+        const { name, args, slot, client: pairClient } = JSON.parse(data);
+        if (bridge !== mcp || workspace !== store.root) throw new ToolFailure("denied","Agent access changed.");
         // Connectors from before agent sessions send no session; they share one.
-        const sessionId = String(req.headers["x-namicut-session"] || "legacy").slice(0, 80);
+        const sessionId = String(req.headers["x-namicut-session"] || "legacy");
+        if (sessionId.length > 80) throw new ToolFailure("denied", "Session identifier too long.");
         let client = "";
         try { client = decodeURIComponent(String(req.headers["x-namicut-client"] || "")); } catch {}
         const pid = Number(req.headers["x-namicut-pid"]) || 0;
         if (!bridge || bridge !== mcp) throw new Error("Agent access changed.");
         const setup = String(req.headers["x-namicut-setup"] || "");
+        if (pairs) {
+          res.setHeader("content-type", "application/json");
+          if (name === "agent_pair" && provided === "Bearer " + pairs.enrollment) {
+            if (pairs.request(slot, decodeURIComponent(String(pairClient || "")))) emit({type: "agentConnection"});
+            res.end("{}");
+            return;
+          }
+          const result = await pairedCall(pairs, provided, sessionId, name, args ?? {});
+          if (pairs !== pairings || workspace !== store.root) throw new ToolFailure("denied", "Agent access changed.");
+          pairs.lookup(pairs.grants.authenticate(provided).id);
+          res.end(JSON.stringify(result));
+          return;
+        }
         if (name === "agent_loaded") {
           // No session, usage history or tool access is created by discovery.
           if (client !== "namicut-self-check" && setupProgress.loaded(store.root, agentName(client), setup))
@@ -4863,10 +5328,13 @@ async function enableMcp() {
           res.end("{}");
           return;
         }
-        const result = client === "namicut-self-check" && name === "editor_guide"
+        sharedCalls++;
+        let result;
+        try { result = client === "namicut-self-check" && name === "editor_guide"
           ? { guide: AGENT_GUIDE }
           : await agentCall(sessionId, agentName(client), name, args ?? {}, pid, setup,
               String(req.headers["x-namicut-version"] || "").slice(0, 40) || null);
+        } finally { sharedCalls--; }
         if (bridge !== mcp || (name !== "agent_release" && agents.get(sessionId)?.stopped))
           throw new ToolFailure("denied", "Agent access changed.");
         // A successful tool response is evidence. Listing tools or starting a session is not.
@@ -4882,6 +5350,15 @@ async function enableMcp() {
         res.end(JSON.stringify(result, (key,value) => name!=="editor_motion_source" && key==="source" && typeof value==="string" && value.length>1000 ? `[${value.length} characters; use editor_motion_source]` : value));
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
+        if (pairs) {
+          const partsChanged = e instanceof Error && e.message.startsWith("Parts changed.");
+          const code = partsChanged || e instanceof ChangedError || (e instanceof ToolFailure && e.code === "changed") ? "changed"
+            : e instanceof ToolFailure && e.code === "request_conflict" ? "request_conflict"
+            : e instanceof UndoRefused ? "notYours" : e instanceof UndoBlocked ? "blocked" : "denied";
+          res.end(JSON.stringify(failure(new ToolFailure(code, partsChanged ? "Refresh parts with editor_parts_read." : code === "changed" ? "Refresh the project revision."
+            : "This connection cannot perform that action."))));
+          return;
+        }
         // A refused out-of-date write also lists the clashing changes (code "changed").
         const problem = e instanceof ChangedError ? new ToolFailure(e.code, e.message, { changes: e.changes })
           : e instanceof UndoBlocked ? new ToolFailure(e.code, e.message, { blockers: e.blockers })
@@ -4894,22 +5371,34 @@ async function enableMcp() {
     mcp!.once("error", reject);
     mcp!.listen(0, "127.0.0.1", () => resolve());
   });
+  await pairs?.restore();
+  if (bridge !== mcp || workspace !== store.root) throw new Error("Workspace changed.");
   const address = mcp.address();
   if (!address || typeof address === "string")
     throw new Error("Could not start agent bridge");
   await atomic(mcpFile, {
     url: `http://127.0.0.1:${address.port}/tools`,
-    token,
+    ...(pairs ? { enrollment: pairs.enrollment } : { token }),
   });
 }
+async function clearPairFiles() {
+  const dir = path.join(path.dirname(mcpFile), "agent-sessions");
+  const names = await fs.readdir(dir).catch(() => []);
+  await Promise.all(names.filter(n => /^(desktop|cli|[a-f0-9-]{36})[.]json$/.test(n))
+    .map(n => fs.rm(path.join(dir, n), { force: true })));
+}
 async function disableMcp() {
+  for (const approval of pairings?.reconcile() ?? []) closePaired(approval.id);
+  pairings?.close();
+  pairings = null;
   agentRequests.clear();
   connectionActivity.clear();
   mcp?.close();
   mcp = null;
   // Turning access off ends every agent session; finished work stays listed for the user.
-  for (const row of agents.rows()) agents.close(row.id);
+  for (const id of agents.ids()) { agents.close(id); frames.cancel(id); }
   await fs.rm(mcpFile, { force: true });
+  await clearPairFiles();
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
 app.on("will-quit", () => { audioProcessing.stop(); drags.cancel(); frames.close(); indexer.stop(); previews.stop(); });
@@ -5125,7 +5614,7 @@ app.whenReady().then(async () => {
   libraries = await readLibraries(store.root);
   // Access the user left on comes back with a fresh port and key; configured agents reconnect.
   if (shouldRestore(await readAccess(accessFile), store.root))
-    await enableMcp().catch((e) => console.error("Agent access could not restart", e));
+    await enableMcp().catch(async () => { await disableMcp(); console.error("Agent access could not restart"); });
   if (process.env.NAMI_PYTHON)
     await atomic(path.join(app.getPath("userData"), "tools.json"), {
       pythonPath,
@@ -5210,6 +5699,7 @@ app.on("before-quit", (event) => {
     // Remove the connection file before the process exits; the access preference stays.
     mcp?.close();
     mcp = null;
+    pairings?.close();
     rmSync(mcpFile, { force: true });
   }
 });

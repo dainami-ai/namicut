@@ -35,6 +35,7 @@ export type ExportJob = ExportProgress & {
   dismissed?: boolean;
   settings: ResolvedOutput;
   range: ExportRange;
+  approvalId?: string;
   initiator: "user" | "agent";
   fingerprint: string;
   idempotencyKey?: string;

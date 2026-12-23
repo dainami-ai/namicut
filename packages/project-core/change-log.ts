@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { atomic } from "./store";
+import { atomic, saveDocument } from "./store";
+import { finishPlacement, type PartsFile } from "./parts";
 import type { SessionChange } from "./store";
 import { RECEIPT_LIMIT, changeSummary, type ChangeOwner, type Receipt, type Touches } from "./change-touch";
 import type { Takeover } from "./selective-undo";
@@ -83,7 +84,7 @@ export async function recordTakeover(directory: string, t: Takeover) {
     summary: `${ownerLabel(t.to)} took over ${t.from}'s ${t.changeIds.length} change${t.changeIds.length === 1 ? "" : "s"}`,
     id: t.id, owner: t.to, kind: "takeover", takeover: t,
   });
-  await atomic(changeLogFile(directory), entries.slice(-LIMIT));
+  await saveDocument(changeLogFile(directory), entries.slice(-LIMIT));
 }
 
 /** Undo takeover (or put it back): the changes return to their earlier owner. */
@@ -93,7 +94,7 @@ export async function markTakeover(directory: string, id: string, undone: boolea
   if (!e) return;
   if (undone) e.undone = true;
   else delete e.undone;
-  await atomic(changeLogFile(directory), entries);
+  await saveDocument(changeLogFile(directory), entries);
 }
 const ownerLabel = (o: ChangeOwner) => (o.kind === "user" ? "You" : o.label || o.client);
 
@@ -169,11 +170,15 @@ export class PendingHistory {
 const journal = (dir: string) => path.join(dir, ".namicut", "pending-change.json");
 const fingerprint = (project: object) => createHash("sha256").update(JSON.stringify(project)).digest("hex");
 
-export async function prepareChange(dir: string, project: { id: string }, change: SessionChange) {
-  await atomic(journal(dir), { projectId: project.id, digest: fingerprint(project), change });
+export async function prepareChange(dir: string, project: { id: string }, change: SessionChange, placement?: PartsFile) {
+  await atomic(journal(dir), { projectId: project.id, digest: fingerprint(project), change, placement });
 }
 
-export async function finishChange(dir: string, change: SessionChange) {
+export async function finishChange(dir: string, change: SessionChange, placement?: PartsFile) {
+  if (placement) {
+    if (change.command !== "placePart") throw new Error("Unexpected placement record");
+    await finishPlacement(dir, placement);
+  }
   await recordChange(dir, change);
   await fs.unlink(journal(dir));
 }
@@ -184,7 +189,7 @@ export async function recoverChange(dir: string, project: { id: string; revision
     return null;
   });
   if (raw === null) return;
-  const { projectId, digest, change } = JSON.parse(raw);
+  const { projectId, digest, change, placement } = JSON.parse(raw);
   const r = change?.receipt;
   if (projectId !== project.id || !/^c_[a-f0-9]{6,32}$/.test(r?.id) ||
       !Number.isInteger(r.revision) || change.revision !== r.revision || !change.values)
@@ -192,5 +197,5 @@ export async function recoverChange(dir: string, project: { id: string; revision
   if (r.revision === project.revision + 1) return; // Never committed. Next save replaces it.
   if (r.revision !== project.revision || digest !== fingerprint(project))
     throw new Error("Pending change does not match this video. Check that syncing has finished.");
-  await finishChange(dir, change);
+  await finishChange(dir, change, placement);
 }
