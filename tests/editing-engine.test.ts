@@ -1,3 +1,4 @@
+import { captionSegments } from "../packages/project-core/captions";
 import { operationScope } from "../packages/project-core/operation-scope";
 import { MediaSlots } from "../apps/desktop/media-slots";
 import { correction, signature } from "../apps/desktop/colour-match";
@@ -577,4 +578,28 @@ test("audio jobs isolate grants, cancel independently and recheck an approval wh
   service.revoke("one");
   await assert.rejects(service.request(store, { action: "status", jobId: first.id }, "one"), /not found/);
   assert.equal(reads, 2);
+});
+
+test("a processed voice keeps existing captions visible and retimes them with the picture", () => {
+  const p = edit(fixture(), { type: "captions" });
+  p.assets.push({ id: "clean", name: "clean", path: "media/clean.wav", kind: "audio", hasAudio: true, duration: ticks(20),
+    processed: { sourceId: "v", stem: "voice", run: "r", action: "denoise", humHz: 0, fingerprint: "v" } });
+  const next = edit(p, { type: "audioApply", clipIds: ["a"], voiceId: "clean" });
+  assert.deepEqual(captionSegments(next).map(c => c.text), ["ten"]);
+  assert.equal(next.captions![0].id, p.captions![0].id);
+  const moved = edit(next, { type: "patch", id: "a", value: { start: ticks(8) } });
+  assert.equal(captionSegments(moved)[0].start, ticks(8.5));
+});
+
+test("a word spanning a through cut appears once per placement in generated captions", () => {
+  const p = createProject();
+  const take = edit(p, { type: "import", assets: [
+    { id: "av", kind: "video", hasAudio: true, name: "av", path: "media/av.mp4", duration: ticks(4) },
+  ] });
+  take.transcript.push({ id: "word", assetId: "av", text: "button", start: ticks(1.8), end: ticks(2.3) });
+  const repeated = edit(take, { type: "insert", assetId: "av", start: ticks(4) });
+  const split = edit(repeated, { type: "split", id: repeated.clips[0].id, at: ticks(2) });
+  const result = edit(split, { type: "captions" });
+  assert.deepEqual(captionSegments(result).map(c => [c.text, c.start]), [["button", ticks(2)], ["button", ticks(5.8)]]);
+  assert.equal(timelineTranscript(result).length, 3);
 });

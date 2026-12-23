@@ -6,7 +6,7 @@ import { applyReview, remapReviews, validateReview, type ReviewNote, type Review
 import type { Gradient, WallpaperSelection } from "./backgrounds";
 import {
   type SpeechAnalysis,
-  clipQuiet,
+  clipQuiet, speechSource, wordPieces,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
 import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, nextRecordingName, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
@@ -1090,7 +1090,7 @@ function remapSourceCaptions(
 ) {
   p.captions = (p.captions || []).flatMap((caption) => {
     const old = before.find((c) => c.id === caption.clipId);
-    if (!old || old.assetId !== caption.assetId) return [caption];
+    if (!old || speechSource(p, old) !== caption.assetId) return [caption];
     const ids = lineage.get(old.id) || [old.id];
     const next = ids.flatMap((id) => p.clips.filter((c) => c.id === id));
     if (
@@ -1366,7 +1366,10 @@ function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscrip
   // transcript intact for editing, but don't flash that word as a new cue.
   const sourceWords = new Map(p.transcript.map(w => [w.id, w]));
   const clips = new Map(p.clips.map(c => [c.id, c]));
-  words = words.filter(w => {
+  // Anchor a split word to the longer visible side. Keep both transcript edit targets.
+  words = wordPieces(clips, words).map(parts =>
+    parts.reduce((a, b) => b.end - b.start > a.end - a.start ? b : a)
+  ).filter(w => {
     const source = sourceWords.get(w.id), clip = clips.get(w.clipId);
     if (!source || !clip) return true;
     const overlap = Math.min(source.end, clip.in + clip.duration * (clip.speed ?? 1))
@@ -1746,6 +1749,8 @@ export function apply(
         Object.assign(audio, {trackId:lane.id, in:c.in, duration:c.duration, speed:c.speed, linkId:c.linkId,
           instanceId:c.instanceId, volume:c.volume, fadeIn:c.fadeIn, fadeOut:c.fadeOut});
         c.muted = true;
+        // Captions follow the audible occurrence while keeping their original word IDs.
+        for (const cue of p.captions ?? []) if (cue.clipId === c.id) cue.clipId = audio.id;
         p.clips.push(audio);
       }
       p.tracks.push(lane);

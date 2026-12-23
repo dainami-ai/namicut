@@ -94,10 +94,17 @@ export function merged(ranges:SpeechRange[]) {
   }
   return result;
 }
+/** A cleaned voice uses the source transcript and speech timing. */
+export function speechSource(project: Project, clip: Clip) {
+  const asset = project.assets.find(a => a.id === clip.assetId);
+  return asset?.processed?.stem === "voice" ? asset.processed.sourceId : clip.assetId;
+}
+
 /** Quiet belongs to an occurrence, not every simultaneous copy of its asset. */
 export function clipQuiet(project: Project, clip: Clip): SpeechRange[] {
   const rate = clip.speed ?? 1;
-  return (project.assets.find(a => a.id === clip.assetId)?.speech?.quiet ?? [])
+  const source = speechSource(project, clip);
+  return (project.assets.find(a => a.id === source)?.speech?.quiet ?? [])
     .map(r => ({
       start: Math.max(clip.start, clip.start + Math.round((r.start - clip.in) / rate)),
       end: Math.min(clip.start + clip.duration, clip.start + Math.round((r.end - clip.in) / rate)),
@@ -113,30 +120,37 @@ export function transcriptPlayback(project: Project, assetIds?: string[]) {
   });
 }
 
-/** Keep one reading-panel word when a linked edit bisects it, with both cut targets. */
-export function readingTranscript(project: Project, assetIds?: string[], byClip = false) {
-  type ReadingWord = ReturnType<typeof transcriptPlayback>[number] & { pieceKeys: string[] };
-  const clips = new Map(project.clips.map(c => [c.id, c]));
-  const words: ReadingWord[] = [];
-  const previous = new Map<string, { word: ReadingWord; clip: Clip }>();
-  for (const part of transcriptPlayback(project, assetIds)) {
-    const clip = clips.get(part.clipId)!;
+/** Group only contiguous pieces of the same source word in the same placement. */
+export function wordPieces<T extends ReturnType<typeof timelineTranscript>[number]>(
+  clips: Map<string, Clip>, parts: T[], byClip = false,
+) {
+  const groups: T[][] = [];
+  const previous = new Map<string, T[]>();
+  for (const part of parts) {
     const id = JSON.stringify([part.instanceId || part.clipId, part.assetId, part.id]);
-    const last = previous.get(id);
-    if (!byClip && last && last.word.end === part.start &&
-        last.clip.start + last.clip.duration === clip.start &&
-        last.clip.in + Math.round(last.clip.duration * (last.clip.speed ?? 1)) === clip.in) {
-      last.word.end = part.end;
-      last.word.intervals.push(...part.intervals);
-      last.word.uncertain ||= part.uncertain;
-      last.word.pieceKeys.push(part.key);
-      last.clip = clip;
+    const group = previous.get(id);
+    const last = group?.at(-1);
+    const left = last && clips.get(last.clipId), right = clips.get(part.clipId);
+    if (!byClip && group && last && left && right && last.end === part.start &&
+        left.start + left.duration === right.start &&
+        left.in + Math.round(left.duration * (left.speed ?? 1)) === right.in) {
+      group.push(part);
     } else {
-      const word = { ...part, pieceKeys: [part.key] };
-      words.push(word);
-      previous.set(id, { word, clip });
+      const next = [part];
+      groups.push(next);
+      previous.set(id, next);
     }
   }
+  return groups;
+}
+
+/** Keep one reading-panel word when a linked edit bisects it, with both cut targets. */
+export function readingTranscript(project: Project, assetIds?: string[], byClip = false) {
+  const clips = new Map(project.clips.map(c => [c.id, c]));
+  const words = wordPieces(clips, transcriptPlayback(project, assetIds), byClip).map(parts => ({
+    ...parts[0], end: parts.at(-1)!.end, intervals: parts.flatMap(w => w.intervals),
+    uncertain: parts.some(w => w.uncertain), pieceKeys: parts.map(w => w.key),
+  }));
   // Sort by passage onset. Interleaving simultaneous speakers word by word
   // makes both sentences unreadable. Keep each occurrence's own seek times.
   type Passage = { start:number; end:number; index:number };
