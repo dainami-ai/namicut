@@ -2766,16 +2766,17 @@ function App() {
               )}
               {right === "motion" && (
                 <Panel title="Graphics" className="graphics-panel">
+                  {p?.library?.style && <button className="graphics-project-style"
+                    title={p.library.style.name + " · View project style"}
+                    onClick={()=>{setPlaying(false);setShowLibrary({context:true});}}>
+                    <span className="graphics-style-icon"><Icon name="layers" size={18}/></span>
+                    <span className="graphics-style-label">Project style<strong>{p.library.style.name}</strong></span>
+                    <Icon name="chevron" size={16}/>
+                  </button>}
                   <div className="library-connect graphics-library-row">
                     <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary({});}}><Icon name="folder" size={16}/>My Library</button>
                     <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:now(),trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
-
                   </div>
-                  {p?.library?.style && <button className="graphics-project-style"
-                    title={p.library.style.name + " · Project context"}
-                    onClick={()=>{setPlaying(false);setShowLibrary({context:true});}}>
-                    <span>Style</span><strong>{p.library.style.name}</strong><span aria-hidden="true">›</span>
-                  </button>}
                   <FieldRow label="Add to" className="overlay-choice">
                     <select
                       value={overlayTrack}
