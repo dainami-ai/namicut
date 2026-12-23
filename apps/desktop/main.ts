@@ -230,6 +230,7 @@ import {
 import { checkConnector, verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
 
+import { audioLineage, speechOrigin } from "../../packages/project-core/speech";
 import { speechLanguages, speechSources, type SpeechPreferences } from "../../packages/project-core/speech-policy";
 import { waveform, waveformWindow } from "../../packages/project-core/waveform";
 import {
@@ -238,7 +239,7 @@ import {
 } from "./transcription-queue";
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { homeThumbnail } from "../../packages/project-core/home-thumbnail";
-import { speechMatch } from "../../packages/project-core/replace-media";
+import { replacementVoices, speechMatch } from "../../packages/project-core/replace-media";
 import { makePreview, listPreviews, previewFile } from "./preview-service";
 // Development/review profiles can be isolated from the user's normal app.
 // Preserve the existing profile and model cache across the product rename.
@@ -344,10 +345,13 @@ const indexer = new SourceIndexer({
     const model = await installedModel(prefs.model,prefs.language);
     if (!model) throw new Error("no transcription model installed (download one in the editor's Transcript panel)");
     const state = await speechState(projectId);
-    if (state.excluded.includes(asset.id) || state.errors[asset.id]) throw Error("Speech skipped for this source");
+    const project = (await viewFor(projectId)).project;
+    const skipped = () => !project || audioLineage(project,asset.id,true).some(id => state.excluded.includes(id));
+    if (skipped() || state.errors[asset.id]) throw Error("Speech skipped for this source");
     // Linked media can live outside the project. Always cache in the project.
     const cache = path.join(directory, ".cache");
     const result = await transcribeLocal(file, model, cache, (m) => { const pct = /(\d+)%/.exec(m); if (pct) notify(Number(pct[1])); }, {language:prefs.language,signal,cpu:exportJobs.hasActive()});
+    if (skipped()) throw Error("Speech skipped for this source");
     return { words: result.words.map((w: any) => ({ start: ticks(w.start), end: ticks(w.end), text: String(w.text).trim() })).filter((w: any) => w.text) };
   },
 });
@@ -407,6 +411,7 @@ function saveSpeechState(id:string,state:SpeechState) {
   return journalTail;
 }
 const transcriptionQueue = new TranscriptionQueue({
+  speechState,
   viewFor,
   resolveModel: async preferred => {
     const prefs = await readTranscriptionPrefs();
@@ -447,13 +452,14 @@ async function maybeAutoTranscribe(projectId: string, assetIds: string[]) {
 async function transcribeAsset(view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void, strict = false) {
   if (!view.project) throw new Error("Open a project");
   const id = view.project.id;
+  const sourceId = speechOrigin(view.project,assetId);
   const prefs = await readTranscriptionPrefs();
   const state = await speechState(id);
   if (!strict && (!prefs.autoTranscribe || state.excluded.includes(assetId) || state.errors[assetId])) return;
   await transcriptionQueue.enqueue(id,[assetId],{
     modelId:modelId ?? prefs.model, language:prefs.language, onlyMissing:!strict,
   });
-  await transcriptionQueue.waitFor(id,assetId,notify);
+  await transcriptionQueue.waitFor(id,sourceId,notify);
 }
 const materials = new MaterialsService({
   viewFor,
@@ -643,6 +649,7 @@ const pairedSession = (id: string, raw: string) => "paired-" + id + "-" + create
 function closePaired(id: string) {
   audioProcessing.revoke(id);
   transcriptionQueue.detach(id);
+  cutouts.detach(id);
   for (const review of queue.waiting()) if (review.approvalId === id) {
     review.status = "skipped";
     reviewChanged(review);
@@ -2043,9 +2050,6 @@ async function dispatch(
           !a.assetIds.every((id:unknown) => p.assets.some(asset => asset.id===id && asset.hasAudio)))
         throw Error("Select 1–24 project sources with audio");
       const prefs = await readTranscriptionPrefs();
-      const speech = await speechState(p.id);
-      if (a.assetIds.some((id:string)=>speech.excluded.includes(id)))
-        throw Error("This source is excluded from transcription in the editor");
       if (store.project?.id !== p.id || store.project.revision !== a.revision || p.revision !== a.revision)
         throw Error("Refresh the project revision before transcription");
       return transcriptionQueue.enqueue(p.id,a.assetIds,{
@@ -2061,7 +2065,7 @@ async function dispatch(
     case "cutout": {
       // Make cut-out: starts (or returns) the job for one video; agents and the app use the same job.
       if (!store.project) throw new Error("Open a project first");
-      const job = await cutouts.start(store, String(a.assetId || ""), a.fast === true);
+      const job = await cutouts.start(store, String(a.assetId || ""), a.fast === true, ctx.approvalId);
       const result = job.resultId ? store.snapshot()?.assets.find((x) => x.id === job.resultId) : undefined;
       return { job, ...(result ? { asset: { id: result.id, name: result.name } } : {}),
         hint: job.state === "ready" ? "Use it as a mask file: maskAdd {target: clipId, mask: {mode: keep, softness: 0, grow: 0, source: {kind: file, assetId}}}" : "Call editor_cutout again to read the progress" };
@@ -2829,11 +2833,12 @@ async function dispatch(
       const id = store.project.id;
       const prefs = await readTranscriptionPrefs();
       await speechState(id);
+      const sourceId = speechOrigin(store.project,a.assetId);
       const result = await transcriptionQueue.enqueue(id,[a.assetId],{
         repair:true,modelId:a.modelId ?? prefs.model,language:prefs.language,
       });
       if (!result.queued) throw Error("Finish transcription for this source first.");
-      await transcriptionQueue.waitFor(id,a.assetId,()=>{});
+      await transcriptionQueue.waitFor(id,sourceId,()=>{});
       return state(store);
     }
     case "models":
@@ -2871,7 +2876,8 @@ async function dispatch(
       if (agent) throw new Error("Cancel in the app");
       transcriptionQueue.cancel(
         typeof a?.projectId === "string" ? a.projectId : store.project?.id,
-        typeof a?.assetId === "string" ? a.assetId : undefined,
+        typeof a?.assetId === "string" && store.project && (!a.projectId || a.projectId === store.project.id)
+          ? speechOrigin(store.project,a.assetId) : typeof a?.assetId === "string" ? a.assetId : undefined,
       );
       return transcriptionQueue.status(store.project?.id);
     case "transcriptionPrefs":
@@ -2880,7 +2886,10 @@ async function dispatch(
         const project = store.project;
         const status = await speechState(project.id);
         status.excluded = project.assets.filter(asset=>a.excluded.includes(asset.id)).map(asset=>asset.id);
-        for (const id of status.excluded) transcriptionQueue.cancel(project.id,id);
+        for (const source of project.assets) {
+          if (audioLineage(project,source.id,true).some(id => status.excluded.includes(id)))
+            transcriptionQueue.cancel(project.id,speechOrigin(project,source.id));
+        }
         await saveSpeechState(project.id,status);
         return true;
       }
@@ -3325,16 +3334,17 @@ async function dispatch(
         }
         const candidate=await store.readMedia(file,{trusted:!agent,mode:old.linked?"linked":"copy"},false);
         const uses=p.clips.filter(c=>c.assetId===old.id);
-        const needed=Math.max(0,...uses.map(c=>c.in+Math.round(c.duration*(c.speed??1))));
-        const problems:string[]=[];
+        const { linked, problems } = replacementVoices(p,old.id,candidate,r.keepVoice);
+        const affected = r.keepVoice ? uses : uses.concat(linked);
+        const needed=Math.max(0,...affected.map(c=>c.in+Math.round(c.duration*(c.speed??1))));
         if (candidate.kind!==old.kind) problems.push(`${candidate.name} is ${candidate.kind}, but ${old.name} is ${old.kind}`);
         if (!uses.length) problems.push(`${old.name} is not used on the timeline`);
         if (candidate.duration+Math.round(1e6/p.canvas.fps)<needed) problems.push(`${candidate.name} is ${(candidate.duration/1e6).toFixed(3)}s; the pieces need ${(needed/1e6).toFixed(3)}s`);
         const words=p.transcript.some(w=>w.assetId===old.id);
-        const speech=words && old.hasAudio && candidate.hasAudio && !problems.length
-          ? speechMatch(await waveform(await store.assetPath(old.id),directory,old.duration),old.duration,await waveform(await fs.realpath(file),directory,candidate.duration),candidate.duration)
+        const speech=!r.keepVoice && words && old.hasAudio && candidate.hasAudio && !problems.length
+          ? speechMatch(await waveform(await store.assetPath(old.id),directory,old.duration),old.duration,await waveform(agent ? await approvedFile(await assetRoots(store.root),file) : await fs.realpath(file),directory,candidate.duration),candidate.duration)
           : undefined;
-        checks.push({assetId:old.id,name:old.name,path:file,newName:candidate.name,duration:candidate.duration,needed,pieces:uses.length,words,problems,speech});
+        checks.push({assetId:old.id,name:old.name,path:file,keepVoice:r.keepVoice,linkedVoices:linked.length,newName:candidate.name,duration:candidate.duration,needed,pieces:uses.length,words,problems,speech});
       }
       if (method==="replaceMediaCheck" || a.dryRun) return {checks};
       const problems=checks.flatMap(c=>c.problems);
@@ -3342,7 +3352,7 @@ async function dispatch(
       const mismatch=checks.some(c=>c.speech && !c.speech.same);
       if (mismatch && !a.transcript) return {needsChoice:true,checks};
       const replacements=[];
-      for (const c of checks) replacements.push({from:c.assetId,asset:await store.readMedia(c.path,{trusted:!agent,mode:p.assets.find(v=>v.id===c.assetId)!.linked?"linked":"copy"})});
+      for (const c of checks) replacements.push({from:c.assetId,keepVoice:c.keepVoice,asset:await store.readMedia(c.path,{trusted:!agent,mode:p.assets.find(v=>v.id===c.assetId)!.linked?"linked":"copy"})});
       await store.commit({type:"replaceMedia",replacements,transcript:a.transcript ?? "carry"},a.revision,{projectId:p.id,directory});
       // Same Materials card, same cuts: the entry now uses the new file; the old one is left for Clean up.
       await materials.swapped(store,replacements.map(r=>({from:r.from,to:r.asset.id}))).catch(e=>console.warn("[materials] swap",e));
@@ -5224,7 +5234,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         const receipt = ids.length ? { changeId: ids.at(-1), changeIds: ids, revision: s.project.revision } : {};
         if (["import","motion","motionRefresh","transcriptImport"].includes(method) && !result?.needsChoice)
           return { project: snapshot(), ...receipt };
-        if (method === "replaceMedia" && !a.dryRun) return { project: snapshot(), ...receipt };
+        if (method === "replaceMedia" && !a.dryRun && !result?.needsChoice) return { project: snapshot(), ...receipt };
         if (method === "motionSource") return { id: result.id, revision: result.revision, source: result.source, compiled: result.compiled, parameters: projectResult(result.parameters) };
         if (method === "pageWrite") return { projectId, version: result.version, ...receipt };
         if (result?.workspace || result?.exportJobs) return { project: snapshot(), ...receipt };

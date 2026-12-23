@@ -1,3 +1,4 @@
+import { replacementVoices } from "./replace-media";
 import { retime, type Ramp } from "./retime";
 import { changeRecordingLayout, placeRecordingLayout, type RecordingStyle, type RecordingTemplate, type RecordingCommand } from "./recording-layout";
 import { validateLibraryContext, type LibraryContext, type GuidancePin } from "./library-context";
@@ -6,7 +7,7 @@ import { applyReview, remapReviews, validateReview, type ReviewNote, type Review
 import type { Gradient, WallpaperSelection } from "./backgrounds";
 import {
   type SpeechAnalysis,
-  clipQuiet, speechSource, wordPieces,
+  clipQuiet, speechSource, transcriptBindings, wordPieces,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
 import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, nextRecordingName, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
@@ -421,7 +422,7 @@ export type Command =
     }
   | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
   /** Point every clip of each old asset at a new file. Only assetId changes; words move ("carry") or are removed ("clear"). */
-  | { type: "replaceMedia"; replacements:{ from:string; asset:Asset }[]; transcript:"carry"|"clear" }
+  | { type: "replaceMedia"; replacements:{ from:string; asset:Asset; keepVoice?:boolean }[]; transcript:"carry"|"clear" }
   | {
       type: "insert"; assetId: string; start?: number; asOverlay?: boolean;
       /** Select a source span in microseconds before looking for a free spot. */
@@ -686,15 +687,13 @@ function audioTrack(p: Project, a: Asset, role?: LaneRole) {
     });
   return id;
 }
-export function timelineWords(p: Project, assetId: string) {
-  const sources = new Set([assetId, ...p.assets.filter(a => a.processed?.stem === "voice" &&
-    a.processed.sourceId === assetId).map(a => a.id)]);
+export function timelineWords(p: Project, assetId: string, bindings = transcriptBindings(p)) {
+  const words = p.transcript.filter(w => w.assetId === assetId);
+  if (!words.length) return [];
   return p.clips
-    .filter((c) => c.sourceStream !== "picture" && c.assetId && sources.has(c.assetId))
+    .filter((c) => c.sourceStream !== "picture" && c.assetId && (bindings.get(c.assetId) ?? c.assetId) === assetId)
     .flatMap((c) =>
-      p.transcript
-        .filter((w) => w.assetId === assetId)
-        .flatMap((w) => {
+      words.flatMap((w) => {
           const rate = c.speed ?? 1,
             start = Math.max(w.start, c.in),
             end = Math.min(w.end, c.in + c.duration * rate);
@@ -716,7 +715,9 @@ export function timelineWords(p: Project, assetId: string) {
 }
 /** The transcript follows audible timeline occurrences, across recording sources. */
 export function timelineTranscript(p: Project, assetIds?: string[]) {
-  const ids = assetIds || p.assets.filter((a) => a.hasAudio).map((a) => a.id);
+  const bindings = transcriptBindings(p);
+  const ids = new Set((assetIds ?? p.assets.filter(a => a.hasAudio).map(a => a.id))
+    .map(id => bindings.get(id) ?? id));
   const audible = new Set(
     p.clips
       .filter(
@@ -724,8 +725,8 @@ export function timelineTranscript(p: Project, assetIds?: string[]) {
       )
       .map((c) => c.id),
   );
-  return ids
-    .flatMap((id) => timelineWords(p, id))
+  return [...ids]
+    .flatMap((id) => timelineWords(p, id, bindings))
     .filter((w) => audible.has(w.clipId))
     .sort((a, b) => a.start - b.start || a.end - b.end);
 }
@@ -1310,13 +1311,15 @@ export function wordRanges(
   p: Project,
   ids: string[],
 ): { start: number; end: number }[] {
+  const bindings = transcriptBindings(p);
   const selected = new Set(ids),
     ranges: { start: number; end: number }[] = [];
   for (const c of p.clips) {
     if (c.sourceStream === "picture") continue;
     let run: { start: number; end: number } | undefined;
+    const source = c.assetId && (bindings.get(c.assetId) ?? c.assetId);
     const words = p.transcript
-      .filter((w) => w.assetId === c.assetId)
+      .filter((w) => w.assetId === source)
       .sort((a, b) => a.start - b.start);
     for (const w of words) {
       const start = Math.max(w.start, c.in),
@@ -1878,7 +1881,8 @@ export function apply(
       );
       const captions = generateCaptions(p, words, size);
       assert(captions.length, "Only short word fragments remain. Extend the cut to include speech.");
-      const scope = command.assetIds ?? (command.assetId ? [command.assetId] : undefined);
+      const bindings = transcriptBindings(p);
+      const scope = (command.assetIds ?? (command.assetId ? [command.assetId] : undefined))?.map(id => bindings.get(id) ?? id);
       const kept = (p.captions || []).filter(c =>
         (scope && c.assetId && !scope.includes(c.assetId)) || (command.preserveManual && !c.wordIds));
       const manual = kept.filter(c => !c.wordIds);
@@ -2140,13 +2144,16 @@ export function apply(
       assert(Array.isArray(command.replacements) && command.replacements.length>0 && command.replacements.length<=10,"Choose 1 to 10 files to replace");
       assert(["carry","clear"].includes(command.transcript),"Transcript must be carry or clear");
       assert(new Set(command.replacements.map(r=>r.from)).size===command.replacements.length,"Each file can only be replaced once");
-      for(const {from,asset} of command.replacements) {
+      for(const {from,asset,keepVoice} of command.replacements) {
         const old=p.assets.find(a=>a.id===from);
         assert(old,"Media to replace not found");
         assert(asset && asset.id!==from && !p.assets.some(a=>a.id===asset.id),"Replacement needs a new media record");
         assert(asset.kind===old.kind,`${asset.name} is ${asset.kind}; ${old.name} is ${old.kind}`);
+        const { voices, linked, problems } = replacementVoices(p,from,asset,keepVoice);
+        assert(!problems.length, problems.join(" "));
         const clips=p.clips.filter(c=>c.assetId===from);
         assert(clips.length>0,`${old.name} is not used on the timeline`);
+        if (!keepVoice) clips.push(...linked);
         // Re-exports often differ by under a frame; pieces that run into that sliver end it early, with their linked pieces.
         const frame=Math.round(1e6/p.canvas.fps), end=(c:Clip)=>c.in+Math.round(c.duration*(c.speed??1));
         const short=clips.filter(c=>end(c)>asset.duration+frame);
@@ -2156,17 +2163,27 @@ export function apply(
           for(const piece of c.linkId?p.clips.filter(v=>v.linkId===c.linkId&&v.start+v.duration===c.start+c.duration):[c])piece.duration-=cut;
         }
         p.assets.push({...copy(asset),takeId:old.takeId,offset:old.offset,speech:undefined});
-        for(const c of clips)c.assetId=asset.id;
+        const swap = (c: Clip) => {
+          if (!keepVoice && c.assetId && voices.has(c.assetId)) {
+            c.name = asset.name;
+            if (asset.kind === "video") c.sourceStream = "audio";
+          } else if (c.assetId !== from) return;
+          c.assetId = asset.id;
+        };
+        for (const c of clips) swap(c);
         // Removed pieces restore with the new file when it covers them.
-        for(const r of p.removedMedia||[])for(const c of r.clips)if(c.assetId===from&&c.in+Math.round(c.duration*(c.speed??1))<=asset.duration+1)c.assetId=asset.id;
+        for(const r of p.removedMedia||[])for(const c of r.clips)if(end(c)<=asset.duration+1)swap(c);
         for(const t of p.takes){t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);for(const s of t.capture?.sources||[])if(s.assetId===from)s.assetId=asset.id;
           // A spare take's saved cuts follow the new file, and are dropped where it is too short.
-          if(t.edit){for(const c of t.edit.clips)if(c.assetId===from)c.assetId=asset.id;for(const c of t.edit.captions)if(c.assetId===from)c.assetId=asset.id;
+          if(t.edit){for(const c of t.edit.clips)swap(c);if(!keepVoice)for(const c of t.edit.captions)if(c.assetId===from)c.assetId=asset.id;
             if(t.edit.clips.some(c=>c.assetId===asset.id&&c.in+Math.round(c.duration*(c.speed??1))>asset.duration+1))delete t.edit;}}
+        if (keepVoice) continue; // The transcript still belongs to the audible old take.
         if(command.transcript==="carry") {
           for(const w of p.transcript)if(w.assetId===from)w.assetId=asset.id;
           for(const c of p.captions||[])if(c.assetId===from)c.assetId=asset.id;
         } else {
+          // A new performance invalidates generated words. Preserve hand-written cues.
+          if (linked.length) p.captions = (p.captions ?? []).filter(c => c.assetId !== from || !c.wordIds);
           const removed=new Set(p.transcript.filter(w=>w.assetId===from).map(w=>w.id));
           p.transcript=p.transcript.filter(w=>w.assetId!==from);
           for(const c of p.captions||[])if(c.assetId===from||c.wordIds?.some(id=>removed.has(id))){delete c.wordIds;if(c.assetId===from)delete c.assetId;}

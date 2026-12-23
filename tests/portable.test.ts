@@ -23,6 +23,7 @@ import "./ripple-delete-and-gaps.test";
 import "./viewer-zoom.test";
 import "./check-ui.test";
 import "./speech-sources.test";
+import "./transcription-queue.test";
 import "./transcript-dropdown.test";
 import "./home-calm.test";
 import "./stages-board.test";

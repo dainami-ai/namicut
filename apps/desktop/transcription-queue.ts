@@ -2,7 +2,7 @@ import { operationScope } from "../../packages/project-core/operation-scope";
 import { ticks, uid, type Project, type Take } from "../../packages/project-core/index";
 import { alignExistingWords, type AlignedWord } from "../../packages/project-core/word-alignment";
 import { noSpeech, speechFailure } from "../../packages/project-core/speech-policy";
-import type { SpeechAnalysis } from "../../packages/project-core/speech";
+import { audioLineage, speechOrigin, type SpeechAnalysis } from "../../packages/project-core/speech";
 import type { ProjectStore } from "../../packages/project-core/store";
 
 export type TranscribedWord = AlignedWord;
@@ -24,6 +24,7 @@ export type TranscriptionQueueSnapshot = {
 };
 
 export type QueueDeps = {
+  speechState?: (projectId: string) => Promise<{ excluded: string[] }>;
   viewFor: (projectId: string) => Promise<ProjectStore>;
   resolveModel: (preferred: string | undefined, strict: boolean) => Promise<string | null>;
   transcribe: (
@@ -208,7 +209,14 @@ export class TranscriptionQueue {
 
     const subscriber = { owner: opts.owner ?? null, check: operationScope.getStore()?.check };
     subscriber.check?.();
-    const unique = [...new Set(assetIds.filter(Boolean))];
+    const state = await this.deps.speechState?.(projectId);
+    const excluded = (id: string) => audioLineage(project,id,true).some(parent => state?.excluded.includes(parent));
+    const requested = assetIds.filter(Boolean);
+    const allowed = () => {
+      if (!opts.auto && requested.some(excluded)) throw Error("This source is excluded from transcription in the editor");
+      return new Set(requested.filter(id => !excluded(id)).map(id => speechOrigin(project,id)));
+    };
+    const unique = [...allowed()];
     const transcribed = new Set(project.transcript.map((w) => w.assetId));
     const eligible = unique
       .map((id) => project.assets.find((a) => a.id === id))
@@ -229,6 +237,8 @@ export class TranscriptionQueue {
     }
 
     subscriber.check?.();
+    // The user can skip a source while the model is being resolved.
+    const stillAllowed = allowed();
     let added = 0;
     if (this.problem) {
       this.problem = undefined;
@@ -236,6 +246,7 @@ export class TranscriptionQueue {
       this.broadcast(projectId);
     }
     for (const asset of eligible) {
+      if (!stillAllowed.has(asset.id)) continue;
       this.errors.delete(this.errKey(projectId, asset.id));
       const existing = this.active?.projectId === projectId && this.active.assetId === asset.id
         ? this.active : this.queue.find(q => q.projectId === projectId && q.assetId === asset.id);
@@ -319,7 +330,10 @@ export class TranscriptionQueue {
             await new Promise(r=>setTimeout(r,500));
           }
           if (current.aborted) continue;
-          const check = () => assertSubscriber(current);
+          const check = () => {
+            if (current.aborted) throw Error("Transcription cancelled");
+            assertSubscriber(current);
+          };
           check();
           const view = await this.deps.viewFor(current.projectId);
           if (!view.project || view.project.id !== current.projectId) {

@@ -603,3 +603,120 @@ test("a word spanning a through cut appears once per placement in generated capt
   assert.deepEqual(captionSegments(result).map(c => [c.text, c.start]), [["button", ticks(2)], ["button", ticks(5.8)]]);
   assert.equal(timelineTranscript(result).length, 3);
 });
+
+import { editDetails } from "../apps/desktop/agent-production";
+import { transcriptRange } from "../apps/desktop/agent-discovery";
+import { subjectBackground } from "../apps/desktop/visual-check";
+import { CutoutService } from "../apps/desktop/cutout-service";
+import { cutoutPath, sourceKey } from "../packages/project-core/cutout";
+import { checkOperation } from "../packages/project-core/operation-scope";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+function cleaned(repeat = false) {
+  const p = fixture();
+  if (repeat) p.clips[1].in = p.clips[0].in;
+  else p.clips.pop();
+  p.assets.push({ id:"voice", name:"Voice", kind:"audio", path:"media/voice.wav", duration:ticks(20), hasAudio:true,
+    processed:{sourceId:"v",stem:"voice",action:"denoise",run:"one",humHz:0,fingerprint:"v"} });
+  return edit(edit(p,{type:"captions"}),{type:"audioApply",voiceId:"voice",clipIds:p.clips.map(c=>c.id)});
+}
+
+test("a transcript occurrence cuts only the selected cleaned placement", () => {
+  const p = cleaned(true);
+  const words = transcriptRange(p,{start:0,end:ticks(8)}).words;
+  assert.equal(words.length,2);
+  const cut = edit(p,{type:"cutWords",ids:[words[1].key]});
+  assert.deepEqual(timelineTranscript(cut).map(w=>w.start),[ticks(.5)]);
+  assert.deepEqual(captionSegments(cut).map(c=>c.text),["ten"]);
+  assert.equal(timelineTranscript(p).length,2);
+});
+
+test("a second cleanup still uses the original speech and captions", () => {
+  const p = cleaned(), voice = p.assets[1];
+  p.assets.push({...voice,id:"normalized",path:"media/normalized.wav",processed:{...voice.processed!,sourceId:"voice",action:"normalize"}});
+  const q = edit(p,{type:"audioApply",voiceId:"normalized",clipIds:[p.clips[1].id]});
+  assert.deepEqual(captionSegments(q).map(c=>c.text),["ten"]);
+  assert.equal(timelineTranscript(q).length,1);
+});
+
+test("a fresh session can refine a generated background mask without reading its source", () => {
+  const p = fixture();
+  p.assets.push({...p.assets[0],id:"matte",path:"media/matte.webm",cutoutFor:"v"});
+  const blurred = edit(p,subjectBackground(p,{clipId:"a",matteId:"matte",mode:"blur"}));
+  const details = editDetails(JSON.parse(JSON.stringify(blurred)),{revision:blurred.revision,clipIds:["a"]});
+  const mask = details.clips[0].effects![0].masks![0];
+  assert.ok(mask.id && !("source" in mask));
+  const changed = edit(blurred,{type:"maskUpdate",id:mask.id,value:{softness:.23}});
+  assert.equal(changed.clips[0].effects![0].masks![0].softness,.23);
+  assert.equal(blurred.clips[0].effects![0].masks![0].softness,.06);
+});
+
+test("replacing cleaned footage routes the new audio and carries or clears generated captions", () => {
+  const p = cleaned(), asset = {...p.assets[0],id:"new",path:"media/new.mov"};
+  const replacements = [{from:"v",asset}];
+  const q = edit(p,{type:"replaceMedia",replacements,transcript:"carry"});
+  assert.deepEqual(q.clips.filter(c=>!c.muted).map(c=>c.assetId),["new"]);
+  assert.deepEqual(captionSegments(q).map(c=>[c.text,c.start]),[["ten",ticks(.5)]]);
+  const cleared = edit(p,{type:"replaceMedia",replacements,transcript:"clear"});
+  assert.deepEqual(captionSegments(cleared),[]);
+  assert.throws(()=>edit(p,{type:"replaceMedia",replacements:[{from:"v",asset:{...asset,hasAudio:false}}],transcript:"carry"}),/audio/);
+  const kept = edit(p,{type:"replaceMedia",replacements:[{from:"v",asset,keepVoice:true}],transcript:"carry"});
+  assert.deepEqual(kept.clips.map(c=>c.assetId),["new","voice"]);
+  assert.deepEqual(captionSegments(kept).map(c=>c.text),["ten"]);
+  assert.deepEqual(p.clips.map(c=>c.assetId),["v","voice"]);
+});
+
+test("shared cutout registration survives one approval loss and stops on the last", async t => {
+  const p = fixture(), dir = await fs.mkdtemp(path.join(os.tmpdir(),"cutout-"));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const file = path.join(dir,"source");
+  await fs.writeFile(file,"source");
+  const output = path.join(dir,cutoutPath(p.assets[0],"edge4-"+sourceKey(p.assets[0],await fs.stat(file))));
+  await fs.mkdir(path.dirname(output),{recursive:true});
+  await fs.writeFile(output,"cached matte");
+  for (const revokeBoth of [false,true]) {
+    let saves=0, reads=0, started!:()=>void, resume!:()=>void;
+    const entering = new Promise<void>(resolve=>{started=resolve}), gate = new Promise<void>(resolve=>{resume=resolve});
+    const service = new CutoutService({workerPath:"",executable:"",scratch:dir,modelDir:dir,onChange(){}});
+    const store = {directory:dir,snapshot:()=>p,assetPath:async()=>file,
+      async readMedia(){reads++;return {...p.assets[0],id:"matte"};},
+      async commit(){started();await gate;checkOperation();saves++;}};
+    const revoked = new Set<string>();
+    const request = (owner:string)=>operationScope.run({check(){if(revoked.has(owner)) throw Error("revoked");}},
+      ()=>service.start(store,"v",false,owner));
+    const first = request("A");
+    await entering;
+    const second = request("B");
+    service.detach("A");
+    if (revokeBoth) revoked.add("B");
+    resume();
+    const [a,b] = await Promise.allSettled([first,second]);
+    assert.equal(a.status,"rejected");
+    assert.equal(b.status,revokeBoth?"rejected":"fulfilled");
+    assert.equal(saves,revokeBoth?0:1);
+    assert.equal(reads,1);
+  }
+});
+
+test("legacy voice-only words survive reopening and never double with source words",()=>{
+  const p = cleaned();
+  p.transcript[0].assetId = "voice";
+  p.captions![0].assetId = "voice";
+  assert.deepEqual(captionSegments(p).map(c=>c.text),["ten"]);
+  p.transcript.push({...p.transcript[0],assetId:"v",id:"original"});
+  assert.deepEqual(timelineTranscript(p).map(w=>w.id),["original"]);
+});
+
+test("a replacement rejects unlinked cleaned audio and can be processed again",()=>{
+  const p = cleaned(), asset = {...p.assets[0],id:"new",path:"media/new.mov"};
+  const cmd: Command = {type:"replaceMedia",replacements:[{from:"v",asset}],transcript:"carry"};
+  const q = edit(p,cmd);
+  q.assets.push({...p.assets[1],id:"fresh",path:"media/fresh.wav",processed:{...p.assets[1].processed!,sourceId:"new"}});
+  const clean = edit(q,{type:"audioApply",voiceId:"fresh",clipIds:[q.clips[1].id]});
+  assert.deepEqual(captionSegments(clean).map(c=>c.text),["ten"]);
+  assert.deepEqual(clean.clips.filter(c=>!c.muted).map(c=>c.assetId),["fresh"]);
+  p.clips[1].linkId=null;
+  assert.throws(()=>edit(p,cmd),/separately/);
+});

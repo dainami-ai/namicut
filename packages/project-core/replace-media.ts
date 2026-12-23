@@ -1,4 +1,29 @@
+import { speechOrigin } from "./speech";
 import type { Asset, Project } from "./index";
+
+/** Shared by the probe and reducer. A linked clean voice occupies its own
+ * audio lane. Switch that lane to the replacement's audio without losing
+ * its edits. Never overwrite a separately placed derivative. */
+export function replacementVoices(p: Project, from: string, asset: Asset, keepVoice = false) {
+  const voices = new Set(p.assets.filter(a => a.processed?.stem === "voice" &&
+    speechOrigin(p,a.id) === from).map(a => a.id));
+  const pieces = p.clips.filter(c => c.assetId === from);
+  const linked = p.clips.filter(c => c.assetId && voices.has(c.assetId));
+  const problems: string[] = [];
+  if (p.assets.find(a => a.id === from)?.processed?.stem === "voice")
+    problems.push("Replace the original recording, then clean its new audio.");
+  if (typeof keepVoice !== "boolean") problems.push("keepVoice must be a boolean.");
+  if (keepVoice) {
+    if (asset.kind !== "video" || !linked.length || pieces.some(c => !c.muted ||
+        !c.linkId || !linked.some(v => v.linkId === c.linkId && !v.muted)))
+      problems.push("Keeping the cleaned voice requires a linked voice on every muted video piece.");
+  } else if (linked.length) {
+    if (!asset.hasAudio) problems.push("Choose a replacement with audio or explicitly keep the linked voice.");
+    if (linked.some(v => !v.linkId || !pieces.some(c => c.linkId === v.linkId)))
+      problems.push("A cleaned voice is placed separately. Resolve it before replacing the original.");
+  }
+  return { voices, linked, problems };
+}
 
 export type ReplaceTarget = {
   assetId: string; name: string; kind: Asset["kind"];

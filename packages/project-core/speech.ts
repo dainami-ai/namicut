@@ -94,10 +94,41 @@ export function merged(ranges:SpeechRange[]) {
   }
   return result;
 }
-/** A cleaned voice uses the source transcript and speech timing. */
+/** Cleanup preserves the source clock. Music stems have their own speech clock,
+ * but still inherit exclusions. Stop at missing parents in older projects. */
+export function audioLineage(project: Project, id: string, includeMusic = false) {
+  const ids = [id];
+  let asset = project.assets.find(a => a.id === id);
+  while (asset?.processed && (includeMusic || asset.processed.stem === "voice")) {
+    const parent = asset.processed.sourceId;
+    if (ids.includes(parent)) throw Error("Invalid processed audio chain");
+    ids.push(parent);
+    asset = project.assets.find(a => a.id === parent);
+  }
+  return ids;
+}
+
+export function speechOrigin(project: Project, id: string) {
+  const ids = audioLineage(project, id);
+  const root = ids.at(-1)!;
+  return ids.length > 1 && !project.assets.some(a => a.id === root) ? ids.at(-2)! : root;
+}
+
+/** Old projects can have words recorded against the cleaned copy alone.
+ * Prefer the original when both have words and never play both transcripts. */
+export function transcriptBindings(project: Project) {
+  const spoken = new Set(project.transcript.map(w => w.assetId));
+  const binding = new Map<string,string>();
+  for (const a of project.assets) {
+    if (a.processed?.stem !== "voice") continue;
+    const parent = audioLineage(project,a.id).reverse().find(id => spoken.has(id));
+    binding.set(a.id,parent ?? speechOrigin(project,a.id));
+  }
+  return binding;
+}
+
 export function speechSource(project: Project, clip: Clip) {
-  const asset = project.assets.find(a => a.id === clip.assetId);
-  return asset?.processed?.stem === "voice" ? asset.processed.sourceId : clip.assetId;
+  return clip.assetId && speechOrigin(project, clip.assetId);
 }
 
 /** Quiet belongs to an occurrence, not every simultaneous copy of its asset. */

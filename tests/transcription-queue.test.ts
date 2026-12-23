@@ -269,3 +269,46 @@ test("revoked transcription cannot save or resume, independent subscribers still
   assert.equal(commits.length, 2);
   assert.deepEqual(store.project.transcript.map(w => w.assetId), ["desktop", "shared"]);
 });
+
+test("excluded speech and existing words follow processed audio through multiple passes",async()=>{
+  const p=createProject();
+  for(const [id,sourceId] of [["take",""],["voice","take"],["leveled","voice"]])
+    p.assets.push({id,name:id,kind:"audio",path:id,hasAudio:true,duration:1000000,
+      processed:sourceId?{sourceId,stem:"voice",action:"denoise",run:id,humHz:0,fingerprint:id}:undefined});
+  const {store,commits}=makeStore(p);
+  const state={excluded:["take"]};
+  const q=new TranscriptionQueue({viewFor:async()=>store as any,speechState:async()=>state,resolveModel:async()=>"small",
+    transcribe:async()=>({words:[{text:"Hi",start:0,end:.4}]}),emit(){}});
+  await assert.rejects(q.enqueue(p.id,["leveled"],{owner:"agent",onlyMissing:true}),/excluded/);
+  assert.equal((await q.enqueue(p.id,["voice"],{auto:true,onlyMissing:true})).queued,0);
+  state.excluded=[];
+  assert.equal((await q.enqueue(p.id,["leveled","take"],{owner:"agent",onlyMissing:true})).queued,1);
+  await q.waitFor(p.id,"take",()=>{});
+  assert.equal((await q.enqueue(p.id,["voice"],{owner:"agent",onlyMissing:true})).queued,0);
+  assert.equal(commits.length,1);
+});
+
+test("cancelling transcription at the persistence boundary prevents a late write",async()=>{
+  const p=createProject();
+  p.assets.push({id:"take",name:"Take",kind:"audio",path:"take",hasAudio:true,duration:1000000});
+  const {store,commits}=makeStore(p);
+  const q=new TranscriptionQueue({viewFor:async()=>store as any,resolveModel:async()=>"small",
+    transcribe:async()=>({words:[{text:"Hi",start:0,end:.4}]}),emit(){}});
+  const commit=store.commit;
+  store.commit=async(cmd,rev)=>{q.cancel(p.id,"take");return commit(cmd,rev);};
+  await q.enqueue(p.id,["take"]);
+  await q.waitFor(p.id,"take",()=>{}).catch(()=>{});
+  assert.equal(commits.length,0);
+});
+
+test("excluding a parent while a model loads stops the requested derivative",async()=>{
+  const p=createProject();
+  p.assets.push({id:"take",name:"Take",kind:"audio",path:"take",hasAudio:true,duration:1000000},
+    {id:"voice",name:"Voice",kind:"audio",path:"voice",hasAudio:true,duration:1000000,
+      processed:{sourceId:"take",stem:"voice",action:"denoise",run:"r",humHz:0,fingerprint:"take"}});
+  const {store}=makeStore(p),state={excluded:[] as string[]};
+  const q=new TranscriptionQueue({viewFor:async()=>store as any,speechState:async()=>state,
+    resolveModel:async()=>{state.excluded.push("take");return "small";},
+    transcribe:async()=>assert.fail("Skipped sources must not reach the model"),emit(){}});
+  await assert.rejects(q.enqueue(p.id,["voice"],{owner:"agent",onlyMissing:true}),/excluded/);
+});

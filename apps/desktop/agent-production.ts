@@ -85,8 +85,9 @@ export function editDetails(p: Project, query: {
     return {
       id, assetId: c.assetId, in: c.in, start: c.start, duration: c.duration, speed: c.speed ?? 1,
       muted: !!c.muted, linkId: c.linkId, linkedAudio: linked.map(({ id, assetId }) => ({ id, assetId })),
-      effects: c.effects?.map(({ id, type, from, to, gradeId, params }) => ({
+      effects: c.effects?.map(({ id, type, from, to, gradeId, params, masks }) => ({
         id, type, from, to, gradeId,
+        masks: masks?.map(({ id, mode, softness, grow }) => ({ id, mode, softness, grow })),
         params: Object.fromEntries(Object.entries(params ?? {}).filter(([, value]) => Number.isFinite(value))),
       })),
       masks: c.masks?.map(({ id, mode, softness, grow }) => ({ id, mode, softness, grow })),

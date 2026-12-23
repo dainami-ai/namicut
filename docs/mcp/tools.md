@@ -301,7 +301,7 @@ Re-pin a file-backed source after an intentional source-file edit. Reads the fil
 
 **Full access** · sources
 
-Swap the file behind every clip that uses an asset (e.g. a re-recorded or re-exported speaker) without rebuilding cuts. Only assetId changes; timing, layout, audio settings and links stay. One undoable step for all replacements. Paths must be in approved folders. Checks kind and length; for audio with transcript words it compares the speech. With dryRun, or when the speech does not line up and transcript is omitted, returns {needsChoice?,checks:[{assetId,name,path,problems,speech?:{score,offset,same}}]} and commits nothing. transcript "carry" keeps the words (same IDs); "clear" removes them for re-transcription.
+Swap the file behind every clip that uses an asset (e.g. a re-recorded or re-exported speaker) without rebuilding cuts. Timing, layout, audio settings and links stay. Linked cleaned voices switch to the new audio. Reprocess it if needed. Set keepVoice:true on a replacement to deliberately retain the old linked voice and words on muted video pieces. One undoable step for all replacements. Paths must be in approved folders. Checks kind and length; for audio with transcript words it compares the speech. With dryRun, or when the speech does not line up and transcript is omitted, returns {needsChoice?,checks:[{assetId,name,path,problems,speech?:{score,offset,same}}]} and commits nothing. transcript "carry" keeps the words (same IDs); "clear" removes them for re-transcription.
 
 ```json
 {
