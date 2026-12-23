@@ -718,7 +718,11 @@ async function showBeside(sessionId: string) {
   if (!session) throw new Error("That agent is no longer connected.");
   if (!session.projectId) throw new Error(`${session.client} hasn't opened a video yet.`);
   if (capturing) throw new Error("NamiCut is recording right now. Ask again when the recording is done.");
+  if (libraryView?.workspace === ui.root && libraryView.editing)
+    throw new Error("Finish the open Library form before showing the video.");
   if (ui.displayedId !== session.projectId) await ui.open(session.projectId);
+  // Navigate on the explicit request, even if this chat is already tiled.
+  emit({type:"showVideo", workspace:ui.root});
   const video = ui.sessions.find((x) => x.id === session.projectId)?.project.name || "the video";
   return beside.show({ sessionId, client: session.client, video, connectorPid: session.pid, others: othersWorking(session.projectId) });
 }

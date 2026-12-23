@@ -368,6 +368,13 @@ async function exercise(win) {
     await click('[aria-label="Open Portable edit"]');
     await click(".project-view-tabs button:nth-child(2)");
     await waitFor('document.querySelector(".timeline-viewport")?.offsetWidth');
+    // Simulate the two navigation events without moving any desktop windows.
+    const { workspace } = await call("state");
+    win.webContents.send("nami:event", { type: "showStyles", workspace, projectId: project.id, ids: [], key: "browse" });
+    await waitFor('document.querySelector(".library-browser")?.offsetWidth');
+    win.webContents.send("nami:event", { type: "showVideo", workspace });
+    await waitFor('!document.querySelector(".library-browser") && document.querySelector(".timeline-viewport")?.offsetWidth');
+    console.log("Return from Library to the editor verified");
     const current = await call("state");
     assert.equal(current.project.id, project.id);
     const frame = await call("reviewCapture", { projectId: project.id, revision: project.revision, time: 0 });

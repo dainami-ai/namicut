@@ -1326,9 +1326,12 @@ function App() {
       if (e.type === "projectsChanged") void send("projects");
       if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
+      if (e.type === "showVideo" && e.workspace === stateRef.current.workspace) {
+        setShowLibrary(null);
+        setHome(false);
+        showTab("edit");
+      }
       if (e.type === "beside") {
-        // "Show me in NamiCut" always lands in the editor on that video, even from the Projects page.
-        if (e.beside?.active && !e.beside.library && e.beside.sessionId && (stateRef.current.beside?.library || e.beside.sessionId !== stateRef.current.beside?.sessionId)) { setHome(false); showTab("edit"); }
         setState((old: any) => { const next = { ...old, beside: e.beside }; stateRef.current = next; return next; });
       }
       if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
