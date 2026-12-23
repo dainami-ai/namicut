@@ -4,6 +4,15 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.10.0 — 2026-12-23 — Agent-powered editing
+
+1. Choose which projects each agent can access and let multiple agents work together on one edit.
+2. Agents with Full access can transcribe speech, clean up dialogue, match colours and check exports.
+3. Keep captions and word edits when switching between original and cleaned audio.
+4. More accurate scrubbing and faster 4K exports on supported Macs.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.10.0)
+
 ## 0.9.2 — 2026-12-22 — Smoother sidebar folders
 
 1. Folder arrows in the sidebar now open and close every folder, including folders inside folders.
