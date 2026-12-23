@@ -6,6 +6,7 @@ import "./review-state.test";
 import "./timeline-view.test";
 import "./timeline-zoom.test";
 import "./playback-clock.test";
+import "./paint-loop.test";
 import "./playback-transport.test";
 import "./view-time.test";
 import "./frame-step.test";

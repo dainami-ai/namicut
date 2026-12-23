@@ -58,8 +58,19 @@ export function MotionPlayer(props: PreviewState & {
       p.addEventListener("painted", painted);
       p.addEventListener("error", error);
       window.addEventListener("message", message);
-      p.setAttribute("src", `nami-motion://composition/${encodeURIComponent(motion.id)}?revision=${motion.revision}&clipId=${encodeURIComponent(props.clipId || "")}&parameters=${parameterKey(motion.parameters)}`);
+      // An editor panel may mount while hidden. Loading an opaque frame at
+      // 0 × 0 permanently breaks compositions that measure text on startup.
       host.current!.append(p);
+      const size = new ResizeObserver(() => {
+        if (!p.offsetWidth || !p.offsetHeight) return;
+        size.disconnect();
+        // Set intrinsic dimensions before navigation, even if the player's
+        // own resize callback hasn't fired yet.
+        p.setAttribute("width", String(p.compositionWidth));
+        p.setAttribute("height", String(p.compositionHeight));
+        p.setAttribute("src", `nami-motion://composition/${encodeURIComponent(motion.id)}?revision=${motion.revision}&clipId=${encodeURIComponent(props.clipId || "")}&parameters=${parameterKey(motion.parameters)}`);
+      });
+      size.observe(p);
       return {
         get currentTime() { return p.currentTime; },
         get paused() { return p.paused; },
@@ -70,6 +81,7 @@ export function MotionPlayer(props: PreviewState & {
         post: data => p.iframeElement.contentWindow?.postMessage(data, "*"),
         show: visible => { p.style.opacity = visible ? "1" : "0"; },
         destroy: () => {
+          size.disconnect();
           window.removeEventListener("message", message);
           p.removeEventListener("ready", ready);
           p.removeEventListener("painted", painted);

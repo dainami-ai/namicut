@@ -2,6 +2,12 @@
 
 Handle files, IDs and tool calls for the user. Work privately in the selected workspace. A request to see a result ends at the preview. Saving a pack, editing the current project and publishing each need their own request.
 
+## Save a style from an edit
+
+For a style with several choices use editor_pack draft with spec.name, look, workflow and components. Each component needs clipId, name, kind (graphic, scene or transition) and when to use it. Pick one representative timeline clip per reusable design. Save the full source animation even if an instance was trimmed. Describe placement, timing, exceptions and what to replace in the workflow. Use the two-step walkthrough below only for a fixed cue-driven pair.
+
+Inspect every source, default and dependency for private content first. The pack keeps declared presentation controls, original content defaults and linked art. For requested sound effects supply sounds with assetId, name and when. Exclude narration, recordings and personal instructions. Show the choices and included files to the user. On approval repeat the same request with action save and digest from draft.review. Use the returned style id with editor_library_get before selection. A revision needs the complete spec plus previousStyleId. Personal preferences stay with the original version.
+
 ## Save a walkthrough
 
 1. Read editor_state and editor_project_context. Watch the approved example with editor_preview. Identify the opening and result graphics. Inspect both original templates and defaults for private content. Keep project facts, recordings, crop, paths and conversation out of reusable guidance.

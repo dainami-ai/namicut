@@ -17,7 +17,7 @@ const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).dige
 export async function collectPack(workspace: string, style: LibraryItem, manifest: any) {
   let start = manifest?.entryInstruction;
   if (start === undefined) {
-    if (!/^private:pack-[a-f0-9]{20}-v[1-9]\d{0,5}:look$/.test(style.id)) return;
+    if (!/^[a-z0-9-]+:pack-[a-f0-9]{20}-v[1-9]\d{0,5}:look$/.test(style.id)) return;
     await readPrivatePack(workspace, style.collectionId + ":demo");
     start = "walkthrough";
   }
@@ -74,10 +74,10 @@ export async function collectPack(workspace: string, style: LibraryItem, manifes
         include(name, await confined(root.path, path.join(root.path, name)), f.bytes, f.hash);
       }
     } else {
-      const { files: sceneFiles } = await readPrivatePack(workspace, id);
-      const folder = id.split(":")[1];
+      const { files: sceneFiles } = await readPrivatePack(workspace, id, resolved);
+      const folder = path.posix.dirname(item.path);
       for (const { path: name, data } of sceneFiles) {
-        const relative = folder + "/" + name;
+        const relative = path.posix.join(folder, name);
         const source = await confined(root.path, path.join(root.path, relative));
         include(relative, source, data.length, hash(data));
       }
@@ -94,7 +94,9 @@ export function packDirectory(pack: NonNullable<GuidancePin["pack"]>) {
 }
 
 export async function verifiedFile(folder: string, f: GuidancePin["files"][number]) {
-  const file = await confined(folder, path.join(folder, f.path));
+  const file = await confined(folder, path.join(folder, f.path)).catch(() => {
+    throw new Error("Missing or inaccessible pinned style file: " + f.path + ". Restore the project copy.");
+  });
   if ((await fs.stat(file)).size !== f.bytes || f.bytes > 64_000_000) throw new Error("Pinned style file changed: " + f.path);
   const data = await fs.readFile(file);
   if (data.length !== f.bytes || hash(data) !== f.hash) throw new Error("Pinned style file changed: " + f.path);

@@ -10,9 +10,9 @@ export async function pinLibraryInstruction(workspace:string,id:string,projectRo
   if(expectedDigest&&instruction.digest!==expectedDigest)throw new Error("Instructions changed since preview. Refresh and review them before selecting.");
   return pinGuidance(instruction,projectRoot);
 }
-export async function readProjectContext(project:Project,projectRoot:string) {
+export async function readProjectContext(project:Project,projectRoot:string,verifyPack=false) {
   const read=async(pin:GuidancePin)=>{
-    const result=await readPinnedStyle(projectRoot,pin);
+    const result=await readPinnedStyle(projectRoot,pin,verifyPack);
     return {...result,requirements:requirementResults(pin.requirements||[],result.files)};
   };
   const style=project.library?.style?await read(project.library.style):undefined;

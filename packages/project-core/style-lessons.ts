@@ -63,7 +63,12 @@ export function permitsLessonChange(action: "remember" | "replace" | "forget", q
   if (typeof quote !== "string" || !quote.trim() || quote.length > 1000) return false;
   const words = wordsOf(quote);
   if (limited.test(words) || refusal.test(words) || ambiguous(words)) return false;
-  const sentence = words.split(/[.!;]\s+/).at(-1)!;
+  const sentences = words.split(/[.!;]\s+/);
+  // A correction may be followed by details about the rest of the edit.
+  // Keep uncertainty and cancellation checks on the whole quote.
+  if (/\b(?:cancel|scratch that|changed my mind|hold off|ignore that|wait a minute|on second thought|just this one)\b/.test(words)) return false;
+  if (action !== "forget" && /\b(?:forget|stop remembering)\b/.test(words)) return false;
+  const sentence = action === "forget" ? sentences.at(-1)! : sentences.find(s => future.test(s)) ?? "";
   const request = sentence.replace(politeRequest, "")
     .replace(/^(?:for (?:all )?future \w+|from now on|going forward|next time)[, ]+/, "")
     .replace(/^(?:please |i want you to |i'd like you to )/, "");

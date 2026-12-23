@@ -101,7 +101,7 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
   const workspace = store.root, directory = store.directory;
   const selected = p.library?.style;
   const linked = await packSource(directory, selected, binding?.sceneId);
-  const { pack, info } = await readPrivatePack(workspace, binding?.sceneId, linked?.root.path);
+  const { pack, info } = await readPrivatePack(workspace, binding?.sceneId, linked);
   if (binding.digest !== info.digest) throw new Error("Read the exact scene version with editor_library_get before using it.");
   if (binding.intent !== undefined && binding.intent !== "apply" && binding.intent !== "preview")
     throw new Error("Choose preview or apply intent.");
@@ -168,7 +168,7 @@ export async function prepareWalkthrough(store: ProjectStore, p: Project, bindin
       instructions.push(skill);
     }
     const command: SceneCommand = { type: "applyWalkthrough", style, instructions, graphics, effect };
-    if ((await readPrivatePack(workspace, info.id, linked?.root.path)).info.digest !== info.digest) throw new Error("The pack changed. Inspect it again.");
+    if ((await readPrivatePack(workspace, info.id, linked)).info.digest !== info.digest) throw new Error("The pack changed. Inspect it again.");
     const project = apply(p, command, p.revision);
     // Only the scratch render gets this flag. Never persist it in the command.
     if (expectedReview === undefined) {

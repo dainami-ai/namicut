@@ -6,7 +6,8 @@ import { isolateMotionFrames, motionConnections } from "../../packages/motion/is
 import { packDirectory, packInstruction, packSource } from "../../packages/motion/style-pack";
 import { agentContext, readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
 import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
-import { draftPack, readPrivatePack } from "../../packages/motion/private-pack";
+import { authorPack } from "../../packages/motion/author-style";
+import { readPrivatePack } from "../../packages/motion/private-pack";
 import { applyWalkthrough, prepareWalkthrough } from "../../packages/motion/walkthrough";
 import { checkGraphic, describeGraphic, graphicParameters, loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
 import { addStylePref, graphicPreferences, styleLessons, readStylePrefs, styleIdForPin, withGraphicDefaults } from "../../packages/motion/style-prefs";
@@ -3613,9 +3614,9 @@ async function dispatch(
     }
     case "privatePack": {
       if (!agent) throw new Error("Use a connected agent to prepare a private pack.");
-      if (a.action === "draft") return draftPack(store, a);
+      if (a.action === "draft") return authorPack(store, a);
       ensureIdle(store, agent);
-      if (a.action === "save") return draftPack(store, a, true);
+      if (a.action === "save") return authorPack(store, a, true);
       if (a.action === "apply") return applyWalkthrough(store, a.revision, a.walkthrough, a.review, ctx.owner);
       throw new Error("Choose draft, save or apply.");
     }
@@ -3627,7 +3628,7 @@ async function dispatch(
       const item = member ?? (await resolveLibraryItem(store.root,a.id,defaultSkills)).item;
       if (item.kind === "scene") {
         const linked = await packSource(store.directory, style, item.id);
-        return (await readPrivatePack(store.root, item.id, linked?.root.path)).info;
+        return (await readPrivatePack(store.root, item.id, linked)).info;
       }
       if (item.kind === "graphic") {
         const dir = await fs.mkdtemp(path.join(await fs.realpath(app.getPath("temp")), "nami-inspect-"));
@@ -3649,7 +3650,7 @@ async function dispatch(
         status: "planned", samples: storySamples(a.story, { start: 0, end: duration(project) }, project.canvas.fps),
         next: "Use the same story with editor_preview and video after composing. Recheck cues after timing changes.",
       };
-      const context = await readProjectContext(project, store.directory);
+      const context = await readProjectContext(project, store.directory, !agent || a.editing === "review");
       const editing = a.editing === undefined ? {} : {
         editing: await editingGuidance(store.root, defaultSkills, project.library, a.editing),
       };

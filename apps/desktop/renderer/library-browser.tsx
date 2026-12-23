@@ -147,7 +147,8 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
           {collection&&<button onClick={()=>openFile(collection.rootId,collection.path)}>Collection files</button>}
         </div>}
       </>}
-      {project&&<div className="library-project-style"><span>{project.library?.style?<>Style <strong>{project.library.style.name}</strong></>:project.name}
+      {project&&<div className="library-project-style"><span>{project.library?.style?<>Style <strong>{project.library.style.name}</strong>{project.library.style.ref.version!=="0.0.0"&&" v"+project.library.style.ref.version}
+        {!!project.library.style.lessons?.length&&<> · {project.library.style.lessons.length} saved {project.library.style.lessons.length===1?"preference":"preferences"}</>}</>:project.name}
         {includedSkills>0&&<> · {includedSkills} included {includedSkills===1?"skill":"skills"}</>}
         {extraSkills>0&&<> · {extraSkills} {includedSkills?"extra":"selected"} {extraSkills===1?"skill":"skills"}</>}</span><button onClick={()=>{setReadRules(v=>!v);setSelected(null);setParent(null);}}>{readRules?"Back to library":"Project context"}</button>{project.library?.style&&<button disabled={working} onClick={()=>{setStyle("");void action("selectGuidance",{projectId:project.id,revision:project.revision,style:null});}}>Clear style</button>}</div>}
       <div className="library-body" ref={grid}>

@@ -5,7 +5,7 @@ import { parseHTML } from "linkedom";
 import { confined, type ProjectStore } from "../project-core/store";
 import type { Motion, Project, Rect } from "../project-core";
 import { type ClipEffect, isBuiltIn } from "../project-core/effects";
-import { privatePackDirectory } from "./catalogue";
+import { privatePackDirectory, resolveLibraryItem } from "./catalogue";
 import { encodeCommunityArchive } from "./community";
 import { loadGraphic, type GraphicManifest } from "./portable-graphic";
 import { packageAsset, validateVariables } from "./source-package";
@@ -32,7 +32,7 @@ export type PackSpec = {
   effectId?: string; delay?: number; headingSize?: number; accent?: string;
 };
 
-function prose(value: unknown, max = 4000) {
+export function prose(value: unknown, max = 4000) {
   if (typeof value !== "string" || !value.trim() || value.length > max ||
       /[\x00-\x08\x0b-\x1f]|file:\/\/|(?:^|\s)(?:\/(?:Users|home|private|Volumes)\/|[A-Za-z]:\\)/i.test(value))
     throw new Error("Provide reusable wording without local paths, up to " + max + " characters.");
@@ -153,7 +153,7 @@ async function extract(project: Project, directory: string, spec: PackSpec): Pro
   };
 }
 
-function contents(pack: Pack) {
+function contents(pack: Pack, legacy = false) {
   const { name, look, workflow, series, generation, graphics, delay, effect } = pack;
   const version = `1.0.${generation - 1}`, id = `pack-${series}-v${generation}`;
   const files: { path: string; data: Buffer }[] = [];
@@ -174,7 +174,7 @@ function contents(pack: Pack) {
   };
   add("collection.json", { schema: "namicut.collection/1", id, version, name: name + " · " + version, items });
   add("style.json", { schema: "namicut.style/1", id: "look", version, name, guide: "STYLE.md",
-    graphics: roles, instructions: ["walkthrough"], scenes: ["demo"], materials: [{ path: "scene.json", role: "reference" }] });
+    ...(legacy ? {} : { entryInstruction: "walkthrough" }), graphics: roles, instructions: ["walkthrough"], scenes: ["demo"], materials: [{ path: "scene.json", role: "reference" }] });
   add("STYLE.md", look);
   add("instruction.json", { schema: "namicut.instruction/1", id: "walkthrough", version, name: name + " walkthrough",
     description: "Edit a demonstration using this private pack. Inspect the demo scene and bind new footage and words.", entry: "SKILL.md" });
@@ -199,11 +199,15 @@ function contents(pack: Pack) {
 }
 
 /** Reconstruct only known files. No archive, user path or arbitrary scene script is accepted. */
-export async function readPrivatePack(workspace: string, ref: string, pinnedRoot?: string) {
-  const match = typeof ref === "string" && /^private:(pack-([a-f0-9]{20})-v([1-9]\d{0,5})):demo$/.exec(ref);
-  if (!match) throw new Error("Choose the full private scene ID from editor_library_list.");
-  const root = pinnedRoot ?? await privatePackDirectory(workspace);
-  const dir = await confined(root, path.join(root, match[1]));
+export async function readPrivatePack(workspace: string, ref: string, source?: string | { file: string }) {
+  const match = typeof ref === "string" && /^[a-z0-9-]+:(pack-([a-f0-9]{20})-v([1-9]\d{0,5})):demo$/.exec(ref);
+  if (!match) throw new Error("Choose the full walkthrough scene ID from editor_library_list.");
+  // A connected collection can live under versions/<version>. A pinned
+  // scene must always resolve inside the verified project copy.
+  const file = typeof source === "string" ? await confined(source, path.join(source, match[1], "scene.json"))
+    : (source ?? await resolveLibraryItem(workspace, ref)).file;
+  if (path.basename(file) !== "scene.json") throw new Error("Expected a walkthrough scene manifest.");
+  const dir = path.dirname(file);
   async function text(name: string) {
     const file = await confined(dir, path.join(dir, name));
     if ((await fs.stat(file)).size > 2_000_000) throw new Error("Pack file exceeds its limit.");
@@ -221,13 +225,15 @@ export async function readPrivatePack(workspace: string, ref: string, pinnedRoot
   const timing = timingInstructions(rules, scene.delay);
   const instructions = await text("SKILL.md");
   if (!instructions.endsWith(timing)) throw new Error("Scene and trigger instructions disagree. Restore this pack version.");
+  const style = JSON.parse(await text("style.json"));
   const pack: Pack = {
-    name: JSON.parse(await text("style.json")).name, series: match[2], generation: Number(match[3]),
+    name: style.name, series: match[2], generation: Number(match[3]),
     rules,
     look: await text("STYLE.md"), workflow: instructions.slice(0, instructions.length - timing.length), delay: scene.delay, effect: scene.effect,
     graphics: { heading: await component("heading"), result: await component("result") },
   };
-  const { info, files } = contents(pack);
+  const { info, files } = contents(pack, style.entryInstruction === undefined);
+  info.id = ref;
   for (const f of files) if (await text(f.path) !== f.data.toString()) throw new Error("Pack files disagree. Restore the saved version.");
   return { pack, info, files };
 }

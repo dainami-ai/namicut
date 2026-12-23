@@ -387,7 +387,21 @@ async function exercise(win) {
       ["-v", "error", "-i", result.file, "-vn", "-ac", "1", "-f", "s16le", "-"]);
     assert.ok(samples.some(byte => byte !== 0), "Exported audio is silent");
     console.log("Export verified", video.width, video.height, probe.format.duration, "seconds with audio");
-    if (process.env.TEST_RUNTIME) await verifyRuntime(call, project, evaluate);
+    // Load while the editor panel is hidden. A zero-width frame at script
+    // startup would cache zero advances and stack letters after reopening.
+    await click(".project-view-tabs button:first-child");
+    const measured = await call("motion", { revision: project.revision, duration: 1000000, start: 0,
+      source: `<!doctype html><html><body><main data-composition-id="main" data-duration="1" data-width="320" data-height="180">
+      <svg><text id="word" y="20">Layout</text></svg></main><script>
+      window.initialWidth=document.getElementById('word').getComputedTextLength();
+      window.__timelines={main:{seek(){},duration(){return 1},pause(){}}}
+      </script></body></html>` });
+    await click(".project-view-tabs button:nth-child(2)");
+    await waitFor('document.querySelector(".stage .motion-player[data-state=ready]")');
+    const graphic = win.webContents.mainFrame.framesInSubtree.find(f=>f.url.startsWith("nami-motion://composition/"));
+    assert.ok(graphic && await graphic.executeJavaScript("window.initialWidth > 0"),"Graphic initialized before text could be measured");
+    console.log("Graphic measured text on first load");
+    if (process.env.TEST_RUNTIME) await verifyRuntime(call, measured.project, evaluate);
   }
   fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, phase + ".ok"), "passed");
   console.log("Editor verified", phase);

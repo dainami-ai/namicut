@@ -1,3 +1,6 @@
+import { authorPack } from "../packages/motion/author-style";
+import { encodeCommunityArchive, installCommunity } from "../packages/motion/community";
+import { grantInstructionDestination } from "../packages/motion/instruction-save";
 import test from "node:test";
 import assert from "node:assert/strict";
 import os from "node:os";
@@ -32,11 +35,11 @@ test("private walkthrough draft, second recording, selective update and offline 
   const input = path.join(workspace, "input");
   await fs.mkdir(input);
   const entry = path.join(input, "index.html");
-  const vars = [{ id: "label", type: "string", default: "Example" }, { id: "size", type: "number", default: 52 }];
+  const vars = [{ id: "accent", type: "color", default: "#aa0000" }, { id: "label", type: "string", default: "Example" }, { id: "size", type: "number", default: 52 }];
   await fs.writeFile(entry, `<html data-composition-variables='${JSON.stringify(vars)}'><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="2"></main><script>window.__timelines={main:{seek(){}}};</script></body></html>`);
   async function add(start: number) {
     const motion = await loadSourcePackage({ projectRoot: input, entry, destination: store.directory,
-      variables: { label: "Confidential figure", size: 60 }, roots: [{ id: "r", name: "r", path: input }] });
+      variables: { accent: "#0088cc", label: "Confidential figure", size: 60 }, roots: [{ id: "r", name: "r", path: input }] });
     await commit({ type: "motion", start, motion });
     return store.project!.clips.find(c => c.motionId === motion.id)!.id;
   }
@@ -248,7 +251,8 @@ test("private walkthrough draft, second recording, selective update and offline 
   assert.equal(later.ref.digest,nightPin.ref.digest);
   assert(!nightPin.lessons && !reopened.library!.style!.lessons);
   const oldPath = path.join(packs, scene.id.split(":")[1], "scene.json");
-  const legacy = JSON.parse(await fs.readFile(oldPath, "utf8"));
+  const originalScene = await fs.readFile(oldPath, "utf8");
+  const legacy = JSON.parse(originalScene);
   delete legacy.rules;
   await fs.writeFile(oldPath, JSON.stringify(legacy, null, 2));
   const old = await readPrivatePack(workspace, scene.id);
@@ -288,8 +292,60 @@ test("private walkthrough draft, second recording, selective update and offline 
   await assert.rejects(styleLessons(workspace,reopened.library!.style!,
     {...prefs,action:"replace",expectedDigest:savedRule.digest},()=>reopened,store.directory), /changed/);
   assert.equal((await readProjectContext(reopened,store.directory)).pack!.direction.text, "Choose one sequence.");
+  await assert.rejects(readProjectContext(reopened,store.directory,true), /Pinned style file changed/);
   assert.equal((await readProjectContext(previous,store.directory)).style!.text, request.spec.look);
   assert.equal(context.instructions[0].text, request.spec.workflow);
   await store.open(original.id);
   assert.deepEqual(store.snapshot(), original);
+  await fs.rename(path.join(workspace, "offline"),packs);
+  await fs.writeFile(oldPath, originalScene);
+
+  // Save the reusable source, without the project's replacement copy.
+  const recipe = {name:"Explainers", look:"Bold type", workflow:"Use the scene when the viewer needs the whole sequence.",
+    components:[{clipId:headingClipId,kind:"scene" as const,name:"Context",when:"Introduce the tool"},
+      {clipId:resultClipId,kind:"transition" as const,name:"Change",when:"Switch views"}]};
+  const create = (options: typeof recipe & {previousStyleId?:string}, digest?:string) =>
+    authorPack(store,{revision:original.revision,spec:options,digest},digest!==undefined);
+  const kitPreview = await create(recipe);
+  assert.doesNotMatch(JSON.stringify(kitPreview),/Confidential|private-recording/);
+  await assert.rejects(create({...recipe,look:"Another look"},kitPreview.review),/Draft changed/);
+  const published = await create(recipe,kitPreview.review);
+  const next = {...recipe,previousStyleId:published.id,workflow:"Prefer a wide view."};
+  const changed = await create(next,(await create(next)).review);
+  assert.equal(changed.version,"1.0.1");
+  assert.deepEqual(store.snapshot(),original);
+  const originalKit=await readLibraryStyle(workspace,published.id);
+  assert.equal(originalKit.pack!.members.length,3);
+  const privateRoot=await privatePackDirectory(workspace);
+  const dest=path.join(workspace,"connected");
+  await fs.mkdir(dest);
+  const grant=await grantInstructionDestination(workspace,dest);
+  async function transfer(id:string) {
+    const collection=id.split(":")[1], folder=path.join(privateRoot,collection);
+    const files=[];
+    for(const file of await fs.readdir(folder,{recursive:true})){
+      const src=path.join(folder,file);
+      if((await fs.stat(src)).isFile())files.push({path:file.split(path.sep).join("/"),data:await fs.readFile(src)});
+    }
+    await installCommunity(workspace,grant.id,encodeCommunityArchive(files),null);
+    const styleId=grant.id+":"+collection+":look";
+    const detail=await readLibraryStyle(workspace,styleId);
+    return pinLibraryStyle(workspace,styleId,store.directory,{expectedDigest:detail.digest});
+  }
+  const copy=await transfer(published.id);
+  const connected=await listLibrary(workspace,{styleId:copy.pack!.entry.split(":").slice(0,2).join(":")+":look"});
+  assert(connected.items.some(i=>i.tags.includes("transition")));
+  assert.equal((await packInstruction(store.directory,copy,copy.pack!.entry)).text,recipe.workflow);
+  const imported=await transfer(saved.id);
+  const sceneId=imported.pack!.members.find(m=>m.kind==="scene")!.id;
+  assert.equal((await readPrivatePack(workspace,sceneId)).info.digest,saved.digest);
+  await fs.rename(dest,path.join(workspace,"disconnected"));
+  const roundTrip=await prepareWalkthrough(store,{...p,library:{style:imported}},{...binding,sceneId},scratch);
+  assert.equal(roundTrip.project.motions.length,2);
+  assert.equal(roundTrip.project.library!.style!.ref.digest,imported.ref.digest);
+  for (const m of copy.pack!.members.filter(m=>m.kind==="graphic")) {
+    const g=await loadLibraryGraphic(workspace,m.id,scratch,copy,store.directory);
+    assert.equal(g.motion.parameters.label,"Example");
+    assert.equal(g.motion.parameters.accent,"#0088cc");
+  }
 });

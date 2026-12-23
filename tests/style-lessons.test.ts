@@ -26,6 +26,9 @@ test("scope hints separate a local screen, matching edits and explicit future in
   assert.equal(assessFeedback("Always ease out here"), "clarify");
   assert.equal(assessFeedback(quote), "future-candidate");
   assert(permitsLessonChange("remember","Reuse this next time."));
+  assert(permitsLessonChange("remember","For future edits, use Gold for the category. Leave the title specific to the footage. Remember this for future sample edits."));
+  for (const ending of ["Wait. Scratch that.", "Maybe later.", "Do not save.", "Forget this preference.", "Only for this video."])
+    assert(!permitsLessonChange("remember","For future edits use gold. " + ending));
   assert(permitsLessonChange("remember","Remember this size for future demos"));
   assert(permitsLessonChange("remember","Could you please make this my choice for future videos?"));
   for (const s of ["Should I use this as a default?", "What if I set this as the default?",

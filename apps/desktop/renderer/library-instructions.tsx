@@ -30,15 +30,15 @@ export function ProjectInstructions({project,onState}:{project:Project;onState:(
     {error&&<p role="alert">{error}</p>}
     {!context&&!error&&<p role="status">Reading saved context…</p>}
     {context&&!context.style&&!context.instructions.length&&<div className="library-empty">Choose a style or include instructions from My Library to give this video guidance.</div>}
+    {!!context?.style?.pin.lessons?.length&&<section><h4>Saved preferences</h4>
+      {context.style.pin.lessons.map((lesson:{key:string;when:string;use:string})=><p key={lesson.key}><strong>{lesson.when}</strong> {lesson.use}</p>)}
+    </section>}
     {context?.style&&<details className="instruction-snapshot" open><summary><span>Style · {context.style.pin.name}</span><span>{context.style.pin.ref.version==="0.0.0"?"Saved copy":"v"+context.style.pin.ref.version}</span></summary><pre tabIndex={0}>{context.style.text}</pre></details>}
     {context?.pack&&<details className="instruction-snapshot" open>
       <summary><span>{context.pack.direction.item.name}</span><span>Starting skill</span></summary>
       <pre tabIndex={0}>{context.pack.direction.text}</pre>
       <ul className="instruction-files">{context.pack.members.filter((m:LibraryItem)=>m.id!==context.pack.entry).map((m:LibraryItem)=><li key={m.id}>{m.name} · {m.kind==="instruction"?"Skill":m.kind} · v{m.version}</li>)}</ul>
     </details>}
-    {!!context?.style?.pin.lessons?.length&&<section><h4>Saved preferences</h4>
-      {context.style.pin.lessons.map((lesson:{key:string;when:string;use:string})=><p key={lesson.key}><strong>{lesson.when}</strong> {lesson.use}</p>)}
-    </section>}
     {context?.instructions.map((v:any)=><details className="instruction-snapshot" open key={v.pin.ref.digest}><summary><span>{v.pin.name}</span><span>{v.pin.ref.version==="0.0.0"?"Saved source":`Version ${v.pin.ref.version}`}</span></summary><pre tabIndex={0} aria-label={`Saved ${v.pin.name}`}>{v.text}</pre><Requirements values={v.requirements}/><button disabled={busy} onClick={async()=>{setBusy(true);setError("");try{onState(await window.nami.call("selectGuidance",{projectId:project.id,revision:project.revision,instructions:(project.library?.instructions||[]).filter(p=>p.ref.digest!==v.pin.ref.digest).map(p=>({pinDigest:p.ref.digest}))}));}catch(e){setError(message(e));}finally{setBusy(false);}}}>Remove from this video</button></details>)}
     {!!context?.materials.some((f:any)=>f.role!=="pack")&&<section><h4>Saved materials</h4><ul className="instruction-files">{context.materials.filter((f:any)=>f.role!=="pack").map((f:any)=><li key={f.path}>{f.path.split("/").at(-1)} <span>· {f.role}</span></li>)}</ul></section>}
   </section>;

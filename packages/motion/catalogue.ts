@@ -148,9 +148,9 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             if (entry.kind === "style") styles.push({ id: i.id, members: [...list(m.graphics,10000), ...list(m.scenes,10000), ...list(m.instructions,10000)] });
           } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
         }
-        // Private walkthroughs have one companion scene in the same immutable collection.
+        // Portable walkthroughs have one companion scene in the same immutable collection.
         // Keep the link even in the instruction-only scan, without loading graphic files.
-        if (root.id === "private" && !c.community && !c.issues.length && /^pack-[a-f0-9]{20}-v[1-9]\d{0,5}$/.test(index.id)) {
+        if (!c.issues.length && /^pack-[a-f0-9]{20}-v[1-9]\d{0,5}$/.test(index.id)) {
           const skill = c.items.find(i => i.kind === "instruction" && i.itemId === "walkthrough");
           const scenes = index.items.filter((row: any) => row.kind === "scene");
           if (skill && scenes.length === 1 && scenes[0].id === "demo" && scenes[0].version === skill.version)
