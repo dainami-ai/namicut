@@ -204,6 +204,14 @@ const BASE_TOOLS = [
       inputSchema: schema({revision:number,assetId:string,compareAssetId:string,exportId:string,start:number,end:number,compareStart:number,compareEnd:number,saved:{type:"boolean"}},["revision"]),
     },
     {
+      name: "editor_quality",
+      description: "Review a timeline before delivery. Read-only. Start with {revision} for speech, caption, audio placement, cutaway and mask findings. Add exportId for stream, colour, stillness, levels and sync evidence, optional compareExportId for an earlier alternative. Timeline start/end in microseconds, maximum 12 seconds per encoded window. Optional region (normalized x,y,width,height) for motion. Optional times (1–6 timeline microseconds) compare actual frames with preview. Read guide topic quality.",
+      inputSchema: schema({revision:number,start:number,end:number,exportId:string,compareExportId:string,
+        detailClipId:string,musicAssetId:string,musicStart:timeUs,
+        region:schema(Object.fromEntries(["x","y","width","height"].map(k=>[k,{type:"number",minimum:0,maximum:1}])),["x","y","width","height"]),
+        times:{type:"array",items:number,minItems:1,maxItems:6}},["revision"]),
+    },
+    {
       name: "editor_visual_check",
       description: "Read-only. Supply revision and clipIds (1–8) for original SDR shot brightness, clipping, noise, colour, suggested fill crop and correction. Optional referenceAssetId (image or video), strength and protection 0–1. Or supply revision and exportId to compare a registered video with composed previews at 1–6 export-relative times in microseconds. Sampling cannot certify the entire video.",
       inputSchema: schema({revision:number,clipIds:{type:"array",items:string,minItems:1,maxItems:8},referenceAssetId:string,strength:number,protection:number,exportId:string,times:{type:"array",items:number,minItems:1,maxItems:6}},["revision"]),
@@ -229,6 +237,7 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_guide: "guide",
   editor_transcribe: "agentTranscription",
   editor_reference: "reference",
+  editor_quality: "quality",
   editor_visual_check: "visualCheck",
   editor_process_audio: "processAudio",
   editor_discover: "discover",
@@ -293,7 +302,7 @@ export const PROJECT_METHODS = new Set([
   "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
-  "agentTranscription", "processAudio", "reference", "visualCheck", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
+  "agentTranscription", "processAudio", "reference", "quality", "visualCheck", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
   "agentPreview",
 ]);
 /** Operations that change a project. Many agents may run these on one project at once; each returns changeId. */

@@ -599,8 +599,10 @@ export async function exportProject(
               const alpha = channel.channel === "alpha" || (channel.channel !== "luma" && await fileHasAlpha(file));
               const mv = input++, speed = original.speed ?? 1;
               args.push(...await alphaInputOptions(file), "-ss", String(seconds(original.in + Math.round((start - original.start) * speed))), "-t", String(seconds(end - start) * speed + 0.1), "-i", file);
+              // WebM rounds timestamps to milliseconds. Hold the last matte through
+              // frame sync at EOF. The picture clip still controls the end of the composite.
               const outs = Array.from({ length: uses }, (_, k) => `mf${tag}_${k}`);
-              filters.push(`[${mv}:v]setpts=(PTS-STARTPTS)/${speed},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1,${alpha ? "format=rgba,alphaextract" : "format=gray"},split=${uses}${outs.map((o) => `[${o}]`).join("")}`);
+              filters.push(`[${mv}:v]setpts=(PTS-STARTPTS)/${speed},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1,${alpha ? "format=rgba,alphaextract" : "format=gray"},tpad=stop_mode=clone:stop=2,split=${uses}${outs.map((o) => `[${o}]`).join("")}`);
               maskLabels.push(...outs);
             }
             boxed = await pictureEffects({ args, filters, nextInput: () => input++, cache, maskFile: async () => maskLabels.shift()! }, original, boxed, rw, rh, h, elapsed, `fx${tag}`);

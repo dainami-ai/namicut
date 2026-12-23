@@ -2,6 +2,7 @@ import { trackMask } from "./track-mask";
 import { cutTransition } from "../../packages/project-core/cut-transition";
 import { readCube } from "../../packages/project-core/colour-tables";
 import { MediaSlots } from "./media-slots";
+import {quality} from "./quality";
 import {reference} from "./reference";
 import {copyGrade} from "../../packages/project-core/grade";
 import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
@@ -3277,15 +3278,17 @@ async function dispatch(
       if(!id)throw Error("Open a project first");
       return slots.run(()=>reference(store,id,a));
     }
+    case "quality":
     case "visualCheck": {
       ensureIdle(store,agent);
       const projectId=store.project?.id;
       return slots.run(async()=>{
         if(!projectId||store.project?.id!==projectId) throw Error("Refresh before checking a new project");
-        return visualCheck(store,a,async time=>{
+        const render=async (time:number)=>{
           const result=await backgroundFrame(store,time,a.revision,ctx.owner);
           return evidenceImage(store.directory,result.id,"clean");
-        });
+        };
+        return method==="quality"?quality(store,projectId,a,render):visualCheck(store,a,render);
       });
     }
     case "inspectFrame": {

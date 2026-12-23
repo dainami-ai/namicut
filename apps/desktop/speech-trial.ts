@@ -19,9 +19,14 @@ type FF = (...args:string[])=>Promise<string>;
 export type AutoPlan = ReturnType<typeof autoOptions>;
 type Range = AutoPlan["ranges"][number];
 
-async function excerpt(ff:FF,src:string,ranges:Range[],out:string) {
+async function excerpt(ff:FF,src:string,ranges:Range[],out:string,padSource=false) {
   const inputs=ranges.flatMap(r=>["-ss",String(r.start/1e6),"-t",String(r.length/1e6),"-i",src]);
-  const join=ranges.map((_,i)=>"["+i+":a:0]asetpts=PTS-STARTPTS[s"+i+"];").join("")+
+  // Audio can end just before the last video frame. Match the render grid on
+  // the original only, keeping the duration check strict on processed audio.
+  const join=ranges.map((range,i)=>{
+    const pad=padSource ? `aresample=48000:first_pts=0,apad=pad_len=4800,atrim=end_sample=${Math.round(range.length*48000/1e6)},` : "";
+    return "["+i+":a:0]"+pad+"asetpts=PTS-STARTPTS[s"+i+"];";
+  }).join("")+
     ranges.map((_,i)=>"[s"+i+"]").join("")+"concat=n="+ranges.length+":v=0:a=1[excerpt]";
   await ff(...inputs,"-filter_complex_threads","1","-filter_complex",join,"-map","[excerpt]","-ar","48000","-c:a","pcm_f32le",out);
 }
@@ -63,7 +68,7 @@ function assess(sample:Float32Array,result:Float32Array,method:Method,plan:AutoP
 export async function audition(ff:FF,tmp:string,src:string,plan:AutoPlan,target:number|undefined,
     render:(method:Method,hum:number,filterFloor:number,repeat:ReturnType<typeof echoEstimate>,samples:number)=>Promise<string>,
     signal:AbortSignal) {
-  await excerpt(ff,src,plan.ranges,"probe.wav");
+  await excerpt(ff,src,plan.ranges,"probe.wav",true);
   const sample=await readSample(ff,tmp,"probe.wav");
   const stats=speechStats(sample);
   const regions=windows(sample,plan);

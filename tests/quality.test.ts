@@ -1,0 +1,105 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createProject,apply,ticks} from "../packages/project-core";
+import {bedMatch,timelineReview,scanPicture,estimateDelay,WIDTH,HEIGHT} from "../packages/project-core/quality";
+import {quality} from "../apps/desktop/quality";
+import type {ProjectStore} from "../packages/project-core/store";
+import {PROJECT_METHODS,TOOL_METHODS,WRITE_METHODS} from "../packages/mcp/tools";
+
+function draft(){
+  const p=createProject();
+  p.assets.push({id:"v",kind:"video",duration:ticks(10),name:"Speaker",path:"media/test.mov",hasAudio:true});
+  p.transcript.push({id:"1",assetId:"v",start:ticks(1),end:ticks(1.4),text:"count"},
+    {id:"2",assetId:"v",start:ticks(1.4),end:ticks(1.7),text:"welds."});
+  return apply(p,{type:"insert",assetId:"v",start:0,trackId:"video"},p.revision);
+}
+const window={start:0,end:ticks(10)};
+test("review is project-bound and read only, with stale and invalid requests rejected",async()=>{
+  assert.equal(TOOL_METHODS.editor_quality,"quality");
+  assert.ok(PROJECT_METHODS.has("quality")&&!WRITE_METHODS.has("quality"));
+  const project=draft(),revision=project.revision,saved=structuredClone(project);
+  const store={project,directory:"."} as ProjectStore;
+  const render=async()=>{throw Error("unexpected render");};
+  await assert.rejects(quality(store,"other",{revision},render),/Refresh/);
+  await assert.rejects(quality(store,project.id,{revision:revision+1},render),/Refresh/);
+  await assert.rejects(quality(store,project.id,{revision,start:-1},render),/microseconds/);
+  await assert.rejects(quality(store,project.id,{revision,compareExportId:"e"},render),/current export/);
+  await assert.rejects(quality(store,project.id,{revision,region:{x:.6,y:0,width:.6,height:1}},render),/normalized/);
+  assert.deepEqual((await quality(store,project.id,{revision},render)).timeline.findings,[]);
+  assert.deepEqual(project,saved);
+});
+
+test("manual caption drift, overlap, speed and music are reviewable without touching the edit",()=>{
+  const p=draft();
+  p.clips[0].speed=.8;
+  p.tracks.push({id:"m",name:"Bed",kind:"audio",role:"music"});
+  p.assets.push({id:"t",kind:"audio",name:"Bed",duration:ticks(10),hasAudio:true,path:"media/music.wav"});
+  p.clips.push({...p.clips[0],id:"bed",trackId:"m",assetId:"t",speed:1});
+  p.captions=[{id:"cap",start:ticks(2),duration:ticks(1),text:"Count welds!"},
+    {id:"title",start:ticks(2.9),duration:ticks(1),text:"Title"}];
+  const report=timelineReview(p,window);
+  for(const kind of ["captionTiming","captionOverlap","speechRate","music"])
+    assert.ok(report.findings.some(n=>n.kind===kind),kind);
+  p.tracks.at(-1)!.muted=true;
+  p.captionsEnabled=false;
+  assert.deepEqual(timelineReview(p,window).findings.map(v=>v.kind),["speechRate"]);
+});
+
+test("a ready voice in Materials, doubled playback and linked drift are distinct",()=>{
+  const p=draft();
+  p.assets.push({id:"clean",name:"Clean",kind:"audio",path:"media/voice.wav",duration:ticks(10),hasAudio:true,
+    processed:{action:"denoise",sourceId:"v",stem:"voice",humHz:0,run:"x",fingerprint:"a"}});
+  assert.equal(timelineReview(p,window).findings[0].kind,"originalActive");
+  const q=apply(p,{type:"audioApply",voiceId:"clean",clipIds:[p.clips[0].id]},p.revision);
+  assert.deepEqual(timelineReview(q,window).findings,[]);
+  q.clips[0].muted=false;
+  assert.equal(timelineReview(q,window).findings[0].kind,"doubleVoice");
+  q.clips[0].muted=true;q.clips[1].start=ticks(.2);
+  assert.equal(timelineReview(q,window).findings[0].kind,"linkedSync");
+});
+
+test("review surfaces repeated footage, inverted cutouts, tracker steps and narration context",()=>{
+  const p=draft(),c=p.clips[0];
+  p.assets.push({id:"matte",kind:"video",cutoutFor:"v",name:"Mask",duration:ticks(9),hasAudio:false,path:"media/matte.webm"});
+  c.masks=[{id:"mask",mode:"cut",source:{kind:"file",assetId:"matte"},softness:.1,grow:0}];
+  c.effects=[{type:"custom",id:"path",from:0,to:ticks(10),params:{},keys:[
+    {at:0,params:{cx:.3,cy:.1}},{at:ticks(.1),params:{cx:.9,cy:.2}}]}];
+  p.clips.push({...c,id:"echo",muted:true,start:ticks(4),masks:[],effects:[]});
+  const report=timelineReview(p,window);
+  assert.deepEqual(report.findings.map(n=>n.kind),["matteSource","matteEdge","trackJump","repeat"]);
+  assert.equal(report.inspect[0].narration,"count welds.");
+});
+
+test("a stationary title region can be found over a moving shot, and black intervals use timeline time",()=>{
+  const size=WIDTH*HEIGHT*3,frames=new Uint8Array(8*size);
+  for(let i=0;i<6;i++){
+    frames.fill(80,i*size,(i+.5)*size);
+    frames.fill(i%2?230:45,(i+.5)*size,(i+1)*size);
+  }
+  const scan=scanPicture(frames,ticks(3),{x:0,y:0,width:1,height:.5});
+  assert.deepEqual(scan.intervals,[{kind:"nearStill",start:ticks(3),end:ticks(3.75)},
+    {kind:"black",start:ticks(3.75),end:ticks(4)}]);
+  assert.equal(scanPicture(frames,0).intervals.length,1);
+  assert.ok(scan.colourSteps.length);
+  assert.throws(()=>scanPicture(new Uint8Array(0),0));
+});
+
+test("a delayed envelope is measurable, quiet or periodic audio has no confident alignment",()=>{
+  const x=Array.from({length:200},(_,i)=>-20+9*Math.sin(i*i*.83));
+  assert.equal(estimateDelay(x,[...x.slice(-6),...x])?.delayMs,120);
+  assert.equal(estimateDelay(x,x.slice(5))?.delayMs,-100);
+  assert.equal(estimateDelay(x,x.map(n=>n-4))?.delayMs,0);
+  assert.equal(estimateDelay(x,x.map(()=>-100)),null);
+  const beat=x.map((_,i)=>i%5?-30:-5);
+  assert.equal(estimateDelay(beat,beat),null);
+});
+
+test("an aligned bed can be measured under other sound without treating silence as proof",()=>{
+  const bed=Float32Array.from({length:8000},(_,i)=>Math.sin(.19*i));
+  const speech=Float32Array.from(bed,(_,i)=>Math.cos(.38*i));
+  const mixed=Float32Array.from(speech,(v,i)=>v+.5*(bed[i-4]??0));
+  assert.ok(bedMatch(bed,mixed)!>.44);
+  assert.ok(bedMatch(bed,speech)!<.01);
+  assert.equal(bedMatch(bed,new Float32Array(8000)),null);
+  assert.equal(bedMatch(bed,mixed.slice(0,3000)),null);
+});

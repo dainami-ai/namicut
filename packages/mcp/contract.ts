@@ -48,6 +48,7 @@ const operations: Record<string, Operation> = {
   agentTranscription: op("sources", ["render","edit"], "local transcription queue or status", { action:"status" }, { start:["render","edit"],status:["read"] }),
   processAudio: op("sources", ["render","edit"], "local audio job, comparison or status", { action:"auto",revision,assetId }, { status:["read"] }),
   reference: op("sources", ["read","render"], "creative reference, comparison or saved direction", {revision,assetId:"asset-id"}),
+  quality: op("sources", ["read","render"], "timeline and export quality review", {revision}),
   visualCheck: op("sources", ["read","render"], "source statistics or sampled export comparison", { revision,clipIds:["clip-id"] }),
   cutout: op("sources", ["render","edit"], "local job progress and optional asset", { assetId }),
   firstCut: op("timeline", ["read","edit"], "plan {assetId,revision,softBoundaries,judgementCalls,reviewNote} or apply {revision,cutsApplied,undoSteps,reportWritten,reviewStop}", { action: "plan" },

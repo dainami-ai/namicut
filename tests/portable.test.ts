@@ -175,3 +175,4 @@ test("removing setup keeps live sessions visible and never converts past activit
   activity.removeSetup(id, "Muse Code");
   assert.deepEqual(rows(), []);
 });
+import "./quality.test";

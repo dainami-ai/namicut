@@ -3,6 +3,14 @@
 Detailed feature notes, limits and history for people working on the code. The short overview is in the
 [README](../README.md).
 
+## Agent quality review
+
+- `editor_quality` reads a project revision. Without an export it reports timeline issues and pairs visible inserts with nearby transcript words. Caption timing relies on word IDs or an unambiguous phrase. The agent decides whether a cut, hold, or repeated shot fits the brief.
+- Supply a current export and step through timeline windows of up to 12 seconds using `nextStart`. An optional previous export covers the same interval. Motion samples use 128×72 RGB at 8 fps. Select a region for a small title and request exact frame comparisons at important cuts and the final frame. Brief errors can fall between samples.
+- Audio checks use an 8 kHz mono downmix. Delay is estimated against one active normal-speed source. A known, aligned music asset can be checked for shared waveform. Check the full mix separately for peaks, residual noise, lip sync and natural delivery.
+- `detailClipId` samples one generated matte or repeats tracking from the first box at 10 fps. Agreement cannot establish that the right subject was selected. Inspect edges and target position in motion.
+- The speech trial allows up to 100 ms of trailing silence on the original to account for short audio streams. Render duration checks remain strict. File masks hold the final sample through frame synchronization at the picture boundary.
+
 ## Agent production trials
 
 - `insert` accepts a source `in` and `duration` in microseconds. It validates the range before placing linked takes and searching for free space. Omit both to retain full-file placement.
